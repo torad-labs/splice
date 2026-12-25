@@ -33,9 +33,8 @@ public class UpstreamCooldowns(
             val scoped = other.forCredential(key) ?: return@forEach
             val hold = scoped.load() ?: return@forEach
             val target = destStore.forCredential(key) ?: return@forEach
-            val live = credentials.forKey(key)
-            live.adoptHold(hold)
-            if (hold.isPersistedIn(target.load(), live.rateLimitReply, nowSeconds)) {
+            credentials.forKey(key).adoptHold(hold)
+            if (hold.isPersistedIn(target.load(), nowSeconds)) {
                 scoped.save(ProviderHold(null, null))
             }
         }

@@ -78,6 +78,21 @@ class DesktopProfileGuardsTest {
     }
 
     @Test
+    fun `Claude Code's skills folder that is itself a link gives its skills, as Claude Code loads them`() {
+        val mine = Files.createDirectories(tmp.resolve("dotfiles/skills/mine"))
+        Files.writeString(mine.resolve("SKILL.md"), "---\nname: mine\ndescription: kept in dotfiles\n---\n")
+        Files.createDirectories(tmp.resolve(".claude"))
+        Files.createSymbolicLink(tmp.resolve(".claude/skills"), tmp.resolve("dotfiles/skills"))
+        val target = Files.createDirectories(tmp.resolve("config/claude-splice/Claude-3p"))
+        val plugin = Files.createDirectories(target.resolve("local-agent-mode-sessions/skills-plugin/org/account"))
+        Files.writeString(plugin.resolve("manifest.json"), """{"skills":[]}""")
+
+        assertTrue(DesktopProfileSync(env, "Linux", tmp, mcp = { DesktopMcpWanted() }).syncInto(target))
+        assertTrue(Files.isRegularFile(plugin.resolve("skills/mine/SKILL.md")))
+        assertTrue("kept in dotfiles" in Files.readString(plugin.resolve("manifest.json")))
+    }
+
+    @Test
     fun `a read-only folder is copied read-only and a link that climbs out as written is dropped`() {
         val ext = Files.createDirectories(tmp.resolve("src/ext"))
         val locked = Files.createDirectories(ext.resolve("locked"))

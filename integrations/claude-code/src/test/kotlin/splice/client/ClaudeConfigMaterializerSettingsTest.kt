@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.client.wrap.WrappedLaunch
 import splice.core.util.LogSink
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -103,6 +104,26 @@ class ClaudeConfigMaterializerSettingsTest {
         assertNull(settings["cleanupPeriodDays"], "a key global dropped goes from the head: $settings")
         assertFalse(settings.containsKey("model"), "no model choice is written: $settings")
         assertTrue(settings["statusLine"].toString().contains("curl"), "splice's own keys are still written: $settings")
+    }
+
+    @Test
+    fun `a command on a team's server, which names no status line, drops the one an older launch wrote`(
+        @TempDir home: Path,
+    ) {
+        Files.createDirectories(home.resolve(".claude"))
+        val configDir = home.resolve(".claude-head")
+        val materializer = ClaudeConfigMaterializer(home, log = LogSink { })
+        val named = listOf("curl", "").map { command ->
+            materializer.materialize(spec(configDir).copy(statuslineCommand = command))
+            "statusLine" in settingsOf(configDir)
+        }
+        assertEquals(listOf(true, false), named)
+    }
+
+    @Test
+    fun `a wrapped launch that names no status line leaves the person's own`(@TempDir home: Path) {
+        val overlay = WrappedLaunch(home.resolve(".claude")).settingsOverlay(statuslineCommand = "")
+        assertFalse("statusLine" in Json.parseToJsonElement(overlay).jsonObject, overlay)
     }
 
     @Test

@@ -75,10 +75,11 @@ internal class CodeModeRuntimeStarter(
             try {
                 return open(record, context, stream)
             } catch (error: CodeModeCapacityException) {
-                // Nothing was dispatched. A parked callback yields before the script is refused. A pool holding only
-                // executing or borrowed cells and yielded engines refuses, and so does one whose choice of victim
-                // keeps moving to another key past the registry's bounded rechecks.
-                if (registry.evictIdleCell(error.message.orEmpty()) == null) {
+                // Nothing was dispatched. A parked callback, then an unread script of a client that runs its own,
+                // yields before the script is refused. A pool holding only executing or borrowed cells and this
+                // path's yielded engines refuses, and so does one whose choice of victim keeps moving to another key
+                // past the registry's bounded rechecks.
+                if (!registry.freeSlot(error.message.orEmpty())) {
                     registry.retainedCells.logRefusal()
                     throw error
                 }

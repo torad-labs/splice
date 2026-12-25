@@ -23,6 +23,8 @@ import splice.core.util.LogSink
 import splice.models.discovery.Discovery
 import splice.models.list.RosterMiss
 import splice.storage.config.StatePaths
+import splice.upstream.Ticker
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicLong
@@ -296,6 +298,33 @@ class ModelRostersTest {
         assertEquals(listOf("m-a"), rosters.forHead("codex").map { it.id }, "a switch does not hold the turn")
         rosters.recheck(heads)
         assertEquals(listOf("m-b"), rosters.forHead("codex").map { it.id }, "the recheck asks for the switch")
+    }
+
+    @Test
+    fun `a start deletes the kept list of a request no provider is asked with now, and keeps the rest`(
+        @TempDir tmp: Path,
+    ) = runBlocking {
+        val heads = mapOf("xai" to provider)
+        rosters(tmp, KeyedSource("request-replaced-key", chat)).resolve(heads)
+        val stopped = Ticker { false }
+        val source = KeyedSource("request-current-key", chat)
+        val next = ModelRosters(StatePaths(baseOverride = tmp), log, source, 5.seconds, stopped, stopped)
+        next.resolve(heads)
+        next.start(this, heads).join()
+
+        val kept = Files.list(tmp).use { files ->
+            files.map { it.fileName.toString() }.filter { it.endsWith("-models.json") }.toList()
+        }
+        assertEquals(listOf("request-current-key-models.json"), kept, "$lines")
+    }
+
+    /** A source whose every ask is filed under [cacheKey] and answers [models]. */
+    private class KeyedSource(private val cacheKey: String, private val models: List<DiscoveredModel>) :
+        HeadModelsSource {
+        override fun discover(key: String, provider: ProviderConfig): Discovery =
+            Discovery.Found(LIST_URL, models, cacheKey = cacheKey)
+
+        override fun cacheKeys(key: String, provider: ProviderConfig): List<String> = listOf(cacheKey)
     }
 
     /** A source whose credential is [credential], asked for [answer]. */

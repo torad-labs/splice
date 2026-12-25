@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.util.HandledFailures
 import java.nio.channels.FileChannel
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
@@ -127,6 +128,28 @@ class DaemonLockCrossProcessTest {
         assertTrue(second.tryAcquire(), "the reservation must not outlive the lock it stands for")
         second.close()
     }
+
+    /** A hand-over releases the lock and the ordered stop after it closes it again, by when the next daemon holds it. */
+    @Test
+    fun `closing twice reports no failure and leaves the next holder's lock alone`(@TempDir tmp: Path) {
+        val file = tmp.resolve("daemon.lock")
+        val leaving = DaemonLock(file)
+        assertTrue(leaving.tryAcquire())
+        leaving.close()
+        val next = DaemonLock(file)
+        assertTrue(next.tryAcquire())
+        try {
+            val failures = lockFailures()
+            leaving.close()
+
+            assertEquals(failures, lockFailures(), "the second close reported a failure")
+            assertEquals("refused", foreignAttempt(file), "the second close let the next holder's lock go")
+        } finally {
+            next.close()
+        }
+    }
+
+    private fun lockFailures(): Int = HandledFailures.recent().count { it.operation.startsWith("daemon_lock.") }
 
     @Test
     fun `losing to a FOREIGN holder still allows a later win - DR-162`(@TempDir tmp: Path) {

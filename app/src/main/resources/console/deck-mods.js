@@ -51,8 +51,8 @@ const SessionMods = (() => {
     tools.append(group);
   }
 
-  function state(word) {
-    const reading = h('span', 'mod-state', word[0].toUpperCase() + word.slice(1));
+  function state(word, text = word[0].toUpperCase() + word.slice(1)) {
+    const reading = h('span', 'mod-state', text);
     reading.dataset.status = word;
     let mark;
     if (word === 'done' || word === 'paused') {
@@ -68,11 +68,11 @@ const SessionMods = (() => {
     return reading;
   }
 
-  function progress({ done, total }, title) {
+  function progress({ done, total }, title, word) {
     const count = done + ' of ' + total;
     const reading = h('div', 'mod-progress mono', count);
     if (done >= 0 && total > 0) {
-      const rail = Deck.meter(done / total, 'var(--verdigris)');
+      const rail = Deck.meter(done / total, word === 'done' ? 'var(--ink-faint)' : 'var(--verdigris)');
       rail.setAttribute('role', 'progressbar');
       rail.setAttribute('aria-label', title);
       rail.setAttribute('aria-valuemax', total);
@@ -86,6 +86,7 @@ const SessionMods = (() => {
   function item(row, mod) {
     const li = h('li'), entry = h('div', 'mod-entry'), copy = h('div', 'mod-copy');
     const source = sourceLabel(mod, row.kind);
+    li.dataset.status = row.status;
     const meta = h('div', 'mod-meta');
     meta.append(h('span', 'mod-source', source), state(row.status));
     for (const [key, value] of Object.entries(row.labels || {})) {
@@ -94,7 +95,7 @@ const SessionMods = (() => {
       meta.append(chip);
     }
     copy.append(meta, h('strong', 'mod-name', row.title));
-    if (row.progress) copy.append(progress(row.progress, row.title));
+    if (row.progress) copy.append(progress(row.progress, row.title, row.status));
     if (row.needs) {
       const needs = h('div', 'mod-needs', row.needs.text);
       if (row.needs.deadline) {
@@ -128,6 +129,36 @@ const SessionMods = (() => {
     return li;
   }
 
+  // The parents a person folded, by row id: every revision builds the rows again, and a fold outlives them.
+  const folded = new Set();
+  /** Puts a button on the parent [li] that folds its children away. While they are folded, the parent says how many of
+   *  them wait for a person or failed. */
+  function fold(li, id, title) {
+    const children = li.lastChild, count = Deck.count(children.childElementCount, 'item');
+    children.id = 'modFold' + list.querySelectorAll('.mod-fold').length;
+    const toggle = h('button', 'btn quiet press mod-fold'), hidden = h('span', 'mod-hidden');
+    toggle.type = 'button';
+    toggle.innerHTML = Deck.ICON.chev;
+    toggle.append(count);
+    toggle.setAttribute('aria-label', count + ' in ' + title);
+    toggle.setAttribute('aria-controls', children.id);
+    for (const word of ['waiting', 'failed']) {
+      const n = children.querySelectorAll(`li[data-status="${word}"]`).length;
+      if (n) hidden.append(state(word, n + ' ' + word));
+    }
+    const draw = () => {
+      toggle.setAttribute('aria-expanded', String(!folded.has(id)));
+      children.hidden = folded.has(id);
+      hidden.hidden = !folded.has(id);
+    };
+    toggle.addEventListener('click', () => {
+      if (!folded.delete(id)) folded.add(id);
+      draw();
+    });
+    draw();
+    $('.mod-copy', li).append(toggle, hidden);
+  }
+
   // Keep only the host ancestors of Mod work. Link after indexing: children may precede their parent.
   function tree(rows, mods) {
     const own = rows.filter(r => mods.has(r.mod) && r.kind !== 'session' && r.id.startsWith(r.mod + ':'));
@@ -148,6 +179,10 @@ const SessionMods = (() => {
         if (row.parent) parentWarning(li, row.parent, !!parent);
         list.append(li);
       }
+    }
+    for (const row of rows) {
+      const li = entries.get(row.id);
+      if (li?.lastChild.tagName === 'UL') fold(li, row.id, row.title);
     }
     waiting = own.filter(r => r.status === 'waiting').length;
     $('#modCount').textContent = waiting ? waiting + ' waiting' : '';

@@ -32,6 +32,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import splice.core.prompt.SystemPromptMode
+import splice.core.topology.ServingSelection
 import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
 import splice.core.topology.TopologyWriteResult
@@ -124,25 +125,35 @@ public class TopologyRoutes(private val source: TopologyWriterSource, private va
         }
     }
 
-    /** V4-400: each head whose `system_prompt_file` this write sets or changes is read the way the
-     *  preview reads it, and a file the preview refuses is refused here with the preview's sentence. A
-     *  file the stored topology already names is left alone: it is not this write's, and an unrelated
-     *  edit must not be held by a file that has since moved. */
+    /** V4-400: each head or provider whose `system_prompt_file` this write sets or changes is read the
+     *  way the preview reads it, and a file the preview refuses is refused here with the preview's
+     *  sentence. A file the stored topology already names is left alone: it is not this write's, and an
+     *  unrelated edit must not be held by a file that has since moved. */
     private fun unreadableInstructions(
         writer: TopologyWriter,
         stored: Topology?,
         wanted: Topology,
-    ): List<TopologyFinding> =
-        wanted.heads.mapNotNull { (key, head) ->
-            val file = head.systemPromptFile?.takeIf(String::isNotBlank)
-            if (file == null || stored?.heads?.get(key)?.systemPromptFile == file) {
+    ): List<TopologyFinding> {
+        val before = stored?.let(::prompted).orEmpty()
+        return prompted(wanted).mapNotNull { (table, served) ->
+            val file = served.systemPromptFile?.takeIf(String::isNotBlank)
+            if (file == null || before[table]?.systemPromptFile == file) {
                 null
             } else {
-                val mode = head.systemPromptMode ?: SystemPromptMode.APPEND
-                PromptPreview().refusal(writer, key, file, mode)
-                    ?.let { TopologyFinding("heads.$key.system_prompt_file", it) }
+                val mode = served.systemPromptMode ?: SystemPromptMode.APPEND
+                PromptPreview().refusal(writer, table, file, mode)
+                    ?.let { TopologyFinding("$table.system_prompt_file", it) }
             }
         }
+    }
+
+    /** The head and provider tables, by dotted path: each takes a standing prompt of its own. */
+    private fun prompted(topology: Topology): Map<String, ServingSelection> {
+        val heads: Map<String, ServingSelection> = topology.heads.mapKeys { (key, _) -> "heads.$key" }
+        return heads + topology.providers.map { (key, provider) ->
+            "providers.$key" to ServingSelection.Gateway(key, provider, "", "")
+        }
+    }
 
     private fun decode(tree: JsonObject): Result<Topology> =
         Cancellables.runCatchingCancellable { json.decodeFromJsonElement(Topology.serializer(), tree) }

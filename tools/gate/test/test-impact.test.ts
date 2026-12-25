@@ -1098,6 +1098,9 @@ describe("the AST scan reads tricky Kotlin and Java sources", () => {
     ]);
     expect(outsideLawInputs('val outside = "other"; tasks.named<Test>("lawTest") { inputs.files(rootProject.file("docs/wiki/a.md")) }')).toEqual(["other", "lawTest"]);
     expect(outsideLawInputs('val x = "${"${"inner"}"} outer"')).toEqual(["inner", " outer"]);
+    const readSet = 'splice.lawsuite.ReadSet.declare(project, tasks.named<Test>("lawTest"), listOf("app/src/main/dist", "tools"))';
+    expect(outsideLawInputs(readSet)).toEqual(["lawTest"]);
+    expect(outsideLawInputs(readSet.replace("lawTest", "test"))).toEqual(["test", "app/src/main/dist", "tools"]);
   });
 });
 

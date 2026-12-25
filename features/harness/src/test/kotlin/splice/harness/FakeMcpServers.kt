@@ -23,15 +23,16 @@ import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
-/** What a server does with its tool's call. */
-enum class Does { ANSWERS, ERROR_RESULT, NO_TEXT, RPC_ERROR, HANGS }
+/** What a server does with its tool's call; one that is [DEAF] reads nothing more once the handshake is answered. */
+enum class Does { ANSWERS, ERROR_RESULT, NO_TEXT, RPC_ERROR, HANGS, DEAF }
 
 /** The text a server answers with, which says where the server ran. */
 const val FOUND: String = "src/main.ts:10-42 holds it."
 
 /** A program on stdio, written as a script in [dir]: it answers `initialize`, answers the tool by [does] after one
- *  progress message, and writes each call, each cancellation and its own pid to files beside it. */
-class StdioMcp(private val dir: Path, private val does: Does) {
+ *  progress message, and writes each call, each cancellation and its own pid to files beside it. When [launched], the
+ *  entry's command is a launcher, as `npx` is: the program is its child, on the input it was given. */
+class StdioMcp(private val dir: Path, private val does: Does, private val launched: Boolean = false) {
     private val script = Files.createDirectories(dir).resolve("server.sh").also {
         Files.writeString(it, SCRIPT.replace('@', '$'))
     }
@@ -39,7 +40,13 @@ class StdioMcp(private val dir: Path, private val does: Does) {
     /** The entry a `.mcp.json` declares it with. */
     fun entry(): JsonObject = buildJsonObject {
         put("command", "bash")
-        put("args", buildJsonArray { add(JsonPrimitive(script.toString())) })
+        put(
+            "args",
+            buildJsonArray {
+                if (launched) listOf("-c", LAUNCHER).forEach { add(JsonPrimitive(it)) }
+                add(JsonPrimitive(script.toString()))
+            },
+        )
         put("env", buildJsonObject { put("MCP_DIR", dir.toString()); put("MCP_DOES", does.name) })
     }
 
@@ -58,13 +65,17 @@ class StdioMcp(private val dir: Path, private val does: Does) {
     }
 }
 
+/** Runs the script it is given as a child; what follows keeps bash from becoming that child instead. */
+private const val LAUNCHER = "bash \"\$0\"; exit"
+
 private const val SCRIPT = """#!/bin/bash
 echo @@ > "@MCP_DIR/pid"
 while IFS= read -r line; do
   id=@(printf '%s' "@line" | sed -nE 's/^\{"jsonrpc":"2.0","id":([0-9]+),.*/\1/p')
   case "@line" in
     *'"method":"initialize"'*)
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"t","version":"1"}}}\n' "@id" ;;
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"t","version":"1"}}}\n' "@id"
+      if [ "@MCP_DOES" = DEAF ]; then exec sleep 60; fi ;;
     *'"method":"notifications/cancelled"'*)
       printf '%s\n' "@line" >> "@MCP_DIR/cancels" ;;
     *'"method":"tools/call"'*)
@@ -85,9 +96,14 @@ done
 /** A server at a URL, as the hub hosts one for every session: the tool answers over the post's own stream of events,
  *  after one progress message, and each post's headers are kept. With [onSession], it answers as the daemon's MCP host
  *  does instead: the call's answer is one JSON object, and its progress (a message, then a line with none) goes on the
- *  session's own stream, the GET the client opens. */
-class HttpMcp(private val text: String = FOUND, private val onSession: Boolean = false) : AutoCloseable {
+ *  session's own stream, the GET the client opens. With [holdsNotices], its reply to a notification never ends. */
+class HttpMcp(
+    private val text: String = FOUND,
+    private val onSession: Boolean = false,
+    private val holdsNotices: Boolean = false,
+) : AutoCloseable {
     private val pushes = LinkedBlockingQueue<String>()
+    private val closing = CountDownLatch(1)
 
     /** Counted down by the client as it hears each line the call pushes: the call answers once both are heard, as the
      *  host answers once the tool is done, whatever its stream carried. */
@@ -130,8 +146,16 @@ class HttpMcp(private val text: String = FOUND, private val onSession: Boolean =
                 json(ex, """{"jsonrpc":"2.0","id":$id,"result":{"protocolVersion":"2025-06-18","capabilities":{}}}""")
             }
             "tools/call" -> called(ex, id, body["params"]?.jsonObject?.get("_meta")?.jsonObject?.get("progressToken"))
-            else -> ex.sendResponseHeaders(ACCEPTED, -1)
+            else -> if (holdsNotices) held(ex) else ex.sendResponseHeaders(ACCEPTED, -1)
         }
+    }
+
+    /** A reply whose body stays open until the server closes. */
+    private fun held(ex: HttpExchange) {
+        ex.sendResponseHeaders(ACCEPTED, 0)
+        ex.responseBody.write(" ".toByteArray())
+        ex.responseBody.flush()
+        closing.await()
     }
 
     private fun called(ex: HttpExchange, id: JsonElement?, token: JsonElement?) {
@@ -177,6 +201,7 @@ class HttpMcp(private val text: String = FOUND, private val onSession: Boolean =
 
     override fun close() {
         pushes.put(CLOSED)
+        closing.countDown()
         server.stop(0)
     }
 }

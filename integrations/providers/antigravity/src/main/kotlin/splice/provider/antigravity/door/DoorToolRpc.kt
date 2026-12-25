@@ -41,19 +41,16 @@ internal object DoorToolRpc {
         )
     }
 
-    fun toolContent(text: String, isError: Boolean): JsonObject = buildJsonObject {
-        put(
-            "content",
-            JsonArray(
-                listOf(
-                    buildJsonObject {
-                        put("type", "text")
-                        put("text", text)
-                    },
-                ),
-            ),
-        )
+    /** The result of a `tools/call`: the MCP content [items] the tool returned. */
+    fun toolContent(items: List<JsonObject>, isError: Boolean): JsonObject = buildJsonObject {
+        put("content", JsonArray(items))
         if (isError) put("isError", true)
+    }
+
+    /** [text] as an MCP content item. */
+    fun text(text: String): JsonObject = buildJsonObject {
+        put("type", "text")
+        put("text", text)
     }
 
     fun result(rpcId: JsonElement, result: JsonObject): JsonObject = buildJsonObject {

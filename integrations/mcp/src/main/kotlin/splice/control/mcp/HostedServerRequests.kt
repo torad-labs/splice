@@ -129,7 +129,12 @@ internal class HostedServerRequests(
             if (runtime.codec.method(msg) == "notifications/progress") {
                 // A missing owner is late or unknown progress, never a global notification.
                 progress.owner(msg, pending)?.let { (slot, routed) ->
-                    runtime.sink.onProgress(child, slot.sessionId, routed)
+                    val answer = slot.callProgress
+                    if (answer == null) {
+                        runtime.sink.onProgress(child, slot.sessionId, routed)
+                    } else {
+                        answer.report(runtime.codec.encode(routed))
+                    }
                 }
             } else {
                 ordinaryNotification(child, msg)

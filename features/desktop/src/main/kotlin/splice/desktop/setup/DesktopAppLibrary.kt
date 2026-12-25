@@ -15,11 +15,13 @@ package splice.desktop.setup
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import splice.client.desktop.DesktopAppConfig
 import splice.client.desktop.DesktopConfigId
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.desktop.record.CONFIG_REVISION_HEADER
 import splice.desktop.record.DesktopAppRecord
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -63,16 +65,18 @@ public class DesktopAppLibrary(
     /** splice's configuration [id] put in and applied, pointing Desktop at [door] with the credential [helper]. [held]
      *  is what an earlier `on --app` recorded, kept while splice stays in; null puts splice in afresh. Callers that
      *  persist recovery state before mutating Desktop's library pass [prepared] from [LegacyBesideRepair.preparePutIn].
-     *  Answers what to record, and the name of the configuration splice now stands in for, if there is one. */
+     *  The configuration is written as [revision] (see [publish]). Answers what to record, and the name of the
+     *  configuration splice now stands in for, if there is one. */
     public fun putIn(
         id: String,
         door: String,
         helper: Path,
         held: DesktopAppRecord?,
         prepared: DesktopPutInPlan? = null,
+        revision: String? = null,
     ): Pair<DesktopAppRecord, String?> {
         val plan = prepared ?: LegacyBesideRepair(files).preparePutIn(config, id, held)
-        rewrite(id, door, helper)
+        rewrite(id, door, helper, revision)
         files.write(config.meta, config.withSplice(plan.cleanMeta, id))
         syncProfileBestEffort()
         return plan.record to plan.replacedName
@@ -124,8 +128,14 @@ public class DesktopAppLibrary(
      *  applies a configuration, changes a key one sets only to the value the console holds for it, and never opens the
      *  managed file. Desktop reads it at its next launch. The console's policy values are given over what the
      *  configuration says, and each key of [reset], which the console no longer holds, goes back to splice's policy
-     *  (DesktopPolicyLayers.forced). */
-    public fun publish(door: String, models: JsonArray? = null, reset: Set<String> = emptySet()): Boolean {
+     *  (DesktopPolicyLayers.forced). What is written carries [revision] among its headers ([CONFIG_REVISION_HEADER]),
+     *  so the requests of a Desktop that loaded it say so; null keeps the one it has. */
+    public fun publish(
+        door: String,
+        models: JsonArray? = null,
+        reset: Set<String> = emptySet(),
+        revision: String? = null,
+    ): Boolean {
         val (file, current) = onDoor(door) ?: return false
         syncProfileBestEffort()
         val withModels = if (models != null) config.withModels(current, models) else current
@@ -133,7 +143,7 @@ public class DesktopAppLibrary(
         return if (updated == current) {
             false
         } else {
-            files.write(file, updated)
+            files.write(file, stamped(updated, revision))
             true
         }
     }
@@ -160,9 +170,17 @@ public class DesktopAppLibrary(
         }
     }
 
-    /** splice's configuration [id] written for [door] and [helper], with its policy for Desktop. */
-    public fun rewrite(id: String, door: String, helper: Path): Unit =
-        files.write(config.file(id), config.config(door, helper.toString(), policy()))
+    /** splice's configuration [id] written for [door] and [helper] as [revision], with its policy for Desktop. */
+    public fun rewrite(id: String, door: String, helper: Path, revision: String? = null): Unit =
+        files.write(config.file(id), stamped(config.config(door, helper.toString(), policy()), revision))
+
+    /** [configuration] with [revision] among the headers each of Desktop's requests carries; as it is with none. */
+    private fun stamped(configuration: JsonObject, revision: String?): JsonObject {
+        val headers = configuration[REQUEST_HEADERS] as? JsonObject
+        if (revision == null || headers == null) return configuration
+        val marked = JsonObject(headers + (CONFIG_REVISION_HEADER to JsonPrimitive(revision)))
+        return JsonObject(configuration + (REQUEST_HEADERS to marked))
+    }
 
     /** splice's policy for Desktop now: the build's default, with what the person set up in Claude Code over it,
      *  and the values they set in the console over that. */
@@ -191,6 +209,9 @@ internal object DesktopManagedPolicy {
     @Volatile
     internal var redirected: Path? = null
 }
+
+// Desktop's key for the headers every request of its carries.
+private const val REQUEST_HEADERS = "inferenceCustomHeaders"
 
 // Why a managed configuration refuses app mode, after its path.
 private const val MANAGED_DECIDES = "exists: a managed configuration decides Claude Desktop's provider over any " +

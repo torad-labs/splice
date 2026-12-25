@@ -12,15 +12,11 @@ internal class PerfCells(private val memory: PerfMemoryAccount?) {
     val dirtyPages = PerfDirtyPages()
     private val evictedMinutes = LinkedHashSet<Long>()
     private val capacity = PerfCellCapacity(entries, dirtyPages, memory, evictedMinutes)
-    var dropped = 0L
-        private set
+    val issues = PerfMinuteIssues()
+
+    // What was lost from minutes that get no page any more, until a durable page has reported it.
+    private var losses = PerfMinuteIssues()
     var expiredBefore: Long? = null
-        private set
-    var expiredInputs = 0L
-        private set
-    var expiredDirtyPages = 0L
-        private set
-    var emptyPages = 0L
         private set
     private var retentionFrom = Long.MIN_VALUE
 
@@ -79,8 +75,8 @@ internal class PerfCells(private val memory: PerfMemoryAccount?) {
                 val stale = entries.keys.filter { it.minute == oldMinute }
                 stale.forEach(entries::remove)
                 memory?.release(stale.size * PerfObservationLimits.AGGREGATE_CELL_BYTES)
+                lose("checkpoint_page_expired", oldMinute)
             }
-            expiredDirtyPages += expiredDirty.size
             expiredBefore = maxOf(expiredBefore ?: Long.MIN_VALUE, cutoff)
             markDirty(minute(at))
         }
@@ -99,7 +95,7 @@ internal class PerfCells(private val memory: PerfMemoryAccount?) {
     fun settlePage(minute: Long, generation: Long, durable: Boolean, empty: Boolean = false) {
         capacity.changed()
         if (empty) {
-            if (dirtyPages.discardEmpty(minute, generation)) emptyPages++
+            if (dirtyPages.discardEmpty(minute, generation)) issues.mark("checkpoint_page_empty", minute)
             return
         }
         if (!durable || !dirtyPages.acknowledge(minute, generation)) return
@@ -111,14 +107,23 @@ internal class PerfCells(private val memory: PerfMemoryAccount?) {
         }
     }
 
+    /** Hands the losses to the page that will report them; [returnLosses] takes them back when it was not written. */
+    fun takeLosses(): PerfMinuteIssues = losses.also { losses = PerfMinuteIssues() }
+
+    fun returnLosses(taken: PerfMinuteIssues) {
+        losses.addAll(taken)
+    }
+
+    private fun lose(code: String, minute: Long) {
+        issues.mark(code, minute)
+        losses.mark(code, minute)
+    }
+
     fun copyMinute(minute: Long): PerfCells {
         val result = PerfCells(null)
         entries.forEach { (key, cell) -> if (key.minute == minute) result.entries[key] = cell.copy() }
-        result.dropped = dropped
+        result.issues.addAll(issues)
         result.expiredBefore = expiredBefore
-        result.expiredInputs = expiredInputs
-        result.expiredDirtyPages = expiredDirtyPages
-        result.emptyPages = emptyPages
         result.retentionFrom = retentionFrom
         result.evictedMinutes.addAll(evictedMinutes)
         return result
@@ -128,11 +133,8 @@ internal class PerfCells(private val memory: PerfMemoryAccount?) {
         // The process-wide snapshot permit reserves this temporary map and its returned DTO generation together.
         val result = PerfCells(null)
         entries.forEach { (key, cell) -> result.entries[key] = cell.copy() }
-        result.dropped = dropped
+        result.issues.addAll(issues)
         result.expiredBefore = expiredBefore
-        result.expiredInputs = expiredInputs
-        result.expiredDirtyPages = expiredDirtyPages
-        result.emptyPages = emptyPages
         result.retentionFrom = retentionFrom
         result.evictedMinutes.addAll(evictedMinutes)
         return result
@@ -145,8 +147,6 @@ internal class PerfCells(private val memory: PerfMemoryAccount?) {
         entries.clear()
         dirtyPages.clear()
         evictedMinutes.clear()
-        expiredDirtyPages = 0L
-        emptyPages = 0L
     }
 
     private fun cell(metric: String, scope: PerfScope, at: Long): PerfCell? {
@@ -156,7 +156,7 @@ internal class PerfCells(private val memory: PerfMemoryAccount?) {
 
     private fun createCell(key: PerfCellKey): PerfCell? {
         if (key.minute < retentionFrom || key.minute in evictedMinutes) {
-            expiredInputs++
+            lose("late_observation_expired", key.minute)
             return null
         }
         if (!mayAdd(key.minute)) return null
@@ -167,22 +167,17 @@ internal class PerfCells(private val memory: PerfMemoryAccount?) {
             }
     }
 
-    private fun mayAdd(at: Long): Boolean {
-        if (at < retentionFrom) {
-            expiredInputs++
-            return false
-        }
-        capacity.evictOldestBefore(at)?.let { evicted ->
+    private fun mayAdd(minute: Long): Boolean {
+        capacity.evictOldestBefore(minute)?.let { evicted ->
             expiredBefore = maxOf(
                 expiredBefore ?: Long.MIN_VALUE,
                 evicted + PerfObservationLimits.AGGREGATE_MINUTE_MS,
             )
         }
-        return when {
-            entries.size >= PerfObservationLimits.MAX_CELLS -> { dropped++; false }
-            memory?.reserve(PerfObservationLimits.AGGREGATE_CELL_BYTES) == false -> { dropped++; false }
-            else -> true
-        }
+        val fits = entries.size < PerfObservationLimits.MAX_CELLS &&
+            memory?.reserve(PerfObservationLimits.AGGREGATE_CELL_BYTES) != false
+        if (!fits) issues.mark("aggregate_overflow", minute)
+        return fits
     }
 
     private fun minute(at: Long): Long = Math.floorDiv(

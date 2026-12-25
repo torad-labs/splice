@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.turn.RoundText
 import splice.core.turn.TurnOutcome
 import splice.core.turn.Usage
+import splice.core.turn.noRequestUsage
 import splice.upstream.ToolSearchPolicy
 import splice.upstream.ToolSearchRound
 
@@ -83,9 +84,7 @@ internal class RoundSplice {
      *  and stamped nothing on a single-round failure with reported usage. */
     fun withFailureSalvage(outcome: TurnOutcome, acc: RoundUsage): TurnOutcome = when (outcome) {
         is TurnOutcome.Failure -> {
-            val terminal = outcome.partial?.usage?.takeUnless { it == Usage(reported = emptySet()) }
-                ?: outcome.salvagedUsage
-            val total = acc.plusTerminal(terminal)
+            val total = acc.plusTerminal(billOf(outcome))
             if (burned(total)) outcome.copy(salvagedUsage = total.toUsage()) else outcome
         }
         // An interceptor may have finished billed local continuations before the final stream
@@ -96,6 +95,35 @@ internal class RoundSplice {
         }
         is TurnOutcome.Success -> outcome
     }
+
+    /** [outcome] with [spent], the usage of the requests its round superseded, folded in before its own bill: the one
+     *  rule for an empty round asked again and a disallowed tool call answered. A failed round that left a partial
+     *  carries the whole bill there, because [withFailureSalvage] and the re-anchor loop read the partial first:
+     *  usage put beside it, on salvagedUsage, was dropped whenever the round reported its own. */
+    fun billedAfter(spent: Usage?, outcome: TurnOutcome): TurnOutcome {
+        if (spent == null) return outcome
+        return when (outcome) {
+            is TurnOutcome.Success -> outcome.copy(usage = spent.followedBy(outcome.usage))
+            is TurnOutcome.Failure -> {
+                val bill = spent.followedBy(billOf(outcome))
+                outcome.partial?.let { outcome.copy(partial = it.copy(usage = bill)) }
+                    ?: outcome.copy(salvagedUsage = bill)
+            }
+            is TurnOutcome.ClientAbandoned -> outcome.copy(salvagedUsage = spent.followedBy(outcome.salvagedUsage))
+        }
+    }
+
+    /** [outcome] with its bill in one place. The raw-round accounting adds a failure's partial usage and its salvaged
+     *  usage, and the chat dialect reports the same usage on both, which counted that round twice. */
+    fun billedOnce(outcome: TurnOutcome): TurnOutcome {
+        if (outcome !is TurnOutcome.Failure) return outcome
+        val partial = outcome.partial ?: return outcome
+        return outcome.copy(partial = partial.copy(usage = billOf(outcome)), salvagedUsage = noRequestUsage)
+    }
+
+    /** What a failed round was billed: its partial's report, or what was salvaged on it when the partial has none. */
+    private fun billOf(failure: TurnOutcome.Failure): Usage =
+        failure.partial?.usage?.takeUnless { it == Usage(reported = emptySet()) } ?: failure.salvagedUsage
 
     private fun burned(total: RoundUsage): Boolean =
         total.reported.isNotEmpty() || total.origin.history.absorbed.rounds > 0 || total.origin.history.cutRounds > 0 ||

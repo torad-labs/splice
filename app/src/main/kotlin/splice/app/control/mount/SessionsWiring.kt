@@ -3,6 +3,7 @@
 // SessionsMount so each capability's routes sit in their own mount and read the same instances.
 package splice.app.control.mount
 
+import splice.app.control.LiveBooks
 import splice.app.control.ManagedHead
 import splice.app.control.SessionAccountLabels
 import splice.app.control.SessionHeadAdapter
@@ -59,7 +60,7 @@ import splice.upstream.memory.JvmHeap
 /** [routes] is null when no session registry is wired, and every mount built over it then registers nothing. */
 internal class SessionsWiring(
     sessions: SessionSource?,
-    private val heads: Map<String, ManagedHead>,
+    heads: Map<String, ManagedHead>,
     config: ConfigService,
     private val ports: SessionMountPorts,
     log: LogSink,
@@ -76,7 +77,8 @@ internal class SessionsWiring(
         return ProjectSessions(sessions, historyIndex, historyRoots, viewEnabled)
     }
 
-    private val perfFacts = SessionPerfFacts(heads, ports)
+    private val books = LiveBooks(heads, ports)
+    private val perfFacts = SessionPerfFacts(heads, books, ports)
 
     /** The launch records splice-launch writes: a session started from the person's own tmux names its pane there. */
     private val launchOwners = LaunchOwners(config.statePaths.stateDir)
@@ -122,7 +124,7 @@ internal class SessionsWiring(
             SessionWakePolicy(
                 TranscriptLimitEnding(config, reader, roots),
                 pooled = SessionHeadPooled { head ->
-                    (heads[head]?.authSurface?.accountPool?.view(null)?.accounts?.size ?: 0) > 1
+                    (books.all()[head]?.accounts?.view(null)?.accounts?.size ?: 0) > 1
                 },
             ),
             observers = SessionWakeObservers(perfFacts::observe),
@@ -155,7 +157,7 @@ internal class SessionsWiring(
             ConfigSessionSettings(config),
             ActivitySource { ports.activity },
             teams = TeamSource { ports.teams },
-            facts = perfFacts.rowFacts(SessionAccountLabels(heads, ports), moves),
+            facts = perfFacts.rowFacts(SessionAccountLabels(books, ports), moves),
         )
     }
 

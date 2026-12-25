@@ -21,15 +21,50 @@ class UpgradeDaemonRestartTest {
     private var reads = ArrayDeque<InflightRead>()
     private var unreadAtRestart = -1
     private var verbRestarts = 0
+    private var unitRestarts = 0
 
-    /** A unit that runs [unitJar] and is active when [active]; its restart records what was still unread. */
+    /** What /health says, whether systemd delivers the signal for a next daemon, whether the launcher answers it, and
+     *  whether that daemon's heads come up. */
+    private var serving = DaemonHealth(VERSION, ready = true)
+    private var signals = true
+    private var rolls = true
+    private var rolledReady = true
+
+    /** How many more looks find a daemon that handed over still running. */
+    private var predecessorLooks = 0
+    private var predecessorAtRestart = -1
+
+    /** A unit that runs [unitJar] and is active when [active]; what replaces its daemon, the signal to its launcher or
+     *  its whole restart, records what was still unread. */
     private fun process(unitJar: Path, active: Boolean) = UpgradeProcess { cmd, _ ->
         when (cmd.getOrNull(2)) {
             "show" -> UpgradeExit(0, "java -jar $unitJar daemon")
             "is-active" -> UpgradeExit(0, if (active) "active\n" else "inactive\n")
-            "restart" -> UpgradeExit(0, "").also { unreadAtRestart = reads.size }
+            "kill" -> signalled()
+            "restart" -> UpgradeExit(0, "").also {
+                unitRestarts++
+                predecessorAtRestart = predecessorLooks
+                replaced(pid = 303L)
+            }
             else -> UpgradeExit(0, "")
         }
+    }
+
+    private fun signalled(): UpgradeExit {
+        if (signals && rolls) replaced(pid = 202L, ready = rolledReady)
+        return UpgradeExit(if (signals) 0 else 1, "")
+    }
+
+    private fun replaced(pid: Long, ready: Boolean = true) {
+        unreadAtRestart = reads.size
+        serving = DaemonHealth(VERSION, ready = ready, pid = pid, launcher = "shim-35")
+    }
+
+    /** An install that activated a release whose launcher is shim-35 under a daemon that [launcher] started. */
+    private fun activated(home: Path, launcher: String): Path {
+        Files.writeString(home.resolve("splice-launch"), "#!/bin/sh\nSPLICE_SHIM_VERSION=\"shim-35\"\n")
+        serving = DaemonHealth("0.7.3", ready = true, pid = 101L, launcher = launcher)
+        return home.resolve("splice.jar")
     }
 
     private fun daemon(jar: Path, active: Boolean = true) = UpgradeDaemon(
@@ -41,7 +76,7 @@ class UpgradeDaemonRestartTest {
             unreadAtRestart = reads.size
             true
         },
-        status = DaemonStatusRead(health = { DaemonHealth(VERSION, ready = true) }),
+        status = DaemonStatusRead(health = { serving }, alive = { pid -> pid == 101L && predecessorLooks-- > 0 }),
         pacing = UpgradePacing(pollMs = 1, confirmPollMs = 1),
         userUnit = "splice.service",
     )
@@ -60,11 +95,65 @@ class UpgradeDaemonRestartTest {
 
     @Test
     fun `default unit restart hands over at once when only hands_over heads are compacting`(@TempDir home: Path) {
-        val jar = home.resolve("splice.jar")
+        val jar = activated(home, launcher = "shim-35")
         reads = ArrayDeque(listOf(compaction, compaction))
         val actual = daemon(jar).restart(jar, RestartTarget(VERSION), now = false, waitAll = false)
         assertEquals(DaemonRestarted.Serving, actual)
         assertEquals(1, unreadAtRestart, "default unit restart should not wait on hands_over heads: $lines")
+        assertEquals(0, unitRestarts, "the daemon hands over, so the unit is not restarted whole: $lines")
+    }
+
+    /** A launcher from another build cannot start the next daemon beside its own, so the unit stops whole and a
+     *  compaction on any head would be cut. */
+    @Test
+    fun `an upgrade that changes the launcher waits for every compaction before the unit restarts`(
+        @TempDir home: Path,
+    ) {
+        val jar = activated(home, launcher = "shim-34")
+        reads = ArrayDeque(listOf(compaction, compaction))
+        val actual = daemon(jar).restart(jar, RestartTarget(VERSION), now = false)
+        assertEquals(DaemonRestarted.Serving, actual)
+        assertEquals(1 to 0, unitRestarts to unreadAtRestart, "the unit restarted over a compaction: $lines")
+        assertTrue(lines.any { it.contains("waiting for 1 compaction (claudex") }, "$lines")
+    }
+
+    @Test
+    fun `a hand-over that did not complete waits for every compaction before the unit restarts whole`(
+        @TempDir home: Path,
+    ) {
+        val jar = activated(home, launcher = "shim-35")
+        rolls = false
+        reads = ArrayDeque(listOf(compaction, compaction, compaction))
+        val actual = daemon(jar).restart(jar, RestartTarget(VERSION), now = false)
+        assertEquals(DaemonRestarted.Serving, actual)
+        assertEquals(1 to 0, unitRestarts to unreadAtRestart, "the unit restarted over a compaction: $lines")
+    }
+
+    /** The daemon that handed over closed its control server, so no read of /api/heads shows the compaction it kept. */
+    @Test
+    fun `a next daemon that never gets ready is not stopped while the previous one finishes its answers`(
+        @TempDir home: Path,
+    ) {
+        val jar = activated(home, launcher = "shim-35")
+        rolledReady = false
+        predecessorLooks = 3
+        val actual = daemon(jar).restart(jar, RestartTarget(VERSION), now = false)
+        assertEquals(DaemonRestarted.Serving, actual)
+        assertEquals(1, unitRestarts, "$lines")
+        assertTrue(predecessorAtRestart <= 0, "the unit restarted over the previous daemon's answers: $lines")
+        assertTrue(lines.any { "waiting for the previous daemon (pid 101)" in it }, "$lines")
+    }
+
+    @Test
+    fun `a signal systemd could not deliver waits for every compaction before the unit restarts whole`(
+        @TempDir home: Path,
+    ) {
+        val jar = activated(home, launcher = "shim-35")
+        signals = false
+        reads = ArrayDeque(listOf(compaction, compaction, compaction))
+        val actual = daemon(jar).restart(jar, RestartTarget(VERSION), now = false)
+        assertEquals(DaemonRestarted.Serving, actual)
+        assertEquals(1 to 0, unitRestarts to unreadAtRestart, "the unit restarted over a compaction: $lines")
     }
 
     @Test

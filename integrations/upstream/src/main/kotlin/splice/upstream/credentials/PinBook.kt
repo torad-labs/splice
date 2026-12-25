@@ -51,6 +51,14 @@ internal class PinBook {
         if (sessionId == null) head = null else sessions.remove(sessionId)
     }
 
+    /** Drops every pin on [label], whose login the person removed. */
+    @Synchronized
+    fun forget(label: String) {
+        if (head == label) head = null
+        sessions.values.removeAll(setOf(label))
+        pinnedOver.remove(label)
+    }
+
     /** What [sessionId] is pinned to: its own pin, else the head's. A null session sees the head's only. */
     @Synchronized
     fun forSession(sessionId: String?): String? = sessionId?.let(sessions::get) ?: head
@@ -82,8 +90,9 @@ internal class PinBook {
     /** Lets go of every pin whose login reads a limit it was not pinned over, and tells [changed] whenever a pin let go
      *  or what one is pinned over shrank, inside this lock, so two changes are saved in the order they happened. A
      *  limit that clears leaves what the pin is pinned over, so its return is a new reading. A login the pool does not
-     *  hold now keeps its pin until it is back. It reads each login's last observation, not a new one: the caller reconciles after observing
-     *  account usage or before selecting an account. Mere previews never persist policy changes. */
+     *  hold now keeps its pin until it is back, unless the person removed it ([forget]). It reads each login's last
+     *  observation, not a new one: the caller reconciles after observing account usage or before selecting an account.
+     *  Mere previews never persist policy changes. */
     @Synchronized
     fun letGo(accounts: Map<String, PoolAccount>, at: Long) {
         val pinned = pinnedLabels()

@@ -67,6 +67,7 @@ internal class CodeModeOutcomeAccumulator {
                 outputShape = listOf(prior.shape.outputShape, latest.shape.outputShape)
                     .filter(String::isNotEmpty)
                     .joinToString("; "),
+                callCut = latest.shape.callCut,
             ),
             handoffs = latest.handoffs.copy(
                 reasoningEnvelopes = prior.handoffs.reasoningEnvelopes + latest.handoffs.reasoningEnvelopes,

@@ -12,7 +12,6 @@ package splice.upstream.transport
 import splice.core.failure.FailureCause
 import splice.core.failure.FailureEvidence
 import splice.core.usage.PlanLimit
-import splice.core.wire.NativeReply
 
 /** The sealed vocabulary of an upstream call's endings that are neither a delivered round nor a decision the
  *  loop makes (the whole-turn wait is [UpstreamPost.TurnWaitExhausted]). */
@@ -79,8 +78,6 @@ public class UpstreamFailed(
      *  thing that crosses to the turn's ending, which records a plan-limit outcome and speaks the reset.
      *  Null for every other failure, a burst 429 with no named reset included. */
     public val planLimit: PlanLimit? = null,
-    /** The provider's own 429, relayed whole to a client that reads it natively (the passthrough dialect). */
-    public val native: NativeReply? = null,
     /** A hold on [cause] that ended without the turn going on (failure-handling slice 5): the turn ends as it. */
     public val outlasted: FailureCause.Splice.HoldOutlasted? = null,
 ) : UpstreamEnding() {

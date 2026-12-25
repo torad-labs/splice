@@ -17,6 +17,7 @@ import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.perf.OutcomeTag
+import splice.core.topology.LaunchDoor
 import splice.sessions.http.SessionEnding
 import splice.sessions.registry.SessionRoute
 import java.nio.file.Path
@@ -104,6 +105,24 @@ class SessionWakeTest {
             ),
             rig.logged,
         )
+    }
+
+    /** A door session names no head, so its record alone never says whose limit it waits on: its newest ending does. */
+    @Test
+    fun `a new login releases the door session its provider stopped, and not one another provider stopped`(
+        @TempDir dir: Path,
+    ) {
+        val door = SessionRoute.Door(LaunchDoor("claude", "http://127.0.0.1:3096/door", machine = null))
+        val rig = WakeRig(dir) { NOW }
+        mapOf("a" to "claude", "elsewhere" to "codex").forEach { (id, provider) ->
+            rig.listed += WakeRig.session(id, route = door)
+            rig.endings[id] = ending(OutcomeTag.PLAN_LIMIT, provider)
+        }
+
+        join(rig, dir)
+
+        assertEquals(listOf("a"), rig.woken)
+        assertEquals(listOf("[session-wake] released a on claude"), rig.logged)
     }
 
     private fun ending(outcome: OutcomeTag, head: String) = SessionEnding(outcome.wire, "one", null, ENDED, head)

@@ -299,7 +299,7 @@ class NoRequestAccountingTest(@param:TempDir private val tmp: Path) {
             try {
                 WsAttemptTiming(drive.perf).sendAccepted()
                 drive.recordRawRound(TurnOutcome.ClientAbandoned())
-                rig.stamp.stampKnownOnCancellation(drive)
+                rig.stamp.stampKnown(drive)
                 rig.telemetry.recordPerf(drive, OutcomeTag.CLIENT_ABORT.wire)
                 assertTrue(AsyncFileIo.awaitFile(rig.perfFile))
                 val row = counters(rig.perfFile)
@@ -705,7 +705,7 @@ class TurnUsageStampTest {
                     .plusRound(Usage(inputTokens = 150, outputTokens = 5))
                     .toUsage()
                 rig.stamp.stampSuccess(resumed, success(total))
-                rig.stamp.stampKnownOnCancellation(resumed)
+                rig.stamp.stampKnown(resumed)
                 assertEquals(12L, rig.usageStore.readState().outputTokens5h)
                 assertEquals(12L, resumed.perf.snapshot().counters[PerfKeys.OUT_TOKENS])
             } finally {
@@ -818,7 +818,7 @@ class TurnUsageStampTest {
         try {
             // Nothing recorded, nothing stamped — the new counter must not appear as a confident 0 on a
             // turn that never reported usage at all, for the same reason the other three do not.
-            rig.stamp.stampKnownOnCancellation(drive)
+            rig.stamp.stampKnown(drive)
 
             val counters = drive.perf.snapshot().counters
             assertTrue(PerfKeys.CACHE_WRITE_TOKENS !in counters, counters.toString())
@@ -859,7 +859,7 @@ class TurnUsageStampTest {
                     ),
                 )
 
-                rig.stamp.stampKnownOnCancellation(drive)
+                rig.stamp.stampKnown(drive)
 
                 val counters = drive.perf.snapshot().counters
                 assertEquals(70_000L, counters[PerfKeys.IN_TOKENS], "input is the latest completed raw round")

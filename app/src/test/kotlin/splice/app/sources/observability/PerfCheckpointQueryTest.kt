@@ -124,7 +124,6 @@ class PerfCheckpointQueryTest {
                 assertEquals(HttpStatusCode.OK, actual.status)
                 val body = actual.bodyAsText()
                 assertFalse(body.contains("memory_busy"), body)
-                assertFalse(body.contains("checkpoint_dropped"), body)
                 val series = Json.parseToJsonElement(body).jsonObject.getValue("series").jsonArray
                 val count = series.sumOf { row ->
                     row.jsonObject.getValue("metrics").jsonObject.values.sumOf { metric ->

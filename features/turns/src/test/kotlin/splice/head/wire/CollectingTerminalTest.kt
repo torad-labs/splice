@@ -103,6 +103,22 @@ class CollectingTerminalTest {
         assertEquals("error", t.responseBody()["type"]?.jsonPrimitive?.content)
     }
 
+    @Test
+    fun `discard drops a round's blocks and keeps the round before it`() = runTest {
+        val t = terminal()
+        t.textDelta(t.openText(), "kept")
+        t.roundBegins()
+        t.textDelta(t.openText(), "cut")
+        t.inputJsonDelta(t.openTool(id = "toolu_1", name = "run"), "{\"a\":")
+        t.discard()
+        t.textDelta(t.openText(), "whole")
+        t.emitTerminal(hasToolUse = false, incomplete = false, usage = Usage())
+        assertEquals(200, t.httpStatus())
+        val texts = t.responseBody().getValue("content").jsonArray
+            .map { it.jsonObject["text"]?.jsonPrimitive?.content }
+        assertEquals(listOf("kept", "whole"), texts)
+    }
+
     // Sanity/contrast: a properly named tool_use is unaffected and still emits a clean terminal.
     @Test
     fun `a named tool_use still emits a clean terminal message`() = runTest {
@@ -116,6 +132,35 @@ class CollectingTerminalTest {
         val block = body["content"]!!.jsonArray.single().jsonObject
         assertEquals("tool_use", block["type"]?.jsonPrimitive?.content)
         assertEquals("run", block["name"]?.jsonPrimitive?.content)
+    }
+
+    // Goal: a buffered answer the output cap cut inside a call ends on the cap, as the streamed one does. It was failed
+    // as a torn tool, so the client re-sent a request that meets the same cap.
+    @Test
+    fun `a call the output cap cut is dropped and the answer ends at max_tokens`() = runTest {
+        val t = terminal()
+        t.textDelta(t.openText(), "writing it")
+        t.inputJsonDelta(t.openTool(id = "toolu_1", name = "Write"), "{\"path\":\"a")
+        t.emitTerminal(hasToolUse = false, incomplete = true, usage = Usage())
+        assertEquals(200, t.httpStatus())
+        val body = t.responseBody()
+        assertEquals("max_tokens", body["stop_reason"]?.jsonPrimitive?.content)
+        val types = body.getValue("content").jsonArray.map { it.jsonObject["type"]?.jsonPrimitive?.content }
+        assertEquals(listOf("text"), types)
+    }
+
+    // Goal: a call the cap cut before its first argument never reaches the client as a runnable call with input {}.
+    @Test
+    fun `a call the output cap cut before its first argument is dropped too`() = runTest {
+        val t = terminal()
+        t.textDelta(t.openText(), "writing it")
+        t.openTool(id = "toolu_1", name = "Write")
+        t.emitTerminal(hasToolUse = false, incomplete = true, usage = Usage())
+        assertEquals(200, t.httpStatus())
+        val body = t.responseBody()
+        assertEquals("max_tokens", body["stop_reason"]?.jsonPrimitive?.content)
+        val types = body.getValue("content").jsonArray.map { it.jsonObject["type"]?.jsonPrimitive?.content }
+        assertEquals(listOf("text"), types)
     }
 
     @Test

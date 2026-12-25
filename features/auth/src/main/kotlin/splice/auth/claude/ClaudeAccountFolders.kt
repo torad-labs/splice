@@ -17,6 +17,8 @@
 // one sign-in can never write another account's folder, and adding an account never replaces a login.
 package splice.auth.claude
 
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import splice.accounts.OWN_SIGN_IN_LABEL
 import splice.accounts.claude.ClaudeAccountIdentity
 import splice.core.auth.AccountDisplayName
@@ -28,6 +30,9 @@ import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.storage.io.SecureFile
 import splice.upstream.credentials.AccountLabelPolicy
+import splice.upstream.credentials.CredentialLock
+import splice.upstream.credentials.CredentialRefresh
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
@@ -47,6 +52,10 @@ private const val ACCOUNTS_DIR = "claude-accounts"
 // why: a landing folder sits under a sibling root, so a half-finished sign-in is never read as an account and the
 // real folder is written only after the account is proven.
 private const val PENDING_DIR = "claude-accounts-pending"
+
+// why: what a sign-in says when Claude Code finished it and Anthropic did not say whose account it is.
+private const val SIGN_IN_ACCOUNT_UNCONFIRMED =
+    "Anthropic did not answer when splice asked whose account this is, so it was not added. Sign in again in a minute"
 
 /** Where an added account's files live, and what a head or a label may be called. One place, because
  *  every read and every write below goes through it: a name that does not pass [names] or [label] never reaches the
@@ -186,13 +195,15 @@ public class ClaudeAccountFolders(
     }
 
     /** Proves a completed native sign-in with that pending folder's own captured credential. */
-    public suspend fun verify(pending: ClaudePendingAccount): Unit = facts.refresh(pending.directory)
+    public suspend fun verify(pending: ClaudePendingAccount): Unit = facts.prove(pending.directory)
 
     /** Files a finished sign-in as [ClaudePendingAccount.label], or refuses it. The pending folder is gone either
      *  way; only this label's own folder is ever written, and only once the account is proven new to this head. */
-    public fun land(pending: ClaudePendingAccount): ClaudeAccountLanding = try {
+    public suspend fun land(pending: ClaudePendingAccount): ClaudeAccountLanding = try {
         val identity = facts.identity(pending.directory)
         when {
+            identity == null && facts.unanswered(pending.directory) ->
+                ClaudeAccountLanding.Unreadable(SIGN_IN_ACCOUNT_UNCONFIRMED)
             identity == null -> ClaudeAccountLanding.Unreadable("the sign-in recorded no account")
             facts.token(pending.directory) == null ->
                 ClaudeAccountLanding.Unreadable("the sign-in recorded no credential")
@@ -205,13 +216,17 @@ public class ClaudeAccountFolders(
     /** Takes [label] off [head]: only that label's own folder is deleted, and only when it is one this store owns.
      *  The caller's own sign-in is refused BY NAME rather than treated as a missing account, because that one is the
      *  person's real Claude Code login and splice has never held it. */
-    internal fun remove(head: String, label: String): ClaudeAccountRemoval {
+    internal suspend fun remove(head: String, label: String): ClaudeAccountRemoval {
         if (label == OWN_SIGN_IN_LABEL) return ClaudeAccountRemoval.OwnSignIn
         val owned = paths.label(label) && paths.names(head)
         val directory = if (owned) paths.account(head, label) else null
         if (directory == null || !Files.isDirectory(directory)) return ClaudeAccountRemoval.NotFound
         changes?.withdraw(head, label)
-        discard(directory)
+        try {
+            settled(directory) { discard(directory) }
+        } catch (failure: IOException) {
+            HandledFailures.record("auth.claude_account_folders.remove", failure, log)
+        }
         changes?.completeWithdrawal(head, label)
         val gone = !Files.exists(directory)
         // The journal says when a login left: on Nov 12, 2026 one was gone 18 seconds later, and
@@ -250,7 +265,7 @@ public class ClaudeAccountFolders(
      *  ([ClaudePoolChanges.signedIn]): the person just finished a sign-in for that account, which is the one act a
      *  blocked card's menu offers, so it never ends with the card still held (Nov 11, 2026: a person signed in again
      *  because the card said it was blocked). */
-    private fun file(pending: ClaudePendingAccount, identity: ClaudeAccountIdentity): ClaudeAccountLanding {
+    private suspend fun file(pending: ClaudePendingAccount, identity: ClaudeAccountIdentity): ClaudeAccountLanding {
         val added = accounts(pending.head)
         val same = added.firstOrNull { it.identity?.uuid == identity.uuid }
         val other = added.firstOrNull { it.label == pending.label }?.identity
@@ -284,19 +299,29 @@ public class ClaudeAccountFolders(
     /** Puts the pending sign-in's two files in [label]'s own folder, owner-only. The account record lands first and
      *  the credential last, so an interrupted move leaves a folder [read] reports unreadable rather than an account
      *  with another account's token. [addedAt] is the original time when this label is being signed in again. */
-    private fun move(pending: ClaudePendingAccount, addedAt: Long) {
+    private suspend fun move(pending: ClaudePendingAccount, addedAt: Long) {
         val directory = paths.account(pending.head, pending.label)
-        Files.createDirectories(directory)
-        val displayName = facts.displayName(directory.resolve(RECORD_FILE))
-        SecureFile.writeAtomic0600(directory.resolve(RECORD_FILE), ClaudeAccountRecord(addedAt, displayName).wire())
-        SecureFile.writeAtomic0600(
-            directory.resolve(CLAUDE_JSON_FILE),
-            Files.readString(pending.directory.resolve(CLAUDE_JSON_FILE)),
-        )
-        SecureFile.writeAtomic0600(
-            directory.resolve(CREDENTIALS_JSON),
-            Files.readString(pending.directory.resolve(CREDENTIALS_JSON)),
-        )
+        settled(Files.createDirectories(directory)) {
+            val displayName = facts.displayName(directory.resolve(RECORD_FILE))
+            SecureFile.writeAtomic0600(directory.resolve(RECORD_FILE), ClaudeAccountRecord(addedAt, displayName).wire())
+            SecureFile.writeAtomic0600(
+                directory.resolve(CLAUDE_JSON_FILE),
+                Files.readString(pending.directory.resolve(CLAUDE_JSON_FILE)),
+            )
+            SecureFile.writeAtomic0600(
+                directory.resolve(CREDENTIALS_JSON),
+                Files.readString(pending.directory.resolve(CREDENTIALS_JSON)),
+            )
+        }
+    }
+
+    /** Runs [change] on an account's [directory] under the lock its renewals hold (ClaudeFolderAuth): a renewal already
+     *  in flight writes first, so it neither recreates a removed login nor writes over a new sign-in. Once begun it
+     *  finishes, so a cancelled request leaves no account half removed or half filed. */
+    private suspend fun settled(directory: Path, change: CredentialRefresh<Unit>) {
+        withContext(NonCancellable) {
+            CredentialLock.withLock(directory.resolve(CREDENTIALS_JSON), log = log, block = change)
+        }
     }
 
     /** Every label of [head] that has a folder, each with its account or null when the folder is not readable as

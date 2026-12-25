@@ -27,6 +27,7 @@ import splice.lifecycle.units.UpgradeUnits
 import splice.lifecycle.upgrade.aftercare.AFTERCARE_AUTO_FLAG
 import splice.lifecycle.upgrade.aftercare.AFTERCARE_FLAG
 import splice.lifecycle.upgrade.aftercare.UpgradeAftercare
+import splice.topology.TopologyStatePaths
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -111,7 +112,7 @@ internal class UpgradeCommand(
         val answer = if (parsed.rollback && parsed.to != null) {
             Upgraded.Refused("--rollback takes no --to: it repoints at the previous release only")
         } else {
-            lock.held { if (parsed.rollback) rollback(parsed) else upgradeTo(parsed) }
+            lock.held { activate(parsed) }
         }
         return when (answer) {
             is Upgraded.Ok -> answer.value
@@ -120,6 +121,15 @@ internal class UpgradeCommand(
                 output.line("${YELLOW}nothing activated$RESET: ${layout.installedVersion()} stays installed")
                 false
             }
+        }
+    }
+
+    private fun activate(a: UpgradeArgs): Upgraded<Boolean> {
+        val moved = daemon.movedServer(layout.liveJar, TopologyStatePaths(env).onDisk()?.server?.address)
+        return when {
+            moved != null -> Upgraded.Refused(moved)
+            a.rollback -> rollback(a)
+            else -> upgradeTo(a)
         }
     }
 
@@ -234,8 +244,8 @@ internal class UpgradeCommand(
 
     /** [version] was activated and failed its checks: [installed] is activated again with its original `previous`,
      *  any displaced folder restored, and restarted at once, since the wait for turns was already taken. A release
-     *  that came up and failed is recorded as refused; one that never reached the daemon serving (another one still
-     *  answers, a daemon started by hand) is not its own fault. */
+     *  that came up and failed, or that its launcher gave up on, is recorded as refused; one that never reached the
+     *  daemon serving (another one still answers, a daemon started by hand) is not its own fault. */
     private fun putBack(
         version: String,
         installed: String,
@@ -326,6 +336,7 @@ internal class UpgradeCommand(
      *  heads ready AND the doctor is green. Both verdicts count; neither is only printed. */
     private fun finish(target: RestartTarget, from: String, now: Boolean, waitAll: Boolean): Finished {
         val version = target.version
+        val activated = layout.installedVersion()
         val supervisor = daemon.supervisorBefore(layout.liveJar)
         daemonUnit.refresh(layout.liveJar)
         val restart = daemon.restart(layout.liveJar, target, now, waitAll)
@@ -334,7 +345,15 @@ internal class UpgradeCommand(
         val green = daemon.doctor(java, layout.liveJar)
         if (!green) output.line("  $RED✗$RESET ${"doctor".padEnd(UPGRADE_PAD)} red on $version (from $from)")
         val passed = restart is DaemonRestarted.Serving && green
-        return if (passed) Finished.Passed else Finished.Failed(restart !is DaemonRestarted.StillOld, supervisor)
+        // The launcher puts the release before it back once this one has crashed over and over, and that older daemon
+        // is then the one that answers.
+        val crashed = layout.installedVersion() != activated
+        if (crashed) {
+            val label = "crashed".padEnd(UPGRADE_PAD)
+            output.line("  $RED✗$RESET $label $activated kept crashing, so its launcher put the release before it back")
+        }
+        val atFault = crashed || restart !is DaemonRestarted.StillOld
+        return if (passed) Finished.Passed else Finished.Failed(atFault, supervisor)
     }
 
     private fun restartRestored(installed: String, from: String, verdict: Finished.Failed) {

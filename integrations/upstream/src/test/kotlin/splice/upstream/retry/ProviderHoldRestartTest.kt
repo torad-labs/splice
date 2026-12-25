@@ -12,7 +12,6 @@ import splice.core.usage.PlanLimit
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.core.util.WallClock
-import splice.core.wire.NativeReply
 import splice.upstream.RetryNotice
 import java.nio.file.Files
 import java.nio.file.Path
@@ -41,7 +40,7 @@ class ProviderHoldRestartTest {
 
     /** The limit a turn ended on, as the post's ending records it on the login (RetryEndings). */
     private fun RateLimitCooldown.refused(lift: Lift) = limitLeft(
-        LimitLeft(lift = lift, pushbackMs = null, planLimit = null, native = null, pooled = false),
+        LimitLeft(lift = lift, pushbackMs = null, planLimit = null, pooled = false),
         RetryNotice {},
     )
 
@@ -84,7 +83,7 @@ class ProviderHoldRestartTest {
     fun `a pooled retry hint excludes locally without creating or replacing a persisted reset`(@TempDir dir: Path) {
         val delay = 61_000_000L
         val hint = Lift.At(Instant.ofEpochMilli(wall + delay), true, LiftSource.RETRY_AFTER)
-        val left = LimitLeft(hint, delay, planLimit = null, native = null, pooled = true)
+        val left = LimitLeft(hint, delay, planLimit = null, pooled = true)
         val first = boot(dir)
 
         first.limitLeft(left, RetryNotice {})
@@ -134,10 +133,8 @@ class ProviderHoldRestartTest {
         val accepted = first.acceptance()
         val resetAt = wall / MS + SIX_DAYS_S
         val plan = PlanLimit("seven_day", resetAt)
-        val reply = NativeReply("synthetic refusal", emptyMap())
         first.refused(weeklyLift(resetAt))
         first.planHold.hold(plan, RetryNotice { })
-        first.rateLimitReply = reply
 
         accepted()
 
@@ -145,8 +142,6 @@ class ProviderHoldRestartTest {
         val restarted = boot(dir)
         assertEquals(resetAt * MS - wall, restarted.providerUnavailableForMs())
         assertEquals(plan, restarted.planHold.live())
-        assertEquals(reply, restarted.rateLimitReply)
-        assertTrue(restarted.remainingMs() > 0L, "retained native facts restore their bounded refusal")
     }
 
     @Test

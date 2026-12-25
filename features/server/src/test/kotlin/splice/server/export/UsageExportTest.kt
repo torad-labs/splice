@@ -8,6 +8,7 @@ import com.sun.net.httpserver.HttpServer
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -106,6 +107,24 @@ internal class UsageExportTest {
         Files.delete(hour)
         export.now()
         assertEquals(listOf("ann@example.com", "cy@example.com"), people(hour.readText()))
+    }
+
+    @Test
+    fun `an hour from months ago is exported beside today's, each with its own rows`() = runBlocking {
+        val out = home.resolve("out")
+        val ledger = ledger(
+            row("2026-03-02T10:05:00Z", "ann@example.com"),
+            row("2026-11-16T14:05:00Z", "bob@example.com"),
+            row("2026-03-02T10:40:00Z", "cy@example.com"),
+        )
+
+        val answer = export(ServerExport(to = "file://$out"), ledger).now()
+
+        assertEquals("3", (answer as ServerAnswer.Done).body.getValue("rows").jsonPrimitive.content)
+        val march = out.resolve("splice-usage/2026/03/02/10.jsonl").readText()
+        assertEquals(listOf("ann@example.com", "cy@example.com"), people(march))
+        val november = out.resolve("splice-usage/2026/11/16/14.jsonl").readText()
+        assertEquals(listOf("bob@example.com"), people(november))
     }
 
     @Test

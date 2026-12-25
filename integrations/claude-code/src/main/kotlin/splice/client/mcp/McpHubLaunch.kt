@@ -215,6 +215,7 @@ public class McpHubLaunch(
                     putJsonObject(name) {
                         put("type", "http")
                         put("url", "http://$HUB_FRONT_HOST:$frontPort/mcp/$name")
+                        put("timeout", sharing.callTimeout())
                         putJsonObject("headers") {
                             put("Authorization", "Bearer $key")
                             put(HUB_LAUNCH_HEADER, id)

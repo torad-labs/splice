@@ -28,6 +28,7 @@ import splice.hub.http.UNAUTHORIZED
 import splice.hub.http.UNAVAILABLE
 import splice.hub.io.Clock
 import splice.hub.io.Ids
+import splice.hub.io.Loop
 import splice.hub.lifecycle.Daemon
 import splice.hub.lifecycle.HubFiles
 import splice.hub.lifecycle.Links
@@ -77,6 +78,14 @@ class Hub(
         }
 
     fun inFlight(): Int = relay.inFlight
+
+    /** The front exits after this, so each answer already begun ends in words, whether its call is at a holder or still
+     *  waits for one. */
+    fun stop(loop: Loop) {
+        stopping = true
+        loop.all().filterIsInstance<HttpConn>().forEach { it.failAnswer(FRONT_STOPPED) }
+        save()
+    }
 
     /** A stream carried across an exec, back on its session. */
     fun adoptStream(conn: HttpConn) {
@@ -181,6 +190,7 @@ class Hub(
                 sessions.remove(session.id)
                 session.stream?.close()
             }
+        replacements.pruneRoutes(sessions.values.map { it.route.key() }.toSet())
         sessions.values.forEach { it.stream?.push(": keepalive\n\n") }
         holders.links.touch(relay.busy)
         save()
@@ -221,14 +231,14 @@ internal class HubHttp(
         }
         val bound = session?.takeIf { it.route.server == server }
             ?: return conn.reply(NOT_FOUND, Rpc.error(msg[Rpc.ID] ?: JsonNull, "no such session; initialize again"))
-        dispatch(conn, bound, msg)
+        dispatch(conn, req, bound, msg)
     }
 
-    private fun dispatch(conn: HttpConn, session: Session, msg: JsonObject) {
+    private fun dispatch(conn: HttpConn, req: Request, session: Session, msg: JsonObject) {
         val method = Rpc.str(msg, Rpc.METHOD)
         val id = msg[Rpc.ID]
         when {
-            method != null && id != null -> request(conn, session, msg, method, id)
+            method != null && id != null -> request(conn, req, session, msg, id)
             method != null -> notification(conn, session, msg, method)
             id != null -> answer(conn, session, msg, id)
             else -> conn.reply(BAD_REQUEST, Rpc.error(JsonNull, "neither a request, a notification nor an answer"))
@@ -267,8 +277,11 @@ internal class HubHttp(
         }
     }
 
-    private fun request(conn: HttpConn, session: Session, msg: JsonObject, method: String, id: JsonElement) {
-        if (answeredImmediately(conn, session.route, method, id)) return
+    /** Forwards a session's request. A tools/call may run for minutes, and Claude Code gives up on a server it has
+     *  heard nothing from for 60 seconds, so its answer begins now, before the holder is even up. */
+    private fun request(conn: HttpConn, req: Request, session: Session, msg: JsonObject, id: JsonElement) {
+        if (answeredImmediately(conn, session.route, msg, id)) return
+        if (req.takesStream && Rpc.str(msg, Rpc.METHOD) == Rpc.TOOLS_CALL) conn.answerAsStream(id)
         routes.resolve(session.route) { unresolved ->
             if (unresolved == null) {
                 callResolved(conn, session, msg, id)
@@ -278,16 +291,17 @@ internal class HubHttp(
         }
     }
 
-    private fun answeredImmediately(conn: HttpConn, route: Route, method: String, id: JsonElement): Boolean {
+    private fun answeredImmediately(conn: HttpConn, route: Route, msg: JsonObject, id: JsonElement): Boolean {
+        val pinged = Rpc.str(msg, Rpc.METHOD) == "ping"
         val paused = holders.replacements.admissions.paused(route)
-        val cold = method == Rpc.TOOLS_LIST && holders.links.of(route)?.ready != true
+        val cold = Rpc.listsTools(msg) && holders.links.of(route)?.ready != true
         val kept = if (cold) files.listing(route.listing) else null
         when {
-            method == "ping" -> conn.reply(OK, Rpc.result(id, JsonObject(emptyMap())))
+            pinged -> conn.reply(OK, Rpc.result(id, JsonObject(emptyMap())))
             paused -> conn.reply(UNAVAILABLE, Rpc.error(id, DRAINING))
             kept != null -> conn.reply(OK, Rpc.result(id, kept))
         }
-        return method == "ping" || paused || kept != null
+        return pinged || paused || kept != null
     }
 
     private fun callResolved(conn: HttpConn, session: Session, msg: JsonObject, id: JsonElement) {
@@ -342,5 +356,7 @@ private const val DRAINING = "this MCP target is paused for a safe replacement d
 private const val SHORT = 8
 private const val KEEPALIVE = 25_000L
 private const val RELAY = "relay"
+private const val FRONT_STOPPED =
+    "the MCP hub front stopped before this call was answered; whether the tool ran is unknown and it was not replayed"
 private const val SESSION_ENDED = "the MCP session ended before it answered the server request"
 private const val SESSION_EXPIRED = "the MCP session expired before it answered the server request"

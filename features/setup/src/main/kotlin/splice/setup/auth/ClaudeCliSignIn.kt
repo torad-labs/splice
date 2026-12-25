@@ -33,6 +33,9 @@ private const val SIGNIN_POLL_INTERVAL_MS = 250L
 // why: caps how long `splice login <claude-head>` waits for a sign-in before giving up cleanly.
 private const val MAX_SIGNIN_MS = 10L * 60L * 1000L
 
+private const val DAEMON_SILENT =
+    "splice: the daemon stopped answering, so the sign-in could not be followed; `splice status` says how it is"
+
 private enum class PasteOutcome { SENT, REJECTED, EOF }
 
 internal class ClaudeCliSignIn(
@@ -62,28 +65,30 @@ internal class ClaudeCliSignIn(
         val tracker = PollTracker()
         var status: JsonObject? = initial
         val deadline = System.currentTimeMillis() + MAX_SIGNIN_MS
-        while (status != null && System.currentTimeMillis() < deadline) {
-            val terminal = checkTerminal(status)
-            if (terminal != null) return terminal
-            tracker.advance(status, port, key, headKey, id)
+        while (System.currentTimeMillis() < deadline) {
+            // A poll with no answer says nothing about the sign-in, which goes on in the daemon: it is asked again.
+            if (status != null) {
+                val terminal = checkTerminal(status)
+                if (terminal != null) return terminal
+                tracker.advance(status, port, key, headKey, id)
+            }
             ticker.awaitTick(SIGNIN_POLL_INTERVAL_MS)
             status = client.getJson("http://127.0.0.1:$port/api/auth/$headKey/login/$id", key)
         }
-        output.line("splice: sign-in timed out")
+        output.line(if (status == null) DAEMON_SILENT else "splice: sign-in timed out")
         return false
     }
 
-    private fun checkTerminal(status: JsonObject): Boolean? {
-        val state = JsonScalars.str(status, "state").orEmpty()
-        return when (state) {
-            "signed_in", "live_after_restart" -> {
-                val label = JsonScalars.str(status, "label")
-                output.line(if (label != null) "splice: signed in as $label" else "splice: signed in")
-                true
-            }
-            "failed" -> reportFailure(status)
-            else -> null
+    /** How the sign-in ended, or null while it is open. "restarting" is signed in: the daemon answers no further and
+     *  the next one holds the login. An answer with no state is the daemon refusing the poll. */
+    private fun checkTerminal(status: JsonObject): Boolean? = when (JsonScalars.str(status, "state")) {
+        "signed_in", "restarting", "live_after_restart" -> {
+            val label = JsonScalars.str(status, "label")
+            output.line(if (label != null) "splice: signed in as $label" else "splice: signed in")
+            true
         }
+        "failed", null -> reportFailure(status)
+        else -> null
     }
 
     private inner class PollTracker {

@@ -47,10 +47,10 @@ internal data class BridgedToolCall(
     val inputJson: String,
 )
 
-/** One tool result Desktop Chat returned in its follow-up `/v1/messages` request. */
+/** One tool result Desktop Chat returned in its follow-up `/v1/messages` request, its [content] as MCP items. */
 internal data class BridgedToolResult(
     val toolUseId: String,
-    val content: String,
+    val content: List<JsonObject>,
     val isError: Boolean,
 )
 
@@ -176,39 +176,39 @@ internal class DoorToolBridge : AutoCloseable {
     private fun handleToolCall(rpcId: JsonElement, params: JsonObject): JsonObject {
         val name = JsonScalars.str(params, "name").orEmpty()
         if (!hasRegisteredTool(name)) {
-            return DoorToolRpc.result(
-                rpcId,
-                DoorToolRpc.toolContent("Tool '$name' is not registered for this chat turn", isError = true),
-            )
+            return refused(rpcId, "Tool '$name' is not registered for this chat turn")
         }
         val args = params["arguments"] as? JsonObject ?: JsonObject(emptyMap())
         val id = "toolu_${UUID.randomUUID().toString().replace("-", "").take(TOOL_ID_CHARS)}"
         val future = CompletableFuture<BridgedToolResult>()
         if (!registry.registerCall(id, name, JsonWire.string(args), future)) {
-            return DoorToolRpc.result(
-                rpcId,
-                DoorToolRpc.toolContent("No active chat turn to execute tool '$name'", isError = true),
-            )
+            return refused(rpcId, "No active chat turn to execute tool '$name'")
         }
         val result = awaitResult(id, future)
         return DoorToolRpc.result(rpcId, DoorToolRpc.toolContent(result.content, result.isError))
     }
+
+    private fun refused(rpcId: JsonElement, reason: String): JsonObject =
+        DoorToolRpc.result(rpcId, DoorToolRpc.toolContent(listOf(DoorToolRpc.text(reason)), isError = true))
 
     private fun awaitResult(id: String, future: CompletableFuture<BridgedToolResult>): BridgedToolResult = try {
         future.get(TOOL_WAIT_SECONDS, TimeUnit.SECONDS)
     } catch (failure: InterruptedException) {
         HandledFailures.record("antigravity.door_tool_bridge.await_interrupted", failure)
         registry.removePending(id)
-        BridgedToolResult(id, "tool execution interrupted", isError = true)
+        failed(id, "tool execution interrupted")
     } catch (failure: TimeoutException) {
         HandledFailures.record("antigravity.door_tool_bridge.await_timeout", failure)
         registry.removePending(id)
-        BridgedToolResult(id, "timed out waiting for client tool result", isError = true)
+        failed(id, "timed out waiting for client tool result")
     } catch (failure: ExecutionException) {
         HandledFailures.record("antigravity.door_tool_bridge.await_execution", failure)
         registry.removePending(id)
-        BridgedToolResult(id, "tool execution failed", isError = true)
+        failed(id, "tool execution failed")
     }
+
+    private fun failed(id: String, reason: String): BridgedToolResult =
+        BridgedToolResult(id, listOf(DoorToolRpc.text(reason)), isError = true)
 }
 
 /** Coordinates atomic prompt-mailbox ownership and pending tool futures under one in-memory monitor. */
@@ -318,7 +318,7 @@ private class PromptRegistry {
 
     private fun failFutures(entries: List<Pair<String, CompletableFuture<BridgedToolResult>>>, reason: String) {
         for ((id, future) in entries) {
-            future.complete(BridgedToolResult(id, reason, isError = true))
+            future.complete(BridgedToolResult(id, listOf(DoorToolRpc.text(reason)), isError = true))
         }
     }
 

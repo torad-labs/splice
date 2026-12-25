@@ -2,7 +2,9 @@
 // session from the console, by its own id.
 //
 //   POST /api/sessions/{id}/say      {"text": "..."}  give the session a message, whole, as the person would type it
-//   POST /api/sessions/{id}/answer   {"choice": n}    press the numbered choice it is waiting on, 1 to 9
+//   POST /api/sessions/{id}/answer   {"choice": n}    press the numbered choice it is waiting on, 1 to 9; with the
+//                                    "label", the "asked" and the "panel" the page showed, only while the screen
+//                                    still shows them
 //   POST /api/sessions/{id}/stop                       stop the turn it is running, nothing else
 //   GET  /api/sessions/{id}/screen                     what its prompt asks, and the choices its client drew
 //
@@ -17,6 +19,9 @@ package splice.sessions.http
 
 import io.ktor.http.HttpStatusCode
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.booleanOrNull
@@ -36,6 +41,7 @@ import splice.sessions.http.Refusal.REFUSED
 import splice.sessions.http.teams.SessionDriver
 import splice.sessions.http.teams.TerminalSource
 import splice.sessions.prompt.ScreenChoices
+import splice.sessions.prompt.ScreenLine
 import splice.sessions.prompt.ScreenOffer
 import splice.sessions.registry.FeedbackDrafts
 
@@ -49,7 +55,7 @@ private const val SAY_NOT_OURS =
 private const val SCREEN_NOT_OURS =
     "splice did not start this session, so it cannot read its screen; look at the terminal it runs in"
 private const val ANSWER_CLOSED = "its terminal is closed, so nothing is being asked"
-private const val SCREEN_MOVED = "the screen no longer shows that choice where it was, so nothing was pressed"
+private const val SCREEN_MOVED = "the screen no longer shows what was answered, so nothing was pressed"
 private const val DRAFT_HELD = "its prompt already holds words, and a message would be sent with them"
 private const val DRAFT_UNREAD =
     "splice could not read its screen, so it cannot tell whether its prompt holds unsent words, and did nothing: "
@@ -57,6 +63,9 @@ private const val CHOICE_UNREAD =
     "splice could not read its screen, so it cannot see that choice is still there, and pressed nothing: "
 private const val SAY_CLOSED = "its terminal is closed, so nothing can be sent to it"
 private const val TERMINAL_REFUSED = "the terminal did not take it: "
+
+/** The name a read gives the prompt above the choices, which an answer sends back as it got it. */
+private const val PANEL = "panel"
 
 // why: how many monitors the panes share, so two acts in one pane never interleave and a pane splice will not see
 // again leaves nothing behind. Two panes that share a monitor only take turns.
@@ -134,11 +143,18 @@ public class SessionDrive(
 
     /** Answer what the session is waiting on as the person would: a numbered choice by its digit, and a menu drawn
      *  without numbers (the folder trust question) by moving the pointer from where the screen shows it, then
-     *  accepting. [label], when the page sends the words it showed, must still be that choice's words on the screen:
-     *  a screen that changed under the click is refused, never answered with whatever now sits at that place, and a
-     *  screen splice could not read is refused too, since nothing on it can be said to be where it was. The screen
-     *  is read inside the pane's turn, so the keys pressed are the ones the screen showed when they went. */
-    public fun answer(session: String, choice: Int, label: String? = null): JsonReply {
+     *  accepting. [label], [asked] and [panel], when the page sends the words and the prompt it showed, must still be
+     *  that choice's words, the words above the choices and the prompt on the screen: a screen that changed under the
+     *  click is refused, never answered with whatever now sits at that place, and a screen splice could not read is
+     *  refused too, since nothing on it can be said to be where it was. The screen is read inside the pane's turn, so
+     *  the keys pressed are the ones the screen showed when they went. */
+    public fun answer(
+        session: String,
+        choice: Int,
+        label: String? = null,
+        panel: List<ScreenLine>? = null,
+        asked: String? = null,
+    ): JsonReply {
         driver() ?: return unwired
         val key = choiceKeys.getOrNull(choice - 1)
             ?: return refuse(HttpStatusCode.BadRequest, "a choice is one of the numbered options, 1 to 9")
@@ -154,13 +170,19 @@ public class SessionDrive(
                 when {
                     unread != null ->
                         refuse(HttpStatusCode.Conflict, CHOICE_UNREAD + SafeFailureText.render(unread), REFUSED)
-                    offer?.moved(choice, label) == true ->
+                    offer?.moved(key, label, panel, asked) == true ->
                         refuse(HttpStatusCode.Conflict, SCREEN_MOVED, Refusal.SCREEN_MOVED)
                     else -> null
                 }
             },
-        ) { driving, at -> (offer?.keys(choice, key) ?: listOf(key)).forEach { driving.terminal.press(at, it) } }
+        ) { driving, at -> (offer?.keys(key) ?: listOf(key)).forEach { driving.terminal.press(at, it) } }
     }
+
+    /** Whether [pane] shows a question right now: a client told to exit that asks one is held on it, not leaving. */
+    internal fun asks(driving: SessionDriver, pane: SessionPane): Boolean =
+        Cancellables.runCatchingCleanup { choices.on(driving.terminal.screen(pane)).offering }
+            .onFailure { HandledFailures.record("session_drive.read_exit", it) }
+            .getOrDefault(false)
 
     /** POST .../say's body, {"text": "...", "clear": true}: a body that names no text is refused as an empty message,
      *  and [say]'s clear is only ever the literal true. */
@@ -170,8 +192,9 @@ public class SessionDrive(
         return say(session, obj?.let { JsonScalars.str(it, "text") }.orEmpty(), clear)
     }
 
-    /** POST .../answer's body, {"choice": n, "label": "..."}: a body that names none answers 0, which [answer] refuses
-     *  in words; the label is optional and, when sent, is checked against the screen. */
+    /** POST .../answer's body, {"choice": n, "label": "...", "asked": "...", "panel": [...]}: a body that names no
+     *  choice answers 0, which [answer] refuses in words; the label, the asked and the panel, as [screen] answered
+     *  them, are optional and, when sent, are checked against the screen. */
     public fun answerJson(session: String, body: String): JsonReply {
         val obj = JsonScalars.objectOrNull(Json, body)
         return answer(
@@ -180,7 +203,16 @@ public class SessionDrive(
                 JsonScalars.long(it, "choice")
             }?.toInt() ?: 0,
             obj?.let { JsonScalars.str(it, "label") },
+            obj?.get(PANEL)?.let(::shown),
+            obj?.let { JsonScalars.str(it, "asked") },
         )
+    }
+
+    /** The prompt a page showed, read back from the [panel] this drive's [screen] gave it. Anything else is no prompt
+     *  a screen shows, so it matches none that has one. */
+    private fun shown(panel: JsonElement): List<ScreenLine> = (panel as? JsonArray).orEmpty().map { line ->
+        val drawn = line as? JsonObject
+        ScreenLine(JsonScalars.str(drawn, "text").orEmpty(), framed = JsonScalars.str(drawn, "framed") == "true")
     }
 
     /** Stop the turn the session is running, and nothing else. */
@@ -263,7 +295,7 @@ public class SessionDrive(
             put("asked", offer.asked)
             put("draft", offer.draft)
             // The whole prompt above the choices: the tool, what it runs (framed) and why, read before answering.
-            putJsonArray("panel") {
+            putJsonArray(PANEL) {
                 offer.panel.forEach { line ->
                     add(
                         buildJsonObject {

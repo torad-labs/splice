@@ -22,7 +22,10 @@ internal class RequestEvidenceCoverage(
 ) : AutoCloseable {
     private val active = LinkedHashMap<String, EvidenceProducer>()
     private val intervals = ArrayList<RequestEvidenceInterval>()
-    private val heads = LinkedHashSet<String>()
+
+    /** The heads this writer was asked to collect, whether or not each could start. */
+    private val collected = LinkedHashSet<String>()
+    private var bootId = ""
     private val lossEpochs = LinkedHashMap<String, Long>()
     private val retentionEpochs = LinkedHashMap<String, Long>()
     private var lease: PerfWorkBudget.Lease? = null
@@ -30,15 +33,22 @@ internal class RequestEvidenceCoverage(
     private var restored = false
     private var scopeComplete = true
     private var lastAsOf = 0L
-    private val retiredHeads = LinkedHashSet<String>()
+
+    /** Per head, the time before which expiry took evidence away since the last checkpoint. */
+    private val expiredBefore = LinkedHashMap<String, Long>()
+    private val expiredBeforeRestore = LinkedHashSet<String>()
     private val prefixes = RequestEvidencePrefixes()
     private val expected = LinkedHashSet<String>()
 
     @Synchronized
     fun start(head: String, bootId: String): Boolean {
-        val invalid = bootId.length > RequestEvidenceProofFormat.MAX_PROOF_BOOT_CHARS || head in active
-        val full = heads.size >= RequestEvidenceProofFormat.MAX_HEADS && head !in heads
-        if (invalid || full) {
+        if (collected.size >= RequestEvidenceProofFormat.MAX_HEADS && head !in collected) {
+            scopeComplete = false
+            return false
+        }
+        // A head refused below stays in scope without an interval, so its missing coverage is not hidden.
+        collected += head
+        if (bootId.length > RequestEvidenceProofFormat.MAX_PROOF_BOOT_CHARS || head in active) {
             scopeComplete = false
             return false
         }
@@ -46,7 +56,7 @@ internal class RequestEvidenceCoverage(
             lease = PerfWorkBudget.acquire(STATE_BYTES, PerfWorkBudget.Kind.EVIDENCE_COVERAGE) ?: return false
             checkNotNull(lease).retain(this, STATE_BYTES)
         }
-        heads += head
+        this.bootId = bootId
         active[head] = EvidenceProducer(bootId, clock(), elapsed())
         return true
     }
@@ -63,22 +73,16 @@ internal class RequestEvidenceCoverage(
         }
     }
 
+    /** [file] is gone, and with it events of its head from before [eventsBeforeMs]. What came later stays covered. */
     @Synchronized
-    fun retired(file: Path) {
+    fun retired(file: Path, eventsBeforeMs: Long) {
         if (lease == null) return
-        expected.remove(file.fileName.toString())
-        val head = RequestEvidenceFormat.headOf(file.fileName.toString())
-        val selected = head?.let(::listOf) ?: heads.toList()
-        if ((heads + selected).size > RequestEvidenceProofFormat.MAX_HEADS) {
-            scopeComplete = false
-            fault(null)
-            return
-        }
-        heads.addAll(selected)
-        selected.forEach { retentionEpochs[it] = (retentionEpochs[it] ?: 0L) + 1L }
-        if (head == null) retiredHeads.addAll(heads) else retiredHeads += head
-        intervals.removeAll { head == null || it.head == head }
-        fault(head)
+        val name = file.fileName.toString()
+        expected.remove(name)
+        if (!restored) expiredBeforeRestore += name
+        val head = checkNotNull(RequestEvidenceFormat.headOf(name))
+        retentionEpochs[head] = (retentionEpochs[head] ?: 0L) + 1L
+        expiredBefore[head] = maxOf(expiredBefore[head] ?: 0L, minOf(eventsBeforeMs, clock()))
     }
 
     @Synchronized
@@ -106,15 +110,10 @@ internal class RequestEvidenceCoverage(
     fun commit(untilMs: Long, files: List<Path>) {
         open()
         restore()
-        synchronized(this) {
-            val owners = files.mapNotNull { RequestEvidenceFormat.headOf(it.fileName.toString()) }.toSet()
-            require((heads + owners).size <= RequestEvidenceProofFormat.MAX_HEADS)
-            heads.addAll(owners)
-        }
         val available = files.map { it.fileName.toString() }.toSet()
-        expected.filter { it !in available }.forEach { retired(directory.resolve(it)) }
-        val captured = prefixes.capture(files)
-        val proof = snapshot(untilMs, captured)
+        // Another process deleted these, and when each was last written went with it.
+        expected.filter { it !in available }.forEach { retired(directory.resolve(it), clock()) }
+        val proof = snapshot(untilMs, prefixes.capture(files))
         val encoded = Json.encodeToString(proof)
         // The limit is the one the reader holds a proof to, in bytes (RequestEvidenceProofFormat.decode). Three bytes
         // a character is the most UTF-8 takes, so a proof under that bound is written uncounted, and one over it is
@@ -134,15 +133,16 @@ internal class RequestEvidenceCoverage(
 
     @Synchronized
     private fun snapshot(untilMs: Long, captured: List<RequestEvidencePrefix>): RequestEvidenceProof {
+        val heads = scope(captured.map { checkNotNull(RequestEvidenceFormat.headOf(it.fileName)) })
         if (untilMs < lastAsOf) {
             intervals.clear()
             fault(null)
         }
-        intervals.removeAll { it.head in retiredHeads }
-        retiredHeads.clear()
+        dropExpired()
         for ((head, producer) in active) {
             if (producer.faulted) intervals.removeAll { it.head == head && it.bootId == producer.bootId }
-            if (untilMs > producer.fromMs) replace(head, producer, minOf(untilMs, producer.stopMs ?: untilMs))
+            val end = minOf(untilMs, producer.stopMs ?: untilMs)
+            if (end > producer.fromMs) replace(head, producer, end)
         }
         lastAsOf = untilMs
         return RequestEvidenceProof(
@@ -154,6 +154,30 @@ internal class RequestEvidenceCoverage(
             retentionEpochs = retentionEpochs.toMap(),
             scopeComplete = scopeComplete,
         )
+    }
+
+    /**
+     * The collected heads and every other head that still has segments. A name splice.toml no longer has receives no
+     * request, so from here on its evidence is whole: it is certified as an idle head until its last segment expires.
+     */
+    private fun scope(owners: List<String>): Set<String> {
+        val heads = collected + owners
+        require(heads.size <= RequestEvidenceProofFormat.MAX_HEADS)
+        active.keys.retainAll(heads)
+        (heads - collected - active.keys).forEach { active[it] = EvidenceProducer(bootId, clock(), elapsed()) }
+        intervals.removeAll { it.head !in heads }
+        lossEpochs.keys.retainAll(heads)
+        retentionEpochs.keys.retainAll(heads)
+        return heads
+    }
+
+    private fun dropExpired() {
+        for ((head, before) in expiredBefore) {
+            intervals.replaceAll { if (it.head == head) it.copy(fromMs = maxOf(it.fromMs, before)) else it }
+            active[head]?.startNoEarlierThan(before)
+        }
+        intervals.removeAll { it.untilMs <= it.fromMs }
+        expiredBefore.clear()
     }
 
     private fun replace(head: String, producer: EvidenceProducer, untilMs: Long) {
@@ -206,14 +230,13 @@ internal class RequestEvidenceCoverage(
 
     private fun restore(old: RequestEvidenceProof) {
         synchronized(this) {
-            require((heads + old.heads).size <= RequestEvidenceProofFormat.MAX_HEADS)
-            heads.addAll(old.heads)
             old.lossEpochs.forEach { (head, count) -> lossEpochs[head] = count + (lossEpochs[head] ?: 0L) }
             old.retentionEpochs.forEach { (head, count) ->
                 retentionEpochs[head] = count + (retentionEpochs[head] ?: 0L)
             }
             intervals.addAll(old.intervals)
-            expected.addAll(old.prefixes.map { it.fileName })
+            expected.addAll(old.prefixes.map { it.fileName } - expiredBeforeRestore)
+            expiredBeforeRestore.clear()
             lastAsOf = old.asOfMs
         }
     }
@@ -226,10 +249,11 @@ internal class RequestEvidenceCoverage(
         expected.clear()
         active.clear()
         intervals.clear()
-        heads.clear()
+        collected.clear()
         lossEpochs.clear()
         retentionEpochs.clear()
-        retiredHeads.clear()
+        expiredBefore.clear()
+        expiredBeforeRestore.clear()
         PerfWorkBudget.release(this)
         lease = null
     }
@@ -241,7 +265,14 @@ private data class EvidenceProducer(
     var monotonicMs: Long,
     var stopMs: Long? = null,
     var faulted: Boolean = false,
-)
+) {
+    /** The two clocks move together, so the drift between them still reads the same. */
+    fun startNoEarlierThan(ms: Long) {
+        val skipped = (ms - fromMs).coerceAtLeast(0L)
+        fromMs += skipped
+        monotonicMs += skipped
+    }
+}
 
 // Reserve 512 KiB for producer intervals, head membership and loss epochs until the evidence owner closes.
 private const val STATE_BYTES = 512L * 1_024

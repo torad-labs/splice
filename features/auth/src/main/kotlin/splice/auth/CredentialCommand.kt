@@ -4,11 +4,12 @@
 // fails instead of waiting. What it must print (decided once for the feature): one JSON object
 // `{"token": "<key>", "expires_at": "<RFC 3339>"}`, expires_at optional, or one bare non-empty line, the key with no
 // expiry (Claude Code's apiKeyHelper form), so a helper that already exists works. Anything else, a non-zero exit, or
-// no answer within 30 seconds is a failed run, in its stderr's words.
+// no answer within 30 seconds is a failed run, in its stderr's words. The command has answered once it exits: a helper
+// it leaves running may keep its output open. A cancelled turn stops the command it was waiting for.
 package splice.auth
 
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -22,7 +23,6 @@ import splice.core.util.HandledFailures
 import splice.storage.process.ProcessRunner
 import java.io.File
 import java.time.OffsetDateTime
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 /** Every provider's credential command, each run with its blocking wait on [io]. */
@@ -32,7 +32,7 @@ public class CredentialCommands(private val io: CoroutineDispatcher) : Credentia
 
 /** Runs [command] as a provider's credential command, its blocking wait on [io]. */
 internal class CredentialCommand(private val command: String, private val io: CoroutineDispatcher) : CredentialRun {
-    override suspend fun invoke(): CredentialRunResult = withContext(io) { ran() }
+    override suspend fun invoke(): CredentialRunResult = runInterruptible(io) { ran() }
 
     private fun ran(): CredentialRunResult = Cancellables.runCatchingCancellable {
         ProcessRunner().pipe(
@@ -49,15 +49,21 @@ internal class CredentialCommand(private val command: String, private val io: Co
 
     /** What [process] answered: its key, or its own words when it timed out, failed or printed none. */
     private fun finished(process: Process): CredentialRunResult {
-        val out = CompletableFuture.supplyAsync { process.inputStream.readAllBytes().decodeToString() }
-        val err = CompletableFuture.supplyAsync { process.errorStream.readAllBytes().decodeToString() }
-        val exited = process.waitFor(COMMAND_TIMEOUT_S, TimeUnit.SECONDS)
-        if (!exited) ProcessTree(process).kill()
-        val said = words(if (exited) err.get() else err.getNow(""))
-        return when {
-            !exited -> failed(said, "did not answer within $COMMAND_TIMEOUT_S seconds")
-            process.exitValue() != 0 -> failed(said, "exited ${process.exitValue()}")
-            else -> parsed(out.get().trim()) ?: failed(said, "printed no credential")
+        val out = Printed()
+        val err = Printed()
+        val pipes = CommandPipes({ process.inputStream.transferTo(out) }, { process.errorStream.transferTo(err) })
+        try {
+            if (!process.waitFor(COMMAND_TIMEOUT_S, TimeUnit.SECONDS)) {
+                return failed(words(err), "did not answer within $COMMAND_TIMEOUT_S seconds")
+            }
+            pipes.drain()
+            if (process.exitValue() != 0) return failed(words(err), "exited ${process.exitValue()}")
+            return parsed(out.text()) ?: failed(words(err), "printed no credential")
+        } finally {
+            // Out of time, or the turn that asked was cancelled.
+            if (process.isAlive) ProcessTree(process).kill()
+            out.close()
+            err.close()
         }
     }
 
@@ -96,7 +102,7 @@ internal class CredentialCommand(private val command: String, private val io: Co
         )
     }
 
-    private fun words(stderr: String): String = stderr.trim().take(MAX_WORDS)
+    private fun words(stderr: Printed): String = stderr.text().take(MAX_WORDS)
 }
 
 /** The shell a provider's command is given to, its credential command and its sign-in command alike. */

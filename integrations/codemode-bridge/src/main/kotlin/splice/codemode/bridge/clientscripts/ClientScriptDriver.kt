@@ -2,7 +2,11 @@ package splice.codemode.bridge.clientscripts
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import splice.codemode.bridge.CodeModeInterruptedCell
+import splice.codemode.bridge.stream.CodeModeHeldNativeCell
+import splice.codemode.bridge.stream.interrupt.CodeModeNativeInterrupts
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -86,6 +90,25 @@ internal class ClientScriptDriver(
         return ClientScriptStep(done = "")
     }
 
+    /** An operator ends every script of the conversation [owner]: those [reading] observes, whose model reads that
+     *  they were terminated, and those nobody reads. One the engine could not end stays, for the next request. */
+    suspend fun interrupt(owner: String, reading: List<ClientScriptRun>): List<CodeModeInterruptedCell> {
+        val cells = (reading.mapNotNull { it.cell } + engine.unread.of(owner)).mapNotNull { cell ->
+            cell.engine?.let { CodeModeHeldNativeCell(it, cell.callId) }
+        }
+        val asked = CodeModeNativeInterrupts().interrupt(cells)
+        for ((held, _, ended) in asked) {
+            if (ended == null) continue
+            // The engine answers an open reader too. That one finishes first, with what the script had printed.
+            reading.firstOrNull { it.cell?.engine === held.cell }?.let { run ->
+                run.observing.withLock { if (run.done == null) answers.finish(run, ended) }
+            }
+            // Last, since that reader may have met a yield and held the ended cell for a later wait.
+            engine.unread.take(owner, held.cell.cellId)
+        }
+        return asked.map { it.result }
+    }
+
     /** Nobody reads this run any more. One that finished keeps its cell where a later wait can find it. */
     fun abandon(run: ClientScriptRun) {
         if (run.done != null) return
@@ -121,7 +144,8 @@ internal class ClientScriptDriver(
             val left = until - clock()
             if (left <= 0) return ClientScriptStep()
             val answered = run.answerCount()
-            val least = if (answered > 0) NATIVE_POST_CALLBACK_MIN_OBSERVE_MS else 0L
+            // Once the script has called a tool, a yield time near zero must not poll the engine without pause.
+            val least = if (run.isBusySince(0)) NATIVE_POST_CALLBACK_MIN_OBSERVE_MS else 0L
             val window = maxOf(run.yieldsAtMs - clock(), least)
             val step = cell.observe(minOf(window, left))
             if (step is CodeModeStep.Yielded) {

@@ -54,7 +54,7 @@ OAuth logins live in `~/.config/splice/auth/`, API keys in `~/.config/splice/key
 
 ## What's new in v0.7.0
 
-> **One gateway, one model list.** Every provider in `splice.toml` is served at the door, and every client reads the same catalog. A dedicated **Gateway** console page lets you filter advertised models per subscription live (`latest` by default, `all`, or `custom`).
+> **One gateway, one model list.** Every provider in `splice.toml` is served at the door, and every client reads the same catalog. A dedicated **Gateway** console page lets you filter advertised models per subscription live (`latest` by default, `all`, or `none`, with single models switched on or off).
 >
 > **Side-by-side launchers.** `splice launch claude` and `splice launch claude-desktop` run splice beside your own `claude` and Desktop, which stay as they are; `[launch.profiles.<name>]` filters what a launch sees.
 >

@@ -24,10 +24,11 @@ public object QuirkReaders {
             .forEach { put(it, chat) }
         words(
             "mfjs block_allowlist strip_cache_control synthesize_signatures map_thinking_adaptive",
-            "strip_sampling_params reanchor_prefill",
+            "reanchor_prefill",
         ).forEach { put(it, passthrough) }
         // Muse's responses arm caps tool names as the passthrough does; the upstream client compresses for all
         put("tool_name_cap", responses + passthrough)
+        put("strip_sampling_params", chat + passthrough)
         put("zstd_request_body", Dialect.entries.toSet())
     }
 

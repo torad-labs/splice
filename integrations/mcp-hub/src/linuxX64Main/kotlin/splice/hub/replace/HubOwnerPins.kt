@@ -15,6 +15,9 @@ internal class HubOwnerPins(
     private val pending = HashSet<RouteKey>()
     private val capture = HolderCandidateDetails()
 
+    /** Targets with an owner call out, which look their route up again when it answers. */
+    val asking: Set<RouteKey> get() = pending
+
     fun ready(drain: HolderDrain): Boolean = drain.ownerClaim?.let { active[drain.key()] == it } == true
 
     fun pause(route: Route, done: (String?) -> Unit) {

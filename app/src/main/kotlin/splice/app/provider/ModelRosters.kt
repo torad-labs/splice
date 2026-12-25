@@ -181,14 +181,20 @@ internal class ModelRosters(
         if (before != credentialOf(key, provider)) refresh(key, provider, always = false, AskRound())
     }
 
-    /** Start after the initial [resolve]: the roster timer (RosterRefreshSchedule), and the recheck of every head's
-     *  credential, with [credentialBeat] on its beat. Cancelling the daemon scope stops both. */
+    /** Start after the initial [resolve]: the kept lists no provider is asked with now are deleted, then the roster
+     *  timer (RosterRefreshSchedule), and the recheck of every head's credential, with [credentialBeat] on its beat,
+     *  run. Cancelling the daemon scope stops both. */
     fun start(
         scope: CoroutineScope,
         heads: Map<String, ProviderConfig>,
         firstModels: Set<String> = emptySet(),
         credentialBeat: CredentialBeat? = null,
     ): Job = scope.launch {
+        launch {
+            Cancellables.runCatchingBestEffort {
+                runInterruptible(ProcessDispatchers().io()) { keptStore.retain(heads) }
+            }.onFailure { HandledFailures.record("provider.model_rosters.retain_kept", it, log) }
+        }
         launch {
             while (isActive && credentialTicker.awaitTick(CREDENTIAL_RECHECK_MS)) {
                 Cancellables.runCatchingBestEffort {
@@ -307,8 +313,8 @@ internal class ModelRosters(
     }
 }
 
-/** One kept model list per identical request: coordinates disk writes and reads under request cache keys so keys
- *  sending the exact same request share one kept file on disk and one kept snapshot in memory. */
+/** One kept model list per endpoint and account: coordinates disk writes and reads under request cache keys so keys
+ *  asking one endpoint as one account share one kept file on disk and one kept snapshot in memory. */
 private class KeptRosterStore(
     private val cache: RosterCache,
     private val source: HeadModelsSource,
@@ -335,6 +341,11 @@ private class KeptRosterStore(
                 kept
             }
         }
+    }
+
+    /** Delete the kept lists no configured provider is asked with now. */
+    fun retain(heads: Map<String, ProviderConfig>) {
+        cache.retain(heads.flatMap { (key, provider) -> source.cacheKeys(key, provider) }.toSet())
     }
 
     fun read(key: String, provider: ProviderConfig): Pair<KeptRoster, Instant?> {

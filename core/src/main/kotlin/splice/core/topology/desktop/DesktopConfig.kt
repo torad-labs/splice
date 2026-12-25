@@ -27,6 +27,7 @@ import kotlinx.serialization.json.longOrNull
 import splice.core.capability.TomlValueRead
 import splice.core.model.CLAUDE_CODE_ONE_MILLION
 import splice.core.topology.TopologyFinding
+import splice.core.topology.toml.TomlEntry
 import splice.core.topology.toml.TomlKind
 import splice.core.topology.toml.TomlScan
 
@@ -69,11 +70,18 @@ public object DesktopToml {
                 if (blanked[i] != '\n' && blanked[i] != '\r') blanked[i] = ' '
             }
             val line = 1 + (0 until entry.start).count { text[it] == '\n' }
-            val value = TomlValueRead(text.substring(entry.valueStart, entry.valueEnd)).read() ?: JsonNull
-            check.see(entry.kind, entry.path.drop(1), value, line)
+            val rest = entry.path.drop(1)
+            when (entry.kind) {
+                TomlKind.ARRAY_TABLE -> check.listed(rest, line)
+                TomlKind.TABLE -> check.table(rest, line)
+                TomlKind.KEY -> check.key(rest, value(text, entry), line)
+            }
         }
         return DesktopText(String(blanked), check.read())
     }
+
+    private fun value(text: String, entry: TomlEntry): JsonElement =
+        TomlValueRead(text.substring(entry.valueStart, entry.valueEnd)).read() ?: JsonNull
 }
 
 /** One `[desktop]` table's reading: its keys as written, then the windows they state with a finding for each
@@ -85,15 +93,9 @@ private class DesktopTableCheck {
     private val findings = mutableListOf<TopologyFinding>()
     private var tableLine: Int? = null
 
-    fun see(kind: TomlKind, rest: List<String>, value: JsonElement, line: Int) {
-        when (kind) {
-            TomlKind.ARRAY_TABLE -> fault(rest, LIST_OF_TABLES, line)
-            TomlKind.TABLE -> table(rest, line)
-            TomlKind.KEY -> key(rest, value, line)
-        }
-    }
+    fun listed(rest: List<String>, line: Int): Unit = fault(rest, LIST_OF_TABLES, line)
 
-    private fun table(rest: List<String>, line: Int) {
+    fun table(rest: List<String>, line: Int) {
         if (rest.isEmpty()) defined(line) else fault(rest, NOT_A_SETTING, line)
     }
 
@@ -103,7 +105,7 @@ private class DesktopTableCheck {
         if (tableLine != null) findings += TopologyFinding(DESKTOP_TABLE, TABLE_TWICE, line) else tableLine = line
     }
 
-    private fun key(rest: List<String>, value: JsonElement, line: Int) {
+    fun key(rest: List<String>, value: JsonElement, line: Int) {
         when {
             rest.isEmpty() && value is JsonObject -> {
                 defined(line)

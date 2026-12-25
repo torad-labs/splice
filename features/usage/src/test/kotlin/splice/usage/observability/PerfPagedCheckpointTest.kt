@@ -51,6 +51,13 @@ class PerfPagedCheckpointTest {
             repeat(3) { fixture.checkpoint() }
             fixture.assertMinute(1)
             fixture.assertMinute(2)
+            val retried = fixture.history.read(60_000L, 120_000L)
+            try {
+                // The minute was written in the end; the sink still counts the failures.
+                assertTrue(retried.coverage.issues.isEmpty(), retried.coverage.issues.toString())
+            } finally {
+                PerfWorkBudget.release(retried)
+            }
         }
     }
 

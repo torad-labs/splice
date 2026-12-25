@@ -71,10 +71,11 @@ public fun interface StopControl {
 /**
  * Halts the JVM outright — `Runtime.halt`, no shutdown hooks, no finalizers.
  *
- * The floor under teardown and nothing else. A cancel cannot kill a thread stuck in uninterruptible
+ * The floor under teardown. A cancel cannot kill a thread stuck in uninterruptible
  * blocking work (a wedged engine stop), so this is the only thing that GUARANTEES the process ends.
  * Injected so a test can exercise the overrun path without ending the test JVM. It is given the exit status the
- * process ends with, so a stop that was cut off is never reported as a clean exit.
+ * process ends with, so a stop that was cut off is never reported as a clean exit. DaemonProcess.bootFailureHandler
+ * takes one too, to end a start that refused its splice.toml; that one is exitProcess, since nothing is serving yet.
  *
  * NEVER [Teardown]. See this file's header — same shape, opposite meaning, adjacent parameters.
  */

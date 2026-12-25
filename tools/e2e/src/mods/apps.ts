@@ -30,7 +30,7 @@ export async function modApps(run: ModRun): Promise<void> {
     let id = 0;
     const key = (await Bun.file(resolve(run.home.state, "mcp-hub/access-key")).text()).trim();
     const headers = new Headers({
-      accept: "application/json, text/event-stream", "content-type": "application/json",
+      accept: "application/json", "content-type": "application/json",
       authorization: `Bearer ${key}`,
     });
     const endpoint = run.daemon.url + "/mcp/reviews";

@@ -46,7 +46,7 @@ internal class CodeModeNativeInterrupts {
             is CodeModeStep.Completed -> CodeModeNativeInterruptedCell(
                 owner,
                 CodeModeInterruptedCell(owner.cell.cellId, step.terminated, step.error),
-                completed = true,
+                step,
             )
             is CodeModeStep.Calls, is CodeModeStep.WaitingForResults, is CodeModeStep.Notified,
             is CodeModeStep.Yielded,
@@ -69,12 +69,13 @@ internal class CodeModeNativeInterrupts {
         CodeModeNativeInterruptedCell(
             owner,
             CodeModeInterruptedCell(owner.cell.cellId, false, message),
-            completed = false,
+            ended = null,
         )
 }
 
+/** [ended] is the cell's last step, or null when the engine did not end it. */
 internal data class CodeModeNativeInterruptedCell(
     val owner: CodeModeHeldNativeCell,
     val result: CodeModeInterruptedCell,
-    val completed: Boolean,
+    val ended: CodeModeStep.Completed?,
 )

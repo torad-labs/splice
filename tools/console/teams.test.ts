@@ -165,9 +165,111 @@ test("a member stopped at the folder trust question needs you, and its answer is
     await expect(glass(page).locator(".ask .opt")).toHaveText([/No, exit/, /Yes, I trust this folder/]);
     bunExpect(sent("POST", "/api/teams/t1/slots/reviewer/answer")).toHaveLength(0);
     await glass(page).locator(".ask .opt", { hasText: "Yes, I trust this folder" }).click();
-    await expect.poll(() => sent("POST", "/api/teams/t1/slots/reviewer/answer")).toEqual([{ choice: 2, label: "Yes, I trust this folder" }]);
+    await expect.poll(() => sent("POST", "/api/teams/t1/slots/reviewer/answer")).toEqual([{ choice: 2, label: "Yes, I trust this folder", asked: TRUST.asked, panel: TRUST.panel }]);
   } finally {
     await page.close();
+  }
+}, 30_000);
+
+// Dec 24, 2026: the glass drew the question without the command, dropped the words typed for "No", and never said that
+// splice had refused an answer.
+test("a member's permission shows the command it runs, a refused answer says why and keeps the typed words, and an accepted one sends them", async () => {
+  const no = "No, and tell Claude what to do differently (esc)";
+  const screen = (command: string) => ({
+    asked: "Do you want to proceed?",
+    panel: [{ text: "Bash command" }, { text: command, framed: true }, { text: "Do you want to proceed?" }],
+    choices: [{ choice: 1, label: "Yes" }, { choice: 2, label: no }],
+  });
+  let command = "rm -rf build", refuse = true;
+  const on = stub({
+    ...s.answers,
+    "/api/sessions": { reading: true, sessions: [session("s-lead", "chart-lead"), session("s-build", "chart-builder", {
+      status: "waiting", waiting_for: "permission", last: { role: "assistant", tool: "Bash", text: JSON.stringify({ command: "ls" }), ts: NOW - MIN },
+    })] },
+    "/api/teams": { teams: [{ ...TEAM, slots: TEAM.slots.slice(0, 2) }] },
+    "/api/teams/t1/slots/builder/screen": () => screen(command),
+    "POST /api/teams/t1/slots/builder/answer": () => (refuse ? Response.json({ error: "the screen no longer shows that choice" }, { status: 409 }) : {}),
+  });
+  const bodies = (path: string) => on.calls.filter((c) => c.method === "POST" && c.path === path).map((c) => c.body);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const refuseWith = async (words: string) => {
+    await glass(page).locator(".ask .opt", { hasText: no }).click();
+    await glass(page).locator(".ask .opt-say input").fill(words);
+    await glass(page).locator(".ask .opt-say input").press("Enter");
+  };
+  try {
+    await page.goto(`${on.url}/teams.html`);
+    await member(page, "builder").click({ timeout: 10_000 });
+    await expect(glass(page).locator(".ask-cmd")).toContainText("rm -rf build");
+    // a call is named, never shown as its raw input
+    await expect(lr(page, "Last message")).toContainText("Tool call: Bash");
+    await expect(lr(page, "Last message")).not.toContainText("{");
+    command = "rm -rf dist";
+    await expect(glass(page).locator(".ask-cmd")).toContainText("rm -rf dist", { timeout: 10_000 });
+    await refuseWith("Only clean the cache");
+    await expect(glass(page)).toContainText("Not answered: the screen no longer shows that choice", { timeout: 10_000 });
+    await expect(glass(page)).toContainText("Your words are kept under Message below.");
+    await expect(lr(page, "Message").locator("input")).toHaveValue("Only clean the cache");
+    bunExpect(bodies("/api/sessions/s-build/say")).toEqual([]);
+    refuse = false;
+    await refuseWith("Only clean the cache");
+    const { asked, panel } = screen("rm -rf dist"), answer = { choice: 2, label: no, asked, panel };
+    await expect.poll(() => bodies("/api/teams/t1/slots/builder/answer")).toEqual([answer, answer]);
+    await expect.poll(() => bodies("/api/sessions/s-build/say")).toEqual([{ text: "Only clean the cache" }]);
+    await expect(glass(page)).not.toContainText("Not answered");
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 40_000);
+
+test("a member asked two questions in one call shows the one its screen is on", async () => {
+  const asks = ["Keep the old table?", "Delete the new table?"].map((question) => ({ question, options: ["Yes", "No"], multi: false }));
+  const screen = { asked: asks[1]!.question, panel: [{ text: asks[1]!.question }], choices: [{ choice: 1, label: "Yes" }, { choice: 2, label: "No" }] };
+  const on = stub({
+    ...s.answers,
+    "/api/sessions": { reading: true, sessions: [session("s-lead", "chart-lead"), session("s-build", "chart-builder", {
+      status: "waiting", waiting_for: "input needed", last: { role: "assistant", tool: "AskUserQuestion", text: "{}", ts: NOW - MIN, asks },
+    })] },
+    "/api/teams": { teams: [{ ...TEAM, slots: TEAM.slots.slice(0, 2) }] },
+    "/api/teams/t1/slots/builder/screen": screen,
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  try {
+    await page.goto(`${on.url}/teams.html`);
+    await member(page, "builder").click({ timeout: 10_000 });
+    await expect(glass(page).locator(".ask-q")).toHaveText("Delete the new table?");
+    await glass(page).locator(".ask .opt", { hasText: "Yes" }).click();
+    await expect.poll(() => on.calls.filter((c) => c.path === "/api/teams/t1/slots/builder/answer").map((c) => c.body))
+      .toEqual([{ choice: 1, label: "Yes", asked: screen.asked, panel: screen.panel }]);
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 30_000);
+
+test("a member whose open session has been quiet a while is Silent, as Sessions says, and nothing offers to start it", async () => {
+  const on = stub({
+    ...s.answers,
+    "/api/sessions": { reading: true, sessions: [session("s-lead", "chart-lead"), session("s-build", "chart-builder", { availability: "stale", status: "busy", status_updated_at: NOW - 50 * MIN })] },
+    "/api/teams": { teams: [{ ...TEAM, slots: TEAM.slots.slice(0, 2) }] },
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  try {
+    await page.goto(`${on.url}/teams.html`);
+    await member(page, "builder").click({ timeout: 10_000 });
+    await expect(glass(page).getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+    await expect(glass(page).getByRole("button", { name: "Start", exact: true })).toHaveCount(0);
+    // the word it last registered is as old as its silence, so it is no longer working
+    await expect(glass(page)).not.toContainText("Working");
+    const said = glass(page).locator(".figs > div").first();
+    await expect(said).toContainText("Silent");
+    await expect(said).toContainText(/Status · 5\d min/i);
+    await page.goto(`${on.url}/sessions.html`);
+    await expect(page.locator(".srow", { hasText: "chart-builder" })).toContainText(/Silent · 5\d min/, { timeout: 10_000 });
+  } finally {
+    await page.close();
+    on.stop();
   }
 }, 30_000);
 

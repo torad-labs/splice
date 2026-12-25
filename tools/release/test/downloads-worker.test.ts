@@ -19,8 +19,10 @@ const entry = (tag: string): Entry => ({ tag_name: tag, prerelease: tag.includes
 function bucket(objects: Record<string, string>): Bucket {
   const meta = (key: string) => ({ size: objects[key]!.length, httpEtag: `"${key}"`, httpMetadata: { contentType: "application/octet-stream" } });
   return {
-    async get(key) {
-      return key in objects ? { ...meta(key), body: new Response(objects[key]).body! } : null;
+    async get(key, options) {
+      if (!(key in objects)) return null;
+      const { offset, length } = options?.range ?? { offset: 0, length: objects[key]!.length };
+      return { ...meta(key), body: new Response(objects[key]!.slice(offset, offset + length)).body! };
     },
     async head(key) {
       return key in objects ? meta(key) : null;
@@ -82,6 +84,29 @@ describe("splice.torad.ai", () => {
     expect(reply.status).toBe(200);
     expect(JSON.parse(await reply.text()).map((r: Entry) => r.tag_name)).toEqual(["v0.4.1-beta.1", "v0.4.0", "v0.3.2"]);
     expect(reply.headers.get("cache-control")).toBe("no-cache");
+  });
+
+  // What the installer (`curl -C -`) and `splice upgrade` send after a dropped download of a jar of over 200 MB.
+  test("a release file goes on from the byte a client stopped at", async () => {
+    const ask = (headers: Record<string, string>) =>
+      worker.fetch(new Request("https://splice.torad.ai/download/v0.4.0/splice.jar", { headers }), { RELEASES: bucket(objects), ASSETS: assets({}) });
+    const whole = await ask({});
+    const etag = whole.headers.get("etag")!;
+    expect(whole.headers.get("accept-ranges")).toBe("bytes");
+    const jar = await whole.text();
+    for (const same of [{}, { "if-range": etag }] as Record<string, string>[]) {
+      const rest = await ask({ range: "bytes=4-", ...same });
+      expect(rest.status).toBe(206);
+      expect(rest.headers.get("content-range")).toBe("bytes 4-8/9");
+      expect(rest.headers.get("content-length")).toBe("5");
+      expect(jar.slice(0, 4) + (await rest.text())).toBe("jar 0.4.0");
+    }
+    const past = await ask({ range: "bytes=9-" });
+    expect(past.status).toBe(416);
+    expect(past.headers.get("content-range")).toBe("bytes */9");
+    const other = await ask({ range: "bytes=4-", "if-range": '"another file"' });
+    expect(other.status).toBe(200);
+    expect(await other.text()).toBe("jar 0.4.0");
   });
 
   test("HEAD answers like GET without a body", async () => {

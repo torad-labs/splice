@@ -5,7 +5,8 @@ import splice.core.model.ModelTierSuffix
 /**
  * Picker visibility for one provider's current candidates. IDs here are upstream IDs, never routing
  * selectors. Only explicit pins, slots and non-login declarations survive family collapse in latest;
- * none of these can add an absent model or override an explicit exclusion.
+ * none of these can add an absent model or override an explicit exclusion. [created] is when the provider says a
+ * candidate came out, in Unix seconds ([CatalogModel.created]), for each one it dates.
  */
 public class ModelSelection(
     public val policy: ProviderModelPolicy,
@@ -14,6 +15,7 @@ public class ModelSelection(
     configuredPin: String? = null,
     declaredIds: Collection<String> = emptyList(),
     usesLogin: Boolean = false,
+    created: Map<String, Long> = emptyMap(),
 ) {
     private val available = candidateIds.mapNotNullTo(linkedSetOf()) {
         ModelTierSuffix.strip(it).takeIf(String::isNotEmpty)
@@ -26,7 +28,7 @@ public class ModelSelection(
             configuredPin?.let { add(ModelTierSuffix.strip(it)) }
             if (!usesLogin) declaredIds.forEach { add(ModelTierSuffix.strip(it)) }
         }
-        val latest = LatestModelSelector().select(available.toList())
+        val latest = LatestModelSelector().select(available.toList(), created)
         available.filterTo(linkedSetOf()) { it in latest || it in preserved }
     }
 

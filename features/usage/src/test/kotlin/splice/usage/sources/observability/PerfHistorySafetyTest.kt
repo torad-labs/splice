@@ -114,7 +114,9 @@ class PerfHistorySafetyTest {
             val read = writer.read(snapshot.fromMs, snapshot.untilMs)
             try {
                 assertEquals(1L, read.snapshots.flatMap { it.points }.sumOf { it.count })
-                assertTrue(read.coverage.issues.any { it.code == "checkpoint_dropped" })
+                // The refused page was written later, so this minute is whole; the sink still counts the refusal.
+                assertTrue(read.coverage.issues.isEmpty(), read.coverage.issues.toString())
+                assertEquals(1L, writer.status().dropped)
             } finally {
                 PerfWorkBudget.release(read)
             }

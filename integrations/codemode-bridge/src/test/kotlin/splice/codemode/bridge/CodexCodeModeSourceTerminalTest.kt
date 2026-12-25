@@ -96,7 +96,7 @@ class CodexCodeModeSourceTerminalTest : CodeModeStatementStreamSupport() {
         manager.registry
 
     @ParameterizedTest
-    @ValueSource(strings = ["blank-id", "oversized-start", "changed-id"])
+    @ValueSource(strings = ["blank-id", "changed-id"])
     @Timeout(20)
     fun `local source rejection never escapes through the transport or strands an admission`(problem: String) =
         runBlocking {
@@ -108,11 +108,7 @@ class CodexCodeModeSourceTerminalTest : CodeModeStatementStreamSupport() {
 
                 override suspend fun into(bodyJson: String, sink: WireSink): RoundResult {
                     try {
-                        val started = when (problem) {
-                            "blank-id" -> outer(callId = "", source = "")
-                            "oversized-start" -> outer(source = "x".repeat(65_537))
-                            else -> outer(source = "")
-                        }
+                        val started = outer(callId = if (problem == "blank-id") "" else "outer-call", source = "")
                         sink.customToolSource(CustomToolSource.Started(started))
                         sink.customToolSource(CustomToolSource.Completed(outer(callId = "changed-id")))
                     } catch (failure: IllegalStateException) {

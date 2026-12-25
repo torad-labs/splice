@@ -4,7 +4,11 @@
   --mod-gap: 0.5rem;
   --mod-pill-y: 0.18rem;
   --mod-meter-h: 0.42rem;
+  --mod-fold-pull: calc((1.5rem - var(--mod-target)) / 2);
   --mod-branch-weight: 2.5;
+  --mod-beside: 40;
+  --mod-beside-col: 2;
+  --mod-beside-cols: minmax(0, 2.5fr) minmax(0, 1fr);
   --mod-branch-min: 44rem;
   --mod-branch-max: 68rem;
   --mod-alone-min: 18rem;
@@ -105,13 +109,13 @@
 }
 #modTools .mono:hover { background: var(--fill-hover); }
 
-/* ---------- worklist tracks: equal-height Night Deck cards ---------- */
+/* ---------- worklist tracks: Night Deck cards, each at its own height ---------- */
 #mods ul { margin: 0; padding: 0; list-style: none; }
 #mods #modRows {
   flex: 1 1 100%;
   display: flex;
   flex-wrap: wrap;
-  align-items: stretch;
+  align-items: flex-start;
   gap: var(--team-gap);
 }
 #modRows > li {
@@ -131,25 +135,20 @@
   flex: var(--mod-branch-weight) 1 var(--mod-branch-min);
   max-width: var(--mod-branch-max);
 }
-#modRows > li:not(:has(ul)) {
-  align-content: stretch;
-}
 #modRows > li:not(:has(ul)) .mod-entry {
   flex-direction: column;
   align-items: stretch;
-  justify-content: space-between;
-  height: 100%;
   gap: var(--sp-3);
 }
 #modRows > li:not(:has(ul)) .mod-copy { flex: none; }
-#modRows > li:not(:has(ul)) .mod-actions { margin-top: auto; justify-content: flex-end; }
+#modRows > li:not(:has(ul)) .mod-actions { justify-content: flex-end; }
 #modRows ul {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--sp-2);
+  gap: var(--sp-3);
   min-width: 0;
   margin-inline-start: var(--sp-2);
-  padding-inline-start: var(--sp-4);
+  padding: 0 0 var(--sp-2) var(--sp-4);
   border-inline-start: var(--hair) solid var(--hairline);
 }
 #modRows ul li {
@@ -224,8 +223,32 @@
   background: var(--mod-fail-bg);
   color: var(--vermilion-text);
 }
+/* Done is over: no pigment and no fill, so it never reads as work still going. */
+.mod-state[data-status="done"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 var(--hair) var(--hairline);
+}
+#modRows li[data-status="done"] > .mod-entry .mod-name {
+  color: var(--ink-quiet);
+  font-weight: var(--w-reg);
+}
 .mod-due { color: var(--ormolu-text); font-weight: var(--w-med); }
 .mod-error, #modNotice { color: var(--vermilion-text); }
+
+/* A parent's fold: a full-size target that takes the height of the text line it sits on. */
+#modBoard .mod-fold {
+  justify-self: start;
+  gap: var(--sp-1);
+  margin-block: var(--mod-fold-pull);
+  padding-inline: var(--sp-1) var(--sp-2);
+  color: var(--ink-quiet);
+  font-size: var(--fs-small);
+}
+#modBoard .mod-fold:hover { background: transparent; color: var(--ink); }
+.mod-fold .ico { transition: transform var(--dur-fast) var(--ease); }
+.mod-fold[aria-expanded="false"] .ico { transform: rotate(var(--team-chev-fold)); }
+.mod-hidden { display: inline-flex; flex-wrap: wrap; gap: var(--mod-gap); }
+.mod-hidden:empty { display: none; }
 
 /* Compact ancestor lines keep parent → child context scannable without bloating height. */
 .mod-entry:not(.glass):has(+ ul) .mod-copy {
@@ -409,7 +432,7 @@
   #modRefresh { margin-inline-start: auto; }
   #modRows { gap: var(--sp-3); }
   #modRows > li { gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); }
-  #modRows ul { gap: var(--sp-1); margin-inline-start: var(--sp-1); padding-inline-start: var(--sp-3); }
+  #modRows ul { gap: var(--sp-2); margin-inline-start: var(--sp-1); padding-inline-start: var(--sp-3); }
   #modRows ul li { gap: var(--sp-1); }
   .mod-entry.glass { padding: var(--sp-2) var(--sp-3); gap: var(--sp-2) var(--sp-2); }
   .mod-entry.glass .mod-meta { gap: var(--sp-1); }
@@ -419,11 +442,23 @@
   .mod-actions { gap: var(--mod-gap); }
   #modBoard .mod-actions .btn { padding-inline: var(--sp-2); }
 }
+/* One tree fits across: beside an open one, the cards that stand alone stack, not in rows that wait for its height. */
+@media (min-width: 48.01rem) and (max-width: 100rem) {
+  #modSummary[aria-expanded="true"] ~ #modRows:has(> li > ul :is(li + li, .glass):not([hidden] *), > li > .glass):has(> li > .mod-entry:only-child:not(.glass)) {
+    display: grid;
+    grid-template-columns: var(--mod-beside-cols);
+    grid-auto-flow: dense;
+    row-gap: 0;
+    margin-block-end: calc(-1 * var(--sp-3));
+  }
+  #modRows:has(> li > ul :is(li + li, .glass):not([hidden] *), > li > .glass):has(> li > .mod-entry:only-child:not(.glass)) > li { grid-column: var(--mod-beside-col); margin-block-end: var(--sp-3); }
+  #modRows:has(> li > ul :is(li + li, .glass):not([hidden] *), > li > .glass):has(> li > .mod-entry:only-child:not(.glass)) > li:has(ul, .glass) { grid-column: 1; grid-row: span var(--mod-beside); }
+}
 @media (max-width: 48rem) {
   #mods { gap: var(--mod-gap); }
   #modTools { flex-basis: 100%; }
   .mod-tools { border: 0; padding: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  #modSummary .ico { transition: none; }
+  :is(#modSummary, .mod-fold) .ico { transition: none; }
 }

@@ -58,8 +58,9 @@ public enum class OutcomeTag(public val wire: String) {
     UNEXPECTED("error:unexpected"),
     RATE_LIMITED("error:rate-limited"),
 
-    /** The provider's own 429, relayed to the client with its status, headers and body: a rate limit the client can
-     *  retry, never splice giving up on the turn, so it is not [UPSTREAM_FAILED] and opens no run of refusals. */
+    /** The provider's own 429, relayed to the client with its status, headers and body: a rate limit, never splice
+     *  giving up on the turn, so it opens no run of refusals. No turn ends on it now: only rows from before Oct 27,
+     *  2026 carry it, and usage still reads them. */
     RATE_LIMIT_RELAYED("error:rate-limit-relayed"),
 
     /** V4-419: the upstream named a PLAN window spent until a reset that is still ahead (a 429 body or the

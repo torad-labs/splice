@@ -54,9 +54,9 @@ class DoorAgyConcurrencyTest {
 
                 val call2 = async(Dispatchers.IO) { postToolCall(client, bridge, "lookup_price", "AMD") }
                 val received2 = withTimeout(WAIT_MS) { mailbox1.calls.receive() }
-                assertTrue(bridge.matchesAll(mailbox1, listOf(BridgedToolResult(received2.id, "", false))))
+                assertTrue(bridge.matchesAll(mailbox1, listOf(textResult(received2.id, ""))))
 
-                assertEquals(1, bridge.supplyResults(mailbox1, listOf(BridgedToolResult(received1.id, "$142", false))))
+                assertEquals(1, bridge.supplyResults(mailbox1, listOf(textResult(received1.id, "$142"))))
                 assertFalse(bridge.isCallPending(mailbox1, received1.id))
                 assertTrue(withTimeout(WAIT_MS) { call1.await() }.contains("$142"))
                 assertTrue(call2.isActive)
@@ -64,12 +64,12 @@ class DoorAgyConcurrencyTest {
                 val mailbox2 = requireNotNull(bridge.openPrompt())
                 val replacedBody = withTimeout(WAIT_MS) { call2.await() }
                 assertTrue(replacedBody.contains("replaced by new prompt"), replacedBody)
-                assertFalse(bridge.matchesAll(mailbox2, listOf(BridgedToolResult(received2.id, "", false))))
+                assertFalse(bridge.matchesAll(mailbox2, listOf(textResult(received2.id, ""))))
 
                 bridge.endPrompt(mailbox1, "stale end")
                 val call3 = async(Dispatchers.IO) { postToolCall(client, bridge, "lookup_price", "INTC") }
                 val received3 = withTimeout(WAIT_MS) { mailbox2.calls.receive() }
-                assertEquals(1, bridge.supplyResults(mailbox2, listOf(BridgedToolResult(received3.id, "$30", false))))
+                assertEquals(1, bridge.supplyResults(mailbox2, listOf(textResult(received3.id, "$30"))))
                 assertTrue(withTimeout(WAIT_MS) { call3.await() }.contains("$30"))
 
                 bridge.endPrompt(mailbox2, "done")
@@ -306,6 +306,35 @@ class DoorAgyConcurrencyTest {
             gate.close()
         }
     }
+
+    @Test
+    fun `an image a tool returned reaches agy as an image, never as base64 text`() = runBlocking {
+        val request = Json.parseToJsonElement(
+            """{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":[""" +
+                """{"type":"text","text":"the page"},""" +
+                """{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"SU1BR0U="}},""" +
+                """{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"UERG"}}]}]}]}""",
+        ).jsonObject
+        val returned = DoorAgyRequestParser.parse(request, "gem-4-neon").trailingToolResults.single()
+        DoorToolBridge().use { bridge ->
+            bridge.setTools(listOf(AnthropicToolDef("lookup_price", "Lookup ticker", JsonObject(emptyMap()))))
+            val mailbox = requireNotNull(bridge.openPrompt())
+            val client = HttpClient.newHttpClient()
+            val call = async(Dispatchers.IO) { postToolCall(client, bridge, "lookup_price", "NVDA") }
+            val asked = withTimeout(WAIT_MS) { mailbox.calls.receive() }
+            bridge.supplyResults(mailbox, listOf(returned.copy(toolUseId = asked.id)))
+            val content = Json.parseToJsonElement(withTimeout(WAIT_MS) { call.await() }).jsonObject
+                .getValue("result").jsonObject.getValue("content").jsonArray.map { it.jsonObject }
+            assertEquals(listOf("text", "image", "text"), content.map { it.getValue("type").jsonPrimitive.content })
+            assertEquals("SU1BR0U=", content[1].getValue("data").jsonPrimitive.content)
+            assertEquals("image/jpeg", content[1].getValue("mimeType").jsonPrimitive.content)
+            val note = content[2].getValue("text").jsonPrimitive.content
+            assertTrue("document" in note && "UERG" !in note, note)
+        }
+    }
+
+    private fun textResult(id: String, text: String) =
+        BridgedToolResult(id, listOf(DoorToolRpc.text(text)), isError = false)
 
     private fun postToolCall(client: HttpClient, bridge: DoorToolBridge, name: String, symbol: String): String {
         val spec = bridge.acpServerSpec()
@@ -639,6 +668,7 @@ private object DoorTestFixtures {
             if [[ "${'$'}session_num" -eq 1 ]]; then
               curl -sS "http://127.0.0.1:$gatePort/wait" > /dev/null
             fi
+            echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-${'$'}session_num\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"ok\"}}}}"
             echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":10,\"outputTokens\":5}}}"
           fi
         done

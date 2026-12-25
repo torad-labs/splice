@@ -70,6 +70,7 @@ internal class ControlMcpWiring(
         rootsBound = FileMcpRootsVerdicts(statePaths.stateDir.resolve("mcp-roots-bound"), log),
         shareByDefault = mcpHosting.share,
         isDirectory = DirectoryProbe { Files.isDirectory(Path.of(it)) },
+        callTimeout = { countNow(Knob.MCP_REQUEST_TIMEOUT_MS) },
     )
 
     /** V4-146: one McpGlobalRead instance for both the rewrite pipeline and the census — a second

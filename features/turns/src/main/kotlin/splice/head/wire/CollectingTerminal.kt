@@ -111,8 +111,9 @@ internal class CollectingTerminal(
             return
         }
         // An upstream that stopped on its own output cap cut whatever tool it was writing: that block is dropped
-        // and the body ends max_tokens, as the upstream said (SseEmitter.TerminalEnvelope.cutByUpstream).
-        val blocks = content.contentBlocks(cut = envelope.cutByUpstream(incomplete))
+        // and the body ends max_tokens, as the upstream said (SseEmitter.TerminalEnvelope.cutAtCap).
+        val cut = envelope.cutAtCap(hasToolUse, incomplete)
+        val blocks = content.contentBlocks(cut = cut, hasToolUse = hasToolUse)
         if (content.malformedToolInput) {
             // HEAD-003: a tool_use whose input never parsed as JSON must not reach the client as
             // {} — a tool executing with the wrong (silently emptied) arguments is a wrong action
@@ -231,6 +232,14 @@ private class CollectedContent(
 
     override suspend fun closeAll() {
         // no-op: nothing streams here; the whole body is assembled at the terminal
+    }
+
+    override fun roundBegins() {
+        content.roundBegins()
+    }
+
+    override fun discard() {
+        content.discard()
     }
 
     override suspend fun addTextBlock(text: String) {

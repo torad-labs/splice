@@ -63,6 +63,19 @@ class RecordedSessionsTest {
     }
 
     @Test
+    fun `a session resumed on the door, or back on a head, is listed where it last ran once it ends`() {
+        val door = LaunchDoor("claude", "http://127.0.0.1:3096/door", null)
+        val places = listOf(SessionRoute.Head("claude-splice"), SessionRoute.Door(door), SessionRoute.Head("codex"))
+        places.forEachIndexed { i, place ->
+            listed = listOf(live("aaaa-1", at = now - 60_000 + i, route = place))
+            sessions.list()
+            listed = emptyList()
+
+            assertEquals(place, sessions.list().sessions.single().route)
+        }
+    }
+
+    @Test
     fun `a session still registered is listed once, as the registry has it`() {
         listed = listOf(live("aaaa-1", at = now))
         sessions.list()

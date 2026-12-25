@@ -86,7 +86,13 @@ internal class DesktopPolicyRoutes(private val target: PolicyTargetSource) {
             val why = "the Desktop policy was not saved: ${SafeFailureText.render(failure)}"
             return Answer(HttpStatusCode.InternalServerError, refused(why))
         }
-        val published = desktop.publishPolicy(patch.reset)
+        val published = try {
+            desktop.publishPolicy(patch.reset)
+        } catch (failure: IOException) {
+            val why = "the policy is saved, but Claude Desktop was not given it: ${SafeFailureText.render(failure)}; " +
+                "splice tries again the next time it publishes the configuration"
+            return Answer(HttpStatusCode.InternalServerError, refused(why))
+        }
         val restart = (published ?: 0) > 0 || desktop.restartPending() == true
         val count = published?.let(::JsonPrimitive) ?: JsonNull
         val result = buildJsonObject {

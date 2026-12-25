@@ -12,17 +12,26 @@ package splice.lifecycle.units
 import splice.core.listen.IpLiterals
 import splice.core.listen.ListenerNames
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.ServerAddress
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import splice.http.listen.ExpectedEndpoint
 import java.nio.file.Files
 import java.nio.file.Path
 
 /** One listener's bind target for a systemd socket unit: loopback by default, or `[server] listen`'s IP literal. */
 public data class ListenerSocketTarget(val port: Int, val host: String = LOOPBACK_BIND)
 
-/** What a restart through the daemon's unit does first about the sockets systemd holds for the daemon. */
-public fun interface RestartSockets {
-    /** [listeners] is each listener's name, as the daemon matches a handed socket, to its bind target. */
+/** What a restart through the daemon's unit does first about the sockets systemd holds for the daemon. [listeners] is
+ *  each listener's name, as the daemon matches a handed socket, to its bind target. */
+public interface RestartSockets {
+    /** Why this restart would leave no daemon serving, or null: the next one refuses a `server` socket on another
+     *  address than [server], and a restart that runs inside [unit] cannot lay that socket again. */
+    public fun refusal(unit: String, server: ServerAddress?): String?
+
+    /** Whether [prepare] would stop the daemon whole, cutting every turn it runs, to hand its ports to systemd. */
+    public fun stopsDaemon(unit: String, listeners: Map<String, ListenerSocketTarget>): Boolean
+
     public fun prepare(unit: String, listeners: Map<String, ListenerSocketTarget>)
 }
 
@@ -66,10 +75,8 @@ public class ListenerSockets(
     override fun prepare(unit: String, listeners: Map<String, ListenerSocketTarget>) {
         if (unit != DAEMON_UNIT_NAME) return
         val wanted = templatesFor(listeners)
-        val stale = units.laid().filter(::isListenerSocket) - wanted.keys.toSet()
-        val laidAsWanted = stale.isEmpty() && wanted.all { (name, bytes) -> units.holds(name, bytes) }
-        if (laidAsWanted && wanted.keys.all(::running)) return
-        if (!releasePorts(wanted.keys + stale)) return
+        val stale = staleSockets(wanted)
+        if (heldAsWanted(wanted, stale) || !releasePorts(wanted.keys + stale)) return
         if (stale.isNotEmpty()) {
             units.systemctl(listOf("disable") + stale)
             stale.forEach(units::remove)
@@ -85,6 +92,45 @@ public class ListenerSockets(
                     "See: systemctl --user status ${unheld.first()}",
             )
         }
+    }
+
+    override fun refusal(unit: String, server: ServerAddress?): String? =
+        if (unit == DAEMON_UNIT_NAME && insideDaemonUnit()) movedServer(server) else null
+
+    /** [prepare]'s own decision, asked before the restart picks which compactions to wait for. */
+    override fun stopsDaemon(unit: String, listeners: Map<String, ListenerSocketTarget>): Boolean {
+        val wanted = templatesFor(listeners)
+        return unit == DAEMON_UNIT_NAME && !heldAsWanted(wanted, staleSockets(wanted)) && !insideDaemonUnit()
+    }
+
+    /** The sockets laid for listeners splice.toml no longer has. */
+    private fun staleSockets(wanted: Map<String, ByteArray>): List<String> =
+        units.laid().filter(::isListenerSocket) - wanted.keys
+
+    private fun heldAsWanted(wanted: Map<String, ByteArray>, stale: List<String>): Boolean =
+        stale.isEmpty() && wanted.all { (name, bytes) -> units.holds(name, bytes) && running(name) }
+
+    private fun insideDaemonUnit(): Boolean = UNIT_CGROUP in cgroup.read()
+
+    /** Why no daemon started on the sockets systemd holds now would serve: every boot refuses a `server` socket on an
+     *  address that is not [server]'s, by the same [ExpectedEndpoint] asked here. Null when there is no such socket. */
+    internal fun movedServer(server: ServerAddress?): String? {
+        val named = server ?: return null
+        val held = serverHost() ?: return null
+        return if (ExpectedEndpoint(named.port, named.host, allowNonLoopback = true).accepts(held)) {
+            null
+        } else {
+            "[server] listen names ${named.host}, but systemd holds the server's port on $held, so the restarted " +
+                "daemon would refuse to boot; run `splice restart` from a terminal"
+        }
+    }
+
+    /** The address of the `server` socket systemd holds as splice laid it; null when it holds none. */
+    private fun serverHost(): String? {
+        val name = unitName(ListenerNames().server)
+        val bytes = units.markedBytes(name)?.takeIf { running(name) && units.ours(name, it) } ?: return null
+        return bytes.decodeToString().lineSequence().first { it.startsWith(LISTEN_STREAM) }
+            .removePrefix(LISTEN_STREAM).substringBeforeLast(':').removeSurrounding("[", "]")
     }
 
     /** Only listeners systemd was actually holding for this installation are part of an upgrade's rollback. */
@@ -117,7 +163,7 @@ public class ListenerSockets(
     }
 
     private fun releasePorts(names: Collection<String>): Boolean {
-        if (UNIT_CGROUP in cgroup.read()) {
+        if (insideDaemonUnit()) {
             output.line(
                 "splice: this restart runs inside $DAEMON_UNIT_NAME, so it leaves the ports to the daemon; " +
                     "run `splice restart` from a terminal to hand them to systemd",
@@ -146,6 +192,7 @@ public class ListenerSockets(
 }
 
 private const val LOOPBACK_BIND = "127.0.0.1"
+private const val LISTEN_STREAM = "ListenStream="
 private const val LISTENER_TEMPLATE =
     "# splice-owned unit: `splice restart` lays this file from splice.toml and replaces it whenever the port " +
         "changes, so an\n" +
@@ -157,7 +204,7 @@ private const val LISTENER_TEMPLATE =
         "# systemd holds the port, so a client that connects while the daemon restarts waits in the kernel's " +
         "accept queue and\n" +
         "# the next daemon answers it. The daemon finds this socket by its name, never by its position.\n" +
-        "ListenStream=@ADDRESS@\n" +
+        "$LISTEN_STREAM@ADDRESS@\n" +
         "FileDescriptorName=@NAME@\n" +
         "Service=splice.service\n" +
         "\n" +

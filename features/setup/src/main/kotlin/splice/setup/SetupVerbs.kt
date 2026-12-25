@@ -15,8 +15,7 @@ public class SetupVerbs(private val host: SetupHost, private val env: EnvReader)
     /** The wizard, or with [update] the checkup of an existing install. */
     public suspend fun setup(update: Boolean): Boolean = SetupCommand(host, env).setup(update)
 
-    public suspend fun desktop(args: List<String>): Int =
-        DesktopCommand(env, host.out, host.err, host.daemon).run(args)
+    public suspend fun desktop(args: List<String>): Int = DesktopCommand(env, host).run(args)
 
     /** Claude Desktop beside the person's own, on splice. */
     public fun launchDesktop(args: List<String>): Int =

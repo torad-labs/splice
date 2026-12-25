@@ -22,6 +22,19 @@ internal fun interface MuseMintWriteGuard {
 }
 
 internal class MuseMintPersistence {
+    /** The fields a mint writes beside the account token it was asked with. They are that account's alone, so a
+     *  sign-in drops them ([splice.oauth.AuthJsonResult.Credential.drops]). */
+    val mintedFields: Set<String> = setOf(
+        "api_key",
+        "is_subs_active",
+        "require_payment",
+        "action_url",
+        "require_payment_action_url",
+        "subs_tier_id",
+        "subs_tier_name",
+        "subs_usage",
+    )
+
     /** The login's mint: the key is written to [authPath], or the login says it could not be stored. */
     public fun persistGranted(
         authPath: Path,
@@ -87,7 +100,7 @@ internal class MuseMintPersistence {
         }
         val replacements = buildJsonObject {
             key.fields.forEach { (name, value) ->
-                if (name in persistedMintFields) put(name, value)
+                if (name in mintedFields) put(name, value)
             }
             put("api_key", JsonPrimitive(key.apiKey))
             put("access_token", JsonPrimitive(expectedAccessToken))
@@ -111,16 +124,4 @@ internal class MuseMintPersistence {
                 null
             },
         )
-
-    private val persistedMintFields = setOf(
-        "api_key",
-        "access_token",
-        "is_subs_active",
-        "require_payment",
-        "action_url",
-        "require_payment_action_url",
-        "subs_tier_id",
-        "subs_tier_name",
-        "subs_usage",
-    )
 }

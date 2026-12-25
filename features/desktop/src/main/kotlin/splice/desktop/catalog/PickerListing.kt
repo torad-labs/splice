@@ -17,6 +17,7 @@ public class ProviderPicker(
         configuredPin = provider.configuredPinnedModel,
         declaredIds = models.filter { model -> model.rows.any { !it.discovered } }.map { it.fact.id },
         usesLogin = provider.usesLogin,
+        created = models.mapNotNull { model -> model.fact.created?.let { model.fact.id to it } }.toMap(),
     )
 }
 

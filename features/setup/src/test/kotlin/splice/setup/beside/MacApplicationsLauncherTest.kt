@@ -10,6 +10,7 @@ import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.daemonclient.DaemonRestart
 import splice.desktop.record.DesktopAppRecord
 import splice.desktop.record.DesktopRecords
 import splice.desktop.setup.AppLauncherInstall
@@ -23,6 +24,7 @@ import splice.sessions.command.hook.StreamTerminal
 import splice.setup.TestHost
 import splice.setup.capability.CapabilityAftercare
 import splice.setup.desktop.DefaultDesktopHooks
+import splice.setup.wizard.SetupRecovery
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -123,8 +125,9 @@ class MacApplicationsLauncherTest {
             val hooks = DefaultDesktopHooks.create(
                 env = env,
                 out = TerminalOutput { lines += it },
-                stdin = StreamTerminal { false },
+                recovery = SetupRecovery(TerminalOutput { lines += it }, StreamTerminal { false }),
                 seatd = SeatdRehearsal(env).installer(),
+                restart = DaemonRestart { error("this test restarts no daemon") },
             )
             runBlocking { hooks.afterEnabled(allowSudo = false) }
             assertFalse(Files.exists(systemApps.resolve("Claude (Splice).app")))

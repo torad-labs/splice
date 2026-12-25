@@ -31,7 +31,11 @@ class McpHostLifecycleTest : McpHostFixture() {
             val body = """{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"echo",""" +
                 """"_meta":{"progressToken":"private-token"},"arguments":{"op":"$op"}}}"""
             host.post("fake", a, body)
-            if (op == "timeout-progress") host.post("fake", a, FakeMcpServer.RELEASE)
+            if (op == "timeout-progress") {
+                // The host tells the child to stop, which releases the held call; the fake reports each cancel it gets.
+                val told = withTimeout(MCP_HOST_STREAM_WAIT_MS) { stream.receive() }
+                assertTrue(told.contains("cancelled="), "the timed-out call was not cancelled at the child: $told")
+            }
             call(b, 9, "notify")
             val frame = withTimeout(MCP_HOST_STREAM_WAIT_MS) { stream.receive() }
             assertTrue(frame.contains("list_changed"), "orphaned progress escaped its owner: $frame")
@@ -57,7 +61,6 @@ class McpHostLifecycleTest : McpHostFixture() {
                 refused.await().getValue("error").jsonObject.getValue("code").jsonPrimitive.content.toInt(),
                 "a request given up on carries its own code, so a caller never matches the words",
             )
-            host.post("fake", session, FakeMcpServer.RELEASE)
 
             requestBudget = 1.minutes
 

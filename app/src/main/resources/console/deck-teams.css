@@ -143,14 +143,14 @@
 /* under the teams: running sessions on no team, a new team, the ended teams */
 .tm-more { display: grid; grid-template-columns: repeat(var(--sys-cols), minmax(0, 1fr)); gap: var(--sys-gap); min-width: 0; padding-top: var(--sp-5); border-top: var(--hair) solid var(--hairline); }
 .chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); min-width: 0; margin-top: var(--sp-2); }
-.chips span { display: inline-flex; align-items: center; gap: var(--sp-1); min-width: 0; max-width: 100%; height: var(--tchip-h); padding: 0 var(--sp-2); border-radius: var(--r-item); background: var(--fill); font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink-quiet); overflow: hidden; white-space: nowrap; }
-.chips span i { flex: none; width: var(--dot-s); height: var(--dot-s); border-radius: 50%; background: var(--pc, var(--ink-faint)); }
+.chips > span { display: inline-flex; align-items: center; gap: var(--sp-1); min-width: 0; max-width: 100%; height: var(--tchip-h); padding: 0 var(--sp-2); border-radius: var(--r-item); background: var(--fill); font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink-quiet); overflow: hidden; white-space: nowrap; }
+.chips > span i { flex: none; width: var(--dot-s); height: var(--dot-s); border-radius: 50%; background: var(--pc, var(--ink-faint)); }
 .chips .chip-nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* inside a lens: rows of name, state and control */
 .lens .lr-cons .warn { color: var(--vermilion); }
 .lens .lr-in { flex: 1; min-width: 0; min-height: var(--btn-h); padding: 0 var(--sp-3); border: 0; border-radius: var(--r-btn); background: var(--fill); color: var(--ink); font: inherit; font-size: var(--fs-small); outline: none; }
-.lens .figs { display: flex; flex-wrap: wrap; column-gap: var(--fig-gap); row-gap: var(--sp-3); }
+.lens .figs { display: grid; grid-template-columns: repeat(var(--two), minmax(0, 1fr)); column-gap: var(--fig-gap); row-gap: var(--sp-3); }
 .lens .figs div { display: grid; gap: var(--sp-1); }
 .lens .figs b { font-family: var(--font-data); font-weight: var(--w-reg); font-size: var(--fs-figure); line-height: var(--lh-figure); }
 .lens .figs span { font-family: var(--font-data); font-size: var(--fs-micro); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--ink-faint); }

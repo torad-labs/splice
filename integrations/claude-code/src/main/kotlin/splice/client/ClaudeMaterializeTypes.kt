@@ -38,6 +38,7 @@ public data class ClaudePolicy(
 public data class MaterializeSpec(
     val configDir: Path,
     val policy: ClaudePolicy,
+    /** The head's status line command; empty for a command on a team's server, whose settings then name none. */
     val statuslineCommand: String,
     /** How the head's provider sign-in is offered inside the client. */
     val signIn: MaterializeSignIn = MaterializeSignIn(),

@@ -45,7 +45,7 @@ internal fun interface SessionHeadPooled {
     fun pooled(head: String): Boolean
 }
 
-/** The app joins a head's ending stream with its head name without making sessions depend on turns. */
+/** The app joins an ending stream with the key its turns are booked under without making sessions depend on turns. */
 internal fun interface SessionWakeEvent {
     fun ended(session: String, ending: SessionEnding)
 }

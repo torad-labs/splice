@@ -11,9 +11,14 @@
 // A REFUSAL NAMES WHICH REFUSAL IT IS. "The stored credential was rejected" and "splice held no
 // credential to send" are different problems with different fixes, and a 401 alone cannot tell them
 // apart — so whether a bearer was found is carried to the sentence rather than guessed at from it.
+//
+// A KEPT LIST IS FILED UNDER THE LOGIN, NOT ITS TOKEN (Dec 24, 2026). It was filed under the request as sent, bearer
+// included, so every renewal of an OAuth token started another file that nothing read again or deleted: one machine
+// gathered 1,300 in nine days, and a start with the endpoint down after a renewal could not find the newest list.
 package splice.models.list
 
 import splice.core.topology.AuthKind
+import splice.core.topology.AuthKindRegistry
 import splice.core.topology.ProviderConfig
 import splice.core.topology.catalog.ModelListHeaders
 import splice.core.util.EnvReader
@@ -30,7 +35,7 @@ private const val NONE_HELD = "this provider forwards your own Claude login, and
     "account added to splice is available to ask with: "
 
 /** One provider's answer, with the URL that produced it so the operator can re-run it by hand, and the one-way
- *  request key ([cacheKey]) so keys sending the exact same request share one kept list on disk. */
+ *  request key ([cacheKey]) so keys asking one endpoint as one account share one kept list on disk. */
 internal data class ProbedProvider(
     val key: String,
     val provider: ProviderConfig,
@@ -51,26 +56,27 @@ internal class ModelsProbe(
         val url = provider.rosterUrl
         val asked = paged(provider, url)
         if (provider.auth.kind == AuthKind.Client.wire) {
-            val (roster, cacheKey) = held(key, provider, url, asked, round)
-            return ProbedProvider(key, provider, url, roster, cacheKey)
+            val roster = held(key, provider, url, asked, round)
+            return ProbedProvider(key, provider, url, roster, keptAs(key, provider, bearer = null))
         }
         val bearer = credentials.bearer(provider, key, env)
-        val sent = headers(provider, bearer)
-        val answer = round.answer(asked, sent, http)
+        val answer = round.answer(asked, ModelListHeaders.presenting(provider, bearer), http)
         val roster = read(answer, url, provider, key, bearer != null)
-        return ProbedProvider(key, provider, url, roster, RosterRequestKey.of(asked, sent, provider.dialect))
+        return ProbedProvider(key, provider, url, roster, keptAs(key, provider, bearer))
     }
 
-    /** The request cache key(s) [probe] would send for [key] and [provider], in the order it tries them. */
-    fun cacheKeys(key: String, provider: ProviderConfig, env: EnvReader): List<String> {
-        val asked = paged(provider, provider.rosterUrl)
-        if (provider.auth.kind == AuthKind.Client.wire) {
-            return credentials.heldLogins(key).map { login ->
-                RosterRequestKey.of(asked, ModelListHeaders.holding(provider, login.headers), provider.dialect)
-            }
-        }
-        val sent = headers(provider, credentials.bearer(provider, key, env))
-        return listOf(RosterRequestKey.of(asked, sent, provider.dialect))
+    /** The key [probe] files [key]'s list under now. */
+    fun cacheKey(key: String, provider: ProviderConfig, env: EnvReader): String =
+        keptAs(key, provider, credentials.bearer(provider, key, env))
+
+    /** The kept list [key]'s ask belongs to: its request, with the account in place of a token that renews. A sign-in
+     *  is named by its credential file, and the Claude logins of a head that forwards the caller's own by the head,
+     *  whose list any one of them can answer. An API key is itself the account, so another key keeps another list. */
+    private fun keptAs(key: String, provider: ProviderConfig, bearer: String?): String {
+        val signsIn = AuthKindRegistry.from(provider.auth.kind) != null
+        val account = if (signsIn) provider.auth.loginFile ?: key else bearer
+        val identified = ModelListHeaders.presenting(provider, account)
+        return RosterRequestKey.of(paged(provider, provider.rosterUrl), identified, provider.dialect)
     }
 
     /** An Anthropic list is asked for its largest page, by the rule `splice add` asks by too (Dialect.listPage). The
@@ -89,21 +95,19 @@ internal class ModelsProbe(
         url: String,
         asked: String,
         round: AskRound,
-    ): Pair<UpstreamRoster, String?> {
+    ): UpstreamRoster {
         val logins = credentials.heldLogins(key)
-        if (logins.isEmpty()) return UpstreamRoster.Unpublished(NONE_HELD + url, CREDENTIAL) to null
+        if (logins.isEmpty()) return UpstreamRoster.Unpublished(NONE_HELD + url, CREDENTIAL)
         val refusals = mutableListOf<Int>()
         for (login in logins) {
-            val sent = ModelListHeaders.holding(provider, login.headers)
-            val answer = round.answer(asked, sent, http)
+            val answer = round.answer(asked, ModelListHeaders.holding(provider, login.headers), http)
             if (answer !is ModelsAnswer.Answered || !refuses(answer.status)) {
-                val roster = read(answer, url, provider, key, held = true)
-                return roster to RosterRequestKey.of(asked, sent, provider.dialect)
+                return read(answer, url, provider, key, held = true)
             }
             login.refused()
             refusals += answer.status
         }
-        return UpstreamRoster.Unreadable(refusedEvery(url, key, refusals), CREDENTIAL) to null
+        return UpstreamRoster.Unreadable(refusedEvery(url, key, refusals), CREDENTIAL)
     }
 
     /** The line when every added account it was asked with is refused: how many it was asked with, since an expired
@@ -183,7 +187,4 @@ internal class ModelsProbe(
             else -> "run `splice login $key`"
         }
     }
-
-    private fun headers(provider: ProviderConfig, bearer: String?): Map<String, String> =
-        ModelListHeaders.presenting(provider, bearer)
 }

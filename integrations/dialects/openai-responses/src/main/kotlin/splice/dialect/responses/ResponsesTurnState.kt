@@ -110,6 +110,9 @@ internal class ResponsesTurnState {
     // CX-01: latched when a function_call block closes with malformed/empty argument JSON — a
     // truncated-but-terminated tool call would otherwise reach Claude Code as a corrupt tool_use.
     var toolArgsInvalid: String? = null
+
+    /** The output cap ended the response inside a function call: the client holds a call whose input stops short. */
+    var callCut = false
     var inputTokens = 0L
     var outputTokens = 0L
     var cachedTokens = 0L

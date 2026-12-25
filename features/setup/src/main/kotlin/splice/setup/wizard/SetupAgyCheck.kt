@@ -43,7 +43,7 @@ internal class SetupAgyCheck(
     private val recovery: SetupRecovery,
     private val seatd: SeatdCompanion = SeatdInstaller(env),
     private val managed: ManagedSettings = ManagedSettings(),
-    private val restart: DaemonRestart = DaemonRestart { true },
+    private val restart: DaemonRestart,
     private val probes: AgyProbes = AgyProbes(),
 ) {
     /** Detects `agy` on PATH (or uses [knownAgy]) and verifies all four Desktop readiness items. */

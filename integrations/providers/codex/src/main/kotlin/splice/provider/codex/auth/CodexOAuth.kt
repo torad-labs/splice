@@ -103,6 +103,11 @@ internal class CodexOAuth {
 
     public fun accountIdFromToken(token: String?): String? = authClaim(token, "chatgpt_account_id")
 
+    /** The person who signed in. [accountIdFromToken] names the workspace, which its members share. The Codex CLI reads
+     *  the same two claims in this order. */
+    public fun userIdFromToken(token: String?): String? =
+        authClaim(token, "chatgpt_user_id") ?: authClaim(token, "user_id")
+
     /** Stable non-PII plan claim used only to build a default pool label. */
     public fun planTypeFromToken(token: String?): String? = authClaim(token, "chatgpt_plan_type")
 

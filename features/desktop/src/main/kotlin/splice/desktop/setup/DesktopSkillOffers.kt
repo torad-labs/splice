@@ -32,9 +32,9 @@ internal class DesktopSkillOffers(private val files: DesktopLibraryFiles) {
         }
     }
 
-    /** The skills in Claude Code's skills folder [dir]; a skill linked there is the folder it links to, as Claude Code
-     *  loads it. */
-    public fun codeSkills(dir: Path): List<DesktopSkill> = listed(dir).mapNotNull { child ->
+    /** The skills in Claude Code's skills folder [dir]; the folder itself, or a skill in it, that is a link is the
+     *  folder it links to, as Claude Code loads it. */
+    public fun codeSkills(dir: Path): List<DesktopSkill> = real(dir)?.let(::listed).orEmpty().mapNotNull { child ->
         folderName(child.fileName.toString())?.let { name ->
             real(child)?.takeIf(::isSkill)?.let { DesktopSkill(name, it, said(it)) }
         }

@@ -22,7 +22,8 @@ public class PeerOutboxLog(dir: Path) {
     public data class Target(val name: String? = null, val sessionId: String? = null, val address: String? = null)
 
     /** One send. [outcome] is `submitted`, `refused` or `failed`; [id] is the msg_id the send carried. [digest] is the
-     *  SHA-256 of the text (never the text), so a repeat of a caller's id can be told from another message under it. */
+     *  SHA-256 of the text (never the text), so a repeat of a caller's id can be told from another message under it.
+     *  [asked] is the target as the caller named it, which that repeat names again. */
     @Serializable
     public data class Record(
         val v: Int = PEER_OUTBOX_LAYOUT,
@@ -33,6 +34,7 @@ public class PeerOutboxLog(dir: Path) {
         val outcome: String,
         val detail: String? = null,
         val digest: String? = null,
+        val asked: String? = null,
     )
 
     private val files = PeerJournalFiles(dir)

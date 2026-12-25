@@ -12,16 +12,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
-import java.security.MessageDigest
 import java.util.UUID
 
-/** Message count and opening prompt prefix (system/Project instructions + prior history) for [DoorAgyAsk]. */
-internal data class DoorAgyTranscript(
-    val messageCount: Int,
-    val openingPrefix: String?,
-)
-
-/** Parsed view of an Anthropic `/v1/messages` request handled by [AntigravityDoorEngine]. */
+/** Parsed view of an Anthropic `/v1/messages` request handled by [AntigravityDoorEngine]. [trailingToolResults] are the
+ *  last user message's, and only when it holds nothing else: those alone can go to the tool calls agy waits on. */
 internal data class DoorAgyAsk(
     val model: String,
     val effort: String?,
@@ -52,6 +46,9 @@ public object DoorAgyGuard {
 }
 
 internal object DoorAgyRequestParser {
+    private val digests = DoorDigests()
+    private val toolResults = DoorToolResults()
+
     fun parse(request: JsonObject, upstreamModel: String, sessionHint: String? = null): DoorAgyAsk {
         val messages = (request["messages"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
         val systemPrompt = parseSystemPrompt(request["system"])
@@ -66,7 +63,10 @@ internal object DoorAgyRequestParser {
             model = upstreamModel,
             effort = effort,
             tools = tools,
-            transcript = DoorAgyTranscript(messages.size, buildOpeningPrefix(systemPrompt, messages)),
+            transcript = DoorAgyTranscript(
+                openingPrefix = buildOpeningPrefix(systemPrompt, messages),
+                said = listOf(digests.of(listOf(systemPrompt.orEmpty()))) + messages.map(digests::message),
+            ),
             conversationKey = conversationKey,
             trailingToolResults = trailingToolResults,
             latestUserContent = latestUserContent,
@@ -127,47 +127,34 @@ internal object DoorAgyRequestParser {
 
     private fun extractToolResults(content: JsonElement?): List<BridgedToolResult> {
         val arr = content as? JsonArray ?: return emptyList()
-        return arr.mapNotNull { item ->
+        val results = arr.mapNotNull { item ->
             val obj = item as? JsonObject ?: return@mapNotNull null
             if (JsonScalars.str(obj, ASK_TYPE) != BLOCK_TOOL_RESULT) return@mapNotNull null
             val id = JsonScalars.str(obj, "tool_use_id") ?: return@mapNotNull null
-            val text = flattenToolResultContent(obj[ASK_CONTENT])
             val isError = JsonScalars.str(obj, "is_error") == "true"
-            BridgedToolResult(id, text, isError)
+            BridgedToolResult(id, toolResults.items(obj[ASK_CONTENT]), isError)
         }
-    }
-
-    private fun flattenToolResultContent(content: JsonElement?): String = when (content) {
-        null -> ""
-        is JsonPrimitive -> JsonScalars.str(content).orEmpty()
-        is JsonArray -> content.mapNotNull { item ->
-            val obj = item as? JsonObject
-            if (obj != null && JsonScalars.str(obj, ASK_TYPE) == ASK_TEXT) {
-                JsonScalars.str(obj, ASK_TEXT)
-            } else {
-                JsonWire.string(item)
-            }
-        }.joinToString("\n")
-        is JsonObject -> JsonWire.string(content)
+        return if (results.size == arr.size) results else emptyList()
     }
 
     /** Prepares the latest user message's [content] for a fresh ACP prompt (initial turn or post-eviction/restart),
-     *  rendering `tool_result` blocks as text in place so trailing tool results survive restart/eviction in exact
-     *  order beside any text or image blocks. */
+     *  rendering `tool_result` blocks as text in place, each followed by its images, so trailing tool results survive
+     *  restart/eviction in exact order beside any text or image blocks. */
     private fun freshPromptContent(content: JsonElement?, messages: List<JsonObject>): JsonElement? = when (content) {
         null -> null
         is JsonPrimitive -> content
         is JsonArray -> {
             val names by lazy { toolNamesById(messages) }
-            val mapped = content.map { item ->
+            val mapped = content.flatMap { item ->
                 val obj = item as? JsonObject
                 if (obj != null && JsonScalars.str(obj, ASK_TYPE) == BLOCK_TOOL_RESULT) {
-                    buildJsonObject {
+                    val said = buildJsonObject {
                         put(ASK_TYPE, ASK_TEXT)
                         put(ASK_TEXT, formatFreshToolResult(obj, names))
                     }
+                    listOf(said) + toolResults.images(obj[ASK_CONTENT])
                 } else {
-                    item
+                    listOf(item)
                 }
             }
             if (mapped.isEmpty()) null else buildJsonArray { mapped.forEach(::add) }
@@ -189,7 +176,7 @@ internal object DoorAgyRequestParser {
         val isError = JsonScalars.str(block, "is_error") == "true"
         val label = if (isError) "Tool error" else "Tool result"
         val idSuffix = id?.let { " ($it)" }.orEmpty()
-        val text = flattenToolResultContent(block[ASK_CONTENT]).trim()
+        val text = toolResults.text(block[ASK_CONTENT])
         val name = names[id]
         val target = if (name == null) idSuffix else " for $name$idSuffix"
         return "[$label$target: ${text.ifEmpty { "(empty)" }}]"
@@ -212,7 +199,7 @@ internal object DoorAgyRequestParser {
                 if (name.isEmpty()) null else "[Tool $name: ${input?.let(JsonWire::string) ?: "{}"}]"
             }
             BLOCK_TOOL_RESULT -> {
-                val text = flattenToolResultContent(block[ASK_CONTENT]).trim()
+                val text = toolResults.text(block[ASK_CONTENT])
                 text.takeIf { it.isNotEmpty() }?.let { "[Tool result: ${it.take(MAX_RESULT_CHARS)}]" }
             }
             else -> null
@@ -225,27 +212,23 @@ internal object DoorAgyRequestParser {
         val combined = listOfNotNull(sessionHint?.takeIf { it.isNotBlank() }, seed.takeIf { it.isNotBlank() })
             .joinToString("|")
         if (combined.isEmpty()) return "ephemeral-${UUID.randomUUID()}"
-        val digest = MessageDigest.getInstance("SHA-256").digest(combined.toByteArray(Charsets.UTF_8))
-        return digest.take(KEY_HASH_BYTES).joinToString("") { "%02x".format(it) }
+        return digests.of(listOf(combined))
     }
 }
 
 private const val CLAUDE_CLI_UA_PREFIX = "claude-cli/"
 private const val CLAUDE_CLI_X_APP = "cli"
-private const val ASK_ROLE = "role"
-private const val ASK_CONTENT = "content"
-private const val ASK_TYPE = "type"
+internal const val ASK_ROLE: String = "role"
+internal const val ASK_CONTENT: String = "content"
+internal const val ASK_TYPE: String = "type"
 private const val ASK_NAME = "name"
 private const val ASK_USER = "user"
-private const val ASK_ASSISTANT = "assistant"
-private const val ASK_TEXT = "text"
+internal const val ASK_ASSISTANT: String = "assistant"
+internal const val ASK_TEXT: String = "text"
 private const val BLOCK_TOOL_USE = "tool_use"
 private const val BLOCK_TOOL_RESULT = "tool_result"
 private const val SYSTEM_PREFIX = "System instructions:\n"
 private const val HISTORY_PREFIX = "Conversation so far:\n\n"
-
-// why: 128-bit prefix of SHA-256 matches prompt_cache_key's 32-hex-char conversation key width.
-private const val KEY_HASH_BYTES = 16
 
 // why: caps replayed historical tool_result snippets when re-seeding a fresh agy session after eviction.
 private const val MAX_RESULT_CHARS = 2_000

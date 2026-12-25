@@ -4,7 +4,6 @@ package splice.app.head.books
 
 import splice.app.provider.ProviderBuild
 import splice.auth.ProviderAccounts
-import splice.auth.ProviderHoldFiles
 import splice.auth.WiredAccount
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
@@ -33,14 +32,15 @@ private const val SIGNATURE_SITE = "provider.account_membership.signature"
 
 /** The live membership of one provider's OAuth pool: re-read from disk when its files change, or at once when a
  *  sign-in, removal or rename asks for it. Existing sessions, holds and leased turns of the logins that stay are kept;
- *  a login that left loses its quota tracker and hold, and a login that joined starts with neither. */
+ *  a login that left loses its quota tracker, its hold, its pins and its place in the order, and a login that joined
+ *  starts with none of them. */
 internal class ProviderAccountMembership(
     private val ctx: ProviderBuild,
     private val source: ProviderAccounts,
     private val pool: AccountPool,
     quota: BooksQuota,
     private val stores: ProviderStores,
-    private val holds: ProviderHoldFiles,
+    private val sharedPools: SharedPools,
     private val log: LogSink,
 ) : AccountMembershipRefresh {
     private val key = ctx.key
@@ -75,33 +75,42 @@ internal class ProviderAccountMembership(
 
     override fun refresh() {
         val next = fingerprint()
-        lock.withLock {
+        val gone = lock.withLock {
             if (next != null && next == signature) return
             rereadLocked(next)
         }
+        forgetPolicies(gone)
     }
 
     override fun reread() {
         val next = fingerprint()
-        lock.withLock { rereadLocked(next) }
+        val gone = lock.withLock { rereadLocked(next) }
+        forgetPolicies(gone)
     }
 
-    private fun rereadLocked(nextSignature: List<String>?) {
+    /** After [lock] is let go: a press on the console holds the pool and waits for it ([SharedPools.forgetPolicy]). */
+    private fun forgetPolicies(gone: List<String>) {
+        gone.forEach { label -> sharedPools.forgetPolicy(key, pool, label) }
+    }
+
+    /** Publishes the logins as they are on disk, and answers the labels no login holds any more. */
+    private fun rereadLocked(nextSignature: List<String>?): List<String> {
         val accounts = Cancellables.runCatchingCancellable { source.reread() }.getOrElse { failure ->
             HandledFailures.record(REFRESH_SITE, failure, log)
-            return
+            return emptyList()
         }
-        if (accounts.isEmpty()) return
-        try {
+        if (accounts.isEmpty()) return emptyList()
+        val gone = try {
             update(accounts)
         } catch (failure: IllegalArgumentException) {
             HandledFailures.record(REFRESH_SITE, failure, log)
-            return
+            return emptyList()
         }
         signature = nextSignature
+        return gone
     }
 
-    private fun update(accounts: List<WiredAccount>) {
+    private fun update(accounts: List<WiredAccount>): List<String> {
         val previous = pool.members.associateBy(PoolAccount::label)
         val incoming = accounts.associateBy(WiredAccount::label)
         val removed = previous.keys.filter { label ->
@@ -110,7 +119,7 @@ internal class ProviderAccountMembership(
         }
         removed.forEach { label ->
             trackers.remove(label)?.retire()
-            holds.forget(key, label)
+            sharedPools.holds.forget(key, label)
         }
         val members = accounts.map { account ->
             previous[account.label]?.takeIf { it.auth === account.auth } ?: newMember(account)
@@ -118,17 +127,18 @@ internal class ProviderAccountMembership(
         pool.members = members
         publish(accounts)
         poller.update(accounts, trackers)
+        return removed.filterNot(incoming::containsKey)
     }
 
     private fun newMember(account: WiredAccount): PoolAccount {
-        holds.forget(key, account.label)
+        sharedPools.holds.forget(key, account.label)
         val tracker = trackers.computeIfAbsent(account.label) { stores.accountQuota(key, account) }
         return PoolAccount(
             label = account.label,
             primary = account.primary,
             auth = account.auth,
             quota = TrackedAccountQuota(tracker, account.quota.read),
-            cooldown = RateLimitCooldown(elapsed, store = holds.forAddedAccount(key, account.label)),
+            cooldown = RateLimitCooldown(elapsed, store = sharedPools.holds.forAddedAccount(key, account.label)),
             credentialPresent = account.credential.present,
             extraHeaders = account.extraHeaders,
         )

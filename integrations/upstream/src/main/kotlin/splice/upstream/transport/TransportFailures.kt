@@ -15,7 +15,6 @@ package splice.upstream.transport
 
 import splice.core.util.Cancellables
 import splice.core.util.WallClock
-import splice.upstream.RetryBackoff
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessWaiter
 import kotlin.coroutines.cancellation.CancellationException
@@ -118,33 +117,12 @@ public class TransportFailures {
 }
 
 internal const val MAX_CAUSE_DEPTH = 8
-// How a client waits (default-parameter width flip, 2026-10-09). Failure-handling slice 4: RetryEngine says how long
-// each wait is; this is where a post with no turn around it sleeps it, and the curve the head's round runners still
-// pause on until they take the engine's steps too.
 
-/** The generic retry curve: a doubling delay from [baseMs] capped at [capMs], widened by [jitterPct]. The defaults READ
- *  UpstreamTransport's public curve constants, so the curve a runner pauses on and
- *  [UpstreamTransport.defaultBackoff]'s cannot drift. */
-public data class BackoffCurve(
-    val baseMs: Long = DEFAULT_BACKOFF_BASE_MS,
-    val capMs: Long = DEFAULT_BACKOFF_CAP_MS,
-    val jitterPct: Int = DEFAULT_JITTER_PCT,
-)
-
-/** The retry curve as the operator's knobs (retryBackoffBaseMs, retryBackoffCapMs, retryBackoffJitterPct) say it is now,
- *  asked at each sleep, so a PATCH governs the next retry and not only the next restart. */
-public fun interface LiveRetryCurve {
-    public operator fun invoke(): BackoffCurve
-}
-
-/** How one client sleeps. HD-19: every sleep goes through [waiter], so a test replaces the WAIT without re-authoring
- *  what decides it, and a recording waiter turns a schedule into an assertion on a list. */
+/** How one client waits and dates. RetryEngine says how long each wait is; this is where a post with no turn around it
+ *  sleeps it. HD-19: every sleep goes through [waiter], so a test replaces the WAIT without re-authoring what decides
+ *  it, and a recording waiter turns a schedule into an assertion on a list. */
 public class RetryPacing(
-    curve: BackoffCurve = BackoffCurve(),
     private val waiter: Waiter = ProcessWaiter(),
-    /** The curve read at every use; the fixed [curve] when no knob is live. */
-    private val live: LiveRetryCurve = LiveRetryCurve { curve },
-    private val backoff: RetryBackoff = UpstreamTransport().liveBackoff(waiter, live),
     /** The wall clock this client dates a failed answer by (failure-handling slice 3): a Retry-After date or a reset a
      *  provider names is read against the instant the answer came, and so is the hold it arms. One clock, so a head
      *  on a test's virtual time reads a recorded reset as the provider meant it. */
@@ -153,11 +131,5 @@ public class RetryPacing(
     /** Sleeps a wait RetryEngine named, for a post with no turn around it. */
     internal suspend fun wait(ms: Long) {
         waiter.wait(ms)
-    }
-
-    /** Sleeps the curve's delay for [attempt], or the server's own minimum when it asks for more: the round runners'
-     *  pause until they take RetryEngine's steps. */
-    internal suspend fun pause(attempt: Int, serverMinMs: Long) {
-        backoff(attempt, serverMinMs)
     }
 }

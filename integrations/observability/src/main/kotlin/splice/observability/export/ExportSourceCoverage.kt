@@ -6,6 +6,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.perf.observation.PerfCoverage
 import splice.core.perf.observation.PerfIssue
+import splice.observability.aggregate.PERF_CLOCK_GAP
 
 /** Only finite source/code names cross the status boundary; free-form issue details never do. */
 internal object ExportSourceCoverage {
@@ -45,7 +46,7 @@ internal object ExportSourceCoverage {
     private val codes = setOf(
         "identity_mismatch", "aggregate_overflow", "cardinality_overflow",
         "gauge_overflow", "active_handle_overflow", "terminal_without_start", "clock_discontinuity",
-        "late_observation", "late_observation_expired", "memory_budget_exhausted", "observation_dropped",
+        PERF_CLOCK_GAP, "late_observation_expired", "memory_budget_exhausted", "observation_dropped",
         "retention_expired", "no_observations", "collector_closed", "snapshot_busy", "series_overflow",
     )
 }

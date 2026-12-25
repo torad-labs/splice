@@ -206,4 +206,36 @@ class DoctorLocalRuntimeTest {
         assertEquals(CheckStatus.INFO, checks.single().status)
         assertTrue(checks.single().detail.contains("no runtime answering"))
     }
+
+    /** The gateway serves a provider with no head all the same, so its rows are the ones a turn asks for. */
+    @Test
+    fun `a provider no head runs has its rows checked, and proven live`() {
+        val headless = toml.substringBefore("[heads.local]").replace("context_window = 8192", "context_window = 65536")
+        val checks = DoctorLocalRuntime(DoctorTestPorts.local(up), override = { _, _ -> null })
+            .localChecks(TopologyLoader.parse(headless), live = true)
+        assertEquals(CheckStatus.FAIL, checks.row().status, "wider than the runtime allows: ${checks.row().detail}")
+        val ghost = checks.first { it.name == "local:ollama/ghost:1b" }
+        assertTrue(ghost.detail.contains("not listed"), ghost.detail)
+        assertEquals(CheckStatus.OK, checks.first { it.name == "local:ollama/qwen3:4b/live" }.status)
+    }
+
+    @Test
+    fun `a row the head leaves out is still checked, because the gateway serves it`() {
+        val narrowed = toml.replace("port = 3901", "port = 3901\nmodels = [{ id = \"qwen3:4b\" }]")
+        val checks = DoctorLocalRuntime(DoctorTestPorts.local(up), override = { _, _ -> null })
+            .localChecks(TopologyLoader.parse(narrowed), live = false)
+        assertEquals(CheckStatus.FAIL, checks.first { it.name == "local:ollama/ghost:1b" }.status)
+    }
+
+    /** The gateway leaves such a provider out and says why; doctor's other configuration rows must still print. */
+    @Test
+    fun `a provider whose model settings the gateway refuses keeps its runtime row`() {
+        val refused = toml.substringBefore("[heads.local]").replace(
+            "auth = { kind = \"api-key\", env = \"NONE\" }",
+            "auth = { kind = \"api-key\", env = \"NONE\" }\nmodel_slots = { opus = \"nope\" }",
+        )
+        val checks = DoctorLocalRuntime(DoctorTestPorts.local(up), override = { _, _ -> null })
+            .localChecks(TopologyLoader.parse(refused), live = false)
+        assertEquals(listOf("local:ollama"), checks.map { it.name })
+    }
 }

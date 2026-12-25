@@ -87,10 +87,17 @@ internal class Harness(
         if (request == null) return ruled(null, turn, first = false, start = HookStarts.Start())
         val thread = request.thread
         val first = thread != null && records.firstTurn(thread, request.turn, request.answered)
+        val end = decided(request, turn, first)
+        // A refused turn was not the thread's first turn, whatever refused it: the next request is.
+        if (first && end is HarnessEnd.Refused) records.update(checkNotNull(thread)) { it.undone() }
+        return end
+    }
+
+    /** What the modes' hooks and the capabilities make of [request], which is its thread's first turn when [first]. */
+    private suspend fun decided(request: HarnessRequest, turn: HarnessTurn, first: Boolean): HarnessEnd {
         val session = CallFor(agent.head, turn, request).agentSession()
-        val start = if (session == null) HookStarts.Start() else starts.of(session, request, turn, thread, first)
+        val start = session?.let { starts.of(it, request, turn, request.thread, first) } ?: HookStarts.Start()
         if (start.refusal != null) {
-            if (first) records.update(checkNotNull(thread)) { it.undone() }
             return HarnessEnd.Refused(Decline.ModeRefused(start.refusedBy ?: "a mode", start.refusal))
         }
         val ruled = ruled(request, turn, first, start)
@@ -196,8 +203,6 @@ internal class Harness(
             on.turn.release(Held(due.map { it.name }, clock() - startedMs, failures.toList()))
         }
         if (outcome == null) return HarnessEnd.Go(records.of(thread).placedFor(hash) + contexts)
-        // A refused turn was not the thread's first turn: the next request the rule names is called.
-        if (due.any { it.call.rule.turn == CapabilityTurn.FIRST }) records.update(thread) { record -> record.undone() }
         return HarnessEnd.Refused(outcome)
     }
 

@@ -11,9 +11,11 @@
 // own shell is interrupted there, so it can never come up later beside the session it gave back. Then the session is
 // resumed on the command it left, by its own id and on the model it ran on, where the attempt ran: in his shell, typed
 // as he would type it, in a new terminal among the ones it ran in, or, for a relaunch, in the pane the session ran in,
-// on the command it was started with and never on its head's (Oct 26, 2026). The answer says the move did not happen, why
-// ("no_start": it could not start; "no_answer": it did not come back in time), whether it went on where it was, the
-// last lines of the attempt's terminal, and the line he would type to resume it himself.
+// on the command it was started with and never on its head's (Oct 26, 2026). What it goes back to is decided with the
+// move, before its client ends (WayBack), since a door session is on no head and its command is read from that client.
+// The answer says the move did not happen, why ("no_start": it could not start; "no_answer": it did not come back in
+// time), whether it went on where it was, the last lines of the attempt's terminal, and the line he would type to
+// resume it himself.
 //
 // THE LEDGER (Oct 11, the transcript's move mark): where Continue on keeps a move that came back: the command and model
 // it went on, the command and model it left, and the moment he pressed, so the mark reads "Continued on [to] · from
@@ -32,13 +34,10 @@ import splice.http.JsonReply
 import splice.sessions.http.teams.ARRIVAL_SECONDS
 import splice.sessions.http.teams.SCREEN_TAIL_LINES
 import splice.sessions.http.teams.SessionDriver
-import splice.sessions.http.teams.StartCommand
-import splice.sessions.http.teams.StartCommands
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionProcess
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionSource
-import java.nio.file.Path
 
 // why: the registry is read once a second while a move waits; arrival answers within a second of the client's
 // registration, and a closed terminal is noticed as soon.
@@ -46,13 +45,18 @@ private const val ARRIVAL_SLICE_SECONDS = 1L
 private const val MISSED_NO_START = "no_start"
 private const val MISSED_NO_ANSWER = "no_answer"
 
-/** A move SessionContinue decided: the session, the command it goes to and the one it left, the argv that resumes it
- *  there, the folder it runs in, the client to end first (null when it already exited), and whether it is a relaunch,
- *  which comes back in the pane it ran in, on the argv it was started with (Oct 26, 2026). */
+/** What a session goes back to when its move does not come back: what it ran on ([on], a head's key or `door`, as the
+ *  registry names it), the [argv] that resumes it there, null when splice cannot start it there, and the words he would
+ *  [typed] to resume it himself. */
+internal data class WayBack(val on: String, val argv: List<String>?, val typed: List<String>)
+
+/** A move SessionContinue decided: the session, the command it goes to and the way back to the one it left, the argv
+ *  that resumes it there, the folder it runs in, the client to end first (null when it already exited), and whether it
+ *  is a relaunch, which comes back in the pane it ran in, on the argv it was started with (Oct 26, 2026). */
 internal data class Move(
     val session: String,
     val head: String,
-    val from: String,
+    val back: WayBack,
     val argv: List<String>,
     val folder: String,
     val leaving: Leaving?,
@@ -86,7 +90,6 @@ internal data class Attempt(val pane: SessionPane, val ran: Ran)
 internal enum class Ran { OPENED, TYPED, RESTARTED }
 
 internal class MoveArrival(
-    private val commands: StartCommands,
     private val handover: SessionHandover,
     private val ledger: MoveLedger?,
     /** Who runs which session now: a client that came up in the attempt's own terminal is the move arriving. */
@@ -147,10 +150,8 @@ internal class MoveArrival(
     /** Close the attempt and resume the session on the command it left, when it was running before the move. */
     private suspend fun back(driving: SessionDriver, attempt: Attempt, move: Move, missed: String): JsonReply {
         val screen = tail(driving, attempt)
-        val resume = listOf("-r", move.session) + ledger?.failed(move.session)?.let { listOf("--model", it) }.orEmpty()
-        val backOn = wayBack(driving, attempt, move, resume)
-        // a relaunch goes back on the command it was started with, which is the line he would type himself
-        val himself = if (move.relaunch) move.argv else listOf(commandName(move)) + resume
+        ledger?.failed(move.session)
+        val backOn = goBack(driving, attempt, move)
         return JsonReply(
             if (missed == MISSED_NO_START) HttpStatusCode.BadGateway else HttpStatusCode.GatewayTimeout,
             buildJsonObject {
@@ -159,35 +160,19 @@ internal class MoveArrival(
                 if (missed == MISSED_NO_ANSWER) put("waited_s", ARRIVAL_SECONDS)
                 put("moved", false)
                 put("back", backOn != null)
-                put("resume", "cd " + shellWord(move.folder) + " && " + line(himself))
+                put("resume", "cd " + shellWord(move.folder) + " && " + line(move.back.typed))
                 if (screen.isNotEmpty()) put("screen", screen)
             }.toString(),
         )
     }
 
-    /** The pane the session went on in, on the command it left; null when it was not running or did not come up. A
-     *  relaunch goes back on the command it was started with, where it ran, since that is what it left. */
-    private suspend fun wayBack(
-        driving: SessionDriver,
-        attempt: Attempt,
-        move: Move,
-        resume: List<String>,
-    ): SessionPane? {
-        if (move.pid == null) return null
-        val argv = if (move.relaunch) {
-            move.argv
-        } else {
-            (commands.forHead(move.from) as? StartCommand.Ready)?.argv?.plus(resume) ?: return null
-        }
+    /** The pane the session went on in, on the command it left; null when it was not running, splice cannot start that
+     *  command, or it did not come up. */
+    private suspend fun goBack(driving: SessionDriver, attempt: Attempt, move: Move): SessionPane? {
+        val argv = move.back.argv?.takeIf { move.pid != null } ?: return null
         return reopen(driving, attempt, move, argv)
-            ?.takeIf { land(driving, it, move.session, move.from, move.pid) is Landing.Up }
+            ?.takeIf { land(driving, it, move.session, move.back.on, move.pid) is Landing.Up }
     }
-
-    /** The command he types to resume it: the name the command is linked as, else its head's key. */
-    private fun commandName(move: Move): String =
-        (commands.forHead(move.from) as? StartCommand.Ready)?.argv?.firstOrNull()
-            ?.let { Path.of(it).fileName.toString() }
-            ?: move.from
 
     /** End what the attempt left and run [argv] where it ran: the pane it runs in, or null if the terminal refused. A
      *  relaunch's pane is started again in place, as the attempt was, and is never closed: the person's terminal, with
@@ -232,8 +217,8 @@ internal class MoveArrival(
         }
         val where = when {
             move.pid == null -> ""
-            wentBack -> ", so it went on where it was, on ${move.from}"
-            else -> ", and it could not be resumed on ${move.from}"
+            wentBack -> ", so it went on where it was, on ${move.back.on}"
+            else -> ", and it could not be resumed on ${move.back.on}"
         }
         return why + where
     }
@@ -260,9 +245,8 @@ public interface MoveLedger {
      *  move crossed heads): the move read at [leaving] is kept on the session that came back. */
     public fun arrived(session: String, arrivedAs: String = session)
 
-    /** [session] did not come back: the move read at [leaving] is dropped, and the model it left is answered, so it
-     *  goes on where it was on that model (null when its row named none). */
-    public fun failed(session: String): String?
+    /** [session] did not come back: the move read at [leaving] is dropped. */
+    public fun failed(session: String)
 
     /** [session]'s route answered: whatever [leaving] opened and no arrival or failure closed is closed now. A move
      *  refused before its client was ended (a draft in the prompt, a closed terminal, an exit that did not come) never

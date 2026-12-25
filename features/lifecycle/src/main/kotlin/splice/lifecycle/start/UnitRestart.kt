@@ -9,6 +9,12 @@ import splice.daemonclient.DaemonHealth
 import splice.daemonclient.HealthView
 import java.time.Duration
 
+/** Runs before a unit is restarted whole because the next daemon did not take over from process [from]: what that
+ *  restart would cut and the hand-over would have kept is waited for here. */
+internal fun interface BeforeWholeRestart {
+    operator fun invoke(from: Long?)
+}
+
 internal class UnitRestart(
     private val output: TerminalOutput,
     private val health: DaemonHealth,
@@ -23,7 +29,13 @@ internal class UnitRestart(
      *  daemon here and starting the unit after is the path that waited out the unit's backoff: the
      *  start reached a unit still active in its shutdown tail, a no-op, and the exit then waited
      *  46 s at the sixth automatic restart (2026-09-25). */
-    fun restart(unit: String, port: Int, expectedVersion: String, stalePid: Long? = null): Boolean {
+    fun restart(
+        unit: String,
+        port: Int,
+        expectedVersion: String,
+        stalePid: Long? = null,
+        beforeWhole: BeforeWholeRestart = BeforeWholeRestart {},
+    ): Boolean {
         val view = health.healthView(port)
         if (stalePid != null) staleVerdict(unit, port, expectedVersion, stalePid, view)?.let { return it }
         val serving = view?.process
@@ -37,6 +49,7 @@ internal class UnitRestart(
             }
             else -> {
                 output.line("splice: the next daemon did not take over; restarting $unit instead")
+                beforeWhole(serving.pid)
                 restartWhole(unit, port, expectedVersion)
             }
         }

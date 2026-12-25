@@ -371,7 +371,7 @@ class DesktopMcpModeDaemonTest {
         val reply = client.post("http://127.0.0.1:$controlPort/mcp/visual") {
             header("Authorization", "Bearer $key")
             header("Content-Type", "application/json")
-            header("Accept", "application/json, text/event-stream")
+            header("Accept", "application/json")
             setBody(bytes)
         }
         return reply.status.value to json.parseToJsonElement(reply.bodyAsText()).jsonObject

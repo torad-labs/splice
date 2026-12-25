@@ -92,4 +92,59 @@ class DoctorTraceRuntimeTest {
         ),
         running?.let { mapOf("local" to HeadTrace(it)) },
     )
+
+    /** Nothing is pending: the head inherits its provider's setting, and a restart changes nothing. */
+    @Test
+    fun `a head whose provider turned tracing off is off by choice, not waiting for a restart`(@TempDir tmp: Path) {
+        val row = shared(tmp, head = "", running = false).single()
+        assertEquals("trace:local", row.name)
+        assertTrue(row.detail.contains("local does not write its request and reply trace"), row.detail)
+        assertTrue(row.detail.contains("[providers.box] sets overrides.trace"), row.detail)
+        assertTrue(row.fix.orEmpty().contains("from [providers.box]"), row.fix)
+        assertFalse(row.notes.pendingRestart)
+    }
+
+    @Test
+    fun `a head's own trace setting wins over its provider's`(@TempDir tmp: Path) {
+        val own = "[heads.local.overrides]\ntrace = \"true\""
+        assertEquals(emptyList<String>(), shared(tmp, own, running = true).map { it.name })
+        assertTrue(shared(tmp, own, running = false).single().notes.pendingRestart)
+    }
+
+    @Test
+    fun `a provider no head runs says its tracing is off`(@TempDir tmp: Path) {
+        val row = checks(tmp, box("false"), running = null).single()
+        assertEquals("trace:box", row.name)
+        assertEquals(CheckStatus.WARN, row.status)
+        assertTrue(row.fix.orEmpty().contains("from [providers.box]"), row.fix)
+        assertEquals(emptyList<String>(), checks(tmp, box("true"), running = null).map { it.name })
+        assertEquals(CheckStatus.FAIL, checks(tmp, box("maybe"), running = null).single().status)
+    }
+
+    /** Head `local` on provider `box`, which turned tracing off for everything it serves. */
+    private fun shared(tmp: Path, head: String, running: Boolean) = checks(
+        tmp,
+        box("false") + "\n" + """
+            [heads.local]
+            provider = "box"
+            port = 3102
+            discovery_prefix = "claude-local--"
+            pinned_model = "m"
+        """.trimIndent() + "\n" + head,
+        running,
+    )
+
+    private fun box(trace: String): String = """
+        [providers.box]
+        dialect = "openai-chat"
+        base_url = "http://127.0.0.1:9/v1"
+        auth = { kind = "api-key", env = "SYNTHETIC_KEY" }
+        models = [{ id = "m", context_window = 200000 }]
+        [providers.box.overrides]
+        trace = "$trace"
+    """.trimIndent()
+
+    private fun checks(tmp: Path, toml: String, running: Boolean?) =
+        DoctorTraceChecks(StatePaths(baseOverride = tmp.resolve("state")))
+            .traceChecks(TopologyLoader.parse(toml), running?.let { mapOf("local" to HeadTrace(it)) })
 }

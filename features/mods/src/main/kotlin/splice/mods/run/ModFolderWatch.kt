@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
@@ -43,21 +44,33 @@ internal class ModFolderWatch(
     /** Completes after the first look at the folder, with every package it found starting. */
     val scanned = CompletableDeferred<Unit>()
 
-    /** Incremented after every scan pass completes, so a project woken from idle can await a fresh pass. */
-    val scans = MutableStateFlow(0L)
+    // Whether the last look found the folder served. An idle or untrusted project's packages are withdrawn, and only a
+    // look begun after it is served again finds them.
+    private val found = MutableStateFlow(false)
 
     fun start(scope: CoroutineScope) {
         job = scope.launch {
             do {
-                Cancellables.runCatchingBestEffort { scan() }
+                Cancellables.runCatchingBestEffort { look() }
                     .onFailure { log("[mods] folder discovery: ${SafeFailureText.render(it)}\n") }
                     .onSuccess {
-                        scans.value++
                         // Even an empty first scan can withdraw a remembered project connector.
                         if (scanned.complete(Unit) && source.project != null) catalog.invalidate()
                     }
             } while (ticker.awaitTick(FOLDER_SCAN_MS))
         }
+    }
+
+    private fun look() {
+        val served = source.project?.served() != false
+        if (!served) found.value = false
+        scan()
+        if (served) found.value = true
+    }
+
+    /** Waits for a look at the folder begun while it was served, the first look included. */
+    suspend fun awake() {
+        found.first { it }
     }
 
     /** The packages this folder serves now, starting or running. */

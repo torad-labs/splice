@@ -138,7 +138,8 @@ so the loop ends.
 
 The Requests word is read off the outcome tag (`kit.js` `OUTCOME_WORD`), not off the line. `error:upstream-failed` (the
 retry loop gave up on an answer the provider sent) reads Provider error. `error:rate-limited` and `error:rate-limit-relayed`
-read Rate limited, `error:plan-limit` Plan limit, `error:conn-reset` Network error, `error:turn-cap` and a stalled
+read Rate limited (only rows from before Oct 27, 2026 carry `error:rate-limit-relayed`), `error:plan-limit` Plan limit,
+`error:conn-reset` Network error, `error:turn-cap` and a stalled
 stream Given up after no progress, a cut stream Cut off, `error:upstream-frame-too-large` Stream error,
 `error:at-capacity` Too many at once, `error:budget-blocked` Over budget, `error:auth-missing` Signed out,
 `error:restarted` splice restarted, `error:unexpected` Internal error and `empty_model` Empty answer. A turn that ended

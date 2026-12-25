@@ -1,7 +1,7 @@
 // Streamable HTTP transport seam and lazy JDK HttpClient implementation for `/mcp/compact/{name}`.
 package splice.control.mcp.compact
 
-import kotlinx.coroutines.future.await
+import kotlinx.coroutines.suspendCancellableCoroutine
 import splice.http.HttpClients
 import java.net.URI
 import java.net.http.HttpClient
@@ -9,9 +9,13 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets
 import java.time.Duration
+import java.util.concurrent.CompletionException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
-// why: bounds upstream HTTP MCP handshake and tool-call wait time cleanly.
-private const val COMPACT_UPSTREAM_TIMEOUT_SECONDS = 60L
+// why: a server that takes longer to connect, shake hands or end a session is not answering; a forwarded request has
+// the live request budget instead.
+internal const val COMPACT_HANDSHAKE_SECONDS = 60L
 
 internal const val UPSTREAM_SESSION_HEADER = "Mcp-Session-Id"
 internal const val UPSTREAM_PROTOCOL_HEADER = "MCP-Protocol-Version"
@@ -31,7 +35,8 @@ internal data class CompactHttpReply(
     val body: String,
 )
 
-/** Transport seam so upstream Streamable HTTP tests run hermetically without real sockets. */
+/** Transport seam so upstream Streamable HTTP tests run hermetically without real sockets. The caller bounds the
+ *  exchange by cancelling it. */
 internal fun interface CompactHttpExchange {
     suspend fun exchange(
         method: String,
@@ -45,7 +50,7 @@ internal fun interface CompactHttpExchange {
 internal class JdkCompactHttpExchange : CompactHttpExchange {
     private val client: HttpClient by lazy {
         HttpClients().jdk(
-            connectTimeout = Duration.ofSeconds(COMPACT_UPSTREAM_TIMEOUT_SECONDS),
+            connectTimeout = Duration.ofSeconds(COMPACT_HANDSHAKE_SECONDS),
             redirects = HttpClient.Redirect.NORMAL,
         )
     }
@@ -57,19 +62,33 @@ internal class JdkCompactHttpExchange : CompactHttpExchange {
         body: String?,
     ): CompactHttpReply {
         val builder = HttpRequest.newBuilder(URI(url))
-            .timeout(Duration.ofSeconds(COMPACT_UPSTREAM_TIMEOUT_SECONDS))
         headers.forEach { (k, v) -> builder.header(k, v) }
         when (method) {
             "DELETE" -> builder.DELETE()
             else -> builder.POST(HttpRequest.BodyPublishers.ofString(body.orEmpty(), StandardCharsets.UTF_8))
         }
-        val response = client.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
-            .await()
+        val response = answer(builder.build())
         return CompactHttpReply(
             status = response.statusCode(),
             contentType = response.headers().firstValue("content-type").orElse(null),
             sessionId = response.headers().firstValue(UPSTREAM_SESSION_HEADER).orElse(null),
             body = response.body().orEmpty(),
         )
+    }
+
+    /** A caller that stops waiting drops the request with `cancel(true)`, the one way the JDK's client closes it; a
+     *  plain cancel leaves its connection open until the upstream answers. */
+    private suspend fun answer(request: HttpRequest): HttpResponse<String> {
+        val sending = client.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+        return suspendCancellableCoroutine { waiting ->
+            waiting.invokeOnCancellation { sending.cancel(true) }
+            sending.whenComplete { response, failure ->
+                if (failure == null) {
+                    waiting.resume(response)
+                } else {
+                    waiting.resumeWithException((failure as? CompletionException)?.cause ?: failure)
+                }
+            }
+        }
     }
 }

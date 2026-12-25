@@ -6,6 +6,12 @@
 // is written, which is what keeps one place's sign-in out of another's folder.
 package splice.auth.claude
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -15,6 +21,9 @@ import org.junit.jupiter.api.io.TempDir
 import splice.accounts.OWN_SIGN_IN_LABEL
 import splice.accounts.claude.ClaudeAccountIdentity
 import splice.core.auth.CredentialKey
+import splice.core.auth.RefreshAttempt
+import splice.upstream.Waiter
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
@@ -28,7 +37,13 @@ class ClaudeAccountFoldersTest {
 
     private fun folders(): ClaudeAccountFolders = ClaudeAccountFolders(state)
 
-    private fun signIn(head: String, label: String, uuid: String, email: String?, token: String = "synthetic-$label") {
+    private suspend fun signIn(
+        head: String,
+        label: String,
+        uuid: String,
+        email: String?,
+        token: String = "synthetic-$label",
+    ) {
         val pending = folders().pending(head, label)
         Files.createDirectories(pending.directory)
         write(pending.directory, uuid, email, token)
@@ -48,7 +63,7 @@ class ClaudeAccountFoldersTest {
     }
 
     @Test
-    fun `an added account is one owner-only folder under its head, listed oldest first`() {
+    fun `an added account is one owner-only folder under its head, listed oldest first`() = runTest {
         signIn(HEAD, "work", "uuid-work", "work@synthetic")
         signIn(HEAD, "home", "uuid-home", "home@synthetic")
 
@@ -62,7 +77,7 @@ class ClaudeAccountFoldersTest {
     }
 
     @Test
-    fun `a display name never changes the stored login's selector`() {
+    fun `a display name never changes the stored login's selector`() = runTest {
         signIn(HEAD, "work", "uuid-work", null)
         folders().relabel(HEAD, "work", "Work Team 東京")
         val saved = folders().accounts(HEAD).single()
@@ -72,7 +87,7 @@ class ClaudeAccountFoldersTest {
     }
 
     @Test
-    fun `a head reads only its own accounts`() {
+    fun `a head reads only its own accounts`() = runTest {
         signIn(HEAD, "work", "uuid-work", null)
         signIn(OTHER_HEAD, "other", "uuid-other", null)
 
@@ -82,7 +97,7 @@ class ClaudeAccountFoldersTest {
     }
 
     @Test
-    fun `an account already in this head's pool is refused, and no existing folder is written`() {
+    fun `an account already in this head's pool is refused, and no existing folder is written`() = runTest {
         signIn(HEAD, "work", "uuid-work", "work@synthetic")
         val before = Files.readString(folders().accounts(HEAD).single().credentials)
 
@@ -99,7 +114,7 @@ class ClaudeAccountFoldersTest {
     }
 
     @Test
-    fun `the same account may be added to another head`() {
+    fun `the same account may be added to another head`() = runTest {
         signIn(HEAD, "work", "uuid-work", null)
 
         signIn(OTHER_HEAD, "work", "uuid-work", null)
@@ -108,7 +123,7 @@ class ClaudeAccountFoldersTest {
     }
 
     @Test
-    fun `signing in again under an existing label replaces that account's own folder and keeps one entry`() {
+    fun `signing in again under an existing label replaces that account's own folder and keeps one entry`() = runTest {
         signIn(HEAD, "work", "uuid-work", "work@synthetic")
 
         signIn(HEAD, "work", "uuid-work", "work@synthetic", token = "synthetic-renewed")
@@ -118,7 +133,7 @@ class ClaudeAccountFoldersTest {
     }
 
     @Test
-    fun `a removed account is gone, and removing twice says so`() {
+    fun `a removed account is gone, and removing twice says so`() = runTest {
         signIn(HEAD, "work", "uuid-work", null)
 
         assertEquals(ClaudeAccountRemoval.Removed, folders().remove(HEAD, "work"))
@@ -128,8 +143,99 @@ class ClaudeAccountFoldersTest {
         assertNull(folders().token(HEAD, "work"), "its credential cannot be read again")
     }
 
+    /** A renewal of [label] whose token request is on the wire: it reports [asked] and waits for [answered]. */
+    private fun renewing(label: String, asked: CompletableDeferred<Unit>, answered: CompletableDeferred<Unit>) =
+        ClaudeFolderAuth(
+            state.resolve("claude-accounts").resolve(HEAD).resolve(label),
+            refresh = ClaudeTokenRefresh {
+                asked.complete(Unit)
+                answered.await()
+                RefreshAttempt.Granted(ClaudeRefreshedTokens("synthetic-rotated", "synthetic-next", FAR_FUTURE))
+            },
+        )
+
     @Test
-    fun `a remove takes only the label it names, and never the caller's own sign-in`() {
+    fun `an account removed while its token is being renewed stays removed`() = runTest {
+        signIn(HEAD, "work", "uuid-work", null)
+        val asked = CompletableDeferred<Unit>()
+        val answered = CompletableDeferred<Unit>()
+        val renewal = async { renewing("work", asked, answered).refresh() }
+        asked.await()
+
+        val removal = async { folders().remove(HEAD, "work") }
+        yield()
+        answered.complete(Unit)
+
+        renewal.await()
+        assertEquals(ClaudeAccountRemoval.Removed, removal.await())
+        assertEquals(emptyList<String>(), folders().accounts(HEAD).map { it.label })
+        assertNull(folders().token(HEAD, "work"), "the renewal did not bring the login back")
+    }
+
+    @Test
+    fun `a sign-in filed while the old token is being renewed is the one that stays`() = runTest {
+        signIn(HEAD, "work", "uuid-work", null)
+        val asked = CompletableDeferred<Unit>()
+        val answered = CompletableDeferred<Unit>()
+        val renewal = async { renewing("work", asked, answered).refresh() }
+        asked.await()
+
+        val again = async { signIn(HEAD, "work", "uuid-work", null, token = "synthetic-signed-in-again") }
+        yield()
+        answered.complete(Unit)
+
+        renewal.await()
+        again.await()
+        assertEquals("synthetic-signed-in-again", folders().token(HEAD, "work"))
+    }
+
+    /** Lands a finished sign-in that no profile is on file for, with [profile] as Anthropic's answer to each read. */
+    private suspend fun TestScope.landUnproved(profile: ClaudeProfileCall): ClaudeAccountLanding {
+        val identities = ClaudeIdentityRefresh(
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            ClaudeCredentialProfiles(state, {}),
+            profile,
+            {},
+            waiter = Waiter { },
+        )
+        val folders = ClaudeAccountFolders(state, profileRefresh = identities)
+        val pending = folders.pending(HEAD, "work")
+        Files.createDirectories(pending.directory)
+        Files.writeString(
+            pending.directory.resolve(".credentials.json"),
+            """{"claudeAiOauth":{"accessToken":"synthetic-new","refreshToken":"synthetic","expiresAt":$FAR_FUTURE}}""",
+        )
+        Files.writeString(pending.directory.resolve(".claude.json"), "{}")
+        folders.verify(pending)
+        return folders.land(pending)
+    }
+
+    @Test
+    fun `a finished sign-in is filed when Anthropic answers whose it is on a later ask`() = runTest {
+        var reads = 0
+        val landing = landUnproved {
+            if (++reads < 3) throw IOException("synthetic busy provider")
+            ClaudeAccountIdentity("uuid-work", null)
+        }
+
+        assertEquals(ClaudeAccountLanding.Added("work"), landing)
+        assertEquals("uuid-work", folders().accounts(HEAD).single().identity?.uuid)
+    }
+
+    @Test
+    fun `a sign-in Anthropic never answers for is not blamed on the sign-in`() = runTest {
+        val busy = landUnproved { throw IOException("synthetic busy provider") }
+        assertTrue((busy as ClaudeAccountLanding.Unreadable).why.startsWith("Anthropic did not answer"), busy.why)
+    }
+
+    @Test
+    fun `a sign-in whose profile names no account says so`() = runTest {
+        assertEquals(ClaudeAccountLanding.Unreadable("the sign-in recorded no account"), landUnproved { null })
+    }
+
+    @Test
+    fun `a remove takes only the label it names, and never the caller's own sign-in`() = runTest {
         signIn(HEAD, "work", "uuid-work", null)
         signIn(HEAD, "personal", "uuid-personal", null)
         signIn(OTHER_HEAD, "work", "uuid-work", null)
@@ -147,7 +253,7 @@ class ClaudeAccountFoldersTest {
     }
 
     @Test
-    fun `an unreadable folder is left out and named, never guessed at`() {
+    fun `an unreadable folder is left out and named, never guessed at`() = runTest {
         signIn(HEAD, "work", "uuid-work", null)
         val broken = state.resolve("claude-accounts").resolve(HEAD).resolve("broken")
         Files.createDirectories(broken)
@@ -161,7 +267,7 @@ class ClaudeAccountFoldersTest {
     }
 
     @Test
-    fun `an account never prints its token`() {
+    fun `an account never prints its token`() = runTest {
         signIn(HEAD, "work", "uuid-work", null, token = "synthetic-secret")
 
         assertFalse(folders().accounts(HEAD).single().toString().contains("synthetic-secret"))

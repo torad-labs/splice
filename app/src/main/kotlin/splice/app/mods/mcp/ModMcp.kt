@@ -11,6 +11,7 @@ import splice.modeshost.ModesNow
 import splice.mods.mcp.ModMcpSessions
 import splice.mods.run.ModRunner
 import splice.mods.run.ModSurface
+import java.nio.file.Path
 
 // why: matches ProjectTools FIRST_LOAD_MS so a cold Desktop /mcp/ call waits for the woken mod to settle.
 private const val PROJECT_WAKE_MS = 10_000L
@@ -47,7 +48,7 @@ internal class ModMcp(
      *  mod's repository, so unrelated repos never receive another repository's project connectors. */
     fun modNames(caller: String, cwd: String? = null): List<String> {
         val desktop = caller == ModeCaller.DESKTOP.wire
-        val targetRepo = if (desktop) null else cwd?.let { runner.projectFolders?.projects?.repoForCwd(it) }
+        val targetRepo = if (desktop) null else repoFor(cwd)
         val surfaces = runner.surfaces()
         val offered = surfaces.mapNotNull { surface ->
             if (!desktop && !visibleForRepo(surface, targetRepo)) return@mapNotNull null
@@ -62,12 +63,21 @@ internal class ModMcp(
         return if (combined.isEmpty()) emptyList() else (combined - theirs.names()).sorted()
     }
 
-    private fun visibleForRepo(surface: ModSurface, targetRepo: java.nio.file.Path?): Boolean {
-        val project = surface.project ?: return true
-        if (targetRepo == null) return false
-        val surfaceRepo = runner.projectFolders?.projects?.repoIdentity(project.root) ?: project.root
-        return surfaceRepo == targetRepo
+    /** The servers of the archives in the project a launch in [cwd] belongs to that are on for the launch's [head] and
+     *  [caller]; none in any other folder. */
+    fun archiveNames(cwd: String?, head: String, caller: ModeCaller): List<String> {
+        val targetRepo = repoFor(cwd) ?: return emptyList()
+        return jars.projects(head, caller).filter { (root, _) -> repoOf(root) == targetRepo }.map { it.second }
     }
+
+    private fun visibleForRepo(surface: ModSurface, targetRepo: Path?): Boolean {
+        val project = surface.project ?: return true
+        return targetRepo != null && repoOf(project.root) == targetRepo
+    }
+
+    private fun repoFor(cwd: String?): Path? = cwd?.let { runner.projectFolders?.projects?.repoForCwd(it) }
+
+    private fun repoOf(root: Path): Path = runner.projectFolders?.projects?.repoIdentity(root) ?: root
 
     override suspend fun prepare(name: String, head: String?, caller: String?) {
         if (server(name, head, caller) != null) return

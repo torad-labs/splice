@@ -78,7 +78,7 @@ internal class HubRequests(
         val bindings = front.report()?.bindings ?: return emptyMap()
         val names = holders.records.files.serverBySocket()
         return bindings.filter { it.launch.isNotEmpty() }
-            .mapNotNull { binding -> names[binding.socket]?.let { it to binding.launch } }
+            .mapNotNull { binding -> binding.socket?.let { names[it] }?.let { it to binding.launch } }
             .groupBy({ it.first }, { it.second })
             .mapValues { (_, launches) -> launches.toSet() }
     }

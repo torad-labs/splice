@@ -167,6 +167,10 @@ internal class Holders(
     /** Retains a restored ledger’s socket identity until exact exit evidence settles it. */
     fun remember(socket: String): Holder = known.getOrPut(socket) { Holder(socket) }
 
+    /** The sockets of holders somebody waits for: one that is starting or still shaking hands. */
+    val awaited: Set<String>
+        get() = known.values.filter { it.waiters.isNotEmpty() }.map(Holder::socket).toSet()
+
     /** Restored disconnected lifetimes still need exact exit probes even when their initialization outcome is unknown. */
     fun exitCandidates(): List<Pair<Holder, String>> = known.values.mapNotNull { holder ->
         holder.generation?.takeIf { generation -> exitPending(holder, generation) }?.let { holder to it }

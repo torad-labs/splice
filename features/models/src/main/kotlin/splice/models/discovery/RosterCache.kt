@@ -21,6 +21,7 @@ import splice.core.topology.ProviderConfig
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
+import splice.models.list.REQUEST_KEY_PREFIX
 import splice.storage.config.StatePaths
 import splice.storage.io.SecureFile
 import java.nio.file.Files
@@ -37,6 +38,16 @@ public class RosterCache(
             CachedRoster(found.url, found.models.map(::cached), found.metadata.map(::cached), MODEL_METADATA_VERSION)
         val text = json.encodeToString(CachedRoster.serializer(), roster)
         SecureFile.writeAtomic0600(statePaths.modelRosterFile(headKey), text)
+    }
+
+    /** Delete every list filed under a request key other than [current], the ones the configured providers are asked
+     *  with now: what a replaced API key or a removed provider left, and the file each token renewal used to add. */
+    public fun retain(current: Set<String>) {
+        val kept = current.map(statePaths::modelRosterFile).toSet()
+        val requestKeyed = statePaths.modelRosterFile("$REQUEST_KEY_PREFIX*").fileName.toString()
+        Files.newDirectoryStream(statePaths.stateDir, requestKeyed).use { files ->
+            files.filterNot { it in kept }.forEach { Files.deleteIfExists(it) }
+        }
     }
 
     /** When [headKey]'s kept list was last written, or null when none is kept: how old a list standing in for a silent

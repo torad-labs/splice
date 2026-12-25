@@ -13,6 +13,7 @@ import splice.client.desktop.DesktopConfigId
 import splice.core.topology.desktop.DesktopConfig
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import splice.core.util.SafeFailureText
 import splice.core.util.WallClockIso
 import splice.desktop.DOOR_PATH
 import splice.desktop.REMOTE_DOOR_PATH
@@ -70,7 +71,8 @@ public class DesktopAppMode(
 
     /** [models] written into every applied gateway configuration on [door], with splice's policy; whether any was. */
     public fun publishModels(door: String, models: JsonArray): Boolean =
-        (listOf(library) + library.beside()).count { it.publish(door, models) } > 0
+        (listOf(library) + library.beside())
+            .count { it.publish(door, models, revision = records.get().configRevision) } > 0
 
     /** desktop-remote-door: where Claude (Splice) reaches another machine's door, this machine's relay beside [door]
      *  (RemoteDoorRelay); Desktop takes an http gateway address on loopback alone. */
@@ -83,8 +85,9 @@ public class DesktopAppMode(
 
     /** Sets up the isolated `Claude (Splice)` gateway profile (`claude-splice/Claude-3p/configLibrary`) pointing at
      *  [door] with valid UUID [SIDE_BY_SIDE_CONFIG_ID] and ensures the OS `Claude (Splice)` launcher, without creating
-     *  or touching primary `Claude-3p` (and restoring primary `Claude-3p` if an older takeover was recorded). */
-    public fun putInIsolated(door: String) {
+     *  or touching primary `Claude-3p` (and restoring primary `Claude-3p` if an older takeover was recorded). Answers
+     *  how the person opens it: from Applications where its launcher is there, else by the command, saying why. */
+    public fun putInIsolated(door: String): String {
         val record = records.get()
         val prevId = record.appId
         val prevHeld = record.appLibrary
@@ -93,6 +96,7 @@ public class DesktopAppMode(
             records.update { it.copy(appLibrary = null, configWrittenAt = now()) }
         }
         val laid = helper.lay(door)
+        val revision = nextRevision()
         val isolated = library.isolated
         Files.createDirectories(isolated.config.profiles.base)
         val files = DesktopLibraryFiles()
@@ -103,18 +107,34 @@ public class DesktopAppMode(
             isolated.doorOf(applied)?.trimEnd('/') == door.trimEnd('/')
         if (alreadyOnDoor) {
             repair.clearHybridPointer(isolated.config)
-            isolated.rewrite(applied, door, laid)
+            isolated.rewrite(applied, door, laid, revision)
         } else {
-            isolated.putIn(SIDE_BY_SIDE_CONFIG_ID, door, laid, held = null)
+            isolated.putIn(SIDE_BY_SIDE_CONFIG_ID, door, laid, held = null, revision = revision)
         }
         repair.retire(isolated.config)
-        repair.repairAll(library.beside(), door, helper, laidHelper = laid)
-        records.update { it.copy(configWrittenAt = now()) }
-        Cancellables.runCatchingBestEffort {
-            val launchers = SideBySideLaunchers(library.config.env, library.config.osName)
-            if (launchers.refreshManaged() is AppLauncherRefresh.Absent) launchers.installDesktopApp()
-        }.onFailure { HandledFailures.record("desktop.isolated.install_launcher", it) }
+        repair.repairAll(library.beside(), door, helper, laidHelper = laid, revision = revision)
+        records.update { it.copy(configWrittenAt = now(), configRevision = revision) }
+        val missing = launcherMissing() ?: return OPEN_IN_APPLICATIONS
+        return "$OPEN_BY_COMMAND ($missing)"
     }
+
+    /** The OS launcher of Claude (Splice) kept current, or installed where there is none: why there is still none, or
+     *  null when there is one. */
+    private fun launcherMissing(): String? = Cancellables.runCatchingBestEffort {
+        val launchers = SideBySideLaunchers(library.config.env, library.config.osName)
+        val skipped = when (val kept = launchers.refreshManaged()) {
+            is AppLauncherRefresh.Refreshed, is AppLauncherRefresh.Current, is AppLauncherRefresh.Fallback -> null
+            is AppLauncherRefresh.Skipped -> kept.reason
+            AppLauncherRefresh.Absent -> (launchers.installDesktopApp() as? AppLauncherInstall.Skipped)?.reason
+        }
+        skipped.takeUnless { launchers.isInstalled() }
+    }.getOrElse { failure ->
+        HandledFailures.record("desktop.isolated.install_launcher", failure)
+        SafeFailureText.render(failure)
+    }
+
+    /** The name of a configuration about to be written, which no Desktop has loaded yet. */
+    private fun nextRevision(): String = UUID.randomUUID().toString()
 
     /** splice's configuration put in for [door] and applied, and the helper laid. Answers the words for what it now
      *  stands in for: empty, or " It replaces <name> while splice is on; …." with a space before it. */
@@ -124,12 +144,15 @@ public class DesktopAppMode(
         val id = record.appId?.takeIf(DesktopConfigId::valid) ?: UUID.randomUUID().toString()
         val plan = repair.preparePutIn(library.config, id, record.appLibrary)
         val laid = helper.lay(door)
+        val revision = nextRevision()
         // Persist the recovery record durably BEFORE modifying live Desktop files so a failed save leaves `_meta.json`
         // untouched and any later interruption still has a complete recovery record for `splice desktop off`.
-        records.update { it.copy(appId = id, appLibrary = plan.record, configWrittenAt = now()) }
-        val (_, replaced) = library.putIn(id, door, laid, record.appLibrary, prepared = plan)
+        records.update {
+            it.copy(appId = id, appLibrary = plan.record, configWrittenAt = now(), configRevision = revision)
+        }
+        val (_, replaced) = library.putIn(id, door, laid, record.appLibrary, prepared = plan, revision = revision)
         repair.retire(library.config)
-        repair.repairAll(library.beside(), door, helper, laidHelper = laid)
+        repair.repairAll(library.beside(), door, helper, laidHelper = laid, revision = revision)
         return replaced?.let { " It replaces $it while splice is on; `splice desktop off` puts it back." }.orEmpty()
     }
 
@@ -142,7 +165,7 @@ public class DesktopAppMode(
         val tookOutPrimary = id != null && held != null
         if (tookOutPrimary) {
             library.takeOut(id, held)
-            records.update { it.copy(appLibrary = null, configWrittenAt = now()) }
+            records.update { it.copy(appLibrary = null, configWrittenAt = now(), configRevision = null) }
         }
         if (includeIsolated) {
             val target = library.isolated
@@ -151,6 +174,7 @@ public class DesktopAppMode(
                     SIDE_BY_SIDE_CONFIG_ID,
                     DesktopAppRecord(replacedApplied = null, metaBefore = null, madeLibrary = false),
                 )
+                records.update { it.copy(configRevision = null) }
             }
         }
         if (tookOutPrimary || includeIsolated) helper.remove()
@@ -197,14 +221,21 @@ public class DesktopAppMode(
     ): Boolean {
         val needsHelper = laid != null || beside.any { it.onDoor(door) != null || it.applies(SIDE_BY_SIDE_CONFIG_ID) }
         val program = laid ?: if (needsHelper) helper.lay(door) else null
-        val repaired = repair.repairAll(beside, door, helper, laidHelper = program)
+        val revision = nextRevision()
+        val repaired = repair.repairAll(beside, door, helper, laidHelper = program, revision = revision)
         val cleared = beside.count { sibling ->
             Cancellables.runCatchingCancellable {
                 sibling.onDoor(door) != null && repair.clearHybridPointer(sibling.config)
             }.onFailure { HandledFailures.record("desktop.repair.sibling_hybrid", it) }.getOrDefault(false)
         } > 0
-        if (repaired || cleared) records.update { it.copy(configWrittenAt = now()) }
+        if (repaired || cleared) rewritten(revision.takeIf { repaired })
         return repaired || cleared
+    }
+
+    /** Splice's configuration given to Desktop anew at a daemon start: written as [revision], or with null as it was and
+     *  only chosen again over what a stale `hybridPointer` named. */
+    private fun rewritten(revision: String?) {
+        records.update { it.copy(configWrittenAt = now(), configRevision = revision ?: it.configRevision) }
     }
 
     private fun refreshPrimary(
@@ -217,11 +248,14 @@ public class DesktopAppMode(
         if (!Files.isRegularFile(library.config.meta, LinkOption.NOFOLLOW_LINKS) || !library.applies(id)) {
             return false
         }
+        val revision = nextRevision()
         return if (!DesktopConfigId.valid(id)) {
             val migrated = UUID.randomUUID().toString()
             val plan = repair.preparePutIn(library.config, migrated, record.appLibrary)
-            records.update { it.copy(appId = migrated, appLibrary = plan.record, configWrittenAt = now()) }
-            library.putIn(migrated, door, laid, record.appLibrary, prepared = plan)
+            records.update {
+                it.copy(appId = migrated, appLibrary = plan.record, configWrittenAt = now(), configRevision = revision)
+            }
+            library.putIn(migrated, door, laid, record.appLibrary, prepared = plan, revision = revision)
             repair.retire(library.config)
             true
         } else {
@@ -232,8 +266,8 @@ public class DesktopAppMode(
                 }
             }
             val doorChanged = library.doorOf(id) != door
-            if (doorChanged) library.rewrite(id, door, laid)
-            if (doorChanged || clearedHybrid) records.update { it.copy(configWrittenAt = now()) }
+            if (doorChanged) library.rewrite(id, door, laid, revision)
+            if (doorChanged || clearedHybrid) rewritten(revision.takeIf { doorChanged })
             doorChanged || clearedHybrid
         }
     }
@@ -277,8 +311,8 @@ public class DesktopAppMode(
     public fun other(record: DesktopRecord = records.get()): String? =
         if (library.managed()) MANAGED_NAME else library.appliedOther(record.appId)
 
-    /** Whether Desktop has asked the door since splice last changed its configuration: null outside gateway modes,
-     *  since only 3P gateway requests say they are Desktop's. Desktop reads its configuration only at launch. */
+    /** Whether Desktop has been reopened since splice last changed its configuration, as a request on that change says:
+     *  null outside gateway modes, since only 3P gateway requests say they are Desktop's. */
     public fun relaunched(record: DesktopRecord = records.get()): Boolean? {
         val current = mode()
         if (current != DesktopMode.APP && current != DesktopMode.SIDE_BY_SIDE) return null
@@ -289,6 +323,11 @@ public class DesktopAppMode(
 // How a door an older splice opened through Desktop's environment variables is said.
 private const val STANDARD_SAID = "on through the environment variables an older splice had you set in Desktop (the " +
     "Code tab only); `splice desktop on` sets all of Desktop up with nothing to paste"
+
+// How Claude (Splice) is opened once its profile is set up: with its launcher in place, and without one, before why.
+private const val OPEN_IN_APPLICATIONS = "Open Claude (Splice) in Applications (or `splice launch claude-desktop`)"
+private const val OPEN_BY_COMMAND =
+    "Open Claude (Splice) with `splice launch claude-desktop`; it is not in Applications"
 
 // What a managed configuration is called where its name is said: splice never opens it.
 private const val MANAGED_NAME = "a managed configuration"

@@ -60,5 +60,14 @@ internal class BudgetBook(
         setting
     }
 
+    /** Forgets the budget [setting]; false when this worker has retired. */
+    suspend fun remove(setting: BudgetSetting): Boolean = mutation.withLock {
+        if (sealed) return@withLock false
+        val next = budgets.filterNot { same(it, setting) }
+        withContext(io) { store.write(BudgetsFile(next)) }
+        budgets = next
+        true
+    }
+
     private fun same(a: BudgetSetting, b: BudgetSetting): Boolean = a.scope == b.scope && a.name == b.name
 }

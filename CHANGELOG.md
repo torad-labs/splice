@@ -35,6 +35,9 @@
   `SPLICE_JVM_OPTS` still replaces these options.
 
 ### Fixed
+- **Accounts works when the Claude provider has no head.** With `[providers.claude]` on Claude Code's own login and no
+  `[heads.claude]`, reading the accounts answered an internal error. The login now shows once, under its provider, with
+  the standing the gateway serves it by.
 - **A session's own peer name wins over a seat or harness above it.** An agent run inside a `seatd` seat could be named
   `seatd-pipe-<pid>` by its `splice-peers` tools instead of the peer registered for it, and so could one started inside a
   Claude Code or Desktop session, which answered as that outer session. Only a Desktop session's `seatd-pipe` counts as a
@@ -93,6 +96,292 @@
 - `splice doctor` now fails when `seatd` is missing, because Splice requires it. If you upgrade from 0.7.3 or earlier
   without `seatd`, the upgrade is undone. Run `splice setup --update` first to install it. An older copy that Splice
   installed is still a warning, and the upgrade refreshes it.
+- **Turns and providers**
+  - A turn whose later request is refused, cannot connect or is cancelled now counts the tokens its earlier requests
+    were billed, in its request row, cost and daily budget.
+  - Try now in the console sends a waiting turn even while another turn on the same login is already sending, and turns
+    held on a login keep being retried after one of them moves to another login.
+  - A compaction turned away while its head stops no longer leaves its local model slot marked busy until the daemon
+    restarts.
+  - When a disallowed tool call is answered with an error and the next request fails, the turn's cost now includes both
+    requests.
+  - A retry that joins a compaction still running now receives keepalives while the provider is silent.
+  - A non-streaming request whose client hung up before the answer is now counted in Requests, the budget and the trace
+    when it finishes.
+  - A non-streaming answer whose connection broke partway no longer comes back with the cut text or tool call beside the
+    complete one.
+  - On gpt-5.5, gpt-5.6-luna and gpt-5.6-terra, an answer whose connection reset partway is no longer shown twice, once
+    cut and once whole.
+  - With a session tool policy active, a disallowed tool call lost to a broken connection no longer adds a tool policy
+    error to the answer that replaced it.
+  - When a request that outlived its client loses the provider, the client's retry is now told the connection failed
+    instead of an internal splice error.
+  - A provider refusal whose connection broke partway through its message is now reported as that refusal, instead of
+    being sent again as if the provider were unreachable.
+  - A provider stream that closes before sending anything is now sent again, up to twice, instead of ending the turn.
+  - A request whose connection broke after it was sent is no longer repeated out of sight: every re-send is counted and
+    logged.
+  - A local model server that stops midway through an answer can no longer hold up Splice's start.
+  - When Splice moves off an account on a long provider rate limit, the reason shown is now "provider rate limit
+    reached".
+  - An account added after another was removed no longer inherits the removed account's "Use now" pin or its place in
+    the order.
+  - A Chat Completions stream that drops or stalls in the middle of a tool call now ends as an error instead of handing
+    Claude Code the half-written call as a finished one.
+  - When a model reaches its output limit while writing a tool call, Claude Code is now told the limit was reached
+    instead of getting an error that says to retry.
+  - Chat Completions providers and Kimi now receive the JSON output schema a client asks for, instead of splice dropping
+    it silently.
+  - Chat Completions providers now receive the temperature and top_p a client sets.
+  - A provider that gets its key from your team's command keeps using a key that is still valid when an early renewal
+    fails, instead of refusing turns.
+  - A credential command that leaves a helper running in the background no longer hangs every turn of its provider.
+  - Asking again after an unconfirmed Claude limit reset can no longer spend a second reset when a retry in between was
+    refused or rate limited.
+  - Removing an added Claude login while its token is being renewed no longer brings the login back.
+  - A console sign-in whose login_command leaves a browser or helper open is no longer reported as not completed.
+  - A finished Claude sign-in is no longer thrown away when Anthropic is briefly too busy to confirm the account; splice
+    asks again, and says so if it still gets no answer.
+  - Signing in to a different Muse account no longer keeps running, and billing, turns on the previous account's key
+    when the new account's key could not be created.
+  - Signing in again to an added ChatGPT, Grok or Kimi login is no longer overwritten by a token refresh that was
+    already running.
+  - Adding a ChatGPT account you already added, even after its plan changed or under another name, renews that login or
+    tells you it is already there instead of listing it twice.
+  - A Muse account whose subscription had lapsed works again within an hour of renewing it, with no restart or new
+    sign-in.
+  - When Muse cannot create a key at sign-in, the first turn now creates it instead of saying you are not signed in.
+  - The default Latest list now shows a provider's newest model when its IDs carry dates or its version numbers mislead,
+    so OpenRouter lists `grok-4.7` instead of the older `grok-4.20`, and `mistral-large-4-0` instead of
+    `mistral-large-2512`.
+  - Renewing a sign-in's token no longer leaves another `request-*-models.json` file in the state folder, and a start
+    with the provider unreachable finds the last model list again.
+- **GPT scripts**
+  - A GPT script longer than 64 KiB, such as one that writes a large file, now runs instead of ending the turn with a
+    message about lost state.
+  - The session interrupt route now also stops GPT scripts that a Claude Code session runs itself, instead of answering
+    404.
+  - GPT scripts left behind by closed Claude Code sessions no longer hold script slots for up to a day, so a new script
+    is not refused because of them.
+  - A GPT script that asks for a near-zero yield time no longer keeps splice busy polling while its tool call runs.
+  - A GPT script in Claude Code now continues after a dropped connection, and after a splice restart it says so instead
+    of claiming splice could not be reached for a minute.
+  - Stopping a running code-mode script no longer fails the request that was still reading it; that request now gets the
+    script's terminated result.
+  - A `code_mode_heap` and `code_mode_memory_mb` that leave no room for a single script are now refused with the
+    smallest budget that works, instead of every script being told to try again later.
+  - The daemon starts with less disk reading and no longer keeps a copy of its own jar in the state folder; the copies
+    earlier releases left there are removed.
+  - The daemon log no longer reports 'native session lost' when Splice itself closes a code-mode session or shuts down,
+    so the line now means a real loss.
+  - When the temp folder is too full to unpack the code-mode host, retries no longer leave partial copies that fill it
+    further.
+- **MCP servers**
+  - Idle and ended MCP servers are stopped again. Once one shared server had been stopped for idleness while a session
+    was still open, Splice stopped cleaning up every other MCP server, and the console showed no session using any.
+  - Abandoned MCP calls no longer block a shared server. On macOS, or with the MCP hub off, 64 cancelled or timed-out
+    calls that a server never answered made every later call to it fail and kept it running; Splice now frees each one,
+    and tells the server to stop when a call times out or its session ends.
+  - A large MCP answer no longer kills the server. On macOS, or with the MCP hub off, a tool result over 1 MiB, such as
+    a big screenshot, stopped the shared server and failed every session's calls; answers up to 64 MiB now arrive, and a
+    larger one fails that call alone.
+  - Antigravity can wait for slow HTTP MCP tools. A tool that took over 60 seconds failed as "upstream unreachable"; it
+    now gets the full MCP request timeout (30 minutes by default), and a call that does time out says so and is
+    cancelled on the server.
+  - MCP tools that take over a minute finish in Claude Code. Splice starts the answer while the tool still works, keeps
+    it alive until the result, and tells Claude Code to wait as long as the MCP request timeout, 30 minutes by default.
+    Relaunch running sessions to get it.
+  - The daemon log no longer reports the normal absence of the MCP key's rotation marker as a failure.
+  - Updating Splice while an MCP tool call is running no longer makes the hub refuse every session's calls: the hub
+    keeps serving and moves to the new version once no call is in flight.
+  - A shared MCP server no longer starts refusing every request after 512 cancelled or timed-out calls.
+  - The MCP hub now forgets launches that have ended and writes its state to disk less often per tool call, so calls no
+    longer slow down as launches add up.
+  - With a shared MCP server, a tool call's progress now shows only in the session that made the call.
+  - An MCP server that splits its tool list into pages now shows all its tools in a new session, instead of repeating
+    the first page.
+- **Console**
+  - The count of sessions waiting on you keeps its words on a 1440-pixel screen, under the menu instead of on top of it.
+  - Accounts no longer draws hours Splice has not read as hours with no requests.
+  - Teams and Sessions use the same words for a session's state, and name the tool a session called instead of showing
+    the call's raw input.
+  - Server says "Not read" when Splice answered with an error, and "Not answering" only when nothing answered.
+  - Settings shows no project count when the projects could not be read, instead of 0.
+  - Sessions shows the exact command a permission asks about, refuses your answer if the prompt has changed since, shows
+    each question of a call that asks several, and lets you answer again after a refusal.
+  - Messages addressed with @ now reach the session you picked even when its name has spaces, and a message to a name
+    nobody has is not sent.
+  - Teams shows the command a member's permission is for, sends the instructions you type with your answer, and says why
+    when an answer is refused.
+  - The console's composer no longer shows attachment, dictation, model or permission controls that did nothing, a
+    refused message comes back to the box, and a message only some sessions took says which ones refused it.
+  - A suggested task no longer stays stuck when the console closes while it is being acted on; it is offered again after
+    a minute.
+  - Suggested tasks offer only what works: Do it here and Dismiss. The Start button, which could never start a session,
+    is gone.
+  - The Sessions page reads suggested tasks and chapters only for the session you have open, and old ones no longer pile
+    up without limit.
+  - Hiding two models quickly on the Gateway page no longer turns the first one back on.
+  - The Server page now says when revoking a key or offboarding a person fails, and shows what it could not read instead
+    of an empty list or $0.00.
+  - Accounts now shows today's requests and spend however busy the day is, instead of a dash after 2,000 requests.
+  - Parent rows from mods on the Sessions page can be collapsed and stay collapsed as the board updates, still showing
+    how many items inside are waiting or failed.
+  - Mod cards on the Sessions page keep their own height instead of stretching to match the tallest card.
+  - Finished mod rows on the Sessions page now look quieter than rows still being worked on.
+  - Activity now shows whether a GPT request was served at Standard, Fast or Ultrafast, and when that differs from the
+    speed you asked for.
+- **Sessions and the gateway**
+  - When Continue on fails to start for a session running on the Splice door, the session now goes back to the door it
+    was on instead of retrying the command that just failed.
+  - End now closes a session that has background work running, and a session that stops at a multiple-choice question
+    while exiting can be answered from the console instead of staying locked.
+  - Starting a team member whose session has been quiet for over half an hour no longer opens a second client and drops
+    the running one from the team.
+  - Repeating `splice peer send --id` to a target named by its seat, display name or plain name on another machine now
+    answers the first send instead of refusing it as another target.
+  - Answering one of Claude's multiple-choice questions from the console now works when its options have descriptions.
+  - An ended session that was resumed on the Splice door is now listed on the door, not on the command it had left.
+  - Messages to a session on another of your machines no longer go unanswered until a restart when its local stand-in
+    stops working; Splice replaces the stand-in within seconds.
+  - Approving a permission from the console is refused when the terminal has moved on to a different prompt, even if its
+    choices read the same.
+  - Sessions on the gateway now show their account, turn count, served model and why they stopped, and splice wakes them
+    when a limit resets or a new Claude login joins, with no heads configured.
+  - Shortening the history window or deleting kept turns now also removes the per-session and hourly spending totals of
+    the providers the gateway serves.
+- **Usage and performance records**
+  - Performance queries report a period as complete again after a daemon restart or a single recording problem, and list
+    only the problems that fall inside the period you asked for.
+  - Alert rules on counter rates, such as `counters.upstream_bytes.per_s`, now fire under steady traffic; they measure
+    whole minutes ending at the last completed one.
+  - Past hourly costs are recalculated when an update changes how they are priced, instead of keeping the old figure.
+  - After the computer wakes from sleep, new performance metrics are recorded at the current time instead of hours in
+    the past.
+  - The daemon log no longer reports older performance rows as failures when they are read correctly.
+  - Renaming or removing a command no longer blocks request coverage and alerts for the whole gateway. Every command
+    name that had ever written request evidence stayed required, so queries and alert rules without a `head` reported no
+    complete window from then on; a name that is gone now stops counting once its evidence has expired, and holds
+    nothing back before that.
+  - Busy commands keep their request coverage when old evidence expires. Each routine expiry erased the command's whole
+    coverage and counted it as loss, so a busy command never reached a complete five-minute window for goodput or
+    alerts; expiry now removes only the time the deleted file covered.
+  - Request evidence queries read only the files their window needs. A five-minute query over a full store read all of
+    it nine times, hit its work limit and returned too few requests, and one expired file made a 24-hour query report
+    zero; old files are now skipped, each file is verified once, and an expired file counts as a gap for its own time
+    only.
+- **Modes and mods**
+  - With `gather` on, a slow `git status` no longer holds up a session's first turn: it is stopped after 800 ms, and the
+    changed-file counts are complete instead of stopping at 64.
+  - A project's MCP mode JARs are now listed only for launches inside that repository, no longer for launches in
+    unrelated ones.
+  - Requests in a trusted project whose `.splice/mods` has no TypeScript mod no longer wait up to 750 ms each for a
+    folder scan.
+  - A mode JAR refused because another mode or mod held its name now loads as soon as that name is free, without
+    touching the file or restarting.
+  - Private copies of folder mods left behind when the daemon was killed are now deleted at its next start.
+  - `gather` no longer logs a failure for each workspace link whose target is missing.
+  - A mode's built-in hook that runs past its `timeout_s` no longer holds the turn: the turn goes on, or is refused, at
+    the limit.
+  - A session no longer gets stuck on provider errors after the model's call to a mode or capability tool is cut off at
+    the token limit.
+  - A mode tool that crashes while Claude Code runs its own tools no longer leaves the session failing until splice
+    restarts.
+  - When a mode refuses a session's first prompt, the reworded prompt still gets the session-start context, model and
+    first-turn capabilities.
+  - A capability's time limit now also applies when its MCP server stops reading or never finishes a reply, so the turn
+    no longer hangs.
+  - Text that capabilities and mode hooks kept for a session is now removed from disk thirty days after the session last
+    used it, and leaves memory after an idle hour.
+- **Claude Desktop and Antigravity**
+  - Claude (Splice) on another machine's door now counts each session against the window of the model it runs, so
+    sessions on a smaller model no longer compact far too early.
+  - The "reopen Claude Desktop" notice now stays until Desktop has really been reopened, instead of clearing at the next
+    message from the Desktop that was already open.
+  - A Desktop policy change that could not be written to Claude Desktop's configuration is now reported with the reason
+    instead of shown as saved, and splice tries it again, resets included.
+  - The console's Desktop policy page now shows the value Claude Desktop's configuration really holds, not the one
+    splice would give it today.
+  - `splice desktop on` no longer sends you to Applications when it could not install the Claude (Splice) launcher; it
+    says why and gives the command to use.
+  - Your personal skills now reach Claude (Splice) when `~/.claude/skills` is a link, for example into a dotfiles
+    folder.
+  - A `[desktop]` table in splice.toml no longer fills the log with false `toml_value_read.parse` failures.
+  - In a Gemini session on splice's own Antigravity bridge, a project's own MCP settings count only once you have
+    trusted the folder in Claude Code.
+  - Two Claude Desktop chats on a Gemini model that start with the same words no longer share one Antigravity session,
+    and going back to an earlier branch of a chat keeps its own history.
+  - When Antigravity no longer offers the Gemini model you picked, Desktop Chat says so instead of answering from
+    another model, and a session on splice's own Code-tab bridge names the model that really answers.
+  - When Antigravity is signed out, a Gemini turn in Desktop Chat now says so instead of reporting a generic server
+    error.
+  - Images returned by Desktop Chat's tools now reach Gemini models as images instead of filling the conversation with
+    encoded text.
+  - Gemini sessions on splice's own Antigravity bridge now get the project MCP servers a Claude session gets with
+    `enableAllProjectMcpServers` or from a parent folder's `.mcp.json`, leave out the ones you turned off for the folder
+    in `/mcp`, and the log names any that were left out.
+  - When Antigravity refuses a session's MCP servers, the log gives the error code instead of repeating Antigravity's
+    text.
+  - A Gemini chat in Claude Desktop goes on with its history when Antigravity's process has ended between messages,
+    instead of failing on every retry.
+- **Team server**
+  - A server at a cap on turns in flight no longer refuses a client's next request with a 429 right after it refused the
+    one before, such as for a body that was too large.
+  - Commands linked from a team server no longer print a JSON error as their status line, and those laptops are no
+    longer logged as refused callers.
+  - Restarting the team server from the console now applies a changed or removed `inflight_per_upstream` to upstreams
+    already in use.
+  - The team server's audit log is never rolled over, and turns a service runs for someone are recorded in their own
+    file, so they no longer crowd out admin actions.
+  - Team server backups upload each part of the usage ledger once and restore it part by part, and the server keeps only
+    recent usage in memory, so neither grows with the server's history.
+  - A model server that has just become ready takes OpenAI-style chats within seconds, even if its first model list
+    fails, instead of being refused for a minute.
+  - A person's caps or commands, a team's commands and a budget can now be taken back: `splice server person set
+    <owner-id> --tpm default`, `team set <team> --commands default`, `budget set … --daily-usd none` and `budget
+    remove`.
+  - Scheduled team server backups are taken as soon as the last one is due, so frequent restarts no longer put them off.
+- **Start, restart, upgrade and setup**
+  - A mistake in `splice.toml` no longer downgrades splice. A daemon that refused its configuration or systemd's sockets
+    three times in five minutes was taken for a crashing release and rolled back to the previous one; the installed
+    release now stays, and the log says what to fix.
+  - Launching works behind a proxy. With `http_proxy` or `ALL_PROXY` set, a launch failed with `daemon failed version
+    handshake`; the launcher and `splice peer mcp` now always talk to the daemon directly.
+  - Changing the team server's listen address no longer takes every command down at the next restart, console save or
+    upgrade: the running daemon keeps serving and tells you to run `splice restart` from a terminal.
+  - The console's Restart now brings splice back on macOS and on Linux without a service even when the `java` on your
+    PATH is missing or too old.
+  - `splice upgrade` now waits for running compactions whenever it has to restart the service whole, instead of cutting
+    them.
+  - Auto-update no longer reinstalls a release that crashed at startup and was rolled back while it was being installed.
+  - The console's Restart now brings back a daemon that was started from a Linux desktop terminal, instead of leaving it
+    stopped.
+  - `splice restart` now waits for running compactions whenever it has to stop the daemon whole: after a command's port
+    is added, moved or removed, and when the next daemon does not take over.
+  - On macOS, `splice restart` can now stop a daemon that has stopped responding.
+  - A normal restart no longer logs a false daemon-lock failure.
+  - Stopping or restarting splice no longer logs the launcher watch closing as a failure.
+  - `splice add provider` keeps your selector aliases. Installing a team's provider definition removed every
+    `[door.selector_aliases]` entry from `splice.toml` without saying so; it now leaves them as they were.
+  - `splice desktop on` restarts the daemon after an agy sign-in. It said "agy signed in and daemon restarted" without
+    restarting anything; it now restarts the daemon and says so only when that worked.
+  - `splice status` no longer calls a running daemon stopped. A daemon still on another version is named with its
+    version and the `splice restart` it needs, and one that is slow to answer, or a port held by another program, is
+    said as such.
+  - A provider's unreadable `system_prompt_file` is a config finding. A missing or misspelled file on
+    `[providers.<key>]` passed `splice check-config` and the daemon started without that provider; it is now named with
+    its line at boot, and a console save that sets one is refused.
+  - `splice login claude` waits through a missed answer. One status check the daemon did not answer ended the command
+    with "sign-in timed out" while the sign-in was still open; it now keeps asking until the ten-minute limit.
+  - `splice doctor` now tells you to run `splice login <provider>` for a signed-out provider, instead of a `<provider>
+    login` command that is not installed.
+  - Boot, `splice doctor` and `splice doctor --live` now check the models of every local provider, including one no head
+    uses, so a missing model or an oversized context window is reported.
+  - The `splice doctor --json` report now includes recent turn timings for providers that have no head.
+  - `splice doctor` no longer says a trace is waiting for a restart when its provider has tracing turned off, and it
+    names the setting that turned it off.
+  - An interrupted install or `splice upgrade` download now continues where it stopped instead of starting the whole
+    file again.
 
 ### Highlights
 - **Message a session on another machine over Tailscale.** `splice peer send walk-a@build-box "…"` reaches the session

@@ -75,6 +75,7 @@ describe("a changed file selects the checks it affects", () => {
     expect(pick("docs/specs/telemetry.md")).toEqual({ modules: [], full: false, docsOnly: true });
     expect(pick("README.md").docsOnly).toBe(false);
     expect(pick("docs/PROVENANCE.md").docsOnly).toBe(false);
+    expect(pick("docs/specs/web-console.md").docsOnly).toBe(false);
   });
 
   test("a tools-only change selects no gradle module", () => {

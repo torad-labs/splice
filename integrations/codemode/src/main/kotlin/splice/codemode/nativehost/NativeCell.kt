@@ -22,6 +22,8 @@ import splice.upstream.codemode.CodeModeStep
 import splice.upstream.codemode.NATIVE_POST_CALLBACK_MIN_OBSERVE_MS
 import splice.upstream.codemode.NativeCodeModeCell
 import splice.upstream.codemode.NativeYieldBuffer
+import splice.upstream.failure.CODE_MODE_SESSION_CLOSED_ERROR
+import splice.upstream.failure.CodeModeToolException
 import java.math.BigInteger
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -120,10 +122,10 @@ internal class NativeCell(
         }
         if (received.isSuccess) return false
         // A session failure can close callbacks after this request's specific error was already delivered.
-        if (observation.response.isCompleted) {
-            return acceptObservation(observation.response.await(), observation)
-        }
-        throw checkNotNull(received.exceptionOrNull())
+        val lost = received.exceptionOrNull()
+        if (lost != null && !observation.response.isCompleted) throw lost
+        // [terminate] ends the callbacks before the host has answered this observation, which it still does.
+        return acceptObservation(observation.response.await(), observation)
     }
 
     private fun acceptObservation(frame: JsonObject, observation: NativeObservation): Boolean {
@@ -182,11 +184,7 @@ internal class NativeCell(
         val decoded = NativeOutput.decode(NativeFrames.value(response))
         val step = bufferedYield.drainInto(decoded)
         if (step !is CodeModeStep.Yielded) {
-            closed.set(true)
-            callbacks.close()
-            delegates.close()
-            lease.close()
-            if (!advancing.isLocked) connection.events.release(sessionId, wireCellId)
+            release()
         }
         return step
     }
@@ -202,7 +200,7 @@ internal class NativeCell(
     override fun close() {
         if (closed.compareAndSet(false, true)) {
             callbacks.close()
-            delegates.close()
+            delegates.fail(CodeModeToolException(CODE_MODE_SESSION_CLOSED_ERROR))
             lease.retiring = true
             scope.launch {
                 HandledFailures.recordResult(
@@ -212,7 +210,7 @@ internal class NativeCell(
                     "codemode.nativeCell.abandonObservations",
                 )
                 lease.close()
-                if (!advancing.isLocked) connection.events.release(sessionId, wireCellId)
+                connection.events.release(sessionId, wireCellId)
             }
         }
     }

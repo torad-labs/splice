@@ -43,6 +43,7 @@ import splice.modes.api.ModeRoute
 import splice.modeshost.DaemonModes
 import splice.modeshost.ModeServerRoutes
 import splice.modeshost.ModeTools
+import splice.mods.sessions.InstalledModNames
 import splice.storage.config.RunningJar
 import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
@@ -117,6 +118,42 @@ class ExternalModesTest {
         Files.delete(archive)
         watched.refresh()
         assertEquals(ModAnswer.NoSuchMod, team.answer("demo", request))
+    }
+
+    @Test
+    fun `an archive refused for a name another holds loads once that name is free`(@TempDir root: Path) {
+        val fixture = ModFixture(root)
+        val folder = Files.createDirectories(root.resolve(".splice/mods"))
+        val privateMode = PosixFilePermissions.fromString("rwx------")
+        listOf(folder, folder.parent).forEach { Files.setPosixFilePermissions(it, privateMode) }
+        fun drop(file: String, message: String): Path {
+            val jar = Files.write(folder.resolve(file), modJar(message = message))
+            return Files.setPosixFilePermissions(jar, PosixFilePermissions.fromString("rw-------"))
+        }
+        val installed = object : InstalledModNames {
+            var held = emptySet<String>()
+            override fun names(): Set<String> = held
+        }
+        fixture.config("")
+        val old = drop("demo-1.0.jar", "one")
+        val watched = checkNotNull(DaemonProcess().prepare(fixture.env).boot.modes.folder)
+        fun serving() = watched.catalog.mode("demo")?.handler?.resource("ui://demo")
+
+        val newer = drop("demo-1.1.jar", "two")
+        watched.refresh(installed)
+        assertEquals("one", serving())
+        Files.delete(old)
+        watched.refresh(installed)
+        assertEquals("two", serving(), "the newer archive takes the name the deleted one held")
+
+        Files.delete(newer)
+        installed.held = setOf("ext_demo")
+        drop("demo-1.2.jar", "three")
+        watched.refresh(installed)
+        assertEquals(null, serving(), "an installed mod holds the server's name")
+        installed.held = emptySet()
+        watched.refresh(installed)
+        assertEquals("three", serving())
     }
 
     @Test
@@ -487,6 +524,8 @@ internal fun modJar(
     message: String = "from the pinned archive",
     extras: Map<String, ByteArray> = emptyMap(),
     extraProvider: String = "",
+    kind: String = "door",
+    offer: String = "",
 ): ByteArray {
     val original = "splice/app/modes/PinnedDemoMode"
     val packed = "splice/app/modes/PackedDemoMode"
@@ -504,7 +543,8 @@ internal fun modJar(
             server = "ext_$name"
             handler = "${packed.replace('/', '.')}"
             tools = ["echo"]
-            """.trimIndent().toByteArray(),
+            kind = "$kind"
+            """.trimIndent().plus("\n$offer\n").toByteArray(),
         )
         jar.put("$packed.class", bytecode)
         jar.put("splice-modes/$name/tools/echo.json", """{"type":"object"}""".toByteArray())

@@ -195,6 +195,22 @@ class SideBySideLaunchersTest {
         }
     }
 
+    /** Desktop counts as reopened only once a request carries the recorded revision, which it reads off its profile. */
+    @Test
+    fun `a profile laid again carries the revision a pending reopen waits for`(@TempDir tmp: Path) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        val state = Files.createDirectories(tmp.resolve("state"))
+        val env = EnvReader { mapOf("HOME" to "$home", "SPLICE_STATE_DIR" to "$state")[it] }
+        UserHome.within(home) {
+            val revision = "a-pending-revision"
+            DesktopRecords(state.resolve("desktop.json"), LogSink {}).update { it.copy(configRevision = revision) }
+            val desktop = SideBySideDesktop(env, TerminalOutput {}, TerminalOutput {}, TestHost.daemon, "Linux")
+            val profile = desktop.prepareProfile("http://127.0.0.1:3096/door")
+            val laid = Files.readString(profile.resolve("Claude-3p/configLibrary/$SIDE_BY_SIDE_CONFIG_ID.json"))
+            assertTrue(revision in laid, laid)
+        }
+    }
+
     @Test
     fun `launch still starts Desktop with empty stderr when publish returns non-200`(@TempDir tmp: Path) {
         val home = Files.createDirectories(tmp.resolve("home"))

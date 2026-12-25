@@ -3,13 +3,17 @@
 package splice.app.head.books
 
 import splice.accounts.order.AccountOrderStore
+import splice.accounts.order.AccountPinStore
 import splice.app.head.HeadAccountMembership
 import splice.app.provider.ProviderBuild
 import splice.auth.PRIMARY_LABEL
+import splice.auth.ProviderHoldFiles
 import splice.auth.Wired
 import splice.core.auth.ClientAuthProvider
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.topology.AuthKindRegistry
+import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.head.usage.QuotaTracker
 import splice.upstream.credentials.AccountPool
 import splice.upstream.credentials.PoolAccount
@@ -48,12 +52,19 @@ internal data class SharedAccountIdentity(
     override fun hashCode(): Int = java.util.Objects.hash(label, System.identityHashCode(auth))
 }
 
-internal class SharedPools(private val migration: SharedHoldMigration, private val orders: AccountOrderStore) {
+internal class SharedPools(
+    private val migration: SharedHoldMigration,
+    private val orders: AccountOrderStore,
+    private val pins: AccountPinStore,
+) {
     @PublishedApi
     internal val pools: ConcurrentHashMap<SharedPoolKey, SharedPool> = ConcurrentHashMap()
     private val routeBindings: ConcurrentHashMap<UpstreamCooldowns, AtomicInteger> = ConcurrentHashMap()
     private val policyOwners: ConcurrentHashMap<AccountPool, String> = ConcurrentHashMap()
     private val liveMembers: ConcurrentHashMap<SharedAccountIdentity, SharedLiveMember> = ConcurrentHashMap()
+
+    /** The files the shared logins' holds are kept in. */
+    val holds: ProviderHoldFiles get() = migration.holds
 
     fun cooldownsFor(key: String): UpstreamCooldowns = migration.cooldownsFor(key)
 
@@ -143,6 +154,23 @@ internal class SharedPools(private val migration: SharedHoldMigration, private v
     fun restoreOrder(key: String, pool: AccountPool) {
         val available = pool.members.mapTo(HashSet(), PoolAccount::label)
         pool.order = orders.order(key).filter(available::contains)
+    }
+
+    /** Drops the pins and the place in the order the person gave [label], a login removed from [pool], live and as
+     *  saved under [key]: the next login added may be given the label, and nobody pinned or ordered that one. Under the
+     *  pool's monitor, as a press on the console saves its own (HeadAccountPools). A press rereads the membership
+     *  inside that monitor, so a membership calls this after it has let go of its own lock. A disk that refuses is
+     *  logged, not thrown: the pool has already changed, and the removal or turn that found the login gone goes on. */
+    fun forgetPolicy(key: String, pool: AccountPool, label: String): Unit = synchronized(pool) {
+        pool.forget(label)
+        HandledFailures.recordResult(
+            Cancellables.runCatchingCleanup {
+                val order = orders.order(key)
+                if (label in order) orders.set(key, order - label)
+                if (pins.pins(key) != pool.savedPins) pins.set(key, pool.savedPins)
+            },
+            "account_policy.forget",
+        )
     }
 
     fun prepare(owner: String, wired: Wired, pool: AccountPool?, trackers: MutableMap<String, QuotaTracker>) {

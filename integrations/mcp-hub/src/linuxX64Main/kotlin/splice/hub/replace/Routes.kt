@@ -13,6 +13,7 @@ import splice.hub.http.OK
 import splice.hub.http.Rpc
 import splice.hub.http.UNAVAILABLE
 import splice.hub.io.Clock
+import splice.hub.io.Ids
 import splice.hub.lifecycle.Daemon
 import splice.hub.lifecycle.Timers
 
@@ -60,6 +61,18 @@ class Routes(
             it.generation = null
         }
         changed()
+    }
+
+    /** Drops the routes of launches whose process ended, except the [kept] ones, those to a [busy] holder and those
+     *  still being resolved: a holder with a call out is reconnected by the generation its route names, and an
+     *  initialize still waiting binds its session to the route it began with. */
+    fun prune(kept: Set<RouteKey>, busy: Set<String>) {
+        val ended = known.filter { (key, route) ->
+            val needed = route.waiters.isNotEmpty() || route.socket in busy
+            !needed && key.launch.toIntOrNull()?.let(Ids::running) == false
+        }.keys - kept
+        known.keys.removeAll(ended)
+        toldRoots.removeAll(ended)
     }
 
     /** The daemon's answer for where [route]'s server runs; asked once, then kept. Waits while the daemon is down. */

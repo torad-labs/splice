@@ -2,18 +2,19 @@
 // and runs a strictly bounded, optional `git status --porcelain=v1` for a clean/dirty summary.
 package splice.modes.gather
 
+import splice.core.process.ProcessTree
 import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /** why: 800 ms bounds the optional git status check so a slow repo never crowds the 5-second hook budget. */
 private const val GIT_STATUS_TIMEOUT_MS = 800L
-
-/** why: 64 status lines are enough to summarize dirty counts without reading huge untracked trees. */
-private const val MAX_STATUS_LINES = 64
 
 /** why: 12 hex chars uniquely identify a commit in a compact orientation line. */
 private const val SHORT_SHA_LEN = 12
@@ -46,7 +47,7 @@ internal data class GitSummary(
 }
 
 /** Reads branch, HEAD SHA, and optional dirty summary without ever reading `.git/config`. */
-internal class GatherGit(private val policy: GatherPolicy) {
+internal class GatherGit(private val policy: GatherPolicy, private val program: String = "git") {
     fun inspect(root: Path): GitSummary? {
         val gitDir = resolveGitDir(root) ?: return null
         val headText = readSmall(gitDir.resolve("HEAD"))?.trim() ?: return null
@@ -125,7 +126,7 @@ internal class GatherGit(private val policy: GatherPolicy) {
     private fun dirtySummary(root: Path): String? {
         val process = try {
             val builder = ProcessBuilder(
-                "git",
+                program,
                 "-C",
                 root.toString(),
                 "status",
@@ -134,7 +135,7 @@ internal class GatherGit(private val policy: GatherPolicy) {
             )
             builder.environment()["GIT_OPTIONAL_LOCKS"] = "0"
             builder.environment()["GIT_TERMINAL_PROMPT"] = "0"
-            builder.redirectErrorStream(false)
+            builder.redirectError(ProcessBuilder.Redirect.DISCARD)
             builder.start()
         } catch (failure: IOException) {
             HandledFailures.record("modes.gather.git.startStatusIo", failure)
@@ -143,36 +144,30 @@ internal class GatherGit(private val policy: GatherPolicy) {
             HandledFailures.record("modes.gather.git.startStatusSecurity", failure)
             null
         } ?: return null
-        return readStatusProcess(process)
+        return statusLines(process)?.let(::summarizePorcelain)
     }
 
-    private fun readStatusProcess(process: Process): String? = try {
-        val lines = process.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-            buildList {
-                var line = reader.readLine()
-                while (line != null && size < MAX_STATUS_LINES) {
-                    add(line)
-                    line = reader.readLine()
-                }
-            }
+    /** The status git printed, or null when git fails or is still running after [GIT_STATUS_TIMEOUT_MS]. */
+    private fun statusLines(process: Process): List<String>? {
+        val status = FutureTask<List<String>?> {
+            val lines = process.inputStream.bufferedReader(Charsets.UTF_8).use { it.readLines() }
+            lines.takeIf { process.waitFor() == 0 }
         }
-        val finished = process.waitFor(GIT_STATUS_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        if (!finished) {
-            process.destroyForcibly()
+        Thread.ofVirtual().start(status)
+        return try {
+            status.get(GIT_STATUS_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        } catch (failure: TimeoutException) {
+            HandledFailures.record("modes.gather.git.statusTimeout", failure)
             null
-        } else if (process.exitValue() == 0) {
-            summarizePorcelain(lines)
-        } else {
+        } catch (failure: ExecutionException) {
+            HandledFailures.record("modes.gather.git.readStatus", failure)
             null
+        } catch (interrupted: InterruptedException) {
+            HandledFailures.record("modes.gather.git.readStatusInterrupted", interrupted)
+            null
+        } finally {
+            if (process.isAlive) ProcessTree(process).kill()
         }
-    } catch (failure: IOException) {
-        HandledFailures.record("modes.gather.git.readStatusIo", failure)
-        process.destroyForcibly()
-        null
-    } catch (interrupted: InterruptedException) {
-        HandledFailures.record("modes.gather.git.readStatusInterrupted", interrupted)
-        process.destroyForcibly()
-        null
     }
 
     private fun summarizePorcelain(lines: List<String>): String {
@@ -188,8 +183,7 @@ internal class GatherGit(private val policy: GatherPolicy) {
             if (changed > 0) add("$changed changed")
             if (untracked > 0) add("$untracked untracked")
         }
-        val suffix = if (lines.size >= MAX_STATUS_LINES) "+" else ""
-        return "dirty (${parts.joinToString(", ")}$suffix)"
+        return "dirty (${parts.joinToString(", ")})"
     }
 
     private fun readSmall(path: Path): String? = try {

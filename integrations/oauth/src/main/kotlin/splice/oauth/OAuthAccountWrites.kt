@@ -65,37 +65,36 @@ internal class OAuthAccountWrites(private val json: Json, private val validation
         return OAuthAccountWrite(target, setAsideQuota = archive)
     }
 
-    /** A token-derived label is unknowable before exchange. Reuse a prior repair for the same
-     *  identity, or choose a suffix beside orphaned quota. These are occupancy checks, not a
-     *  cross-process reservation; secure atomic writes retain their existing concurrency contract. */
+    /** A token-derived label is unknowable before exchange, so an account no login holds yet takes it, or a suffix
+     *  where another login or orphaned quota has it: two members of one ChatGPT workspace derive the same label.
+     *  These are occupancy checks, not a cross-process reservation; secure atomic writes retain their existing
+     *  concurrency contract. */
     fun writeTokenDerived(
         kind: AuthKind.OAuth,
         dir: Path,
         label: String,
         providerJson: JsonObject,
-        identity: OAuthAccountIdentity? = null,
     ): OAuthAccountWrite {
         validation.requireLabel(label)
         val retainedQuota = retainedQuota(dir, label)
-        val match = identity?.invoke(providerJson)?.let { ExistingIdentity(kind, identity, it, json) }
-        val destination = reusableLabel(dir, label, match) ?: if (retainedQuota == null) {
-            label
-        } else {
-            unusedLabel(dir, label)
-        }
+        val destination = if (unused(dir, label)) label else unusedLabel(dir, label)
         return OAuthAccountWrite(writeLabeled(kind, dir, destination, providerJson), retainedQuota)
     }
 
-    /** Whether the command's first login, in [primaryFile], holds the account [providerJson] signed in. A sign-in
-     *  that names no account, or a first login whose file does not, is never the same one. */
-    fun firstHolds(
+    /** The login that already holds the account [providerJson] signed in: [PRIMARY] for the command's first login in
+     *  [primaryFile], else the added login under [dir] by its label, whatever that label is. A label says nothing
+     *  about the account: the person may have chosen it, and a derived one names the plan the account had then. Null
+     *  when no login holds it, or the sign-in names no account. */
+    fun holder(
         kind: AuthKind.OAuth,
         primaryFile: Path,
+        dir: Path,
         providerJson: JsonObject,
         identity: OAuthAccountIdentity?,
-    ): Boolean {
-        val signedIn = identity?.invoke(providerJson) ?: return false
-        return ExistingIdentity(kind, identity, signedIn, json).holds(primaryFile)
+    ): String? {
+        val signedIn = identity?.invoke(providerJson) ?: return null
+        val match = ExistingIdentity(kind, identity, signedIn, json)
+        return if (match.holds(primaryFile)) PRIMARY else addedHolder(dir, match)
     }
 
     /** Both entries are checked without following links. A linked credential cannot claim the
@@ -106,18 +105,14 @@ internal class OAuthAccountWrites(private val json: Json, private val validation
         return quota.takeIf { !credentialPresent && Files.exists(it, LinkOption.NOFOLLOW_LINKS) }
     }
 
-    private fun reusableLabel(dir: Path, base: String, match: ExistingIdentity?): String? {
-        if (match == null || !Files.isDirectory(dir)) return null
+    private fun addedHolder(dir: Path, match: ExistingIdentity): String? {
+        if (!Files.isDirectory(dir)) return null
         return Files.list(dir).use { paths ->
             paths.filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }
-                .filter { it.fileName.toString().endsWith(".json") }
-                .map { it.fileName.toString().removeSuffix(".json") }
-                .filter { candidate ->
-                    val ordinal = candidate.substringAfterLast('-').toIntOrNull()
-                    ordinal != null && ordinal >= 2 && candidate == suffixedLabel(base, ordinal)
-                }
+                .filter { it.fileName.toString().endsWith(JSON_SUFFIX) }
+                .map { it.fileName.toString().removeSuffix(JSON_SUFFIX) }
                 .sorted()
-                .filter { candidate -> match.matches(dir.resolve("$candidate.json"), candidate) }
+                .filter { candidate -> match.matches(dir.resolve("$candidate$JSON_SUFFIX"), candidate) }
                 .findFirst().orElse(null)
         }
     }
@@ -129,13 +124,14 @@ internal class OAuthAccountWrites(private val json: Json, private val validation
 
     private fun unusedLabel(dir: Path, label: String): String = generateSequence(2, Int::inc)
         .map { ordinal -> suffixedLabel(label, ordinal) }
-        .first { candidate ->
-            !Files.exists(dir.resolve("$candidate.json"), LinkOption.NOFOLLOW_LINKS) &&
-                !Files.exists(dir.resolve("$candidate-quota.json"), LinkOption.NOFOLLOW_LINKS)
-        }
+        .first { candidate -> unused(dir, candidate) }
+
+    private fun unused(dir: Path, label: String): Boolean =
+        !Files.exists(dir.resolve("$label.json"), LinkOption.NOFOLLOW_LINKS) &&
+            !Files.exists(dir.resolve("$label-quota.json"), LinkOption.NOFOLLOW_LINKS)
 }
 
-/** Matching never prints provider identity or accepts a mislabeled credential as an existing repair. */
+/** Matching never prints provider identity or accepts a mislabeled credential as an added login. */
 private class ExistingIdentity(
     private val kind: AuthKind.OAuth,
     private val identity: OAuthAccountIdentity,

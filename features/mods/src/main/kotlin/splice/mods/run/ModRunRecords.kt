@@ -34,6 +34,13 @@ internal class ModRunRecords(modsDir: Path, log: LogSink) {
         }
     }
 
+    /** The runs earlier daemons recorded, when read before this one starts a mod. */
+    fun recorded(): List<ModRunOwner> = files.names().mapNotNull(files::read)
+
+    fun running(runs: List<ModRunOwner>): Boolean = runs.any { ownership.stillRunning(it) != null }
+
+    suspend fun awaitEnd(runs: List<ModRunOwner>) = runs.forEach { waitFor(it) }
+
     private suspend fun waitFor(old: ModRunOwner) {
         var pid = ownership.stillRunning(old) ?: return
         // Before the Bun guardian, the process in the record led its own group: nobody ends that one either.

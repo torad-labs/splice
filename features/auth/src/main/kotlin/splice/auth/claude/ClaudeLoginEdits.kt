@@ -16,7 +16,7 @@ internal class ClaudeLoginEdits(private val reads: ClaudeLoginRead) {
             ?: return AccountMutation.Refused("this login has no credential-bound saved name")
         return Cancellables.runCatchingCancellable {
             when (val result = logins.relabel(old, label)) {
-                ClaudeLoginResult.Ok, is ClaudeLoginResult.Done -> AccountMutation.Ok
+                ClaudeLoginResult.Ok -> AccountMutation.Ok
                 is ClaudeLoginResult.Refused -> AccountMutation.Refused(result.reason)
             }
         }.getOrElse { AccountMutation.Refused("this saved name could not be changed (${it::class.simpleName})") }

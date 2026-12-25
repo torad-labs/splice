@@ -1,5 +1,5 @@
 // NEW: Oct 10, 2026 — split from SessionsWiring for the push gate (Concentration), and kept out of mount, which is at
-// its package ceiling: the per-session facts the daemon reads off each head's perf rows as they are appended, the turn
+// its package ceiling: the per-session facts the daemon reads off each book's perf rows as they are appended, the turn
 // count and how the newest request ended, for /api/sessions rows.
 package splice.app.control
 
@@ -24,12 +24,13 @@ import splice.sessions.http.SessionTurnsOf
 import splice.sessions.http.SessionWindowOf
 import splice.sessions.registry.HeadlessSessionSource
 import splice.sessions.registry.SessionSource
-import splice.usage.sources.PerfStatsSource
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 internal class SessionPerfFacts(
     private val heads: Map<String, ManagedHead>,
+    /** Every book a session's turns are written into: the heads' and the gateway providers'. */
+    private val books: LiveBooks,
     private val ports: SessionMountPorts,
     private val clock: WallClock = WallClock(System::currentTimeMillis),
 ) {
@@ -37,7 +38,7 @@ internal class SessionPerfFacts(
     fun listingSource(registry: SessionSource): SessionSource =
         HeadlessSessionSource(registry, HeadlessSessionRows { ports.modLaunches })
 
-    /** The row's facts share these head sources; each callback still reads its live port at call time. */
+    /** The row's facts share these sources; each callback still reads its live port at call time. */
     fun rowFacts(accountOf: SessionAccountOf, moves: ModelMoves): SessionRowFacts = SessionRowFacts(
         accountOf = accountOf,
         turnsOf = turnsOf(),
@@ -49,15 +50,15 @@ internal class SessionPerfFacts(
         labelsOf = SessionLabels { ports.modLaunches },
     )
 
-    /** Every head's per-session accumulator, summed, because a session that moved heads has rows on
-     *  both and one head's count would read as the whole of it. The combined start is the LATEST of
-     *  the heads that contributed (SessionTurnCount): the sum covers the session only where every one
+    /** Every book's per-session accumulator, summed, because a session that moved heads, or whose door turns named
+     *  models of two providers, has rows on both and one count would read as the whole of it. The combined start is
+     *  the LATEST of the books that contributed (SessionTurnCount): the sum covers the session only where every one
      *  of those counters was already running when it began, so the conservative start is the honest
-     *  one. A head with no counted row for the session contributes nothing and does not move the
+     *  one. A book with no counted row for the session contributes nothing and does not move the
      *  start, and no total anywhere leaves the row's `turns` absent rather than zero. */
     fun turnsOf(): SessionTurnsOf = SessionTurnsOf { id ->
-        val counted = heads.values
-            .mapNotNull { (it.sources.perf as? PerfStatsSource)?.sessionTotals }
+        val counted = books.all().values
+            .mapNotNull { it.perf?.sessionTotals }
             .mapNotNull { store -> store.totalFor(id) }
         if (counted.isEmpty()) {
             null
@@ -69,7 +70,7 @@ internal class SessionPerfFacts(
         }
     }
 
-    /** How the session's newest request ended, newest across every head, and only when that ending holds the session
+    /** How the session's newest request ended, newest across every book, and only when that ending holds the session
      *  back until something changes: a plan window or every account spent (At limit), or no credential (Signed
      *  out), or splice re-sent it until it gave up: the provider kept failing, or the turn ran past its cap.
      *  A burst 429 passes on its own, so it is not one, and neither is a spent window whose reset has already
@@ -85,8 +86,8 @@ internal class SessionPerfFacts(
             .mapTo(HashSet()) { it.wire }
 
     fun endingOf(includeExpired: Boolean = false): SessionEndingOf = SessionEndingOf { id ->
-        heads.mapNotNull { (key, head) ->
-            (head.sources.perf as? PerfStatsSource)?.sessionEndings?.endingFor(id)?.let { key to it }
+        books.all().mapNotNull { (key, book) ->
+            book.perf?.sessionEndings?.endingFor(id)?.let { key to it }
         }
             .maxByOrNull { (_, ended) -> ended.ts }
             ?.takeUnless { (_, ended) -> OutcomeTags.isClean(ended.outcome) }
@@ -122,13 +123,14 @@ internal class SessionPerfFacts(
         )
     }
 
-    /** Whether a login of the head that turned [stopped] away can take it up now. A head without a pool cannot say. */
+    /** Whether a login of the head or provider that turned [stopped] away can take it up now. One without a pool cannot
+     *  say. */
     fun standing(stopped: StoppedSession): HeadStanding {
-        val head = stopped.ending.head?.let(heads::get)
-        val row = (head?.sources?.perf as? PerfStatsSource)?.sessionEndings?.endingFor(stopped.id)
+        val book = stopped.ending.head?.let(books.all()::get)
+        val row = book?.perf?.sessionEndings?.endingFor(stopped.id)
         // a stop that only the conversation shows has no row of its own: the model it names is the one refused
         val model = row?.takeIf { it.ts == stopped.ending.atMs }?.model ?: stopped.stop?.model ?: row?.model
-        val logins = head?.authSurface?.accountPool?.view(stopped.id)?.accounts.orEmpty()
+        val logins = book?.accounts?.view(stopped.id)?.accounts.orEmpty()
         return when {
             logins.isEmpty() -> HeadStanding.UNKNOWN
             logins.any { serves(it, model) } -> HeadStanding.SERVES
@@ -143,19 +145,19 @@ internal class SessionPerfFacts(
         login.available && login.credential.ownerBlock == null && !login.credential.unproven &&
             login.quota.readsFull == null && login.quota.holds.models.none { it.model == model }
 
-    /** Each head's published endings, with the same head name and account projection the row reads. */
-    fun observe(listener: SessionWakeEvent): List<AutoCloseable> = heads.mapNotNull { (head, managed) ->
-        (managed.sources.perf as? PerfStatsSource)?.sessionEndings?.observe { tag, ended ->
-            listener.ended(tag, ending(head, ended))
+    /** Each book's published endings, with the same key and account projection the row reads. */
+    fun observe(listener: SessionWakeEvent): List<AutoCloseable> = books.all().mapNotNull { (key, book) ->
+        book.perf?.sessionEndings?.observe { tag, ended ->
+            listener.ended(tag, ending(key, ended))
         }
     }
 
-    /** The model splice last served the session, newest across every head, unless Continue on moved it since: then
+    /** The model splice last served the session, newest across every book, unless Continue on moved it since: then
      *  the model it moved onto, which serves its next request. Both are splice's own records, so this holds with
      *  reading Claude Code conversations off. */
     fun servedOf(moves: ModelMoves): SessionServedOf = SessionServedOf { id ->
-        val served = heads.values
-            .mapNotNull { (it.sources.perf as? PerfStatsSource)?.sessionEndings?.endingFor(id) }
+        val served = books.all().values
+            .mapNotNull { it.perf?.sessionEndings?.endingFor(id) }
             .filter { it.model != null }
             .maxByOrNull { it.ts }
         // an unreadable moves file leaves what splice served standing; the transcript route reports that file's failure

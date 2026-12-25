@@ -85,6 +85,8 @@ internal class CodeModeSinkCore(initial: WireSink) {
 
     suspend fun attach(sink: WireSink) = mutex.withLock {
         check(target == null || target === sink) { "upstream round already has a client step" }
+        // What the step already holds, a call it sent among it, is not this round's draft to drop.
+        if (target == null) sink.roundBegins()
         target = sink
         writes.drain(sink)
     }

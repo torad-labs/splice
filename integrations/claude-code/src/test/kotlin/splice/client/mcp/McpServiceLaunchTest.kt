@@ -27,7 +27,14 @@ class McpServiceLaunchTest {
     private val paths by lazy { StatePaths(home.resolve("state"), env, home) }
     private val services by lazy { McpServiceRegistry(home, env, paths) }
     private val registry by lazy { McpUserRegistry(paths) }
-    private val sharing = McpSharing(true, emptySet(), "http://127.0.0.1:3096/mcp/", { "test-key" })
+    private var callTimeoutMs = 1_800_000L
+    private val sharing = McpSharing(
+        true,
+        emptySet(),
+        "http://127.0.0.1:3096/mcp/",
+        { "test-key" },
+        callTimeout = { callTimeoutMs },
+    )
     private val overlay by lazy {
         HostedMcpOverlay(home, sharing, paths.stateDir, {}, registry = registry, services = services)
     }
@@ -110,8 +117,13 @@ class McpServiceLaunchTest {
             }
             val file = paths.stateDir.resolve("mcp-hub/launch-$pid.json").toString()
             assertEquals(listOf("--mcp-config", file, "--plugin-dir-no-mcp", plugin.toString()), hub("2.1.354"))
-            val address = entries(listOf(file)).getValue("plugin_p_notes").jsonObject.getValue("url").jsonPrimitive
+            val notes = { entries(listOf(file)).getValue("plugin_p_notes").jsonObject }
+            val address = notes().getValue("url").jsonPrimitive
             assertEquals("http://127.0.0.1:${front.localPort}/mcp/plugin_p_notes", address.content)
+            assertEquals("1800000", notes().getValue("timeout").jsonPrimitive.content)
+            callTimeoutMs = 3_600_000L
+            val _ = hub("2.1.354")
+            assertEquals("3600000", notes().getValue("timeout").jsonPrimitive.content, "the next launch waits longer")
             assertEquals(emptyList<String>(), hub("2.1.353"), "a version the flag was never checked on")
         }
     }

@@ -12,7 +12,7 @@ import splice.core.wire.ThinkingBlock
 /** The role word of an assistant message, the one role whose reasoning is replayed. */
 private const val ASSISTANT: String = "assistant"
 
-/** What the vendor accepts on the wire: tools, images, and the image-edge floor. */
+/** What the vendor accepts on the wire: tools, images, the image-edge floor, and sampling values. */
 public data class ChatCapabilityQuirks(
     val supportsTools: Boolean = true,
     val supportsVision: Boolean = true,
@@ -25,6 +25,8 @@ public data class ChatCapabilityQuirks(
      * DR-152 soak. See [splice.core.media.ImageFloor] for why every unknown forwards.
      */
     val minImageEdgePx: Int? = null,
+    /** False for a vendor that refuses a request naming temperature or top_p, as OpenAI's reasoning models do. */
+    val supportsSampling: Boolean = true,
 )
 
 /** How the vendor takes reasoning effort. */

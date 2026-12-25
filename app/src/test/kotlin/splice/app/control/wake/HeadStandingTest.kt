@@ -12,6 +12,7 @@ import splice.accounts.pool.HeadAccountView
 import splice.app.control.FixturePorts
 import splice.app.control.HeadAuthSurface
 import splice.app.control.HeadSources
+import splice.app.control.LiveBooks
 import splice.app.control.ManagedHead
 import splice.app.control.SessionPerfFacts
 import splice.app.control.UsageWarning
@@ -65,7 +66,8 @@ class HeadStandingTest {
 
     private fun standing(pool: HeadAccountPoolSource, stop: LimitStop? = null): HeadStanding {
         val session = StoppedSession(WakeRig.session("a"), WakeRig.limit(null), ConversationEnd(stop, null))
-        return SessionPerfFacts(mapOf(HEAD to managed(pool)), FixturePorts()).standing(session)
+        val heads = mapOf(HEAD to managed(pool))
+        return SessionPerfFacts(heads, LiveBooks(heads, FixturePorts()), FixturePorts()).standing(session)
     }
 
     @Test

@@ -1,7 +1,7 @@
 // NEW: the POSIX process-lifecycle half of stopping a daemon — the escalation ladder (cooperative
-// shutdown, SIGTERM, SIGKILL), the port-release poll, and the `ss`-scoped process lookup that keeps
+// shutdown, SIGTERM, SIGKILL), the port-release poll, and the port-scoped process lookup that keeps
 // every signal aimed at the process holding the TARGET control port. Split from ControlPlaneClient,
-// which is HTTP transport and nothing else: this file shells out to `ss`, matches process cmdlines,
+// which is HTTP transport and nothing else: this file shells out to `ss` or `lsof`, matches process cmdlines,
 // signals through ProcessHandle and polls TCP ports — none of which is HTTP. Symmetric with
 // DaemonLaunch, which exists on the cold-start side for exactly the same reason. In features/lifecycle
 // since LAYOUT-01: its lines go through TerminalOutput, and the port->process lookup it signals
@@ -138,8 +138,8 @@ internal class DaemonStop(private val output: TerminalOutput, errors: TerminalOu
 
     /** Send one rung's signal, and SAY SO when it could not be sent.
      *
-     *  Both rungs used `daemonOnPort(port)?.let { … }`, so every not-found case — `ss` missing from
-     *  PATH (pidsOnPort's IOException becomes an empty list), an unreadable commandLine, or a daemon
+     *  Both rungs used `daemonOnPort(port)?.let { … }`, so every not-found case — `ss` or `lsof` missing
+     *  (pidsOnPort's IOException becomes an empty list), an unreadable commandLine, or a daemon
      *  launched in a shape the cmdline predicate does not match (`./gradlew run`, a wrapper, a
      *  versioned jar) — skipped the signal in total silence. The "escalation ladder" then degraded
      *  to plain polling and the operator was told only "the daemon did not stop", with no hint that
@@ -152,7 +152,7 @@ internal class DaemonStop(private val output: TerminalOutput, errors: TerminalOu
         if (handle == null) {
             output.line(
                 "splice: cannot confirm the original daemon still holds :$port; cannot send $signal " +
-                    "(is `ss` on PATH? was the daemon started from a non-standard jar?)",
+                    "(does `${owner.lookup.tool}` run here? was the daemon started from a non-standard jar?)",
             )
             return
         }

@@ -3,6 +3,9 @@
 // life of the process (in memory alone). A provider whose command changed gets a new one.
 package splice.core.auth
 
+import splice.core.util.DaemonLog
+import splice.core.util.HeadScopedLogs
+import splice.core.util.LogSink
 import java.util.concurrent.ConcurrentHashMap
 
 public object CommandCredentials {
@@ -11,7 +14,8 @@ public object CommandCredentials {
     /** The credential of provider [providerKey], whose `credential_command` is [command], run by [runs]. */
     public fun of(providerKey: String, command: String, runs: CredentialRuns): CommandCredential {
         val entry = held.compute(providerKey) { _, previous ->
-            previous?.takeIf { it.first == command } ?: (command to CommandCredential(runs.of(command)))
+            val log = HeadScopedLogs.headScopedLog(providerKey, LogSink(DaemonLog::write))
+            previous?.takeIf { it.first == command } ?: (command to CommandCredential(runs.of(command), log = log))
         }
         return checkNotNull(entry).second
     }

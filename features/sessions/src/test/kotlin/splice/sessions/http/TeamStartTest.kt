@@ -30,9 +30,11 @@ import splice.sessions.http.teams.TeamSource
 import splice.sessions.http.teams.TeamStart
 import splice.sessions.http.teams.TerminalSource
 import splice.sessions.prompt.trustScreen
+import splice.sessions.registry.SessionAvailability
 import splice.sessions.teams.Team
 import splice.sessions.teams.TeamSlot
 import java.io.IOException
+import java.nio.file.Files
 import java.nio.file.Path
 
 internal data class Opened(val session: String, val command: List<String>, val directory: String)
@@ -334,6 +336,26 @@ class TeamStartTest {
         assertTrue(terminal.opened.isEmpty())
     }
 
+    /** A client left open and quiet for half an hour reads stale; it still runs, and still holds its slot. */
+    @Test
+    fun `a member quiet for over half an hour is still running, and is not started a second time`() = runBlocking {
+        val id = team().id
+        rig.store.bind(id, mapOf("lead" to LEAD))
+        val file = rig.tmp.resolve("sessions/1.json")
+        Files.writeString(file, Files.readString(file).replace("${AT + 1}", "${AT - 31 * 60_000L}"))
+        assertEquals(
+            SessionAvailability.STALE,
+            rig.registry.read().single { it.sessionId == LEAD }.availability,
+        )
+
+        val reply = start().start(id, "lead")
+
+        assertEquals(HttpStatusCode.Conflict, reply.status, reply.body)
+        assertEquals("lead already has a running session", error(reply))
+        assertEquals(LEAD, slot("lead").session, "the slot keeps the client that is still open")
+        assertTrue(terminal.opened.isEmpty(), "no second client in the same folder")
+    }
+
     @Test
     fun `stop presses the stop key in the terminal splice opened, and refuses a session it did not open`() =
         runBlocking {
@@ -362,9 +384,25 @@ class TeamStartTest {
             val id = team().id
             start().start(id, "b1")
             val session = checkNotNull(slot("b1").session)
-            val answered = start().answer(id, "b1", 3)
+            val answered = start().answerJson(id, "b1", """{"choice": 3}""")
             assertEquals(HttpStatusCode.OK, answered.status, answered.body)
             assertEquals(listOf(SessionPane("%$session") to SessionKey.CHOICE_3), terminal.pressed)
+        }
+
+    @Test
+    fun `an answer names the words and the prompt the page showed, and a member asking something else gets no key`() =
+        runBlocking {
+            val id = team().id
+            start().start(id, "b1")
+            terminal.screenText = trustScreen
+            val elsewhere = """{"choice": 1, "label": "No, exit", "panel": [{"text": "Another folder"}]}"""
+            val moved = start().answerJson(id, "b1", elsewhere)
+            assertEquals(HttpStatusCode.Conflict, moved.status, moved.body)
+            assertTrue(terminal.pressed.isEmpty())
+
+            val answered = start().answerJson(id, "b1", """{"choice": 1, "label": "No, exit"}""")
+            assertEquals(HttpStatusCode.OK, answered.status, answered.body)
+            assertEquals(listOf(SessionKey.ACCEPT), terminal.pressed.map { it.second })
         }
 
     @Test
@@ -373,7 +411,7 @@ class TeamStartTest {
             val id = team().id
             start().start(id, "b1")
             for (asked in listOf(0, -1, 10)) {
-                val reply = start().answer(id, "b1", asked)
+                val reply = start().answerJson(id, "b1", """{"choice": $asked}""")
                 assertEquals(HttpStatusCode.BadRequest, reply.status, "$asked")
                 assertEquals("a choice is one of the numbered options, 1 to 9", error(reply))
             }
@@ -386,12 +424,12 @@ class TeamStartTest {
             val id = team().id
             start().start(id, "b1")
             rig.store.bind(id, mapOf("lead" to LEAD))
-            val foreign = start().answer(id, "lead", 1)
+            val foreign = start().answerJson(id, "lead", """{"choice": 1}""")
             assertEquals(HttpStatusCode.Conflict, foreign.status)
             assertTrue(error(foreign).startsWith("splice did not start this session"), error(foreign))
 
             terminal.live = false
-            val closed = start().answer(id, "b1", 1)
+            val closed = start().answerJson(id, "b1", """{"choice": 1}""")
             assertEquals(HttpStatusCode.Conflict, closed.status)
             assertEquals("its terminal is closed, so nothing is being asked", error(closed))
             assertTrue(terminal.pressed.isEmpty(), "nothing was typed into a pane splice cannot drive")

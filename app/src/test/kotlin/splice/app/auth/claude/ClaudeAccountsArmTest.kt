@@ -85,7 +85,7 @@ class ClaudeAccountsArmTest {
     private fun folders(): ClaudeAccountFolders = ClaudeAccountFolders(state)
 
     /** Files one synthetic account on [head] the way a finished sign-in does, so remove has something to delete. */
-    private fun added(head: String, label: String) {
+    private suspend fun added(head: String, label: String) {
         val pending = folders().pending(head, label)
         Files.createDirectories(pending.directory)
         Files.writeString(

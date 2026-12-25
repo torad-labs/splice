@@ -29,7 +29,9 @@ public sealed class DoorAgyTurnResult {
         val outputTokens: Long,
     ) : DoorAgyTurnResult()
 
-    public data class Failed(val message: String) : DoorAgyTurnResult()
+    /** [signedOut]: the turn failed because agy is signed in to no Google account, which the person fixes with
+     *  `agy acp --login`. */
+    public data class Failed(val message: String, val signedOut: Boolean = false) : DoorAgyTurnResult()
 }
 
 /** Pooled `agy acp` turn engine for Claude Desktop Chat requests through Splice's door. */
@@ -115,7 +117,7 @@ public class AntigravityDoorEngine(
         evictExpiredLocked(clock(), toClose)
         val existing = sessions[ask.conversationKey]
         return when {
-            existing != null && !existing.session.needsFreshSession(ask) -> {
+            existing != null && existing.continues(ask) -> {
                 existing.inFlight += 1
                 candidate?.let { toClose += it }
                 AcquireStep.Acquired(existing)
@@ -196,6 +198,9 @@ public class AntigravityDoorEngine(
         // Guarded by poolLock.
         var inFlight: Int = 0
         var retired: Boolean = false
+
+        /** Whether [ask] goes on from where this session stands, which is known only between its turns. */
+        fun continues(ask: DoorAgyAsk): Boolean = inFlight == 0 && !session.needsFreshSession(ask)
 
         fun isDisposable(): Boolean = retired || session.dead
 

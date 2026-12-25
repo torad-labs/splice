@@ -1,15 +1,18 @@
 // NEW: the harness (docs/specs/harness.md, decisions 2 and 5). What splice knows of each thread for its capabilities:
 // whether its first turn has been decided, the hash of its first user message as the client sent it, and each
 // capability's state there with the text it placed. Every state is on disk before the turn it is decided for goes
-// upstream, so a restarted daemon sends every live thread what it sent before.
+// upstream, so a restarted daemon sends every live thread what it sent before. A thread no request has used for a month
+// keeps only the mark that it was seen (RecordUpkeep).
 package splice.harness.threads
 
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.core.parse.lenientJson
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -74,6 +77,10 @@ internal data class ThreadRecord(
     fun undone(): ThreadRecord =
         copy(first = FirstTurn.UNDECIDED, firstHash = null, capabilities = emptyList(), hooks = emptyList())
 
+    /** The mark that the thread was seen, which holds none of what was placed there: a request of it later is still not
+     *  its first turn. */
+    fun mark(): ThreadRecord = ThreadRecord(first = first)
+
     /** This record with [state]'s capability in that state, in its place, or after the others when it is new. */
     fun with(state: CapabilityState): ThreadRecord {
         val at = capabilities.indexOfFirst { it.name == state.name }
@@ -87,11 +94,16 @@ internal fun interface RecordChange {
     operator fun invoke(record: ThreadRecord): ThreadRecord
 }
 
-/** Every thread's record, kept in memory and written under [dir] (one file a thread) when the daemon has one. */
-internal class ThreadRecords(private val dir: Path?, private val log: LogSink) {
-    private val records = ConcurrentHashMap<String, ThreadRecord>()
+/** Every thread's record, kept in memory and written under [dir] (one file a thread) when the daemon has one, as long
+ *  as [upkeep] says. */
+internal class ThreadRecords(private val dir: Path?, private val log: LogSink, private val upkeep: RecordUpkeep) {
+    private val records = ConcurrentHashMap<String, Live>()
 
-    fun of(thread: String): ThreadRecord = records.computeIfAbsent(thread) { read(it) ?: ThreadRecord() }
+    fun of(thread: String): ThreadRecord {
+        val record = live(thread) { it }
+        if (upkeep.due()) upkeep.scope.launch { clean() }
+        return record
+    }
 
     /** Whether [thread]'s first turn is [turn], decided once: at the thread's first request that streams and carries
      *  tools. One that already holds an answer marks the thread as first seen mid-conversation, which never has one. */
@@ -103,26 +115,46 @@ internal class ThreadRecords(private val dir: Path?, private val log: LogSink) {
 
     /** Replaces [thread]'s record with what [change] makes of it, on disk before it returns. */
     fun update(thread: String, change: RecordChange): ThreadRecord {
-        val next = checkNotNull(records.compute(thread) { key, prior -> change(prior ?: read(key) ?: ThreadRecord()) })
-        write(thread, next)
+        val next = live(thread, change)
+        file(thread)?.let { write(it, next) }
         return next
+    }
+
+    /** [thread]'s record as [change] leaves it in memory, read from its file where memory holds none. */
+    private fun live(thread: String, change: RecordChange): ThreadRecord {
+        val live = records.compute(thread) { key, prior ->
+            Live(change(prior?.record ?: loaded(key) ?: ThreadRecord()), upkeep.nowMs())
+        }
+        return checkNotNull(live).record
+    }
+
+    /** Lets go of the threads gone quiet, dates the files of the rest, which memory answers for, and lets go of what
+     *  the ones unused for a month hold on disk, all but their mark. */
+    private fun clean() {
+        val folder = dir ?: return
+        records.values.removeIf { upkeep.idle(it.usedMs) }
+        val cleaned = Cancellables.runCatchingCancellable {
+            records.keys.mapNotNull(::file).forEach(upkeep::used)
+            upkeep.unused(folder).forEach { path -> write(path, (read(path) ?: ThreadRecord()).mark()) }
+        }
+        HandledFailures.recordResult(cleaned, "harness.thread_records.clean", log)
     }
 
     private fun file(thread: String): Path? = dir?.resolve("${digest(thread)}.json")
 
-    private fun read(thread: String): ThreadRecord? {
+    private fun loaded(thread: String): ThreadRecord? {
         val path = file(thread)?.takeIf(Files::isRegularFile) ?: return null
-        return Cancellables.runCatchingCancellable {
-            lenientJson.decodeFromString(ThreadRecord.serializer(), Files.readString(path))
-        }.onFailure {
-            log(
-                "[harness] a thread's record could not be read: ${SafeFailureText.render(it)}\n",
-            )
-        }.getOrNull()
+        upkeep.used(path)
+        return read(path)
     }
 
-    private fun write(thread: String, record: ThreadRecord) {
-        val path = file(thread) ?: return
+    private fun read(path: Path): ThreadRecord? = Cancellables.runCatchingCancellable {
+        lenientJson.decodeFromString(ThreadRecord.serializer(), Files.readString(path))
+    }.onFailure {
+        log("[harness] a thread's record could not be read: ${SafeFailureText.render(it)}\n")
+    }.getOrNull()
+
+    private fun write(path: Path, record: ThreadRecord) {
         SecureFile.writeAtomic0600(path, lenientJson.encodeToString(ThreadRecord.serializer(), record))
     }
 
@@ -139,6 +171,9 @@ internal class ThreadRecords(private val dir: Path?, private val log: LogSink) {
 
     private fun digest(text: String): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)))
+
+    /** One thread's record as memory holds it, and when it was last used. */
+    private data class Live(val record: ThreadRecord, val usedMs: Long)
 }
 
 internal const val WAITING = "waiting"

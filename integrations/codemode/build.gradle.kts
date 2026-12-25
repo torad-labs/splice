@@ -68,6 +68,7 @@ dependencies {
     // Statement boundaries and binding scopes come from the exact parser used by the worker.
     referenceEngine("org.graalvm.js:js-language:${libs.versions.graaljs.get()}")
     testImplementation(libs.kotlinx.coroutines.test)
+    testFixturesImplementation(project(":integrations-storage"))
     testFixturesImplementation(libs.kotlinx.coroutines.core)
     testFixturesImplementation(platform(libs.junit.bom))
     testFixturesImplementation(libs.junit.jupiter)
@@ -75,23 +76,17 @@ dependencies {
 
 // The stamp is Java deliberately: it is compiled AFTER the Kotlin bytes it identifies, avoiding a
 // self-referential fingerprint. Kotlin sees the checked-in Java bridge's stable method signatures.
-// Keep each generated source off its Kotlin inputs. Separate stamps protect both packaged runtimes.
-fun stamp(compilation: String, name: String) {
-    val sources = layout.buildDirectory.dir("generated/sources/$name")
-    val compiled = tasks.named<KotlinCompile>("compile${compilation}Kotlin")
-    val taskName = "generate${compilation}WorkerArtifactIdentity"
-    val identity = tasks.register<splice.release.WorkerArtifactIdentity>(taskName) {
-        classes.set(compiled.flatMap { it.destinationDirectory })
-        className.set(name)
-        source.set(sources.map { it.file("splice/codemode/$name.java") })
-    }
-    tasks.named<JavaCompile>("compile${compilation}Java") {
-        dependsOn(identity)
-        source(sources)
-    }
+// Keep the generated source off its Kotlin inputs. It protects the reference worker's archive.
+val referenceStampSources = layout.buildDirectory.dir("generated/sources/ReferenceArchiveFingerprint")
+val referenceStamp = tasks.register<splice.release.WorkerArtifactIdentity>("generateReferenceArchiveFingerprint") {
+    classes.set(tasks.named<KotlinCompile>("compileTestFixturesKotlin").flatMap { it.destinationDirectory })
+    className.set("ReferenceArchiveFingerprint")
+    source.set(referenceStampSources.map { it.file("splice/codemode/ReferenceArchiveFingerprint.java") })
 }
-stamp("", "WorkerArchiveFingerprint")
-stamp("TestFixtures", "ReferenceArchiveFingerprint")
+tasks.named<JavaCompile>("compileTestFixturesJava") {
+    dependsOn(referenceStamp)
+    source(referenceStampSources)
+}
 
 // The child JVM uses the test classpath here and the separate qualification jar in :app:codeModeReferenceTest.
 tasks.test {

@@ -119,7 +119,9 @@ checkpoint names `owner_claim`; either state excludes the old generation from an
 the checkpoint never arrives. An active claim is released only by the durable drain outcome, never by a stale front
 snapshot. Explicit resume persists `unpinning` with its claim, releases idempotently, then checkpoints the drain removal.
 The front records each client-to-holder and holder-to-session exchange under its exact socket and generation before
-forwarding. A local timeout, disconnect, or error reply never settles the backend's outstanding operation. The holder
+forwarding. A local timeout, disconnect, or error reply never settles the backend's outstanding operation. A cancel that
+was sent does settle it, since a server that keeps MCP's cancellation rule never answers a cancelled call. The in-process
+host sends that cancel itself when a call times out and when a session ends with calls open. The holder
 retains bounded settlement evidence until the front durably checkpoints its receipt and acknowledges it. Recovery queries
 that evidence before releasing ownership. Only affirmative non-admission permits clearing a never-forwarded request, and
 only an affirmative never-flushed state permits retrying a retained reverse reply. Uncertain operations never replay.
@@ -132,12 +134,14 @@ generations; the daemon pins either one until the drain resolves.
 An affirmatively exited holder leaves the retained registry only after all route, drain, ledger, link and recovery owners
 release that exact generation. Successful replacement does not keep full old initialization state as unbounded history.
 Unknown generations remain owned rather than being discarded to satisfy a memory ceiling.
+When a holder stops, the front clears its route's socket and generation together while its sessions stay bound. The
+daemon reads such a route as holding no holder, and still fails closed on a malformed one.
 
 Capacity refusal does not settle an existing exchange. A reverse reply refused before queue admission keeps its incoming
 request charged and retains a bounded retry payload. Only a known never-queued reply may retry; an uncertain write must
 not replay. Retry work coalesces by exact holder generation instead of creating a timer for every retained reply.
 Hosted notification streams have both an item ceiling and a UTF-8 byte ceiling. Child output is frame-bounded before JSON
-parsing and fan-out, so the in-process fallback does not depend on the native front for memory admission. Only list-change
+parsing and fan-out, at 64 MiB a line, and a longer line fails only the call it answered, so the in-process fallback does not depend on the native front for memory admission. Only list-change
 invalidations may coalesce on overflow; losing another notification explicitly ends that session.
 
 Each daemon management connection has a monotonic deadline. Expiry closes that connection and completes it once with an

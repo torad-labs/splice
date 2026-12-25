@@ -142,7 +142,8 @@ internal class AgyMcpAndSwitchTest {
         Files.writeString(
             rig.home.resolve(".claude.json"),
             """{"mcpServers":{"user-s":{"command":"/opt/u","args":[]},""" +
-                """"shared":{"command":"/opt/old","args":[]}}}""",
+                """"shared":{"command":"/opt/old","args":[]}},""" +
+                """"projects":{"${rig.project.toRealPath()}":{"hasTrustDialogAccepted":true}}}""",
         )
         Files.writeString(
             rig.project.resolve(".mcp.json"),

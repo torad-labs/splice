@@ -25,12 +25,7 @@ internal fun interface DesktopOn {
 }
 
 internal class EnableDesktop(private val host: SetupHost, private val env: EnvReader) : DesktopOn {
-    override suspend fun invoke(): Boolean = DesktopCommand(
-        env,
-        host.out,
-        host.err,
-        host.daemon,
-    ).run(listOf("on", "--yes")) == 0
+    override suspend fun invoke(): Boolean = DesktopCommand(env, host).run(listOf("on", "--yes")) == 0
 }
 
 /** Desktop-gateway and managed-settings seams bundled for [SetupEffects]. */

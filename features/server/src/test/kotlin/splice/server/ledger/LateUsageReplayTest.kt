@@ -9,6 +9,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
 import java.nio.file.attribute.PosixFilePermissions
+import java.time.Instant
 
 internal class LateUsageReplayTest {
     @TempDir
@@ -42,12 +43,14 @@ internal class LateUsageReplayTest {
         // A fully written JSON object without LF is not a committed row. The next append can leave
         // the file at its previous size, so a reader cannot cache the size of an incomplete tail.
         Files.writeString(file, predecessor.line(row) + " ", APPEND)
-        assertEquals(listOf(row), successor.all())
-        assertEquals(listOf(row), successor.all())
+        assertEquals(listOf(row), all(successor))
+        assertEquals(listOf(row), all(successor))
 
         predecessor.add(row)
-        assertEquals(listOf(row, row), successor.all())
-        assertEquals(listOf(row, row), successor.all())
-        assertEquals(listOf(row, row), UsageLedger(file, Dispatchers.IO).all())
+        assertEquals(listOf(row, row), all(successor))
+        assertEquals(listOf(row, row), all(successor))
+        assertEquals(listOf(row, row), all(UsageLedger(file, Dispatchers.IO)))
     }
+
+    private suspend fun all(ledger: UsageLedger): List<LedgerRow> = ledger.between(Instant.EPOCH, Instant.MAX)
 }

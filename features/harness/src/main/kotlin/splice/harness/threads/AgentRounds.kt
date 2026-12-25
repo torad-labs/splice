@@ -65,8 +65,8 @@ internal class AgentRounds(
         val posted = post(postRound, body, AgentTyped(seen, seen.message))
         val outcome = (posted as? RoundResult.Outcome)?.outcome as? TurnOutcome.Success
             ?: return Step.Ended(failed(turn, posted))
-        val made = Made(seen.message.blocks(), outcome, posted)
-        turn.took(seen.message.shown(), outcome.usage)
+        val made = Made(seen.message.blocks(), seen.message.shown(), outcome, posted)
+        turn.took(made.shown, outcome.usage)
         val asked = asked(made.message)
         return when {
             asked.isEmpty() || outcome.incomplete -> Step.Ended(ended(turn, made))
@@ -119,10 +119,14 @@ internal class AgentRounds(
         ModelCall(id, tool, block[INPUT] ?: JsonObject(emptyMap()))
     }
 
-    /** The last round ended the turn. When a call was answered on the way, what the provider produced is kept first. */
+    /** The last round ended the turn. When a call was answered on the way, what the provider produced is kept first, in
+     *  a shape it takes back: a call of a capability the last message made gets no result (the answer reached its token
+     *  limit, or the next request could not be made), so it is left out, with any thinking that would then end the
+     *  message. */
     private fun ended(turn: SoFar, made: Made): RoundResult {
         if (!turn.answered) return made.posted
-        val produced = turn.produced + wire.message(wire.assistant, made.message)
+        val last = made.shown.dropLastWhile(wire::isThinking).ifEmpty { null }
+        val produced = turn.produced + listOfNotNull(last?.let { wire.message(wire.assistant, it) })
         keep.put(session, KeptCall(marks.key(turn.client), produced, offered))
         return RoundResult.Outcome(made.outcome.copy(usage = turn.usage(made.outcome.usage)))
     }
@@ -139,8 +143,14 @@ internal class AgentRounds(
         return RoundResult.Outcome(made.outcome.copy(usage = turn.usage(made.outcome.usage)))
     }
 
-    /** What one round came to: the model's whole message, its successful outcome, and the result as posted. */
-    private data class Made(val message: List<JsonObject>, val outcome: TurnOutcome.Success, val posted: RoundResult)
+    /** What one round came to: the model's whole message, the blocks of it the client was [shown], its successful
+     *  outcome, and the result as posted. */
+    private data class Made(
+        val message: List<JsonObject>,
+        val shown: List<JsonObject>,
+        val outcome: TurnOutcome.Success,
+        val posted: RoundResult,
+    )
 
     /** Where a round leaves the turn: ended with [Ended.result], or asked again with [Again.body]. */
     private sealed class Step {

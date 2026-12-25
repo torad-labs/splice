@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
 internal const val NATIVE_LABEL_PREFIX = "native:"
 
 internal class SharedHoldMigration(
-    private val holds: ProviderHoldFiles,
+    val holds: ProviderHoldFiles,
     private val wallClock: WallClock = WallClock(System::currentTimeMillis),
 ) {
     /** Builds the live single-login cooldown holder backed by [key]'s canonical head hold store. */
@@ -50,7 +50,7 @@ internal class SharedHoldMigration(
         oldStore.load()?.let { hold ->
             member.cooldown.adoptHold(hold)
             val nowSec = TimeUnit.MILLISECONDS.toSeconds(nowMs)
-            if (hold.isPersistedIn(targetStore.load(), member.cooldown.rateLimitReply, nowSec)) {
+            if (hold.isPersistedIn(targetStore.load(), nowSec)) {
                 oldStore.save(ProviderHold(null, null))
             }
         }

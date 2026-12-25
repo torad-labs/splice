@@ -4,6 +4,8 @@ import splice.core.perf.observation.PerfAggregatePoint
 import splice.core.perf.observation.PerfAggregateSnapshot
 import splice.core.perf.observation.PerfCoverage
 import splice.core.perf.observation.PerfHistory
+import splice.observability.aggregate.PERF_CLOCK_GAP
+import splice.observability.aggregate.PERF_RETENTION_EXPIRED
 import splice.storage.io.PerfWorkBudget
 
 /**
@@ -53,13 +55,14 @@ internal class PerfAggregateQuery(private val sources: PerfQuerySources) {
 
     private fun liveCoverage(snapshot: PerfAggregateSnapshot, from: Long, until: Long): PerfCoverage {
         val coverage = snapshot.coverage
-        val overlap = (
-            minOf(until, coverage.requestedUntilMs) -
-                maxOf(from, coverage.requestedFromMs)
-            ).coerceAtLeast(0L)
-        val outside = (coverage.requestedUntilMs - coverage.requestedFromMs - overlap).coerceAtLeast(0L)
-        // Without gap positions, only the observed time that cannot lie outside the query is provable.
-        val known = (coverage.observedMs - outside).coerceIn(0L, overlap)
+        val start = maxOf(from, coverage.requestedFromMs)
+        val end = minOf(until, coverage.requestedUntilMs)
+        val overlap = (end - start).coerceAtLeast(0L)
+        val unobserved = coverage.requestedUntilMs - coverage.requestedFromMs - coverage.observedMs
+        // A gap in the clock has a position. Any other unobserved time could lie anywhere, so all of it counts against
+        // the query.
+        val unplaced = unobserved - skipped(coverage, coverage.requestedFromMs, coverage.requestedUntilMs)
+        val known = (overlap - skipped(coverage, start, end) - unplaced.coerceAtLeast(0L)).coerceIn(0L, overlap)
         return coverage.copy(
             requestedFromMs = from,
             requestedUntilMs = until,
@@ -67,6 +70,13 @@ internal class PerfAggregateQuery(private val sources: PerfQuerySources) {
             issues = coverage.issues.filter { it.overlaps(from, until) },
         )
     }
+
+    /** How much of the time from [from] until [until] the clock's gaps skipped. */
+    private fun skipped(coverage: PerfCoverage, from: Long, until: Long): Long =
+        coverage.issues.filter { it.code == PERF_CLOCK_GAP }.sumOf { gap ->
+            val start = maxOf(requireNotNull(gap.fromMs), from)
+            (minOf(requireNotNull(gap.untilMs), until) - start).coerceAtLeast(0L)
+        }
 
     private fun history(share: Share, history: PerfHistory, filter: PerfQueryFilter, data: QueryData) {
         val query = share.query
@@ -106,7 +116,9 @@ internal class PerfAggregateQuery(private val sources: PerfQuerySources) {
         }
     }
 
-    /** Takes the points of [snapshot] that start at [floor] or later and lie inside [query]. */
+    /** Takes the points of [snapshot] that start at [floor] or later and lie inside [query], and the issues that bear
+     *  on [query]. The minutes the live recorder let go of before [floor] are the files' to answer; what it lost in
+     *  them is in no file, so that counts wherever it lies. */
     private fun accept(
         snapshot: PerfAggregateSnapshot,
         floor: Long,
@@ -115,8 +127,10 @@ internal class PerfAggregateQuery(private val sources: PerfQuerySources) {
         data: QueryData,
     ) {
         data.identities.add(snapshot.identity)
-        snapshot.coverage.issues.filter { it.overlaps(query.fromMs, query.untilMs) }
-            .forEach { data.issue(it.code, it.source) }
+        snapshot.coverage.issues.filter {
+            val from = if (it.code == PERF_RETENTION_EXPIRED) maxOf(floor, query.fromMs) else query.fromMs
+            it.overlaps(from, query.untilMs)
+        }.forEach { data.issue(it.code, it.source) }
         data.asOf = maxOf(data.asOf, snapshot.untilMs)
         snapshot.points.forEach { point ->
             if (!filter.scope(point.scope) || elsewhere(point, floor, query)) return@forEach

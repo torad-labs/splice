@@ -17,6 +17,9 @@ import kotlin.time.Duration.Companion.seconds
 // without making more than one steady-state list GET per member per minute.
 private const val MODEL_REFRESH_SECONDS = 60
 
+// why: native chat refuses a member until its first list lands, so a server still busy starting is asked again soon.
+private const val MODEL_FIRST_LIST_SECONDS = 5
+
 /** Applies model facts only while the member and its checked-ready period still belong to the pool. */
 internal interface MemberModelPublication {
     fun roster(epoch: UpstreamReadyEpoch, models: List<ListedModel>)
@@ -24,7 +27,8 @@ internal interface MemberModelPublication {
     fun epochInvalidated()
 }
 
-/** Samples immediately on checked health, then periodically until health is lost or the generation is retired. */
+/** Samples immediately on checked health, every few seconds until a list lands, then every minute until health is lost
+ *  or the generation is retired. */
 internal class MemberModelWatch(
     scope: CoroutineScope,
     dispatcher: CoroutineDispatcher,
@@ -68,8 +72,12 @@ internal class MemberModelWatch(
             currentCoroutineContext().ensureActive()
             // A failed fetch says nothing about a successful list from this same ready epoch.
             if (models != null && observed?.models != models) publication.roster(epoch, models)
-        } while (ticker.awaitTick(MODEL_REFRESH_SECONDS.seconds.inWholeMilliseconds))
+        } while (ticker.awaitTick(untilNext()))
     }
+
+    /** The wait before the next sample: a minute once this ready period has a list, seconds until then. */
+    private fun untilNext(): Long =
+        (if (observed == null) MODEL_FIRST_LIST_SECONDS else MODEL_REFRESH_SECONDS).seconds.inWholeMilliseconds
 
     private data class Observation(val epoch: UpstreamReadyEpoch, val models: List<ListedModel>)
 }

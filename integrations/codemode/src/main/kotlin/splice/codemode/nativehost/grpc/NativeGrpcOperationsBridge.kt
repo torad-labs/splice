@@ -84,8 +84,11 @@ internal class NativeGrpcOperationsBridge(
             "session/shutdown" -> {
                 owner?.markDispatched()
                 commands.launch(id, session, "session shutdown") {
-                    sessions.close(session.localId)
-                    sink.invalidate(session, IOException("CodeMode session closed"))
+                    try {
+                        sessions.close(session.localId)
+                    } finally {
+                        sink.closed(session)
+                    }
                     closed(session.localId)
                 }
             }

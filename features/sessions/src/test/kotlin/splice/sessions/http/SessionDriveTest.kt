@@ -17,6 +17,7 @@ import splice.core.session.SessionTerminal
 import splice.http.JsonReply
 import splice.sessions.http.teams.SessionDriver
 import splice.sessions.http.teams.TerminalSource
+import splice.sessions.prompt.questionScreen
 import splice.sessions.prompt.trustScreen
 import java.io.IOException
 
@@ -74,6 +75,55 @@ class SessionDriveTest {
         assertEquals(HttpStatusCode.Conflict, reply.status, reply.body)
         assertEquals("screen_moved", reason(reply))
         assertTrue(terminal.pressed.isEmpty())
+    }
+
+    /** Two permissions in a row draw the same options, so a Yes meant for the first must not run the second. */
+    @Test
+    fun `an answer to a prompt the screen no longer shows presses nothing, though its choices read the same`() {
+        terminal.screenText = permission("npm test")
+        val shown = Json.parseToJsonElement(drive.screen(OURS).body).jsonObject.getValue("panel")
+        val answer = """{"choice": 1, "label": "Yes", "panel": $shown}"""
+
+        terminal.screenText = permission("rm -rf build")
+        val moved = drive.answerJson(OURS, answer)
+        assertEquals(HttpStatusCode.Conflict, moved.status, moved.body)
+        assertEquals("screen_moved", reason(moved))
+        assertTrue(terminal.pressed.isEmpty(), "nothing he did not see is approved")
+
+        terminal.screenText = permission("npm test")
+        val answered = drive.answerJson(OURS, answer)
+        assertEquals(HttpStatusCode.OK, answered.status, answered.body)
+        assertEquals(listOf(SessionPane("%7") to SessionKey.CHOICE_1), terminal.pressed)
+    }
+
+    /** A prompt whose opening rule has scrolled off has no panel, so only the words above its choices tell it from the
+     *  next. */
+    @Test
+    fun `an answer to a prompt with no opening rule presses nothing once its words ask about another file`() {
+        fun edit(file: String) = " Do you want to make this edit to $file?\n ❯ 1. Yes\n   2. No\n"
+        val answer =
+            """{"choice": 1, "label": "Yes", "asked": "Do you want to make this edit to a.kt?", "panel": []}"""
+
+        terminal.screenText = edit("b.kt")
+        val moved = drive.answerJson(OURS, answer)
+        assertEquals(HttpStatusCode.Conflict, moved.status, moved.body)
+        assertEquals("screen_moved", reason(moved))
+        assertTrue(terminal.pressed.isEmpty(), "the edit he did not see is not approved")
+
+        terminal.screenText = edit("a.kt")
+        val answered = drive.answerJson(OURS, answer)
+        assertEquals(HttpStatusCode.OK, answered.status, answered.body)
+    }
+
+    /** The page answers a question by its place and label in the transcript, where the screen adds descriptions. */
+    @Test
+    fun `an option with a description under it is answered by its number`() {
+        terminal.screenText = questionScreen
+
+        val reply = drive.answerJson(OURS, """{"choice": 2, "label": "Blue"}""")
+
+        assertEquals(HttpStatusCode.OK, reply.status, reply.body)
+        assertEquals(listOf(SessionPane("%7") to SessionKey.CHOICE_2), terminal.pressed)
     }
 
     @Test
@@ -156,6 +206,18 @@ class SessionDriveTest {
         assertEquals(HttpStatusCode.ServiceUnavailable, unwired.status)
         assertEquals("no_terminal", reason(unwired))
     }
+
+    /** Claude Code's Bash permission for [command]. */
+    private fun permission(command: String) = """
+        ────────────────────────────────────────
+         Bash command
+        ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+         $command
+        ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+         Do you want to proceed?
+         ❯ 1. Yes
+           2. No
+    """.trimIndent()
 
     /** The refusal as the key a page names it by, never its sentence. */
     private fun reason(reply: JsonReply): String? =

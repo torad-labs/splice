@@ -41,8 +41,71 @@ internal val trustScreen = """
  Enter to confirm · Esc to cancel
 """.trimIndent()
 
+/** Claude's own question (AskUserQuestion) as Claude Code drew it up to 2.1.338, its words neutral: a description under
+ *  each option, and a rule between the last two. */
+internal val questionScreen = """
+⏺ I need one thing from you first.
+
+────────────────────────────────────────────────────────────
+ ☐ Header color
+
+│ Which color should the header use?
+
+❯ 1. Amber
+     Warm, and close to the logo.
+  2. Blue
+     Cool, and easier to read
+     on a dark page.
+  3. Type something.
+────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
+""".trimIndent()
+
+/** The same question as Claude Code draws it from 2.1.339 on. */
+internal val compactQuestionScreen = """
+────────────────────────────────────────────────────────────
+  Ask · Header color
+
+  │ Which color should the header use?
+  ❯ 1. Amber
+       Warm, and close to the logo.
+    2. Blue
+       Cool, and easier to read.
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel
+""".trimIndent()
+
 class ScreenChoicesTest {
     private val choices = ScreenChoices()
+
+    @Test
+    fun `a question whose options carry descriptions is read whole, as either form of the client draws it`() {
+        val before = choices.on(questionScreen)
+        assertEquals(listOf("Amber", "Blue", "Type something.", "Chat about this"), before.choices.map { it.label })
+        assertEquals(
+            listOf(SessionKey.CHOICE_1, SessionKey.CHOICE_2, SessionKey.CHOICE_3, SessionKey.CHOICE_4),
+            before.choices.map { it.key },
+        )
+        assertEquals("│ Which color should the header use?", before.asked, "the question sits above the first option")
+
+        val now = choices.on(compactQuestionScreen)
+        assertEquals(listOf("Amber", "Blue", "Type something else"), now.choices.map { it.label })
+        assertEquals(listOf(true, false, false), now.choices.map { it.here })
+        assertTrue(now.panel.any { it.text == "Ask · Header color" }, "its panel starts at the rule above it")
+    }
+
+    @Test
+    fun `an option cut to fit a card is held to the words the card had`() {
+        val label = "Keep the current header color until the new brand guide has been approved by everyone"
+        val offer = choices.on("Which one?\n❯ 1. $label\n  2. Blue\n")
+
+        assertFalse(offer.moved(SessionKey.CHOICE_1, label.take(80), shown = null))
+        assertTrue(offer.moved(SessionKey.CHOICE_1, "Keep", shown = null), "a shorter label is another option")
+        assertTrue(offer.moved(SessionKey.CHOICE_2, label.take(80), shown = null))
+    }
 
     @Test
     fun `a menu drawn without numbers is still read, in order, pointer and all, and marked as answered by pointing`() {
@@ -59,6 +122,15 @@ class ScreenChoicesTest {
     @Test
     fun `the input box's own mark at the margin is never read as a menu`() {
         val offer = choices.on("────────────\n❯ fix the totals\n────────────\n")
+
+        assertFalse(offer.offering)
+        assertEquals("fix the totals", offer.draft)
+    }
+
+    @Test
+    fun `a menu quoted in the last reply above the input box is not a menu, and the box is still read`() {
+        val reply = "⏺ It asks this:\n   ❯ 1. Yes\n     2. No\n"
+        val offer = choices.on(reply + "────────────\n❯ fix the totals\n────────────\n")
 
         assertFalse(offer.offering)
         assertEquals("fix the totals", offer.draft)

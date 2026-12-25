@@ -11,7 +11,7 @@ const mimeType = "text/html;profile=mcp-app";
 export async function connectReviews(run: ModRun) {
   const key = (await Bun.file(join(run.home.state, "mcp-hub/access-key")).text()).trim();
   const headers = new Headers({
-    authorization: `Bearer ${key}`, accept: "application/json, text/event-stream", "content-type": "application/json",
+    authorization: `Bearer ${key}`, accept: "application/json", "content-type": "application/json",
   });
   let id = 0;
   const post = (method: string, params: object, requestId?: number) =>

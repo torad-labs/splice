@@ -29,6 +29,7 @@
     ":integrations-dialects-openai-responses splice.dialect.responses.websocket.WsConnection",
     ":integrations-dialects-openai-responses splice.dialect.responses.websocket.WsConnector",
     ":integrations-dialects-openai-responses splice.dialect.responses.websocket.WsUpstream",
+    ":integrations-providers-codex splice.provider.codex.failure.CodexReplies",
     ":modes-api splice.modes.api.ModeRawRoutes"
   ],
   "kept": {

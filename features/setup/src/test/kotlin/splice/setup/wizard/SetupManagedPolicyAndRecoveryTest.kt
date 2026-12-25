@@ -67,6 +67,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
         "SPLICE_LINUX_SYSTEM_ROOT" to home.resolve("system").toString(),
     )
     private val env = EnvReader { vars[it] }
+    private val noRestart = DaemonRestart { error("this test restarts no daemon") }
 
     @Test
     fun `SetupRecovery returns null without blocking on non-TTY and parses numbered choices on TTY`() {
@@ -171,9 +172,12 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
             val recovery = SetupRecovery(TerminalOutput { out += it }, StreamTerminal { true }) { "2" }
             val cmd = DesktopCommand(
                 env = portEnv,
-                out = TerminalOutput { out += it },
-                err = TerminalOutput { out += it },
-                daemon = DaemonUp { true },
+                host = TestHost.host.copy(
+                    out = TerminalOutput { out += it },
+                    err = TerminalOutput { out += it },
+                    daemon = DaemonUp { true },
+                    restart = noRestart,
+                ),
                 stdin = StreamTerminal { true },
                 confirm = DesktopConfirm { false },
                 seatd = SeatdRehearsal(portEnv).installer(),
@@ -191,6 +195,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
                         recovery,
                         seatd = SeatdRehearsal(portEnv).installer(),
                         managed = managed,
+                        restart = noRestart,
                     ),
                 ),
             )
@@ -256,7 +261,14 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
                     managed,
                     directPolicyInstaller(),
                 ),
-                agyCheck = SetupAgyCheck(env, TerminalOutput { said.appendLine(it) }, recovery, seatd, managed),
+                agyCheck = SetupAgyCheck(
+                    env,
+                    TerminalOutput { said.appendLine(it) },
+                    recovery,
+                    seatd,
+                    managed,
+                    noRestart,
+                ),
             ),
         )
         val alreadyIsolated = DesktopFacts(
@@ -400,7 +412,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
             modes = SetupModes(prompts, env, rows = ModeRows { emptyList() }),
             checks = UpdateChecks(
                 managedPolicy = SetupManagedPolicy(env, out, recovery, managed, directPolicyInstaller()),
-                agyCheck = SetupAgyCheck(env, out, recovery, installer, managed),
+                agyCheck = SetupAgyCheck(env, out, recovery, installer, managed, noRestart),
             ),
         )
     }
@@ -425,16 +437,25 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
         }
         return DesktopCommand(
             env = portEnv,
-            out = TerminalOutput { out += it },
-            err = TerminalOutput { out += it },
-            daemon = DaemonUp { true },
+            host = TestHost.host.copy(
+                out = TerminalOutput { out += it },
+                err = TerminalOutput { out += it },
+                daemon = DaemonUp { true },
+                restart = noRestart,
+            ),
             stdin = StreamTerminal { true },
             confirm = DesktopConfirm { true },
             seatd = seatd,
             hooks = DesktopCommandHooks(
                 recovery = recovery,
                 managedPolicy = SetupManagedPolicy(portEnv, TerminalOutput { out += it }, recovery, managed),
-                agyCheck = SetupAgyCheck(portEnv, TerminalOutput { out += it }, recovery, managed = managed),
+                agyCheck = SetupAgyCheck(
+                    portEnv,
+                    TerminalOutput { out += it },
+                    recovery,
+                    managed = managed,
+                    restart = noRestart,
+                ),
             ),
         )
     }

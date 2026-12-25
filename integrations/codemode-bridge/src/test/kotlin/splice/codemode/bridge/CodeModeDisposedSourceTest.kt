@@ -273,7 +273,7 @@ class CodeModeDisposedSourceTest : CodeModeBridgeTestSupport() {
     }
 
     @Test
-    fun `disposal does not swallow identity prefix or source size validation`() {
+    fun `disposal does not swallow identity or prefix validation`() {
         val state = SourceState()
         val capture = CodeModeSourceCapture(
             state.config,
@@ -288,15 +288,6 @@ class CodeModeDisposedSourceTest : CodeModeBridgeTestSupport() {
         }
         assertThrows(IllegalStateException::class.java) { capture.finish(wrongIdentity) }
         assertThrows(IllegalStateException::class.java) { capture.finish(state.outcome) }
-        val tooLarge = "prefix" + "x".repeat(state.config.bounds.maxSourceChars)
-        val oversized = state.outcome.run {
-            copy(
-                handoffs = handoffs.copy(
-                    customCalls = listOf(outer(state.record.origin.outerCallId, source = tooLarge)),
-                ),
-            )
-        }
-        assertThrows(IllegalArgumentException::class.java) { capture.finish(oversized) }
         assertTrue(stateFiles.records().isEmpty())
     }
 

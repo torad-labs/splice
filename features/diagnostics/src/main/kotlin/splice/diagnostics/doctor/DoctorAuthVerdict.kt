@@ -26,16 +26,17 @@ internal class DoctorAuthVerdict {
                     auth.key,
                     missingStatus,
                     "upstream rejected the forwarded Claude login${at(auth.observed.daemonVerdict)}",
-                    "run ${auth.command}, then /login inside it",
+                    "run ${auth.launch}, then /login inside it",
                     notes = DoctorCheckNotes(cause = CheckCause.LOGIN_REJECTED),
                 )
-                // Only genuine OAuth heads have a `<command> login` flow; api-key heads (env var known)
-                // must never be sent to that dead end, so the guard is isOAuth, not envVar == null.
+                // Only genuine OAuth sign-ins have a `splice login` flow to offer; api-key heads (env var known)
+                // must never be sent to that dead end, so the guard is isOAuth, not envVar == null. The splice verb
+                // takes a head's key and a provider's alike; `<key> login` is a command only where a head links one.
                 auth.scheme == DoctorAuthScheme.OAUTH -> DoctorCheck(
                     auth.key,
                     missingStatus,
                     "not signed in",
-                    "${auth.command} login",
+                    "splice login ${auth.key}",
                     fixKind = FixKind.COMMAND,
                     notes = DoctorCheckNotes(cause = CheckCause.NOT_SIGNED_IN),
                 )

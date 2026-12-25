@@ -8,6 +8,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.failure.FailureCause
 import splice.core.failure.HeadVoice
+import splice.core.failure.LoginOwner
 import splice.core.failure.ProviderWordsFilter
 import splice.core.failure.ServerFault
 import splice.core.index.WireBlockIndex
@@ -69,10 +70,11 @@ public class AntigravityDoorAdapter(
                 ),
             )
             is DoorAgyTurnResult.Failed -> DirectTurnOutcome(
-                error = FailureCause.Provider.ServerError(
-                    ServerFault.BAD_GATEWAY,
-                    ProviderWordsFilter.of(res.message),
-                ),
+                error = if (res.signedOut) {
+                    FailureCause.Provider.AuthRejected(LoginOwner.SPLICE)
+                } else {
+                    FailureCause.Provider.ServerError(ServerFault.BAD_GATEWAY, ProviderWordsFilter.of(res.message))
+                },
             )
         }
 

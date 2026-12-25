@@ -61,7 +61,8 @@ internal class SessionWakePolicy(
     val clock: WallClock = WallClock(System::currentTimeMillis),
     private val pooled: SessionHeadPooled = SessionHeadPooled { true },
 ) {
-    /** A door session has no head of its own: the head that ended its newest request is the one it waits for. */
+    /** A door session names no head: each turn runs on the provider of the model it names, so the one its newest ending
+     *  names is the one it waits on. */
     fun ready(head: String, session: StoppedSession, note: SessionNote, actedAt: Long): Boolean {
         val waitsHere = session.ending.head == head && (session.record.head ?: head) == head
         return waitsHere && session.ending.atMs > actedAt && session.waits && over(session, note)

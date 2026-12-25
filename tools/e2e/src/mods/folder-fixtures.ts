@@ -109,7 +109,7 @@ export class FolderMcp {
     const key = (await Bun.file(join(run.home.state, "mcp-hub/access-key")).text()).trim();
     const headers = new Headers({
       ...extraHeaders, authorization: `Bearer ${key}`,
-      accept: "application/json, text/event-stream", "content-type": "application/json",
+      accept: "application/json", "content-type": "application/json",
     });
     const client = new FolderMcp(run.daemon.url + "/mcp/" + name, headers);
     const init = await client.rpc<{ protocolVersion: string; serverInfo: { name: string } }>("initialize", {

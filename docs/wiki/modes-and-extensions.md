@@ -16,8 +16,8 @@ with tools, `ui://` views, rows, hooks and routes, and MCP server records. They 
 same grant that lets Claude Code run the folder's `.mcp.json` servers and hooks. The folder's sessions get the tools
 at their door as `mcp__project_<server>__<tool>`; while the folder is served, its mods and `kind = "mcp"` archives
 are also listed as MCP servers under their clean `<name>` (or a readable `<name>-<repo-slug>` when another global mod,
-mode, person's MCP server or repository holds that name) in a launch's MCP list and in Desktop's
-`claude_desktop_config.json` (its connectors), as a global one is. Linked git worktrees share their main checkout's
+mode, person's MCP server or repository holds that name) in the MCP list of a launch in that repository and in
+Desktop's `claude_desktop_config.json` (its connectors). Linked git worktrees share their main checkout's
 project, so one repository is one connector. An untrusted folder gets nothing. Splice checks which folder a session is
 in when it offers the tools; a call then runs, and is refused only if you withdraw the folder's trust. Linux
 and macOS. See the [skill](../../plugin/skills/splice-mods/SKILL.md) for naming and verification, and
@@ -365,12 +365,14 @@ On by default for door and head sessions, not for Claude Desktop's own sessions.
 - withdraw one that is no longer relevant (`dismiss_task`),
 - mark a chapter boundary when the session shifts into a new phase (`mark_chapter`).
 
-The console's Sessions page shows suggested tasks as chips you can start in a new session, run in this session, or dismiss, and shows chapters in its rail. See [Suggested tasks and chapters](console-and-sessions.md#suggested-tasks-and-chapters).
+The console's Sessions page shows the open session's suggested tasks as cards you can run in that session or dismiss, and shows its chapters in its rail. See [Suggested tasks and chapters](console-and-sessions.md#suggested-tasks-and-chapters).
+
+The store keeps the last 100 finished tasks and 100 chapters of a session, and the 1,000 sessions written to last.
 
 | Route (management key) | What it does |
 | --- | --- |
 | `GET /api/suggested-tasks` | `{tasks}`; `?session=<id>` narrows to one session |
-| `POST /api/suggested-tasks/{task_id}/claim` | Claim one (body such as `{"surface": "console"}`; `unknown` when absent). Answers `{task}`; 409 `in_flight` or `not_pending`, 404 `not_found`, 400 `invalid_task_id` |
+| `POST /api/suggested-tasks/{task_id}/claim` | Claim one (body such as `{"surface": "console"}`; `unknown` when absent). Answers `{task}`; 409 `in_flight` or `not_pending`, 404 `not_found`, 400 `invalid_task_id`. A claim nothing resolves within 60 seconds lapses, and the task is pending again |
 | `POST /api/suggested-tasks/{task_id}/resolve` | Record its `outcome`: `started` (with `session_id`), `here`, `dismissed` or `released`. Answers `{task}`; 400 `body_required` without a body |
 | `GET /api/chapters` | `{chapters}`; `?session=<id>` narrows to one session |
 
@@ -419,7 +421,7 @@ on = true
 | What | How much |
 | --- | --- |
 | Top-level layout | The names of up to 30 entries in the folder itself, directories first (with a trailing `/`), then by name |
-| Git | When `.git` is a directory in the folder, or a `.git` file whose `gitdir:` line names a directory (a worktree, whose git directory may lie outside the folder): `HEAD`, the ref it names (directly, through `commondir`, or in `packed-refs`), each read at most 8 KiB, for the branch and the commit's first 12 hex digits. Then `git -C <folder> status --porcelain=v1 --untracked-files=normal` with `GIT_OPTIONAL_LOCKS=0` and `GIT_TERMINAL_PROMPT=0`, at most 64 lines and 800 ms, for `clean` or `dirty (<n> changed, <m> untracked)` (`+` when 64 lines came back); a line naming a file that looks secret is not counted. The mode never reads `.git/config` itself, but the `git` it runs is yours and honours the repository's configuration as any `git status` does |
+| Git | When `.git` is a directory in the folder, or a `.git` file whose `gitdir:` line names a directory (a worktree, whose git directory may lie outside the folder): `HEAD`, the ref it names (directly, through `commondir`, or in `packed-refs`), each read at most 8 KiB, for the branch and the commit's first 12 hex digits. Then `git -C <folder> status --porcelain=v1 --untracked-files=normal` with `GIT_OPTIONAL_LOCKS=0` and `GIT_TERMINAL_PROMPT=0`, for `clean` or `dirty (<n> changed, <m> untracked)`; a status that takes longer than 800 ms is stopped and left out; a line naming a file that looks secret is not counted. The mode never reads `.git/config` itself, but the `git` it runs is yours and honours the repository's configuration as any `git status` does |
 | Build manifests, top level only | `package.json` (its `name` and up to 8 script names), `settings.gradle.kts` / `settings.gradle` (how many modules it includes), `build.gradle.kts`, `build.gradle`, `Cargo.toml` and `pyproject.toml` (the first `name = "…"`), `go.mod` (its `module`), `pom.xml`, `Makefile` (up to 8 target names); one it cannot summarize is listed as `present` |
 | Docs, top level only | Up to 8 `# ` and `## ` headings each from `AGENTS.md`, `CLAUDE.md`, `README.md` and `CONTRIBUTING.md` |
 | File paths | A walk of the folder to three directories below it, by name, that stops at 1,500 files or 1.5 s, keeping relative paths, never contents. Up to 12 paths whose names contain a word of the first user message are kept (words of 3 or more characters, common words such as `the`, `file` or `code` dropped, the first 24 distinct); a word in the file's own name counts three times one in a directory name |
@@ -549,7 +551,7 @@ A mod's `tools/` files become one standard MCP server per mod at `/mcp/<name>`: 
 | --- | --- |
 | A plain MCP client, such as a Claude Code session | The mod's tools as `mcp__<mod>__<tool>`, for sessions started after the mod's tools exist (a running session keeps the list it started with). A tool that names a view returns the model's words; the client draws no UI |
 | A third-party MCP Apps host you connect yourself | The same server. The host reads a view with `resources/read`, draws it sandboxed, and its own consent flow decides what the view may call. Splice does not render mod views in Claude Desktop for you |
-| The console | Console Sessions draws each mod row from `GET /api/sessions?kind=all` under its parent session, with status, progress, what it needs from you, labels and up to four buttons. A button calls the named tool on that mod's server, after asking you when the row says `confirm` and with the entered text when it has an `input` |
+| The console | Console Sessions draws each mod row from `GET /api/sessions?kind=all` under its parent session, with status, progress, what it needs from you, labels and up to four buttons. The button on a parent row folds its children away; a folded parent says how many of them wait for you or failed, and stays folded until you open it or reload the page. A button calls the named tool on that mod's server, after asking you when the row says `confirm` and with the entered text when it has an `input` |
 | Anything using plain `GET /api/sessions` | Nothing changes. Plain sessions look as they did, and only `?kind=all` carries mod rows |
 
 Nothing a mod declares (rows, `surfaces`, `capabilities`, visibility or a mime type) makes the mod trustworthy; the mod's code runs as you.
@@ -647,7 +649,7 @@ The session's status line leads with what the capability is doing, in its `color
 - `splice status` lists each declared capability on its own line, `capability  <name>  on <heads>` (or `off` when none), and its worker: `http <url>`, `mcp <server>/<tool>` or `builtin <name>`.
 - With none declared, splice says nothing of capabilities and sends every request as it does today.
 - Switching a capability off stops new calls; a session that already carries its text keeps it.
-- What each thread's capabilities placed is kept under `~/.splice/state/heads/<head>/capabilities/`, so a restart places the same bytes again.
+- What each thread's capabilities placed is kept under `~/.splice/state/heads/<head>/capabilities/`, so a restart places the same bytes again. A thread no request has used for thirty days loses what was placed, and is not called for again.
 
 ### The model can call a capability
 
@@ -732,7 +734,7 @@ The provider's quirks set the head's admission limits:
 | `code_mode_heap` | 512 MiB | The native session's guest heap |
 | `code_mode_memory_mb` | 24576 MiB | The head-wide admission reservation, not an operating-system resident-memory limit |
 
-The host reserves 128 MiB, and each cell reserves twice the heap plus 64 MiB. The lower of the slot count and the number of cells that fit in memory wins. At the defaults that's 22 cells, not 24.
+The host reserves 128 MiB, and each cell reserves twice the heap plus 64 MiB. The lower of the slot count and the number of cells that fit in memory wins. At the defaults that's 22 cells, not 24. A heap and budget that fit no cell at all are refused with the smallest budget that heap needs, instead of telling the model to try again later.
 
 For example, these overrides allow 128 slots but only **56 cells**: 128 MiB for the host plus 56 × 576 MiB for the cells.
 
@@ -745,7 +747,7 @@ code_mode_memory_mb = 32768
 
 ### When engines and cells close
 
-- Yielded scripts and scripts waiting for client tools still reserve capacity, and the timed sweep never closes a live client's. A full pool reclaims a parked callback (a script waiting on client tool results) before it refuses a new script, in this order, least recently used first within each: a session that ended, an owner whose witnessed processes exited, an unknown owner, a live session's subagent, and last a live session's own callback. A live session's stored values stay; only the paused program is closed, and when the old callback's result arrives, the model reads that it was closed under pool pressure, how full the pool was, and that the source was not rerun. Executing cells, borrowed cells and yielded engines are never reclaimed this way, so a pool full of those refuses. The choice of callback is checked again once its conversation is locked; if other scripts keep changing it, admission gives up after eight rechecks and refuses rather than wait.
+- Yielded scripts and scripts waiting for client tools still reserve capacity, and the timed sweep never closes a live client's. A full pool reclaims a parked callback (a script waiting on client tool results) before it refuses a new script, in this order, least recently used first within each: a session that ended, an owner whose witnessed processes exited, an unknown owner, a live session's subagent, and last a live session's own callback. A live session's stored values stay; only the paused program is closed, and when the old callback's result arrives, the model reads that it was closed under pool pressure, how full the pool was, and that the source was not rerun. With no callback left to reclaim, the pool closes the yielded script that has gone unread longest among those [a Claude Code session runs itself](configuration-reference.md#gpt-scripts-in-claude-code-sessions). Executing cells, borrowed cells and the other yielded engines are never reclaimed this way, so a pool full of those refuses. A yielded script also gives its slot back when its session is known to have ended. The choice of callback is checked again once its conversation is locked; if other scripts keep changing it, admission gives up after eight rechecks and refuses rather than wait.
 - If a registered client removes its registration on exit or a known headless launch ends, Splice can reclaim a parked callback after confirming that all processes witnessed at handoff have exited. A live registration takes precedence. A sweep or a new admission can reclaim the slot; an executing or borrowed cell stays protected.
 - A capacity refusal becomes an exec result asking the model to retry after a running script finishes. A closed script is never rerun; its evidence (results so far, unresolved calls, the reason) is what the model sees. That evidence is bounded only by the output ceiling of 1,048,576 characters; past it, each result is cut to an equal share behind a `[truncated N chars]` marker rather than the turn failing.
 - An admitted script's failure that no retry can change ends the turn with a readable line (the warning mark and `splice`, then a bracketed code and the reason) instead of an API error, so the failure stays visible without starting an identical retry.

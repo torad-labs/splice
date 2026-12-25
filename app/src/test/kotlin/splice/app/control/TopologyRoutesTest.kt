@@ -184,6 +184,17 @@ class TopologyRoutesTest {
     }
 
     @Test
+    fun `the setup vocabulary offers the sampling strip to chat and passthrough providers`() {
+        serve(wired = true) { call ->
+            val body = json(call(HttpMethod.Get, null, true).bodyAsText())
+            val strip = body.getValue("vocab").jsonObject.getValue("quirks").jsonArray
+                .single { it.jsonObject["name"]?.jsonPrimitive?.content == "strip_sampling_params" }.jsonObject
+            val dialects = strip.getValue("dialects").jsonArray.map { it.jsonPrimitive.content }
+            assertEquals(listOf("openai-chat", "anthropic-passthrough"), dialects)
+        }
+    }
+
+    @Test
     fun `a write with the mask kept lands the stored secret`() {
         serve(wired = true) { call ->
             val reply = put(call, edited(call) { it.replace("\"port\":8801", "\"port\":8802") })

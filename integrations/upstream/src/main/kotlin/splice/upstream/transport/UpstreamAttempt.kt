@@ -21,7 +21,6 @@ import splice.core.perf.TimedWork
 import splice.core.perf.TurnPerfTiming
 import splice.core.usage.PlanLimit
 import splice.core.wire.HttpStatus
-import splice.core.wire.NativeReply
 import splice.upstream.CredentialHeaders
 import splice.upstream.RetryNotice
 import splice.upstream.StreamRead
@@ -124,8 +123,6 @@ internal sealed class RetryOutcome<out T> {
         /** V4-233: the plan window this reply named spent, read where its headers were still in hand. Null for every
          *  reply that names none. */
         val planLimit: PlanLimit? = null,
-        /** The provider's own 429, kept for a client that reads it natively. */
-        val native: NativeReply? = null,
         /** This provider names the reply a dead credential though its status is not 401 (ProviderDeviation): xAI's
          *  expiry 403. One refresh is spent on it, as on a 401. */
         val deadCredential: Boolean = false,

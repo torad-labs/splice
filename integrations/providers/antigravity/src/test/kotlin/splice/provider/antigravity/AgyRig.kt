@@ -32,6 +32,7 @@ internal class ScriptedAgy(
     val onResume: String = RIG_UNKNOWN,
     val turns: List<String> = listOf("""stop "${'$'}id" end_turn"""),
     val onInitialize: String = RIG_HELLO,
+    val onCancel: String = "",
 ) {
     fun script(log: Path): String {
         val cases = turns.mapIndexed { idx, body -> "      ${idx + 1})\n$body\n        ;;" }.joinToString("\n")
@@ -62,6 +63,9 @@ internal class ScriptedAgy(
             |      ;;
             |    session/resume)
             |$onResume
+            |      ;;
+            |    session/cancel)
+            |$onCancel
             |      ;;
             |    session/prompt)
             |      n=${'$'}((n + 1))
@@ -102,6 +106,7 @@ internal class AgyRig(private val tmp: Path) {
     fun run(
         agy: ScriptedAgy,
         extra: List<String> = emptyList(),
+        env: Map<String, String> = emptyMap(),
         peer: DesktopPeerWiring = DesktopPeerWiring(),
         drive: suspend AgyDriver.() -> Unit,
     ): SeenOut {
@@ -116,7 +121,7 @@ internal class AgyRig(private val tmp: Path) {
             "--permission-mode=default",
             "--stands-in-for=/home/me/claude-code/2.1.328/x/claude",
         ) + extra
-        val env = EnvReader { if (it == "HOME") home.toString() else null }
+        val vars = mapOf("HOME" to home.toString()) + env
         val driver = AgyDriver()
         return runBlocking {
             withTimeout(RIG_DEADLINE_MS) {
@@ -124,7 +129,7 @@ internal class AgyRig(private val tmp: Path) {
                     DesktopAcp(
                         args,
                         project,
-                        env,
+                        EnvReader { vars[it] },
                         Dispatchers.IO,
                         LogSink { logged.append(it) },
                         WallClock { RIG_CLOCK },

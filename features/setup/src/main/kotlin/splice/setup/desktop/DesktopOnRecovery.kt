@@ -8,9 +8,9 @@ import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
+import splice.daemonclient.DaemonRestart
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.mcp.harness.McpHarnessDiscovery
-import splice.sessions.command.hook.StreamTerminal
 import splice.setup.mcp.sync.McpHarnessSync
 import splice.setup.wizard.ManagedPolicyOutcome
 import splice.setup.wizard.RecoveryOption
@@ -90,17 +90,15 @@ internal object DefaultDesktopHooks {
     fun create(
         env: EnvReader,
         out: TerminalOutput,
-        stdin: StreamTerminal,
+        recovery: SetupRecovery,
         seatd: SeatdCompanion,
-    ): DesktopCommandHooks {
-        val recovery = SetupRecovery(out, stdin)
-        return DesktopCommandHooks(
-            recovery = recovery,
-            managedPolicy = SetupManagedPolicy(env, out, recovery),
-            agyCheck = SetupAgyCheck(env, out, recovery, seatd = seatd),
-            agyMcpSync = AgyMcpSyncHook { syncAgyMcpIfInstalled(env, out) },
-        )
-    }
+        restart: DaemonRestart,
+    ): DesktopCommandHooks = DesktopCommandHooks(
+        recovery = recovery,
+        managedPolicy = SetupManagedPolicy(env, out, recovery),
+        agyCheck = SetupAgyCheck(env, out, recovery, seatd = seatd, restart = restart),
+        agyMcpSync = AgyMcpSyncHook { syncAgyMcpIfInstalled(env, out) },
+    )
 
     internal fun syncAgyMcpIfInstalled(env: EnvReader, out: TerminalOutput) {
         val home = UserHome.dir(env)

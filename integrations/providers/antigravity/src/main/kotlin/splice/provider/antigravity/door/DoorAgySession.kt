@@ -25,7 +25,6 @@ import splice.provider.antigravity.AcpConnection
 import splice.provider.antigravity.AcpDispatch
 import splice.provider.antigravity.AcpIncoming
 import splice.provider.antigravity.AgyFolders
-import splice.provider.antigravity.AgyHello
 import splice.provider.antigravity.AgyOpen
 import splice.provider.antigravity.AgyOpener
 import splice.provider.antigravity.AgySession
@@ -61,7 +60,7 @@ internal class DoorAgySession(
         return when {
             snapshot.closed || snapshot.dead -> true
             currentPrompt != null -> !canResumePrompt(currentPrompt, ask)
-            snapshot.processedMessages > 0 && ask.transcript.messageCount <= snapshot.processedMessages -> true
+            snapshot.heard.isNotEmpty() && !ask.transcript.continues(snapshot.heard) -> true
             else -> ask.toolNames.toSet() != toolNamesAtStart
         }
     }
@@ -73,11 +72,16 @@ internal class DoorAgySession(
         var openedMailbox: PromptMailbox? = null
         try {
             lastUsedMs = clock()
-            val activeSession = opener.ensureOpen(ask)
-                ?: return@withLock failureResult("agy session could not be opened")
+            val activeSession = when (val opened = opener.ensureOpen()) {
+                is DoorStep.Ready -> opened.value
+                is DoorStep.Failed -> return@withLock failureResult(opened.failure)
+            }
             bridge.setTools(ask.tools)
-            val prompt = preparePrompt(activeSession, ask, MailboxObserver { openedMailbox = it })
-                ?: return@withLock failureResult(PROMPT_REJECTED_MSG)
+            val onOpened = MailboxObserver { openedMailbox = it }
+            val prompt = when (val prepared = preparePrompt(activeSession, ask, onOpened)) {
+                is DoorStep.Ready -> prepared.value
+                is DoorStep.Failed -> return@withLock failureResult(prepared.failure)
+            }
             promptForTurn = prompt
             val driver = PromptDriver(
                 agy = activeSession,
@@ -90,7 +94,7 @@ internal class DoorAgySession(
             )
             val outcome = driver.drive()
             lastUsedMs = clock()
-            state.settle(outcome, ask, prompt)
+            state.settle(outcome, ask, prompt, driver.answer)
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) {
                 state.endPrompt(promptForTurn?.mailbox ?: openedMailbox, "request cancelled", markDead = true)
@@ -108,22 +112,21 @@ internal class DoorAgySession(
 
     private fun canResumePrompt(prompt: ActivePrompt, ask: DoorAgyAsk): Boolean =
         ask.trailingToolResults.isNotEmpty() &&
-            (ask.latestUserContent as? kotlinx.serialization.json.JsonArray)?.size == ask.trailingToolResults.size &&
             bridge.matchesAll(prompt.mailbox, ask.trailingToolResults)
 
-    private fun failureResult(fallback: String): DoorAgyTurnResult =
-        DoorAgyTurnResult.Failed(if (state.snapshot().closed) SESSION_CLOSED_MSG else fallback)
+    private fun failureResult(failure: DoorAgyTurnResult.Failed): DoorAgyTurnResult =
+        if (state.isClosed()) DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG) else failure
 
     private suspend fun preparePrompt(
         activeSession: AgySession,
         ask: DoorAgyAsk,
         onOpened: MailboxObserver,
-    ): ActivePrompt? {
+    ): DoorStep<ActivePrompt> {
         val snap = state.snapshot()
         val existing = if (snap.closed) null else snap.activePrompt
         return if (existing != null && canResumePrompt(existing, ask)) {
             bridge.supplyResults(existing.mailbox, ask.trailingToolResults)
-            existing
+            DoorStep.Ready(existing)
         } else {
             if (existing != null) state.endPrompt(existing.mailbox, "replaced by new prompt", markDead = false)
             startNewPrompt(activeSession, ask, onOpened)
@@ -134,28 +137,28 @@ internal class DoorAgySession(
         activeSession: AgySession,
         ask: DoorAgyAsk,
         onOpened: MailboxObserver,
-    ): ActivePrompt? {
-        val mailbox = bridge.openPrompt() ?: return null
+    ): DoorStep<ActivePrompt> {
+        val refusal = opener.applySelection(activeSession, ask)
+        if (refusal != null) return DoorStep.Failed(DoorAgyTurnResult.Failed(refusal))
+        val mailbox = bridge.openPrompt() ?: return DoorStep.Failed(DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG))
         onOpened(mailbox)
-        val promptId = opener.startFreshPrompt(activeSession, ask)
-        var created: ActivePrompt? = null
-        var failureReason: String? = PROMPT_REJECTED_MSG
-        if (promptId != null) {
-            val candidate = ActivePrompt(promptId, mailbox)
-            if (state.publishPrompt(candidate)) {
-                created = candidate
-                failureReason = null
-            } else {
-                failureReason = SESSION_CLOSED_MSG
-            }
-        }
-        if (failureReason != null) bridge.endPrompt(mailbox, failureReason)
-        return created
+        val prompt = opener.startFreshPrompt(activeSession, ask)?.let { ActivePrompt(it, mailbox) }
+        if (prompt != null && state.publishPrompt(prompt)) return DoorStep.Ready(prompt)
+        val reason = if (prompt == null) PROMPT_REJECTED_MSG else SESSION_CLOSED_MSG
+        bridge.endPrompt(mailbox, reason)
+        return DoorStep.Failed(DoorAgyTurnResult.Failed(reason))
     }
 
     private fun interface MailboxObserver {
         operator fun invoke(mailbox: PromptMailbox)
     }
+}
+
+/** What a step towards a turn came to: what the turn goes on with, or the failure it ends in. */
+private sealed class DoorStep<out T> {
+    data class Ready<out T>(val value: T) : DoorStep<T>()
+
+    data class Failed(val failure: DoorAgyTurnResult.Failed) : DoorStep<Nothing>()
 }
 
 /** Opens and configures the underlying `agy acp` process for a [DoorAgySession]. */
@@ -168,100 +171,64 @@ private class DoorSessionOpener(
     private val bridge: DoorToolBridge,
     private val state: DoorAgySessionState,
 ) {
-    suspend fun ensureOpen(ask: DoorAgyAsk): AgySession? {
-        val snap = state.snapshot()
-        return when {
-            snap.closed -> null
-            snap.session != null -> snap.session
-            else -> openNewSession(ask)
-        }
+    suspend fun ensureOpen(): DoorStep<AgySession> = state.snapshot().session?.let { DoorStep.Ready(it) } ?: openAgy()
+
+    /** Puts [agy] on the model and effort [ask] names. Null once it runs that model, else why the turn cannot go on:
+     *  answering on another model would put the chosen one's name on its words. */
+    suspend fun applySelection(agy: AgySession, ask: DoorAgyAsk): String? {
+        val refusal = agy.model(ask.model)
+        if (refusal != null) return refusal
+        ask.effort?.let { agy.effort(it) }?.let { log("[antigravity] door chat keeps agy's own effort: $it\n") }
+        return null
     }
 
-    suspend fun startFreshPrompt(agy: AgySession, ask: DoorAgyAsk): Long? {
-        applySelection(agy, ask)
+    fun startFreshPrompt(agy: AgySession, ask: DoorAgyAsk): Long? {
         val snap = state.snapshot()
-        val prefix = if (snap.processedMessages == 0) ask.transcript.openingPrefix else null
+        val prefix = if (snap.heard.isEmpty()) ask.transcript.openingPrefix else null
         val content = ask.latestUserContent ?: JsonPrimitive("")
         return if (snap.closed) null else agy.prompt(content, prefix)
     }
 
-    private suspend fun openNewSession(ask: DoorAgyAsk): AgySession? {
+    private suspend fun openAgy(): DoorStep<AgySession> {
         bridge.setTools(initialTools)
-        val folder = makeScratchFolder()
-        val conn = folder?.let(::startConnection)
-        return if (folder != null && conn != null) {
-            initializeAndOpen(AgyOpener(conn, folder.toString(), OPEN_TIMEOUT_MS), ask)
-        } else {
-            null
-        }
-    }
-
-    private fun makeScratchFolder(): Path? {
         val made = AgyFolders().make()
-        if (made.path == null) {
-            state.markDead()
-            log("[antigravity] door chat scratch failed: ${made.reason}\n")
-            return null
-        }
-        return if (state.publishScratch(made)) made.path else null
-    }
-
-    private suspend fun initializeAndOpen(opener: AgyOpener, ask: DoorAgyAsk): AgySession? {
-        val (hello, refusal) = opener.sayHello()
-        if (hello == null) {
-            state.markDead()
-            log("[antigravity] door chat initialize failed: ${refusal ?: AGY_SIGN_IN}\n")
-            return null
-        }
-        return finishOpenSession(opener, hello, ask)
-    }
-
-    private fun startConnection(folder: Path): AcpConnection? {
-        val created = try {
+        val folder = made.path ?: return unusable(made.reason)
+        if (!state.publishScratch(made)) return closed()
+        val connection = try {
             AcpConnection(agyCommand, folder, folder.resolve("agy.err").toFile(), scope, io)
         } catch (e: IOException) {
-            state.markDead()
-            val reason = AgyStartFailure.reason(folder, e)
-            log("[antigravity] door chat could not start agy: $reason\n")
-            return null
+            return unusable("agy could not be started (${AgyStartFailure.reason(folder, e)})")
         }
-        return if (state.publishConnection(created)) created else null
+        return if (state.publishConnection(connection)) openSession(connection, folder) else closed()
     }
 
-    private suspend fun finishOpenSession(opener: AgyOpener, hello: AgyHello, ask: DoorAgyAsk): AgySession? {
-        val mcpServers = if (initialTools.isNotEmpty()) {
-            buildJsonArray { add(bridge.acpServerSpec()) }
-        } else {
-            JsonArray(emptyList())
-        }
+    private suspend fun openSession(connection: AcpConnection, folder: Path): DoorStep<AgySession> {
+        val opener = AgyOpener(connection, folder.toString(), OPEN_TIMEOUT_MS)
+        val (hello, refusal) = opener.sayHello()
+        if (hello == null) return unusable(refusal ?: AGY_SIGN_IN)
+        val bridged = initialTools.isNotEmpty()
         val opened = opener.openSession(
             resume = null,
             hello = hello,
-            mcpServers = mcpServers,
-            serverNames = if (initialTools.isNotEmpty()) listOf(CHAT_MCP_SERVER) else emptyList(),
+            mcpServers = if (bridged) buildJsonArray { add(bridge.acpServerSpec()) } else JsonArray(emptyList()),
+            serverNames = if (bridged) listOf(CHAT_MCP_SERVER) else emptyList(),
             log = log,
         )
         return when (val open = opened.open) {
-            is AgyOpen.Ready -> {
-                if (!state.publishSession(open.session, opened.mcpApplied)) {
-                    null
-                } else {
-                    applySelection(open.session, ask)
-                    if (state.snapshot().closed) null else open.session
-                }
-            }
-            is AgyOpen.Unusable -> {
-                state.markDead()
-                log("[antigravity] door chat open failed: ${open.reason}\n")
-                null
-            }
+            is AgyOpen.Ready ->
+                if (state.publishSession(open.session, opened.mcpApplied)) DoorStep.Ready(open.session) else closed()
+            is AgyOpen.Unusable -> unusable(open.reason)
         }
     }
 
-    private suspend fun applySelection(agy: AgySession, ask: DoorAgyAsk) {
-        agy.model(ask.model)
-        ask.effort?.let { agy.effort(it) }
+    /** agy runs no turn here, for [reason]: the person is told, and the next turn starts another agy. */
+    private fun unusable(reason: String): DoorStep.Failed {
+        state.markDead()
+        log("[antigravity] door chat could not open agy: $reason\n")
+        return DoorStep.Failed(DoorAgyTurnResult.Failed(reason, signedOut = reason == AGY_SIGN_IN))
     }
+
+    private fun closed() = DoorStep.Failed(DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG))
 }
 
 /** Drives one active ACP prompt until it finishes or pauses on bridged MCP tool calls. */
@@ -275,6 +242,10 @@ private class PromptDriver(
     private val state: DoorAgySessionState,
 ) {
     private val counts = UsageCounts()
+    private val said = StringBuilder()
+
+    /** What agy has said to the person in this HTTP turn. */
+    val answer: String get() = said.toString()
     private val acp = AcpDispatch()
     private val permission = DoorToolPermission(mcpApplied)
 
@@ -376,7 +347,10 @@ private class PromptDriver(
         acp.heard(agy, update)
         when (acp.sessionUpdate(update)) {
             "agent_thought_chunk" -> acp.contentText(update).takeIf(String::isNotEmpty)?.let { sink.onThinking(it) }
-            "agent_message_chunk" -> acp.contentText(update).takeIf(String::isNotEmpty)?.let { sink.onText(it) }
+            "agent_message_chunk" -> acp.contentText(update).takeIf(String::isNotEmpty)?.let {
+                said.append(it)
+                sink.onText(it)
+            }
             "usage_update" -> {
                 val used = acp.usageUsed(update) ?: 0L
                 if (used > 0L) counts.input = used

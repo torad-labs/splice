@@ -1,5 +1,6 @@
 package splice.usage.perf.objectives
 
+import splice.core.perf.observation.PerfObservationLimits.AGGREGATE_MINUTE_MS
 import splice.usage.perf.query.PerfQuery
 import splice.usage.perf.query.PerfQueryService
 import splice.usage.perf.query.reduction.EvidencePoints
@@ -18,13 +19,10 @@ internal class AlertRuleWindows(private val query: PerfQueryService) {
     private val requestMetrics = EvidencePoints(PerfQuery(0, 1)).supported
 
     fun select(rule: AlertRule, context: AlertContext, previous: AlertState, now: Long): AlertRuleWindow {
+        if (rule.metric == "telemetry.staleness_ms") return window(now, rule.windowMs, "current_sink_snapshot")
         if (!requestBased(rule.metric)) {
-            val basis = if (rule.metric == "telemetry.staleness_ms") {
-                "current_sink_snapshot"
-            } else {
-                "current_aggregate_window"
-            }
-            return window(now, rule.windowMs, basis)
+            // The recorder counts by the minute, and a window that cuts a minute leaves that minute's counts out.
+            return window(now - now % AGGREGATE_MINUTE_MS, wholeMinutes(rule.windowMs), "current_aggregate_window")
         }
         val horizon = query.settledUntilMs(context.cohort["head"])
         val maxLag = maxOf(MIN_COMPLETED_LAG_MS, minOf(rule.windowMs, MAX_COMPLETED_LAG_MS))
@@ -54,6 +52,11 @@ internal class AlertRuleWindows(private val query: PerfQueryService) {
                 '.',
             ) in setOf("histograms", "counters") && metric.split('.').getOrNull(1) in requestMetrics
             )
+
+    private fun wholeMinutes(duration: Long): Long {
+        val minutes = (duration + AGGREGATE_MINUTE_MS - 1) / AGGREGATE_MINUTE_MS
+        return minutes * AGGREGATE_MINUTE_MS
+    }
 
     private fun window(until: Long?, duration: Long, basis: String): AlertRuleWindow = AlertRuleWindow(
         from = until?.takeIf { it >= duration }?.minus(duration),

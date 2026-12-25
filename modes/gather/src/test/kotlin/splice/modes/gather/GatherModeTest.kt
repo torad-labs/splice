@@ -18,7 +18,10 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertTimeoutPreemptively
 import org.junit.jupiter.api.io.TempDir
+import splice.core.util.HandledFailureRecord
+import splice.core.util.HandledFailures
 import splice.core.wire.HttpStatus
 import splice.modes.api.ModeAnswer
 import splice.modes.api.ModeCall
@@ -33,6 +36,8 @@ import splice.modes.api.ModeSession
 import splice.modes.api.ModeStore
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
+import java.time.Duration
 
 class GatherModeTest {
     private class MemoryStore : ModeStore {
@@ -215,6 +220,48 @@ class GatherModeTest {
         for (word in forbidden) {
             assertFalse(word in text, "brief must not contain `$word`:\n$text")
         }
+    }
+
+    @Test
+    fun `a git status that hangs or floods its error output does not hold the session's first turn`(
+        @TempDir tmp: Path,
+    ) {
+        val repo = createSampleRepo(tmp).toRealPath()
+        val slow = program(tmp, "head -c 1000000 /dev/zero >&2\necho ' M README.md'\nexec sleep 60")
+        val summary = assertTimeoutPreemptively(Duration.ofSeconds(20)) {
+            GatherGit(GatherPolicy(), slow).inspect(repo)
+        }
+        assertEquals("branch feat/demo (abcdef012345)", summary?.format())
+    }
+
+    @Test
+    fun `every changed file of a large git status is counted`(@TempDir tmp: Path) {
+        val repo = createSampleRepo(tmp).toRealPath()
+        val busy = program(tmp, "seq -f ' M src/file%g.kt' 5000\necho '?? notes.txt'")
+        assertEquals(
+            "branch feat/demo (abcdef012345), dirty (5000 changed, 1 untracked)",
+            GatherGit(GatherPolicy(), busy).inspect(repo)?.format(),
+        )
+    }
+
+    private fun program(tmp: Path, script: String): String {
+        val file = Files.writeString(tmp.resolve("git"), "#!/bin/sh\n$script\n")
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rwx------"))
+        return file.toString()
+    }
+
+    @Test
+    fun `a link whose target is missing is skipped and is no failure`(@TempDir tmp: Path) {
+        val repo = Files.createDirectories(tmp.resolve("linked")).toRealPath()
+        Files.writeString(repo.resolve("README.md"), "# Linked\n")
+        Files.createSymbolicLink(repo.resolve("archive"), tmp.resolve("not-mounted"))
+        HandledFailures.clearForTests()
+
+        val scan = GatherScanner().scan(repo, "archive")
+
+        assertEquals(listOf("README.md"), scan.topLevel)
+        val failures = HandledFailures.recent().filter { it.operation.startsWith("modes.gather.policy") }
+        assertEquals(emptyList<HandledFailureRecord>(), failures)
     }
 
     @Test

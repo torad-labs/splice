@@ -67,9 +67,7 @@ import splice.auth.claude.ClaudeLoginArm
 import splice.auth.claude.ClaudeLoginLocations
 import splice.auth.claude.ClaudeLoginWiring
 import splice.auth.claude.ClaudeProfileCall
-import splice.client.ClaudeHead
 import splice.client.ClaudeLogins
-import splice.client.HeadSessions
 import splice.client.wrap.ClaudeToRun
 import splice.client.wrap.WrapStateRead
 import splice.core.auth.AuthDescription
@@ -173,10 +171,12 @@ class ClaudeConsoleSignInAddsTest {
     @Test
     fun `the login running sessions use is untouched byte for byte, and the login it has selected stays selected`() {
         rig.login(rig.nativeDir, rig.nativeDir.resolve(".claude.json"), "uuid-live")
-        val store = ClaudeLogins(rig.paths.stateDir.resolve("claude-logins"))
-        val seeded = store.login(ClaudeHead(HEAD, rig.nativeDir), "work", HeadSessions.Read(emptyList()))
-        assertEquals("work", store.selected(), "the store selects the live login it saved: $seeded")
         val before = rig.live()
+        val saved = Files.createDirectories(rig.paths.stateDir.resolve("claude-logins"))
+        Files.copy(rig.nativeDir.resolve(".credentials.json"), saved.resolve("work.credentials.json"))
+        Files.writeString(saved.resolve("selected"), "work")
+        val store = ClaudeLogins(saved)
+        assertEquals("work", store.selected(), "an earlier splice saved the live login and selected it")
 
         rig.plan("ok uuid-new")
         val added = rig.signIn("claude")

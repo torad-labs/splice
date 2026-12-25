@@ -2,7 +2,8 @@
 // on GitHub, and Cloudflare suits it better; splice.torad.ai is splice's website, with the download at /download). A Cloudflare Worker in front of the
 // splice-releases R2 bucket, which `bun tools/release` publishes into (src/lib/downloads.ts):
 //
-//   /download/v<version>/<file>  a published file; a version never changes once published, so it is cached for a year
+//   /download/v<version>/<file>  a published file; a version never changes once published, so it is cached for a year.
+//                                One byte range of it is answered as a 206, so a dropped download goes on where it stopped
 //   /download/latest/<file>      302 to <file> in the newest stable release: one pointer, so every client of a run
 //                                lands on one version, the way GitHub's releases/latest/download did
 //   /download/install.sh         the newest stable release's installer, served directly for `curl … | bash`
@@ -14,7 +15,7 @@
 
 /** The part of an R2 bucket binding the worker uses. */
 export interface Bucket {
-  get(key: string): Promise<{ body: ReadableStream; size: number; httpEtag?: string; httpMetadata?: { contentType?: string } } | null>;
+  get(key: string, options?: { range: { offset: number; length: number } }): Promise<{ body: ReadableStream; size: number; httpEtag?: string; httpMetadata?: { contentType?: string } } | null>;
   head(key: string): Promise<{ size: number; httpEtag?: string; httpMetadata?: { contentType?: string } } | null>;
 }
 
@@ -74,21 +75,54 @@ function text(status: number, body: string): Response {
   return new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": REVALIDATE } });
 }
 
-/** One object from the bucket, with its cache policy; HEAD reads metadata only. */
-async function object(env: Env, key: string, head: boolean, cacheControl: string, contentType?: string): Promise<Response> {
-  const full = head ? null : await env.RELEASES.get(key);
-  const found = full ?? (head ? await env.RELEASES.head(key) : null);
+const RANGE = /^bytes=(?:(\d+)-(\d*)|-(\d+))$/;
+
+/** The one byte range [request] asks for, or null when it asks for the whole file: no range, several, or a HEAD. */
+function rangeOf(request: Request): RegExpExecArray | null {
+  return request.method === "GET" ? RANGE.exec(request.headers.get("range")?.trim() ?? "") : null;
+}
+
+/** The first and last byte [asked] names in a file of [size], or null when it starts past the end. */
+function bytesOf(asked: RegExpExecArray, size: number): { first: number; last: number } | null {
+  const [, from, to, suffix] = asked;
+  const first = suffix ? Math.max(0, size - Number(suffix)) : Number(from);
+  const last = to ? Math.min(Number(to), size - 1) : size - 1;
+  return first > last ? null : { first, last };
+}
+
+/** [headers] for the bytes [first] to [last] of a file of [size]. */
+function partHeaders(headers: Headers, { first, last }: { first: number; last: number }, size: number): Headers {
+  headers.set("content-range", `bytes ${first}-${last}/${size}`);
+  headers.set("content-length", String(last - first + 1));
+  return headers;
+}
+
+function pastEnd(size: number): Response {
+  return new Response(null, { status: 416, headers: { "content-range": `bytes */${size}` } });
+}
+
+/** One object from the bucket, with its cache policy. HEAD reads metadata only, and so does a request for a range first,
+ *  since the object's size and etag decide what it gets: a client whose If-Range names other bytes starts over. */
+async function object(request: Request, env: Env, key: string, cacheControl: string, contentType?: string): Promise<Response> {
+  const asked = rangeOf(request);
+  const full = asked || request.method === "HEAD" ? null : await env.RELEASES.get(key);
+  const found = full ?? (await env.RELEASES.head(key));
   if (!found) return text(404, `not found: ${PREFIX}/${key}\n`);
   const headers = new Headers({
     "content-type": contentType ?? found.httpMetadata?.contentType ?? "application/octet-stream",
     "content-length": String(found.size),
     "cache-control": cacheControl,
+    "accept-ranges": "bytes",
   });
   if (found.httpEtag) headers.set("etag", found.httpEtag);
-  return new Response(full?.body ?? null, { status: 200, headers });
+  if (!asked) return new Response(full?.body ?? null, { status: 200, headers });
+  const same = request.headers.get("if-range") ?? found.httpEtag;
+  if (same !== found.httpEtag) return new Response((await env.RELEASES.get(key))!.body, { status: 200, headers });
+  const part = bytesOf(asked, found.size);
+  if (!part) return pastEnd(found.size);
+  const range = { offset: part.first, length: part.last - part.first + 1 };
+  return new Response((await env.RELEASES.get(key, { range }))!.body, { status: 206, headers: partHeaders(headers, part, found.size) });
 }
-
-const RANGE = /^bytes=(\d*)-(\d*)$/;
 
 /** A file of the website. The assets binding answers the whole file, with no length the worker can read, and Safari
  *  plays a film only from a server that answers byte ranges (Apple's media guidance). So a request for one range reads
@@ -98,16 +132,12 @@ async function siteFile(request: Request, env: Env): Promise<Response> {
   if (reply.status !== 200 || !reply.body) return reply;
   const headers = new Headers(reply.headers);
   headers.set("accept-ranges", "bytes");
-  const asked = RANGE.exec(request.headers.get("range")?.trim() ?? "");
-  if (!asked || (asked[1] === "" && asked[2] === "")) return new Response(reply.body, { status: 200, headers });
+  const asked = rangeOf(request);
+  if (!asked) return new Response(reply.body, { status: 200, headers });
   const bytes = new Uint8Array(await reply.arrayBuffer());
-  const size = bytes.length;
-  const [first, last] =
-    asked[1] === "" ? [Math.max(0, size - Number(asked[2])), size - 1] : [Number(asked[1]), asked[2] === "" ? size - 1 : Math.min(Number(asked[2]), size - 1)];
-  if (first >= size || first > last) return new Response(null, { status: 416, headers: { "content-range": `bytes */${size}` } });
-  headers.set("content-range", `bytes ${first}-${last}/${size}`);
-  headers.set("content-length", String(last - first + 1));
-  return new Response(bytes.subarray(first, last + 1), { status: 206, headers });
+  const part = bytesOf(asked, bytes.length);
+  if (!part) return pastEnd(bytes.length);
+  return new Response(bytes.subarray(part.first, part.last + 1), { status: 206, headers: partHeaders(headers, part, bytes.length) });
 }
 
 export default {
@@ -123,18 +153,18 @@ export default {
     const parts = path.split("/").slice(1);
 
     if (path === `/${LIST}`) {
-      const found = await object(env, LIST, head, REVALIDATE, "application/json");
+      const found = await object(request, env, LIST, REVALIDATE, "application/json");
       return found.status === 404 ? new Response(head ? null : "[]", { headers: { "content-type": "application/json", "cache-control": REVALIDATE } }) : found;
     }
     if (path === "/install.sh" || (parts.length === 2 && parts[0] === "latest")) {
       const newest = newestStable(await list(env));
       if (!newest) return text(404, NO_STABLE);
-      if (path === "/install.sh") return object(env, `${newest}/install.sh`, head, REVALIDATE, "text/x-shellscript; charset=utf-8");
+      if (path === "/install.sh") return object(request, env, `${newest}/install.sh`, REVALIDATE, "text/x-shellscript; charset=utf-8");
       if (!FILE.test(parts[1]!)) return text(404, "not found\n");
       return new Response(null, { status: 302, headers: { location: `${url.origin}${PREFIX}/${newest}/${parts[1]}`, "cache-control": "no-store" } });
     }
     if (parts.length === 2 && VERSION.test(parts[0]!) && FILE.test(parts[1]!)) {
-      return object(env, `${parts[0]}/${parts[1]}`, head, IMMUTABLE);
+      return object(request, env, `${parts[0]}/${parts[1]}`, IMMUTABLE);
     }
     return text(404, "not found\n");
   },

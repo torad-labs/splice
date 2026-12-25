@@ -2,6 +2,7 @@ package splice.app.cli
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -80,6 +81,24 @@ class ConfigPreflightTest {
 
         assertEquals(CONFIG_REFUSED_EXIT, code)
         assertTrue(said.contains("splice.toml cannot be read"), said)
+    }
+
+    /** The console's Restart asks this in the running daemon, whose sockets the next one is handed. `check-config` asks
+     *  about the file alone: it runs in a shell, which was handed none. */
+    @Test
+    fun `a restart is refused when the next daemon would refuse the sockets systemd holds`(@TempDir root: Path) {
+        val config = Files.writeString(root.resolve("splice.toml"), demo.trimIndent() + "\n")
+        val handed = mapOf(
+            "SPLICE_CONFIG" to config.toString(),
+            "SPLICE_STATE_DIR" to root.resolve("state").toString(),
+            "LISTEN_PID" to ProcessHandle.current().pid().toString(),
+            "LISTEN_FDS" to "1",
+        )
+        val refusal = ConfigPreflight(EnvReader(handed::get)).refusal().orEmpty()
+
+        assertTrue(refusal.contains("LISTEN_FDNAMES is missing"), refusal)
+        assertTrue(refusal.contains("`splice restart` from a terminal"), refusal)
+        assertNull(ConfigPreflight(EnvReader((handed - "LISTEN_PID")::get)).refusal())
     }
 
     @Test

@@ -61,7 +61,7 @@ public class ClaudeLoginFactsReader(
         val token = credential?.claudeAiOauth?.accessToken?.takeIf { it.isNotBlank() }
         val identity = token?.let(::identified)
         val failure = failures.firstOrNull { it !is NoSuchFileException }
-        val key = token?.let { CredentialKey.fromHeaders(mapOf("Authorization" to "Bearer $it")) }
+        val key = token?.let(::keyOf)
         return ClaudeLoginFacts(
             present = credential != null || Files.exists(location.credentials, java.nio.file.LinkOption.NOFOLLOW_LINKS),
             account = identity,
@@ -73,18 +73,28 @@ public class ClaudeLoginFactsReader(
     /** Only a profile verified for this folder's actual token proves its account. Copied settings prove nothing. */
     public fun identity(configDir: Path): ClaudeAccountIdentity? = token(configDir)?.let(::identified)
 
+    /** The digest an account's profile is filed under for [token]. */
+    private fun keyOf(token: String): String? = CredentialKey.fromHeaders(mapOf("Authorization" to "Bearer $token"))
+
     private fun identified(token: String): ClaudeAccountIdentity? {
-        val key = CredentialKey.fromHeaders(mapOf("Authorization" to "Bearer $token")) ?: return null
+        val key = keyOf(token) ?: return null
         val account = profiles?.read(key)
         if (account == null) profileRefresh?.request(key, token)
         return account
     }
 
-    /** An explicit product refresh awaits the same captured credential's profile, never a later file's token. */
-    public suspend fun refresh(configDir: Path) {
+    /** Awaits the profile of the credential [configDir] holds now, never a later file's token. */
+    public suspend fun prove(configDir: Path) {
         val token = token(configDir) ?: return
-        val key = CredentialKey.fromHeaders(mapOf("Authorization" to "Bearer $token")) ?: return
-        profileRefresh?.request(key, token)?.await()
+        val key = keyOf(token) ?: return
+        profileRefresh?.prove(key, token)
+    }
+
+    /** Whether the provider gave no answer when last asked whose the credential in [configDir] is. */
+    public fun unanswered(configDir: Path): Boolean {
+        val token = token(configDir) ?: return false
+        val key = keyOf(token) ?: return false
+        return profileRefresh?.unanswered(key) == true
     }
 
     /** The access token a CONFIG DIR's credential file holds, or null when it holds none that splice can read.

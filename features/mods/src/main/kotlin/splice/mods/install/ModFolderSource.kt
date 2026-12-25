@@ -31,7 +31,7 @@ internal class ModFolderSource(
     private val policy: ModFolderPolicy = GlobalModFiles(paths),
     val project: ModProject? = null,
 ) {
-    private val stages = paths.modsDir.toAbsolutePath().normalize().resolve("generations")
+    val generations = ModGenerations(paths.modsDir.toAbsolutePath().normalize().resolve("generations"))
 
     fun children(): List<Path> {
         if (!policy.available()) return emptyList()
@@ -53,8 +53,8 @@ internal class ModFolderSource(
     }
 
     fun stage(source: Path, expected: Map<Path, ModEntry>): InstalledMod {
-        ModPrivateDir.create(stages)
-        val generation = ModGeneration(stages)
+        ModPrivateDir.create(generations.directory)
+        val generation = ModGeneration(generations.directory)
         var accepted = false
         try {
             copy(source, generation.root, expected)

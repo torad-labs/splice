@@ -86,29 +86,31 @@ internal class PerfEvidenceFileSource(
 
     private fun readHeld(query: PerfEvidenceQuery, lease: PerfWorkBudget.Lease): PerfEvidenceRead {
         val started = MonoClock.nowMs()
+        var population: PerfEvidencePopulation? = null
         var scanned: PerfEvidenceReadScan? = null
         costs.begin(true)
         var retained = false
         return try {
             val settled = AsyncFileIo.awaitDirectory(directory)
             val receipt = proof(query)
-            val proof = receipt.proof
-            val scan = PerfEvidenceReadScan(query, inventory, proof)
+            val segments = PerfEvidencePopulation(query, inventory, receipt.proof)
+            population = segments
+            val scan = PerfEvidenceReadScan(query, segments)
             scanned = scan
             receipt.issue?.let { scan.issues += it }
-            val asOf = proof?.asOfMs ?: clock()
-            scan.issues += proof?.coverage?.issues ?: inventory.issues()
-            if (!settled && proof == null) scan.issues += PerfIssue("evidence_pending_write", EVIDENCE_SOURCE)
-            scan(scan)
-            val result = result(query, proof, scan, asOf)
+            val asOf = receipt.proof?.asOfMs ?: clock()
+            if (!settled && receipt.proof == null) scan.issues += PerfIssue("evidence_pending_write", EVIDENCE_SOURCE)
+            scan(segments, scan)
+            val result = result(query, segments, scan, asOf)
             lease.retain(result, scan.retainedBytes + PerfHistorySize.coverage(result.coverage))
             retained = true
             result
         } finally {
             if (!retained) lease.close()
+            population?.close()
             costs.end(
                 scanned?.scannedRows ?: 0L,
-                scanned?.work?.bytes ?: 0L,
+                population?.work?.bytes ?: 0L,
                 (MonoClock.nowMs() - started).coerceAtLeast(0L),
             )
             reading.release()
@@ -117,20 +119,18 @@ internal class PerfEvidenceFileSource(
 
     private fun result(
         query: PerfEvidenceQuery,
-        proof: PerfEvidenceCoverageProof?,
+        population: PerfEvidencePopulation,
         scan: PerfEvidenceReadScan,
         asOf: Long,
     ): PerfEvidenceRead {
+        val proof = population.proof
         val statuses = sinks?.statuses().orEmpty()
         if (proof == null && statuses.any { it.failed + it.dropped + it.pending > 0 }) {
             scan.issues += PerfIssue("evidence_sink_loss_or_pending", EVIDENCE_SOURCE)
         }
-        val observed = if (scan.issues.any { it !in proof?.coverage?.issues.orEmpty() }) {
-            0L
-        } else {
-            proof?.coverage?.observedMs ?: 0L
-        }
-        val coverage = PerfCoverage(query.fromMs, query.untilMs, observed, scan.issues.distinct(), statuses)
+        val observed = if (scan.issues.isEmpty()) population.observedMs else 0L
+        val issues = population.issues() + scan.issues
+        val coverage = PerfCoverage(query.fromMs, query.untilMs, observed, issues.distinct(), statuses)
         if (PerfHistorySize.coverage(
                 coverage,
             ) > EVIDENCE_COVERAGE_BYTES
@@ -141,7 +141,7 @@ internal class PerfEvidenceFileSource(
             scan.observations.values.toList(),
             coverage,
             asOf,
-            proof != null && scan.issues.isEmpty(),
+            proof != null && issues.isEmpty(),
             coverageBasis = if (proof == null) "unknown" else "committed_observations_as_of",
         )
     }
@@ -157,8 +157,9 @@ internal class PerfEvidenceFileSource(
         EvidenceProofRead(null, PerfIssue("evidence_proof_malformed", EVIDENCE_SOURCE))
     }
 
-    private fun scan(scan: PerfEvidenceReadScan) {
+    private fun scan(population: PerfEvidencePopulation, scan: PerfEvidenceReadScan) {
         try {
+            population.open()
             scan.scan()
         } catch (failure: PerfReadRefusal) {
             scan.issues += PerfIssue(failure.issue.code, EVIDENCE_SOURCE)

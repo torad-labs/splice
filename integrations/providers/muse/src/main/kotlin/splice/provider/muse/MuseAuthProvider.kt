@@ -59,6 +59,7 @@ public class MuseAuthProvider(
     private val oauth = MuseOAuth()
     private val verdict = MuseMintVerdict(holds, oauth, store, log, clock)
     private val mintPersistence = MuseMintPersistence()
+    private val noKey = Credentials.Bearer("")
     private val renewal = TokenRenewal(
         authPath,
         "muse-auth",
@@ -80,11 +81,7 @@ public class MuseAuthProvider(
     override suspend fun credentials(): Credentials? {
         kept.flush()
         val snapshot = store.read(authCacheMs) ?: return null
-        return if (holds.blocksCredentials(snapshot)) {
-            null
-        } else {
-            snapshot.apiKey?.let { Credentials.Bearer(it) }
-        }
+        return (served(snapshot) as? LoginAnswer.Granted)?.credentials
     }
 
     /** Muse's key mint can refuse this login, and its reason is the turn's ending (failure-handling slice 3): an
@@ -96,10 +93,28 @@ public class MuseAuthProvider(
         kept.flush()
         val snapshot = store.read(authCacheMs) ?: return LoginAnswer.Missing
         holds.refusal(snapshot)?.let { return LoginAnswer.Refused(it) }
-        return snapshot.apiKey
-            ?.takeUnless { holds.blocksCredentials(snapshot) }
-            ?.let { LoginAnswer.Granted(Credentials.Bearer(it)) }
-            ?: LoginAnswer.Missing
+        return served(snapshot)
+    }
+
+    /** The stored key, or a key minted now where the login has none to send: a sign-in whose mint granted none left
+     *  only the account token, and an inactive subscription's stored key is refused until a mint grants another. */
+    private suspend fun served(snapshot: MuseCredentialSnapshot): LoginAnswer {
+        val key = snapshot.apiKey?.let { Credentials.Bearer(it) }
+        return when {
+            key != null && !holds.blocksCredentials(snapshot) -> LoginAnswer.Granted(key)
+            snapshot.accessToken == null -> LoginAnswer.Missing
+            else -> minted(key)
+        }
+    }
+
+    /** One key mint for a lookup, asked about [stored], the key the lookup found and cannot send (null: none). A
+     *  refusal answers with the cause the mint just recorded; a mint that could not answer goes to the turn's retry
+     *  engine, which asks it again. */
+    private suspend fun minted(stored: Credentials.Bearer?): LoginAnswer {
+        val outcome = exchange(stored)
+        if (outcome is RefreshOutcome.Refreshed) return LoginAnswer.Granted(outcome.credentials)
+        val refusal = store.read()?.let { holds.refusal(it) }
+        return if (refusal == null) LoginAnswer.Unrenewed(outcome, stored) else LoginAnswer.Refused(refusal)
     }
 
     override suspend fun refresh(): Credentials? = (exchange() as? RefreshOutcome.Refreshed)?.credentials
@@ -109,8 +124,9 @@ public class MuseAuthProvider(
     /** One key mint for a turn whose key stopped working, read whole by the turn's retry engine: a mint that could not
      *  answer is [RefreshOutcome.Unavailable], which the engine asks again, and never a hold (audit, Nov 9, 2026).
      *  [refused] is the key the refused request sent: when the file already holds another key, a mint since replaced
-     *  it and that key is the answer, never a second mint that could revoke the one other turns now send (Nov 10). */
-    override suspend fun exchange(refused: Credentials?): RefreshOutcome = renewal.exchange(refused)
+     *  it and that key is the answer, never a second mint that could revoke the one other turns now send (Nov 10).
+     *  Null is a login that had no key to send, so any key on file by now is a mint that landed since. */
+    override suspend fun exchange(refused: Credentials?): RefreshOutcome = renewal.exchange(refused ?: noKey)
 
     private suspend fun renewMuse(refusedKey: String?): RefreshOutcome {
         val snapshot = store.read()

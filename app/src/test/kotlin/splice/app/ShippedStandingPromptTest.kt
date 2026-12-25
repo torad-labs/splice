@@ -39,6 +39,7 @@ class ShippedStandingPromptTest {
         assertTrue(stopping in text, "it covers stopping before the work is done")
         assertTrue("replied \"keep going\"" in text, "it carries Codex's own test for ending a turn")
         assertTrue("Approval the user gave earlier" in text, "it covers asking again for what was approved")
+        assertTrue("do not override standing authorization" in text, "it covers wrap_up go-ahead prompts")
         assertTrue("read only the lines you need" in text, "it covers reading more than the work needs")
         assertTrue("Do not poll" in text, "it covers checking again what has not changed")
         assertTrue(text.length in 3_000..5_000, "it stays a short core beside Claude Code's 30 KB: ${text.length}")

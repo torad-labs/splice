@@ -149,7 +149,7 @@
     fill($('[data-part="storage"]'), { part: 'storage', name: NAME.storage, fig: F.bytes(total), unit: 'on disk', vis: sv,
       cap: windowOnly ? 'History ' + days(history) : null });
     const folders = S.folders('projectsFolders');
-    fill($('[data-part="projects"]'), { part: 'projects', name: NAME.projects, fig: String(S.projects.list.length), cap: !S.knob('projectsFolders') ? 'Not read' : folders.length ? `Project folders: ${folders.length}` : 'Detected from git repos' });
+    fill($('[data-part="projects"]'), { part: 'projects', name: NAME.projects, fig: S.projects.read ? String(S.projects.list.length) : '—', cap: !S.projects.read ? 'Not read' : !S.knob('projectsFolders') ? 'Project folders not read' : folders.length ? `Project folders: ${folders.length}` : 'Detected from git repos' });
     const pend = S.pending().length;
     fill($('[data-part="splice"]'), { part: 'splice', name: NAME.splice, fig: S.version.installed || '—', cap: pend ? `${pend} waiting for restart` : S.version.previous ? `Rollback: ${S.version.previous}` : '' });
     const rare = S.knobs.filter(k => rareKey(k.key)).length;

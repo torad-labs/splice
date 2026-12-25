@@ -11,6 +11,7 @@ import splice.core.perf.observation.PerfAggregatePoint
 import splice.core.perf.observation.PerfAggregateSnapshot
 import splice.core.perf.observation.PerfCoverage
 import splice.core.perf.observation.PerfIdentity
+import splice.core.perf.observation.PerfIssue
 import splice.core.perf.observation.PerfScope
 import splice.core.util.WallClock
 import splice.storage.io.AsyncFileIo
@@ -98,11 +99,21 @@ class PerfAggregateStoreTest {
         } finally {
             PerfWorkBudget.release(folded)
         }
+        // Half of the oversized hour: all of it names more series than one read holds.
+        val unfolded = store.read(0, PERF_HOUR_MS / 2)
+        try {
+            assertTrue(unfolded.coverage.issues.isEmpty(), unfolded.coverage.issues.toString())
+            assertEquals(PERF_HOUR_MS / 2, unfolded.coverage.observedMs)
+        } finally {
+            PerfWorkBudget.release(unfolded)
+        }
         store.close()
     }
 
     @Test
-    fun `restart uncertainty build changes and absent intervals remain visible`(@TempDir directory: Path) {
+    fun `restart uncertainty and absent intervals remain visible in the period they describe`(
+        @TempDir directory: Path,
+    ) {
         val store = PerfAggregateStore(directory, identity, WallClock { 200_000L })
         append(store, directory, snapshot(minute, 1, 100_000L))
         val restarted =
@@ -120,11 +131,107 @@ class PerfAggregateStoreTest {
         assertTrue(restarted.openWriter())
         val changed = restarted.read(0L, 200_000L)
         try {
-            assertTrue(changed.coverage.issues.any { it.code == "build_changed" })
-            assertTrue(changed.coverage.issues.any { it.code == "boot_changed" })
+            // A new boot or build is a fact its snapshots carry, not time the recorder missed.
+            assertEquals(listOf(identity), changed.snapshots.map { it.identity }.distinct())
+            assertTrue(changed.coverage.issues.none { it.code in setOf("build_changed", "boot_changed") })
         } finally {
             PerfWorkBudget.release(changed)
             restarted.close()
+        }
+    }
+
+    @Test
+    fun `an unclean stop marks the time it describes and nothing after the restart`(@TempDir directory: Path) {
+        PerfAggregateStore(directory, identity, WallClock { 200_000L }).use { stopped ->
+            append(stopped, directory, snapshot(minute, 1, 2 * minute))
+            stopped.reportUnflushedPages(1)
+        }
+        val restart = 10 * PERF_HOUR_MS
+        repeat(2) { boot ->
+            val now = restart + boot * minute
+            PerfAggregateStore(directory, identity.copy(bootId = "boot-$boot"), WallClock { now }).use { store ->
+                append(store, directory, snapshot(now, 2, now + minute))
+                val after = store.read(now, now + minute)
+                try {
+                    assertTrue(after.coverage.issues.isEmpty(), after.coverage.issues.toString())
+                    assertEquals(minute, after.coverage.observedMs)
+                } finally {
+                    PerfWorkBudget.release(after)
+                }
+                val before = store.read(minute, 2 * minute)
+                try {
+                    val codes = before.coverage.issues.map { it.code }
+                    assertEquals(setOf("checkpoint_uncertain", "checkpoint_pages_unflushed"), codes.toSet())
+                } finally {
+                    PerfWorkBudget.release(before)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `issues an older version saved without a time no longer mark every read`(@TempDir directory: Path) {
+        seed(directory, minute, listOf("one"))
+        val saved = PerfHistoryCheckpoint(
+            identity,
+            2 * minute,
+            clean = true,
+            issues = listOf("boot_changed", "disk_evicted").map { PerfIssue(it, HISTORY_SINK, 302) },
+        )
+        Files.writeString(directory.resolve("checkpoint.json"), Json.encodeToString(saved))
+        PerfAggregateStore(directory, identity, WallClock { 200_000L }).use { store ->
+            val read = store.read(minute, 2 * minute)
+            try {
+                assertTrue(read.coverage.issues.isEmpty(), read.coverage.issues.toString())
+            } finally {
+                PerfWorkBudget.release(read)
+            }
+        }
+    }
+
+    @Test
+    fun `many separate troubles keep the recent times exact and are dropped with their history`() {
+        val issues = PerfHistoryIssues()
+        repeat(10) { hour -> issues.add("disk_evicted", hour * PERF_HOUR_MS, hour * PERF_HOUR_MS + minute) }
+        assertEquals(8, issues.list().size)
+        assertEquals(10L, issues.list().sumOf { it.count })
+        assertTrue(issues.list().none { it.overlaps(8 * PERF_HOUR_MS + minute, 9 * PERF_HOUR_MS) })
+        assertTrue(issues.list().any { it.overlaps(0, minute) })
+        issues.expire(9 * PERF_HOUR_MS)
+        assertEquals(listOf<Long?>(9 * PERF_HOUR_MS), issues.list().map { it.fromMs })
+    }
+
+    @Test
+    fun `of many separate troubles the two closest together become one`() {
+        val issues = PerfHistoryIssues()
+        repeat(8) { hour -> issues.add("writer_open_failed", hour * PERF_HOUR_MS, hour * PERF_HOUR_MS + minute) }
+        issues.add("writer_open_failed", 4 * PERF_HOUR_MS + 2 * minute, 4 * PERF_HOUR_MS + 3 * minute)
+
+        assertEquals(8, issues.list().size)
+        repeat(7) { hour ->
+            val healthy = hour * PERF_HOUR_MS + 3 * minute
+            assertTrue(issues.list().none { it.overlaps(healthy, (hour + 1) * PERF_HOUR_MS) }, "hour $hour")
+        }
+    }
+
+    @Test
+    fun `what the recorder lost from another minute marks that minute after a restart`(@TempDir directory: Path) {
+        val lost = PerfIssue("late_observation_expired", "accumulator", fromMs = minute, untilMs = 2 * minute)
+        PerfAggregateStore(directory, identity, WallClock { 200_000L }).use { store ->
+            append(store, directory, snapshot(minute, 1, 2 * minute))
+            val page = snapshot(2 * minute, 1, 3 * minute)
+            append(store, directory, page.copy(coverage = page.coverage.copy(issues = listOf(lost))))
+        }
+        PerfAggregateStore(directory, identity.copy(bootId = "boot-b"), WallClock { 200_000L }).use { reopened ->
+            val codes = listOf(minute, 2 * minute).map { from ->
+                val read = reopened.read(from, from + minute)
+                try {
+                    read.coverage.issues.map { it.code }
+                } finally {
+                    PerfWorkBudget.release(read)
+                }
+            }
+            assertEquals(listOf(listOf("late_observation_expired"), emptyList<String>()), codes)
         }
     }
 

@@ -13,5 +13,7 @@ public class ModProject(root: Path, private val projects: ModProjects) {
      *  repository-slugged one. The mod itself still knows itself as [name]. */
     public fun key(name: String): String = projects.key(root, name)
 
+    internal fun served(): Boolean = projects.served(root)
+
     public fun admits(session: String?): Boolean = projects.root(session) == root
 }

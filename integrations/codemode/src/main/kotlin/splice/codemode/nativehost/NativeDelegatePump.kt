@@ -7,6 +7,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
+import splice.upstream.failure.CODE_MODE_SESSION_CLOSED_ERROR
+import splice.upstream.failure.CodeModeToolException
 import java.io.IOException
 import java.util.concurrent.ConcurrentLinkedQueue
 
@@ -51,6 +53,8 @@ internal class NativeDelegatePump(
     init {
         job.invokeOnCompletion { connection.events.detach(sessionId, cellId, this) }
         connection.events.attach(sessionId, cellId, this)
+        // A session that ended before this cell attached has already told the cells it had.
+        if (!connection.hasSession(sessionId)) fail(CodeModeToolException(CODE_MODE_SESSION_CLOSED_ERROR))
         job.start()
         if (job.isCompleted) connection.events.detach(sessionId, cellId, this)
     }

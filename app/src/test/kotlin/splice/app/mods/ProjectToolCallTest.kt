@@ -40,6 +40,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 class ProjectToolCallTest {
@@ -122,6 +123,35 @@ class ProjectToolCallTest {
         assertEquals(AgentToolAnswer("pong again", false), before.call())
     }
 
+    @Test
+    fun `requests in a project with no TypeScript mod do not each wait for a look at its folder`() {
+        assertTrue(project.resolve(".splice/mods/toolkit").toFile().deleteRecursively())
+        served { daemon ->
+            assertEquals(emptyList<String>(), daemon.offered())
+            val started = System.nanoTime()
+            repeat(STEPS) { assertEquals(emptyList<String>(), daemon.offered()) }
+            val waited = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+            assertTrue(waited < STEPS * FOLDER_LOOK_MS / 2, "$STEPS requests waited $waited ms")
+        }
+    }
+
+    @Test
+    fun `the first request after a project idled out is offered its tools`() = served { daemon ->
+        daemon.ping()
+        now.addAndGet(IDLE_MS)
+        daemon.rig.eventually { true.takeIf { daemon.withdrawn() } }
+        assertEquals(listOf(PING), daemon.offered())
+    }
+
+    @Test
+    fun `the first request after a folder's trust came back is offered its tools`() = served { daemon ->
+        daemon.ping()
+        trust(false)
+        daemon.rig.eventually { true.takeIf { daemon.withdrawn() } }
+        trust(true)
+        assertEquals(listOf(PING), daemon.offered())
+    }
+
     /** One daemon's mods and project tools over [home], taking the calls of the one before it on [port]. */
     private inner class Served(private val port: Int?) {
         val rig = RunnerTestRig(home)
@@ -148,6 +178,15 @@ class ProjectToolCallTest {
 
         suspend fun ping(): AgentOfferedTool = rig.eventually {
             ModeTools(modes, "claude").offer(session).tools.firstOrNull { it.name == PING }
+        }
+
+        /** The project's tools one request is offered, which are the only ones named for a project. */
+        suspend fun offered(): List<String> =
+            ModeTools(modes, "claude").offer(session).tools.map { it.name }.filter { it.startsWith("mcp__project_") }
+
+        /** Whether every copy of a mod has ended and its files are gone. */
+        fun withdrawn(): Boolean = Files.list(rig.paths.modsDir.resolve("generations")).use { copies ->
+            copies.noneMatch { it.fileName.toString().startsWith(".generation-") }
         }
 
         fun handOver(next: Int) {
@@ -218,4 +257,6 @@ class ProjectToolCallTest {
 
 private const val PING = "mcp__project_toolkit__ping"
 private const val IDLE_MS = 31 * 60 * 1_000L
+private const val STEPS = 20
+private const val FOLDER_LOOK_MS = 750L // why: a served folder is looked at this often (ModFolderWatch)
 private val PONG = AgentToolAnswer("pong", false)

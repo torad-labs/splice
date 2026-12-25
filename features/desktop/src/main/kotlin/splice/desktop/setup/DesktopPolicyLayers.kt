@@ -6,6 +6,8 @@
 // A configuration splice made is written whole from these layers; one that points Desktop at the door but is the
 // person's own is filled where it says nothing, and then given the console's values over what it says, since those
 // are the person's newest choice. A value put back to its default is written back as the layers below hold it.
+// A key a configuration already holds is otherwise left alone, so one written before a layer changed keeps the value it
+// was given: what Desktop holds is read off the configuration it applies ([given]), never worked out from the layers.
 package splice.desktop.setup
 
 import kotlinx.serialization.json.JsonElement
@@ -18,7 +20,16 @@ public class DesktopPolicyLayers(
     private val defaults: DesktopPolicyDefaults,
     /** The console's values; none when null. */
     public val overrides: DesktopPolicyOverrides?,
+    /** The configuration Desktop applies on the door; null when none does. */
+    private val applied: JsonObject? = null,
 ) {
+    /** These layers beside [applied], the configuration Desktop applies on the door. */
+    public fun beside(applied: JsonObject?): DesktopPolicyLayers =
+        DesktopPolicyLayers(config, defaults, overrides, applied)
+
+    /** What Desktop is given: the values its applied configuration holds, or with none on the door, [effective]. */
+    public fun given(base: JsonObject, held: JsonObject): JsonObject = applied ?: effective(base, held)
+
     /** The policy without the console's values: the build's default with the person's Claude Code laid over it. */
     public fun base(): JsonObject = config.policy(defaults.read())
 

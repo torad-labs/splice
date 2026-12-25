@@ -10,6 +10,8 @@ public object AccountSwitchReason {
     internal const val PRIMARY_RESET = "primary account reset"
     internal const val RESET_SOONER = "quota resets sooner"
     internal const val PROVIDER_LIMIT = "provider rate limit reached"
+
+    /** What builds before Dec 24, 2026 said for [PROVIDER_LIMIT]; a switch they saved still reads. */
     internal const val WAIT_BUDGET = "rate limit exceeds turn wait budget"
     internal const val FIVE_HOUR_QUOTA = "5-hour quota exhausted"
     internal const val SEVEN_DAY_QUOTA = "7-day quota exhausted"

@@ -74,6 +74,10 @@ public class DaemonColdStart(
     public fun foreignUnitRefusal(port: Int): String? = (restartRoute(port) as? RestartRoute.Refused)?.reason
 
     /** V4-243: restart [unit] through systemd and wait until the daemon answers with [expectedVersion]. */
-    public fun restartUnit(unit: String, port: Int, expectedVersion: String = GATEWAY_VERSION): Boolean =
-        launch.restartUnit(unit, port, expectedVersion)
+    internal fun restartUnit(
+        unit: String,
+        port: Int,
+        expectedVersion: String,
+        beforeWhole: BeforeWholeRestart,
+    ): Boolean = launch.restartUnit(unit, port, expectedVersion, beforeWhole = beforeWhole)
 }

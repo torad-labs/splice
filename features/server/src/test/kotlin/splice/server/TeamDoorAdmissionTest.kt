@@ -143,9 +143,9 @@ internal class TeamDoorAdmissionTest {
         assertEquals(0L, row.promptTokens + row.completionTokens)
         assertEquals(null, row.costUsd)
 
-        val audit = Files.readAllLines(state.resolve("server/audit.jsonl"))
-            .map { Json.parseToJsonElement(it).jsonObject }
-        val event = audit.single { it["action"]?.jsonPrimitive?.content == "turn.delegate" }
+        val delegated = Files.readAllLines(state.resolve("server/delegated-turns.jsonl"))
+        val event = Json.parseToJsonElement(delegated.single()).jsonObject
+        assertEquals("turn.delegate", event["action"]?.jsonPrimitive?.content)
         assertEquals("target", event["target"]?.jsonPrimitive?.content)
         assertEquals("door", event["details"]?.jsonObject?.get("command")?.jsonPrimitive?.content)
     }

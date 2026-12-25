@@ -34,7 +34,7 @@ public class McpCompactHost internal constructor(
 ) {
     private val codec = JsonRpcCodec()
     private val projector = McpCompactProjector()
-    private val httpUpstream = McpCompactHttpUpstream(codec, log, transport)
+    private val httpUpstream = McpCompactHttpUpstream(codec, log, host.requestTimeout, transport)
     private val projections = CompactCatalogs(codec, projector)
 
     public suspend fun post(

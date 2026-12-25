@@ -20,7 +20,6 @@ import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
 import splice.core.util.ElapsedClock
 import splice.core.util.WallClock
-import splice.core.wire.NativeReply
 import splice.upstream.RetryNotice
 import splice.upstream.retry.LimitLeft
 import splice.upstream.retry.RateLimitCooldown
@@ -234,23 +233,20 @@ class AccountPoolPinTest {
     @Test
     fun `the first bare provider limit releases use now and lets a free login answer`() {
         val fixture = Fixture()
-        val limited = fixture.account("primary", primary = true)
-        val healthy = fixture.account("healthy")
-        val pool = fixture.pool(limited, healthy)
-        pool.pin("primary")
+        val healthy = fixture.account("primary", primary = true)
+        val limited = fixture.account("limited")
+        val pool = fixture.pool(healthy, limited)
+        pool.pin("limited")
 
         limited.cooldown.observeLimit()
-        limited.cooldown.limitLeft(
-            LimitLeft(Lift.Unstated, null, null, NativeReply("temporary rate limit", emptyMap()), true),
-            RetryNotice {},
-        )
+        limited.cooldown.limitLeft(LimitLeft(Lift.Unstated, null, null, true), RetryNotice {})
 
-        assertEquals("primary", pool.savedPins.head)
+        assertEquals("limited", pool.savedPins.head)
         pool.view(null)
         pool.nextTargetLabel()
         pool.effectiveOrder()
-        assertEquals("primary", pool.pinned())
-        assertEquals("primary", pool.savedPins.head, "previews do not change saved account policy")
+        assertEquals("limited", pool.pinned())
+        assertEquals("limited", pool.savedPins.head, "previews do not change saved account policy")
         pool.reconcilePins()
         assertNull(pool.savedPins.head, "explicit reconciliation releases the saved pin on a new limit")
         assertNull(pool.pinned(), "Use now lets go on the first provider limit reading")
@@ -262,7 +258,7 @@ class AccountPoolPinTest {
         val fixture = Fixture()
         val account = fixture.account("primary", primary = true)
         val pool = fixture.pool(account, fixture.account("healthy"))
-        val refusal = LimitLeft(Lift.Unstated, null, null, null, true)
+        val refusal = LimitLeft(Lift.Unstated, null, null, true)
         account.cooldown.observeLimit()
         account.cooldown.limitLeft(refusal, RetryNotice {})
         pool.pin("primary")

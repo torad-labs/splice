@@ -81,7 +81,7 @@ Most of `splice.toml` is read once when the daemon starts. A running daemon pick
 | `[daemon] update_channel`, `auto_update` | Edit `splice.toml` | The updater's next check. |
 | `[daemon] refresh_prices` | Edit `splice.toml` | The next hourly price check. The staleness check does not treat it as a live key, so `/health` still reports the file as changed. |
 | A mode switched on or off | `PUT /api/modes/<name>` with `{on?, heads?}` (true or false sets a key, `null` clears it), or the console's **Splice Mods** | Every session's next request; the switch is written to `[modes.<name>]` in `splice.toml`. |
-| Which of a provider's models the gateway serves (`latest`, `all` or `custom`) | `PATCH /api/gateway/models` or the console's Gateway page. This is not a `splice.toml` key: it is kept in `<state>/gateway-models.json` (see [Which models the gateway serves](#which-models-the-gateway-serves)) | At once: the door's model list reads it on every request, and splice republishes Claude Desktop's list. |
+| Which of a provider's models the gateway serves (`latest`, `all` or `none`, with single models switched on or off) | `PATCH /api/gateway/models` or the console's Gateway page. This is not a `splice.toml` key: it is kept in `<state>/gateway-models.json` (see [Which models the gateway serves](#which-models-the-gateway-serves)) | At once: the door's model list reads it on every request, and splice republishes Claude Desktop's list. |
 | `[server]` written from the console | `POST /api/server/configure`, or the console's Server page | The keys are written to `splice.toml` at once and, unless the request says `start: false`, team server mode starts in the running daemon (or the answer says a restart is needed). See [Server mode](#server-mode). |
 
 The file's digest rides `/health` (`topologyStale` says whether the running daemon still matches the file). An edit that touches only the live keys above leaves the daemon current; any other edit marks it stale until a restart. `PUT /api/topology` answers `restart_required: false` only when the write moved nothing but context windows, `[compaction]`, `mcp_share`, `update_channel` or `auto_update`. A changed window or rule that does not parse, or that validation refuses, does not replace the last good value. Provider-level `context_window`, `served_window` and the `contextWindowOverride` knob are not among the live keys.
@@ -330,16 +330,18 @@ A provider can discover far more models than you want in a picker. The gateway h
 
 | Mode | The provider's picker lists |
 |---|---|
-| `latest` (the default for a provider with no entry) | The newest model of each model family. Splice groups the provider's model IDs by family, ignoring version numbers, date stamps and tags such as `preview`, `beta` and `experimental`, but keeping variants such as `-mini` or `-codex` apart. It prefers the higher version, then a stable model over a preview, then an undated alias over a dated snapshot. It also always keeps the models you configured: every tier in the provider's `model_slots`, its `pinned_model`, and, on a provider that does not sign in with an account login (an API key, a custom endpoint or a local runtime), every model you declared in `[[providers.<id>.models]]`. |
+| `latest` (the default for a provider with no entry) | The newest model of each model family. Splice groups the provider's model IDs by family, ignoring version numbers, date stamps and tags such as `preview`, `beta` and `experimental`, but keeping variants such as `-mini` or `-codex` apart. It prefers the version the provider dates latest, or the higher version when the provider does not date them all, then a stable model over a preview, then an undated alias over a dated snapshot. It also always keeps the models you configured: every tier in the provider's `model_slots`, its `pinned_model`, and, on a provider that does not sign in with an account login (an API key, a custom endpoint or a local runtime), every model you declared in `[[providers.<id>.models]]`. |
 | `all` | Every discovered model. |
-| `custom` | Only the model IDs you list. |
+| `none` | None. |
+
+`enabled_ids` adds single models to `latest`, and `disabled_ids` hides single models from `latest` or `all` and wins over `enabled_ids`. New models the provider offers still join by the mode's rule.
 
 The filter changes what pickers list, not what runs. A request that names a model the list hides still reaches it, so a session or script that is already using an older model keeps working. A tier suffix such as `[1m]` is ignored when matching IDs.
 
 `PATCH /api/gateway/models` (management key; the answer is never cached) takes one of three bodies:
 
 ```json
-{"provider": "codex", "mode": "custom", "enabled_ids": ["gpt-6.2"]}
+{"provider": "codex", "mode": "latest", "enabled_ids": ["gpt-6.1"], "disabled_ids": ["gpt-6.2-codex"]}
 ```
 
 ```json
@@ -350,9 +352,9 @@ The filter changes what pickers list, not what runs. A request that names a mode
 {"preset": "all", "provider_keys": ["claude", "codex"]}
 ```
 
-- `provider` with `mode` sets one provider; `providers` sets several at once. `enabled_ids` is required for `custom` and is stored trimmed, without tier suffixes, de-duplicated and sorted. A `mode` other than those three, or `custom` without an `enabled_ids` array of strings, answers 400.
-- `preset` takes `all` or `latest` and applies it to the providers named in `provider_keys`, or, without `provider_keys`, to every provider the gateway knows: the ones it serves, the Desktop-only ones and the ones currently left out (signed out, for example). `{"preset": "latest"}` with no `provider_keys` clears every entry, which is the default. `custom` is not a preset (400).
-- Setting a provider to `latest` removes its entry from the file, so `latest` is what any provider without an entry gets.
+- `provider` with `mode` sets one provider; `providers` sets several at once. Each request replaces that provider's mode and both lists, which are optional and stored trimmed, without tier suffixes, de-duplicated and sorted. An unknown `mode`, or a list that is not all strings, answers 400. A `custom` request or entry from splice 0.7.2 or older becomes `latest` with its models added, or `none` when its `enabled_ids` is empty; a `custom` request without `enabled_ids` answers 400.
+- `preset` takes `all` or `latest` and applies it to the providers named in `provider_keys`, or, without `provider_keys`, to every provider the gateway knows: the ones it serves, the Desktop-only ones and the ones currently left out (signed out, for example). `{"preset": "latest"}` with no `provider_keys` clears every entry, which is the default. `none` is not a preset (400).
+- Setting a provider to `latest` with neither list removes its entry from the file, so `latest` is what any provider without an entry gets.
 
 The answer is the page's overview with `"applied": true` (200), or `{"error": "..."}` (400 for a body splice cannot use, 500 when the file could not be saved, 503 before the daemon's providers are up). `GET /api/gateway` returns that overview: the door's address, the totals of discovered and served models, the terminal and Desktop starting models, the reasoning defaults, and for each provider its `mode`, `total_count`, `served_count` and each model with `served` and `is_latest` flags.
 
@@ -422,10 +424,10 @@ permission rules are unchanged. Background workers, alternate config roots, filt
 | `websocket_prefill` | bool | With Code Mode WebSockets, prefill the first prefix before generation. Does not turn WebSockets on. |
 | `summary_delivery` | string | `sequential_cutoff` or `off`; unset keeps the provider default. |
 | `code_mode` | bool | splice's Code Mode bridge on the ChatGPT sign-in Responses shape, where it is on by default; refused on any other shape. |
-| `code_mode_workers` | integer | Native Code Mode host budget; default 6. |
+| `code_mode_workers` | integer | Native Code Mode host budget; positive, default 6. |
 | `code_mode_timeout_ms` | integer | Retired; setting it is refused. |
-| `code_mode_heap` | integer | Heap reservation per Code Mode cell, MiB; default 512. |
-| `code_mode_memory_mb` | integer | Positive reservation budget for all hosts and engines, MiB; default 24,576. |
+| `code_mode_heap` | integer | Heap reservation per Code Mode cell, MiB; positive, default 512. |
+| `code_mode_memory_mb` | integer | Positive reservation budget for all hosts and engines, MiB; default 24,576. It must fit one script: at least twice `code_mode_heap` plus 192, or boot refuses the file. |
 | `code_mode_models` | string array | Also run native Code Mode for these upstream IDs (context suffix ignored); must list at least one nonblank ID when present. |
 | `zstd_request_body` | bool | Zstd-compress upstream request bodies; off when unset. |
 | `reasoning_effort` | bool | Send reasoning fields on Chat Completions; generic default true. `false` also takes the reasoning selector off the provider's models in Claude Desktop, which every model otherwise has. |
@@ -439,7 +441,7 @@ permission rules are unchanged. Background workers, alternate config roots, filt
 | `strip_cache_control` | bool | Remove cache control markers from the Messages payload. |
 | `synthesize_signatures` | bool | Generate a missing thinking-block signature for providers that need one. |
 | `map_thinking_adaptive` | bool | Map thinking to Kimi's adaptive setting and effort. |
-| `strip_sampling_params` | bool | Drop temperature, top-p and top-k. |
+| `strip_sampling_params` | bool | Drop temperature, top-p and top-k from Messages passthrough requests, and temperature and top-p from Chat Completions requests, for a provider that refuses them. |
 | `reanchor_prefill` | bool | Allow stall recovery by re-sending the saved answer as an assistant prefill; off unless the profile sets it. |
 | `tool_name_cap` | integer | Shorten wire tool names to this length; Muse Responses default 64; no cap in the neutral profile. |
 | `forward_client_identity` | bool | Retired LAN relay field; accepted, false, not acted on. |
@@ -693,7 +695,7 @@ The console's Server page can write the core keys for you: `POST /api/server/con
 | `[server.cost_meters.<name>]` | `poll_seconds` | integer / 60 | Positive check interval. |
 | `[server.cost_meters.<name>]` | `file`, `url`, `argv` | string, string, string array / unset each | Exactly one source: a file, an `http(s)` URL without credentials or fragment, or an argv starting with an absolute executable. |
 
-`[server.export]` and `[server.backup]` take the same fields: `to` (string, `""` turns it off; `file:///dir` or `s3://bucket/prefix`), `endpoint` (string, unset; the region's S3 endpoint), `region` (string, unset; S3 default `us-east-1`), `path_style` (bool, false), `access_key_env` and `secret_key_env` (strings; names of the S3 credential variables, required for an `s3://` target), and `every` (string, `1h`; a whole number and `s`, `m`, `h`, `d` or `w`). Export copies the usage ledger; backup snapshots durable server state (`keys.json`, `people.json`, `budgets.json`, `ledger.jsonl`, `audit.jsonl`) and restores it on a fresh disk. With a backup configured, boot refuses to start on empty local state when it cannot read the destination. See [Durable state snapshots](team-server-mode.md#durable-state-snapshots).
+`[server.export]` and `[server.backup]` take the same fields: `to` (string, `""` turns it off; `file:///dir` or `s3://bucket/prefix`), `endpoint` (string, unset; the region's S3 endpoint), `region` (string, unset; S3 default `us-east-1`), `path_style` (bool, false), `access_key_env` and `secret_key_env` (strings; names of the S3 credential variables, required for an `s3://` target), and `every` (string, `1h`; a whole number and `s`, `m`, `h`, `d` or `w`). Export copies the usage ledger; backup snapshots durable server state (`keys.json`, `people.json`, `budgets.json`, `ledger.jsonl`, `audit.jsonl`, `delegated-turns.jsonl`, `cost-meters.jsonl`) and restores it on a fresh disk. With a backup configured, boot refuses to start on empty local state when it cannot read the destination. See [Durable state snapshots](team-server-mode.md#durable-state-snapshots).
 
 Service-key grants are per-key state, created through the [admin JSON issuance API](team-server-mode.md#let-a-service-act-for-specific-owners), not through TOML. The [key-status and revocation read routes](team-server-mode.md#check-key-status-and-watch-revocations) use the existing admin and CIDR policy. Do not put issued keys in `splice.toml`.
 
@@ -868,7 +870,7 @@ The knob aliases, including older `CLAUDEX_*` and `CODEX_*` spellings, are liste
 | `TMUX`, `TMUX_PANE`, `SPLICE_LOGIN_ORIGIN` | Launcher: the tmux pane a sign-in is shown in, and whether a login came from a hook. | `splice-launch` |
 | `SPLICE_LAUNCH_FUNCTIONS_ONLY` | Launcher internal: load its functions without running. | `splice-launch` |
 | `LISTEN_PID`, `LISTEN_FDS`, `LISTEN_FDNAMES` | Socket activation; see [Server listener: draining and socket activation](#server-listener-draining-and-socket-activation). Set by systemd, not by you. | `InheritedSockets.kt` |
-| `SPLICE_GENERATIONS`, `SPLICE_SUCCEEDS`, `INVOCATION_ID`, `JAVA_TOOL_OPTIONS` | Daemon generation handover and supervisor inputs; `JAVA_TOOL_OPTIONS` is carried to a detached successor. | `splice-launch`, `Succession.kt`, `DaemonSuccessor.kt` |
+| `SPLICE_GENERATIONS`, `SPLICE_SUCCEEDS`, `INVOCATION_ID`, `SYSTEMD_EXEC_PID`, `JAVA_TOOL_OPTIONS` | Daemon generation handover and supervisor inputs; `JAVA_TOOL_OPTIONS` is carried to a detached successor. | `splice-launch`, `Succession.kt`, `DaemonSuccessor.kt`, `DrainingRestartAdapter.kt` |
 | `SPLICE_CONSOLE_DIR` | An absolute folder of console assets served instead of the packaged ones (development). | `ConsoleMount.kt` |
 | `SPLICE_BUN` | The Bun executable for `splice mod install` and mod runs, checked after the install record and before `PATH` and `~/.bun/bin/bun`. | `ModBun.kt` |
 | `SPLICE_PEER_KEY_FILE`, `SPLICE_PEER_NAME`, `XDG_RUNTIME_DIR` | The bound peer key file and name for `splice peer`, and the peer helper's runtime socket root. | `PeerCall.kt`, `PeersWiring.kt` |

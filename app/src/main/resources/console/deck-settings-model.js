@@ -38,7 +38,7 @@ window.SETTINGS_LIVE = (() => {
   const PENDING_KEY = 'splice-settings-at-restart';
 
   const S = { configRead: false, fmt: { dur, bytes, exact }, knobs: [], commands: [], week: {}, mcp: { shared: true, bytesNow: null, bytesIfShared: null, servers: [], sessions: null, harnesses: null },
-    data: { stores: [] }, projects: { list: [], folders: [] }, alerts: { command: null, desktop: false, webhook: null }, version: { installed: null, previous: null, latest: null },
+    data: { stores: [] }, projects: { read: false, list: [], folders: [] }, alerts: { command: null, desktop: false, webhook: null }, version: { installed: null, previous: null, latest: null },
     paths: {}, running: { requests: 0, cutRequests: 0, sessions: 0 }, restartState: { status: 'idle', handsOver: false, drainMs: null, compactions: 0 }, upgradeRun: null, topology: null,
     // the modes splice carries, as GET /api/modes lists them (modes/README.md); null until read, or when splice did not answer
     modes: null };
@@ -534,7 +534,7 @@ window.SETTINGS_LIVE = (() => {
     const list = (pr && pr.projects) || [];
     // the folders a person would pick from: the parents of the projects splice found, never a path the page makes up
     const parents = [...new Set(list.map(p => String(p.root || '').replace(/\/[^/]+\/?$/, '')).filter(Boolean))];
-    S.projects = { list: list.map(p => ({ name: p.name, root: p.root })), folders: (pr && pr.folders) || [], candidates: parents };
+    S.projects = { read: !!pr, list: list.map(p => ({ name: p.name, root: p.root })), folders: (pr && pr.folders) || [], candidates: parents };
     S.deck = deck();
     readWeekAll(cfgOf);
     return !!cfg;

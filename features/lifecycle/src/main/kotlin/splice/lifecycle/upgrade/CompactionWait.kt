@@ -39,7 +39,8 @@ internal enum class CompactionWaitMode {
     /** Wait for compactions on every command because the daemon does not run under the systemd unit and stops whole. */
     ALL_NO_UNIT,
 
-    /** Wait for compactions on every command because `--wait` / `?wait=1` asked for it (or an older launcher). */
+    /** Wait for compactions on every command because `--wait` / `?wait=1` asked for it, or because this restart stops
+     *  the daemon whole (another launcher version, or ports that must be handed to systemd first). */
     ALL_REQUESTED,
 
     /** Hand-over restart: wait ONLY for compactions on commands that stop whole (`hands_over == false`). */

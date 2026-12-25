@@ -12,6 +12,7 @@ import splice.harness.threads.AgentCalls
 import splice.harness.threads.AgentRecords
 import splice.harness.threads.AgentStops
 import splice.harness.threads.CallOwners
+import splice.harness.threads.RecordUpkeep
 import splice.harness.threads.ThreadRecords
 import splice.harness.workers.ContextGetter
 import splice.harness.workers.GathererRun
@@ -40,14 +41,14 @@ public class HeadHarness(
         val mcp = McpWorker(inputs.mcpServers, client, io)
         val getter = ContextGetter(inputs.gatherers, GathererRun(io))
         val calls = CapabilityCall(http, mcp, getter)
-        val records = ThreadRecords(inputs.recordsDir, log)
-        val stops = AgentStops()
-        val hooks = HookRuns(head, inputs.hooks, http, mcp, log)
-        val answers = AgentAnswers(head, calls, stops, log, clock, hooks)
-        val kept = AgentRecords(inputs.recordsDir?.resolve(KEPT_DIR), log)
-        // The worker of a call made beside the client's outlives the turn that called it: the harness owns where it
-        // runs.
+        // The worker of a call made beside the client's, a mode's hook that passed its limit and the records' cleaning
+        // outlive the turn that called them: the harness owns where they run.
         val scope = LifecycleScope(io)
+        val records = ThreadRecords(inputs.recordsDir, log, RecordUpkeep(scope, clock, log))
+        val stops = AgentStops()
+        val hooks = HookRuns(head, inputs.hooks, http, mcp, scope, log)
+        val answers = AgentAnswers(head, calls, stops, log, clock, hooks)
+        val kept = AgentRecords(inputs.recordsDir?.resolve(KEPT_DIR), log, RecordUpkeep(scope, clock, log))
         val besides =
             AgentBeside(inputs.capabilities, inputs.tools, kept, answers, scope, CallOwners(daemon), log)
         val agent = AgentCalls(head, inputs.capabilities, inputs.tools, kept, answers, besides, stops)

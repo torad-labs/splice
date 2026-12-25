@@ -13,6 +13,7 @@ import splice.accounts.AccountHead
 import splice.accounts.pool.AccountAnswerJson
 import splice.accounts.pool.AccountNameFacts
 import splice.accounts.pool.AccountNaming
+import splice.accounts.pool.GatewayRoster
 import splice.accounts.pool.HeadAccountPoolView
 import splice.accounts.pool.HeadAccountView
 import splice.accounts.pool.HeldWords
@@ -21,6 +22,13 @@ import splice.core.auth.REFUSAL_FIELD
 import splice.core.usage.QuotaFreshness
 import splice.core.usage.QuotaJson
 import splice.core.usage.QuotaReadFailureSource
+
+/** The pool that judges a native login, and what its members say of themselves: its head's, or the gateway's own when
+ *  the provider has no head. */
+internal data class NativeLoginStanding(
+    val pool: HeadAccountPoolView?,
+    val descriptions: Map<String, AuthDescription>,
+)
 
 /** [naming] is how each row is called (labels only): the names a person chose, by ref, read first. [readFailures] says
  *  why a login's last limits read failed, beside "Not read". */
@@ -34,14 +42,23 @@ internal class ClaudeLoginRows(
         carrying: Map<String, ClaudeLoginPlaceId?>,
         heads: Map<String, AccountHead>,
         nowSeconds: Long,
+        gateway: List<GatewayRoster> = emptyList(),
     ): List<JsonObject> = native.map { view ->
         val head = heads[view.head]
+        val served = gateway.firstOrNull { it.provider == view.head }
+        val standing = if (head == null && served != null) {
+            NativeLoginStanding(served.pool, served.descriptions)
+        } else {
+            NativeLoginStanding(head?.activePool?.view(null), head?.accountAuth?.descriptions().orEmpty())
+        }
         json(
             view,
-            providers.getValue(view.head),
+            // A provider with no head keeps its login place under its own key, which no declared head maps.
+            providers[view.head] ?: view.head,
             carrying[view.head],
             nowSeconds,
             head,
+            standing,
         )
     }
 
@@ -53,6 +70,7 @@ internal class ClaudeLoginRows(
         carrying: ClaudeLoginPlaceId?,
         nowSeconds: Long,
         head: AccountHead? = null,
+        standing: NativeLoginStanding = NativeLoginStanding(null, emptyMap()),
     ): JsonObject = buildJsonObject {
         val place = "native:${view.id.wire}"
         val answer = head?.answers?.answer(place)
@@ -86,7 +104,7 @@ internal class ClaudeLoginRows(
         put("plan", view.quota?.plan)
         windows(this, view, nowSeconds)
         put("last_read_failure", readFailures?.failure(view.head, place)?.json() ?: JsonNull)
-        selection(this, view, head?.activePool?.view(null), head?.accountAuth?.descriptions()?.get(place))
+        selection(this, view, standing.pool, standing.descriptions[place])
         put("carrying_request", carrying?.let { it == view.id })
         putJsonArray("heads") { add(JsonPrimitive(view.head)) }
     }

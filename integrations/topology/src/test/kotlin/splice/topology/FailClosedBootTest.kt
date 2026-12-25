@@ -98,6 +98,24 @@ class FailClosedBootTest {
         assertTrue(refusal.message.orEmpty().contains("heads.one.overrides.projectsFolders"), refusal.message)
     }
 
+    /** The gateway builds a provider with its standing prompt, so a file it cannot read left the provider out of a
+     *  daemon that started. */
+    @Test
+    fun `a provider's instruction file that cannot be read refuses boot, and one that reads boots`(
+        @TempDir root: Path,
+    ) {
+        val prompted = provider.replace("dialect =", "system_prompt_file = \"team.md\"\n        dialect =")
+        val path = config(root, prompted)
+
+        val refusal = assertThrows(TopologyRefusal::class.java) { TopologyLoader.loadForBoot(path) }
+
+        val said = refusal.message.orEmpty()
+        assertTrue(said.contains("providers.demo.system_prompt_file (line 2)"), said)
+
+        Files.writeString(root.resolve("team.md"), "Be terse.\n")
+        assertEquals(setOf("demo"), TopologyLoader.loadForBoot(path).topology.providers.keys)
+    }
+
     @Test
     fun `a fixed file boots`(@TempDir root: Path) {
         val path = config(

@@ -29,6 +29,10 @@ public data class CatalogModel(
     public val runtimeWindow: Long?
         get() = JsonScalars.long(source?.get("runtime") as? JsonObject, "max_input_tokens")
             ?: JsonScalars.long(source, "context_window")
+
+    /** When the provider says the model came out, in Unix seconds; null when its list does not say. */
+    public val created: Long?
+        get() = JsonScalars.long(source, "created")
 }
 
 /** The whole catalog: one entry per (provider, id), in the order [CatalogBuild] was given the signed-in providers. */

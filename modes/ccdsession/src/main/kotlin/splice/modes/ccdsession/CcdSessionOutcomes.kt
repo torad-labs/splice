@@ -1,6 +1,8 @@
 // NEW: outcome types and queue state transitions for ccd_session suggested tasks.
 package splice.modes.ccdsession
 
+import java.time.Instant
+
 internal sealed class DismissOutcome {
     data object Withdrawn : DismissOutcome()
     data object AlreadyStarted : DismissOutcome()
@@ -31,6 +33,14 @@ internal data class SpawnResult(
 )
 
 internal class CcdTaskQueue {
+    /** Puts every task whose claim is older than its lease at [now] back in the queue: what claimed it went away. */
+    fun releaseLapsed(bucket: SessionBucket, now: Instant) {
+        bucket.active.replaceAll { task ->
+            val lapsed = task.claim?.let { it.at.plusSeconds(CLAIM_LEASE_SECONDS) <= now } == true
+            if (lapsed) task.copy(state = TaskState.PENDING, claim = null) else task
+        }
+    }
+
     fun evictIfFull(bucket: SessionBucket): List<SuggestedTask> {
         val evicted = mutableListOf<SuggestedTask>()
         while (bucket.active.size >= MAX_PENDING_SUGGESTIONS) {
@@ -58,7 +68,7 @@ internal class CcdTaskQueue {
     ): SuggestedTask? {
         val task = bucket.active[activeIdx]
         if (outcome == "released") {
-            val pending = task.copy(state = TaskState.PENDING, claimedBy = null)
+            val pending = task.copy(state = TaskState.PENDING, claim = null)
             bucket.active[activeIdx] = pending
             return pending
         }
@@ -73,7 +83,7 @@ internal class CcdTaskQueue {
         val finished = task.copy(
             state = nextState,
             startedSessionId = if (nextState == TaskState.STARTED) startedSessionId else null,
-            claimedBy = null,
+            claim = null,
         )
         recordResolved(bucket, finished)
         return finished

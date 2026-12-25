@@ -58,8 +58,6 @@ internal class CodexCodeModeValidation(private val config: CodeModeBridgeConfig)
         incomplete(call, admission) -> "exec item did not complete"
         call.callId.isBlank() -> "exec call is missing call_id"
         call.input.isBlank() && call.name == LEGACY_CODE_MODE_TOOL_NAME -> "exec call is missing JavaScript input"
-        call.input.length > config.bounds.maxSourceChars || !CodeModeLimits.fitsText(call.input) ->
-            "exec source exceeds the size limit"
         else -> null
     }
 

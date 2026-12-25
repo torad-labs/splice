@@ -24,6 +24,7 @@ internal class ToolSurfaceRounds(
     private val continuation: ToolErrorContinuation,
     private val statusGate: StatusGate?,
 ) {
+    private val rounds = RoundSplice()
     private var absorbed = 0
 
     suspend fun post(body: RoundBody, sink: WireSink, post: PostRoundToSink): RoundResult {
@@ -33,7 +34,7 @@ internal class ToolSurfaceRounds(
             val guard = ToolSurfaceGuardSink(sink, surface)
             val posted = post(sent, guard)
             val outcome = (posted as? RoundResult.Outcome)?.outcome ?: return posted
-            val billed = billed(outcome, spent)
+            val billed = rounds.billedAfter(spent, outcome)
             if (billed !is TurnOutcome.Success) {
                 // Even a completed hidden call cannot be salvaged as a client-visible tool use.
                 val failure = billed as? TurnOutcome.Failure
@@ -110,15 +111,6 @@ internal class ToolSurfaceRounds(
         sink.addTextBlock(error)
         val text = outcome.text.copy(bodyText = outcome.text.bodyText + error, emittedText = true)
         return RoundResult.Outcome(outcome.copy(hasToolUse = calls.visibleTool, text = text))
-    }
-
-    private fun billed(outcome: TurnOutcome, spent: Usage?): TurnOutcome {
-        if (spent == null) return outcome
-        return when (outcome) {
-            is TurnOutcome.Success -> outcome.copy(usage = spent.followedBy(outcome.usage))
-            is TurnOutcome.Failure -> outcome.copy(salvagedUsage = spent.followedBy(outcome.salvagedUsage))
-            is TurnOutcome.ClientAbandoned -> outcome.copy(salvagedUsage = spent.followedBy(outcome.salvagedUsage))
-        }
     }
 }
 

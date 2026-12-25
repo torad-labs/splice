@@ -4,13 +4,13 @@ A person who changes one setting should still reach the same accounts, keys and 
 from every entry point. A second installation must remain independent. The original review found
 two parts of Splice selecting different directories from the same shell, and a release test that
 could report recovery when the replacement never started. Those descriptions are kept below as
-**historical findings**; the sections marked *Now* describe the uncommitted implementation.
+**historical findings**; the sections marked *Now* describe the implementation on `main`.
 
 **Decision:** give each choice one implementation. Give the caller the result it needs, not all the
 inputs to make that choice again. Test the result through a different interface.
 
 **Scope:** source review of `feat/complete-e2e-matrix` at `8164fe01e7` over `b3a005a2a1`, plus the
-pending, uncommitted slices in this worktree. This is a design and an account of changed code. It is
+slices that followed it, merged in #1213 (Dec 21, 2026). This is a design and an account of changed code. It is
 not a report of runtime failures, and **it records no passing build, test or release.** A case's
 existence in the plan, the ladder or a test file is **not** evidence that it ran; only a receipt
 bound to the candidate, plan and artifacts is (see [Release evidence](#4-make-the-release-result-auditable)).
@@ -26,7 +26,7 @@ The [release matrix](release-e2e-matrix.md) owns the full journey inventory.
 | --- | --- | --- |
 | Config and key location | [`ConfigPaths.topology`](../../integrations/storage/src/main/kotlin/splice/storage/config/InstallPaths.kt) selects the file for [TopologyLoader](../../integrations/topology/src/main/kotlin/splice/topology/TopologyLoader.kt) and [KeyStore](../../integrations/storage/src/main/kotlin/splice/storage/config/KeyStore.kt). The [architecture law](../../quality/architecture/src/test/kotlin/splice/quality/EnvVarsDocumentedLawTest.kt) allows one direct `SPLICE_CONFIG` reader. | **H1a:** a CLI key write and a Console replacement land beside the selected file. A turn after each write reaches the selected provider with that credential; the other profiles stay unchanged. |
 | Launch target and ownership | [`LaunchTargets`](../../features/lifecycle/src/main/kotlin/splice/lifecycle/start/LaunchTarget.kt) derives state and port from one topology. [`RestartCommand.ensureLaunch`](../../features/lifecycle/src/main/kotlin/splice/lifecycle/restart/RestartCommand.kt) is the only path from the wrapper that can start or replace a service. | **H2a:** a commented `[daemon]` header with custom state and port, plus a conflicting legacy selector and a competing listener on 3096, yields one agreed listener and state; losing roots are unchanged. |
-| Warm discovery | [`WarmLaunch`](../../features/lifecycle/src/main/kotlin/splice/lifecycle/start/WarmLaunch.kt) records a launch hint; `warm_location` in [splice-launch](../../app/src/main/dist/bin/splice-launch) reads it. | No dedicated journey case yet. The fixture launcher in [launcher.ts](../../tools/release/src/lib/launcher.ts) only answers `target --lines`. Unmeasured; no speed claim. See [warm discovery](#warm-discovery-and-fallback). |
+| Warm discovery | [`WarmLaunch`](../../features/lifecycle/src/main/kotlin/splice/lifecycle/start/WarmLaunch.kt) records a launch hint; `warm_location` in [splice-launch](../../app/src/main/dist/bin/splice-launch) reads it. | No dedicated journey case yet. The packaged launcher's [launch check](../../tools/release/src/lib/launcher/launch.ts) covers a matching hint and its misses against a stand-in daemon. One loopback timing measured a 717 ms median, which is not a latency guarantee; see [limitations](#known-platform-limitations) and [warm discovery](#warm-discovery-and-fallback). |
 | Live settings | Existing Knob and ConfigService precedence. | **H3a:** two providers, a global change, a route override and a port edit; effective values before and after restart, and the port moving only on restart. |
 | Managed handover and upgrade | [Systemd cells](../../tools/e2e/test/systemd-cell.ts) and [scenarios](../../tools/e2e/test/systemd-supervisor-e2e.test.ts). | **H4a, H4a.stale, H4a.queued:** compatible handover, foreign refusal, queued turn served once. **H4b.reject/auto/manual**, with and without sockets: refusal before activation, automatic restoration after a failed start, and manual rollback are separate scenarios. |
 | Continuity | [Wire client](../../tools/e2e/src/matrix/real-wire-claude.ts) replays the saved transcript. | **H6a, H6a.recut:** a resumed session carries a marker the follow-up did not repeat; a fresh session with the same prompt does not. **H6a.published-upgrade:** the same on the [Docker upgrade](../../tools/e2e/docker/upgrade_064_receipt.ts) against a published predecessor. |
@@ -402,7 +402,7 @@ owner, login membership and active generation, retaining the minimal failing seq
 
 Remove the competing code first. Use the compiler where it can express the boundary, the existing
 architecture suite where it cannot, and public behavior where separate runtimes must agree.
-All four layers below exist in the uncommitted tree. They are unproven until the project's checks and the
+All four layers below exist on `main`. They are unproven for a release until the project's checks and the
 release receipts say otherwise, and the gaps are listed under [limitations](#known-platform-limitations).
 
 ### 1. Make the wrong dependency unnecessary

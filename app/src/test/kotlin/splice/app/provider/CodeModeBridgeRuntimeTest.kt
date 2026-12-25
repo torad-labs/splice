@@ -201,20 +201,6 @@ class CodeModeBridgeRuntimeTest {
     }
 
     @Test
-    fun `bridge rejects oversized UTF8 source before allocating a worker`() = runBlocking {
-        runtime().use { runtime ->
-            val occupied = runtime.start("await tools.call('Read', {});", setOf("Read"))
-            val source = "//" + "é".repeat(32_768)
-            val failure = bridge(runtime).interceptor(turn(), disableParallel = false)
-                .interceptOutcome(BRIDGE_BASE_REQUEST, Sink()) { outer(source) } as TurnOutcome.Failure
-            assertTrue(failure.evidence.message.contains("source exceeds"), failure.evidence.message)
-            assertEquals(upstreamUsage, failure.salvagedUsage)
-            assertTrue(occupied.advance() is CodeModeStep.Calls)
-            occupied.close()
-        }
-    }
-
-    @Test
     fun `bridge accepts exact UTF8 source boundary`() = runBlocking {
         runtime().use { runtime ->
             val prefix = "return 'ok'; // "

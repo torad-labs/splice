@@ -209,6 +209,28 @@ internal class UpgradeCommandTest : UpgradeRig() {
         assertEquals(INSTALLED, link(home, "previous"))
     }
 
+    /** The launcher can put the old release back before the upgrade has given up on the new one, and the old daemon
+     *  then answers /health: the new release still failed, and auto-update must not install it again. */
+    @Test
+    fun `a release its launcher rolled back while the upgrade waited is recorded as refused`(@TempDir home: Path) {
+        flatInstall(home)
+        pristine(home)
+        servingVersion = { at ->
+            val current = at.resolve("share/releases/current")
+            if (unitRestarts == 1 && link(at, "current") == "9.9.9") {
+                Files.delete(current)
+                Files.createSymbolicLink(current, Path.of(INSTALLED))
+                Files.delete(at.resolve("share/releases/previous"))
+            }
+            link(at, "current")
+        }
+        val (ok, out) = captured { command(home, release(home), supervised = true).upgrade(listOf("--now")) }
+        assertFalse(ok, out)
+        assertTrue("9.9.9 kept crashing" in out, out)
+        assertEquals(INSTALLED, link(home, "current"))
+        assertTrue(UpgradeLayout(env(home, "")).rejected.has("9.9.9"), out)
+    }
+
     /** Fail-closed boot: a splice.toml the candidate refuses ends the upgrade before anything is activated or
      *  restarted, with the candidate's whole list and the old release still the live one. */
     @Test

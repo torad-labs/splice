@@ -175,6 +175,22 @@ class UpstreamPoolsTest {
     }
 
     @Test
+    fun `a live start that lifts the per-upstream cap lifts it on the pools already made`() = runTest {
+        answers["http://10.0.0.21:8080/health"] = 200
+        answers["http://10.0.0.22:8080/health"] = 200
+        val pools = pools()
+        pools.capEach(1)
+        val pool = checkNotNull(pools.of("box", box, ready) { emptyMap() })
+        val held = listOf(checkNotNull(pool.lease()), checkNotNull(pool.lease()))
+        assertNull(pool.lease())
+
+        pools.capEach(0)
+        val third = checkNotNull(pool.lease()) { "the pool kept the cap it was made with" }
+        assertEquals(listOf(2, 1), pool.readings().map { it.inflight })
+        (held + third).forEach { it.release() }
+    }
+
+    @Test
     fun `a provider that is one server has no pool, and no row in the upstream list`() = runTest {
         val pools = pools()
         val one = box.copy(baseUrl = "http://10.0.0.9:8080/v1", upstreams = emptyList())
@@ -308,6 +324,29 @@ class UpstreamPoolsTest {
         val empty = checkNotNull(pools.modelSnapshot("box"))
         assertEquals(emptyList<String>(), empty.members.single().models?.map { it.id })
         assertTrue(empty.translatedCandidates("old")?.isEmpty == true)
+    }
+
+    @Test
+    fun `a ready server whose first model lists fail is asked again within seconds, then once a minute`() = runTest {
+        val pools = pools()
+        val member = box.upstreams.first()
+        val url = "${member.base}/models"
+        answers[member.healthUrl] = 200
+        var lists = 0
+        listings[url] = {
+            lists++
+            if (lists < 3) LocalHttpReply(503, "") else LocalHttpReply(200, """{"data":[{"id":"ready"}]}""")
+        }
+        pools.of("box", box.copy(upstreams = listOf(member)), ready) { emptyMap() }
+        assertNull(checkNotNull(pools.modelSnapshot("box")).members.single().models)
+
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals(listOf("ready"), checkNotNull(pools.modelSnapshot("box")).models.map { it.id })
+
+        advanceTimeBy(59_000)
+        runCurrent()
+        assertEquals(3, lists, "a member with a list is asked once a minute")
     }
 
     @Test

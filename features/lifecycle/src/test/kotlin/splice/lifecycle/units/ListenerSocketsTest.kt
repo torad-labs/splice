@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.ServerAddress
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -113,6 +114,41 @@ class ListenerSocketsTest {
         )
         assertFalse(Files.exists(manager.data.resolve(KIMI_SOCKET)), "the removed head's socket is still laid")
         assertTrue("ListenStream=127.0.0.1:3199" in laid(CLAUDEX_SOCKET), "the moved head is not on its new port")
+    }
+
+    @Test
+    fun `a restart knows beforehand whether handing the ports over stops the daemon`() {
+        manager.activate(DAEMON_UNIT_NAME)
+        assertTrue(sockets().stopsDaemon(DAEMON_UNIT_NAME, LISTENER_TARGETS), "systemd holds no port yet")
+        assertFalse(sockets().stopsDaemon("other-daemon.service", LISTENER_TARGETS), "another unit's sockets stay")
+        val inside = ListenerSockets(units(), out) { "0::/user.slice/app.slice/$DAEMON_UNIT_NAME\n" }
+        assertFalse(inside.stopsDaemon(DAEMON_UNIT_NAME, LISTENER_TARGETS), "a restart in the unit keeps the ports")
+
+        handedOver(LISTENER_TARGETS)
+        assertFalse(sockets().stopsDaemon(DAEMON_UNIT_NAME, LISTENER_TARGETS), "systemd holds every port")
+
+        val moved = LISTENER_TARGETS + ("head-claudex" to ListenerSocketTarget(3199))
+        assertTrue(sockets().stopsDaemon(DAEMON_UNIT_NAME, moved), "a moved head's port is still the daemon's")
+        assertTrue(sockets().stopsDaemon(DAEMON_UNIT_NAME, LISTENER_TARGETS - "head-claudex"), "a removed head")
+    }
+
+    /** Only a restart outside the unit can lay the socket again, so one inside it must leave the daemon serving. */
+    @Test
+    fun `a restart inside the unit is refused when the next daemon would refuse the server's socket`() {
+        val held = LISTENER_TARGETS + ("server" to ListenerSocketTarget(3443))
+        handedOver(held)
+        val inside = ListenerSockets(units(), out) { "0::/user.slice/app.slice/$DAEMON_UNIT_NAME\n" }
+        val moved = ServerAddress("0.0.0.0", 3443)
+
+        val why = inside.refusal(DAEMON_UNIT_NAME, moved)
+        assertTrue(why != null && "[server] listen names 0.0.0.0" in why && "on 127.0.0.1" in why, "$why")
+
+        assertNull(sockets().refusal(DAEMON_UNIT_NAME, moved), "a terminal's restart lays the socket again")
+        assertNull(inside.refusal("other-daemon.service", moved), "another unit's daemon is handed no splice socket")
+        for (host in listOf("127.0.0.1", "localhost")) {
+            assertNull(inside.refusal(DAEMON_UNIT_NAME, ServerAddress(host, 3443)), "boot accepts $host on 127.0.0.1")
+        }
+        assertNull(inside.refusal(DAEMON_UNIT_NAME, null), "with no [server], boot leaves the socket to systemd")
     }
 
     @Test

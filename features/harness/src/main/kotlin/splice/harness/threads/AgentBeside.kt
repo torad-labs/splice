@@ -106,13 +106,18 @@ internal class AgentBeside(
         val work = working[call.key]
         // work under way here is owed whatever this request is offered: only a lost one looks its tool up again
         if (work != null) {
-            return answers.held(work.asked, on, work.voices) { work.answered.await() }
-                .also { working.remove(call.key, work) }
+            return try {
+                answers.held(work.asked, on, work.voices) { work.answered.await() }
+            } finally {
+                // work that ended, failed work too, is not waited for again; work this request left under way is
+                if (work.answered.isCompleted) working.remove(call.key, work)
+            }
         }
         val handedOn = handedOn(session, call, on)
         if (handedOn != null) return Answered.Results(handedOn.beside.mapNotNull { it.block })
         val asked = asked(call, on) ?: return null
-        return answers.answered(asked, asked.map { Settled.Failed(LOST) })
+        val why = if (call.worker == owners.self) ENDED_UNANSWERED else LOST
+        return answers.answered(asked, asked.map { Settled.Failed(why) })
     }
 
     /** [call] with the results its record holds, waited for while another daemon still works it: the one this daemon
@@ -189,4 +194,7 @@ private const val HANDED_ON_POLL_MS = 100L
 
 /** why: what the model is told of a call whose worker's run did not outlive a restart of the daemon. */
 private const val LOST = "its work was lost when splice restarted"
+
+/** why: and of one this daemon was working that ended with no answer. */
+private const val ENDED_UNANSWERED = "its work ended without an answer"
 private const val INPUT = "input"

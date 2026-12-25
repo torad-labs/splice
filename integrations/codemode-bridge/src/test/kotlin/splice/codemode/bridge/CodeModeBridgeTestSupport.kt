@@ -9,6 +9,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.io.TempDir
 import splice.codemode.bridge.state.lease.CodeModeCellLease
+import splice.codemode.bridge.state.lease.CodeModeOwnerExit
 import splice.codemode.bridge.state.lease.CodeModeSessionAlive
 import splice.codemode.bridge.stream.CodeModeUpstreamPost
 import splice.codemode.bridge.stream.CodeModeUpstreamPosts
@@ -80,6 +81,9 @@ abstract class CodeModeBridgeTestSupport {
     protected val logLines: MutableList<String> = Collections.synchronizedList(mutableListOf<String>())
     protected val deadSessions = mutableSetOf<String>()
 
+    /** Sessions whose process was seen, and whether it has exited since. */
+    protected val exitedSessions = mutableMapOf<String, Boolean>()
+
     /** The code-mode state [bridge] keeps: one file per conversation (V4-340). */
     protected val stateFiles by lazy { CodeModeStateFiles(tempDir.resolve("code-mode")) }
 
@@ -103,7 +107,12 @@ abstract class CodeModeBridgeTestSupport {
             clock = clock,
             log = LogSink { logLines += it },
             cellLease = CodeModeCellLease(
-                sessionAlive = CodeModeSessionAlive { id -> if (id in deadSessions) false else null },
+                sessionAlive = object : CodeModeSessionAlive {
+                    override fun invoke(sessionId: String): Boolean? = false.takeIf { sessionId in deadSessions }
+
+                    override fun owner(sessionId: String): CodeModeOwnerExit? =
+                        CodeModeOwnerExit { exitedSessions.getValue(sessionId) }.takeIf { sessionId in exitedSessions }
+                },
                 clock = ElapsedClock(clock::millis),
             ),
         ),

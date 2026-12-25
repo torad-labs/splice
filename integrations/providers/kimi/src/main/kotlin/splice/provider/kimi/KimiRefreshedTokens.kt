@@ -71,8 +71,6 @@ internal class KimiAuthStore(
                 "expiresAtS=$expiresAtS, expiresInS=$expiresInS)"
     }
 
-    internal fun cachedAccess(): String? = cache?.snapshot?.access
-
     internal fun clearCache() {
         cache = null
     }

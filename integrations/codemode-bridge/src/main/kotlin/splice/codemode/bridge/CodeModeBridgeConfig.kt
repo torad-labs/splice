@@ -15,9 +15,6 @@ import java.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 
-// why: the legacy bridge bounds a single source independently of the native protocol's frame limit.
-private const val DEFAULT_MAX_SOURCE_CHARS: Int = 65_536
-
 // why: client-visible legacy output stays within the existing one-megacharacter bridge contract.
 private const val DEFAULT_MAX_OUTPUT_CHARS: Int = 1_048_576
 
@@ -55,10 +52,9 @@ public data class CodeModeRetention(
     internal val cacheBytes: Long get() = if (durableCache) bytes else Long.MAX_VALUE
 }
 
-/** The per-script bounds code mode enforces: source and output size, plus optional call and round counts;
- *  protocol frame bytes still bound every step. */
+/** The per-script bounds code mode enforces: output size, plus optional call and round counts; protocol frame
+ *  bytes still bound every step, the script itself included. */
 public data class CodeModeScriptBounds(
-    val maxSourceChars: Int = DEFAULT_MAX_SOURCE_CHARS,
     val maxOutputChars: Int = DEFAULT_MAX_OUTPUT_CHARS,
     val maxCalls: Int? = null,
     val maxRounds: Int? = null,

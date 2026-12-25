@@ -102,7 +102,7 @@ internal class ManagedHeadFactory(
     /** Shared live account pools, quota trackers, holds, cooldowns and pollers keyed by provider + credential owners,
      *  so a legacy head and the gateway's provider runtime over the same accounts share one live pool while keeping
      *  their per-key usage/perf/economics books separate. */
-    private val sharedPools = SharedPools(SharedHoldMigration(providerHolds), accountOrders)
+    private val sharedPools = SharedPools(SharedHoldMigration(providerHolds), accountOrders, accountPins)
 
     /** The keys whose kept files have been swept this daemon life, once each, before the first provider is built. */
     private val swept = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -162,7 +162,7 @@ internal class ManagedHeadFactory(
                 HeadAccountMembership(key, wired, owner, quota, providerAssembly, providerHolds, sharedPools)
             } else {
                 wired.accountSource?.let { source ->
-                    ProviderAccountMembership(ctx, source, owner, quota, providerStores, providerHolds, log)
+                    ProviderAccountMembership(ctx, source, owner, quota, providerStores, sharedPools, log)
                 }
             }
         }

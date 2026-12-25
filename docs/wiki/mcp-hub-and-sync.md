@@ -52,7 +52,10 @@ A hosted server runs in your home directory unless its [installed service](#inst
 
 - Hosted servers start on first use. One with no open notification stream and no request for `mcpIdleTimeoutMs` (30 minutes by default) is closed at the next idle sweep.
 - When a new server would exceed `mcpMaxServers` under `[defaults]` (32 by default, or `SPLICE_MCP_MAX_SERVERS`), the longest-idle server without an open stream is evicted. If every server is busy, the new one is refused with "MCP host at capacity".
-- A forwarded request that gets no answer within `mcpRequestTimeoutMs` (30 minutes by default) fails in words. A server that cannot answer its initialize handshake within `mcpInitializeTimeoutMs` (60 seconds by default) is not hostable.
+- A forwarded request that gets no answer within `mcpRequestTimeoutMs` (30 minutes by default) fails in words, and splice tells the server to cancel it. A server that cannot answer its initialize handshake within `mcpInitializeTimeoutMs` (60 seconds by default) is not hostable.
+- Each entry splice writes for Claude Code carries the same time as its `timeout`, so Claude Code waits as long as splice does instead of giving up after 60 seconds. It ends the whole call at that time, even one that still reports progress. An entry is written at launch, so a new value reaches a running session after its next launch.
+- A long tool call does not look stalled to its client: splice begins the answer as an event stream while the tool still works, and sends a sign of life every 15 seconds. A client that takes only JSON gets one JSON answer at the end.
+- One answer from a hosted server can be up to 64 MiB. A larger one fails that call alone.
 - A crash fails pending calls; the next call restarts the server. A child that lived under 30 seconds counts as a crash. One crash respawns at once. Two in a row start a wait of five seconds that doubles (5, 10, 20, 40) to a cap of 60 seconds, and calls during the wait fail with "hosted MCP server 'name' keeps crashing (N times); next restart in S s".
 - Settings' **Test** (`POST /api/mcp/<name>/test`) starts the server if it is not running, initializes it as a client would, and waits up to 10 seconds for its tool list. It answers `{ok, started, round_trip_ms, tools?, error?, kind?}`, where `kind` is `timeout`, `spawn`, `unshared` or `other`.
 
@@ -92,7 +95,7 @@ Related host knobs (all under `[defaults]`, see [Configuration Reference](config
 | --- | --- | --- | --- |
 | `mcpMaxServers` | 32 | `SPLICE_MCP_MAX_SERVERS` | Most hosted MCP server processes at once |
 | `mcpIdleTimeoutMs` | 1800000 | `SPLICE_MCP_IDLE_TIMEOUT_MS` | Idle time before a hosted server with no open stream is closed |
-| `mcpRequestTimeoutMs` | 1800000 | `SPLICE_MCP_REQUEST_TIMEOUT_MS` | How long one forwarded request may wait |
+| `mcpRequestTimeoutMs` | 1800000 | `SPLICE_MCP_REQUEST_TIMEOUT_MS` | How long one forwarded request may wait, in splice and in Claude Code |
 | `mcpInitializeTimeoutMs` | 60000 | `SPLICE_MCP_INITIALIZE_TIMEOUT_MS` | The child's initialize handshake budget |
 | `mcpSlice` | `app-mcp.slice` | `SPLICE_MCP_SLICE` | The systemd slice hosted servers are spawned into (restart) |
 

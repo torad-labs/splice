@@ -43,17 +43,19 @@ internal object AccountAvailability {
                 (heldForSelection(account, model) || account.cooldown.providerUnavailableForMs() > 0L)
         }.sortedBy { blockedUntil(it, at, model) ?: Long.MAX_VALUE }
 
-    /** Held only by the provider's short rate limit, its plan named spent by neither a hold nor a full reading: admission
-     *  waits that hold out on the same login (CredentialHoldAdmission), so it is no exhausted login. A pool flipped from
+    /** Its plan named spent by neither a hold nor a full reading. A login the provider limited only for a moment still
+     *  has room: the turn waits that out on it (RetryLimits), so it is no exhausted login. A pool flipped from
      *  such a login to one held on its seven-day window until the next day, and failed turns as every login exhausted
      *  while the first had plan room (claude-splice, Oct 13). */
     fun planRoom(account: PoolAccount, at: Long, model: String? = null): Boolean =
         !account.quotaHeld && account.cooldown.planHold.live(model) == null && !fullReading(account, at)
 
+    /** What keeps a login from a turn: the provider's own long pushback on it, its reading held, or a plan window named
+     *  spent. The horizon a short limit arms (RateLimitCooldown.remainingMs) is no hold: an overload arms it too, and
+     *  the turn waits it out on the login, whose cache is worth more than the seconds. */
     private fun heldForSelection(account: PoolAccount, model: String?): Boolean =
         account.cooldown.unavailableForMs() > 0L || account.quotaHeld ||
-            account.cooldown.planHold.live(model) != null ||
-            (account.cooldown.rateLimitReply != null && account.cooldown.remainingMs() > 0L)
+            account.cooldown.planHold.live(model) != null
 
     /** The login a turn takes from [order], then the one it moves to when that one runs out: the first free login, or
      *  when every one is held, the one whose hold ends soonest. At most two; empty when none could serve. A warm
@@ -90,9 +92,7 @@ internal object AccountAvailability {
         return when {
             credential != null -> credential
             plan != null -> AccountSwitchReason.planLimit(plan.windowWords)
-            account.cooldown.rateLimitReply != null && account.cooldown.remainingMs() > 0L ->
-                AccountSwitchReason.PROVIDER_LIMIT
-            account.cooldown.unavailableForMs() > 0L -> AccountSwitchReason.WAIT_BUDGET
+            account.cooldown.unavailableForMs() > 0L -> AccountSwitchReason.PROVIDER_LIMIT
             else -> AccountSwitchReason.ACCOUNT_UNAVAILABLE_REASON
         }
     }
@@ -170,8 +170,7 @@ internal object AccountAvailability {
         val quotaReset = blocked.takeIf { account.quotaHeld }?.mapNotNull(QuotaWindow::resetsAt)?.maxOrNull()
         // Rank by when selection opens, including local backoff that never became a stored provider reset.
         val cooldown = account.cooldown
-        val shortHold = cooldown.remainingMs().takeIf { cooldown.rateLimitReply != null } ?: 0L
-        val remaining = maxOf(cooldown.providerBackoffMs, cooldown.unavailableForMs(), shortHold)
+        val remaining = maxOf(cooldown.providerBackoffMs, cooldown.unavailableForMs())
         // The pool sampled its wall clock before reading elapsed time. Rebuilding a plan reset
         // from the remaining delay can lose a second between those reads.
         val planReset = cooldown.planHold.live()?.resetEpochSeconds

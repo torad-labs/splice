@@ -1,7 +1,7 @@
 // NEW: server mode (docs/specs/server-mode.md, F3, F4, F5 and F12). The server's operation on one person's own
 // settings, as the CLI asks it through the control plane: their caps (in flight, a minute's turns and a minute's
 // tokens), the upstream they prefer, the team they are on, and the commands they may use. Each is validated here,
-// whichever door asked, and holds from the person's next turn.
+// whichever door asked, and holds from the person's next turn, until it is set again or taken back.
 package splice.server.routes
 
 import io.ktor.http.HttpStatusCode
@@ -37,23 +37,35 @@ public class PersonApi(
      *  names for [person] and answers their settings as they now stand. An in-flight or per-minute cap is 0 (no cap) or
      *  more, and a token cap a whole number above 0; an upstream is one this server's providers list, or "" for no
      *  preference; a team is any name, or "" for none of their own; commands are "all" or some of the commands this
-     *  server serves. */
+     *  server serves. A null takes the setting back: it is again the server's, or the team's, to say. */
     public suspend fun set(person: String, body: JsonObject?, actor: String = CONTROL_ACTOR): ServerAnswer {
         val who = ServerOwnerIds.read(person)
             ?: return refused("person must be an email or a plain owner ID such as docs-bot")
-        val grant = body?.get(COMMANDS_FIELD)?.let { commandNames.read(it, everyAllowed = true) }
-        val change = PersonSettings(
-            cap(body?.get(INFLIGHT_FIELD)),
-            cap(body?.get(RPM_FIELD)),
-            cap(body?.get(TPM_FIELD))?.takeIf { it > 0 },
-            name(body?.get(UPSTREAM_FIELD)),
-            name(body?.get(TEAM_FIELD)),
+        val asked = body.orEmpty()
+        val grant = given(asked, COMMANDS_FIELD)?.let { commandNames.read(it, everyAllowed = true) }
+        val read = PersonSettings(
+            cap(asked[INFLIGHT_FIELD]),
+            cap(asked[RPM_FIELD]),
+            cap(asked[TPM_FIELD])?.takeIf { it > 0 },
+            name(asked[UPSTREAM_FIELD]),
+            name(asked[TEAM_FIELD]),
             (grant as? GrantReading.Granted)?.grant,
         )
-        val why = (grant as? GrantReading.Refused)?.why ?: whyNot(body, change)
+        val why = (grant as? GrantReading.Refused)?.why ?: whyNot(asked, read)
         if (why != null) return refused(why)
-        return people.set(who, change)?.let { confirmed(who, it, actor) } ?: ServerStateWrite.retired
+        val now = people.set(who) { had -> changed(had, read, asked.keys) } ?: return ServerStateWrite.retired
+        return confirmed(who, now, actor)
     }
+
+    /** The settings a person [had] with each one [asked] names as the request gave it, null where it took it back. */
+    private fun changed(had: PersonSettings, read: PersonSettings, asked: Set<String>): PersonSettings = PersonSettings(
+        if (INFLIGHT_FIELD in asked) read.inflight else had.inflight,
+        if (RPM_FIELD in asked) read.rpm else had.rpm,
+        if (TPM_FIELD in asked) read.tpm else had.tpm,
+        if (UPSTREAM_FIELD in asked) read.upstream else had.upstream,
+        if (TEAM_FIELD in asked) read.team else had.team,
+        if (COMMANDS_FIELD in asked) read.commands else had.commands,
+    )
 
     private suspend fun confirmed(who: String, now: PersonSettings, actor: String): ServerAnswer {
         log("[server] settings of ${LogSafe.str(who)} changed\n")
@@ -70,28 +82,25 @@ public class PersonApi(
         return ServerAnswer.Done(HttpStatusCode.OK, reply)
     }
 
-    /** Why [body] cannot set [change], as it read: nothing named, a cap or a team that is none, or no such upstream;
-     *  null when it can. */
-    private fun whyNot(body: JsonObject?, change: PersonSettings): String? {
-        val inflight = body?.get(INFLIGHT_FIELD)
-        val rpm = body?.get(RPM_FIELD)
-        val tpm = body?.get(TPM_FIELD)
-        val upstream = body?.get(UPSTREAM_FIELD)
-        val team = body?.get(TEAM_FIELD)
-        return when {
-            listOfNotNull(inflight, rpm, tpm, upstream, team, body?.get(COMMANDS_FIELD)).isEmpty() ->
-                "name at least one setting: inflight, rpm, tpm, upstream, team or commands"
-            unread(inflight, change.inflight) || unread(rpm, change.rpm) ->
-                "inflight and rpm must each be a whole number, 0 (no cap) or more"
-            unread(tpm, change.tpm) -> "tpm must be a whole number of tokens a minute, 1 or more"
-            team != null && change.team == null -> "team must be a name, or \"\" for none of their own"
-            upstream != null -> notAnUpstream(change.upstream)
-            else -> null
-        }
+    /** Why the settings [asked] cannot be set as they were [read]: nothing named, a cap or a team that is none, or no
+     *  such upstream; null when they can. */
+    private fun whyNot(asked: Map<String, JsonElement>, read: PersonSettings): String? = when {
+        SETTINGS.none { it in asked } -> "name at least one setting: inflight, rpm, tpm, upstream, team or commands"
+        unread(asked, INFLIGHT_FIELD, read.inflight != null) || unread(asked, RPM_FIELD, read.rpm != null) ->
+            "inflight and rpm must each be a whole number, 0 (no cap) or more"
+        unread(asked, TPM_FIELD, read.tpm != null) -> "tpm must be a whole number of tokens a minute, 1 or more"
+        unread(asked, TEAM_FIELD, read.team != null) -> "team must be a name, or \"\" for none of their own"
+        given(asked, UPSTREAM_FIELD) != null -> notAnUpstream(read.upstream)
+        else -> null
     }
 
-    /** Whether a cap was [asked] and could not be [read] as one. */
-    private fun unread(asked: JsonElement?, read: Int?): Boolean = asked != null && read == null
+    /** Whether [asked] gives [field] a value that was not [read] as one. */
+    private fun unread(asked: Map<String, JsonElement>, field: String, read: Boolean): Boolean =
+        given(asked, field) != null && !read
+
+    /** The value [asked] gives [field]; null when it names none, or takes the setting back. */
+    private fun given(asked: Map<String, JsonElement>, field: String): JsonElement? =
+        asked[field].takeUnless { it is JsonNull }
 
     private fun cap(value: JsonElement?): Int? =
         (value as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it >= 0 }
@@ -126,6 +135,9 @@ private const val TEAM_FIELD = "team"
 private const val INFLIGHT_FIELD = "inflight"
 private const val RPM_FIELD = "rpm"
 private const val TPM_FIELD = "tpm"
+
+private val SETTINGS =
+    listOf(INFLIGHT_FIELD, RPM_FIELD, TPM_FIELD, UPSTREAM_FIELD, TEAM_FIELD, COMMANDS_FIELD)
 
 /** The field a team's and a person's commands are set and answered in (F12). */
 internal const val COMMANDS_FIELD: String = "commands"

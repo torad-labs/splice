@@ -18,6 +18,8 @@ const row = (turn: string, agoMin: number, over: Record<string, unknown> = {}) =
 const ROWS: Record<string, unknown[]> = {
   acme: [
     row("t-plan", 2, { cost_usd: null, plan_value_usd: 1.25, cost_reason: "plan", account_label: "Harbor work", admit_held_ms: 900, inflight: 21 }),
+    row("t-fast", 3, { speed: "fast", speed_asked: "fast" }),
+    row("t-slower", 4, { speed: "standard", speed_asked: "ultrafast" }),
     row("t-429", 5, { outcome: "error:rate-limited", out_tokens: 0, first_byte: null }),
   ],
 };
@@ -63,7 +65,7 @@ const glass = (page: Page) => page.locator(".lens:not([hidden])");
 test("the latest requests read in the page's words, each under its provider's name and never its head's", async () => {
   const page = await at();
   try {
-    await expect(page.locator(".rw")).toHaveCount(2);
+    await expect(page.locator(".rw")).toHaveCount(4);
     await expect(page.locator(".rw.is-bad")).toContainText("Rate limited");
     await page.locator(".rw.is-bad").click();
     await expect(glass(page).locator(".lx-kv div", { hasText: "Provider" })).toContainText("Claude");
@@ -85,6 +87,20 @@ test("a request's glass says what it was worth on a plan, how long it waited in 
     await page.close();
   }
 }, 30_000);
+
+test("a request's glass says the speed it was served at, and the one asked for when that differs", async () => {
+  for (const [turn, speed] of [["t-fast", "Fast"], ["t-slower", "Standard, asked for Ultrafast"], ["t-plan", null]] as const) {
+    const page = await at(`#request=${turn}`);
+    try {
+      await expect(glass(page)).toContainText("Provider");
+      const line = glass(page).locator(".lx-kv > div").filter({ has: page.getByText("Speed", { exact: true }) });
+      if (speed) await expect(line.locator("b")).toHaveText(speed);
+      else await expect(line).toHaveCount(0);
+    } finally {
+      await page.close();
+    }
+  }
+}, 40_000);
 
 test("the full request is read only once opened, and each body only once pressed", async () => {
   const page = await at("#request=t-plan");

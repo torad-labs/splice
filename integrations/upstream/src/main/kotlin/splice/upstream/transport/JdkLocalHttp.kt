@@ -17,6 +17,9 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 
@@ -29,14 +32,16 @@ public class JdkLocalHttp(
     private val headers: Map<String, String> = emptyMap(),
     private val client: HttpClient =
         HttpClients().jdk(Duration.ofSeconds(LocalRuntimeTiming().connectTimeoutSeconds())),
-    /** How long one request may take to answer; null bounds it by its URL, as every probe always was. */
+    /** How long one request may take to answer whole, headers and body; null bounds it by its URL, as every probe
+     *  always was. */
     private val timeout: Duration? = null,
     private val unreachableEndpoints: MutableSet<String> = ConcurrentHashMap.newKeySet(),
 ) : LocalHttp {
     private val timing = LocalRuntimeTiming()
 
     // A failed probe request IS the runtime being unreachable, which LocalHttp's null return spells: a transport
-    // failure, a URL no request can be built for, or an interrupt. Anything else propagates.
+    // failure, an answer that did not come whole in time, a URL no request can be built for, or an interrupt.
+    // Anything else propagates.
     override fun invoke(method: String, url: String, body: String?): LocalHttpReply? = try {
         send(method, url, body).also { unreachableEndpoints.remove(endpointKey(url)) }
     } catch (failure: ConnectException) {
@@ -47,6 +52,9 @@ public class JdkLocalHttp(
         null
     } catch (failure: IOException) {
         HandledFailures.record("provider.local_http.send", failure)
+        null
+    } catch (failure: TimeoutException) {
+        HandledFailures.record("provider.local_http.unfinished_answer", failure)
         null
     } catch (failure: URISyntaxException) {
         HandledFailures.record("provider.local_http.parse_url", failure)
@@ -91,21 +99,31 @@ public class JdkLocalHttp(
         }
     }
 
+    /** One exchange, bounded whole: Java 21's request timeout ends at the headers, so a server that sent them and then
+     *  stopped sending its body held its caller, a head being built included, for good. */
     private fun send(method: String, url: String, body: String?): LocalHttpReply {
-        val reply = client.send(request(method, url, body), HttpResponse.BodyHandlers.ofString())
+        val answer = client.sendAsync(request(method, url, body), HttpResponse.BodyHandlers.ofString())
+        val reply = try {
+            answer.get(limit(url).toMillis(), TimeUnit.MILLISECONDS)
+        } catch (failure: ExecutionException) {
+            throw checkNotNull(failure.cause) { "a failed exchange names no cause: $failure" }
+        } finally {
+            // Closes the connection of an exchange the time or an interrupt ended; an answered one is past cancelling.
+            val _ = answer.cancel(true)
+        }
         return LocalHttpReply(reply.statusCode(), reply.body())
     }
 
+    /** Only the live turn may take minutes; a probe POST (Ollama /api/show) is bounded like a GET, so a wedged runtime
+     *  cannot hold head assembly for 120 s per model. A caller that names its own deadline (a completion readiness
+     *  probe) gets that one. */
+    private fun limit(url: String): Duration = timeout ?: Duration.ofSeconds(
+        if (url.endsWith(LIVE_PATH)) timing.liveTimeoutSeconds() else timing.probeTimeoutSeconds(),
+    )
+
     private fun request(method: String, url: String, body: String?): HttpRequest {
         val builder = HttpRequest.newBuilder(URI(url))
-            // Only the live turn may take minutes; a probe POST (Ollama /api/show) is bounded
-            // like a GET, so a wedged runtime cannot hold head assembly for 120 s per model.
-            // A caller that names its own deadline (a completion readiness probe) gets that one.
-            .timeout(
-                timeout ?: Duration.ofSeconds(
-                    if (url.endsWith(LIVE_PATH)) timing.liveTimeoutSeconds() else timing.probeTimeoutSeconds(),
-                ),
-            )
+            .timeout(limit(url))
             .header("Content-Type", "application/json")
         headers.forEach { (name, value) -> builder.header(name, value) }
         return builder

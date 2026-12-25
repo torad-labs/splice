@@ -60,7 +60,7 @@ internal class HandoverExecutor(
      *  and `/exit` typed in the pane's turn, refused when anything was given to the session since the press came or
      *  it runs a turn the move did not stop, and nothing else is typed there until the client has left: a message
      *  that landed after `/exit` would reach the shell it leaves in front. A client that does not leave in time keeps
-     *  the pane marked (PR #247's reviews). */
+     *  the pane marked (PR #247's reviews), unless it is stopped at a question. */
     private suspend fun handOver(
         driving: SessionDriver,
         pane: SessionPane,
@@ -69,6 +69,7 @@ internal class HandoverExecutor(
         ask: MoveAsk,
     ): JsonReply {
         if (move.working) stopTurn(driving, pane, move, ask)?.let { return it }
+        asking(driving, pane, move)?.let { return it }
         val exit = object : PaneTurns.Exit {
             override val process = move.process
 
@@ -108,6 +109,8 @@ internal class HandoverExecutor(
 
             override suspend fun left(): Boolean = handover.left(move.session, pid, EXIT_SECONDS)
 
+            override fun asks(): Boolean = drive.asks(driving, pane)
+
             override fun stayed(): JsonReply = Refusals.reply(
                 HttpStatusCode.GatewayTimeout,
                 "its client did not exit within ${EXIT_SECONDS}s, so nothing was started on ${move.head}",
@@ -131,6 +134,17 @@ internal class HandoverExecutor(
         }
         return null
     }
+
+    /** The refusal when the client is stopped at a question on its screen, such as one an earlier `/exit` left there:
+     *  another `/exit` would take its focused answer, which is the person's to choose. A pane still being left is not
+     *  refused, since nothing is typed there and the wait that follows is what ends its mark ([PaneTurns.leave]). */
+    private fun asking(driving: SessionDriver, pane: SessionPane, move: Move): JsonReply? =
+        drive.turns.ending(pane, move.session, again(driving, move)) {
+            Refusals.reply(
+                HttpStatusCode.Conflict,
+                "it is waiting on an answer, so nothing was started on ${move.head}; answer it before moving it",
+            ).takeIf { drive.asks(driving, pane) }
+        }
 
     /** Why the move stops in its pane's turn before a key goes, or null: anything given to the session since the
      *  press came, or a running client other than [Move.process], the one the move read, such as the same session

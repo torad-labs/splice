@@ -73,6 +73,28 @@ class SessionWakeFaultsTest {
     }
 
     @Test
+    fun `sends that never get a clear answer do not take the turns of the other sessions`() = runTest {
+        val rig = rig("stuck 1", "stuck 2", "healthy")
+        listOf("stuck 1", "stuck 2").forEach { rig.seatd.answers[it] = WakeAnswer.Unsure("the answer was lost") }
+        val wake = rig.wake(backgroundScope)
+        wake.start()
+        pass(2 * MINUTE)
+        assertEquals(listOf("healthy"), rig.woken)
+
+        pass(10 * MINUTE)
+        rig.stopped("later", atMs = 2_000 + testScheduler.currentTime)
+        rig.serving += "later"
+        pass(2 * MINUTE)
+        assertEquals(listOf("healthy", "later"), rig.woken)
+
+        rig.seatd.answers.clear()
+        pass(3 * MINUTE)
+        assertEquals(setOf("healthy", "later", "stuck 1", "stuck 2"), rig.woken.toSet())
+        assertEquals(4, rig.seatd.keys.toSet().size)
+        wake.stop()
+    }
+
+    @Test
     fun `a daemon that ended between writing the send down and its answer repeats it under the same key`() = runTest {
         val rig = rig("a")
         rig.seatd.answer = WakeAnswer.Unsure("the daemon ended")

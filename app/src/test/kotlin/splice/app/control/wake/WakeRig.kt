@@ -30,6 +30,9 @@ import java.nio.file.Path
 internal const val HEAD = "test"
 internal const val STOPPED = 1_000L
 
+/** The model every made-up conversation names, unless a test says otherwise. */
+internal const val MODEL = "made-up"
+
 /** How a Claude Desktop session is registered: on a door, with no head of its own. */
 private val DOOR = SessionRoute.Door(LaunchDoor("claude", "http://127.0.0.1:1/desktop", null))
 
@@ -39,6 +42,9 @@ internal class FakeSeatd : WakeSender {
     val seats = mutableMapOf<String, Seat>()
     val whileAsked = mutableMapOf<String, Runnable>()
     var answer: WakeAnswer = WakeAnswer.Taken
+
+    /** What it answers for one seat, where that differs. */
+    val answers = mutableMapOf<String, WakeAnswer>()
 
     /** Every message handed over, taken or not. */
     val texts = mutableListOf<Pair<String, String>>()
@@ -51,8 +57,9 @@ internal class FakeSeatd : WakeSender {
     override suspend fun send(seat: String, key: String, text: String): WakeAnswer {
         keys += key
         texts += seat to text
-        if (answer == WakeAnswer.Taken) sent += seat to text
-        return answer
+        val said = answers[seat] ?: answer
+        if (said == WakeAnswer.Taken) sent += seat to text
+        return said
     }
 }
 
@@ -126,6 +133,24 @@ internal class WakeRig(dir: Path, private val clock: WallClock) {
         listed += session(id)
         endings[id] = limit(resetMs, atMs)
         conversations.ends[id] = ConversationEnd(stop(atMs, midWork), null)
+    }
+
+    /** A session past splice whose conversation ends on a limit it met at [atMs]. */
+    fun limited(id: String, atMs: Long, resetMs: Long? = null, answeredAtMs: Long? = null) {
+        live(id)
+        val stop = LimitStop(atMs, LimitWords(resetMs), MODEL, midWork = true, asksPerson = false, answeredAtMs)
+        conversations.ends[id] =
+            ConversationEnd(stop, answeredAtMs?.let { LastAnswer(MODEL, it) }, MetLimit(MODEL, atMs, resetMs))
+    }
+
+    /** A session that answered at [atMs] and stands at no limit. */
+    fun answered(id: String, atMs: Long, model: String = MODEL) {
+        live(id)
+        conversations.ends[id] = ConversationEnd(null, LastAnswer(model, atMs))
+    }
+
+    private fun live(id: String) {
+        if (listed.none { it.sessionId == id }) listed += session(id)
     }
 
     companion object {

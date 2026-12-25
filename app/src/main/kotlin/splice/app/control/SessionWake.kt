@@ -79,8 +79,8 @@ internal class SessionWake(
     private val delivery = WakeDelivery(out, policy.clock, log)
     private val acted = ConcurrentHashMap<String, Long>()
 
-    /** The stop at which a look last found no login serving the session, by session. */
-    private val refused = ConcurrentHashMap<String, Long>()
+    /** When a look last found that the plan would refuse the session again, by session. */
+    private val heldAt = ConcurrentHashMap<String, Long>()
 
     /** What was last logged about a session or a step, so a lasting fault is one line and not one a minute. */
     private val said = ConcurrentHashMap<String, String>()
@@ -123,13 +123,14 @@ internal class SessionWake(
         val now = stopped.look()
         now.forEach { (session, standing) ->
             timers.record(session.id, session.ending)
-            if (standing != HeadStanding.SERVES) refused[session.id] = session.ending.atMs
+            if (standing == HeadStanding.HELD) heldAt[session.id] = policy.clock()
             session.stop?.unknown?.takeIf { session.limited }
                 ?.let { words -> once("the words ${session.id} stopped with", words) }
         }
-        refused.keys.retainAll(now.mapTo(HashSet()) { it.session.id })
+        heldAt.keys.retainAll(now.mapTo(HashSet()) { it.session.id })
         val due = now.mapNotNull { stop -> guarded("the look at ${stop.session.id}") { due(stop) } }
-        queue.offer(delivery.unfinished() + due)
+        // one that did not get through stands last in the queue, so it replaces the same session's fresh ask
+        queue.offer(due + delivery.unfinished())
     }
 
     private fun due(stop: StoppedNow): WakeAsk? {
@@ -158,13 +159,14 @@ internal class SessionWake(
         note = note,
         stoppedAtMs = session.ending.atMs,
         midWork = session.stop?.midWork == true,
+        tooOld = policy.tooOld(session, heldAt[session.id]),
     )
 
     /** Whether the limit [ask] is about is over for [session], and this stop has not been acted on yet. */
     private fun over(ask: WakeAsk, session: StoppedSession, standing: HeadStanding): Boolean =
         policy.ready(ask.head, session, ask.note, acted[ask.session] ?: 0L) &&
             policy.serves(ask.note, standing) &&
-            policy.unhandled(session, ask.note, out.ledger.last(ask.session), refused[ask.session])
+            policy.unhandled(ask, session, out.ledger.last(ask.session))
 
     private suspend fun wake(ask: WakeAsk): Boolean = guarded(ask.session) {
         val due = stillDue(ask)

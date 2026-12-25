@@ -26,12 +26,22 @@ internal class WakeDelivery(
 
     fun drop(session: String) = open.close(session)
 
-    /** Asking seatd takes time, so [due] is asked once more right before the send. True when the session was started,
-     *  or may have been, and the next one waits its turn. */
-    suspend fun take(ask: WakeAsk, due: StillDue): Boolean = when (val seat = out.sender.seat(ask.session)) {
+    /** True when the session was started, or may have been, and the next one waits its turn. */
+    suspend fun take(ask: WakeAsk, due: StillDue): Boolean =
+        ask.tooOld?.let { leave(ask, it) } ?: wake(ask, due)
+
+    /** Asking seatd takes time, so [due] is asked once more right before the send. */
+    private suspend fun wake(ask: WakeAsk, due: StillDue): Boolean = when (val seat = out.sender.seat(ask.session)) {
         is Seat.Found -> due.check(ask)?.let { deliver(it, seat.name) } ?: false
         is Seat.None -> unreached(ask, seat.reason, noWayIn = true)
         is Seat.Unknown -> unreached(ask, seat.reason, noWayIn = false)
+    }
+
+    private fun leave(ask: WakeAsk, reason: String): Boolean {
+        write(ask, WakeAction.LEFT_ALONE, reason)
+        open.close(ask.session)
+        log("[session-wake] left ${LogSafe.str(ask.session)} alone: $reason")
+        return false
     }
 
     private suspend fun deliver(ask: WakeAsk, seat: String): Boolean {

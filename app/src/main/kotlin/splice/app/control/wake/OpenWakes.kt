@@ -16,7 +16,7 @@ internal class OpenWakes(private val clock: WallClock) {
 
     private val open = ConcurrentHashMap<String, Open>()
 
-    fun asks(): List<WakeAsk> = open.values.map(Open::ask)
+    fun asks(): List<WakeAsk> = open.values.map { it.ask.copy(again = true) }
 
     fun close(session: String) {
         open.remove(session)

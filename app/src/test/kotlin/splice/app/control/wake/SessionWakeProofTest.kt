@@ -14,7 +14,6 @@ import splice.sessions.registry.SessionRoute
 import java.nio.file.Path
 
 private const val MINUTE = 60_000L
-private const val MODEL = "made-up"
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionWakeProofTest {
@@ -28,20 +27,6 @@ class SessionWakeProofTest {
     private fun TestScope.pass(ms: Long) {
         advanceTimeBy(ms)
         runCurrent()
-    }
-
-    /** A session past splice whose conversation ends on a limit it met at [atMs]. */
-    private fun WakeRig.limited(id: String, atMs: Long, resetMs: Long? = null, answeredAtMs: Long? = null) {
-        if (listed.none { it.sessionId == id }) listed += WakeRig.session(id)
-        val stop = LimitStop(atMs, LimitWords(resetMs), MODEL, midWork = true, asksPerson = false, answeredAtMs)
-        conversations.ends[id] =
-            ConversationEnd(stop, answeredAtMs?.let { LastAnswer(MODEL, it) }, MetLimit(MODEL, atMs, resetMs))
-    }
-
-    private fun WakeRig.answered(id: String, atMs: Long, model: String = MODEL, route: SessionRoute? = null) {
-        listed.removeIf { it.sessionId == id }
-        listed += if (route == null) WakeRig.session(id) else WakeRig.session(id, route = route)
-        conversations.ends[id] = ConversationEnd(null, LastAnswer(model, atMs))
     }
 
     @Test
@@ -82,7 +67,7 @@ class SessionWakeProofTest {
     }
 
     @Test
-    fun `a wake that met the limit again is repeated once the head was seen refusing and serves again`() = runTest {
+    fun `a wake that met the limit again is not repeated because its head serves, only at a later reset`() = runTest {
         val rig = rig()
         rig.stopped("a")
         rig.serving += "a"
@@ -92,7 +77,7 @@ class SessionWakeProofTest {
         rig.endings["a"] = WakeRig.limit(null, atMs = now())
         rig.conversations.ends["a"] = ConversationEnd(WakeRig.stop(now()), null)
         pass(5 * MINUTE)
-        assertEquals(listOf("a"), rig.woken, "nothing says that the limit it met was over since")
+        assertEquals(listOf("a"), rig.woken)
 
         rig.serving.clear()
         rig.refusing += "a"
@@ -100,6 +85,13 @@ class SessionWakeProofTest {
         rig.refusing.clear()
         rig.serving += "a"
         pass(5 * MINUTE)
+        assertEquals(listOf("a"), rig.woken, "the first wake was sent because the head served, and it was refused")
+
+        rig.endings["a"] = WakeRig.limit(now() + 20 * MINUTE, atMs = now())
+        rig.conversations.ends["a"] = ConversationEnd(WakeRig.stop(now()), null)
+        pass(19 * MINUTE)
+        assertEquals(listOf("a"), rig.woken)
+        pass(2 * MINUTE)
         assertEquals(listOf("a", "a"), rig.woken)
         wake.stop()
     }
@@ -129,7 +121,8 @@ class SessionWakeProofTest {
         val rig = rig()
         rig.limited("a", atMs = 1_500)
         rig.answered("other model", atMs = 200_000, model = "another")
-        rig.answered("other route", atMs = 200_000, route = SessionRoute.Direct)
+        rig.listed += WakeRig.session("other route", route = SessionRoute.Direct)
+        rig.answered("other route", atMs = 200_000)
         val wake = rig.wake(backgroundScope)
         wake.start()
         pass(10 * MINUTE)
@@ -138,7 +131,7 @@ class SessionWakeProofTest {
     }
 
     @Test
-    fun `a wake that met the limit again waits for a newer proof, and the others wait with it`() = runTest {
+    fun `a newer answer of another session wakes the others, not the one refused after its wake`() = runTest {
         val rig = rig()
         rig.limited("a", atMs = 1_500)
         rig.limited("b", atMs = 1_600)
@@ -152,6 +145,13 @@ class SessionWakeProofTest {
         pass(10 * MINUTE)
         assertEquals(listOf("a"), rig.woken)
 
+        rig.answered("other", atMs = now())
+        pass(20 * MINUTE)
+        assertEquals(listOf("a", "b"), rig.woken)
+
+        // its person took it up, it answered and then met the limit again: that is another stop
+        rig.limited("a", atMs = now(), answeredAtMs = now() - 1)
+        pass(4 * MINUTE)
         rig.answered("other", atMs = now())
         pass(2 * MINUTE)
         assertEquals(listOf("a", "b", "a"), rig.woken)

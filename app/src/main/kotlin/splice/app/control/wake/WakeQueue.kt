@@ -15,6 +15,10 @@ internal data class WakeAsk(
     val note: SessionNote,
     val stoppedAtMs: Long,
     val midWork: Boolean,
+    /** Why it is written down and not woken, when its limit has been over for too long. */
+    val tooOld: String? = null,
+    /** Tried before without getting through. */
+    val again: Boolean = false,
 )
 
 /** Checks the session again and acts on it; false when it no longer needs a wake, which costs no slot. */
@@ -22,13 +26,14 @@ internal fun interface WakeNow {
     suspend fun wake(ask: WakeAsk): Boolean
 }
 
-/** Wakes one session per [WAKE_GAP_MS]: those cut in the middle of work first, then those stopped longest. */
+/** Wakes one session per [WAKE_GAP_MS]: those cut in the middle of work first, then those stopped longest. One that did
+ *  not get through before comes after all others, so that a few which never do cannot take every turn. */
 internal class WakeQueue(
     private val scope: CoroutineScope,
     private val waiter: Waiter,
     private val now: WakeNow,
 ) {
-    private val order = compareByDescending(WakeAsk::midWork).thenBy(WakeAsk::stoppedAtMs)
+    private val order = compareBy(WakeAsk::again).thenByDescending(WakeAsk::midWork).thenBy(WakeAsk::stoppedAtMs)
     private val waiting = LinkedHashMap<String, WakeAsk>()
     private var draining = false
 

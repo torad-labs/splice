@@ -5,8 +5,10 @@
 ### Added
 - **Splice wakes the sessions a plan limit stopped.** Once the limit is over, or another login can take over, each
   stopped session is told to continue, through its seatd seat: two a minute, those cut in the middle of work first, and
-  once per stop. A session that went on, was stopped by its person or waits for its person's answer is left alone, and
-  when the limit is back before a session's turn comes, it waits for the next time. As installed, splice only writes
+  once per stop. One that meets the limit again right after its wake is woken a second time only once it has answered
+  since, another login joined, or a later reset that the provider stated has passed. A session that went on, was stopped
+  by its person or waits for its person's answer is left alone, and so is one whose limit was over more than a day ago.
+  When the limit is back before a session's turn comes, it waits for the next time. As installed, splice only writes
   down whom it would wake, in `session-wakes.jsonl` in its state folder; pick **Wake** for **Sessions stopped by a
   limit** under Settings → Usage alerts to send the wakes. Pick it there rather than writing `sessionWake` in
   `splice.toml`: an older Splice refuses a `splice.toml` with a setting it does not know, so

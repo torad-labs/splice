@@ -21,6 +21,7 @@ internal enum class WakeAction(val wire: String) {
     SENDING("sending"),
     WOKEN("woken"),
     UNREACHABLE("could-not-be-woken"),
+    LEFT_ALONE("left-alone"),
 }
 
 /** One stop splice acted on: whose, when it stopped, and what was done when. */

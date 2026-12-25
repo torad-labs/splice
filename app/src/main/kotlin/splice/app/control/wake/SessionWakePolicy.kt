@@ -26,6 +26,10 @@ private val WAITING_FOR_A_TIME = setOf(OutcomeTag.RESTARTED.wire, OutcomeTag.RAT
 // reset lies this long after the wake that met it names another window, which its session may wait for.
 private const val NEXT_WINDOW_MS = 600_000L
 
+// why: whoever left a session standing for more than a day after its limit was over has moved on, and a session opened
+// again only to read it must not start working by itself.
+private const val TOO_OLD_MS = 86_400_000L
+
 /** The notes that say the head serves again now, whatever reset the limit named. */
 private val SERVES_AGAIN = setOf(SessionNote.NEW_LOGIN, SessionNote.FREED)
 
@@ -88,22 +92,30 @@ internal class SessionWakePolicy(
     }
 
     /** Once per stop, whatever ended the turn; a send that got no answer is not done yet. A refusal that followed a
-     *  wake is the same stop until the session has answered again, another login joined, the reset of another window
-     *  ([NEXT_WINDOW_MS]) has passed, or the plan was seen refusing after that stop ([refusedStop], the stop it was
-     *  last seen refusing at) and serves again: a wake that only meets the limit again never loops. */
-    fun unhandled(session: StoppedSession, note: SessionNote, last: WakeLine?, refusedStop: Long?): Boolean = when {
+     *  wake is the same stop until the session itself has answered again, another login joined, or the reset of another
+     *  window ([NEXT_WINDOW_MS]) has passed. That the plan seems to serve again is never enough for a second wake: the
+     *  first one was sent on the same evidence, and the refusal proved it wrong for this session's own login. */
+    fun unhandled(ask: WakeAsk, session: StoppedSession, last: WakeLine?): Boolean = when {
         last == null -> true
         last.stoppedAtMs == session.ending.atMs -> last.unanswered(session.ending.atMs)
-        else -> another(session, note, last.atMs, refusedStop == session.ending.atMs)
+        // [ask] was sent already, and the session has stopped anew since: what let it go on then is used up
+        last.stoppedAtMs == ask.stoppedAtMs -> false
+        // it was not woken for that stop, so one it came to since is its first
+        last.action == WakeAction.LEFT_ALONE -> session.ending.atMs > last.atMs
+        ask.note == SessionNote.NEW_LOGIN -> session.ending.atMs > last.atMs
+        else -> answeredSince(session, last.atMs) || resetSince(session.ending, last.atMs)
     }
 
-    private fun another(session: StoppedSession, note: SessionNote, handledAtMs: Long, refusedSince: Boolean): Boolean {
-        val newer = session.ending.atMs > handledAtMs
+    /** Why the stop is too old to be woken for, or null. Its limit was over at the reset it stated, or, where it stated
+     *  none, at the stop itself, unless the plan was still seen refusing at [heldAtMs]. A missing login ends only when
+     *  one joins, so that wait is never too old. */
+    fun tooOld(session: StoppedSession, heldAtMs: Long?): String? {
+        val until = session.until
+        val overAt = maxOf(until ?: session.ending.atMs, heldAtMs ?: 0L)
         return when {
-            note == SessionNote.NEW_LOGIN -> newer
-            answeredSince(session, handledAtMs) -> true
-            newer && refusedSince && note == SessionNote.FREED -> true
-            else -> resetSince(session.ending, handledAtMs)
+            session.ending.outcome == OutcomeTag.AUTH_MISSING.wire || clock() - overAt <= TOO_OLD_MS -> null
+            until == null -> "it stopped more than a day ago and stated no reset"
+            else -> "its limit was over more than a day ago"
         }
     }
 

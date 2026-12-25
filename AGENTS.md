@@ -15,4 +15,7 @@ Keep the Kotlin structural rules, behavioral suites and byte-exact migration fix
 
 ## Landing
 
-Use short-lived branches off main. PR titles and squash subjects use an allowed Conventional Commit type (tools/gate/src/lib/conventional.ts). The pre-push gate covers Kotlin, Node, release and OSS checks; the full Gradle check runs under JDK 21. Read the actual result, not a filtered pipe. Never weaken a wall or fixture to pass. See .github/CONTRIBUTING.md for commands and release responsibilities. Maintainers cut releases.
+Use short-lived branches off main. PR titles and squash subjects use an allowed Conventional Commit type (tools/gate/src/lib/conventional.ts). Read the actual result, not a filtered pipe. Never weaken a wall or fixture to pass. See .github/CONTRIBUTING.md for commands and release responsibilities. Maintainers cut releases.
+
+- Quick check, while working: `rig-check` on the maintainers' machines. It runs the tests of the modules the change touches on a free machine, and answers at once when any session already checked the same content. Run it once when the change is ready, and again only after a fix.
+- Full check, once per change: the pull request's CI, on every push. It runs everything the change reaches, and `main` then runs the whole repository. Nobody runs the whole suite by hand, here or through `rig run`. The pre-push hook checks publication policy, not the build.

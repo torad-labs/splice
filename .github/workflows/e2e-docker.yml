@@ -1,7 +1,8 @@
 # The Docker E2E in CI: fresh install, modern CLI upgrade from the CDN, and the pre-0.4 installer upgrade
 # from GitHub. All run offline against in-container mocks, using the pinned real Claude Code.
 #
-# PRs run affected journeys in parallel. Main and manual runs share one jar and image.
+# PRs run affected journeys in parallel. Main and manual runs share one jar and image. Main runs nothing when a pull
+# request's run already passed every journey on exactly the same content (`tested`).
 name: e2e-docker
 
 on:
@@ -21,12 +22,52 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A pull request's run tests the merge GitHub makes of it, and main then usually gets exactly that content: the same
+  # git tree, so the same workflow file too. Then the push has nothing left to test, and names that run instead. Whatever
+  # is unclear (no record, an expired one, a fork's, a run that is not green, no answer from the API) leaves `run` empty,
+  # and everything runs.
+  tested:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # the records, and the runs that left them
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - name: Find the pull request run that passed this content
+        id: find
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW: e2e-docker.yml
+        run: |
+          api="repos/$GITHUB_REPOSITORY"
+          tree=$(gh api "$api/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          runs=$(gh api "$api/actions/artifacts?name=tested-$WORKFLOW-$tree&per_page=100" --jq '.artifacts[]
+            | select(.expired == false) | .workflow_run | select(.head_repository_id == .repository_id) | .id')
+          for id in $runs; do
+            run=$(gh api "$api/actions/runs/$id" --jq 'select(.event == "pull_request" and .status == "completed"
+              and .conclusion == "success" and .path == ".github/workflows/" + env.WORKFLOW
+              and .head_repository.id == .repository.id) | .html_url')
+            if [ -n "$run" ]; then
+              echo "Nothing was run again: $run passed exactly this content (tree $tree)." | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "run=$run" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "No pull request run passed exactly this content (tree $tree), so everything runs." | tee -a "$GITHUB_STEP_SUMMARY"
+
   platforms:
     uses: ./.github/workflows/platforms.yml
 
   docker-e2e:
-    needs: platforms
-    if: needs.platforms.outputs.docker != '[]'
+    needs: [platforms, tested]
+    if: >-
+      !cancelled() && needs.platforms.result == 'success' && needs.platforms.outputs.docker != '[]'
+      && !needs.tested.outputs.run
     strategy:
       fail-fast: false
       matrix:
@@ -95,3 +136,35 @@ jobs:
           path: tools/e2e/receipts/
           retention-days: 14
           if-no-files-found: warn
+
+  # What `tested` looks for: an artifact named after this workflow and the content this run passed, left only when every
+  # journey main runs passed, so never by a run whose diff selected none. A failed upload costs a second run on main,
+  # never this one its verdict.
+  record:
+    needs: [platforms, docker-e2e]
+    if: >-
+      !cancelled() && github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && needs.platforms.outputs.docker == '["fresh","upgrade"]' && needs.docker-e2e.result == 'success'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - name: Name the content this run passed
+        id: content
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW: e2e-docker.yml
+        run: |
+          tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          echo "$tree" > "$RUNNER_TEMP/tested"
+          echo "name=tested-$WORKFLOW-$tree" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.content.outputs.name != ''
+        continue-on-error: true
+        with:
+          name: ${{ steps.content.outputs.name }}
+          path: ${{ runner.temp }}/tested
+          overwrite: true
+          retention-days: 7

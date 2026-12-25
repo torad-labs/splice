@@ -6,7 +6,8 @@ package splice.onboarding
 
 /** A refusal decided before the first side effect. */
 internal sealed class AddRefusal {
-    data class KeyTaken(val key: String) : AddRefusal()
+    /** The file holds [key] already, and the add cannot go onto it. */
+    data class Held(val key: String, val problem: AddHeldProblem) : AddRefusal()
 
     /** The operator's file with the new tables appended does not parse; [detail] is SafeFailureText's. */
     data class Unparseable(val detail: String) : AddRefusal()
@@ -25,6 +26,21 @@ internal sealed class AddRefusal {
     data class SecondLogin(val key: String, val provider: String) : AddRefusal()
 }
 
+/** Why an add cannot go onto the provider the file holds under its key. */
+internal sealed class AddHeldProblem {
+    /** It is another provider, or a head an older file still declares. */
+    data object Taken : AddHeldProblem()
+
+    /** It is the provider this add describes, and the add names no model to put on it. */
+    data object NoNewModel : AddHeldProblem()
+
+    /** It declares the model [id] already. */
+    data class ModelTaken(val id: String) : AddHeldProblem()
+
+    /** It does not serve the rows splice.toml declares for it, so a row would not add a model. */
+    data object ModelsNotRows : AddHeldProblem()
+}
+
 /** What makes a row set refusable (AddModelRows.problem), or a prompted window that never became valid. */
 internal sealed class AddModelProblem {
     data object None : AddModelProblem()
@@ -39,11 +55,15 @@ internal sealed class AddModelProblem {
     data class PromptedWindow(val id: String) : AddModelProblem()
 }
 
+/** What both surfaces say of a provider whose models are not its rows. */
+private const val NOT_ROWS =
+    "serves the models its server lists, or the one it pins, and not a list in splice.toml, so there is none to add to"
+
 internal class AddRefusalText {
 
     /** The CLI's sentence, printed after `splice add: `. */
     fun cli(r: AddRefusal): String = when (r) {
-        is AddRefusal.KeyTaken -> "'${r.key}' is already in splice.toml; pick another --name"
+        is AddRefusal.Held -> "'${r.key}' " + cliHeld(r.problem)
         is AddRefusal.Unparseable -> "the candidate topology does not parse: ${r.detail}"
         is AddRefusal.NameRequired -> "--name is required for '${r.profile}' (lowercase letters, digits, dashes)"
         is AddRefusal.BaseUrlRequired -> "--base-url is required for '${r.profile}'"
@@ -56,7 +76,7 @@ internal class AddRefusalText {
 
     /** The console form's sentence: no flag, no em-dash. */
     fun console(r: AddRefusal): String = when (r) {
-        is AddRefusal.KeyTaken -> "'${r.key}' is already configured; pick another name."
+        is AddRefusal.Held -> "'${r.key}' " + consoleHeld(r.problem)
         is AddRefusal.Unparseable -> "The new provider does not parse together with your splice.toml: ${r.detail}"
         is AddRefusal.NameRequired -> "'${r.profile}' needs a name: lowercase letters, digits and dashes."
         is AddRefusal.BaseUrlRequired -> "'${r.profile}' needs a base URL."
@@ -68,10 +88,16 @@ internal class AddRefusalText {
 
     /** The editable input an opening refusal names, independent of either surface's sentence. */
     fun field(r: AddRefusal): String? = when (r) {
-        is AddRefusal.KeyTaken, is AddRefusal.NameRequired -> "name"
+        is AddRefusal.Held -> heldField(r.problem)
+        is AddRefusal.NameRequired -> "name"
         is AddRefusal.BaseUrlRequired -> "base_url"
         is AddRefusal.Models -> "models"
         is AddRefusal.Unparseable, AddRefusal.QuotedValue, is AddRefusal.SecondLogin -> null
+    }
+
+    private fun heldField(p: AddHeldProblem): String = when (p) {
+        AddHeldProblem.Taken, AddHeldProblem.NoNewModel -> "name"
+        is AddHeldProblem.ModelTaken, AddHeldProblem.ModelsNotRows -> "models"
     }
 
     /** The CLI's line after the file's path: nothing was written. */
@@ -86,10 +112,18 @@ internal class AddRefusalText {
         is AddWritten.Unreadable -> "$path could not be read again (${r.detail}), so nothing was saved."
     }
 
-    /** add-model's sentence for the same refusal, one for both surfaces: it names no flag and no step. */
-    fun modelStale(path: String, r: AddWritten.Refused): String = when (r) {
-        AddWritten.Changed -> "$path changed while add-model was open, so nothing was saved; add the models again."
-        is AddWritten.Unreadable -> "$path could not be read again (${r.detail}), so nothing was saved."
+    private fun cliHeld(p: AddHeldProblem): String = when (p) {
+        AddHeldProblem.Taken -> "is already in splice.toml; pick another --name"
+        AddHeldProblem.NoNewModel ->
+            "is already in splice.toml; pass --model to add a model to it, or pick another --name"
+        is AddHeldProblem.ModelTaken -> "already has the model '${p.id}' in splice.toml"
+        AddHeldProblem.ModelsNotRows -> NOT_ROWS
+    }
+
+    private fun consoleHeld(p: AddHeldProblem): String = when (p) {
+        AddHeldProblem.Taken, AddHeldProblem.NoNewModel -> "is already configured; pick another name."
+        is AddHeldProblem.ModelTaken -> "already has the model '${p.id}'."
+        AddHeldProblem.ModelsNotRows -> "$NOT_ROWS."
     }
 
     private fun cliModels(p: AddModelProblem): String = when (p) {

@@ -181,14 +181,6 @@
       "features/harness/src/main/kotlin/splice/harness/threads/MessageAssembly.kt",
       "features/turns/src/main/kotlin/splice/head/compact/RecordedAnswer.kt"
     ],
-    "COPY CSI_CUU": [
-      "integrations/terminal/src/main/kotlin/splice/terminal/MultiSelectPrompt.kt",
-      "integrations/terminal/src/main/kotlin/splice/terminal/SelectPrompt.kt"
-    ],
-    "COPY CSI_EL": [
-      "integrations/terminal/src/main/kotlin/splice/terminal/MultiSelectPrompt.kt",
-      "integrations/terminal/src/main/kotlin/splice/terminal/SelectPrompt.kt"
-    ],
     "COPY CYAN": [
       "core/src/main/kotlin/splice/core/terminal/CliStyle.kt",
       "features/usage/src/main/kotlin/splice/usage/statusline/StatuslineRenderer.kt"
@@ -321,10 +313,6 @@
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolSchemaDefPrune.kt",
       "features/turns/src/main/kotlin/splice/head/wire/JsonStringEscaper.kt"
     ],
-    "COPY HINT_GAP": [
-      "integrations/terminal/src/main/kotlin/splice/terminal/MultiSelectPrompt.kt",
-      "integrations/terminal/src/main/kotlin/splice/terminal/SelectPrompt.kt"
-    ],
     "COPY HTTP_OK": [
       "integrations/oauth/src/main/kotlin/splice/oauth/OAuthCallbackPage.kt",
       "features/onboarding/src/main/kotlin/splice/onboarding/AddChecks.kt",
@@ -335,10 +323,6 @@
       "integrations/mcp/src/main/kotlin/splice/control/mcp/McpHost.kt",
       "integrations/upstream/src/main/kotlin/splice/upstream/local/LocalLiveReading.kt",
       "integrations/upstream/src/main/kotlin/splice/upstream/local/LocalRuntimeProbe.kt"
-    ],
-    "COPY INACTIVE_PAD": [
-      "integrations/terminal/src/main/kotlin/splice/terminal/MultiSelectPrompt.kt",
-      "integrations/terminal/src/main/kotlin/splice/terminal/SelectPrompt.kt"
     ],
     "COPY INDEX": [
       "features/harness/src/main/kotlin/splice/harness/threads/MessageAssembly.kt",
@@ -465,10 +449,6 @@
       "features/harness/src/main/kotlin/splice/harness/workers/McpConversation.kt",
       "integrations/mcp/src/main/kotlin/splice/control/mcp/JsonRpcCodec.kt",
       "integrations/mcp/src/main/kotlin/splice/control/mcp/McpPending.kt"
-    ],
-    "COPY POINTER": [
-      "integrations/terminal/src/main/kotlin/splice/terminal/MultiSelectPrompt.kt",
-      "integrations/terminal/src/main/kotlin/splice/terminal/SelectPrompt.kt"
     ],
     "COPY POLL_INTERVAL_MS": [
       "features/lifecycle/src/main/kotlin/splice/lifecycle/start/DaemonLaunch.kt",

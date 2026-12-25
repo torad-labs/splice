@@ -53,7 +53,7 @@ Splice ships four focused skills. Load the specialist skill when the task crosse
 ```bash
 splice setup                                    # guided setup (`splice setup --update` after upgrade)
 splice add <profile> [--yes]                    # profiles: codex, grok, kimi, muse, deepseek, openrouter, claude, local, api-key
-splice add-model                                # interactive catalog model picker
+splice add local --name <key> --model ID[:WIN]  # again with the same name: adds the model to that provider
 splice models [provider] [--all]                # compare live endpoint roster vs declared rows
 splice login [<head> [--label <name>]]          # bare opens Console Accounts; head starts OAuth/API-key sign-in
 splice key set <ENV_NAME> --stdin < key.txt     # store API key in keys.toml (applies immediately, no restart)

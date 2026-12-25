@@ -5,7 +5,7 @@
     "splice setup",
     "splice add codex",
     "splice add openrouter",
-    "splice add-model",
+    "splice add local --name ollama",
     "splice add",
     "splice launch claude",
     "splice console",

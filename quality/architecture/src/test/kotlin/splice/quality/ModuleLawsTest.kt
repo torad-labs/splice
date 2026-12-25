@@ -240,13 +240,12 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
     ),
     // `splice add`, which appends a provider to splice.toml after the operator signs in and the checks pass,
     // and its console routes. Split from :features-configuration so the daemon-config module never carries
-    // the CLI's oauth, terminal, daemon-client and accounts edges.
+    // the CLI's oauth, daemon-client and accounts edges.
     ":features-onboarding" to setOf(
         ":core",
         ":integrations-http",
         ":integrations-storage",
         ":integrations-topology",
-        ":integrations-terminal",
         ":integrations-oauth",
         ":integrations-daemon-client",
         ":features-accounts",

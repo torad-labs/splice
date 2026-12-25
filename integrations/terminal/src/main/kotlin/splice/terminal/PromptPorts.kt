@@ -1,5 +1,5 @@
 // NEW: the ROLES the prompt toolkit injects, named (kt-no-lambda-seam). They were raw function
-// types spread across TerminalMode, Spinner, SelectPrompt and MultiSelectPrompt — four spellings of
+// types spread across TerminalMode, Spinner and MultiSelectPrompt — four spellings of
 // `() -> Boolean` that all meant the same thing, which is exactly the shape-versus-role confusion
 // the wall exists to stop. One role, one interface: ConsolePresence is declared ONCE here and the
 // cli package imports it rather than keeping a second copy of the same concept.
@@ -10,7 +10,7 @@ package splice.terminal
  *
  * False in a pipe, a CI log and a test, where every widget must take its default silently instead
  * of rendering a cursor-driven menu into a log file. The single most-duplicated seam in the
- * toolkit: TerminalMode, SelectPrompt, MultiSelectPrompt and the setup wizard all ask it.
+ * toolkit: TerminalMode, MultiSelectPrompt and the setup wizard all ask it.
  */
 public fun interface ConsolePresence {
     public operator fun invoke(): Boolean

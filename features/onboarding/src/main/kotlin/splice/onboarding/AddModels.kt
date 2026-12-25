@@ -5,15 +5,6 @@
 package splice.onboarding
 
 import splice.core.terminal.TerminalOutput
-import splice.core.topology.Topology
-import splice.terminal.MultiSelectOutcome
-import splice.terminal.MultiSelectPrompt
-import splice.terminal.SelectOption
-import splice.terminal.SelectOutcome
-import splice.terminal.SelectPrompt
-import splice.topology.TopologyLoader
-import java.nio.file.Files
-import java.nio.file.Path
 
 internal const val DEFAULT_WINDOW = 128_000L
 private const val MAX_PROMPTED_MODELS = 8
@@ -43,8 +34,7 @@ internal class AddModelRows(private val output: TerminalOutput, private val prom
     /** `--model id:window` rows, else empty for API-discovered cloud profiles, else the profile's own, else what the
      *  operator types in (TTY only) for custom/local endpoints. */
     fun resolve(args: AddArgs, profile: AddProfile): AddRows {
-        val given = args.models.map { spec -> given(spec, profile) }
-        val resolved = given.ifEmpty { profile.models }
+        val resolved = given(args, profile).ifEmpty { profile.models }
         if (resolved.isNotEmpty() || profile.policy.discoverModels) return AddRows.Resolved(resolved)
         val typed = mutableListOf<AddModel>()
         while (typed.size < MAX_PROMPTED_MODELS) {
@@ -55,6 +45,9 @@ internal class AddModelRows(private val output: TerminalOutput, private val prom
         }
         return AddRows.Resolved(typed)
     }
+
+    /** The `--model` rows alone. */
+    fun given(args: AddArgs, profile: AddProfile): List<AddModel> = args.models.map { spec -> given(spec, profile) }
 
     /** One `--model` spec as a row: the profile's own when it names one, with the window given. */
     private fun given(spec: String, profile: AddProfile): AddModel {
@@ -85,54 +78,4 @@ internal sealed class AddRows {
     data class Resolved(val models: List<AddModel>) : AddRows()
 
     data class Refused(val problem: AddModelProblem) : AddRows()
-}
-
-/** V4-34: add OpenRouter model rows through the prompt toolkit, never a hand-rolled readline. The two
- *  prompts come from app (AddWiring), which owns the terminal they read. What is on offer and what is
- *  written are AddModelOffers' and AddModelCompose's, which the console's add-model shares. */
-internal class AddModelVerb(
-    private val select: SelectPrompt,
-    private val multi: MultiSelectPrompt,
-) {
-    private val compose = AddModelCompose()
-
-    /** The file is read before the prompts and written through AddWrite's re-read, so an edit made while
-     *  a picker was open refuses the add instead of being renamed over (V4-220). */
-    fun add(path: Path): AddModelsResult {
-        val existing = Files.readString(path)
-        val planned = plan(TopologyLoader.loadOrMaterialize(path)) ?: return AddModelsResult.NothingWritten
-        if (planned.models.isEmpty()) return AddModelsResult.NothingWritten
-        return when (val composed = compose(existing, planned)) {
-            is AddModelComposed.Refused -> AddModelsResult.Refused(composed.sentence)
-            is AddModelComposed.Edited -> when (val written = AddWrite().replace(path, existing, composed.text)) {
-                AddWritten.Written -> AddModelsResult.Written
-                is AddWritten.Refused -> AddModelsResult.Refused(AddRefusalText().modelStale(path.toString(), written))
-            }
-        }
-    }
-
-    /** One OpenRouter provider is picked without asking; with several, the person picks one. */
-    private fun plan(topology: Topology): AddModelPlan? {
-        val offers = AddModelOffers().of(topology)
-        val offer = offers.singleOrNull() ?: offers.takeIf { it.isNotEmpty() }?.let(::which) ?: return null
-        return pick(offer)
-    }
-
-    private fun which(offers: List<AddModelOffer>): AddModelOffer? {
-        val options = offers.map { SelectOption(it.providerKey, it.providerKey) }
-        val picked = select.ask("Which provider?", options, 0) as? SelectOutcome.Chosen ?: return null
-        return offers.firstOrNull { it.providerKey == picked.value }
-    }
-
-    private fun pick(offer: AddModelOffer): AddModelPlan? {
-        if (offer.remaining.isEmpty()) return AddModelPlan(offer, emptyList())
-        val picked = multi.ask(
-            "Add OpenRouter models to ${offer.providerKey}",
-            offer.remaining.map { SelectOption(it.id, it.label, it.id) },
-            initiallySelected = emptySet(),
-            minimum = 0,
-        )
-        val ids = (picked as? MultiSelectOutcome.Chosen)?.values ?: return null
-        return AddModelPlan(offer, offer.remaining.filter { it.id in ids })
-    }
 }

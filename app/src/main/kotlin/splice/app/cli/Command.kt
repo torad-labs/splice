@@ -22,7 +22,6 @@ import splice.diagnostics.wire.WireCommand
 import splice.launch.install.InstallResult
 import splice.launch.plugin.PluginCommand
 import splice.mods.command.ModCommand
-import splice.onboarding.AddModelsResult
 import splice.server.command.ServerCommand
 import splice.sessions.command.SessionVerbs
 import splice.sessions.list.LocalSessions
@@ -248,15 +247,6 @@ public sealed class Command {
     /** v0.4.0 (FEATURES.md §1): `splice add <profile> [...]` — a second provider without editing TOML. */
     public data class Add(val args: List<String>) : Command() {
         override suspend fun run(): Int = outcomeExitCode(AddWiring.add().add(args, environment))
-    }
-
-    /** V4-34: `splice add-model` — pick OpenRouter catalog rows through the prompt toolkit. */
-    public data object AddModel : Command() {
-        override suspend fun run(): Int = when (val result = AddWiring.addModel().add(TopologyLoader.configPath())) {
-            AddModelsResult.Written -> 0
-            AddModelsResult.NothingWritten -> 1
-            is AddModelsResult.Refused -> refusal(result.sentence)
-        }
     }
 
     /** 2026-09-22: `splice models [provider]` — what each provider publishes, against splice.toml.

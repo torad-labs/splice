@@ -20,7 +20,7 @@ class AddWriteOwnerOnlyTest {
         Files.writeString(file, "[heads.a]\nport = 8801\n")
         Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"))
 
-        val written = AddWrite().replace(file, "[heads.a]\nport = 8801\n", "[heads.a]\nport = 8801\n\n[heads.b]\n")
+        val written = AddWrite().write(AddFileEdit(file, "[heads.a]\nport = 8801\n", "\n[heads.b]\n", "[heads.b]"))
 
         assertEquals(AddWritten.Written, written)
         assertEquals("[heads.a]\nport = 8801\n\n[heads.b]\n", Files.readString(file))
@@ -35,7 +35,7 @@ class AddWriteOwnerOnlyTest {
         val link = Files.createDirectories(tmp.resolve("config")).resolve("splice.toml")
         Files.createSymbolicLink(link, target)
 
-        val written = AddWrite().replace(link, "[heads.a]\nport = 8801\n", "[heads.a]\nport = 8801\n\n[heads.b]\n")
+        val written = AddWrite().write(AddFileEdit(link, "[heads.a]\nport = 8801\n", "\n[heads.b]\n", "[heads.b]"))
 
         assertEquals(AddWritten.Written, written)
         assertTrue(Files.isSymbolicLink(link), "splice.toml is still the operator's link")

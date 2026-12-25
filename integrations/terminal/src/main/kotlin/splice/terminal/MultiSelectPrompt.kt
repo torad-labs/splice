@@ -1,5 +1,5 @@
-// NEW: CW-4 — multi-choice picker derived from SelectPrompt. Same layout, navigation
-// and redraw; Space toggles, Enter below minimum repaints a dim reason and keeps reading.
+// NEW: CW-4 — multi-choice picker. Rewinds exactly the lines it drew so scrollback holds one
+// final state; Space toggles, Enter below minimum repaints a dim reason and keeps reading.
 package splice.terminal
 
 import splice.core.terminal.BOLD
@@ -7,6 +7,13 @@ import splice.core.terminal.CYAN
 import splice.core.terminal.DIM
 import splice.core.terminal.GREEN
 import splice.core.terminal.RESET
+
+/** One menu row: the [value] a choice returns, the [label] drawn, and an optional dim [hint]. */
+public data class SelectOption<T>(
+    public val value: T,
+    public val label: String,
+    public val hint: String? = null,
+)
 
 /** What a multi-choice picker ended with: the values in option order, or Escape / Ctrl-C. */
 public sealed class MultiSelectOutcome<out T> {

@@ -37,7 +37,7 @@ internal class SessionWakeTimers(
             val previous = pending[key]
             if (previous?.ignores(ending) == true) return
             previous?.job?.cancel()
-            val due = WakeTime.of(ending)
+            val due = ending.wakeAtMs(RESET_MARGIN_MS)
             val job = due?.let { scope.launch(start = CoroutineStart.LAZY) { waitFor(key, ending, it) } }
             pending.remove(key)
             // A clean ending is a tombstone: a delayed older callback cannot arm its reset again.

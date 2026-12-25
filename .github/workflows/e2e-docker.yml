@@ -7,7 +7,7 @@ name: e2e-docker
 
 on:
   push:
-    branches: [main, ci-once-proof]
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:

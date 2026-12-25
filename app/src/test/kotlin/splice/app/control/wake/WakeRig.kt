@@ -3,6 +3,7 @@
 package splice.app.control.wake
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import splice.app.control.SessionHeadPooled
 import splice.app.control.SessionTurnEnded
 import splice.app.control.SessionWake
@@ -23,6 +24,7 @@ import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRoute
 import splice.sessions.registry.SessionSource
 import splice.sessions.registry.SessionStatus
+import java.nio.file.Files
 import java.nio.file.Path
 
 internal const val HEAD = "test"
@@ -62,7 +64,7 @@ internal class FakeConversations : ConversationEnds {
 }
 
 internal class WakeRig(dir: Path, private val clock: WallClock) {
-    val ledger: Path = dir.resolve(SESSION_WAKES_FILE)
+    val ledger: Path = Files.createDirectories(dir).resolve(SESSION_WAKES_FILE)
     val seatd = FakeSeatd()
     val conversations = FakeConversations()
     val logged = mutableListOf<String>()
@@ -76,7 +78,12 @@ internal class WakeRig(dir: Path, private val clock: WallClock) {
 
     val woken: List<String> get() = seatd.sent.map { it.first }
 
-    fun wake(scope: CoroutineScope): SessionWake = SessionWake(
+    /** Stops with the test's scope: a look that outlived a failed assertion would run in virtual time for ever. */
+    fun wake(scope: CoroutineScope): SessionWake = built(scope).also { wake ->
+        scope.coroutineContext[Job]?.invokeOnCompletion { wake.stop() }
+    }
+
+    private fun built(scope: CoroutineScope) = SessionWake(
         StoppedSessions(
             object : SessionSource {
                 override fun read() = listed.toList()

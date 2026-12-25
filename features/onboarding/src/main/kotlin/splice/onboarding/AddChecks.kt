@@ -41,7 +41,7 @@ private val LOCAL_RUNTIME_ENDPOINTS = listOf(
 internal class AddChecks(
     output: TerminalOutput,
     private val http: AddHttp = JdkAddHttp(),
-    private val localRows: LocalRuntimeRows = LocalRuntimeRows { _, _ -> LocalRowsAnswer() },
+    private val localRows: LocalRuntimeRows = LocalRuntimeRows { _, _, _ -> LocalRowsAnswer() },
 ) {
     private val json = SpliceJson.ignoreUnknown
     private val presence = CredentialPresence(output)
@@ -61,8 +61,11 @@ internal class AddChecks(
             env
         }
         val listed = listedModels(c.provider, c.key, checkEnv)
-        val runtime = if (local) {
-            localRows(c.provider.baseUrl, c.provider.models.associate { row -> row.id to row.contextWindow })
+        // A runtime on this machine is asked whatever the profile, as boot asks it (ProviderConfig.isLocal).
+        val runtime = if (local || c.provider.isLocal) {
+            // The provider's own context_window is served over every row, so it is the window the runtime must allow.
+            val windows = c.rows.associate { it.id to c.provider.declaredWindowFor(it.id, c.provider.contextWindow) }
+            localRows(c.provider, credentials.bearer(c.provider, c.key, checkEnv), windows)
         } else {
             LocalRowsAnswer()
         }
@@ -70,7 +73,7 @@ internal class AddChecks(
         return listOf(credential(c, env), reachable(c.provider.baseUrl)) + AddModelChecks.rows(
             c.resolved.policy.clientRoster,
             modelsListed(c.models, listed, c.resolved.policy.listAuthoritative),
-            modelWindows(c.provider.models, listed.withServed(runtime.windows), runtime.unchecked),
+            modelWindows(c.rows, listed.withServed(runtime.windows), runtime.unchecked),
         ) + listOfNotNull(
             refused.ifEmpty { null }?.let { AddCheck("local runtime", false, "the runtime refuses $it") },
             runtime.unchecked?.let { AddCheck("local runtime", true, "rows not checked: $it") },

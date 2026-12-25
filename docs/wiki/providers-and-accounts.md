@@ -128,7 +128,16 @@ This verb is not listed in `splice add --help`. A door command of your own is
 A provider that speaks the `openai-chat` dialect on a loopback `base_url` (Ollama at `http://localhost:11434/v1`, LM
 Studio at `http://localhost:1234/v1`, vLLM at `http://localhost:8000/v1`) is treated as local. splice itself never
 downloads a model or manages the runtime: start the runtime yourself, then add it with `splice add local`, which
-finds Ollama, LM Studio or vLLM on their usual ports when no `--base-url` is given.
+finds Ollama, LM Studio or vLLM on their usual ports when no `--base-url` is given. To add another model later, run it
+again with the same name:
+
+```bash
+splice add local --name ollama --model qwen3:4b:32768
+splice add local --name ollama --model gemma3
+```
+
+The second command adds `gemma3` to the `ollama` provider and leaves the rest of it as it is. The number after the last
+colon is the context window; without one it is 128,000. A runtime on another machine takes `--base-url` the first time.
 
 | Check | What happens |
 | --- | --- |
@@ -201,8 +210,8 @@ A second ChatGPT, Grok, Kimi, Muse or Claude account is not a second provider: s
 login. `splice add` refuses it and points to splice's accounts page (`splice console`), where a second account is
 added to the provider you have.
 
-The key takes lowercase letters, digits and dashes and must be new. A key or a table that already exists is refused
-with a sentence naming it, and a duplicated TOML table is reported by name and line, never by value.
+The key takes lowercase letters, digits and dashes. With the key of a provider you already have, `--model` adds that
+model to it; a key that belongs to another provider is refused with a sentence naming it, and a duplicated TOML table is reported by name and line, never by value.
 
 ## Signing in
 

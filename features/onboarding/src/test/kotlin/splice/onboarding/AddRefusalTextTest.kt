@@ -12,7 +12,10 @@ class AddRefusalTextTest {
     private val texts = AddRefusalText()
 
     private val refusals: List<AddRefusal> = listOf(
-        AddRefusal.KeyTaken("fw"),
+        AddRefusal.Held("fw", AddHeldProblem.Taken),
+        AddRefusal.Held("fw", AddHeldProblem.NoNewModel),
+        AddRefusal.Held("fw", AddHeldProblem.ModelTaken("m")),
+        AddRefusal.Held("fw", AddHeldProblem.ModelsNotRows),
         AddRefusal.Unparseable("bad table"),
         AddRefusal.NameRequired("api-key"),
         AddRefusal.BaseUrlRequired("api-key"),
@@ -40,8 +43,9 @@ class AddRefusalTextTest {
     @Test
     fun `every refusal is sampled`() {
         val sampled = refusals.map { it::class } + refusals.filterIsInstance<AddRefusal.Models>()
-            .map { it.problem::class }
-        val declared = AddRefusal::class.sealedSubclasses + AddModelProblem::class.sealedSubclasses
+            .map { it.problem::class } + refusals.filterIsInstance<AddRefusal.Held>().map { it.problem::class }
+        val declared = AddRefusal::class.sealedSubclasses + AddModelProblem::class.sealedSubclasses +
+            AddHeldProblem::class.sealedSubclasses
         assertEquals(declared.map { it.simpleName }.toSet(), sampled.map { it.simpleName }.toSet())
         val staleDeclared = AddWritten.Refused::class.sealedSubclasses.map { it.simpleName }.toSet()
         assertEquals(staleDeclared, stale.map { it::class.simpleName }.toSet())

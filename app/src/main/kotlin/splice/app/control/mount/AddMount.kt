@@ -1,7 +1,7 @@
 // NEW: V4-220 item 3 (2026-09-25) — `splice add` on the control plane (features/configuration's
-// AddRoutes) and `splice add-model` (AddModelRoutes), every route behind the management door. The
-// restart after either write is the console button's own: the SAME DaemonRestarts LifecycleMount
-// builds, so a compaction in flight is waited for and an unsupervised daemon arms its successor.
+// AddRoutes), every route behind the management door. The restart after its save is the console button's
+// own: the SAME DaemonRestarts LifecycleMount builds, so a compaction in flight is waited for and an
+// unsupervised daemon arms its successor.
 package splice.app.control.mount
 
 import io.ktor.server.routing.Route
@@ -16,7 +16,6 @@ import splice.lifecycle.restart.RestartTaken
 import splice.lifecycle.restart.ShutdownDaemon
 import splice.onboarding.AddConsoleSource
 import splice.onboarding.AddDaemonRestart
-import splice.onboarding.AddModelRoutes
 import splice.onboarding.AddRestartTaken
 import splice.onboarding.AddRoutes
 import splice.onboarding.AddWaitingCompaction
@@ -32,7 +31,6 @@ internal class AddMount(
      *  takes too (AccountsMount). */
     internal val restart: AddDaemonRestart = SaveRestart(restarts, shutdown, ports)
     private val routes = AddRoutes(AddConsoleSource { ports.add }, restart, log)
-    private val models = AddModelRoutes(AddConsoleSource { ports.add }, restart, log)
 
     fun register(route: Route) {
         route.get("/api/add/profiles") { guard.guarded(call) { routes.profiles(call) } }
@@ -43,8 +41,6 @@ internal class AddMount(
         route.post("/api/add/{id}/verify") { guard.guarded(call) { routes.verify(call) } }
         route.post("/api/add/{id}/save") { guard.guarded(call) { routes.save(call) } }
         route.delete("/api/add/{id}") { guard.guarded(call) { routes.discard(call) } }
-        route.get("/api/add-model") { guard.guarded(call) { models.list(call) } }
-        route.post("/api/add-model") { guard.guarded(call) { models.add(call) } }
     }
 }
 

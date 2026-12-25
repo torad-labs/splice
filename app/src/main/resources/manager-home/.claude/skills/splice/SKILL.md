@@ -94,9 +94,9 @@ Reading `../splice.toml` or its backups is not free: Claude Code asks the person
 answer to ask for. `splice <verb> --help` prints usage and runs nothing, though Claude Code asks the person to approve it.
 
 **Ask first, and wait for a yes.** Editing `splice.toml`, and running `splice restart`, `upgrade`, `install`,
-`uninstall`, `init`, `add`, `add-model`, `setup`, `sessions relaunch`, `share`, `remote`, bare
+`uninstall`, `init`, `add`, `setup`, `sessions relaunch`, `share`, `remote`, bare
 `console`, `trace` or `wire`. Anything that deletes, signs
-out, kills a process or spends money. `splice add`, `splice add-model`, `splice share` and `splice remote` write
+out, kills a process or spends money. `splice add`, `splice share` and `splice remote` write
 splice.toml themselves, and the last two restart the daemon. A
 `splice console` tap, fill, select or key press that deletes, signs out, restarts, spends money, changes a
 setting or touches a running session: say what you will press and why first.

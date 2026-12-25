@@ -57,8 +57,7 @@ You: `free` (run it), `ask` (person's yes first), `person` (the person runs it i
 | `login` | Signs in to a head (browser or device flow, or a masked key prompt) | `<head>`, `--label <name>`, `--discard` | no | no | person |
 | `key` | The API-key store (`keys.toml`) | `set <ENV_NAME> [--value V \| --stdin]`, `list`, `unset <ENV_NAME>` | no | no | person |
 | `rotate-key` | Replaces the management key while the daemon runs (starts the daemon if none answers) | none | yes (starts it) | yes (the CLI reads it, never you) | ask; the person runs it |
-| `add` | Adds a provider and a head without editing TOML; writes `splice.toml` | `<profile>`, `--name`, `--base-url`, `--model`, `--command`, `--key provider\|new`, `--live`, `--yes`, `-y` | optional | yes | person |
-| `add-model` | Picks OpenRouter catalog rows through a prompt and writes them | none | no | no | person |
+| `add` | Adds a provider without editing TOML, or puts more `--model` rows on one already there; writes `splice.toml` | `<profile>`, `--name`, `--base-url`, `--model`, `--live`, `--yes`, `-y` | optional | yes | person |
 | `setup` | Guided first-run flow; writes TOML, installs commands, may restart | none | no | yes | person, never you |
 | `init` | Writes the starter `splice.toml` if absent, and the MCP hub env file on Linux | none | no | no | ask |
 | `peer` | Named peers every Claude Code session can message: register, list, revoke, rotate, webhooks, per-peer send limits, send and read as one, and a Codex thread's hooks | `register <name>`, `list`, `revoke <name>`, `rotate <name>`, `webhook set\|clear\|test`, `limit <name> <per-minute> <burst>\|--default`, `send --as`, `inbox --as`, `status --as`, `codex attach\|detach` | yes | yes (`--as` verbs use the peer's own key file) | `list`: free. Every other verb: ask |
@@ -395,20 +394,21 @@ Source: `app/.../cli/auth/RotateKeyCommand.kt`.
 splice add openrouter
 splice add deepseek --yes
 splice add api-key --name myvendor --base-url https://api.example.com/v1 --model some-model:128000
-splice add openrouter --name or-two --key new --command claude-or-two
+splice add openrouter --name or-two
+splice add local --name ollama --model gemma3
 splice add codex --live
 ```
 
 Profiles: `codex`, `grok`, `kimi`, `muse`, `deepseek`, `openrouter`, `claude`, `local`, `api-key`.
-It picks a free port, signs in through the `login` flow, checks the candidate before writing (the file parses,
+It signs in through the `login` flow, checks the candidate before writing (the file parses,
 the credential is present, the endpoint answers, models agree with published windows), saves with a temp file
-and one rename, links the command, and offers the restart. A refusal before the save leaves `splice.toml`
-byte-identical. `--live` runs one short real turn through the new head. `--yes` or `-y` takes every default
-and asks nothing, and it restarts the running daemon (`AddCommand.kt:finish`). A second head on a provider already in the file needs
-`--name`, and `--key provider|new`; a profile that ships its own command needs `--command` for the second head.
+and one rename, and offers the restart. A refusal before the save leaves `splice.toml`
+byte-identical. `--live` runs one short real turn through the gateway. `--yes` or `-y` takes every default
+and asks nothing, and it restarts the running daemon (`AddCommand.kt:finish`). A second provider from the same
+profile needs `--name`. With the name of a provider already in the file, `--model` adds that model to it.
 `--model ID[:WINDOW]` may repeat.
 
-This verb is the quickest route for any head a profile covers. For an endpoint with no profile, see
+This verb is the quickest route for any provider a profile covers. For an endpoint with no profile, see
 heads-and-backends.md. It changes `splice.toml`, so it is the person's, not yours.
 
 Source: `features/onboarding/src/main/kotlin/splice/onboarding/AddArgs.kt`, `AddProfileCatalog.kt` (profile names), `AddCommand.kt:1-60`,
@@ -613,7 +613,7 @@ decision.
 
 | Never | Why |
 |---|---|
-| `splice login`, `splice key set`, `splice add`, `splice setup`, `splice add-model` | They handle a credential or write `splice.toml`. Give the person the command; they run it |
+| `splice login`, `splice key set`, `splice add`, `splice setup` | They handle a credential or write `splice.toml`. Give the person the command; they run it |
 | `splice setup` | With no terminal it takes every default and writes, installs commands, may restart and may wrap plain `claude`. A pane you drive is not a safe terminal for it |
 | `splice add ... --yes` | Skips every question and restarts the running daemon, which cuts turns in flight |
 | `splice restart`, `splice upgrade` without the person's yes | Cuts turns in flight, yours included |

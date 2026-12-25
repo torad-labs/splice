@@ -322,7 +322,7 @@ lines by tag until an endpoint lands.
 
 From `CHANGELOG.md` Unreleased on `feat/v0.4.0` and `app/cli/Command.kt`: `doctor [--json]`,
 `status`, `sessions`, `perf [--window]`, `add <profile>` (guided provider setup, five profiles),
-`add-model` (edits the roster through the TOML structure, never raw text), `upgrade [--to] [--now]
+`upgrade [--to] [--now]
 [--rollback]`, `login <head> [--label]`, `key set`, `logs`, `restart`, `setup`, `init`, `install`,
 `uninstall`, `dashboard`, `version`.
 
@@ -462,7 +462,7 @@ expect it; **only here** means no competing console can offer it.
 | Every knob | All 33 runtime knobs, grouped by concern, each with default, TOML, per-head override, state file, env, runtime and effective value, plus hot or restart. Advanced groups behind a disclosure. | have | v0.4.0 §9 |
 | Validated editing | Typed inputs from `KnobKind` and the known enums; review as a diff; apply with per-target results; restart-required keys say so before apply. | have | daemon |
 | Per-head view | The effective config for one head folds its overrides in. | have | daemon |
-| Topology editor | `splice.toml` in a code editor with syntax, validation and a side-by-side diff before write. Writes go through the structured TOML writer `add-model` uses, never raw text. Backs the file up first. Marks the daemon stale and offers the draining restart. | route, new | only here |
+| Topology editor | `splice.toml` in a code editor with syntax, validation and a side-by-side diff before write. Writes go through a structured TOML writer, never raw text. Backs the file up first. Marks the daemon stale and offers the draining restart. | route, new | only here |
 | Provider forms | Add a provider from the five `add` profiles; edit base URL, auth kind and env, quirks filtered by dialect, extra headers, models with windows and rates, local flag. | route | table stakes |
 | Head forms | Add or edit a head: provider, port, prefix, pinned model, slots per tier, context window, overrides, sharing and isolation, system prompt inline or file with mode, rates. | route | daemon |
 | Compaction instructions | Global, per model and per project scopes; inline or file, never both; effective text preview. | route | only here |
@@ -476,7 +476,6 @@ expect it; **only here** means no competing console can offer it.
 |---|---|---|---|
 | Catalog per head | Rows with id, label, description, slot, context window, rates, pinned. The tiers Claude Code will and will not get on this head, and what degrades when a tier is undeclared. | route | table stakes |
 | Windows | Extra windows and window rules, the forced head-wide window, the live window each session reports. | route | daemon |
-| Add model | The `add-model` flow as a form. Not on today's console: removed with console-next on Oct 7, 2026 (6a8342d4e). `GET` and `POST /api/add-model` stay for scripts, and the form comes back only as page work. | route only | daemon |
 
 ### 4.9 Logs
 
@@ -575,7 +574,7 @@ Small, mostly read-only, all under the existing bearer guard.
 | `GET /api/perf/turns?head=&n=&since=` | per-turn rows for the turn list, waterfall, session detail, chart click-through, grouped by head; an unknown head answers 400 with `error` naming the head, never 404 (the console reads 404 on this path as "route not built yet") | `PerfStats.tailNumeric` exists; needs the non-numeric fields (model, outcome, session, account) |
 | `GET /api/models` | catalog per head. A row is section 4.8's columns: id, label, `slot`, context window (resolved rows), rates (input, output and a long-context tier; the cache rates feed billing, not the page), pinned, plus `provider: string`, the registry's provider key for the head (decided 2026-09-18, V4-127: the models page groups by provider). `slot` is the DECLARED tier from `HeadConfig.models`, joined onto the resolved catalog, and the join is reported in both directions because 4.8's column is literally "the tiers Claude Code will and will not get on this head": a resolved model that was never declared carries `slot: null`, and a declared slot that resolved to nothing is its OWN row with `resolved: false` and a reason, never dropped. A console that silently omits the tier the operator is missing is the one thing this page must not do. The console reads no window provenance field: the row's served window, published maximum and Default mark already say whether a number is the provider's word or a guess. The origin of the entry needs no field today: clarified 2026-09-18 for V4-127, the catalog is declared models only (see the end of this section), so every row is declared; add an origin field in the same change that adds the remote provider catalog listing, never before. | `ModelCatalog`, `Topology` |
 | `GET /api/doctor` | the `doctor --json` report | `DoctorCommand` |
-| `GET /api/topology`, `PUT /api/topology` | read and validated write of `splice.toml`, backup first, structure-preserving | the `add-model` TOML writer, `TopologySchema` |
+| `GET /api/topology`, `PUT /api/topology` | read and validated write of `splice.toml`, backup first, structure-preserving | `TopologyWriter`, `TopologySchema` |
 | `POST /api/auth/{head}/switch` | manual account switch, next turn | account pool selection |
 | `POST /api/auth/{head}/ask` | Try again on a login its provider refused: the pool ends that login's hold, the next turn that reaches it asks the provider, and a block stays named until a turn is served on it | account pool selection |
 | `POST /api/auth/{head}/login`, `GET /api/auth/{head}/login/{id}` | start a device or browser login for a head with a label, returning a login id, the user code and verification link, or the browser URL for the console to open; poll its state; on landing, restart the head so the account joins its pool | new observation seam over `DeviceLoginFlow` and `OAuthLoginFlow` (today stdout-only, thread-parking, stdin fallback dead in a daemon), plus a head restart |

@@ -68,27 +68,6 @@ internal class AddViews {
         }
     }
 
-    /** GET /api/add-model: each OpenRouter provider with the catalogue rows it does not declare yet. */
-    fun offers(listed: AddModelListed.Listed): JsonObject = buildJsonObject {
-        put("path", listed.path.toString())
-        putJsonArray("providers") {
-            listed.offers.forEach { offer ->
-                addJsonObject {
-                    put("provider", offer.providerKey)
-                    putJsonArray(MODELS) { offer.remaining.forEach { add(model(it)) } }
-                }
-            }
-        }
-    }
-
-    /** POST /api/add-model: what reached the provider, and the restart that makes it reachable. */
-    fun added(a: AddModelOutcome.Added): JsonObject = buildJsonObject {
-        put("path", a.path.toString())
-        put("provider", a.providerKey)
-        putJsonArray("added") { a.ids.forEach { add(it) } }
-        put("restart", restart(a.restart))
-    }
-
     /** A failed check as the one sentence a refusal carries. */
     fun failure(rows: List<AddCheck>): String =
         rows.firstOrNull { !it.ok }?.let { "The ${it.name} check failed: ${it.detail}." } ?: "A check failed."
@@ -129,13 +108,6 @@ internal class AddViews {
         put("browser_url", status.prompt.browserUrl)
         put("failure_reason", status.failureReason)
         put("failure_kind", status.failureKind?.wire)
-    }
-
-    private fun model(m: AddModel): JsonObject = buildJsonObject {
-        put("id", m.id)
-        put("label", m.label)
-        put("context_window", m.contextWindow)
-        putJsonArray("slots") { m.slots.forEach { add(it) } }
     }
 
     private fun signInBy(kind: String, requiresKey: Boolean): String = when {

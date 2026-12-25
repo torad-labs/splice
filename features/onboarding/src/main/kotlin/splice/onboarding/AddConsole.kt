@@ -100,15 +100,12 @@ internal sealed class AddSaveOutcome {
     data object AlreadySaved : AddSaveOutcome()
 }
 
-/** The console add's own monitor: an add's save and an add-model never interleave under it. */
-internal class AddConsoleLock
-
 /** [output] takes the lines the add's pieces print (an unreadable credential file, CredentialPresence). */
 public class AddConsole(
     private val signIn: AddSignIn,
     private val env: EnvReader,
     private val output: TerminalOutput,
-    localRows: LocalRuntimeRows = LocalRuntimeRows { _, _ -> LocalRowsAnswer() },
+    localRows: LocalRuntimeRows = LocalRuntimeRows { _, _, _ -> LocalRowsAnswer() },
 ) {
     private val checks = AddChecks(output, localRows = localRows)
 
@@ -120,11 +117,9 @@ public class AddConsole(
     // Two forms open at once share one splice.toml and one temp name (AddWrite's is per process), so one
     // save's re-read and rename never interleave with another's: the second then sees the first's
     // tables and refuses as stale, never renaming over them.
-    private val writes = AddConsoleLock()
+    private val writes = Any()
     private val saver = Saver()
 
-    /** `splice add-model` as the console runs it, under the same [writes] lock as a save. */
-    internal val models = AddModelConsole(env, writes)
     private val sessions = object : LinkedHashMap<String, AddSession>(
         LruSizing.INITIAL_CAPACITY,
         LruSizing.LOAD_FACTOR,
@@ -194,7 +189,7 @@ public class AddConsole(
      *  existing session monitor; the nested collaborator keeps KeyStore ownership in one place. */
     private inner class Saver {
         fun finishSave(s: AddSession, restart: AddDaemonRestart): AddSaveOutcome =
-            when (val written = synchronized(writes) { AddWrite().write(s.candidate) }) {
+            when (val written = synchronized(writes) { AddWrite().write(s.candidate.file) }) {
                 is AddWritten.Refused -> AddSaveOutcome.Stale(written)
                 AddWritten.Written -> {
                     val saved = AddSaved(restart.take())

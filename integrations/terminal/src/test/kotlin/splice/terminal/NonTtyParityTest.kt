@@ -41,7 +41,6 @@ class NonTtyParityTest {
         when (name) {
             "NoteBox" -> checkNoteBox()
             "Spinner" -> checkSpinner()
-            "SelectPrompt" -> checkSelect(idle)
             "MultiSelectPrompt" -> checkMulti(idle)
             "WizardFrame" -> checkFrame()
             "ConsoleConfirm" -> checkConfirm()
@@ -74,18 +73,6 @@ class NonTtyParityTest {
         }
         assertEquals("done\n", out)
         assertNoCursor("Spinner", out)
-    }
-
-    private fun checkSelect(idle: TerminalMode) {
-        val out = StringBuilder()
-        val picked = SelectPrompt(
-            keys = KeyReader(ByteArrayInputStream(byteArrayOf())),
-            terminal = idle,
-            out = out,
-            hasConsole = { false },
-        ).ask("pick", OPTIONS, initialIndex = 1)
-        assertEquals(SelectOutcome.Chosen("b"), picked)
-        assertEquals("", out.toString())
     }
 
     private fun checkMulti(idle: TerminalMode) {
@@ -202,7 +189,6 @@ private val EXCLUDED = mapOf(
     "Backspace" to "data carrier — Key variant",
     "Char" to "data carrier — Key variant",
     "SelectOption" to "data carrier — menu row",
-    "SelectOutcome" to "data carrier — sealed select result",
     "Chosen" to "data carrier — Chosen result",
     "Cancelled" to "data carrier — Cancelled result",
     "MultiSelectOutcome" to "data carrier — sealed multi-select result",

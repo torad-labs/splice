@@ -222,11 +222,9 @@ Use it for a second account or key, another default model, or other knobs on the
    command = "claude-orcheap"
    ```
 
-3. `splice add <profile> --name <head> --key provider|new --command <cmd>` writes the same thing and checks it.
-   It is the person's to run.
-4. Verify with section 5.
+3. Verify with section 5.
 
-Source: app/src/main/resources/splice.example.toml (lines 491-501, 571-632); `docs/wiki/providers-and-accounts.md#a-second-head-on-the-same-provider`; features/onboarding/src/main/kotlin/splice/onboarding/AddArgs.kt (usage line).
+Source: app/src/main/resources/splice.example.toml (lines 491-501, 571-632); `docs/wiki/providers-and-accounts.md#a-second-head-on-the-same-provider`.
 
 ### 6.2 An OpenAI-compatible vendor with an API key (move 1, maybe 3)
 
@@ -310,7 +308,8 @@ features/turns/src/main/kotlin/splice/head/turn/TurnPreparation.kt (lines 234-24
 ### 6.4 A local runtime: Ollama, LM Studio, vLLM, llama-server
 
 1. The person runs `splice add local`, or you copy the commented `[providers.ollama]` and `[heads.ollama]` blocks
-   in the example file. The dialect is `openai-chat`, the base URL is on loopback, and any `env` name works.
+   in the example file. Run again with the same `--name` and a new `--model`, it adds that model to the provider. The
+   dialect is `openai-chat`, the base URL is on loopback, and any `env` name works.
 2. Row ids are spelled exactly as the runtime lists them. A row the runtime does not list, a window above what it
    serves, or a model it says cannot call tools refuses boot while the runtime is up.
 3. Verify with section 5. Here `splice doctor --live` does call the runtime: one streamed tool call per row.

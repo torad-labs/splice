@@ -9,7 +9,6 @@
 // alone; it links no command, and its live turn runs on the gateway as a `claude` session's turn does.
 package splice.onboarding
 
-import splice.core.head.ConfiguredHeadSelector
 import splice.core.terminal.BOLD
 import splice.core.terminal.CYAN
 import splice.core.terminal.DIM
@@ -105,14 +104,14 @@ internal class AddCommand(
         val label = "saved".padEnd(ADD_PAD)
         val placeholder = LocalKeyPlaceholder(output, env, c)
         val planted = placeholder.plant(label) ?: return false
-        return when (val written = AddWrite().write(c)) {
+        return when (val written = AddWrite().write(c.file)) {
             is AddWritten.Refused -> {
                 if (planted) placeholder.unplant()
                 output.line("  $RED✗$RESET $label ${c.file.path} ${texts.cliStale(written)}")
                 false
             }
             AddWritten.Written -> true.also {
-                output.line("  $GREEN✓$RESET $label ${c.file.path} (+[providers.${c.key}])")
+                output.line("  $GREEN✓$RESET $label ${c.file.path} (+${c.file.adds})")
             }
         }
     }
@@ -161,13 +160,9 @@ internal class AddCommand(
         output.line("  ${"use".padEnd(ADD_PAD)} $CYAN$LAUNCH_CLAUDE$RESET, then $pick")
     }
 
-    /** The configured selector when the provider declares static models (local or custom endpoints); null for
-     *  API-discovered cloud providers. */
-    private fun staticSelector(c: AddCandidate): String? {
-        val model = c.models.firstOrNull() ?: return ConfiguredHeadSelector.forProvider(c.key, c.provider)
-        if (c.resolved.ownModels) return model
-        return ConfiguredHeadSelector.forProvider(c.key, c.provider) ?: GatewaySelectorPrefixes.canonical(c.key) + model
-    }
+    /** The first model this add writes, as `/model` names it; null when it writes none (API-discovered providers). */
+    private fun staticSelector(c: AddCandidate): String? = c.models.firstOrNull()
+        ?.let { if (c.resolved.ownModels) it else GatewaySelectorPrefixes.canonical(c.key) + it }
 
     /** The model a live check runs: the declared selector if any, else the first model returned by the provider's
      *  live `/models` endpoint (or `"claude"` for client-auth Claude). */

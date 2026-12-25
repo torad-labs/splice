@@ -110,13 +110,13 @@ class UpstreamResendTest {
 
     @Test
     fun `a refusal whose body breaks off is the refusal its status says, never sent again`() {
-        val refusal = "HTTP/1.1 413 Content Too Large\r\nContent-Length: 100\r\n\r\nrequest too la"
+        val refusal = "HTTP/1.1 400 Bad Request\r\nContent-Length: 100\r\n\r\nmax_tokens must be a posi"
         AnsweringUpstream(listOf(Answer(refusal, After.CLOSE))).use { upstream ->
             val ended = assertEnds<UpstreamFailed> {
                 runBlocking { client().posted(upstream.context(), "{}") { it.whole() } }
             }
 
-            assertEquals(413, ended.evidence.status)
+            assertEquals(400, ended.evidence.status)
             assertEquals(1, upstream.connectionOf.size, "a refused request is not sent again")
         }
     }

@@ -32,19 +32,22 @@ internal class WakeDelivery(
         val tooOld = ask.tooOld
         return when {
             tooOld != null -> leave(ask, tooOld)
-            ask.standing || out.setting.word() == KnobWords.WAKE_ON -> wake(ask, due)
+            sends(ask) -> wake(ask, due)
             else -> list(ask)
         }
     }
 
+    private fun sends(ask: WakeAsk): Boolean = ask.standing || out.setting.word() == KnobWords.WAKE_ON
+
     /** Asking seatd takes time, so [due] is asked once more right before the send. */
     private suspend fun wake(ask: WakeAsk, due: StillDue): Boolean {
         val seat = out.sender.seat(ask.session)
-        val now = due.check(ask) ?: return false
-        return when (seat) {
-            is Seat.Found -> deliver(now, seat.name)
-            is Seat.None -> outside(now, seat.reason, noWayIn = true)
-            is Seat.Unknown -> outside(now, seat.reason, noWayIn = false)
+        val now = due.check(ask)
+        return when {
+            now == null -> false
+            !sends(now) -> list(now)
+            seat is Seat.Found -> deliver(now, seat.name)
+            else -> outside(now, seat)
         }
     }
 
@@ -56,8 +59,14 @@ internal class WakeDelivery(
 
     /** A session in a terminal of its own takes the note on its own inbox. One whose send through seatd got no clear
      *  answer waits for seatd, which alone knows that a second send is the same message. */
-    private suspend fun outside(ask: WakeAsk, reason: String, noWayIn: Boolean): Boolean {
-        if (out.ledger.last(ask.session)?.unanswered(ask.stoppedAtMs) == true) return unreached(ask, reason, noWayIn)
+    private suspend fun outside(ask: WakeAsk, seat: Seat): Boolean {
+        val reason = (seat as? Seat.None)?.reason ?: (seat as? Seat.Unknown)?.reason.orEmpty()
+        val unanswered = out.ledger.last(ask.session)?.unanswered(ask.stoppedAtMs) == true
+        val noWayIn = seat is Seat.None
+        return if (unanswered) unreached(ask, reason, noWayIn) else ownInbox(ask, reason, noWayIn)
+    }
+
+    private suspend fun ownInbox(ask: WakeAsk, reason: String, noWayIn: Boolean): Boolean {
         val text = words(ask)
         return when (val sent = out.notes.send(ask.stopped.record, text)) {
             NoteOutcome.Submitted -> done(ask, WakeAction.WOKEN, "released", text)
@@ -85,7 +94,9 @@ internal class WakeDelivery(
         if (begun == null) write(ask, WakeAction.SENDING, text)
         return when (val sent = out.sender.send(seat, "splice-wake-${ask.session}-${ask.stoppedAtMs}", text)) {
             WakeAnswer.Taken -> done(ask, WakeAction.WOKEN, "released", text)
-            is WakeAnswer.Refused -> unreached(ask, sent.reason, noWayIn = false)
+            // nothing was typed, now or at an earlier try
+            is WakeAnswer.Refused ->
+                if (begun == null) ownInbox(ask, sent.reason, false) else unreached(ask, sent.reason, noWayIn = false)
             is WakeAnswer.Unsure -> {
                 unreached(ask, sent.reason, noWayIn = false)
                 true

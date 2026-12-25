@@ -8,12 +8,16 @@ import splice.upstream.Waiter
 // why: two sessions a minute. Every session at once would spend the window that just opened.
 internal const val WAKE_GAP_MS = 30_000L
 
+private val SENT_NOTHING = setOf(WakeAction.WOULD_WAKE, WakeAction.UNREACHABLE, WakeAction.LEFT_ALONE)
+
 /** A session whose limit is over, waiting for its turn to be woken. */
 internal data class WakeAsk(
     val stopped: StoppedSession,
     val note: SessionNote,
     /** Why it is written down and not woken, when its limit has been over for too long. */
     val tooOld: String? = null,
+    /** When what lets the session go on came about: its reset or the login that joined. */
+    val dueAtMs: Long? = null,
     /** Tried before without getting through. */
     val again: Boolean = false,
 ) {
@@ -31,8 +35,9 @@ internal data class WakeAsk(
         return if (sameStop && waiting.standing) waiting.takeUnless { standing } ?: this else this
     }
 
-    /** A wake that was only listed used nothing up for one that is sent. */
-    fun unspentBy(last: WakeLine): Boolean = standing && last.action == WakeAction.WOULD_WAKE
+    /** A line that says nothing was sent uses up only what had come about when it was written. */
+    fun unspentBy(last: WakeLine): Boolean =
+        standing && last.action in SENT_NOTHING && dueAtMs?.let { it > last.atMs } == true
 }
 
 /** Checks the session again and acts on it; false when it no longer needs a wake, which costs no slot. */

@@ -87,6 +87,9 @@ internal class SessionWake(
     private val delivery = WakeDelivery(out, policy.clock, log)
     private val acted = ConcurrentHashMap<String, Long>()
 
+    /** When a login last joined, by head: a session whose turn did not come yet is offered again for it. */
+    private val joinedAt = ConcurrentHashMap<String, Long>()
+
     /** When a look last found that the plan would refuse the session again, by session. */
     private val heldAt = ConcurrentHashMap<String, Long>()
 
@@ -117,6 +120,7 @@ internal class SessionWake(
 
     /** A single-login client's long sleep cannot notice a login until this note wakes it. */
     fun joined(head: String) {
+        joinedAt[head] = policy.clock()
         work.launch {
             guarded("the new login on $head") {
                 queue.offer(stopped.all().filter { it.ending.head == head }.map { ask(it, SessionNote.NEW_LOGIN) })
@@ -145,7 +149,12 @@ internal class SessionWake(
         val (session, standing) = stop
         val passed = passed(session.ending)
         val freed = session.limited && standing == HeadStanding.SERVES && !policy.over(session, passed)
-        val ask = ask(session, if (freed) SessionNote.FREED else passed)
+        val note = when {
+            (joinedAt[session.ending.head.orEmpty()] ?: 0L) > session.ending.atMs -> SessionNote.NEW_LOGIN
+            freed -> SessionNote.FREED
+            else -> passed
+        }
+        val ask = ask(session, note)
         return ask.takeIf { over(it, session, standing) && policy.held(session, it.note, it.head) == null }
     }
 
@@ -162,8 +171,16 @@ internal class SessionWake(
         }
     }
 
-    private fun ask(session: StoppedSession, note: SessionNote) =
-        WakeAsk(session, note, tooOld = policy.tooOld(session, note, heldAt[session.id]))
+    private fun ask(session: StoppedSession, note: SessionNote) = WakeAsk(
+        session,
+        note,
+        tooOld = policy.tooOld(session, note, heldAt[session.id]),
+        dueAtMs = when (note) {
+            SessionNote.NEW_LOGIN -> joinedAt[session.ending.head.orEmpty()]
+            SessionNote.RESET, SessionNote.RETRY -> session.ending.wakeAtMs(RESET_MARGIN_MS)
+            SessionNote.FREED -> null
+        },
+    )
 
     /** Whether the limit [ask] is about is over for [session], and this stop has not been acted on yet. */
     private fun over(ask: WakeAsk, session: StoppedSession, standing: HeadStanding): Boolean =

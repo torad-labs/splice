@@ -7,6 +7,7 @@ import splice.core.perf.OutcomeTag
 import splice.core.util.WallClock
 import splice.sessions.http.SessionEnding
 import splice.sessions.registry.SessionRecord
+import splice.sessions.registry.SessionRoute
 
 private val IN_ITS_RETRY = setOf("working", "busy")
 
@@ -54,8 +55,15 @@ internal data class StoppedSession(
     val id: String get() = record.sessionId.orEmpty()
     val stop: LimitStop? get() = conversation?.stop
 
+    val cutByRestart: Boolean get() = ending.outcome == OutcomeTag.RESTARTED.wire
+
     /** Whether a plan limit ended the turn, so that a login with room for it ends the wait too. */
     val limited: Boolean get() = ending.outcome in LIMIT_ENDINGS
+
+    /** Whether the session still runs where it was stopped. One reopened past splice is on a plan of its own, and
+     *  splice's older row says nothing about that one. */
+    val onItsPlan: Boolean
+        get() = record.head?.let { it == ending.head } ?: (!rowed || record.route is SessionRoute.Door)
 
     /** Whether the turn ended on something a wake can follow. */
     val waits: Boolean
@@ -82,7 +90,7 @@ internal class SessionWakePolicy(
     /** A door session names no head: each turn runs on the provider of the model it names, so the one its newest ending
      *  names is the one it waits on. */
     fun ready(head: String, session: StoppedSession, note: SessionNote, actedAt: Long): Boolean {
-        val waitsHere = session.ending.head == head && (session.record.head ?: head) == head
+        val waitsHere = session.ending.head == head && session.onItsPlan
         return waitsHere && session.ending.atMs > actedAt && session.waits && over(session, note)
     }
 
@@ -122,7 +130,8 @@ internal class SessionWakePolicy(
         last.stoppedAtMs == ask.stoppedAtMs -> false
         // it was not woken for that stop, so one it came to since is its first
         last.action == WakeAction.LEFT_ALONE -> session.ending.atMs > last.atMs
-        ask.note == SessionNote.NEW_LOGIN -> session.ending.atMs > last.atMs
+        // each such ending is a turn that waited, and not a refusal that a wake ran into
+        ask.note == SessionNote.NEW_LOGIN || session.cutByRestart -> session.ending.atMs > last.atMs
         // a clock set back since the stop puts the wake before the answers the session gave earlier
         else -> answeredSince(session, maxOf(last.atMs, last.stoppedAtMs)) || resetSince(session.ending, last.atMs)
     }
@@ -147,11 +156,14 @@ internal class SessionWakePolicy(
         ending.resetMs?.let { it - handledAtMs >= NEXT_WINDOW_MS && it <= clock() } == true
 
     /** A subagent's ending is recorded under its session's id, so it counts only where the session's own conversation
-     *  ends on it. A client still inside its retry has not written that end yet, and with `transcriptView` off no
-     *  conversation is read: splice's own row then decides alone for the wakes it always sent. */
+     *  ends on it. A client still inside its retry has not written that end yet. */
     private fun endsAtError(session: StoppedSession, note: SessionNote): Boolean =
-        session.stop != null || session.record.status.state in IN_ITS_RETRY ||
-            session.conversation == null && session.standingWake(note)
+        session.stop != null || session.record.status.state in IN_ITS_RETRY || rowSuffices(session, note)
+
+    /** For the wakes splice always sent, its own row is enough where the conversation cannot say: `transcriptView` is
+     *  off, or the client met a restart, and ends on whatever error it found when it gave up. */
+    private fun rowSuffices(session: StoppedSession, note: SessionNote): Boolean =
+        session.standingWake(note) && (session.conversation == null || session.cutByRestart)
 
     private fun asksPerson(session: StoppedSession): Boolean {
         val status = session.record.status

@@ -27,8 +27,9 @@
 - **Sessions that continue after a limit do so more carefully.** Two are woken a minute, those cut in the middle of work
   first, and once per stop, from a minute after the stated reset, because some providers go on refusing for some
   seconds. A session that meets the limit again right after its wake is woken a second time only once it has answered
-  since, another login joined, or a later stated reset has passed. One that waits for its person's answer, or whose
-  limit was over more than a day ago, is left alone. The note goes through the session's seatd seat where it has one.
+  since, another login joined, or a reset stated for at least ten minutes after that wake has passed. While Splice sees
+  that no login of the provider can serve it, it waits. One that waits for its person's answer, whose limit was over
+  more than a day ago, or where only a helper met the limit, is left alone. The note goes through the session's seatd seat where it has one.
 - **A Gemini session in Claude Desktop records a spent quota as an error, not as something the model said.** The words
   are the same, and the console shows it as it shows Claude's own limits. A session that is already running does so
   after its restart.

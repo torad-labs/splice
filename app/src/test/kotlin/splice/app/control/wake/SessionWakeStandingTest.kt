@@ -15,6 +15,7 @@ import splice.core.perf.OutcomeTag
 import splice.sessions.http.SessionEnding
 import splice.sessions.http.SessionEndingRecovery
 import splice.sessions.note.NoteOutcome
+import splice.sessions.registry.SessionRoute
 import java.nio.file.Path
 
 private const val MINUTE = 60_000L
@@ -129,6 +130,92 @@ class SessionWakeStandingTest {
         assertEquals(listOf("seatd down" to note, "terminal" to note), rig.inboxes.sent.sortedBy { it.first })
         assertEquals(listOf("could-not-be-woken", "woken", "woken"), rig.actions().sorted())
         assertEquals(emptyList<String>(), rig.woken)
+        wake.stop()
+    }
+
+    @Test
+    fun `a hold that a restart cut is taken up whatever error its client ended on, and again after a second one`() =
+        runTest {
+            val rig = rig()
+            rig.stopped("a")
+            fun cut(atMs: Long) {
+                val hold = SessionEndingRecovery(resumeAtMs = atMs + 10 * MINUTE)
+                rig.endings["a"] = SessionEnding(OutcomeTag.RESTARTED.wire, "one", null, atMs, HEAD, recovery = hold)
+                // the client gave up minutes later on an error that names no limit, so no stop is read
+                rig.conversations.ends["a"] = ConversationEnd(null, null)
+            }
+            cut(STOPPED)
+            val wake = rig.wake(backgroundScope)
+            wake.start()
+            pass(15 * MINUTE)
+            assertEquals(listOf("a"), rig.woken)
+            cut(2_000 + testScheduler.currentTime)
+            pass(15 * MINUTE)
+            assertEquals(listOf("a", "a"), rig.woken)
+            wake.stop()
+        }
+
+    @Test
+    fun `a new login still wakes the sessions whose turn came while it was spent`() = runTest {
+        val rig = rig()
+        rig.stopped("first", resetMs = 3 * DAY)
+        rig.stopped("second", resetMs = 3 * DAY, atMs = STOPPED + 1)
+        val wake = rig.wake(backgroundScope)
+        wake.start()
+        pass(MINUTE)
+        wake.joined(HEAD)
+        pass(1)
+        rig.refusing += "second"
+        pass(5 * MINUTE)
+        assertEquals(listOf("first"), rig.woken)
+        rig.refusing.clear()
+        rig.serving += "second"
+        pass(5 * MINUTE)
+        assertEquals(listOf("first", "second"), rig.woken)
+        wake.stop()
+    }
+
+    @Test
+    fun `a session that could not be reached is tried again at its reset`() = runTest {
+        val rig = rig()
+        rig.stopped("a", resetMs = 60 * MINUTE)
+        rig.seatd.seats["a"] = Seat.None("no seat holds this session")
+        val wake = rig.wake(backgroundScope)
+        wake.start()
+        pass(MINUTE)
+        wake.joined(HEAD)
+        pass(10 * MINUTE)
+        assertEquals(listOf("could-not-be-woken"), rig.actions())
+        rig.seatd.seats.clear()
+        pass(60 * MINUTE)
+        assertEquals(listOf("a"), rig.woken)
+        wake.stop()
+    }
+
+    @Test
+    fun `a note that its seat turns down goes to the session's own inbox`() = runTest {
+        val rig = rig()
+        rig.stopped("a", resetMs = MINUTE)
+        rig.seatd.answer = WakeAnswer.Refused("the seat takes no messages")
+        rig.inboxes.answers["a"] = NoteOutcome.Submitted
+        val wake = rig.wake(backgroundScope)
+        wake.start()
+        pass(10 * MINUTE)
+        assertEquals(listOf("a"), rig.inboxes.sent.map { it.first })
+        assertEquals(listOf("sending", "woken"), rig.actions())
+        wake.stop()
+    }
+
+    @Test
+    fun `a session reopened past splice is not told to go on for the plan it left`() = runTest {
+        val rig = rig()
+        rig.stopped("a", resetMs = MINUTE)
+        rig.listed.replaceAll { it.copy(route = SessionRoute.Direct) }
+        val wake = rig.wake(backgroundScope)
+        wake.start()
+        wake.joined(HEAD)
+        pass(10 * MINUTE)
+        assertEquals(emptyList<String>(), rig.woken + rig.actions())
         wake.stop()
     }
 

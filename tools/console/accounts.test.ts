@@ -6,7 +6,7 @@
 // accounts-restored and account-labels' Accounts case, which pinned the old page's cards.)
 import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
-import { launch, servedFamilies, stub, type Stub } from "./deck-stub.ts";
+import { launch, provider, served, servedFamilies, stub, type Stub } from "./deck-stub.ts";
 
 const HOUR = 3_600_000, NOW = Date.now(), sec = (ms: number) => Math.floor(ms / 1000);
 const login = (label: string, name: string, email: string, over: Record<string, unknown> = {}) => ({
@@ -163,6 +163,38 @@ test("Sign out signs the login out on its one press", async () => {
     await expect.poll(() => sent("DELETE", "/api/auth/claude/accounts/dock").length).toBe(1);
   } finally {
     await page.close();
+  }
+}, 30_000);
+
+test("remove a saved Claude login without a head by its provider and stable label, or cancel", async () => {
+  const saved = login("work", "Work", "work@made-up.invalid", {
+    heads: [], account_labels: {}, gateway_labels: { anthropic: "work" }, kind: "claude-account",
+  });
+  const route = "/api/auth/anthropic/accounts/work";
+  let accounts = [saved];
+  const on = stub({
+    ...served(provider("anthropic", "Claude", "anthropic", [], { auth_kind: "client" })),
+    "/api/accounts": () => ({ accounts }),
+    ["DELETE " + route]: () => { accounts = []; return {}; },
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  try {
+    await page.goto(on.url + "/accounts.html");
+    await lane(page, "Work").locator(".mark .nm").click();
+    const glass = page.locator(".lens:not([hidden])");
+    const start = glass.getByRole("button", { name: "Remove from Splice" });
+    await start.click();
+    await expect(glass).toContainText("copy of this login");
+    await glass.getByRole("button", { name: "Cancel" }).click();
+    bunExpect(on.calls.some(c => c.method === "DELETE")).toBe(false);
+    await start.click();
+    await glass.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(lane(page, "Work")).toHaveCount(0);
+    bunExpect(on.calls.filter(c => c.method === "DELETE").map(c => [c.path, c.query.toString()]))
+      .toEqual([[route, "target_kind=pool&target_id=work"]]);
+  } finally {
+    await page.close();
+    on.stop();
   }
 }, 30_000);
 

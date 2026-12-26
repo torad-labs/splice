@@ -18,6 +18,7 @@
 // the folder already holds a newer token than the one the refused request sent.
 package splice.auth.claude
 
+import splice.accounts.claude.CLAUDE_ACCOUNT_AUTH_KIND
 import splice.core.auth.ACCOUNT_REF_FIELD
 import splice.core.auth.AccountRef
 import splice.core.auth.AuthDescription
@@ -45,9 +46,6 @@ import java.nio.file.Path
 // that client's number rather than a splice policy. Named for Claude, not shared with the codex and grok windows:
 // those come from a JWT exp claim and from xAI's expiry, and changing one must never move the others.
 private const val CLAUDE_REFRESH_WINDOW_MS = 300_000L
-
-/** The `auth.kind` word an added Claude account describes itself by: not `client`, because splice DOES hold this one. */
-internal const val CLAUDE_ACCOUNT_AUTH_KIND: String = "claude-account"
 
 /** One rotation's answer from Anthropic's token endpoint. */
 public data class ClaudeRefreshedTokens(

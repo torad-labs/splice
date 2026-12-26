@@ -47,6 +47,17 @@ public class DaemonColdStart(
     internal fun restartRoute(port: Int, target: LaunchTarget? = null, wrapper: Boolean = false): RestartRoute =
         launch.restartRoute(port, supervised.route(port = port, stateDir = target?.stateDir, wrapper = wrapper))
 
+    /** Return no start handle: a service located from an unreadable file can only be contacted. */
+    internal fun existingRefusal(target: LaunchTarget, config: Path): String? {
+        val route = supervised.route(
+            port = target.controlPort,
+            stateDir = target.stateDir,
+            wrapper = true,
+            existingOnly = config,
+        )
+        return (launch.restartRoute(target.controlPort, route) as? RestartRoute.Refused)?.reason
+    }
+
     internal fun ensureOn(route: ColdStartRoute, port: Int, expectedVersion: String): Boolean =
         launch.ensureDaemon(port, expectedVersion, route)
 

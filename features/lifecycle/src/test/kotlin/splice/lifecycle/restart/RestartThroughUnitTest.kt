@@ -251,6 +251,11 @@ internal class EnsureLaunchTest : UnitRestartRig() {
             for ((selector, ctl) in arms) {
                 val verb = command(tmp, daemon.port, ctl, mapOf(selector))
                 assertEquals(null, verb.ensureLaunch(), "$selector: $lines")
+                val config = tmp.resolve(".config/splice/splice.toml")
+                val original = Files.readString(config)
+                Files.writeString(config, "broken = \"unclosed")
+                assertEquals(null, verb.ensureLaunch(), "broken file, $selector: $lines")
+                Files.writeString(config, original)
                 daemon.version = OLD
                 assertFalse(verb.restart(NEW, waitForCompactions = false))
                 assertEquals(0, daemon.shutdowns.get(), "$selector: $lines")

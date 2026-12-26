@@ -1,6 +1,7 @@
 // Run by gjs -m. Lends the GNOME clipboard to a paste and gives it back in every format it had. A clipboard lives in
 // the program that owns it, so after giving it back this stays to serve it until something else is copied.
-// stdin: one JSON line each, {"text": "..."} or {"back": true}. stdout: "ok" for each. Closing stdin gives it back too.
+// stdin: one JSON line each, {"text": "..."}, {"take": true} or {"back": true}. stdout: "ok" for each; for take, the text
+// that was copied since, as a JSON string. Closing stdin gives it back too.
 import Gio from "gi://Gio";
 import GioUnix from "gi://GioUnix";
 import GLib from "gi://GLib";
@@ -83,7 +84,12 @@ function next() {
   input.read_line_async(0, null, async (stream, result) => {
     const [line] = stream.read_line_finish_utf8(result);
     if (line === null) return given ? undefined : giveBack();
-    const { text, back } = JSON.parse(line);
+    const { text, take, back } = JSON.parse(line);
+    if (take) {
+      const bytes = await read(offered.find(type => TEXT.includes(type)));
+      print(JSON.stringify(new TextDecoder().decode(bytes.get_data() ?? new Uint8Array())));
+      return next();
+    }
     if (back) giveBack();
     else {
       if (!kept) await keep();

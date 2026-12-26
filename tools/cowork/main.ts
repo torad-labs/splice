@@ -78,7 +78,7 @@ function run(args: string[], input?: string) {
 }
 
 /** Lends the clipboard to a paste. `back` puts back what was there. */
-type Lent = { put(text: string): Promise<void>; back(): Promise<void> };
+type Lent = { put(text: string): Promise<void>; take(): Promise<string>; back(): Promise<void> };
 
 /**
  * GNOME's clipboard is served by whoever copied last, so the helper that gives his back stays behind to serve it. In a
@@ -93,6 +93,10 @@ function borrowClipboard(): Lent {
   };
   return {
     put: text => ask({ text }),
+    async take() {
+      child.stdin.write(JSON.stringify({ take: true }) + "\n");
+      return JSON.parse((await answers.next()).value!);
+    },
     async back() {
       await ask({ back: true });
       child.stdin.end();
@@ -119,7 +123,7 @@ function borrowXClipboard(replace: boolean): Lent {
     if (result.status !== 0) throw Error("Could not copy the message to the clipboard.");
     last = value;
   };
-  return { put: async text => copy(text), back: async () => { if (run(read) === last) copy(previous); } };
+  return { put: async text => copy(text), take: async () => (last = run(read)), back: async () => { if (run(read) === last) copy(previous); } };
 }
 
 function parseLine(line: string): any | undefined {
@@ -251,7 +255,7 @@ async function lock(path: string): Promise<() => void> {
   return () => void holder.stdin.end();
 }
 
-const FEATURES = ["act", "links", "long", "clipboard", "mid-turn"];
+const FEATURES = ["act", "links", "long", "clipboard", "mid-turn", "bridge-now"];
 
 function resolveDesktopChat(config: string, target: string) {
   const candidates = [
@@ -275,8 +279,8 @@ async function main() {
   const [action, target, ...options] = Bun.argv.slice(2);
   if (action === "features") return console.log(JSON.stringify({ features: FEATURES }));
   const id = options.find(o => /^--id=[\w.-]{1,96}$/.test(o))?.slice(5);
-  if (!target || !id || !["wake", "bridge", "act"].includes(action!) || options.some(o => o !== "--replace-clipboard" && !o.startsWith("--id="))) {
-    throw Error("Usage: splice-cowork wake|bridge|act <session> --id=unique-id [--replace-clipboard], or splice-cowork features. Bridge and act read signed JSON on stdin.");
+  if (!target || !id || !["wake", "bridge", "act"].includes(action!) || options.some(o => o !== "--replace-clipboard" && !(o === "--now" && action === "bridge") && !o.startsWith("--id="))) {
+    throw Error("Usage: splice-cowork wake|bridge|act <session> --id=unique-id [--replace-clipboard] [--now], or splice-cowork features. Bridge and act read signed JSON on stdin.");
   }
   const config = process.env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config");
   const { profile, isolated, chat } = resolveDesktopChat(config, target);
@@ -318,16 +322,17 @@ async function main() {
   let from = statSync(chat.audit).size;
   if (act) for (let now = stands(act, chat.audit); now !== true; now = stands(act, chat.audit)) {
     if (!now) return report({ status: "gone" });
-    says("An earlier prompt in this chat is still open");
+    says("Queued behind the prompt this chat shows first");
     await Bun.sleep(1000);
     from = statSync(chat.audit).size;
   }
   const shared = { at, act, log: { path: chat.audit, from } };
   // The person sent this one and waits for it: a pause between keystrokes is enough. Other sessions' mail waits longer.
-  const pause = action === "wake" ? "0" : "2000";
+  // `--now`: that person said not to wait at all.
+  const pause = options.includes("--now") ? "now" : action === "wake" ? "0" : "2000";
   let idleSince = 0;
   /** Runs one step in the window, and says how it ended. */
-  const ui = (step: string, words = text): "done" | "here" | "edited" | "interrupted" | "gone" | "not shown" | "waits" => {
+  const ui = (step: string, words = text): "done" | "here" | "edited" | "interrupted" | "gone" | "not shown" | "waits" | "draft" => {
     const result = spawnSync("gjs", ["-m", join(import.meta.dir, "composer.js"), String(pid), chat.id, step, id, String(idleSince), pause], {
       input: JSON.stringify({ ...shared, text: words }), encoding: "utf8", // What it waits for here, for as long as it does, is said as it comes; a step that only looks says it once.
       stdio: ["pipe", step === "ready" ? "pipe" : "inherit", "pipe"],
@@ -337,16 +342,16 @@ async function main() {
     // The accessibility library writes notes of its own there.
     const said = result.stderr.split("\n").filter(line => line.trim() && !/^\(gjs:|^\s*$/.test(line)).at(-1);
     if (said) console.error(said);
-    const ended = ({ 0: "done", 10: "here", 11: "edited", 13: "gone", 14: "not shown", 15: "waits", 75: "interrupted" } as const)[result.status!];
+    const ended = ({ 0: "done", 10: "here", 11: "edited", 13: "gone", 14: "not shown", 15: "waits", 16: "draft", 75: "interrupted" } as const)[result.status!];
     if (!ended) throw Error("Desktop could not complete the " + step + " step.");
     return ended;
   };
   const interruptedBy = () => says("Desktop activity or a prompt interrupted submission");
 
   /** Pastes the words, piece by piece. */
-  async function type(clipboard: Lent) {
+  async function type(clipboard: Lent, words = text) {
     let inBox = "";
-    for (const piece of pieces(text)) {
+    for (const piece of pieces(words)) {
       await clipboard.put(piece);
       if (ui("menu", inBox) === "interrupted") return "interrupted";
       inBox += piece;
@@ -374,6 +379,8 @@ async function main() {
     ui("before");
     const release = await lock(join(state, "composer.lock"));
     let start: number | undefined;
+    let clipboard: Lent | undefined;
+    let draft: string | undefined;
     try {
       // Another run of this same request was ahead of this one.
       if (existsSync(record)) break;
@@ -392,19 +399,26 @@ async function main() {
         const ready = ui("ready");
         if (ready === "interrupted") { interruptedBy(); continue; }
         if (ready === "waits") {
+          if (pause === "now") { release(); await Bun.sleep(300); continue; }
           if (switched) ui("back");
           switched = false;
           release();
           await untilWorthALook();
           continue;
         }
-        const clipboard = process.env.WAYLAND_DISPLAY ? borrowClipboard() : borrowXClipboard(options.includes("--replace-clipboard"));
+        clipboard = process.env.WAYLAND_DISPLAY ? borrowClipboard() : borrowXClipboard(options.includes("--replace-clipboard"));
+        if (ready === "draft") {
+          await clipboard.put(" ");
+          if (ui("cut") === "interrupted") { interruptedBy(); continue; }
+          draft = await clipboard.take();
+          writeFileSync(record + ".draft", draft, { mode: 0o600 });
+        }
         writeFileSync(typing, "", { mode: 0o600 });
         const typed = await type(clipboard).catch(error => {
           // Nothing was sent: what went in is taken out again.
           if (ui("withdraw") !== "edited") unlinkSync(typing);
           throw error;
-        }).finally(() => clipboard.back());
+        });
         if (typed === "interrupted") {
           interruptedBy();
           if (ui("withdraw") === "edited") throw Error("You changed the pasted words, so they were left in the box, unsent.");
@@ -428,6 +442,14 @@ async function main() {
       }
       break;
     } finally {
+      if (draft !== undefined) {
+        // His own words go back where they stood. Until they are there, they are kept beside the receipt.
+        try {
+          await type(clipboard!, draft);
+          unlinkSync(record + ".draft");
+        } catch (error) { console.error(`${(error as Error).message} The person's draft is kept in ${record}.draft.`); }
+      }
+      await clipboard?.back();
       if (switched && start !== undefined) try { ui("back"); } catch (error) { console.error((error as Error).message); }
       release();
     }

@@ -12,6 +12,7 @@
 // account's row tells the truth about which login needs signing in again.
 package splice.app.provider
 
+import kotlinx.coroutines.CoroutineScope
 import splice.accounts.OWN_SIGN_IN_LABEL
 import splice.accounts.claude.ClaudeLoginPlacesSource
 import splice.auth.WiredAccount
@@ -36,6 +37,7 @@ internal class ClaudeAccountWiring(
     private val identities: splice.auth.claude.ClaudeIdentityRefresh? = null,
     nativePlaces: ClaudeLoginPlacesSource = ClaudeLoginPlacesSource { null },
     declared: DeclaredHeads = DeclaredHeads { emptyMap() },
+    private val background: CoroutineScope? = null,
 ) {
     private val routeAccounts = ClaudeRouteAccounts(folders, declared)
     private val native = ClaudeNativeAccountWiring(statePaths, nativePlaces, log, identities)
@@ -74,6 +76,7 @@ internal class ClaudeAccountWiring(
                         log = log,
                         profiles = splice.auth.claude.ClaudeCredentialProfiles(statePaths.stateDir, log),
                         identities = identities,
+                        background = background,
                     )
                 },
                 quota = WiredAccountQuota(file = account.directory.resolve(QUOTA_FILE)),

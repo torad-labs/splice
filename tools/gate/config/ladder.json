@@ -38,8 +38,8 @@
     },
     {
       "task": "loginRenewalPackaged",
-      "inputs": ["tools/e2e/**","tools/lib/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","tools/gate/src/lib/handled-error.ts","tools/release/src/lib/**","tools/release/test/seatd-fixture.ts","integrations/providers/*/src/main/**","integrations/oauth/src/main/**","integrations/upstream/src/main/**","features/auth/src/main/**","features/desktop/src/main/**"],
-      "why": "A chat keeps being answered when its Codex, Grok, Kimi or Muse token runs out, is ended early, or is renewed by the provider's own program, and says to sign in when the provider has forgotten the login. The built jar runs against stand-in providers whose refresh tokens work once, so a renewal done twice, saved wrongly or left undone is a turn that is not answered. It replaced unit tests that counted calls on a stand-in and passed while an open chat was told its model is not served.",
+      "inputs": ["tools/e2e/**","tools/lib/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","tools/gate/src/lib/handled-error.ts","tools/release/src/lib/**","tools/release/test/seatd-fixture.ts","integrations/providers/*/src/main/**","integrations/oauth/src/main/**","integrations/upstream/src/main/**","features/auth/src/main/**","features/desktop/src/main/**","features/usage/src/main/**"],
+      "why": "A chat keeps being answered when its Codex, Grok, Kimi, Claude or Muse token runs out, is ended early, or is renewed by the provider's own program, and says to sign in when the provider has forgotten the login. The built jar runs against stand-in providers whose refresh tokens work once, so a renewal done twice, saved wrongly or left undone is a turn that is not answered. It replaced unit tests that counted calls on a stand-in and passed while an open chat was told its model is not served.",
       "command": ["bun", "test", "tools/e2e/test/login-renewal.test.ts"],
       "dependsOn": [":app:shadowJar"]
     },

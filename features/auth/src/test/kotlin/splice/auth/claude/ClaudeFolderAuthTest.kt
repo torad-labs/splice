@@ -7,7 +7,6 @@
 // and served, and a 401 rotates even a token outside the proactive window.
 package splice.auth.claude
 
-import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -21,13 +20,11 @@ import splice.core.util.WallClock
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialPresence
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.atomic.AtomicInteger
 
 private const val NOW_MS = 1_800_000_000_000L
 private const val MINUTE_MS = 60_000L
-private val OWNER_ONLY = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
 
 class ClaudeFolderAuthTest {
     @TempDir
@@ -60,30 +57,6 @@ class ClaudeFolderAuthTest {
             answer()
         },
     )
-
-    @Test
-    fun `a live token is sent from the folder, with no refresh`() = runTest {
-        write("access-live", "refresh-live", expiresAt = NOW_MS + 60 * MINUTE_MS)
-
-        assertEquals(Credentials.Bearer("access-live"), auth().credentials())
-        assertEquals(0, calls.get(), "a live token is never refreshed")
-    }
-
-    @Test
-    fun `a token inside the proactive window is refreshed and saved back, once for concurrent turns`() = runTest {
-        write("access-old", "refresh-old", expiresAt = NOW_MS + MINUTE_MS)
-        val auth = auth()
-
-        val both = listOf(async { auth.credentials() }, async { auth.credentials() }).map { it.await() }
-
-        assertEquals(listOf(Credentials.Bearer("access-1"), Credentials.Bearer("access-1")), both)
-        assertEquals(1, calls.get(), "one refresh however many turns asked")
-        val saved = Files.readString(credentialsFile)
-        assertTrue(saved.contains(""""accessToken":"access-1""""), "the rotated access token is saved back")
-        assertTrue(saved.contains(""""refreshToken":"refresh-1""""), "the rotated refresh token too, single-use")
-        assertTrue(saved.contains(""""subscriptionType":"max""""), "every other field Claude Code wrote is kept")
-        assertEquals(OWNER_ONLY, Files.getPosixFilePermissions(credentialsFile))
-    }
 
     @Test
     fun `a token still alive is sent when its rotation is refused`() = runTest {
@@ -176,16 +149,6 @@ class ClaudeFolderAuthTest {
         assertNull(provider.refresh(), "the refused credential stays blocked")
         write("replacement", "new-grant", expiresAt = NOW_MS - MINUTE_MS)
         assertEquals(Credentials.Bearer("fresh"), provider.refresh())
-    }
-
-    @Test
-    fun `a 401 rotates a token outside the window instead of answering with the same token`() = runTest {
-        write("access-live", "refresh-live", expiresAt = NOW_MS + 60 * MINUTE_MS)
-        val auth = auth()
-
-        assertEquals(Credentials.Bearer("access-live"), auth.credentials())
-        assertEquals(Credentials.Bearer("access-1"), auth.refresh(), "the token that drew the 401 is never resent")
-        assertEquals(1, calls.get())
     }
 
     @Test

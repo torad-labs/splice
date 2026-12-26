@@ -14,7 +14,8 @@ need a persistent seat are unavailable.
 
 ## Upgrade
 
-Run `splice upgrade`. Then run `splice setup --update` to see optional changes and `splice doctor` to check
+Run `splice upgrade --wait` to let active answers finish before the launcher changes.
+Then run `splice setup --update` to see optional changes and `splice doctor` to check
 which providers are available. Fully quit and reopen Claude Desktop so it reads the new configuration.
 
 **If 0.7.3 comes back:** the old updater runs this upgrade. It rolls back for any failed health check, even

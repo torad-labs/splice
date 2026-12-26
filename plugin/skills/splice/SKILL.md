@@ -8,6 +8,8 @@ description: "Operate the Splice gateway, providers, accounts, quota, logs and r
 
 Splice runs a single Kotlin JVM daemon (`spliced`) between Claude Code (or Claude Desktop) and your configured model providers (ChatGPT/Codex, Claude, Grok, Kimi, Muse, DeepSeek, OpenRouter, local runtimes, or OpenAI-compatible APIs).
 
+Missing seatd is a warning, not an upgrade blocker. Use `SPLICE_SEATD=no` for setup without the download or `SPLICE_SEATD=yes splice setup --update` to install it later. An unattended download failure with no usable copy exits 4 and names that choice.
+
 Detailed CLI reference, control-plane `curl` recipes, and troubleshooting table: [references/cli-and-api.md](references/cli-and-api.md).
 
 ## Splice Skill Router

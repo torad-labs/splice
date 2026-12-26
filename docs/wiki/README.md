@@ -12,7 +12,7 @@ Each path lists pages in the order that makes sense for that reader. Every page 
 
 ### New to splice
 
-1. [Getting started](getting-started.md): requirements, the installer and how to verify it, `splice setup`, the required `seatd` runtime, your first launch.
+1. [Getting started](getting-started.md): requirements, the installer and how to verify it, `splice setup`, the optional `seatd` runtime, your first launch.
 2. [Providers and accounts](providers-and-accounts.md): sign in to a subscription, add an API key, or point at a local model.
 3. [Door and launchers](door-and-launchers.md): how `claude` reaches the gateway, the one model list, running splice beside your usual `claude`.
 4. [Console and sessions](console-and-sessions.md): the web console, usage, budgets.
@@ -202,7 +202,7 @@ Terms the pages use, each with the page that explains it.
 | **Performance record** | One JSON line per turn with its timings, tokens and outcome. [Interpretability and observability](interpretability-and-observability.md#performance-records) |
 | **Provider** | A `[providers.<name>]` table: a base URL, a dialect and a way to authenticate. [Providers and accounts](providers-and-accounts.md#provider-kinds-and-how-each-authenticates) |
 | **Remote** | Another machine's door that this machine launches against, added with `splice remote add`. [Door and launchers](door-and-launchers.md#use-one-machines-door-from-another) |
-| **Seat, `seatd`** | `seatd` is the required runtime that runs a session in a seat: a terminal you can read, message and stop. `splice session`, seat launches and Claude Desktop's gateway mode use it. [Getting started](getting-started.md#the-seatd-runtime) |
+| **Seat, `seatd`** | `seatd` is the optional runtime that runs a session in a seat: a terminal you can read, message and stop. `splice session`, seat launches and Code-tab harness switching use it. [Getting started](getting-started.md#the-seatd-runtime) |
 | **Selector** | A model id that names its provider, `claude-<provider>--<model id>`. A trailing window hint such as `[1m]` is for the client and is stripped before the request leaves. [Door and launchers](door-and-launchers.md#model-ids-suffixes-and-the-context-window) |
 | **Serving mode** | Which of a provider's models the gateway lists: `latest` (the default: the newest of each family plus the ones you configured), `all`, or `none`, with single models switched on or off. A model left out still runs when named. Set on the console's Gateway page. [Door and launchers](door-and-launchers.md#which-models-a-provider-lists-latest-all-none) |
 | **Standing prompt** | Text splice adds to the system prompt for a provider, for a project, or for one provider within a project. [Configuration reference](configuration-reference.md#standing-system-prompts) |

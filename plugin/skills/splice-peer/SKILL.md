@@ -27,6 +27,7 @@ Follow this channel hierarchy in order so messages always carry truthful provena
 3. **Session launch, inspection, stop, and resume -> Splice session controls (`seatd`-backed):**
    - **CLI:** `splice launch claude`, `splice session list|read|screen|stop|resume`
    - **MCP (`splice-peers`):** `read_peer_session`, `stop_peer_session`, `resume_peer_session`
+   - Without seatd, plain `splice launch claude` starts in the current terminal (including a tmux pane); `--direct` requests this explicitly. Named and detached seats, briefs, JSON seat reports and `splice session` need seatd. Add it with `splice setup --update`.
    - Drop down to raw `seatd` CLI (`seatd doctor`) only when diagnosing `seatd` daemon health.
 4. **Human / app / GPT Live input ONLY -> `seatd` seated messaging:**
    - Reserve `seatd send-message` and `seatd inbox send` strictly for input originating from a human user, a desktop/mobile app, or a live voice assistant (e.g., GPT Live) so it arrives in the target session as the user.

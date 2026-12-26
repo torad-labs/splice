@@ -385,7 +385,7 @@ every route answers 503 (`splice gateway: the door opens once the daemon's provi
 | **Door endpoint** | The door's address with **Copy**, and the control port |
 | **Models served** | Served of discovered models, with **All discovered models**, **Latest per family (default)** when every provider is on Latest only with no model switched, or **Filtered live on /door/v1/models** |
 | **Terminal claude** | **Gateway door** or **Legacy head**, whichever `claude` runs on (a **Door** or **Head** pill), and its starting model |
-| **Claude Desktop** | **On** or **Off**; a pill for seatd (**seatd <version>** or **seatd missing**) and, when Desktop is **On**, one for the Code-tab wrapper (**Wrapper current**, **Wrapper partial**, **Other wrapper**, **Wrapper not installed**, **Wrapper unreadable**; hover it for the detail) |
+| **Claude Desktop** | **On** or **Off**; a pill for seatd (**seatd <version>** or **without seatd**; when Desktop is on, the card also lists the unavailable Code features) and, when Desktop is **On**, one for the Code-tab wrapper (**Wrapper current**, **Wrapper partial**, **Other wrapper**, **Wrapper not installed**, **Wrapper unreadable**; hover it for the detail) |
 
 **Subscription & provider models.** One card per provider: those the door serves, those only Claude Desktop runs, and
 those left out (signed out or otherwise unusable). A card shows the provider's colour, its name and key, how it signs

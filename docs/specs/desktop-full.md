@@ -3,6 +3,10 @@
 Goal handed to the campaign on Nov 18, 2026. It follows `desktop-door.md`, whose door is built but has never run in
 the real app.
 
+## Optional seatd (0.8.0)
+
+Neither Desktop switch requires seatd. A missing pipe leaves the managed launcher responsible for the credential, model windows and MCP settings; it then executes the supplied Claude Code directly. The Gateway card and doctor name the Code-tab limitations. The gateway itself still requires a usable provider.
+
 ## Built (Nov 21, 2026)
 
 `splice desktop on` is outcome 1 with nothing to paste: it writes splice's configuration into Desktop's 3P library and

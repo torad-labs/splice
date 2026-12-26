@@ -443,7 +443,7 @@ From inside a session, an agent uses the `read_peer_session`, `stop_peer_session
 | `--fail-if-exhausted` | Exit 1, instead of only warning, when the chosen model (or the default one) is currently exhausted or held |
 | `--` | Everything after it goes to Claude Code |
 
-A detached launch prints `seat=<name> peer=<name>(attached|attaching|unavailable) workDir=… model=… pid=… brief=prompt|peer|failed`, or as JSON `{"ok", "seat", "peer", "peerAttached", "workDir", "model", "profile", "pid", "briefSent", "briefChannel", "briefMsgId", "briefError", "peerWarning", "availabilityWarning", "availableModels"}`. A brief that could not be delivered exits 1 and says to retry with `splice peer send <seat> <text>`. Without `seatd`, a launch with no seat options warns and runs Claude Code directly; one with seat options exits 1.
+A detached launch prints `seat=<name> peer=<name>(attached|attaching|unavailable) workDir=… model=… pid=… brief=prompt|peer|failed`, or as JSON `{"ok", "seat", "peer", "peerAttached", "workDir", "model", "profile", "pid", "briefSent", "briefChannel", "briefMsgId", "briefError", "peerWarning", "availabilityWarning", "availableModels"}`. A brief that could not be delivered exits 1 and says to retry with `splice peer send <seat> <text>`. Without `seatd`, a launch with no seat options warns and runs Claude Code directly (tmux still gives the console control); one with seat options exits 1.
 
 `claude-splice`, where you linked it, starts Claude Code on the door directly, with no seat: use `splice launch claude` when you want one. `splice session` and the session MCP tools manage seats however they were started.
 

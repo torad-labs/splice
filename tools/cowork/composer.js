@@ -1,6 +1,8 @@
 // Run by gjs, not in Electron. Act only on the matching accessible document, never by screen position.
 const { Atspi: A, GLib, GioUnix } = imports.gi;
-const [pid, session, action, id] = ARGV;
+const [pid, session, action, id, since] = ARGV;
+const interrupted = 75;
+let outcome = 0;
 A.init();
 const desktop = A.get_desktop(0);
 const uri = "app://localhost/cowork/" + session;
@@ -17,7 +19,7 @@ function children(node) {
 
 function find(node, matches) {
   if (matches(node)) return [node];
-  if (node.get_role_name() === "document web" && documentUri(node) !== uri) return [];
+  if (node.get_role_name() === "document web" && documentUri(node)?.startsWith("app://localhost/") && documentUri(node) !== uri) return [];
   return children(node).flatMap(child => find(child, matches));
 }
 
@@ -39,12 +41,26 @@ function click(node) {
   if (!state(node, A.StateType.ENABLED) || !node.do_action(0)) throw Error("Desktop did not accept the action");
 }
 
+function contextMenu(entry, focus) {
+  if (focus && !entry.grab_focus()) throw Error("Could not focus the reply box");
+  const menu = Array.from({length: entry.get_n_actions()}, (_, i) => i)
+    .find(i => entry.get_action_name(i) === "showContextMenu");
+  if (menu === undefined || !entry.do_action(menu)) throw Error("Could not open the reply menu");
+}
+
+function activity() {
+  return idleMillis() <= Date.now() - Number(since);
+}
+
 function perform(app, editor, text) {
   const { entry, send } = editor;
   const current = value(entry);
   if (action === "submit") {
     if (current !== text || !state(send, A.StateType.ENABLED)) return false;
     if (documentUri(send) !== uri || value(entry) !== text) throw Error("The conversation or draft changed");
+    if (blocked(app) || activity()) { outcome = interrupted; return true; }
+    if (documentUri(entry) !== uri || documentUri(send) !== uri || value(entry) !== text)
+      throw Error("The conversation or draft changed");
     click(send);
     return true;
   }
@@ -53,15 +69,13 @@ function perform(app, editor, text) {
   }
   if (action === "ready") return true;
   if (action === "menu") {
-    if (!entry.grab_focus()) throw Error("Could not focus the reply box");
-    const menu = Array.from({length: entry.get_n_actions()}, (_, i) => i)
-      .find(i => entry.get_action_name(i) === "showContextMenu");
-    if (menu === undefined || !entry.do_action(menu)) throw Error("Could not open the reply menu");
+    contextMenu(entry, true);
     return true;
   }
   if (action !== "paste") throw Error("Unknown action");
   const choices = find(app, node => node.get_role_name() === "menu item" && /^Paste( |$)/.test(node.get_name()));
   if (choices.length !== 1) return false;
+  if (activity()) { outcome = interrupted; return true; }
   click(choices[0]);
   return true;
 }
@@ -76,7 +90,7 @@ function blocked(node) {
         node.get_attributes()["xml-roles"]?.includes("dialog")) return "Desktop has an open dialog";
     if (role === A.Role.ENTRY && (node.get_attributes().class?.includes("cds-question-field") ||
         node.get_attributes().placeholder?.startsWith("Or reply directly"))) return "Desktop is asking a question";
-    if (role === A.Role.PUSH_BUTTON && node.get_name() === "Stop response") return "Desktop is responding";
+    if (action !== "back" && role === A.Role.PUSH_BUTTON && node.get_name() === "Stop response") return "Desktop is responding";
     if (role === A.Role.PUSH_BUTTON && /^(Allow once|Allow always|Always allow|Deny|Reject|Submit answers?|Approve|Ask me later)$/i.test(node.get_name()))
       return "Desktop is asking for permission or an answer";
     if (action === "before" && role === A.Role.ENTRY && node.get_attributes().class?.split(" ").includes("ProseMirror") &&
@@ -99,9 +113,26 @@ function idleMillis() {
   return elapsed;
 }
 
+function threshold(app) {
+  // Mutter exposes the seat idle time, not a reliable foreground window.
+  if (GLib.getenv("WAYLAND_DISPLAY")) return 60000;
+  const frames = children(app).filter(n => n.get_role() === A.Role.FRAME);
+  if (frames.some(n => state(n, A.StateType.ACTIVE))) return 60000;
+  const knownOther = children(desktop).some(other => other.get_process_id() !== Number(pid) &&
+    children(other).some(n => n.get_role() === A.Role.FRAME && state(n, A.StateType.ACTIVE)));
+  return knownOther ? 5000 : 60000;
+}
+
+function back(app) {
+  if (blocked(app) || activity()) return;
+  const buttons = find(app, node => node.get_role_name() === "button" && node.get_name() === "Back" &&
+    documentUri(node) === uri && state(node, A.StateType.SHOWING) && state(node, A.StateType.ENABLED));
+  if (buttons.length === 1 && !activity()) click(buttons[0]);
+}
+
 function main() {
   let text = "";
-  if (action === "submit") {
+  if (action === "submit" || action === "withdraw") {
     const input = new GioUnix.InputStream({fd: 0});
     const decoder = new TextDecoder();
     const chunks = [];
@@ -119,16 +150,62 @@ function main() {
   let idleTimer = 0;
   let expiry = 0;
   function hold(reason) {
-    if (action !== "before" && action !== "ready") throw Error(reason + "; inspect the draft before retrying.");
+    if (action !== "before" && action !== "ready" && action !== "withdraw") throw Error(reason + "; inspect the draft before retrying.");
     if (expiry) { GLib.source_remove(expiry); expiry = 0; }
     if (waiting !== reason) print(JSON.stringify({ session, id, status: "waiting", reason }));
     waiting = reason;
     return false;
   }
+  let undo = "open";
+  let opened = 0;
+  function withdraw(app) {
+    const editor = composer(app);
+    if (blocked(app)) return hold("Desktop has a prompt or is responding");
+    if (!editor) return false;
+    const draft = value(editor.entry);
+    if (undo === "verify") return draft === "" || draft === "\n";
+    if (draft !== text) {
+      // Enter, deletion and edits are indistinguishable here. Reconcile the
+      // original audit offset instead of treating a missing paste as undone.
+      outcome = 11;
+      return true;
+    }
+    if (undo === "open") {
+      if (!state(editor.entry, A.StateType.FOCUSED) ||
+          find(app, n => n.get_role() === A.Role.MENU_ITEM && state(n, A.StateType.SHOWING)).length)
+        return hold("Waiting for the pasted draft to regain focus");
+      opened = Date.now();
+      contextMenu(editor.entry, false);
+      undo = "menu";
+    }
+    if (undo === "menu") {
+      const items = find(app, n => n.get_role_name() === "menu item" && /^Undo( |$)/.test(n.get_name()) &&
+        state(n, A.StateType.SHOWING));
+      if (items.length !== 1) return false;
+      if (documentUri(editor.entry) !== uri || value(editor.entry) !== text || idleMillis() <= Date.now() - opened) {
+        outcome = 11;
+        return true;
+      }
+      click(items[0]);
+      undo = "verify";
+    }
+    return false;
+  }
   function check() {
     const app = children(desktop).find(node => node.get_process_id() === Number(pid));
     if (!app) return false;
-    const remaining = 5000 - idleMillis();
+    if (action === "back") { back(app); loop.quit(); return true; }
+    if (action === "withdraw") {
+      if (!withdraw(app)) return false;
+      loop.quit();
+      return true;
+    }
+    if (action !== "before" && (activity() || blocked(app))) {
+      outcome = interrupted;
+      loop.quit();
+      return true;
+    }
+    const remaining = action === "before" ? threshold(app) - idleMillis() : 0;
     if (remaining > 0) {
       if (!idleTimer) idleTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, remaining, () => {
         idleTimer = 0;
@@ -141,6 +218,10 @@ function main() {
     if (reason) return hold(reason);
     if (action === "before") {
       if (!children(app).some(frame => children(frame).length)) return false;
+      const current = find(app, n => n.get_role_name() === "document web" &&
+        documentUri(n)?.startsWith("app://localhost/") && state(n, A.StateType.SHOWING));
+      if (current.length !== 1) return false;
+      if (documentUri(current[0]) === uri) outcome = 10;
       loop.quit();
       return true;
     }
@@ -177,4 +258,4 @@ function main() {
   }
   if (failure) throw failure;
 }
-try { main(); } catch (err) { printerr(err.message); imports.system.exit(1); }
+try { main(); if (outcome) imports.system.exit(outcome); } catch (err) { printerr(err.message); imports.system.exit(1); }

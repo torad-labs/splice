@@ -2,7 +2,7 @@
 // Wake a Desktop-owned session through Desktop, never by writing to a transcript or resuming a second CLI.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, createPublicKey, verify } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readlinkSync, readSync, realpathSync, statSync, watch, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readlinkSync, readSync, realpathSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 
@@ -70,7 +70,7 @@ function run(args: string[], input?: string) {
   return result.stdout;
 }
 
-function clipboard(text: string, ready: () => void, paste: () => void, replace: boolean) {
+function clipboard(text: string, paste: () => void, replace: boolean) {
   const wayland = !!process.env.WAYLAND_DISPLAY;
   const read = wayland ? ["wl-paste", "--no-newline"] : ["xclip", "-selection", "clipboard", "-out"];
   const write = wayland ? ["wl-copy", "--type", "text/plain;charset=utf-8"] : ["xclip", "-selection", "clipboard"];
@@ -88,7 +88,6 @@ function clipboard(text: string, ready: () => void, paste: () => void, replace: 
     if (result.error) throw result.error;
     if (result.status !== 0) throw Error("Could not copy the message to the clipboard.");
   };
-  ready();
   copy(text);
   try {
     if (run(read) !== text) throw Error("Clipboard changed before paste. No message sent.");
@@ -206,31 +205,60 @@ async function main() {
   }
   const lock = join(profile, "SingletonLock");
   const link = "claude://claude.ai/cowork/" + chat.id;
-  const existing = currentPid(lock);
-  const ui = (pid: number, step: string) => {
-    const result = spawnSync("gjs", [join(import.meta.dir, "composer.js"), String(pid), chat.id, step, id], {
-      input: step === "submit" ? text : "", stdio: ["pipe", "inherit", "inherit"],
+  const pid = currentPid(lock);
+  if (!pid || !existsSync("/proc/" + pid) || realpathSync("/proc/" + pid + "/exe") !== realpathSync(desktop))
+    throw Error("Cowork wake is not active. Start Claude (Splice) with renderer accessibility and retry this ID.");
+  const interrupted = Symbol("input before Send");
+  let since = 0;
+  const ui = (step: string) => {
+    const result = spawnSync("gjs", [join(import.meta.dir, "composer.js"), String(pid), chat.id, step, id, String(since)], {
+      input: step === "submit" || step === "withdraw" ? text : "", stdio: ["pipe", "inherit", "inherit"],
     });
     if (result.error) throw result.error;
+    if (result.status === 75) throw interrupted;
+    if (step === "before" && result.status === 10) return true;
+    if (step === "withdraw" && result.status === 11) return true;
     if (result.status !== 0) throw Error("Desktop could not complete the " + step + " step.");
+    return false;
   };
-  const running = existing && existsSync("/proc/" + existing) ? existing : undefined;
-  if (running) ui(running, "before");
-  const child = spawn(desktop, ["--class=ai.torad.claude-splice", "--force-renderer-accessibility",
-    "--user-data-dir=" + profile, link], {
-    env: { ...process.env, XDG_CONFIG_HOME: join(config, "claude-splice"), CLAUDE_SPLICE_DESKTOP: "1" },
-    detached: true, stdio: "ignore",
-  });
-  child.unref();
-  const pid = running ?? child.pid;
-  if (!pid || realpathSync("/proc/" + pid + "/exe") !== realpathSync(desktop)) throw Error("Desktop is starting; retry with the same ID.");
-  const start = statSync(chat.audit).size;
-  clipboard(text, () => ui(pid, "ready"), () => {
-    ui(pid, "menu");
-    ui(pid, "paste");
-    writeFileSync(record, JSON.stringify({ hash, start }), { mode: 0o600, flag: "wx" });
-    ui(pid, "submit");
-  }, options.includes("--replace-clipboard"));
+  // The helper waits on accessibility events and the idle deadline. Retry only
+  // after a positive pre-click interruption, never on an ambiguous Send result.
+  let start: number;
+  let switched = false;
+  for (;;) {
+    const alreadyHere = ui("before");
+    since = Date.now();
+    if (!alreadyHere) {
+      switched = true;
+      const child = spawn(desktop, ["--class=ai.torad.claude-splice", "--user-data-dir=" + profile, link], {
+        env: { ...process.env, XDG_CONFIG_HOME: join(config, "claude-splice"), CLAUDE_SPLICE_DESKTOP: "1" },
+        detached: true, stdio: "ignore",
+      });
+      child.unref();
+    }
+    start = statSync(chat.audit).size;
+    let pasted = false;
+    try {
+      ui("ready");
+      clipboard(text, () => {
+        ui("menu");
+        ui("paste");
+        pasted = true;
+        writeFileSync(record, JSON.stringify({ hash, start }), { mode: 0o600, flag: "wx" });
+        ui("submit");
+      }, options.includes("--replace-clipboard"));
+    } catch (error) {
+      if (error !== interrupted) throw error;
+      report({ status: "waiting", reason: "Desktop activity or a prompt interrupted submission" });
+      if (pasted) {
+        if (ui("withdraw") || receipt(chat.audit, start, text)) break;
+        unlinkSync(record);
+      }
+      continue;
+    }
+    if (switched) ui("back");
+    break;
+  }
   await confirm(chat.audit, start, text, event => {
     writeFileSync(record, JSON.stringify({ hash, start, ...event }));
     report(event);

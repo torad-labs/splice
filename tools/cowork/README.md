@@ -5,7 +5,7 @@ AT-SPI and GioUnix, flock, and either GNOME Mutter with busctl and wl-clipboard
 (Wayland) or xprintidle and xclip (X11).
 Use Desktop's English interface. If Desktop does not expose its web content
 to accessibility tools, pass `--force-renderer-accessibility` on its next
-full launch. The command does not restart a running app.
+full launch. The command only operates on an already running, accessible app.
 
 From the checkout, with both files together:
 
@@ -27,9 +27,16 @@ be serving that chat for it to read mail. No peer text goes into the composer.
 Only signed Torad Code replies can submit free text.
 
 Desktop opens and focuses the chat, records a user turn and may incur model usage.
-Avoid typing or copying during submission. The command leaves existing drafts
-alone, checks the document and exact pasted text before Send, and restores
-plain clipboard text unless it changed. Clipboard managers can retain a copy.
+When Claude is in front or the foreground is unknown (including GNOME
+Wayland), the command waits for one minute without input. On X11 with another
+application visibly active, it waits five seconds. It leaves drafts alone,
+checks for prompts and new input before Send, and uses Desktop's Back action
+after sending if it switched chats and you haven't taken over. Desktop controls
+whether the previous scroll position is preserved.
+
+If input interrupts a paste, the command undoes only an unchanged paste and
+waits. If you edited it, it leaves your draft alone. It restores plain clipboard
+text unless it changed. Clipboard managers can retain a copy.
 Save rich clipboard content first or use `--replace-clipboard` to discard it.
 
 Read newline-delimited JSON on stdout. While Desktop is in use, has an open

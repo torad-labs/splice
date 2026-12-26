@@ -543,8 +543,8 @@ async function executeConventionCell(row: SpliceConventionRow): Promise<void> {
       HOME: hostHome,
       TMPDIR: hostRoot,
       NO_PROXY: "127.0.0.1,localhost",
-      SPLICE_JVM_OPTS: "-Xms64m -Xmx192m -Dsplice.noSystemBrowser=1",
-      SPLICE_CLI_JVM_OPTS: "-Xms32m -Xmx128m",
+      SPLICE_JVM_OPTS: "-Xms64m -Xmx192m -XX:TieredStopAtLevel=1 -Dsplice.noSystemBrowser=1",
+      SPLICE_CLI_JVM_OPTS: "-Xms32m -Xmx128m -XX:TieredStopAtLevel=1",
       SPLICE_BUN: process.execPath,
       PATH: `${join(hostHome, ".local/bin")}:${hostTools}:${bunDir}:${javaDir}:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
     };

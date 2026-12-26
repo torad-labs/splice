@@ -5,6 +5,7 @@ package splice.head.admission
 import splice.core.failure.TurnVoice
 import splice.core.perf.TurnPerf
 import splice.core.util.LogSink
+import splice.core.util.LruSizing
 import splice.head.turn.Preparation
 import splice.head.turn.review.AUTO_MODE_REVIEW
 import splice.head.turn.review.SIDE_REQUEST
@@ -13,9 +14,13 @@ import splice.head.wire.OpeningNotice
 /** One provider's record of the request fields its turns ran without, since the daemon started it. */
 internal class LeftOutFields(private val provider: String, private val log: LogSink) {
     private val turns = mutableMapOf<String, Long>()
-    private val told = object : LinkedHashMap<String, MutableSet<String>>(MAX_SESSIONS, LOAD_FACTOR, true) {
+    private val told = object : LinkedHashMap<String, MutableSet<String>>(
+        LruSizing.INITIAL_CAPACITY,
+        LruSizing.LOAD_FACTOR,
+        true,
+    ) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MutableSet<String>>?): Boolean =
-            size > MAX_SESSIONS
+            size > MAX_TOLD_SESSIONS
     }
 
     /** A turn goes upstream without [fields]: each is counted, and logged the first time. */
@@ -23,7 +28,7 @@ internal class LeftOutFields(private val provider: String, private val log: LogS
     fun sent(fields: List<String>) {
         for (field in fields) {
             val before = turns[field] ?: 0L
-            if (before == 0L && turns.size >= MAX_FIELDS) continue
+            if (before == 0L && turns.size >= MAX_LEFT_OUT_FIELDS) continue
             turns[field] = before + 1L
             if (before == 0L) {
                 log(
@@ -59,13 +64,12 @@ internal class LeftOutFields(private val provider: String, private val log: LogS
     @Synchronized
     private fun untold(session: String, fields: List<String>): List<String> {
         val read = told.getOrPut(session) { mutableSetOf() }
-        return fields.filter { read.size < MAX_FIELDS && read.add(it) }
+        return fields.filter { read.size < MAX_LEFT_OUT_FIELDS && read.add(it) }
     }
 }
 
 // why: a client sends a handful of fields splice does not know; past this many names no one reads them all.
-private const val MAX_FIELDS = 64
+private const val MAX_LEFT_OUT_FIELDS = 64
 
 // why: more sessions than a daemon serves between restarts; the one longest idle reads a line again at worst.
-private const val MAX_SESSIONS = 1_024
-private const val LOAD_FACTOR = 0.75f
+private const val MAX_TOLD_SESSIONS = 1_024

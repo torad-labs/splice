@@ -22,7 +22,7 @@ internal class ResponsesLeftOut(private val quirks: ResponsesQuirks) {
     private val fields = SourceFields()
 
     fun of(body: AnthropicTurnBody): List<String> = fields.unknown(body.raw) + listOfNotNull(
-        CACHE_CONTROL.takeUnless { ResponsesCacheHints.accepts(body.raw[it]) },
+        ROOT_CACHE_CONTROL.takeUnless { ResponsesCacheHints.accepts(body.raw[it]) },
         TOOL_CACHE_CONTROL.takeUnless {
             ResponsesSourceToolDefinitions.offered(body.typed).all { ResponsesCacheHints.accepts(it.cacheControl) }
         },
@@ -46,6 +46,6 @@ internal class ResponsesLeftOut(private val quirks: ResponsesQuirks) {
     }
 }
 
-private const val CACHE_CONTROL = "cache_control"
+private const val ROOT_CACHE_CONTROL = "cache_control"
 private const val TOOL_CACHE_CONTROL = "tools.cache_control"
 private const val REASONING_CONTEXT = "reasoning.context"

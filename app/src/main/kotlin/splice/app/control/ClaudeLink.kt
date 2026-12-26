@@ -50,7 +50,8 @@ internal class ClaudeLink(private val wrap: DaemonWrap) {
         return if (unreached == null) {
             when (val chosen = head.claude(caller)) {
                 is ClaudeToRun.Lost -> DesktopAct.Refused(HttpStatus.CONFLICT, chosen.reason)
-                is ClaudeToRun.Wrapped -> DesktopAct.Done("claude at $cmd starts Claude Code at ${chosen.path}")
+                is ClaudeToRun.Wrapped ->
+                    DesktopAct.Done("`claude` at $cmd is splice's, and starts Claude Code at ${chosen.path}")
                 ClaudeToRun.ThroughPath -> DesktopAct.Done("claude runs directly")
             }
         } else {

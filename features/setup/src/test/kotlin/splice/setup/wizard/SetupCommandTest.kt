@@ -260,6 +260,7 @@ class SetupCommandTest {
         val env = EnvReader { name ->
             when (name) {
                 "SPLICE_BIN_DIR" -> bin.toString()
+                "SPLICE_SHARE_DIR" -> tmp.toString()
                 CLOSE_KEY -> "fixture-key"
                 else -> null
             }

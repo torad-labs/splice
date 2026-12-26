@@ -506,7 +506,7 @@ expect it; **only here** means no competing console can offer it.
 | Feature | Detail | Status | Origin |
 |---|---|---|---|
 | Checks | The `doctor --json` report: every check with status and the exact fix command, copyable. Redacted like the CLI. | route | daemon |
-| Claude head mode | Two ways to run Claude through splice, chosen here and in Settings. Separate (default): `claude-splice` is a splice-owned head with its own config dir, logins, projects and transcripts, and the operator's plain `claude` stays vanilla and untouched. Wrap: the operator's default `claude` command becomes a splice launcher over the vanilla config dir (`~/.claude`), so their history, login and memory stay where they are and every turn gains splice's routing, perf and compaction; no per-head isolation and no account pool on a wrapped head. Wrap is not free of side effects and the page says so: materialization writes a merged `settings.json` (model allowlist, `enforceAvailableModels`, the statusline block, six hook groups) and `.claude.json` (`ClaudeConfigMaterializer.kt:88,108,295`), so wrapping edits those two files in `~/.claude`, backed up on wrap and restored on unwrap; the materializer's DR-102 guard refuses `~/.claude` by design (`:121-131`), so wrap needs its own deliberately narrowed path, never a bypass of that guard; the shim takes its head from its own basename and execs `claude` from PATH (`splice-launch:8`, `LaunchService.kt:32,78-79`), so a shim named `claude` needs the real binary's absolute path threaded in, and "backing up the shadowed binary" means preserving the symlink target (`~/.local/bin/claude` is a symlink to the versioned binary). The page shows what `claude` on PATH resolves to today, and wrap and unwrap are one action each with the exact shim path and the two backed-up files shown. | new | operator 2026-09-17 |
+| Claude head mode | The Providers switch wraps plain `claude` or puts it back on its native executable. Show the real executable, choices when that record is lost, and any problem with settings. The launch overlay leaves the person's own files untouched. | updated | 0.8.0 |
 | Version drift | Client version against the tested version. | route | daemon |
 | Upgrade | The `upgrade` status: installed, latest, rollback available. | route | daemon |
 
@@ -606,7 +606,7 @@ Small, mostly read-only, all under the existing bearer guard.
 | `GET/PUT /api/budgets` | spend budgets per head and per day, warn and block | new |
 | `POST /api/playground` | one prompt through one head, raw request and response back | head proxy |
 | `GET/PUT /api/alerts` | desktop notification and webhook settings, test send | new |
-| `GET /api/claude-head`, `POST /api/claude-head/{wrap,unwrap}` | which mode the Claude head runs in, what `claude` on PATH resolves to, install or remove the default-command shim with the symlink target and the two rewritten files backed up and restored | `InstallCommand` shim machinery; `LaunchService` with an explicit real-binary path; a narrowed materialization path for `~/.claude` that never bypasses the DR-102 guard |
+| `GET /api/claude-head`, `POST /api/claude-head/{wrap,unwrap,use}` | Mode, launcher, native path and recovery choices. `use` takes a path; unwrap works even without the old record. | `ClaudeHeadRoutes`, `WrappedHead` |
 
 Storage for the new stores (activity labels, message edges, teams), decided 2026-09-17 after
 weighing SQLite (sqlite-jdbc) against the daemon's existing pattern:

@@ -359,7 +359,7 @@ splice claude restore claudex     # put it back exactly as it was, or: splice cl
 splice uninstall          # splice, claude-splice and every old command an earlier release linked
 ```
 
-`splice uninstall` removes every command link Splice made in `~/.local/bin` (your own `claude` stays), and on Linux stops, disables and removes Splice's systemd user units. It also takes Splice's `/login` out of `~/.claude`, removes the bundled plugin and skill files it laid, puts Claude Desktop back as it was before `splice desktop on`, and removes the `Claude (Splice)` app launcher. It leaves the jar, your topology, keys, sign-ins and state on disk, so you can run the install one-liner again. To re-link a default install still on disk without downloading it again, run:
+`splice uninstall` removes every command link Splice made in `~/.local/bin` (a wrapped `claude` is put back on Claude Code unless you choose `--keep-claude`), and on Linux stops, disables and removes Splice's systemd user units. It also takes Splice's `/login` out of `~/.claude`, removes the bundled plugin and skill files it laid, puts Claude Desktop back as it was before `splice desktop on`, and removes the `Claude (Splice)` app launcher. It leaves the jar, your topology, keys, sign-ins and state on disk, so you can run the install one-liner again. To re-link a default install still on disk without downloading it again, run:
 
 ```bash
 SPLICE_HEAD=splice ~/.local/share/splice/splice-launch install

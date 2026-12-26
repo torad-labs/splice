@@ -30,7 +30,7 @@ internal class ConfigPieces {
     private fun within(path: List<String>): ConfigPiece? = when (path.first()) {
         in SETTING_TABLES -> path.takeIf { it.size > 1 }?.let { ConfigPiece(it.take(2), setting = true) }
         in SERVING_TABLES -> served(path)
-        PROJECTS -> path.takeIf { it.size >= PROJECT_HEAD_DEPTH }
+        PROJECTS_TABLE -> path.takeIf { it.size >= PROJECT_HEAD_DEPTH }
             ?.let { ConfigPiece(it.take(PROJECT_HEAD_DEPTH), setting = false) }
         else -> null
     }
@@ -56,15 +56,16 @@ internal class PieceNames(private val text: String) {
     /** What a person loses with a prompt, which its reason alone would not say. */
     fun lost(piece: ConfigPiece): String = when {
         piece.setting -> ""
-        piece.path.last() == STRIP -> "nothing is stripped: "
-        piece.path.first() == PROJECTS || piece.path.last() == PROMPT -> "its extra instructions are not sent: "
+        piece.path.last() == STRIP_KEY -> "nothing is stripped: "
+        piece.path.first() == PROJECTS_TABLE || piece.path.last() == PROMPT_KEY ->
+            "its extra instructions are not sent: "
         else -> ""
     }
 
     /** What a person starts or asks for this part by. */
     fun names(piece: ConfigPiece): Set<String> = when {
         piece.setting || piece.also.isNotEmpty() -> emptySet()
-        piece.path.first() == HEADS -> setOfNotNull(
+        piece.path.first() == HEADS_TABLE -> setOfNotNull(
             piece.path.last(),
             (head(piece)?.get("claude") as? JsonObject)?.let { string(it, "command") },
         )
@@ -77,8 +78,8 @@ internal class PieceNames(private val text: String) {
 
     /** A head's table as written, read apart from the decode, which a head that is off may not get through. */
     private fun head(piece: ConfigPiece): JsonObject? =
-        if (piece.path.first() == HEADS && piece.path.size == 2) {
-            CapabilityToml.split(text, HEADS).tables.firstOrNull { it.name == piece.path.last() }?.keys
+        if (piece.path.first() == HEADS_TABLE && piece.path.size == 2) {
+            CapabilityToml.split(text, HEADS_TABLE).tables.firstOrNull { it.name == piece.path.last() }?.keys
         } else {
             null
         }
@@ -87,14 +88,14 @@ internal class PieceNames(private val text: String) {
         (table[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 }
 
-private const val PROVIDERS = "providers"
-private const val HEADS = "heads"
-private const val PROJECTS = "projects"
-private const val REMOTE = "remote"
+private const val PROVIDERS_TABLE = "providers"
+private const val HEADS_TABLE = "heads"
+private const val PROJECTS_TABLE = "projects"
+private const val REMOTE_TABLE = "remote"
 internal const val SHARE_TABLE = "share"
 private const val OVERRIDES = "overrides"
-private const val PROMPT = "system_prompt"
-private const val STRIP = "system_prompt_strip"
+private const val PROMPT_KEY = "system_prompt"
+private const val STRIP_KEY = "system_prompt_strip"
 private val DOOR_COMMANDS = listOf("door", "commands")
 
 /** A door command, a selector alias or a launch profile sits one table deeper. */
@@ -102,10 +103,10 @@ private const val DOOR_DEPTH = 3
 
 /** How many segments of a path name one part that goes off whole. */
 private val WHOLE_DEPTHS = mapOf(
-    PROVIDERS to 2,
-    HEADS to 2,
-    REMOTE to 2,
-    PROJECTS to 2,
+    PROVIDERS_TABLE to 2,
+    HEADS_TABLE to 2,
+    REMOTE_TABLE to 2,
+    PROJECTS_TABLE to 2,
     "harnesses" to 2,
     "capabilities" to 2,
     "modes" to 2,
@@ -127,14 +128,14 @@ private const val OVERRIDE_DEPTH = 4
 private const val OPTIONAL_DEPTH = 3
 
 private val SETTING_TABLES = setOf("defaults", "daemon", "claude", "desktop")
-private val SERVING_TABLES = setOf(PROVIDERS, HEADS)
-private val NAMED_TABLES = setOf(PROVIDERS, REMOTE)
+private val SERVING_TABLES = setOf(PROVIDERS_TABLE, HEADS_TABLE)
+private val NAMED_TABLES = setOf(PROVIDERS_TABLE, REMOTE_TABLE)
 
 /** What a provider or head serves without, when its value cannot be used. */
 private val OPTIONAL_KEYS = setOf("hourly_usd", "error_messages", "health_seconds")
 
 /** A standing prompt and a strip list, each with the keys that mean nothing without it. */
 private val PROMPT_KEYS = listOf(
-    listOf(PROMPT, "system_prompt_file", "system_prompt_mode"),
-    listOf(STRIP, "system_prompt_strip_file"),
+    listOf(PROMPT_KEY, "system_prompt_file", "system_prompt_mode"),
+    listOf(STRIP_KEY, "system_prompt_strip_file"),
 )

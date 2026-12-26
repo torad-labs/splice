@@ -271,6 +271,10 @@ class StartConfigTest {
         assertTrue(said(closed).contains("it could be a limit on who connects"), said(closed))
         assertEquals(setOf("demo"), closed.providers.keys)
 
+        val table = start(provider + served + "[server.limts]\nrpm_per_person = 5")
+        assertFalse(table.server.declared)
+        assertTrue(said(table).contains("it could be a limit on who connects"), said(table))
+
         val open = start(provider + served)
         assertTrue(open.server.declared, said(open))
     }

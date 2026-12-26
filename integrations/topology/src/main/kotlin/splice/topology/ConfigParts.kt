@@ -11,6 +11,7 @@ import splice.core.topology.toml.TomlEntry
 import splice.core.topology.toml.TomlKeys
 import splice.core.topology.toml.TomlKind
 import splice.core.topology.toml.TomlScan
+import splice.topology.toml.TomlTextPatch
 
 public class ConfigParts(private val text: String) {
     private val keys = TomlKeys()
@@ -18,7 +19,7 @@ public class ConfigParts(private val text: String) {
     private val called = PieceNames(text)
     private val entries = TomlScan(text).entries()
     private val breaks = text.indices.filter { text[it] == '\n' }
-    private val blank = StatementEdit { statement ->
+    private val blank = TomlTextPatch { statement ->
         statement.map { if (it == '\n' || it == '\r') it else ' ' }.joinToString("")
     }
 
@@ -93,12 +94,12 @@ public class ConfigParts(private val text: String) {
      *  a dot. */
     private fun plain(path: String): String = path.replace("\"", "").replace("'", "").trim().replace(DOTS, ".")
 
-    private fun edited(parts: Collection<String>, edit: StatementEdit): String {
+    private fun edited(parts: Collection<String>, edit: TomlTextPatch): String {
         val cut = parts.mapNotNull(::named)
         return replaced(entries.filter { entry -> cut.any { it.covers(entry) } }, edit)
     }
 
-    private fun replaced(statements: List<TomlEntry>, edit: StatementEdit): String = buildString {
+    private fun replaced(statements: List<TomlEntry>, edit: TomlTextPatch): String = buildString {
         var from = 0
         for (statement in statements) {
             append(text, from, statement.start)
@@ -149,11 +150,6 @@ public class ConfigParts(private val text: String) {
         path.startsWith("$part.") -> path.removePrefix("$part.")
         else -> path.substringAfterLast('.')
     }
-
-    /** What one statement's text becomes. */
-    private fun interface StatementEdit {
-        fun of(statement: String): String
-    }
 }
 
 /** The listeners other machines reach: any of their lines can be a limit on who connects. */
@@ -164,5 +160,5 @@ private val STOPS = setOf("daemon.control_port", "daemon.state_dir", "defaults.c
 
 private val DOTS = Regex("""\s*\.\s*""")
 private val INDEX = Regex("""\[[^\]]*]$""")
-private const val REMOVE_IT = "; remove the line"
+private val REMOVE_IT = Regex("; remove (the line|it)$")
 private const val COULD_LIMIT = "; it could be a limit on who connects"

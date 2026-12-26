@@ -64,7 +64,7 @@ public class HeldBack(private val topology: Topology) {
     /** A provider also takes the trace switch of a head that is off, which may have turned it off for both. */
     private fun provider(key: String, provider: ProviderConfig): ProviderConfig {
         val untraced = topology.offHeads.any { it.runsOn == key }
-        val trace = if (untraced) mapOf(Knob.TRACE.key to OFF) else emptyMap()
+        val trace = if (untraced) mapOf(Knob.TRACE.key to HELD_OFF) else emptyMap()
         return provider.copy(overrides = trace + route(provider.overrides, "providers.$key.overrides"))
     }
 
@@ -74,10 +74,10 @@ public class HeldBack(private val topology: Topology) {
         .map { it.removePrefix("$table.") }
         .map { if (it == "perf_collection_enabled") Knob.PERF_COLLECTION_ENABLED.key else it }
         .filter { knobsByKey[it]?.kind == KnobKind.BOOL }
-        .associateWith { OFF }
+        .associateWith { HELD_OFF }
 }
 
-private const val OFF = "false"
+private const val HELD_OFF = "false"
 private const val HUNDRED_YEARS = "36500"
 private val TRACE_DAYS = Knob.TRACE_RETENTION_DAYS.key
 

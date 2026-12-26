@@ -11,26 +11,26 @@ import splice.core.topology.TopologyFinding
 import java.nio.file.Path
 
 /** What a start makes of splice.toml. */
-public sealed class StartRead {
+internal sealed class StartRead {
     /** [topology] is what the daemon runs, without the parts its `off` names. [declared] is what the file declares, for
      *  the writer and the live re-reads to compare a later edit with. [warnings] are said and served past. */
-    public data class Serves(
+    data class Serves(
         val topology: Topology,
         val declared: Topology,
         val warnings: List<TopologyFinding>,
     ) : StartRead()
 
     /** Nothing can start on this file. [findings] is every one met, not only the one that stops the start. */
-    public data class Refused(val findings: List<TopologyFinding>) : StartRead()
+    data class Refused(val findings: List<TopologyFinding>) : StartRead()
 }
 
-public class StartConfig(
+internal class StartConfig(
     /** splice.toml's folder, which its relative paths are under. */
     private val configDir: Path,
     private val runtimes: LocalRowFindings = LocalRowFindings { emptyList() },
     private val beside: BootSettings = BootSettings(),
 ) {
-    public fun read(text: String): StartRead {
+    fun read(text: String): StartRead {
         val reading = ConfigReading(text)
         val declared = reading.declared()
         val checks = ConfigChecks(text, configDir, configDir)

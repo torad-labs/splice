@@ -17,6 +17,7 @@ import splice.core.config.RetiredKnob
 import splice.core.config.retiredKnobsByKey
 import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
+import splice.core.topology.desktop.NOT_A_SETTING
 import splice.core.topology.toml.TomlEntry
 import splice.core.topology.toml.TomlKind
 import splice.core.topology.toml.TomlScan
@@ -51,8 +52,7 @@ internal object TopologyTypeMismatch {
     private val segments = Regex("\\\"[^\\\"]+\\\"|'[^']+'|[A-Za-z0-9_-]+")
     private val assignment = Regex("^[ \\t]*([A-Za-z0-9_.-]+|\\?[ \\t]*)[ \\t]*=[ \\t]*(\\S)")
     private const val BROKEN_SECTION = "?"
-    private const val NOT_A_SETTING = "is not a splice.toml setting; remove the line"
-    private const val NOT_A_TABLE = "is not a splice.toml table; remove it"
+    private const val UNKNOWN_TABLE = "is not a splice.toml table; remove it"
     private val overrides = Regex("(heads|providers)\\.[^.]+\\.overrides")
     private val inlineEntry = Regex("[{},][ \\t]*([A-Za-z0-9_-]+)[ \\t]*=[ \\t]*(\\S)")
 
@@ -115,7 +115,7 @@ internal object TopologyTypeMismatch {
                 "expects ${shape.label}: ${shape.fix(line.section)}"
         }
         return if (unknown != null) {
-            TopologyFinding(names.take(unknown + 1).joinToString("."), NOT_A_TABLE, line.at, inert = true)
+            TopologyFinding(names.take(unknown + 1).joinToString("."), UNKNOWN_TABLE, line.at, inert = true)
         } else {
             why?.let { TopologyFinding(line.section, it, line.at) }
         }

@@ -8,7 +8,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -323,30 +322,6 @@ class MuseAuthProviderFixesTest {
             assertEquals(LoginAnswer.Granted(Credentials.Bearer("persisted-key")), auth.answer())
         }
 
-    @Timeout(HANG_BACKSTOP_S)
-    @Test
-    fun `two concurrent refreshes coalesce to one mint`(@TempDir tempDir: Path) = runTest {
-        val file = authFile(tempDir)
-        val calls = AtomicInteger()
-        val entered = CompletableDeferred<Unit>()
-        val proceed = CompletableDeferred<Unit>()
-        val auth = backgroundProvider(file, flightContext = coroutineContext) { _, _ ->
-            calls.incrementAndGet()
-            entered.complete(Unit)
-            proceed.await()
-            MuseMintAttempt.Granted(usageKey("coalesced-key"))
-        }
-        val first = launch { auth.refresh() }
-        val second = launch { auth.refresh() }
-        entered.await()
-        repeat(100) { yield() }
-        proceed.complete(Unit)
-        first.join()
-        second.join()
-        assertEquals(1, calls.get())
-        assertEquals("coalesced-key", (auth.credentials() as Credentials.Bearer).token)
-    }
-
     @Test
     fun `granted mint does not overwrite a concurrently replaced login`(@TempDir tempDir: Path) = runTest {
         val file = authFile(tempDir)
@@ -391,37 +366,6 @@ class MuseAuthProviderFixesTest {
         proceed.complete(Unit)
         assertNull(refresh.await())
         assertFalse(Files.exists(file))
-    }
-
-    @Test
-    fun `once an inactive subscription's hold ends, a turn mints again and serves the renewed account`(
-        @TempDir tempDir: Path,
-    ) = runTest {
-        var nowMs = 0L
-        val file = authFile(tempDir)
-        val calls = AtomicInteger()
-        val auth = provider(file, clock = WallClock { nowMs }) { _, _ ->
-            calls.incrementAndGet()
-            if (nowMs == 0L) {
-                MuseMintAttempt.SubscriptionRequired("https://www.meta.ai/")
-            } else {
-                MuseMintAttempt.Granted(usageKey("renewed-key"))
-            }
-        }
-        // A turn's renewal records the verdict; the poll's own mint never does (audit, Nov 9, 2026).
-        assertNull(auth.refresh())
-        assertEquals(1, calls.get())
-        assertEquals("inactive", auth.describe().fields["subscription"])
-        nowMs = MAX_MINT_HOLD_MS - 1
-        assertTrue(auth.answer() is LoginAnswer.Refused)
-        assertNull(auth.credentials())
-        assertEquals(1, calls.get(), "the hold asks nothing while it stands")
-        nowMs = MAX_MINT_HOLD_MS
-        assertTrue(auth.usageFields() != null)
-        assertNull(auth.describe().fields["subscription"], "the poll's mint found the account active")
-        assertEquals(LoginAnswer.Granted(Credentials.Bearer("renewed-key")), auth.answer())
-        assertEquals(3, calls.get(), "the poll keeps no key, so the turn mints its own")
-        assertTrue("renewed-key" in Files.readString(file))
     }
 
     @Timeout(HANG_BACKSTOP_S)

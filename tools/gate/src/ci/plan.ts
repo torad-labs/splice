@@ -16,7 +16,7 @@ export const JVM_SHARDS = 6;
 // bring the target share from 430 s at eight to 344 s.
 export const PR_JVM_SHARDS = 10;
 const JOURNEYS = [":envE2eMatrix", ":e2eFullMatrix", ":accountJourneys", ":modClientJourney"];
-const PACKAGED = new Set([":oracleReplay", ":conformance", ":launchOwnerPackagedProof", ...JOURNEYS, ":codeModePackagedMock", ":app:codeModePackagedTest"]);
+const PACKAGED = new Set([":oracleReplay", ":conformance", ":launchOwnerPackagedProof", ":loginRenewalPackaged", ...JOURNEYS, ":codeModePackagedMock", ":app:codeModePackagedTest"]);
 const TOOLING = new Set([":gateTests", ":releaseTests", ":codeModeQualificationGuards", ":toolsLibTests"]);
 
 /** Partition the REAL selected task closure, retaining new/unrecognized terminal actions. */

@@ -243,33 +243,6 @@ class MuseAuthProviderTest {
     }
 
     @Test
-    fun `successful remint after hold expiry clears the inactive verdict`(@TempDir tempDir: Path) = runTest {
-        var nowMs = 0L
-        val file = authFile(tempDir)
-        var active = false
-        val calls = AtomicInteger()
-        val auth = provider(file, clock = WallClock { nowMs }) { _, _ ->
-            calls.incrementAndGet()
-            if (active) {
-                MuseMintAttempt.Granted(subscriptionKey("restored-key"))
-            } else {
-                MuseMintAttempt.SubscriptionRequired("https://www.meta.ai/")
-            }
-        }
-        assertNull(auth.refresh())
-        assertNull(auth.credentials())
-        active = true
-        assertNull(auth.refresh(), "the inactive hold must suppress an immediate re-mint")
-        assertEquals(1, calls.get())
-        nowMs = MAX_MINT_HOLD_MS
-
-        assertEquals("restored-key", (auth.refresh() as Credentials.Bearer).token)
-        assertEquals(2, calls.get())
-        assertEquals("restored-key", (auth.credentials() as Credentials.Bearer).token)
-        assertNull(auth.describe().fields["subscription"])
-    }
-
-    @Test
     fun `missing or blank account token refuses explicit refresh without calling mint`(
         @TempDir tempDir: Path,
     ) = runTest {

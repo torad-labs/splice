@@ -30,7 +30,6 @@ package splice.upstream.transport
 import io.ktor.client.HttpClient
 import splice.core.auth.LoginAnswer
 import splice.core.auth.RefreshOutcome
-import splice.core.failure.FailureEvidence
 import splice.core.perf.UpstreamAttemptTiming
 import splice.core.usage.PlanLimit
 import splice.core.util.Cancellables
@@ -217,10 +216,7 @@ public class UpstreamClient(
             is LoginAnswer.Granted -> granted(ctx, body, state, block, answer)
             LoginAnswer.Missing -> LoopStep.Done(UpstreamPost.Ended(UpstreamAuthMissing()))
             is LoginAnswer.Unavailable -> LoopStep.Done(UpstreamPost.Ended(UpstreamAuthMissing(answer.why)))
-            is LoginAnswer.Refused -> {
-                val evidence = FailureEvidence(LOGIN_REFUSED, said = answer.cause.said?.text)
-                LoopStep.Done(UpstreamPost.Ended(UpstreamFailed(answer.cause, evidence, state.ledger.attempts)))
-            }
+            is LoginAnswer.Refused -> LoopStep.Done(UpstreamPost.Ended(RetryEndings().refused(answer.cause, state)))
             is LoginAnswer.Unrenewed -> steps.unrenewed(answer, ctx, state)
         }
     }
@@ -314,4 +310,3 @@ public class UpstreamClient(
 }
 
 /** The journal's words for a login the provider refused to grant; the line a person reads is the cause's. */
-private const val LOGIN_REFUSED = "upstream refused to grant a login"

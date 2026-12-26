@@ -68,7 +68,7 @@ public class InstallPaths(
 private val SEATD_VERSION_SEGMENT = Regex("""[0-9]+(?:\.[0-9]+){2}(?:[-+][0-9A-Za-z.+-]+)?""")
 
 /** Ownership is proved by the destination, never just by the command name. */
-public object LauncherLinks {
+public class LauncherLinks {
     public fun owns(link: Path, launchShim: Path): Boolean {
         if (!link.isSymbolicLink()) return false
         val target = Cancellables.runCatchingBestEffort { Files.readSymbolicLink(link) }

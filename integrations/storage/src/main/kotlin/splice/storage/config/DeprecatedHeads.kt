@@ -50,7 +50,7 @@ public class DeprecatedHeads(
         val path = bin.resolve(command)
         return path.takeIf {
             command.isNotEmpty() && command != CLAUDE_COMMAND && path.normalize().parent == bin.normalize() &&
-                LauncherLinks.owns(path, InstallPaths(envReader = env).shareDir.resolve("splice-launch"))
+                LauncherLinks().owns(path, InstallPaths(envReader = env).shareDir.resolve("splice-launch"))
         }
     }
 

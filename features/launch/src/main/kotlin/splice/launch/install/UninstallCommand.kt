@@ -35,6 +35,8 @@ internal class UninstallCommand(
     private val heads: InstallHeads = InstallHeads(output),
     private val preIsolate: UninstallPreIsolate = NoOpUninstallPreIsolate,
 ) {
+    private val launcherLinks = LauncherLinks()
+
     internal fun uninstall(headArg: String?, env: EnvReader, keepClaude: Boolean = false): Boolean {
         val bin = layout.localBin(env)
         val launchShim = layout.launchShimPath(env)
@@ -66,7 +68,7 @@ internal class UninstallCommand(
         val outcome = Cancellables.runCatchingCancellable {
             when {
                 !link.isSymbolicLink() -> Unit
-                !LauncherLinks.owns(link, launchShim) -> reportForeign(command, link)
+                !launcherLinks.owns(link, launchShim) -> reportForeign(command, link)
                 else -> isolateAndDelete(command, link, launchShim)
             }
         }
@@ -93,7 +95,7 @@ internal class UninstallCommand(
             HandledFailures.record("uninstall_command.vanished", e)
             return
         }
-        if (LauncherLinks.owns(staged, launchShim)) {
+        if (launcherLinks.owns(staged, launchShim)) {
             Files.delete(staged)
             output.line("splice: removed '$command'")
         } else {
@@ -151,7 +153,7 @@ internal class UninstallCommand(
             emptyList()
         } else {
             Files.list(bin).use { entries ->
-                entries.filter { it.fileName.toString() != CLAUDE_COMMAND && LauncherLinks.owns(it, shim) }
+                entries.filter { it.fileName.toString() != CLAUDE_COMMAND && launcherLinks.owns(it, shim) }
                     .map { it.fileName.toString() }.toList()
             }
         }

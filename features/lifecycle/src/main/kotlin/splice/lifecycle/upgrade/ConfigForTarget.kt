@@ -97,7 +97,7 @@ internal class ConfigForTarget(
 
     private fun leaveOut(parts: List<SwitchedOff>): Upgraded<ConfigChange?> {
         val running = daemon.health()
-        val losing = running?.let { RestartParts.newlyOff(parts, it.switchedOff) }.orEmpty()
+        val losing = running?.let { RestartParts().newlyOff(parts, it.switchedOff) }.orEmpty()
         if (losing.isEmpty()) {
             parts.forEach { output.line("  ${it.text()}") }
             return Upgraded.Ok(null)

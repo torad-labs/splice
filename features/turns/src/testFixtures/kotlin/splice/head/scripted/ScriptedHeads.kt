@@ -98,6 +98,7 @@ public object ScriptedLogin {
  * to before the client saw content, and [progressCap] only the whole turn's no-progress limit, so a test can make
  * one of them fire and not the other. [relayed] puts a [PathRelay] between the head and the provider. [model] is the
  * one model the head serves, for a provider that reads which model answered (codex's reasoning cut).
+ * [leavesOutUnknown] is the knob `leaveOutUnknownFields`.
  */
 public data class HeadShape(
     val maxInflight: Int = 0,
@@ -107,6 +108,7 @@ public data class HeadShape(
     val progressCap: Duration = budget,
     val relayed: Boolean = false,
     val model: String = MODEL,
+    val leavesOutUnknown: Boolean = true,
 )
 
 /** What a scripted head's lines name besides the failure (failure-handling slice 2): the command that signs it in and
@@ -508,7 +510,11 @@ public class ScriptedHeads(
         val deps = base.copy(
             traffic = base.traffic.copy(liveTurns = liveTurns),
             stores = stores.copy(captures = stores.captures.copy(observations = observations)),
-            policy = base.policy.copy(stopDrainMs = 0, forwardClientAuth = accounts.login == HeadLogin.FORWARDED),
+            policy = base.policy.copy(
+                stopDrainMs = 0,
+                forwardClientAuth = accounts.login == HeadLogin.FORWARDED,
+                leaveOutUnknownFields = { shape.leavesOutUnknown },
+            ),
             quotaBundle = quotaFor(quota, pool, budget = accounts.budget ?: NoHeadBudget),
         )
         val relay = if (shape.relayed) PathRelay(URI(provider.baseUrl).port) else null

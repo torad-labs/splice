@@ -34,7 +34,7 @@
 
   /* ---------- which settings each part holds ---------- */
   const PARTS = {
-    cc: ['effort', 'progressLine', 'verbosity'],
+    cc: ['effort', 'progressLine', 'leaveOutUnknownFields', 'verbosity'],
     reasoning: ['reasoning', 'replayReasoning'],
     gates: ['maxInflight', 'maxQueued', 'maxRequestBytes', 'requestReadTimeoutMs', 'ingressReadIdleMs', 'materializationHeapBytes'],
     watch: ['stallLine'],

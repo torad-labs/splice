@@ -23,6 +23,22 @@ class ProgressNoticeOrderTest {
         voice = testVoice,
     )
 
+    /** An emitter whose reply opens with a line, and how often it asked for one. */
+    private var asked = 0
+    private val opening = SseEmitterFactory().create(
+        write = { frames.add(it) },
+        model = "m",
+        usagePayload = { buildJsonObject { put("input_tokens", 0) } },
+        streaming = StreamWiring(
+            messageId = "msg_fixed",
+            opening = OpeningNotice {
+                asked++
+                testVoice.leftOut(listOf("sampling_seed"))
+            },
+        ),
+        voice = testVoice,
+    )
+
     private fun stopOf(index: Int): Int =
         frames.indexOfFirst { it.startsWith("event: content_block_stop") && it.contains("\"index\":$index") }
 
@@ -42,6 +58,31 @@ class ProgressNoticeOrderTest {
         val signature = frames.indexOfFirst { it.contains("signature_delta") && it.contains("\"index\":0") }
         assertTrue(signature in 0 until stopOf(0), "the notice is signed before its stop: $frames")
         assertTrue(stopOf(0) < startOf(1), "the notice's stop precedes the model block's start: $frames")
+    }
+
+    @Test
+    fun `a reply's opening line is written once, whole, before the model's first block`() = runTest {
+        opening.ensureStarted()
+        assertEquals(0, asked, "nothing is asked for before the model answers: $frames")
+
+        opening.addTextBlock("the answer")
+        opening.addTextBlock("and more of it")
+
+        assertEquals(1, asked)
+        val starts = frames.filter { it.startsWith("event: content_block_start") }
+        assertEquals(listOf(true, false, false), starts.map { "\"type\":\"thinking\"" in it }, "$frames")
+        val signature = frames.indexOfFirst { it.contains("signature_delta") && it.contains("\"index\":0") }
+        assertTrue(signature in 0 until stopOf(0) && stopOf(0) < startOf(1), "$frames")
+    }
+
+    @Test
+    fun `an opening line joins a quiet notice still open and ends it`() = runTest {
+        opening.ensureStarted()
+        opening.progress { testVoice.quiet(QuietTurn(30_000, answering = false, again = !it)) }
+        opening.addTextBlock("the answer")
+
+        assertEquals(2, frames.count { it.startsWith("event: content_block_start") }, "$frames")
+        assertTrue(stopOf(0) < startOf(1), "$frames")
     }
 
     @Test

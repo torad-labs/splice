@@ -102,6 +102,7 @@ public class ProviderRuntime(
             counts.providerErrors,
             turns.diagnostics.rateLimitSnapshot(),
             counts.gate,
+            turns.admission.leftOut.reading(),
         )
     }
 
@@ -208,4 +209,6 @@ public data class ProviderHealth(
     public val rateLimit: RateLimitHealth,
     /** Its inflight gate as a head's health reads one: why each admitted turn is where it is, and who waits. */
     public val gate: GateHealth,
+    /** Each request field its turns ran without because splice does not know it, to how many turns that was. */
+    public val leftOutFields: Map<String, Long>,
 )

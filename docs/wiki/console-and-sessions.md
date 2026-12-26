@@ -345,6 +345,8 @@ Press a card for its panel (`providers.html?provider=<key>` opens it), in this o
   **Sign in**.
 - **Through the gateway**: how many of its models are served and their names, the state of its account, why it is not
   ready when it is not, and **Open Gateway**.
+- **Left out of requests**, once a turn ran without a request field splice does not know: each field, how many turns since
+  splice started, and the setting that refuses such turns instead, with **Open Settings**.
 - **Accounts**: its logins with their plans, and **Open Accounts**.
 - **Send the claude command through splice** (On or Off) on a Claude provider, where splice has a launcher for `claude`.
 - **Last 24 h** (requests, failures with their commonest causes, time to first token, cache hit rate) and **Last 7 days**
@@ -633,7 +635,7 @@ the **Restart · N** float counts what waits for a restart.
 
 | Part | What its panel holds | Address |
 | --- | --- | --- |
-| Sessions | **Default effort** (Low, Medium, High, Extra high, Max; `effort`) and **Thinking status line** (`progressLine`) | none |
+| Sessions | **Default effort** (Low, Medium, High, Extra high, Max; `effort`), **Thinking status line** (`progressLine`) and **Leave out unknown request fields** (`leaveOutUnknownFields`): off refuses a turn whose request carries a field splice does not know | none |
 | Reasoning display | **Detail** (Full, Short, Auto, None; `summary`), **Show in** (Thinking block, Reply, Hidden; `showReasoning`) and **Reuse previous reasoning** (`replayReasoning`) | `settings.html#reasoning` |
 | Concurrent requests | One bar per command of today's peak against its limit; **Default limit** and a limit per command (`maxInflight`), **Queue size** (`maxQueued`), **Max request size** (`maxRequestBytes`) | `#gates` |
 | Stalled responses | This week's stalls and the four timeouts on one scale: **First response timeout**, **Stalled stream timeout**, **Request timeout** | `#stalls` |

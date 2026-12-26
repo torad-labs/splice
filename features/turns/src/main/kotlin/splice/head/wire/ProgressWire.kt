@@ -41,6 +41,8 @@ internal class ProgressWire(
     start: MessageStart,
     indexes: AtomicInteger,
     val toolInput: ToolInputNotices? = null,
+    // Written and cleared under lock, once. Volatile for [endNoticeAtBoundary]'s read, as [notice] is.
+    @Volatile private var opening: OpeningNotice? = null,
 ) {
     // All access, including the temporary retry route, is under lock.
     private var activeWrite = ordinaryWrite
@@ -120,11 +122,26 @@ internal class ProgressWire(
         }
     }
 
-    /** The turn writer's form of [endNotice], run at each of its block boundaries: one volatile read
-     *  when no notice is open, which is nearly always. A notice still being opened at that instant is
+    /** The turn writer's form of [endNotice], run at each of its block boundaries: a volatile read or two
+     *  when no notice is open, which is nearly always. The first boundary writes the reply's opening line, if it has
+     *  one: earlier would commit HTTP 200 on a turn the provider may still refuse for its size, and the client compacts
+     *  only on that refusal's 400. A notice still being opened at that instant is
      *  not seen, and is ended at the turn's next boundary or its ending instead. */
     suspend fun endNoticeAtBoundary() {
+        if (opening != null) writeOpening()
         if (notice != null || episode) endNotice()
+    }
+
+    /** Taken before it is written, so it is written once. */
+    private suspend fun writeOpening() {
+        lock.withLock {
+            val line = opening?.invoke()
+            opening = null
+            if (line != null) {
+                appendLocked(separated(line), commits = false)
+                closeNoticeLocked()
+            }
+        }
     }
 
     /** End the open notice, if any: splice's own signature after its last delta (Claude Code stores
@@ -138,6 +155,11 @@ internal class ProgressWire(
             heldEpisode = false
         }
     }
+}
+
+/** The line a reply opens with, asked for once, as the model's first block arrives; null writes nothing. */
+internal fun interface OpeningNotice {
+    operator fun invoke(): SpliceLine?
 }
 
 /** Per client stream. Only a fresh source delta can trigger a notice; never claim work on a quiet socket. */

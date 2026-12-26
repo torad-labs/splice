@@ -173,7 +173,8 @@ internal class HeadServerFactory(
                 forwardClientAuth = scope.forwardClientAuth,
                 mirrorReasoning = cfg.mirrorReasoning,
                 progressLine = { config.getConfig(scope.configKey).progressLine },
-                // These three are re-read per head at EVERY request or heartbeat, the way the inflight ceiling is: these knobs belong to
+                leaveOutUnknownFields = { config.getConfig(scope.configKey).leaveOutUnknownFields },
+                // These are re-read per head at EVERY request or heartbeat, the way the inflight ceiling is: these knobs belong to
                 // the operator, who may widen one for a big or slow request mid-session without a restart.
                 maxRequestBytes = { config.getConfig(scope.configKey).maxRequestBytes },
                 requestReadTimeoutMs = { config.getConfig(scope.configKey).requestReadTimeoutMs },

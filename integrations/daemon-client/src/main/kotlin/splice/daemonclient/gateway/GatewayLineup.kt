@@ -34,6 +34,8 @@ public data class GatewayProvider(
     /** The key the daemon keeps its books under, which its /health readings and logins name it by; null when left
      *  out. */
     public val booksKey: String? = null,
+    /** Each request field its turns ran without because splice does not know it, to how many turns that was. */
+    public val leftOutFields: Map<String, Long> = emptyMap(),
 ) {
     public val served: Boolean get() = leftOut == null
 
@@ -123,8 +125,15 @@ public class GatewayLineupJson {
             servedModels = JsonScalars.int(row, "served_count") ?: 0,
             quotaNote = detail.takeIf { status == QUOTA_FULL },
             booksKey = JsonScalars.str(row, "books_key"),
+            leftOutFields = leftOutFields(row),
         )
     }
+
+    private fun leftOutFields(row: JsonObject): Map<String, Long> =
+        (row["left_out_fields"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().mapNotNull { entry ->
+            val field = JsonScalars.str(entry, "field") ?: return@mapNotNull null
+            JsonScalars.long(entry, "turns")?.let { field to it }
+        }.toMap()
 
     /** A provider's `health`, written under the names a head's /api/heads entry uses. */
     private fun health(key: String, health: JsonObject): HeadRuntime {

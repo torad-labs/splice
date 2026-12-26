@@ -2,6 +2,7 @@ package splice.dialect.chat
 
 import splice.core.model.OutputCap
 import splice.core.parse.AnthropicTurnBody
+import splice.core.parse.SourceFields
 import splice.core.pool.UpstreamPool
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.ReasoningDisplayNow
@@ -49,6 +50,7 @@ public class OpenAiChatProvider(
 
     private val builder = ChatRequestBuilder(quirks, display, affinity)
     private val outputFormat = ChatOutputFormat()
+    private val sourceFields = SourceFields()
 
     /** #525: a chat turn keeps nothing on disk, so a head finishes the answers it is giving beside the next daemon.
      *  Not where it pins conversations to a local runtime's slots ([SlotAffinity]): the next daemon starts with every
@@ -57,6 +59,8 @@ public class OpenAiChatProvider(
 
     /** An output format this dialect cannot carry is declined, as the Responses heads decline it, never dropped. */
     override fun requestRefusal(body: AnthropicTurnBody): RequestRefusal? = outputFormat.refusal(body.raw)
+
+    override fun leftOut(body: AnthropicTurnBody): List<String> = sourceFields.unknown(body.raw)
 
     override fun buildTurn(body: AnthropicTurnBody, compact: Boolean, sessionId: String?): BuiltTurn {
         val upstreamModel = catalog.stripSuffixes(body.typed.model)

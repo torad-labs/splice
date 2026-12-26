@@ -71,7 +71,7 @@ Most of `splice.toml` is read once when the daemon starts. A running daemon pick
 
 | What changes | How to make it | When it applies |
 |---|---|---|
-| A knob marked `live` in the [knob table](#serving-knobs-in-defaults-and-override-tables) (31 knobs) | The console's settings, `PATCH /api/config`, or an edit of `<state>/config.json` | At the knob's next read: per admission, per request, per turn or per sweep, depending on the knob. |
+| A knob marked `live` in the [knob table](#serving-knobs-in-defaults-and-override-tables) (32 knobs) | The console's settings, `PATCH /api/config`, or an edit of `<state>/config.json` | At the knob's next read: per admission, per request, per turn or per sweep, depending on the knob. |
 | A knob a head or provider holds | `PATCH /api/config?head=<key>` | Writes `splice.toml` and updates the running route layer; live knobs act on the next request. |
 | A knob marked `restart` | Any of the above | Saved, but only read again at the next daemon start. `restart_required` names it. |
 | `[defaults]`, `[daemon]` knob fields, `[telemetry.operator]`, `[providers.<id>.overrides]` or `[heads.<key>.overrides]`, edited by hand | Edit `splice.toml` | Next daemon start. The running daemon does not re-read the knob tables. |
@@ -753,6 +753,7 @@ Scope codes:
 | `codeModeUnifiedImageBudget` | bool | false | restart | H | — | Hide legacy image-detail guidance for a model that takes original-size images. |
 | `mirrorReasoning` | bool | false | restart | B | `CLAUDEX_MIRROR_REASONING` | Pinned false whatever is set. |
 | `progressLine` | bool | true | live | B | `CLAUDEX_PROGRESS_LINE`, `SPLICE_PROGRESS_LINE` | Show elapsed progress while a turn is silent; separate from keepalives. |
+| `leaveOutUnknownFields` | bool | true | live | B | — | Run a turn without the request fields splice does not know, and name them. `false` refuses such a turn. See [Request fields splice does not know](#request-fields-splice-does-not-know). |
 | `toolSurface` | text | `auto` | restart | B | `CLAUDEX_TOOL_SURFACE` | `off` turns deferred tool search off everywhere; any other value reads as `auto` and honors each provider's policy. |
 | `quotaPoll` | text | `auto` | restart | B | `CLAUDEX_QUOTA_POLL` | `auto` polls eligible subscription usage; `off` stops every poller. |
 | `quotaPollIntervalMs` | int | 300000 | live | B | `SPLICE_QUOTA_POLL_INTERVAL_MS` | Subscription usage poll interval, milliseconds. |
@@ -808,7 +809,30 @@ Scope codes:
 | `telemetryOtlpHeaders` | text | `{}` | restart | G | — | OTLP headers as a JSON object string; `otlp_headers`. |
 | `telemetryOtlpSignals` | text | `""` | restart | G | — | OTLP signal list; `otlp_signals`. |
 
-These 68 rows are every entry of `knobsByKey`. `GET /api/config` shows each one's effective value and source.
+These 69 rows are every entry of `knobsByKey`. `GET /api/config` shows each one's effective value and source.
+
+### Request fields splice does not know
+
+A newer Claude Code can send a request field this splice has never read. On a provider whose requests splice translates (`openai-responses` and `openai-chat`), the turn runs without it. On `openai-responses` the same goes for four hints whose value splice does not know: `cache_control`, `tools.cache_control`, `reasoning.context`, and `service_tier` where the provider has tiers. A provider that takes Claude's own requests (`anthropic-passthrough`) gets every field as it was sent, so nothing is left out there.
+
+Splice says what it left out:
+
+- The session reads one line about each field, before the first answer sent without it.
+- `splice doctor` warns with the field and how many turns ran without it since splice started. The provider's panel on the console's Providers page shows the same, and `GET /api/gateway` lists them in `left_out_fields`.
+- `daemon.log` names each field once.
+
+To refuse such turns instead, turn off **Leave out unknown request fields** in the console (**Settings → Sessions**), which applies to the next request on every provider that sets no value of its own. For one provider, set it in `splice.toml` and run `splice restart`:
+
+```toml
+[providers.codex.overrides]
+leaveOutUnknownFields = "false"
+```
+
+A refused turn answers HTTP 400 with `x-should-retry: false`, and its message names the field and this setting.
+
+The setting covers top-level request fields and those four hints only. An unknown field inside `output_config` or a tool definition is dropped without a word, whatever the setting says. A field splice knows and the provider cannot carry, such as `top_k` on `openai-responses`, is refused either way.
+
+Sources: [SourceFields.kt](../../core/src/main/kotlin/splice/core/parse/SourceFields.kt), [ResponsesLeftOut.kt](../../integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/admission/ResponsesLeftOut.kt), [LeftOutFields.kt](../../features/turns/src/main/kotlin/splice/head/admission/LeftOutFields.kt).
 
 ### Normalization and bounds
 

@@ -194,6 +194,16 @@ internal class SpliceLines(time: LocalTimeText = LocalTimeText()) {
         return fit("$what, ${spoken.span(turn.elapsedMs)} into the turn", null, null)
     }
 
+    /** The line a session reads once about each request field its turns run without. */
+    fun leftOut(fields: List<String>, facts: LineFacts): SpliceLine {
+        val why = if (fields.size == 1) "the field or its value" else "the fields or their values"
+        return fit(
+            "This turn went to ${facts.head} without ${spoken.fields(fields)}, because splice does not know $why",
+            null,
+            "Run `splice doctor` to see what is left out.",
+        )
+    }
+
     /** The note a waiting session reads. */
     fun note(note: SessionNote, facts: LineFacts): SpliceLine = when (note) {
         SessionNote.NEW_LOGIN -> fit("${facts.head} has a new login", null, CARRY_ON)

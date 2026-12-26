@@ -77,10 +77,14 @@ then a runtime PATCH. Three hot-apply without a restart: `maxInflight`, `maxQueu
 each knob's entry in `/api/config`'s knobs block, never from a hand list.
 
 Keys: `port`, `chatgptApiBase`, `pinnedModel`, `effort`, `summary`,
-`showReasoning`, `replayReasoning`, `mirrorReasoning`, `progressLine`, `toolSurface`, `quotaPoll`,
+`showReasoning`, `replayReasoning`, `mirrorReasoning`, `progressLine`, `leaveOutUnknownFields`, `toolSurface`, `quotaPoll`,
 `maxInflight`, `maxQueued`, `upstreamTimeoutMs`, `firstByteTimeoutMs`, `streamIdleMs`,
 `authCacheMs`, `debug`, `contextWindowOverride`, `grokPort`, `grokModel`, `xaiApiBase`,
 `controlPort`, `usageWarnPct`, `usageWarnTokens5h`, `statuslineGitRoots`.
+
+`leaveOutUnknownFields` is live, on by default, and a toggle under Settings → Sessions. What it left out is in each
+provider's `left_out_fields` of `GET /api/gateway`, which the provider's glass shows as "Left out of requests" with the
+turns counted since splice started; a provider with none has no such row.
 
 Some look like legacy single-head knobs (`grokPort`, `grokModel`, `xaiApiBase`, `chatgptApiBase`,
 and `port`, `pinnedModel` beside them), but they are live: `HeadBuildInputs` copies

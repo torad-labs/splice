@@ -28,8 +28,7 @@ import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.RateLimitView
 import splice.usage.quota.UsageView
 
-private const val REASON = "the request carries `x`: claudex cannot carry a request field it does not recognize, " +
-    "so the turn was not sent"
+private const val REASON = "claudex cannot carry top_k sampling for this request, so the turn was not sent"
 
 private class RefusingHead(override val key: String, private val reading: RefusingReading?) : Head {
     override val label = key

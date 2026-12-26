@@ -22,7 +22,6 @@ internal class ResponsesToolDeclarationAdmission {
         // Streaming Responses argument deltas are incremental. An explicit request to buffer this
         // tool's arguments requires a per-tool buffering path only when the caller requests a stream.
         request.stream && tool.eagerInputStreaming == false -> RequestFeature.TOOL_EAGER_INPUT_STREAMING
-        !ResponsesCacheHints.accepts(tool.cacheControl) -> RequestFeature.TOOL_CACHE_CONTROL
         // Input examples are preserved in the public function description, not silently dropped.
         else -> null
     }

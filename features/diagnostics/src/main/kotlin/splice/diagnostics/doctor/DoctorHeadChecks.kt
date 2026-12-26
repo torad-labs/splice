@@ -7,6 +7,7 @@ package splice.diagnostics.doctor
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
 import splice.daemonclient.gateway.GatewayLineup
+import splice.daemonclient.gateway.GatewayProvider
 import splice.daemonclient.gateway.GatewayRead
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
@@ -94,7 +95,24 @@ internal class DoctorHeadChecks(private val doctorRuntime: DoctorRuntime) {
         val unbuilt = lineup.unbuilt.map { (key, why) ->
             DoctorCheck("provider $key", CheckStatus.WARN, "not running: $why", FIX_LOGS, fixKind = FixKind.COMMAND)
         }
-        return listOf(summary) + leftOut + unbuilt
+        return listOf(summary) + leftOut + unbuilt + lineup.providers.mapNotNull(::withoutFields)
+    }
+
+    /** A provider whose turns ran without part of what the client asked. A warning, never a failure: they ran. */
+    private fun withoutFields(provider: GatewayProvider): DoctorCheck? {
+        val fields = provider.leftOutFields.takeIf { it.isNotEmpty() } ?: return null
+        val named = fields.entries.joinToString(", ") { (field, turns) ->
+            "`$field` ($turns ${if (turns == 1L) "turn" else "turns"})"
+        }
+        return DoctorCheck(
+            "provider ${provider.key}",
+            CheckStatus.WARN,
+            "since splice started, turns ran without $named: this splice does not know these request fields or their " +
+                "values. A newer splice may. To refuse such turns instead, set leaveOutUnknownFields = \"false\" " +
+                "under [providers.${provider.key}.overrides]",
+            "splice upgrade",
+            fixKind = FixKind.COMMAND,
+        )
     }
 
     /** JW-04: is the file on disk still the one the daemon runs? Compared digest-to-digest (the

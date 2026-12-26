@@ -63,7 +63,10 @@ internal class GatewayProviderSnapshots {
             put("account_detail", accountDetail)
             put("desktop_only", desktopOnly)
             put("books_key", provider.booksKey)
-            provider.health()?.let { put("health", healthJson(it)) }
+            provider.health()?.let {
+                put("health", healthJson(it))
+                putLeftOutFields(this, it.leftOutFields)
+            }
             putPolicyFields(this, selection.policy)
             put("total_count", models.size)
             put("served_count", servedCount)
@@ -75,6 +78,20 @@ internal class GatewayProviderSnapshots {
             }
         }
         return ProviderSummary(models.size, servedCount, json)
+    }
+
+    /** The request fields its turns ran without because splice does not know them, most turns first. */
+    private fun putLeftOutFields(builder: JsonObjectBuilder, fields: Map<String, Long>) {
+        builder.putJsonArray("left_out_fields") {
+            fields.entries.sortedByDescending { it.value }.forEach { (field, turns) ->
+                add(
+                    buildJsonObject {
+                        put("field", field)
+                        put("turns", turns)
+                    },
+                )
+            }
+        }
     }
 
     private fun putPolicyFields(

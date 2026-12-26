@@ -20,6 +20,5 @@ public fun interface AdmittedTurnBuilder {
     public operator fun invoke(body: AnthropicTurnBody, compact: Boolean, sessionId: String?): BuiltTurn
 }
 
-/** A caller constraint this provider cannot honour, as why it was refused ([cause]). [detail] is what the refusing
- *  site saw beyond the cause, for daemon.log alone (an unrecognized field's name, which the client's line lacks). */
-public data class RequestRefusal(val cause: FailureCause.Splice.Declined, val detail: String? = null)
+/** A caller constraint this provider cannot honour, as why it was refused ([cause]). */
+public data class RequestRefusal(val cause: FailureCause.Splice.Declined)

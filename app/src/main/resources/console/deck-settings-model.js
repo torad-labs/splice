@@ -22,7 +22,7 @@ window.SETTINGS_LIVE = (() => {
 
   /* Settings owns the selection and search order, not the defaults. Other knobs belong to Providers. */
   const SETTINGS = [
-    'effort', 'summary', 'showReasoning', 'progressLine', 'replayReasoning', 'verbosity',
+    'effort', 'summary', 'showReasoning', 'progressLine', 'leaveOutUnknownFields', 'replayReasoning', 'verbosity',
     'firstByteTimeoutMs', 'streamIdleMs', 'stallReanchorMs', 'upstreamTimeoutMs',
     'maxInflight', 'maxQueued', 'maxRequestBytes', 'requestReadTimeoutMs', 'ingressReadIdleMs', 'materializationHeapBytes',
     'usageWarnPct', 'budgetDefaultAction', 'quotaPoll', 'quotaPollIntervalMs', 'usageWarnTokens5h', 'sessionWake',
@@ -331,6 +331,7 @@ window.SETTINGS_LIVE = (() => {
           { key: 'showReasoning', label: 'Show in', options: [{ v: 'thinking', label: 'Thinking block' }, { v: 'text', label: 'Reply' }, { v: 'off', label: 'Hidden' }] },
         ] },
         { id: 'progressLine', kind: 'toggle', key: 'progressLine', label: 'Thinking status line' },
+        { id: 'leaveOutUnknownFields', kind: 'toggle', key: 'leaveOutUnknownFields', label: 'Leave out unknown request fields', hint: 'A turn runs without the fields splice does not know. Off refuses the turn' },
         { id: 'replayReasoning', kind: 'toggle', key: 'replayReasoning', label: 'Reuse previous reasoning', hint: 'Uses more tokens' },
         { id: 'verbosity', kind: 'pick', key: 'verbosity', label: 'ChatGPT response size', adv: true, perCommand: true,
           options: [{ v: null, label: 'Default' }, { v: 'low', label: 'Short' }, { v: 'medium', label: 'Medium' }, { v: 'high', label: 'Long' }] },

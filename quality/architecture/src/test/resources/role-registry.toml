@@ -148,7 +148,7 @@ signature = "(PerfWorkPhase.Lease)->Unit"
 names = ["PerfSamplingWork", "PerfCheckpointPass"]
 reason = """PerfSamplingWork executes one admitted periodic telemetry sample while producers remain live: configuration persistence, runtime/gate observations, coverage, alert evaluation and an aggregate checkpoint. PerfCheckpointPass submits one admitted page during the bounded final drain; it neither samples live producers nor closes the owner graph. Each receives an exclusive performance-work phase, whose caller releases it unless persistence takes ownership. Exchanging these roles would sample stopped producers while draining a page, or skip a live sample for a page alone."""
 
-# ── 35 names, () -> Boolean ───────────────────────────────────────────────────────────────────────
+# ── 37 names, () -> Boolean ───────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->Boolean"
 names = [
@@ -171,6 +171,7 @@ names = [
     "Readiness",
     "KeyPresenceProbe",
     "KeepingRecordings",
+    "LeaveOutUnknownFields",
     "McpHubLive",
     "McpShareChoice",
     "ProgressLineOn",
@@ -239,7 +240,10 @@ restart` read the file again and go on to stop and start a daemon, so wired wher
 restart on a read, and a probe wired here would restart on a file still broken. \
 ProgressLineOn (2026-10-10) asks, at every heartbeat of a quiet turn, whether splice may write its own status line \
 to the client; it says nothing about the client being gone or the transcript being viewable, and swapped with either it \
-would write the line to a hung-up socket or hide the wait from a user who left it on. McpShareChoice (integrations/claude-code McpSharing.kt, 2026-10-13) \
+would write the line to a hung-up socket or hide the wait from a user who left it on. \
+LeaveOutUnknownFields (2026-12-25) asks, at every request, whether a turn may run without a field splice does not know: \
+false refuses the turn, so wired where ProgressLineOn is wanted, or the reverse, hiding the status line would refuse \
+turns, and refusing unknown fields would hide it. McpShareChoice (integrations/claude-code McpSharing.kt, 2026-10-13) \
 is the MCP setup's share answer, read at every decision: true shares every server that can be shared, false starts \
 one copy per session. McpHubLive (integrations/claude-code McpHubLaunch.kt, 2026-10-13) asks, as each Claude Code \
 launch is planned, whether this daemon's MCP hub is up with no off reason, so a front.json a stopped hub left behind is \

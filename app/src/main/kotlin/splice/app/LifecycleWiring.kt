@@ -29,6 +29,7 @@ import splice.lifecycle.upgrade.AutoUpdatePolicy
 import splice.lifecycle.upgrade.AutoUpdateSettings
 import splice.lifecycle.upgrade.SystemdUpgradeLauncher
 import splice.lifecycle.upgrade.UpgradeAuto
+import splice.lifecycle.upgrade.UpgradeConfirm
 import splice.lifecycle.upgrade.UpgradeRuns
 import splice.lifecycle.upgrade.UpgradeVerb
 import splice.lifecycle.upgrade.VersionedRestart
@@ -36,6 +37,7 @@ import splice.lifecycle.upgrade.aftercare.AftercareStep
 import splice.setup.capability.CapabilityAftercare
 import splice.storage.config.RunningJar
 import splice.storage.config.StatePaths
+import splice.terminal.ConsoleConfirm
 import splice.topology.BootSettings
 import splice.topology.HeldBack
 import splice.topology.RetiredSettings
@@ -152,6 +154,9 @@ internal object LifecycleWiring {
             // What the new jar does once its upgrade passed: the maintenance and the "action needed" list.
             CapabilityAftercare(env, AftercareStep { InstallWiring.refreshHub(env) })
                 .aftercare(TerminalOutput(::println), includeSeatd = includeSeatdAftercare),
+            ask = UpgradeConfirm(ConsoleConfirm()::invoke).takeIf {
+                System.console() != null && env("SPLICE_NONINTERACTIVE") != "1"
+            },
         )
     }
 

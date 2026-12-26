@@ -38,6 +38,11 @@ internal class RestartTopology(
     private val checks: RestartChecks,
 ) {
 
+    /** A launch can still use the serving daemon without starting another. Do not offer repair on that path. */
+    fun attempt(): Result<Topology> = Cancellables.runCatchingCancellable {
+        checks.read(TopologyLoader.configPath(env))
+    }
+
     /** The topology, or null when the restart must not proceed. The daemon that comes back reads this same file
      *  before it boots, so a file this CLI cannot read is one no successor can boot on: nothing is stopped. A
      *  splice.toml this build refuses prints every finding and, on a terminal, offers the fix session and reads the
@@ -45,8 +50,7 @@ internal class RestartTopology(
      *  the starter, as boot does. */
     fun read(): Topology? {
         val path = TopologyLoader.configPath(env)
-        val loaded = Cancellables.runCatchingCancellable { checks.read(path) }
-        return loaded.fold(
+        return attempt().fold(
             onSuccess = { it },
             onFailure = { failure ->
                 output.line("splice: ${SafeFailureText.render(failure)}")

@@ -93,7 +93,7 @@ internal class UpgradePreflightTest : UpgradeRig() {
                 assertEquals("old-jar", read(home, "splice.jar"))
             }
         }
-        assertTrue(command(home, release(home)).upgrade(emptyList()), "the lock is free again")
+        assertEquals(0, command(home, release(home)).upgrade(emptyList()), "the lock is free again")
         assertEquals("9.9.9", link(home, "current"))
     }
 }

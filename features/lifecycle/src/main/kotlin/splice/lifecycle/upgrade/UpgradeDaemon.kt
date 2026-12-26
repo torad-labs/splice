@@ -13,6 +13,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.ServerAddress
+import splice.core.topology.SwitchedOff
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
@@ -66,6 +67,7 @@ internal data class DaemonHealth(
     val ready: Boolean,
     val pid: Long? = null,
     val launcher: String? = null,
+    val switchedOff: List<SwitchedOff> = emptyList(),
 )
 
 internal data class RestartTarget(val version: String, val build: String? = null)
@@ -271,7 +273,7 @@ internal class UpgradeDaemon(
         }
         val last = seen?.version
         return when {
-            last == target.version && seen.ready -> DaemonRestarted.UnverifiedBuild
+            last == target.version && (seen.ready || target.build != null) -> DaemonRestarted.UnverifiedBuild
             last == target.version -> DaemonRestarted.NotReady
             last != null -> DaemonRestarted.StillOld(last)
             else -> DaemonRestarted.NotAnswering
@@ -316,9 +318,7 @@ internal class UpgradeDaemon(
         false
     }
 
-    /** The release's own doctor runs against the live jar. */
-    fun doctor(java: String, jar: Path): Boolean =
-        process(listOf(java, "-jar", jar.toString(), "doctor"), true).code == 0
+    fun health(): DaemonHealth? = status.health()
 
     /** The release's own aftercare (UpgradeAftercare), on the live jar: its lines are said when it ran; a jar that has
      *  no aftercare (an older release, after `--to` went back) answers with its usage and nothing is said. */

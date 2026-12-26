@@ -179,6 +179,37 @@ internal open class UnitRestartRig {
 
 internal class EnsureLaunchTest : UnitRestartRig() {
     @Test
+    fun `a broken edit can use this running version but never replaces another one`(@TempDir tmp: Path) {
+        val daemon = FakeDaemon(GATEWAY_VERSION)
+        val ctl = FakeSystemctl(active = false)
+        val env = mapOf("SPLICE_CONTROL_PORT" to daemon.port.toString())
+        try {
+            val verb = command(tmp, daemon.port, ctl, env)
+            Files.writeString(tmp.resolve(".config/splice/splice.toml"), "broken = \"unclosed")
+            assertEquals(daemon.port, verb.ensureLaunch()?.controlPort, lines.toString())
+            assertTrue(lines.any { "already loaded" in it && "check-config --fix" in it })
+            daemon.version = OLD
+            assertEquals(null, verb.ensureLaunch())
+            assertEquals(0, daemon.shutdowns.get())
+        } finally {
+            daemon.close()
+        }
+    }
+
+    @Test
+    fun `the last launch tells where to find the running version after a bad edit`(@TempDir tmp: Path) {
+        val daemon = FakeDaemon(GATEWAY_VERSION)
+        try {
+            val verb = command(tmp, daemon.port, FakeSystemctl(active = false))
+            Files.writeString(tmp.resolve(LEGACY_STATE).resolve("launch-target"), "101 ${daemon.port} digest -\n")
+            Files.writeString(tmp.resolve(".config/splice/splice.toml"), "broken = \"unclosed")
+            assertEquals(daemon.port, verb.ensureLaunch()?.controlPort, lines.toString())
+        } finally {
+            daemon.close()
+        }
+    }
+
+    @Test
     fun `a stale wrapper launch rolls the matching legacy unit through its symlink`(@TempDir tmp: Path) {
         val root = Files.createDirectories(tmp.resolve(LEGACY_STATE))
         val alias = Files.createSymbolicLink(tmp.resolve("alias"), root)

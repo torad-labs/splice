@@ -414,9 +414,14 @@ async function exercise(
   }
   async function signOut(row: Row, remaining: number) {
     await lane(row).locator('[data-act="menu"]').click();
+    const claude = profile.kind === "client";
+    if (claude) await page.getByRole("menuitem", { name: "Remove from Splice" }).click();
+    const remove = claude
+      ? page.getByRole("button", { name: "Remove", exact: true })
+      : page.getByRole("menuitem", { name: "Sign out" });
     const [response] = await Promise.all([
       page.waitForResponse(r => r.request().method() === "DELETE" && r.url().includes("/accounts/")),
-      page.getByRole("menuitem", { name: "Sign out" }).click(),
+      remove.click(),
     ]);
     requireCheck(response.ok(), "sign out refused");
     // A labeled OAuth slot belongs to the running pool until rediscovery. Its credential

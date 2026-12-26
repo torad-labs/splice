@@ -1,12 +1,14 @@
 // Write-time (PreToolUse) and CI (`bun tools/gate rules`) enforcement preventing dead-end refusals and unmeasured
 // Antigravity ACP prompts from returning to Splice, in either production code or tests that would lock them in.
 //
-// Enforces four classes of regressions:
+// Enforces five classes of regressions:
 //   1. "stop your work first" / "nothing was done, stop ..." walls that lack an inline named `--flag` override.
 //   2. Non-blocking "is busy" / "is being edited; launch after" walls where Splice should queue, wait, or report an
 //      actual bounded deadline expiry.
 //   3. Zero-wait `if (!lock.tryLock()) return *.Failed/Refused(...)` in production Kotlin user/peer operations.
 //   4. Direct `"session/prompt"` literals in production TypeScript/JavaScript bypassing Kotlin's AgyPromptBudget.
+//   5. Messages that hand the work back ("try again", "quit it first", "already running", "so nothing was started").
+//      Older ones are counted per file in DEAD_ENDS_BASELINE, which only shrinks: `bun tools/gate dead-ends`.
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { isErrno, recordHandledError } from "./handled-error.ts";
@@ -74,6 +76,36 @@ const PHRASE_RULES: readonly PhraseRule[] = [
       "Dead-end busy refusal ('is busy ...; try again'): wait up to a bounded deadline and, if it expires, state the actual timeout in ms/s.",
   },
 ];
+
+export const DEAD_ENDS_BASELINE = "quality/rules/dead-ends-baseline.tsv";
+
+/** What a program says when it stops and leaves the rest to the person, and what it should do instead. */
+const HANDS_BACK: readonly { readonly pattern: RegExp; readonly instead: string }[] = [
+  {
+    pattern: /(?<!\b(?:not|to|will|was|were|never|and) )\b(?:try|send|run|start|open|do) (?:it |that |this )?again\b(?!:| starts )|\b(?:before|then) retry(?:ing)?\b/i,
+    instead: "Keep the request and try again itself, or ask right there with the choices.",
+  },
+  {
+    pattern: /\b(?:stop|close|quit|end|finish|remove|delete|cancel)\b[^.;:]{0,60}\b(?:first\b(?! )|before (?:you|it|this|starting|running|enabling))/i,
+    instead: "Offer to do that step itself, name what it ends, and go on.",
+  },
+  { pattern: /\bmove it aside\b/i, instead: "Offer to move it, keep the original, and go on." },
+  { pattern: /\bwait for (?:it|that|them)\b/i, instead: "Wait itself, say what for, and offer to go now or cancel." },
+  {
+    pattern: /\b(?:is|are) (?:already|still) (?:running|moving|busy|open|signing|being \w+)\b/i,
+    instead: "Join the one that runs or queue behind it, and offer to go now or cancel.",
+  },
+  {
+    pattern: /\b(?:so |and |[;,] )nothing (?:was|has been) (?:done|changed|started|sent|saved|written)\b(?! to the model)/i,
+    instead: "Do it, or keep the request and offer the choices: do it anyway, another way, or cancel.",
+  },
+];
+/** A button's own label: it does what it says. */
+const IS_BUTTON = /^try again$/i;
+/** Patterns the product reads other programs' words with. */
+const IS_REGEX = /\(\?[:i]|\\[bds]/;
+/** Not what a person meets: this repository's tools, and skills copied in from elsewhere. */
+const TOOLING = /^(?:tools\/(?!cowork\/)|\.\w+\/skills\/|\.campaign\/|quality\/)/;
 
 const ZERO_WAIT_TRYLOCK_RE =
   /\bif\s*\(\s*![A-Za-z_][A-Za-z0-9_.\[\]()]*\.tryLock\s*\(\s*\)\s*\)\s*return\s+(?:SendOutcome\.Failed|AccountMutation\.Refused|WrapResult\.Refused|DoorStep\.Failed|AcquireStep\.Busy)\b/;
@@ -230,6 +262,50 @@ export function scanNoDeadEndsInFile(relPath: string, content: string): DeadEndH
   }
 
   return hits;
+}
+
+/** Messages of a production source that hand the work back. One that names the option which does it anyway is a choice. */
+export function handBacksInFile(relPath: string, content: string): DeadEndHit[] {
+  const file = relPath.replace(/\\/g, "/").replace(/^\.\//, "");
+  const isKotlin = file.endsWith(".kt");
+  if (TOOLING.test(file) || TEST_PATH.test(file) || !(isKotlin ? PROD_KOTLIN.test(file) : /\.[tj]s$/.test(file))) return [];
+  return extractStringLiterals(content, isKotlin).flatMap(({ text, line }) => {
+    if (INLINE_FLAG_RE.test(text) || IS_REGEX.test(text) || IS_BUTTON.test(text)) return [];
+    const found = HANDS_BACK.find(({ pattern }) => pattern.test(text));
+    if (!found) return [];
+    const message = `"${text.replace(/\s+/g, " ").trim().slice(0, 90)}" hands the work back to the person. ${found.instead}`;
+    return [{ ruleId: NO_DEAD_ENDS_RULE, file, line, message }];
+  });
+}
+
+export function handBacks(repoRoot: string): DeadEndHit[] {
+  return collectScannedFiles(repoRoot).flatMap((file) => handBacksInFile(file, readFileSync(join(repoRoot, file), "utf8")));
+}
+
+const byFile = (hits: readonly DeadEndHit[]): Map<string, DeadEndHit[]> => Map.groupBy(hits, ({ file }) => file);
+
+export function deadEndsBaselineOf(hits: readonly DeadEndHit[]): string {
+  const rows = [...byFile(hits)].map(([file, here]) => `${file}\t${here.length}`).sort();
+  return `# Messages from before \`bun tools/gate dead-ends\` that hand the work back: file, how many. It only shrinks.\n${rows.join("\n")}\n`;
+}
+
+export function deadEndsAllowed(repoRoot: string): Map<string, number> {
+  const rows = readFileSync(join(repoRoot, DEAD_ENDS_BASELINE), "utf8").split("\n").filter((row) => row !== "" && !row.startsWith("#"));
+  return new Map(rows.map((row): [string, number] => {
+    const [file = "", count] = row.split("\t");
+    return [file, Number(count)];
+  }));
+}
+
+/** The messages of files that have more of them than the baseline allows. */
+export function newHandBacks(hits: readonly DeadEndHit[], allowed: ReadonlyMap<string, number>): DeadEndHit[] {
+  return [...byFile(hits)].flatMap(([file, here]) => (here.length > (allowed.get(file) ?? 0) ? here : []));
+}
+
+/** Files that have fewer than the baseline says. */
+export function goneHandBacks(hits: readonly DeadEndHit[], allowed: ReadonlyMap<string, number>): string[] {
+  const files = byFile(hits);
+  return [...allowed].filter(([file, most]) => (files.get(file)?.length ?? 0) < most).map(([file]) => file);
 }
 
 function collectScannedFiles(repoRoot: string): string[] {

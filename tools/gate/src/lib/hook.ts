@@ -51,7 +51,7 @@ import {
   JSON_BUILDER_RULE,
   newHygieneViolationsInWrite,
 } from "./hygiene-ratchets.ts";
-import { NO_DEAD_ENDS_RULE, scanNoDeadEndsInFile } from "./no-dead-ends.ts";
+import { deadEndsAllowed, handBacksInFile, newHandBacks, NO_DEAD_ENDS_RULE, scanNoDeadEndsInFile } from "./no-dead-ends.ts";
 import { STATIC_OBJECT_RULE, newStaticObjectsInWrite } from "./static-objects.ts";
 
 export const LIFECYCLES = ["pretooluse"] as const;
@@ -172,7 +172,8 @@ function scanMirrored(r: Roots, rel: string, content: string): Match[] {
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, content, "utf8");
     const matches = scanAstGrep(r, [rel], tmp);
-    const deadEndErrors = scanNoDeadEndsInFile(rel, content).map((hit): Match => ({
+    const handBacks = newHandBacks(handBacksInFile(rel, content), deadEndsAllowed(r.root));
+    const deadEndErrors = [...scanNoDeadEndsInFile(rel, content), ...handBacks].map((hit): Match => ({
       severity: "error",
       ruleId: hit.ruleId,
       file: hit.file,

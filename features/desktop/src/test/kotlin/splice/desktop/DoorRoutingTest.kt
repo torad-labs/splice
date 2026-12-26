@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
+import splice.core.topology.SwitchedOff
 import splice.core.usage.QuotaFull
 import splice.core.usage.QuotaFullWindow
 import splice.desktop.catalog.DesktopLineup
@@ -23,6 +24,18 @@ import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
 
 internal class DoorRoutingTest {
+    @Test
+    fun `a default on an off provider never sends that session to the first other provider`() {
+        val codex = fakeProvider("codex", "gpt", listOf(ModelEntry("gpt", "GPT", contextWindow = 272_000)))
+        val off = mapOf("work" to SwitchedOff("providers.work", "certificate missing"))
+        val aliases = SelectorAliases(listOf("codex"), off = off)
+        val lineup = lineupOf(codex to listOf(doorModel("codex", "gpt"))).copy(aliases = aliases)
+        val review = ask("claude-sonnet-5", session = "cold", autoModeReview = true)
+        assertNull(DoorRouting().of(lineup, review, default = "claude-work--private", named = true))
+        val healthy = DoorRouting().of(lineup, review, default = "codex--gpt", named = true)
+        assertEquals("codex", healthy?.provider?.key)
+    }
+
     @Test
     fun `non-Anthropic lineup still refuses normal bare Claude model while routing auto-mode review to Codex`() {
         val codex = fakeProvider(

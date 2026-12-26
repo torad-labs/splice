@@ -338,7 +338,8 @@
     unbuilt.forEach(u => {
       if (q && !u.key.toLowerCase().includes(q)) return;
       if (filterMode !== 'all') return;
-      list.append(unbuiltCard(u));
+      const off = (d.switched_off || []).some(p => p.part === 'providers.' + u.key);
+      list.append(unbuiltCard(u, off));
       rendered++;
     });
     if (!rendered) {
@@ -349,11 +350,11 @@
     }
   }
 
-  function unbuiltCard(u) {
+  function unbuiltCard(u, off) {
     const card = h('article', 'gw-provider');
     card.dataset.provider = u.key;
     const head = h('div', 'gw-provider-head'), id = h('div', 'gw-provider-id');
-    id.append(h('span', 'gw-dot'), h('span', 'gw-provider-name', u.key), h('span', 'gw-pill is-warn', 'Could not start'));
+    id.append(h('span', 'gw-dot'), h('span', 'gw-provider-name', u.key), h('span', 'gw-pill is-warn', off ? 'Off' : 'Could not start'));
     const ctrls = h('div', 'gw-provider-ctrls');
     ctrls.append(h('span', 'gw-provider-count', 'Nothing served'));
     head.append(id, ctrls);

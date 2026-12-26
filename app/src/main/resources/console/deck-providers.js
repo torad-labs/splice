@@ -129,7 +129,7 @@
   /** a provider's state, as the gateway says it */
   function status(p) {
     const g = p.gw;
-    if (g.unbuilt) return { word: 'Could not start', c: 'var(--vermilion)', ring: true };
+    if (g.unbuilt) return { word: g.off ? 'Off' : 'Could not start', c: 'var(--vermilion)', ring: true };
     if (g.status === 'needs_signin') return { word: 'Needs sign-in', c: 'var(--vermilion)', ring: true };
     if (!g.served && !g.desktopOnly) return { word: 'Not served', c: 'var(--ink-faint)', ring: true };
     if (p.server && !p.server.reachable) return { word: 'Server not reachable', c: 'var(--ormolu)', ring: true };

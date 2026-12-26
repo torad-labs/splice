@@ -491,6 +491,27 @@ internal class EnsureLaunchTest : UnitRestartRig() {
 }
 
 internal class RestartThroughUnitTest : UnitRestartRig() {
+    @Test
+    fun `a restart needs consent only when a part newly goes off`(@TempDir tmp: Path) {
+        val daemon = FakeDaemon(OLD)
+        val ctl = FakeSystemctl(active = true, onRestart = { daemon.version = NEW })
+        try {
+            val verb = command(tmp, daemon.port, ctl)
+            Files.writeString(
+                tmp.resolve(".config/splice/splice.toml"),
+                "[daemon]\ncontrol_port = ${daemon.port}\n[server]\nunknown_limit = true\n",
+            )
+            assertEquals(RestartResult.NEEDS_ANSWER, verb.restart(NEW))
+            assertTrue(lines.any { "--leave-out-broken" in it }, lines.toString())
+            assertEquals(OLD, daemon.version)
+            assertEquals(0, daemon.shutdowns.get())
+            daemon.process = ""","switchedOff":[{"part":"server","reason":"unknown_limit"}]"""
+            assertEquals(RestartResult.DONE, verb.restart(NEW, waitForCompactions = false), lines.toString())
+        } finally {
+            daemon.close()
+        }
+    }
+
     /** Handing the ports to systemd stops the daemon whole, so this restart cuts what a hand-over would have kept. */
     @Test
     fun `a restart that hands the ports to systemd first waits for every compaction`(@TempDir tmp: Path) {

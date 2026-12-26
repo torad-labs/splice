@@ -15,6 +15,7 @@ export type Act =
   | { kind: "card"; card: string; options: string[]; option: number; request?: undefined }
   | { kind: "reply"; text: string; card?: string; request?: string };
 
+export function ink(text: string): string;
 export function rowsOf(text: string): Row[];
 export function runningTurn(rows: Row[]): string | undefined;
 export function openRequests(rows: Row[]): Row[];

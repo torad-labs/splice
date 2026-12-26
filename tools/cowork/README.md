@@ -38,8 +38,12 @@ whether the previous scroll position is preserved. A message can go in while
 Claude responds; Desktop queues it. It waits while the chat asks something,
 since words sent then would be the answer.
 
-Links go in like any other words. Long text goes in piece by piece, each checked
-as it lands, because Desktop turns a longer paste into an attached file.
+Any text goes in: links, code, one word of thousands of characters. Long text goes
+in piece by piece, each checked as it lands, because Desktop turns a longer paste
+into an attached file. Desktop keeps some spaces and invisible characters its own
+way, so those aren't compared.
+While a chat isn't free, it looks again when the chat's log moves on, you open it,
+or five minutes pass. SIGTERM to its process group takes back what it typed first.
 If input interrupts a paste, the command undoes only an unchanged paste and
 waits. If you edited it, it leaves your draft alone.
 

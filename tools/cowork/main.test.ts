@@ -89,6 +89,20 @@ test("long text goes in pieces that end after a space and lose nothing", () => {
   expect(pieces("x".repeat(8000)).join("")).toBe("x".repeat(8000));
 });
 
+test("words are the same however Desktop keeps their spaces and invisible characters, and never other words", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cowork-ink-"));
+  const audit = join(dir, "audit.jsonl");
+  const kept = (content: string, text: string) => {
+    writeFileSync(audit, JSON.stringify({ type: "user", uuid: "u1", message: { content } }) + "\n");
+    return receipt(audit, 0, text)?.uuid;
+  };
+  expect(kept("a b\nc", "a\u00a0b\u200b\nc")).toBe("u1");
+  expect(kept("see [www.a.com](https://www.a.com)", "see www.a.com")).toBe("u1");
+  expect(kept("<seen>x</seen>\n\nship it", "ship it")).toBe("u1");
+  expect(kept("ship it now", "ship it")).toBeUndefined();
+  rmSync(dir, { recursive: true });
+});
+
 const line = (...rows: object[]) => rows.map(row => JSON.stringify(row) + "\n").join("");
 const cycle = (state: string, command_uuid: string) => ({ type: "command_lifecycle", state, command_uuid });
 const asks = (uuid: string) => ({ type: "system", subtype: "permission_request", uuid, tool_name: "Bash" });

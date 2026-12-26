@@ -6,7 +6,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readlinkSync,
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
-import { type Act, openRequests, over, rowsOf, runningTurn, took } from "./log.js";
+import { type Act, ink, openRequests, over, rowsOf, runningTurn, took } from "./log.js";
 
 const desktop = "/usr/lib/claude-desktop/claude-desktop";
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
@@ -167,7 +167,7 @@ function hisWords(content: unknown, text: string) {
   if (typeof logged !== "string") return false;
   // An address written without its scheme is kept as a link to itself.
   const said = logged.replace(/\[([^\]\s]+)\]\((?:https?:\/\/|mailto:)\1\/?\)/g, "$1");
-  return (said === text || (said.startsWith("<") && said.endsWith("\n" + text)));
+  return ink(said) === ink(text) || (said.startsWith("<") && ink(said).endsWith(ink(text)));
 }
 
 export function receipt(audit: string, start: number, text: string) {
@@ -230,7 +230,7 @@ export function stands(act: Act, audit: string): boolean | "behind" {
 
 /**
  * Text in the pieces it is pasted in: Desktop turns a longer paste into an attached file. A piece ends after a space or
- * a line: the menu Paste is in selects a misspelled word it opens on, and half a word is one.
+ * a line where it can.
  */
 export function pieces(text: string, most = 3500): string[] {
   const chars = Array.from(text);
@@ -285,8 +285,8 @@ async function main() {
   const act = action === "act" ? bridgeAct(state, target, id, await Bun.stdin.text()) : undefined;
   const given = act?.kind === "reply" ? act.text : action === "bridge" ? bridgeReply(state, target, id, await Bun.stdin.text()) : action === "wake" ? notification(chat.peer, id) : "";
   // As Desktop keeps it: it trims the ends.
-  const text = given.replace(/\r\n?/g, "\n").trim();
-  if (text.includes("\0") || (!text && (!act || act.kind === "reply"))) throw Error("Supply non-empty reply text on stdin.");
+  const text = given.replace(/\r\n?|[\v\f\u2028\u2029]/g, "\n").replace(/[\0-\x08\x0e-\x1f\x7f]/g, "").trim();
+  if (!ink(text) && (!act || act.kind === "reply")) throw Error("Supply non-empty reply text on stdin.");
   const record = join(state, digest(chat.id + ":" + id));
   // Stands while words are in the box unsent: a caller that ends this program then would leave them there.
   const typing = record + ".typing";
@@ -355,13 +355,28 @@ async function main() {
     return "done";
   }
 
+  /** Until this chat's log moves on, he is in this chat, or five minutes pass: opening it more often would take his window from him. */
+  async function untilWorthALook() {
+    const size = statSync(chat.audit).size;
+    for (let looks = 0; looks < 60 && !ending; looks++) {
+      await Bun.sleep(5000);
+      if (statSync(chat.audit).size !== size || ui("look") === "here") return;
+    }
+  }
+
+  // Ended with its caller, it takes back what it typed first: the step that was running ends too, and fails.
+  let ending = false;
+  process.on("SIGTERM", () => { ending = true; });
   let switched = false;
   for (;;) {
+    if (ending) throw Error("Ended before Send.");
     // Waits with the window free: an answer to what holds this one up may have to go in first.
     ui("before");
     const release = await lock(join(state, "composer.lock"));
     let start: number | undefined;
     try {
+      // Another run of this same request was ahead of this one.
+      if (existsSync(record)) break;
       const place = ui("look");
       if (place === "waits") continue;
       idleSince = Date.now();
@@ -376,7 +391,13 @@ async function main() {
       if (!press) {
         const ready = ui("ready");
         if (ready === "interrupted") { interruptedBy(); continue; }
-        if (ready === "waits") { release(); await Bun.sleep(5000); continue; }
+        if (ready === "waits") {
+          if (switched) ui("back");
+          switched = false;
+          release();
+          await untilWorthALook();
+          continue;
+        }
         const clipboard = process.env.WAYLAND_DISPLAY ? borrowClipboard() : borrowXClipboard(options.includes("--replace-clipboard"));
         writeFileSync(typing, "", { mode: 0o600 });
         const typed = await type(clipboard).catch(error => {

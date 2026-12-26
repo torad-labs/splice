@@ -4,7 +4,7 @@ import GLib from "gi://GLib";
 import GioUnix from "gi://GioUnix";
 import Gio from "gi://Gio";
 import System from "system";
-import { openRequests, over, rowsOf } from "./log.js";
+import { ink, openRequests, over, rowsOf } from "./log.js";
 
 const [pid, session, action, id, since, pause] = ARGV;
 // What this step is given on stdin. `text`: the words the box holds, or is to hold. `act`: what the request is tied to.
@@ -71,12 +71,14 @@ function words(node) {
 /** The lines of the box that are laid out: all of them, or the last ones of long text. */
 const lines = entry => children(entry).map(words).map(line => line === "\n" ? "" : line);
 const isEmpty = entry => { const [first = "", ...more] = lines(entry); return !first && !more.length; };
-/** Whether the box holds exactly `expected`. Of over 100 lines only the last ones are laid out, and each piece is checked as it goes in. */
+/**
+ * Whether the box holds `expected`. Desktop keeps some spaces and invisible characters its own way, so those aren't
+ * compared. Of over 100 lines only the last ones are laid out, and each piece is checked as it goes in.
+ */
 function holds(entry, expected) {
   if (!expected) return isEmpty(entry);
-  const seen = lines(entry), wanted = expected.split("\n");
-  if (seen.length > wanted.length || (seen.length < wanted.length && wanted.length <= 100)) return false;
-  return seen.join("\n") === wanted.slice(-seen.length).join("\n");
+  const seen = lines(entry), wanted = expected.split("\n").map(ink);
+  return wanted.length > 100 && seen.length < wanted.length ? wanted.join("").endsWith(ink(seen.join(""))) && ink(seen.join("")) !== "" : ink(seen.join("")) === wanted.join("");
 }
 
 function click(node) {
@@ -85,10 +87,15 @@ function click(node) {
 
 function contextMenu(entry, focus) {
   if (focus && !entry.grab_focus()) throw Error("Could not focus the reply box");
-  // On the last line: the middle of a long box can be out of sight, and its menu would be the page's.
-  const target = children(entry).at(-1) ?? entry;
+  // The menu opens in the middle of its node, and the middle of long text is out of sight: this is the part in view.
+  const target = entry.get_parent().get_parent();
   const menu = Array.from({ length: target.get_n_actions() }, (_, i) => i).find(i => target.get_action_name(i) === "showContextMenu");
   if (menu === undefined || !target.do_action(menu)) throw Error("Could not open the reply menu");
+}
+/** Where Paste puts it: the menu selects a misspelled word it opens on, and Paste would take that word's place. */
+function caretAtEnd(entry) {
+  const last = children(entry).at(-1);
+  if (last && !isEmpty(entry)) A.Text.prototype.set_caret_offset.call(last, A.Text.prototype.get_character_count.call(last));
 }
 const menuItem = (app, name) => find(app, node => node.get_role() === A.Role.MENU_ITEM && showing(node) && nameOf(node).split(" ")[0] === name);
 
@@ -175,6 +182,7 @@ function perform(app, editor) {
   const choices = menuItem(app, "Paste");
   if (choices.length !== 1) return false;
   if (activity()) { outcome = INTERRUPTED; return true; }
+  caretAtEnd(entry);
   click(choices[0]);
   pasted = true;
   later(200);
@@ -318,7 +326,7 @@ function withdraw(app) {
   // Enter, deletion and edits are indistinguishable here. Reconcile the original audit offset instead of treating a
   // missing paste as undone.
   const now = lines(editor.entry).join("\n");
-  if (!text.includes(now) && activity()) { outcome = EDITED; return true; }
+  if (!ink(text).includes(ink(now)) && activity()) { outcome = EDITED; return true; }
   if (undo === "open") {
     if (!state(editor.entry, A.StateType.FOCUSED) || find(app, n => n.get_role() === A.Role.MENU_ITEM && showing(n)).length)
       return hold("Waiting for the pasted draft to regain focus");

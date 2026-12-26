@@ -3,6 +3,9 @@
 
 const ENDED = new Set(["completed", "cancelled", "discarded", "refused"]);
 
+/** What can be seen of some words: no spaces, no invisible characters. */
+export const ink = text => text.replace(/[\s\p{C}]/gu, "");
+
 /** Rows of whole lines; the last piece of a line still being written is left out. */
 export function rowsOf(text) {
   return text.split("\n").slice(0, -1).flatMap(line => {

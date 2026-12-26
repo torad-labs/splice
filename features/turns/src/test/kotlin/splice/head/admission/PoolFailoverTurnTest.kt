@@ -471,9 +471,7 @@ class PoolFailoverTurnTest {
             val rig = FailoverRig(directory, limited = resets)
             rig.start()
             try {
-                val before = System.currentTimeMillis() / 1_000
                 assertEquals(HttpStatusCode.TooManyRequests, rig.turn().first)
-                val after = System.currentTimeMillis() / 1_000
                 assertEquals(
                     listOf("one", "two", "three", "two"),
                     rig.requests,
@@ -483,11 +481,7 @@ class PoolFailoverTurnTest {
                 val held = rig.turn()
 
                 assertEquals(HttpStatusCode.TooManyRequests, held.first)
-                // The earliest reset is login two's: an hour from the second it answered during the first turn.
-                val lines = (before..after).map {
-                    LocalTimeText().at(it + HOUR_S)
-                }
-                assertTrue(lines.any { it in held.second }, held.second)
+                assertTrue(LocalTimeText().at(rig.windowStart + HOUR_S) in held.second, held.second)
                 assertEquals(
                     listOf("one", "two", "three", "two", "two"),
                     rig.requests,
@@ -548,6 +542,8 @@ private class FailoverRig(
     @Volatile
     var launched: Boolean = true
 
+    // Retries see the same reset instant even across a minute boundary.
+    val windowStart = System.currentTimeMillis() / 1_000
     val requests = CopyOnWriteArrayList<String>()
     val bodies = CopyOnWriteArrayList<String>()
 
@@ -573,7 +569,7 @@ private class FailoverRig(
             val unauthorized = refusedStatus ?: 401.takeIf { login == SHARE_NODE_TOKEN || login in refused }
             if (resetIn != null) fallsBackTo?.let(::fallBack)
             if (resetIn != null) {
-                val reset = (System.currentTimeMillis() / 1_000 + resetIn).toString()
+                val reset = (windowStart + resetIn).toString()
                 val fiveHour = if (week) {
                     emptyMap()
                 } else {

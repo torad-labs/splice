@@ -824,7 +824,12 @@ Splice says which of these it left out:
 To refuse such turns instead, turn off **Leave out unknown request fields** in the console (**Settings → Sessions**), which applies to the next request on every provider that sets no value of its own. For one provider, set it in `splice.toml` and run `splice restart`:
 
 ```toml
-[providers.codex.overrides]
+[providers.openai]
+dialect = "openai-responses"
+base_url = "https://api.openai.com/v1"
+auth = { kind = "api-key", env = "OPENAI_API_KEY" }
+
+[providers.openai.overrides]
 leaveOutUnknownFields = "false"
 ```
 

@@ -3,10 +3,13 @@
 // mode). The agent's call offers, answers and keeps both through the same path.
 package splice.harness.agent
 
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.capability.Capability
+import splice.upstream.codemode.ProcessDispatchers
 
 internal sealed class AgentTool {
     /** The name a kept call records it by: the capability's, or the tool's offered name. */
@@ -28,6 +31,11 @@ internal sealed class AgentTool {
         override val name: String get() = offered.name
         override val label: String get() = offered.label
         override val outlivesHandOver: Boolean get() = offered.outlivesHandOver
+
+        suspend fun answer(input: JsonElement): AgentToolAnswer = withContext(ProcessDispatchers().io()) {
+            val source = offered.source ?: port
+            source.answer(name, input as? JsonObject ?: JsonObject(emptyMap()), session)
+        }
 
         /** The tool as the Messages API takes it. */
         val tool: JsonObject = buildJsonObject {

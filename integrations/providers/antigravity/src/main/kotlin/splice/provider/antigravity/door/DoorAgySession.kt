@@ -18,6 +18,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
+import splice.core.util.JsonWire
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.provider.antigravity.AGY_SIGN_IN
@@ -46,6 +47,7 @@ internal class DoorAgySession(
     private val state = DoorAgySessionState(bridge, log)
     private val opener = DoorSessionOpener(agyCommand, scope, io, log, initialTools, bridge, state)
     private val toolNamesAtStart: Set<String> = initialTools.mapTo(HashSet()) { it.name }
+    private val localAtStart = initialTools.filter { it.local }.associateBy { it.name }
 
     @Volatile
     var lastUsedMs: Long = clock()
@@ -57,9 +59,12 @@ internal class DoorAgySession(
     fun needsFreshSession(ask: DoorAgyAsk): Boolean {
         val snapshot = state.snapshot()
         val currentPrompt = snapshot.activePrompt
+        val local = ask.tools.filter { it.local }.associateBy { it.name }
         return when {
             snapshot.closed || snapshot.dead -> true
-            currentPrompt != null -> !canResumePrompt(currentPrompt, ask)
+            // Never transfer a pending call between Desktop and a mode. agy caches descriptions at session/new.
+            currentPrompt != null -> localAtStart.keys != local.keys || !canResumePrompt(currentPrompt, ask)
+            localAtStart != local -> true
             snapshot.heard.isNotEmpty() && !ask.transcript.continues(snapshot.heard) -> true
             else -> ask.toolNames.toSet() != toolNamesAtStart
         }
@@ -274,19 +279,30 @@ private class PromptDriver(
     }
 
     private suspend fun advanceStep(step: LoopStep): DoorAgyTurnResult? = when (step) {
-        is LoopStep.ToolCall -> {
-            if (bridge.isCallPending(mailbox, step.call.id)) pauseForTools(step.call) else null
-        }
+        is LoopStep.ToolCall -> if (forward(step.call)) pauseForTools() else null
         is LoopStep.AcpMessage -> handleAcpMessage(step.message)
         LoopStep.BridgeClosed -> DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
         LoopStep.AcpClosed -> DoorAgyTurnResult.Failed("agy closed before finishing the turn")
     }
 
-    private suspend fun pauseForTools(first: BridgedToolCall): DoorAgyTurnResult {
-        sink.onToolUse(first.id, first.name, first.inputJson)
+    /** Only Desktop-owned calls pause HTTP. Local results complete the same authenticated MCP exchange. */
+    private suspend fun forward(call: BridgedToolCall): Boolean {
+        if (!bridge.isCallPending(mailbox, call.id)) return false
+        val handler = sink.localTools[call.name]
+        if (handler == null) {
+            sink.onToolUse(call.id, call.name, JsonWire.string(call.input))
+            return true
+        }
+        val answer = handler.answer(call.input)
+        val result = BridgedToolResult(call.id, listOf(DoorToolRpc.text(answer.text)), answer.error)
+        bridge.supplyResults(mailbox, listOf(result))
+        return false
+    }
+
+    private suspend fun pauseForTools(): DoorAgyTurnResult {
         var next = receiveNextToolCall()
         while (next != null) {
-            if (bridge.isCallPending(mailbox, next.id)) sink.onToolUse(next.id, next.name, next.inputJson)
+            forward(next)
             next = receiveNextToolCall()
         }
         return if (state.isClosed()) {

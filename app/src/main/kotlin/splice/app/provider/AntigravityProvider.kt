@@ -22,6 +22,7 @@ import splice.core.wire.HttpStatus
 import splice.desktop.AntigravityDoorAdapter
 import splice.desktop.ProviderLogin
 import splice.head.GatewayTurn
+import splice.head.wire.direct.DirectModes
 import splice.http.RefusalVoice
 import splice.provider.antigravity.ANTIGRAVITY_KEY
 import splice.provider.antigravity.AgyModels
@@ -55,6 +56,7 @@ internal class AntigravityJoin(
     private val policies: ToolSurfacePolicyResolver? = null,
     private val command: List<String> = agyCommand,
     private val declared: Boolean = false,
+    private val modes: DirectModes? = null,
 ) : ServingProviders {
     private val stateLock = Any()
     private val saved by lazy {
@@ -157,7 +159,7 @@ internal class AntigravityJoin(
             if (previous?.models == catalog.models && previous.pinnedModel == catalog.pinnedModel) return false
             val engine = doorEngine ?: AntigravityDoorEngine(scope, ProcessDispatchers().io(), log, chatCommand())
                 .also { doorEngine = it }
-            joined = AntigravityProvider(catalog, config, engine, policies)
+            joined = AntigravityProvider(catalog, config, engine, policies, modes)
             if (live != null) log("[antigravity] served: ${catalog.models.size} models from agy\n")
             true
         }
@@ -186,6 +188,7 @@ internal class AntigravityProvider(
     private val config: ConfigService,
     private val doorEngine: AntigravityDoorEngine? = null,
     policies: ToolSurfacePolicyResolver? = null,
+    modes: DirectModes? = null,
 ) : ServedProvider {
     override val key: String = ANTIGRAVITY_KEY
     override val tiers: Map<String, String> = emptyMap()
@@ -197,7 +200,7 @@ internal class AntigravityProvider(
     override val maxRequestBytes: Int get() = config.getConfig().maxRequestBytes
     override val requestReadTimeoutMs: Long get() = config.getConfig().requestReadTimeoutMs
     private val voice = RefusalVoice("splice: ")
-    private val adapter = doorEngine?.let { AntigravityDoorAdapter(catalog, it, policies) }
+    private val adapter = doorEngine?.let { AntigravityDoorAdapter(catalog, it, policies, modes) }
 
     override fun quotaFull(): QuotaFull? = null
 

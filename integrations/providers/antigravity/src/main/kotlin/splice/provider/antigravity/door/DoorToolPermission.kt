@@ -22,11 +22,26 @@ internal class DoorToolPermission(private val mcpApplied: Boolean) {
     }
 
     private fun isAuthorizedBridgedCall(call: JsonObject?, registeredTools: Set<String>): Boolean =
-        mcpApplied &&
-            call != null &&
-            hasAllowedKind(call) &&
-            matchesBridgeServer(call) &&
-            registeredToolName(call, registeredTools) != null
+        mcpApplied && call != null && authorized(call, registeredTools)
+
+    private fun authorized(call: JsonObject, registeredTools: Set<String>): Boolean {
+        if (!matchesBridgeServer(call)) return false
+        val name = JsonScalars.str(call, "name") ?: return false
+        val tool = when {
+            name == "call_mcp_tool" -> wrappedTool(call)
+            name.startsWith(CHAT_MCP_TOOL_PREFIX) && hasAllowedKind(call) -> name.removePrefix(CHAT_MCP_TOOL_PREFIX)
+            else -> null
+        }
+        return !tool.isNullOrEmpty() && tool in registeredTools
+    }
+
+    /** agy also emits a generic execute card. Its title is display text, never authority. */
+    private fun wrappedTool(call: JsonObject): String? {
+        if (JsonScalars.str(call, "kind") != "execute") return null
+        val input = call["rawInput"] as? JsonObject ?: return null
+        if (call["args"] != input || JsonScalars.str(input, "ServerName") != CHAT_MCP_SERVER) return null
+        return JsonScalars.str(input, "ToolName")
+    }
 
     private fun hasAllowedKind(call: JsonObject): Boolean {
         val kind = JsonScalars.str(call, "kind")
@@ -34,23 +49,10 @@ internal class DoorToolPermission(private val mcpApplied: Boolean) {
     }
 
     private fun matchesBridgeServer(call: JsonObject): Boolean {
-        val server = explicitServer(call)
-        return server == null || server == CHAT_MCP_SERVER
-    }
-
-    private fun registeredToolName(call: JsonObject, registeredTools: Set<String>): String? {
-        val name = JsonScalars.str(call, "name") ?: return null
-        if (!name.startsWith(CHAT_MCP_TOOL_PREFIX)) return null
-        val toolName = name.removePrefix(CHAT_MCP_TOOL_PREFIX)
-        return toolName.takeIf { it.isNotEmpty() && it in registeredTools }
-    }
-
-    private fun explicitServer(call: JsonObject): String? {
         val meta = call["_meta"] as? JsonObject
-        return JsonScalars.str(call, "serverName")
-            ?: JsonScalars.str(call, "mcpServer")
-            ?: JsonScalars.str(meta, "serverName")
-            ?: JsonScalars.str(meta, "mcpServer")
+        return listOfNotNull(call, meta).all { row ->
+            listOfNotNull(row["serverName"], row["mcpServer"]).all { JsonScalars.str(it) == CHAT_MCP_SERVER }
+        }
     }
 
     private fun rejectOption(options: List<JsonObject>): JsonObject? =

@@ -241,6 +241,44 @@ class AntigravityDoorEngineTest {
         }
     }
 
+    @Test
+    fun `generic ACP execution requires matching chat MCP arguments and an exact registered name`() {
+        val registered = setOf("mcp__example__read")
+        val gate = DoorToolPermission(mcpApplied = true)
+        fun request(
+            server: String = "chat",
+            tool: String = registered.single(),
+            name: String = "call_mcp_tool",
+            argsServer: String = server,
+            allow: String = "allow_once",
+        ): JsonObject = buildJsonObject {
+            fun arguments(target: String) = buildJsonObject {
+                put("ServerName", target)
+                put("ToolName", tool)
+                putJsonObject("Arguments") { put("action", "inbox") }
+            }
+            putJsonObject("toolCall") {
+                put("name", name)
+                put("kind", "execute")
+                put("title", "MCP Tool mcp__example__read")
+                put("rawInput", arguments(server))
+                put("args", arguments(argsServer))
+            }
+            putJsonArray("options") {
+                add(buildJsonObject { put("optionId", "yes"); put("kind", allow) })
+                add(buildJsonObject { put("optionId", "no"); put("kind", "reject_once") })
+            }
+        }
+
+        assertEquals("yes", gate.decide(request(), registered))
+        assertEquals("no", DoorToolPermission(mcpApplied = false).decide(request(), registered))
+        assertEquals("no", gate.decide(request(server = "other"), registered))
+        assertEquals("no", gate.decide(request(argsServer = "other"), registered))
+        assertEquals("no", gate.decide(request(tool = "read"), registered))
+        assertEquals("no", gate.decide(request(name = "run_command"), registered))
+        assertEquals("no", gate.decide(request(allow = "allow_always"), registered))
+    }
+
     private fun permissionParams(
         name: String,
         kind: String,

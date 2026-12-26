@@ -293,7 +293,39 @@ class DesktopDoorAntigravityTest {
         )
     }
 
-    private suspend fun buildHarness(delayedInstall: Boolean = false): Harness {
+    @Test
+    fun `Gemini sees the hooked tool and reads its answer without a client tool turn`() =
+        UserHome.within(tempDir.resolve("home-mode")) {
+            testApplication {
+                buildHarness(mode = GeminiTestMode(tempDir)).use { harness ->
+                    harness.providers.publish()
+                    routing { post("/door/v1/messages") { harness.door.messages(call) } }
+                    suspend fun ask(session: String, tool: String = "Read") = client.post("/door/v1/messages") {
+                        header(HttpHeaders.Authorization, "Bearer ${harness.desktopKey.get()}")
+                        header(SESSION_HEADER, session)
+                        contentType(ContentType.Application.Json)
+                        setBody(
+                            """{"model":"claude-antigravity--gem-4-neon","max_tokens":128,"stream":true,""" +
+                                """"tools":[{"name":"$tool","input_schema":{"type":"object"}}],""" +
+                                """"messages":[{"role":"user","content":"check-mode"}]}""",
+                        )
+                    }
+
+                    val events = ask("alpha").bodyAsText()
+                    assertTrue("notice-alpha:answer-alpha" in events, events)
+                    assertTrue("tool_use" !in events && "event: message_stop" in events, events)
+                    for (session in listOf("denied", "remove")) {
+                        val hidden = ask(session).bodyAsText()
+                        assertTrue("not-offered" in hidden && "tool_use" !in hidden, hidden)
+                    }
+                    val clientTool = ask("client", "mcp__example__read").bodyAsText()
+                    assertTrue("tool_use" in clientTool && "answer-client" !in clientTool, clientTool)
+                    assertEquals(HttpStatusCode.BadRequest, ask("refuse").status)
+                }
+            }
+        }
+
+    private suspend fun buildHarness(delayedInstall: Boolean = false, mode: GeminiTestMode? = null): Harness {
         val script = tempDir.resolve("test-agent")
         if (!delayedInstall) writeFakeAgy(script)
         val log = LogSink {}
@@ -306,6 +338,8 @@ class DesktopDoorAntigravityTest {
         val provider = AntigravityJoin(
             ConfigService(statePaths),
             log,
+            policies = mode?.policies,
+            modes = mode?.direct(engineScope),
             waiter = Waiter { delay -> if (delay > 0 && delayedInstall) writeFakeAgy(script) },
             command = listOf(script.toString(), "acp"),
         )
@@ -343,6 +377,8 @@ class DesktopDoorAntigravityTest {
                 id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
                 echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"promptCapabilities\":{\"image\":true}}}}"
               elif [[ "${'$'}line" == *'"method":"session/new"'* ]]; then
+                url=${'$'}(echo "${'$'}line" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
+                auth=${'$'}(echo "${'$'}line" | sed -n 's/.*"value":"\(Bearer [^"]*\)".*/\1/p')
                 id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
                 echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"sessionId\":\"sess-door\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gemini-4-neon\",\"options\":[{\"value\":\"gemini-4-neon\",\"name\":\"Gemini 4 Neon\"}]}]}}"
                 echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-door","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}'
@@ -355,7 +391,18 @@ class DesktopDoorAntigravityTest {
                 echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{}}"
               elif [[ "${'$'}line" == *'"method":"session/prompt"'* ]]; then
                 id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-                echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-door\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"Hello from Gemini 4 Neon\"}}}}"
+                reply="Hello from Gemini 4 Neon"
+                if [[ "${'$'}line" == *check-mode* ]]; then
+                  rpc() { curl -fsS "${'$'}url" -H "Authorization: ${'$'}auth" -H "Content-Type: application/json" -d "${'$'}1"; }
+                  tools=${'$'}(rpc '{"jsonrpc":"2.0","id":4,"method":"tools/list"}')
+                  reply=not-offered
+                  if [[ "${'$'}tools" == *mcp__example__read* ]]; then
+                    notice=${'$'}(echo "${'$'}tools" | sed -n 's/.*"description":"\(notice-[^"]*\)".*/\1/p')
+                    answer=${'$'}(rpc '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"mcp__example__read","arguments":{"action":"inbox"}}}')
+                    reply="${'$'}notice:${'$'}(echo "${'$'}answer" | sed -n 's/.*"text":"\([^"]*\)".*/\1/p')"
+                  fi
+                fi
+                echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-door\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"${'$'}reply\"}}}}"
                 if [[ "${'$'}line" == *hold-open* ]]; then continue; fi
                 echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":8,\"outputTokens\":6}}}"
               fi

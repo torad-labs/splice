@@ -46,7 +46,7 @@ Prompts reach a Code-tab Gemini session through the user typing, Desktop's own p
 Code-tab scheduled tasks), and Splice's local peer messaging (`splice peer` / `PeerNoteSocket` via `splice desktop acp`'s
 in-process UDS inbox and ACP `session/prompt`, framed as `<cross-session-message>`). Inbound peer delivery was approved
 on Nov 23, 2026 (reversing the Nov 21 note that kept inbound Splice peer delivery out) so `agy` sessions can both send
-nand receive `splice peer` messages natively while preserving the boundaries above. Peer messages never traverse HTTP
+nand receive `splice peer` messages natively while preserving the boundaries above. These Code-tab peer messages never traverse HTTP
 `/door/v1/messages` or `DoorAgyRequest.kt`. Every inbound peer connection is checked against `SO_PEERCRED` same-user
 ownership and constant-time `peerToken` validation when an `auth` line is sent (see section 3 and `docs/peers.md`,
 "Trust boundary"), and every inbound peer message stays wrapped in a defused `<cross-session-message>` envelope so it is
@@ -187,8 +187,14 @@ to `/door/v1/messages` and `/door/v1/messages/count_tokens` over HTTP using Desk
   model agy does not offer fails the turn, and so does a signed-out agy, each with its reason.
 - **Strict tool isolation (`DoorToolPermission` + `DoorToolBridge`):** denies every built-in `agy` shell/filesystem
   tool, colliding native tool name, foreign MCP server, and request lacking a one-time `allow_once` option. Only
-  registered Desktop Chat tools (`mcp_chat_<tool>`) exposed over the session's virtual loopback MCP server are approved
-  one call at a time and paused/resumed across Anthropic `tool_use` / `tool_result` HTTP turns.
+  registered tools on the session's virtual loopback MCP server are approved one call at a time. agy can name
+  `mcp_chat_<tool>` directly or send `call_mcp_tool` with matching `args` and `rawInput` naming server `chat` and
+  the exact registered tool. The card title is not authority.
+- **Project mail and other door tools:** on eligible Desktop turns the gateway offers enabled door modes and runs
+  their request hooks before ACP sees the tools. Client names stay client-owned. Desktop calls pause for Anthropic
+  `tool_use` / `tool_result`; mode answers complete the same MCP call inside the prompt. No second server or
+  synthetic user turn is involved. A changed mode description (such as a pending-mail notice) refreshes the
+  cached ACP catalog on the next new prompt.
 
 ### 5. A live session switches to Gemini and back (Nov 21, 2026)
 

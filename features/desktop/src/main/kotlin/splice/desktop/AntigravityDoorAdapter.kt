@@ -14,7 +14,6 @@ import splice.core.failure.ServerFault
 import splice.core.index.WireBlockIndex
 import splice.core.json.SpliceJson
 import splice.core.model.ModelCatalog
-import splice.core.turn.ToolShapeOutcome
 import splice.core.turn.ToolSurfacePolicyResolver
 import splice.core.turn.Usage
 import splice.core.turn.UsageField
@@ -23,6 +22,9 @@ import splice.core.util.JsonWire
 import splice.core.wire.HttpStatus
 import splice.head.GatewayTurn
 import splice.head.wire.direct.DirectAnthropicTurn
+import splice.head.wire.direct.DirectModes
+import splice.head.wire.direct.DirectOffer
+import splice.head.wire.direct.DirectTool
 import splice.head.wire.direct.DirectToolSurface
 import splice.head.wire.direct.DirectTurnOutcome
 import splice.http.JsonReply
@@ -31,12 +33,15 @@ import splice.provider.antigravity.ANTIGRAVITY_KEY
 import splice.provider.antigravity.door.AntigravityDoorEngine
 import splice.provider.antigravity.door.DoorAgySink
 import splice.provider.antigravity.door.DoorAgyTurnResult
+import splice.provider.antigravity.door.DoorToolAnswer
+import splice.provider.antigravity.door.DoorToolHandler
 import splice.upstream.sse.WireSink
 
 public class AntigravityDoorAdapter(
     catalog: ModelCatalog,
     private val engine: AntigravityDoorEngine,
     private val policies: ToolSurfacePolicyResolver? = null,
+    private val modes: DirectModes? = null,
 ) {
     private val voice = RefusalVoice("splice: ")
     private val directTurn = DirectAnthropicTurn(catalog, HeadVoice(ANTIGRAVITY_KEY, loginCommand = "agy acp --login"))
@@ -46,15 +51,15 @@ public class AntigravityDoorAdapter(
         val body = JsonScalars.objectOrNull(json, turn.body.decodeToString())
             ?: return voice.refuse(call, HttpStatus.BAD_REQUEST, "the request body is not a JSON object")
         val surface = DirectToolSurface(call, turn, body, policies)
-        val request = when (val shape = surface.shape) {
-            null -> body
-            is ToolShapeOutcome.Refused -> return voice.refuse(call, HttpStatus.BAD_REQUEST, shape.reason)
-            is ToolShapeOutcome.Shaped -> shape.request
-        }
         val upstreamModel = JsonScalars.str(body, "model").orEmpty()
+        val offer = when (val prepared = surface.prepare(upstreamModel, modes)) {
+            is DirectOffer.Refused -> return voice.refuse(call, HttpStatus.BAD_REQUEST, prepared.reason)
+            is DirectOffer.Ready -> prepared
+        }
         val stream = JsonScalars.str(body, "stream") == "true"
         surface.serve(directTurn, upstreamModel, stream) { wire ->
-            result(engine.serve(request, upstreamModel, DoorWireSink(wire), surface.sessionHint))
+            val sink = DoorWireSink(wire, offer.tools)
+            result(engine.serve(offer.request, upstreamModel, sink, surface.sessionHint))
         }
     }
 
@@ -87,7 +92,13 @@ public class AntigravityDoorAdapter(
         JsonReply(HttpStatusCode.OK, JsonWire.string(payload)).send(call)
     }
 
-    private class DoorWireSink(private val wire: WireSink) : DoorAgySink {
+    private class DoorWireSink(private val wire: WireSink, tools: Map<String, DirectTool>) : DoorAgySink {
+        override val localTools = tools.mapValues { (_, tool) ->
+            DoorToolHandler { input ->
+                val answer = tool.answer(input)
+                DoorToolAnswer(answer.text, answer.error)
+            }
+        }
         private var thinkingBlock: WireBlockIndex? = null
         private var textBlock: WireBlockIndex? = null
 

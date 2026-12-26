@@ -11,8 +11,17 @@ import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.provider.antigravity.agyCommand
 
+/** A tool the gateway answers on the active prompt rather than sending back to the client. */
+public fun interface DoorToolHandler {
+    public suspend fun answer(input: JsonObject): DoorToolAnswer
+}
+
+public data class DoorToolAnswer(val text: String, val error: Boolean)
+
 /** Streaming output sink for one HTTP turn driven by [AntigravityDoorEngine]. */
 public interface DoorAgySink {
+    public val localTools: Map<String, DoorToolHandler> get() = emptyMap()
+
     public suspend fun onThinking(text: String)
 
     public suspend fun onText(text: String)
@@ -55,7 +64,7 @@ public class AntigravityDoorEngine(
         sink: DoorAgySink,
         sessionHint: String? = null,
     ): DoorAgyTurnResult {
-        val ask = DoorAgyRequestParser.parse(request, upstreamModel, sessionHint)
+        val ask = DoorAgyRequestParser.parse(request, upstreamModel, sessionHint, sink.localTools.keys)
         val entry = when (val acquired = acquire(ask)) {
             is AcquireResult.Acquired -> acquired.entry
             AcquireResult.Closed -> return DoorAgyTurnResult.Failed("antigravity door engine is closed")

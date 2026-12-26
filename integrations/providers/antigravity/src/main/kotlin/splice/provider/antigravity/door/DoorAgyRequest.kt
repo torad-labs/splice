@@ -30,10 +30,15 @@ internal object DoorAgyRequestParser {
     private val digests = DoorDigests()
     private val toolResults = DoorToolResults()
 
-    fun parse(request: JsonObject, upstreamModel: String, sessionHint: String? = null): DoorAgyAsk {
+    fun parse(
+        request: JsonObject,
+        upstreamModel: String,
+        sessionHint: String? = null,
+        localTools: Set<String> = emptySet(),
+    ): DoorAgyAsk {
         val messages = (request["messages"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
         val systemPrompt = parseSystemPrompt(request["system"])
-        val tools = parseTools(request["tools"] as? JsonArray)
+        val tools = parseTools(request["tools"] as? JsonArray, localTools)
         val effort = parseEffort(request)
         val last = messages.lastOrNull()
         val lastIsUser = JsonScalars.str(last, ASK_ROLE) == ASK_USER
@@ -80,12 +85,15 @@ internal object DoorAgyRequestParser {
         return body.takeIf { it.isNotEmpty() }?.let { "$label: $it" }
     }
 
-    private fun parseTools(raw: JsonArray?): List<AnthropicToolDef> = raw.orEmpty().mapNotNull { entry ->
+    private fun parseTools(
+        raw: JsonArray?,
+        localTools: Set<String>,
+    ): List<AnthropicToolDef> = raw.orEmpty().mapNotNull { entry ->
         val obj = entry as? JsonObject ?: return@mapNotNull null
         val name = JsonScalars.str(obj, ASK_NAME)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
         val schema = obj["input_schema"] as? JsonObject ?: return@mapNotNull null
         val description = JsonScalars.str(obj, "description").orEmpty()
-        AnthropicToolDef(name, description, schema)
+        AnthropicToolDef(name, description, schema, local = name in localTools)
     }
 
     private fun parseEffort(request: JsonObject): String? {

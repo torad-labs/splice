@@ -72,6 +72,9 @@ import splice.desktop.setup.DesktopPolicyOverrides
 import splice.desktop.setup.DesktopProfileSync
 import splice.desktop.setup.SpliceDesktopMcp
 import splice.diagnostics.probe.LocalWindowRefresh
+import splice.harness.capabilities.HarnessInputs
+import splice.harness.capabilities.HeadHarness
+import splice.harness.capabilities.WorkerKeys
 import splice.head.compact.CompactionTail
 import splice.lifecycle.restart.ShutdownDaemon
 import splice.modes.api.ModeCaller
@@ -95,6 +98,7 @@ import splice.topology.TopologyLoader
 import splice.topology.TopologySnapshot
 import splice.topology.TopologyStatePaths
 import splice.upstream.codemode.ProcessDispatchers
+import splice.upstream.credentials.ApiKeyAuthProvider
 import splice.usage.quota.ClientUserAgent
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentSkipListMap
@@ -409,6 +413,16 @@ public class Daemon internal constructor(
         enabled = desktop.harnesses.boot(),
         declared = topology.declaresProvider(ANTIGRAVITY_KEY),
         policies = controlPlane.modePolicies.desktop(),
+        modes = controlPlane.modes?.let { modes ->
+            val inputs = HarnessInputs(
+                emptyList(),
+                null,
+                WorkerKeys { env -> ApiKeyAuthProvider(env).keyNow() },
+                tools = ModeTools(modes, ANTIGRAVITY_KEY),
+                hooks = ModeHooks(modes, ANTIGRAVITY_KEY),
+            )
+            HeadHarness().direct(ANTIGRAVITY_KEY, inputs, controlPlane.probeScope, log)
+        },
     )
     private val stopLock = Mutex()
     private var stopped = false

@@ -8,7 +8,6 @@ counts-calls	app/src/test/kotlin/splice/app/head/ManagedHeadFactoryQuotaPollTest
 counts-calls	core/src/test/kotlin/splice/core/util/JsonElementInternerTest.kt	1
 counts-calls	features/auth/src/test/kotlin/splice/auth/claude/ClaudeCredentialProfilesTest.kt	7
 counts-calls	features/auth/src/test/kotlin/splice/auth/claude/ClaudeFolderAuthTest.kt	2
-counts-calls	features/sessions/src/test/kotlin/splice/sessions/command/launch/LaunchCommandTest.kt	6
 counts-calls	features/setup/src/test/kotlin/splice/setup/wizard/SetupManagedPolicyAndRecoveryTest.kt	1
 counts-calls	features/turns/src/test/kotlin/splice/head/trace/body/TraceSummaryValidationTest.kt	2
 counts-calls	features/usage/src/test/kotlin/splice/usage/quota/QuotaPollerDiagnosticsTest.kt	1
@@ -725,7 +724,7 @@ no-entrance	features/server/src/test/kotlin/splice/server/pool/UpstreamStateSour
 no-entrance	features/server/src/test/kotlin/splice/server/telemetry/ResourceStampTest.kt	5
 no-entrance	features/sessions/src/test/kotlin/splice/sessions/activity/ActivityStoresTest.kt	9
 no-entrance	features/sessions/src/test/kotlin/splice/sessions/activity/MessageEdgeStoreCacheTest.kt	5
-no-entrance	features/sessions/src/test/kotlin/splice/sessions/command/launch/LaunchCommandTest.kt	7
+no-entrance	features/sessions/src/test/kotlin/splice/sessions/command/launch/LaunchCommandTest.kt	6
 no-entrance	features/sessions/src/test/kotlin/splice/sessions/command/peer/CurrentWorkTest.kt	7
 no-entrance	features/sessions/src/test/kotlin/splice/sessions/command/peer/PeerCodexHookTest.kt	3
 no-entrance	features/sessions/src/test/kotlin/splice/sessions/command/peer/PeerLinesTest.kt	2

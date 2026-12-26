@@ -100,7 +100,7 @@ describe("every hermetic arm of the journeys is in a row that a change to it sel
     "tools/desktop-sandbox/test/daemon-ownership.test.ts", "tools/codemode-parity/interactive-gateway-ownership.test.ts",
     "tools/e2e/test/matrix-wire.test.ts", "tools/e2e/test/signin-isolation.test.ts", "tools/e2e/docker/upgrade_064.test.ts",
     "tools/e2e/test/pict-generator.test.ts", "tools/e2e/test/mod-client-e2e.test.ts", "tools/e2e/test/launch-owner.test.ts",
-    "tools/e2e/test/login-renewal.test.ts",
+    "tools/e2e/test/login-renewal.test.ts", "tools/e2e/test/start-session.test.ts",
   ];
   test("the test is named by a row's command, and editing it selects that row", () => {
     for (const arm of arms) {

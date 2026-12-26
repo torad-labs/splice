@@ -12,10 +12,19 @@ import splice.core.util.JsonScalars
 internal class DesktopSaid(private val out: TerminalOutput) : DoorSaid {
     override fun state(state: JsonObject) {
         out.line("Desktop: ${JsonScalars.str(state, "mode_said") ?: "off"}${reopen(state)}")
+        servers(state)
         // desktop-remote-door: on another machine's door, that door serves Claude (Splice), and this one's lineup is
         // not what it lists.
         val remote = state["remote_door"] as? JsonObject
         if (remote == null) ownDoor(state) else otherDoor(remote)
+    }
+
+    /** The MCP servers Desktop's chats and projects have, on the gateway, and when they wait for a reopen. */
+    private fun servers(state: JsonObject) {
+        val names = (state["mcp_servers"] as? JsonArray)?.mapNotNull(JsonScalars::str) ?: return
+        val unread = JsonScalars.str(state, "mcp_servers_loaded") == "false"
+        val reopen = " (changed since Claude Desktop last started; quit and reopen it to load them)"
+        out.line("MCP servers: ${names.joinToString().ifEmpty { "none" }}${if (unread) reopen else ""}")
     }
 
     /** Claude (Splice) on another machine's door, [remote]: where, and where its models are listed. */

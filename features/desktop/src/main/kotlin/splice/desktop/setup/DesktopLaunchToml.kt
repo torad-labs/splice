@@ -27,6 +27,9 @@ public class DesktopLaunchToml(private val env: EnvReader = EnvReader(System::ge
      *  daemon refuses boot on that finding), or cannot be read. */
     public fun seatGroup(): String? = read()?.config?.seatGroup
 
+    /** The MCP servers splice.toml keeps out of Desktop, by name; none when it names none or cannot be read. */
+    public fun mcpExclude(): List<String> = read()?.config?.mcpExclude.orEmpty()
+
     /** Whether sessions on the door load the mod that runs GPT's scripts: they do unless splice.toml's
      *  `[daemon] client_scripts` switches it off, or states what is no switch (the daemon refuses boot on that). */
     public fun clientScripts(): Boolean {

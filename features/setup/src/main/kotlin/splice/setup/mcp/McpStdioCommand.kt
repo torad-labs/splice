@@ -1,6 +1,7 @@
 // NEW: desktop-3p-parity (Nov 23, 2026). `splice mcp stdio <name>`: the stdio MCP server Claude Desktop starts for an
-// MCP server Splice hosts, or one the person reaches at a URL, since Desktop starts only stdio servers from its
-// `claude_desktop_config.json`. stdout carries JSON-RPC alone; what the bridge has to say goes to stderr, which
+// MCP server of the person's: one Splice hosts, one reached at a URL, since Desktop starts only stdio servers from its
+// `claude_desktop_config.json`, or a stdio one Splice does not host, started here so that its command and environment
+// stay out of that file. stdout carries JSON-RPC alone; what the bridge has to say goes to stderr, which
 // Desktop keeps in its MCP log, and never carries a header value or the MCP access key.
 package splice.setup.mcp
 
@@ -9,6 +10,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
+import splice.core.util.SafeFailureText
 import splice.http.HttpClients
 import splice.mcp.harness.McpHarnessSyncSeams
 import splice.mcp.harness.stdio.McpLegacySse
@@ -17,8 +19,11 @@ import splice.mcp.harness.stdio.McpStdioTarget
 import splice.mcp.harness.stdio.McpStreamableHttp
 import splice.setup.mcp.stdio.McpStdioResolution
 import splice.setup.mcp.stdio.McpStdioTargets
+import splice.storage.process.ProcessContext
+import splice.storage.process.ProcessRunner
 import splice.topology.TopologyStatePaths
 import splice.upstream.codemode.ProcessDispatchers
+import java.io.IOException
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.OutputStream
@@ -50,8 +55,18 @@ internal class McpStdioCommand(
                 err.line("splice mcp stdio: ${found.why}")
                 1
             }
+            is McpStdioResolution.Started -> started(name, found)
             is McpStdioResolution.Found -> bridge(name, found.target)
         }
+    }
+
+    /** The person's own [server] run on the bridge's own stdin, stdout and stderr; its exit code. */
+    private fun started(name: String, server: McpStdioResolution.Started): Int = try {
+        val context = ProcessContext(directory = server.folder, environment = server.environment)
+        ProcessRunner().interactive(server.command, context).start().waitFor()
+    } catch (failure: IOException) {
+        err.line("splice mcp stdio: '$name' could not be started (${SafeFailureText.render(failure)})")
+        1
     }
 
     private suspend fun bridge(name: String, target: McpStdioTarget): Int {

@@ -6,6 +6,7 @@ package splice.desktop
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -74,6 +75,10 @@ public class DesktopService(
             // On another machine's door Desktop reads that door's list, which this one does not see.
             val current = record.pickerRead?.rows?.let { it == picker }
             put("picker_current", current?.takeIf { gatewayMode && remote == null })
+            // The MCP servers its chats and projects have, and whether the app open now has read them.
+            val servers = switch.app.servers(record)
+            put("mcp_servers", servers?.names?.let { names -> JsonArray(names.map(::JsonPrimitive)) } ?: JsonNull)
+            put("mcp_servers_loaded", servers?.loaded)
             put("left_out", lineupJson.leftOut(lineup.leftOut))
             // Each of Desktop's backend-dependent features in each mode, working or why not (df-features).
             put("features", DesktopFeatures(lineup).json())

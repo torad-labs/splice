@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import splice.core.config.UserHome
 import splice.core.model.ModelCatalog
 import splice.core.turn.ToolSurfacePolicyResolver
 import splice.core.usage.QuotaFull
@@ -27,6 +28,7 @@ import splice.provider.antigravity.AgyModels
 import splice.provider.antigravity.AgyRead
 import splice.provider.antigravity.AgyRoster
 import splice.provider.antigravity.agyCommand
+import splice.provider.antigravity.door.AgyChatFolder
 import splice.provider.antigravity.door.AntigravityDoorEngine
 import splice.storage.config.ConfigService
 import splice.storage.io.FileStateRecords
@@ -153,12 +155,19 @@ internal class AntigravityJoin(
             live?.let(::keep)
             val previous = joined?.catalog
             if (previous?.models == catalog.models && previous.pinnedModel == catalog.pinnedModel) return false
-            val engine = doorEngine ?: AntigravityDoorEngine(scope, ProcessDispatchers().io(), log, command)
+            val engine = doorEngine ?: AntigravityDoorEngine(scope, ProcessDispatchers().io(), log, chatCommand())
                 .also { doorEngine = it }
             joined = AntigravityProvider(catalog, config, engine, policies)
             if (live != null) log("[antigravity] served: ${catalog.models.size} models from agy\n")
             true
         }
+
+    /** agy for Desktop's chats, on a folder without the MCP servers it starts itself: a chat brings Desktop's. */
+    private fun chatCommand(): List<String> {
+        val paths = config.statePaths
+        val folder = AgyChatFolder(paths.stateDir.resolve("agy-chat"), UserHome.dir(paths.envReader)).lay()
+        return command + "--gemini-dir=$folder"
+    }
 
     /** Periodically re-reads agy so new Antigravity models appear without restarting the daemon. */
     fun startRefresh(scope: CoroutineScope, onChanged: AntigravityChanged): Job =

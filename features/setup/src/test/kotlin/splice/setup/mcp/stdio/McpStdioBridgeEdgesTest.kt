@@ -3,6 +3,7 @@ package splice.setup.mcp.stdio
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -27,6 +28,7 @@ import splice.mcp.harness.stdio.McpStdioTransport
 import splice.mcp.harness.stdio.McpStreamableHttp
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.StringReader
 import java.net.InetSocketAddress
@@ -58,6 +60,13 @@ class McpStdioBridgeEdgesTest {
         val target = McpStdioTarget(URI("http://127.0.0.1:${server.address.port}/mcp/quiet"), emptyMap())
         val stdout = run(McpStreamableHttp(target, HttpClient.newHttpClient(), Dispatchers.IO), REQUEST)
         assertEquals(-32_000, error(stdout.single()))
+    }
+
+    @Test
+    fun `a server's stream the bridge closes as its client goes is not told as a failure`() {
+        val said = ConcurrentLinkedQueue<String>()
+        run(Held(), REQUEST, said)
+        assertEquals(emptyList<String>(), said.toList())
     }
 
     @Test
@@ -182,6 +191,27 @@ class McpStdioBridgeEdgesTest {
 
         override suspend fun close() {
             closes.incrementAndGet()
+        }
+    }
+
+    /** A server's stream that breaks off when the bridge closes it, as one read over HTTP does. */
+    private class Held : McpStdioTransport {
+        private val closed = CompletableDeferred<Unit>()
+        private val broken = CompletableDeferred<Unit>()
+
+        override suspend fun open(out: TerminalOutput): String? = null
+
+        override suspend fun send(message: JsonObject, wire: String, out: TerminalOutput) = McpStdioSent.Delivered
+
+        override suspend fun listen(out: TerminalOutput) {
+            closed.await()
+            broken.complete(Unit)
+            throw IOException("closed")
+        }
+
+        override suspend fun close() {
+            closed.complete(Unit)
+            broken.await()
         }
     }
 }

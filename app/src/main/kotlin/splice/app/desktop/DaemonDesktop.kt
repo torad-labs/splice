@@ -222,7 +222,7 @@ internal class DaemonDesktop(
         }
         val (lane, terminal) = claude.open(lineups, door, controlPort = controlPort)
         headLane.open(lineups)
-        val desktopCaller = DesktopCaller(key, records, log)
+        val desktopCaller = DesktopCaller(key, records, log, servers = { app.servers()?.names })
         val callers = listOf(desktopCaller, terminal)
         val doorway = DesktopDoor(callers, lineups, sessionSpeeds = sessionSpeeds, desktop = topology.desktop)
         team.open(lineups, topology)

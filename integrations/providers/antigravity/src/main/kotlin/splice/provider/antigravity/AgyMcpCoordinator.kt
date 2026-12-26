@@ -1,6 +1,10 @@
 // NEW: agy-desktop-parity-2 (docs/specs/desktop-antigravity.md). Coordinates opening agy with merged Claude-file and
 // Desktop MCP servers (including SDK servers through McpBridge), adding servers via `mcp_set_servers`, and draining
 // Desktop's `mcp_message` replies and agy's updates concurrently while an ACP open/resume call is in flight.
+//
+// Dec 26, 2026: agy starts the servers of its own `mcp_config.json` in every session, and one handed over under a name
+// it has there comes up beside its own as `<name>_<hash>`. So such a server is listed as the session's and not handed
+// over, unless the folder declares one of its own by that name, which is another server.
 package splice.provider.antigravity
 
 import kotlinx.coroutines.CoroutineScope
@@ -64,22 +68,29 @@ internal class AgyMcpCoordinator(
     private val reader = AgyMcpReader(target.log)
     private val files = ClaudeMcpFiles(target.cwd, target.env, target.log)
 
+    /** The servers agy starts itself for this session, by name. */
+    private var agyStarts: Set<String> = emptySet()
+
     fun readInitializeSpecs(request: JsonObject): List<AgyMcpSpec> = reader.fromInitialize(request)
 
     fun readSetSpecs(request: JsonObject): List<AgyMcpSpec> = reader.fromSetServers(request)
 
-    /** Merges Claude config-file MCP servers with [desktopSpecs] (Desktop wins on name collision), registers SDK
-     *  servers on [bridge], and opens agy while pumping Desktop's `mcp_message` replies and agy updates. */
+    /** Merges the person's MCP servers with [desktopSpecs] (Desktop's win a name) and the folder's (which win over
+     *  both), hands agy those it does not start itself, registers SDK servers on [bridge], and opens agy while pumping
+     *  Desktop's `mcp_message` replies and agy updates. */
     suspend fun open(desktopSpecs: List<AgyMcpSpec>, onAgy: AgyMessageSink): LiveOpenResult {
         val conn = io.started.connection
         val hello = io.hello
         if (conn == null || hello == null) {
             return LiveOpenResult(null, false, false, io.helloFailure ?: io.started.reason, modelRefusal = null)
         }
-        val merged = mergeSpecs(files.load(target.strictMcp), desktopSpecs)
-        registerSdk(merged)
-        val encoded = encoder.encode(merged, bridge)
-        val names = merged.map(AgyMcpSpec::name)
+        val declared = files.load(target.strictMcp)
+        val merged = mergeSpecs(declared.person + desktopSpecs + declared.project)
+        agyStarts = AgyOwnServers(target.env).names() - declared.project.map(AgyMcpSpec::name).toSet()
+        val handed = handedOver(merged)
+        registerSdk(handed)
+        val encoded = encoder.encode(handed, bridge)
+        val names = handed.map(AgyMcpSpec::name)
         val index = if (hello.append) target.skills.index() else null
         val opener = AgyOpener(conn, target.cwd.toString(), append = index)
         val openJob = io.scope.async {
@@ -88,9 +99,10 @@ internal class AgyMcpCoordinator(
         val opened = awaitWhilePumping(openJob, conn, onAgy)
         val agySession = (opened.open as? AgyOpen.Ready)?.session
         val modelRefusal = agySession?.let { awaitWhilePumping(io.scope.async { prepare(it) }, conn, onAgy) }
-        mcpState.setInitial(merged, opened.mcpApplied)
+        val mcpApplied = opened.mcpApplied || handed.isEmpty()
+        mcpState.setInitial(merged, mcpApplied)
         val unusable = (opened.open as? AgyOpen.Unusable)?.reason
-        return LiveOpenResult(agySession, opened.resumed, opened.mcpApplied, unusable, modelRefusal)
+        return LiveOpenResult(agySession, opened.resumed, mcpApplied, unusable, modelRefusal)
     }
 
     /** Handles `mcp_set_servers`: adds any new servers via `session/resume` while reporting dropped servers as errors
@@ -100,7 +112,7 @@ internal class AgyMcpCoordinator(
         request: JsonObject,
         onAgy: AgyMessageSink,
     ): JsonObject {
-        val diff = mcpState.diffForSet(mergeSpecs(readSetSpecs(request), emptyList()))
+        val diff = mcpState.diffForSet(mergeSpecs(readSetSpecs(request)))
         if (diff.added.isEmpty()) {
             return mcpState.setServersResponse(emptyList(), diff.dropped, addError = null)
         }
@@ -109,21 +121,22 @@ internal class AgyMcpCoordinator(
             diff.dropped,
             addError = "agy is not running",
         )
-        registerSdk(diff.added)
-        val encoded = encoder.encode(diff.nextAll, bridge)
+        registerSdk(handedOver(diff.added))
+        val encoded = encoder.encode(handedOver(diff.nextAll), bridge)
         val resumeJob = io.scope.async { agy.resumeWithMcp(target.cwd.toString(), encoded) }
         val refusal = awaitWhilePumping(resumeJob, io.started.connection, onAgy)
         if (refusal == null) mcpState.commitAdded(diff.added)
         return mcpState.setServersResponse(diff.added.map(AgyMcpSpec::name), diff.dropped, addError = refusal)
     }
 
-    private fun mergeSpecs(fileSpecs: List<AgyMcpSpec>, desktopSpecs: List<AgyMcpSpec>): List<AgyMcpSpec> {
+    /** One of each name in [specs] and splice's own, the last one of a name winning. */
+    private fun mergeSpecs(specs: List<AgyMcpSpec>): List<AgyMcpSpec> {
         val merged = LinkedHashMap<String, AgyMcpSpec>()
-        fileSpecs.forEach { merged[it.name] = it }
-        desktopSpecs.forEach { merged[it.name] = it }
-        builtIns.forEach { merged[it.name] = it }
+        (specs + builtIns).forEach { merged[it.name] = it }
         return merged.values.toList()
     }
+
+    private fun handedOver(specs: List<AgyMcpSpec>): List<AgyMcpSpec> = specs.filter { it.name !in agyStarts }
 
     private fun registerSdk(specs: List<AgyMcpSpec>) {
         val sdkNames = specs.filterIsInstance<AgyMcpSpec.Sdk>().map(AgyMcpSpec::name)

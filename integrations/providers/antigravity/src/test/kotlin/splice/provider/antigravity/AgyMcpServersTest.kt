@@ -45,6 +45,33 @@ internal class AgyMcpServersTest {
     }
 
     @Test
+    fun `a server agy starts itself is the session's without being handed over, unless the folder has its own`() {
+        val rig = AgyRig(tmp)
+        listOf(rig.home.resolve(".gemini/config"), rig.project).forEach(Files::createDirectories)
+        Files.writeString(
+            rig.home.resolve(".gemini/config/mcp_config.json"),
+            """{"mcpServers":{"brain":{"serverUrl":"https://e.test"},"notes":{"command":"notes"},""" +
+                """"off":{"command":"off","disabled":true}}}""",
+        )
+        Files.writeString(
+            rig.home.resolve(".claude.json"),
+            """{"mcpServers":{"brain":{"type":"http","url":"https://e.test"}},""" +
+                """"projects":{"${rig.project.toRealPath()}":{"mcpServers":{"notes":{"command":"/opt/folder"}}}}}""",
+        )
+        var listed = emptyList<String?>()
+        rig.run(ScriptedAgy()) {
+            val desktop = """"brain":{"command":"b"},"notes":{"command":"n"},"off":{"command":"o"}"""
+            control("init-1", """{"subtype":"initialize","mcpServers":{$desktop}}""")
+            answer("init-1")
+            control("st-1", """{"subtype":"mcp_status"}""")
+            listed = answer("st-1").obj("response").array("mcpServers").map { it.jsonObject.str("name") }
+        }
+        val handed = openedServers(rig).mapValues { it.value.str("command") }
+        assertEquals(mapOf("notes" to "/opt/folder", "off" to "o"), handed)
+        assertEquals(setOf("brain", "notes", "off"), listed.toSet())
+    }
+
+    @Test
     fun `a resumed session hands agy the same servers`() {
         val id = "9d7c1d2e-0000-4000-8000-0000000000aa"
         val rig = AgyRig(tmp)

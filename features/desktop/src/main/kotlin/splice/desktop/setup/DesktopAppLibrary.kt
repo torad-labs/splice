@@ -105,6 +105,9 @@ public class DesktopAppLibrary(
     /** Whether a managed configuration exists, asked of its existence alone. */
     public fun managed(): Boolean = managedFile != null
 
+    /** The MCP servers this Desktop's `claude_desktop_config.json` holds, splice's and the person's, by name. */
+    public fun servers(): Set<String> = profileSync.serversIn(config.profiles.gateway).keys
+
     /** The door address splice's configuration [id] gives Desktop, or null when it gives none. */
     public fun doorOf(id: String): String? = DesktopConfigId.safeFile(config, id)?.let(files::read)?.let(config::door)
 

@@ -1,12 +1,14 @@
 // NEW: desktop-3p-parity (Nov 23, 2026). Where the stdio MCP bridge (`splice mcp stdio <name>`) finds the server it
 // speaks to, read when it starts from the same servers and the same plan every other harness is given: Splice's own
 // `/mcp/<name>` with the MCP access key for a server Splice hosts, or the URL and headers the person gave a server of
-// theirs. Desktop's configuration names only the server, so no address, key or header is ever written there, and a
+// theirs, or the command of a stdio server of theirs that Splice does not host, which the bridge starts in its own
+// place. Desktop's configuration names only the server, so no address, key or header is ever written there, and a
 // change to the server reaches Desktop at its next start. A server the daemon answers itself (an mcp mode it gives
 // Desktop, DesktopOwnMcp) is reached at the daemon's own `/mcp/<name>`, with the MCP access key and Desktop as the
 // caller; a server of the person's by the same name is theirs, and is reached as it always was.
 package splice.setup.mcp.stdio
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import splice.core.mcp.McpHarness
 import splice.core.util.EnvReader
@@ -29,6 +31,11 @@ import java.nio.file.Path
 internal sealed class McpStdioResolution {
     data class Found(val target: McpStdioTarget) : McpStdioResolution()
 
+    /** A stdio server Splice does not host: [command] with [environment] over the bridge's own, in [folder] when it
+     *  names one. */
+    data class Started(val command: List<String>, val environment: Map<String, String>, val folder: Path?) :
+        McpStdioResolution()
+
     data class Missing(val why: String) : McpStdioResolution()
 }
 
@@ -48,10 +55,8 @@ internal class McpStdioTargets(
         } else {
             val plan = sharing.planner(sharing.endpointPrefix()).plan(inputs, McpHarness.CLAUDE.wire)
             val entry = plan.rewritten[name] as? JsonObject
-            target(name, entry) ?: McpStdioResolution.Missing(
-                "'$name' is not reached at a URL (${plan.passthrough[name] ?: "a stdio server"}); " +
-                    "Claude Desktop starts it itself",
-            )
+            target(name, entry) ?: started(entry)
+                ?: McpStdioResolution.Missing("'$name' has neither a command nor an http address to reach it at")
         }
     } catch (failure: IOException) {
         McpStdioResolution.Missing("Splice's MCP servers could not be read (${SafeFailureText.render(failure)})")
@@ -70,9 +75,7 @@ internal class McpStdioTargets(
      *  could not be sent (a name that is no HTTP token, or a value holding a line break or a control character). */
     private fun target(name: String, entry: JsonObject?): McpStdioResolution? {
         val uri = JsonScalars.str(entry, "url")?.let(::expanded)?.let(::web) ?: return null
-        val headers = (entry?.get("headers") as? JsonObject).orEmpty().mapNotNull { (key, value) ->
-            JsonScalars.str(value)?.let { key to expanded(it) }
-        }.toMap()
+        val headers = strings(entry, "headers")
         val sendable = headers.all { (key, value) -> HEADER_NAME.matches(key) && value.none(::unsendable) }
         return if (sendable) {
             McpStdioResolution.Found(McpStdioTarget(uri, headers, JsonScalars.str(entry, "type") == "sse"))
@@ -80,6 +83,20 @@ internal class McpStdioTargets(
             McpStdioResolution.Missing("a header '$name' is given holds a line break or is no HTTP header name")
         }
     }
+
+    /** [entry]'s own command, with its arguments, environment and folder; null when it has none. */
+    private fun started(entry: JsonObject?): McpStdioResolution? {
+        val command = JsonScalars.str(entry, "command")?.takeIf(String::isNotBlank) ?: return null
+        val args = (entry?.get("args") as? JsonArray).orEmpty().mapNotNull(JsonScalars::str)
+        val folder = JsonScalars.str(entry, "cwd")?.takeIf(String::isNotBlank)?.let(::expanded)?.let(Path::of)
+        return McpStdioResolution.Started((listOf(command) + args).map(::expanded), strings(entry, "env"), folder)
+    }
+
+    /** The strings [entry] holds under [key], by name, each expanded. */
+    private fun strings(entry: JsonObject?, key: String): Map<String, String> =
+        (entry?.get(key) as? JsonObject).orEmpty().mapNotNull { (name, value) ->
+            JsonScalars.str(value)?.let { name to expanded(it) }
+        }.toMap()
 
     /** Whether [char] can't go in a header value: a control character other than tab. */
     private fun unsendable(char: Char): Boolean = char != '\t' && (char < ' ' || char == '\u007f')

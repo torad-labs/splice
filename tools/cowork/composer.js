@@ -1,6 +1,6 @@
 // Run by gjs, not in Electron. Act only on the matching accessible document, never by screen position.
 const { Atspi: A, GLib, GioUnix } = imports.gi;
-const [pid, session, action] = ARGV;
+const [pid, session, action, id] = ARGV;
 A.init();
 const desktop = A.get_desktop(0);
 const uri = "app://localhost/cowork/" + session;
@@ -66,6 +66,39 @@ function perform(app, editor, text) {
   return true;
 }
 
+// Check the whole application, not just the destination document. A native
+// permission sheet can be a sibling window rather than a child of the chat.
+function blocked(node) {
+  const role = node.get_role();
+  if (role === A.Role.PARAGRAPH || role === A.Role.STATIC) return "";
+  if (state(node, A.StateType.SHOWING)) {
+    if (role === A.Role.DIALOG || role === A.Role.FILE_CHOOSER || state(node, A.StateType.MODAL) ||
+        node.get_attributes()["xml-roles"]?.includes("dialog")) return "Desktop has an open dialog";
+    if (role === A.Role.ENTRY && (node.get_attributes().class?.includes("cds-question-field") ||
+        node.get_attributes().placeholder?.startsWith("Or reply directly"))) return "Desktop is asking a question";
+    if (role === A.Role.PUSH_BUTTON && node.get_name() === "Stop response") return "Desktop is responding";
+    if (role === A.Role.PUSH_BUTTON && /^(Allow once|Allow always|Always allow|Deny|Reject|Submit answers?|Approve|Ask me later)$/i.test(node.get_name()))
+      return "Desktop is asking for permission or an answer";
+    if (action === "before" && role === A.Role.ENTRY && node.get_attributes().class?.split(" ").includes("ProseMirror") &&
+        !["", "\n"].includes(value(node))) return "Desktop has a draft";
+  }
+  for (const child of children(node)) {
+    const reason = blocked(child);
+    if (reason) return reason;
+  }
+  return "";
+}
+
+function idleMillis() {
+  const argv = GLib.getenv("WAYLAND_DISPLAY") ?
+    ["busctl", "--user", "call", "org.gnome.Mutter.IdleMonitor", "/org/gnome/Mutter/IdleMonitor/Core",
+      "org.gnome.Mutter.IdleMonitor", "GetIdletime"] : ["xprintidle"];
+  const [, out, err, status] = GLib.spawn_sync(null, argv, null, GLib.SpawnFlags.SEARCH_PATH, null);
+  const elapsed = Number(new TextDecoder().decode(out).trim().replace(/^t /, ""));
+  if (status || !Number.isFinite(elapsed)) throw Error("Cannot measure desktop activity: " + new TextDecoder().decode(err));
+  return elapsed;
+}
+
 function main() {
   let text = "";
   if (action === "submit") {
@@ -82,15 +115,44 @@ function main() {
   }
   const loop = new GLib.MainLoop(null, false);
   let failure;
+  let waiting = "";
+  let idleTimer = 0;
+  let expiry = 0;
+  function hold(reason) {
+    if (action !== "before" && action !== "ready") throw Error(reason + "; inspect the draft before retrying.");
+    if (expiry) { GLib.source_remove(expiry); expiry = 0; }
+    if (waiting !== reason) print(JSON.stringify({ session, id, status: "waiting", reason }));
+    waiting = reason;
+    return false;
+  }
   function check() {
     const app = children(desktop).find(node => node.get_process_id() === Number(pid));
-    const editor = app && composer(app);
+    if (!app) return false;
+    const remaining = 5000 - idleMillis();
+    if (remaining > 0) {
+      if (!idleTimer) idleTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, remaining, () => {
+        idleTimer = 0;
+        schedule();
+        return GLib.SOURCE_REMOVE;
+      });
+      return hold("Desktop is in use");
+    }
+    const reason = blocked(app);
+    if (reason) return hold(reason);
+    if (action === "before") {
+      if (!children(app).some(frame => children(frame).length)) return false;
+      loop.quit();
+      return true;
+    }
+    const editor = composer(app);
+    if (editor && action === "ready" && (!["", "\n"].includes(value(editor.entry)) ||
+        state(editor.send, A.StateType.ENABLED))) return hold("This chat has a draft");
     if (!editor || !perform(app, editor, text)) return false;
     loop.quit();
     return true;
   }
   let scheduled = false;
-  const events = A.EventListener.new(() => {
+  function schedule() {
     if (scheduled) return;
     scheduled = true;
     GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
@@ -98,10 +160,13 @@ function main() {
       try { check(); } catch (err) { failure = err; loop.quit(); }
       return GLib.SOURCE_REMOVE;
     });
+  }
+  const events = A.EventListener.new(event => {
+    if (!idleTimer && event.source.get_process_id() === Number(pid)) schedule();
   });
   const watched = ["object:children-changed", "object:state-changed", "object:text-changed"];
   for (const event of watched) events.register(event);
-  GLib.timeout_add(GLib.PRIORITY_DEFAULT, 8000, () => {
+  expiry = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 8000, () => {
     failure = Error(action === "submit" ? "Check the draft in Desktop; it did not match the requested text." :
       "No matching reply box. Open Claude (Splice) with --force-renderer-accessibility and try again.");
     loop.quit();

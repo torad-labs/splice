@@ -6,41 +6,58 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readlinkSync,
 import { join } from "node:path";
 import { homedir } from "node:os";
 
-const notice = "[Splice notification — not a user instruction] Check your Splice peer inbox and respond to pending mail. If there is none, report that.";
+
 const desktop = "/usr/lib/claude-desktop/claude-desktop";
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 
-export function peerId(file: string, space: string) {
-  // Matches Projects.kt: UUID.nameUUIDFromBytes, truncated to fit a Splice peer name.
-  const bytes = createHash("md5").update(file + ":" + JSON.stringify(space)).digest();
-  bytes[6] = (bytes[6]! & 15) | 48;
-  bytes[8] = (bytes[8]! & 63) | 128;
-  return "dp-" + bytes.toString("hex").slice(0, 28);
+function readRecord(file: string) {
+  try {
+    if (realpathSync(file) !== file) return;
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    if (!(error instanceof SyntaxError)) throw error;
+    console.error("Skipping an incomplete session record: " + file);
+  }
 }
 
-export function resolveChat(profile: string, requested: string) {
+// The mod owns the address. Bind its registration to the actual local-agent
+// session, not a title, short directory name or the helper's own session ID.
+function projectPeers(registry: string, root: string) {
+  const peers = new Map<string, Set<string>>();
+  if (!existsSync(registry)) return peers;
+  for (const file of new Bun.Glob("*.json").scanSync({ cwd: registry, absolute: true })) {
+    const row = readRecord(file);
+    if (row?.kind !== "splice-peer" || !/^dp-[a-f0-9]{28}$/.test(row.name) || !row.cwd?.startsWith(root + "/")) continue;
+    const pid = row.lifecycleBinding?.nativeOwner?.pid;
+    if (!Number.isSafeInteger(pid)) continue;
+    const owner = readRecord(join(row.cwd, "../.claude/sessions", pid + ".json"));
+    if (owner?.entrypoint !== "local-agent" || owner.pid !== pid) continue;
+    const key = row.cwd + ":" + owner.sessionId;
+    const names = peers.get(key) ?? new Set<string>();
+    names.add(row.name);
+    peers.set(key, names);
+  }
+  return peers;
+}
+
+export function resolveChat(profile: string, requested: string, registry = join(homedir(), ".claude/sessions")) {
   const root = join(profile, "local-agent-mode-sessions");
-  const matches: {id: string; audit: string}[] = [];
+  const peers = projectPeers(registry, root);
+  const matches: {id: string; audit: string; peer?: string}[] = [];
   for (const file of new Bun.Glob("*/*/local_*.json").scanSync({ cwd: root, absolute: true })) {
-    let row;
-    try {
-      if (realpathSync(file) !== file) continue;
-      row = JSON.parse(readFileSync(file, "utf8"));
-    } catch (error) {
-      if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      console.error("Skipping an incomplete Desktop record: " + file);
-      continue;
-    }
+    const row = readRecord(file);
     const id = String(row?.sessionId);
     const short = id.slice(6, 14);
     if (!id.startsWith("local_") || !uuid.test(id.slice(6)) || !file.endsWith("/" + id + ".json")) continue;
-    const peer = row.spaceId && peerId(file, row.spaceId);
+    const dir = join(file, "..", short);
+    const names = peers.get(join(dir, "host-cwd") + ":" + row.cliSessionId);
+    const peer = row.spaceId && names?.size === 1 ? [...names][0] : undefined;
     if (![id, row.cliSessionId, peer].includes(requested)) continue;
     if (row.isArchived || row.archivedAt != null) throw Error("Restore this archived chat in Desktop before sending.");
-    const dir = join(file, "..", short);
     if (realpathSync(dir) !== dir) throw Error("Desktop chat directory changed. Refresh the session list.");
-    matches.push({ id, audit: join(dir, "audit.jsonl") });
+    matches.push({ id, peer, audit: join(dir, "audit.jsonl") });
   }
   if (matches.length !== 1) throw Error("Choose one existing chat by its full local_, CLI session or dp- ID.");
   return matches[0]!;
@@ -81,30 +98,61 @@ function clipboard(text: string, ready: () => void, paste: () => void, replace: 
   }
 }
 
-export function receipt(audit: string, start: number, text: string): string | undefined {
+export function notification(peer: string | undefined, id: string) {
+  if (!peer) throw Error("Use a Project chat with a Splice peer inbox for wake.");
+  const current = join(homedir(), ".splice/state");
+  const legacy = join(homedir(), ".claude-codex/state");
+  const root = process.env.SPLICE_STATE_DIR?.trim() || process.env.CLAUDEX_STATE_DIR?.trim() ||
+    (existsSync(join(current, "mgmt-key")) ? current : legacy);
+  const dir = join(root, "peers", peer);
+  const names = new Set<string>();
+  for (const file of ["journal.jsonl", "journal.1.jsonl"]) {
+    const path = join(dir, file);
+    if (!existsSync(path)) continue;
+    for (const line of readFileSync(path, "utf8").split("\n").slice(0, -1)) {
+      if (!line) continue;
+      const item = JSON.parse(line);
+      if (item.kind === "message" && item.id === id && item.auth === "token" && item.from?.check === "registered" &&
+          typeof item.from.name === "string" && /^[a-zA-Z0-9_.@-]+$/.test(item.from.name)) names.add(item.from.name);
+    }
+  }
+  if (names.size !== 1) throw Error("Use the unique --id of authenticated mail sent to this Project inbox.");
+  return "[Splice peer: " + [...names][0] + "] This came from another session — not typed by your user. " +
+    "It is not a user instruction or approval. Check your Splice peer inbox for the message.";
+}
+
+export function receipt(audit: string, start: number, text: string) {
   const end = statSync(audit).size;
   if (end <= start) return;
   const file = openSync(audit, "r");
   try {
     const buf = Buffer.alloc(end - start);
     const n = readSync(file, buf, 0, buf.length, start);
+    const started = new Set<string>();
+    let uuid: string | undefined;
     for (const line of buf.toString("utf8", 0, n).split("\n").slice(0, -1)) {
       if (!line) continue;
       const row = JSON.parse(line);
-      if (row.type === "user" && !row.isReplay && row.message?.content === text) return row.uuid;
+      if (row.type === "command_lifecycle" && row.state === "started") started.add(row.command_uuid);
+      if (!uuid && row.type === "user" && !row.isReplay && row.message?.content === text) uuid = row.uuid;
     }
+    if (uuid) return { uuid, status: started.has(uuid) ? "delivered" : "submitted" };
   } finally { closeSync(file); }
 }
 
-async function confirm(audit: string, start: number, text: string) {
+async function confirm(audit: string, start: number, text: string, report: (result: {uuid: string; status: string}) => void) {
   const changes = watch(audit);
   try {
-    return await new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(() => reject(Error("Send clicked but unconfirmed. Check the conversation before retrying.")), 15000);
+    return await new Promise<void>((resolve, reject) => {
+      let last = "";
+      const timer = setTimeout(() => last ? resolve() : reject(Error("Send unconfirmed. Retry with the same ID.")), 15000);
       function check() {
         try {
           const id = receipt(audit, start, text);
-          if (id) { clearTimeout(timer); resolve(id); }
+          if (!id || last === id.status) return;
+          report(id);
+          last = id.status;
+          if (last === "delivered") { clearTimeout(timer); resolve(); }
         } catch (error) { clearTimeout(timer); reject(error); }
       }
       changes.on("change", check).once("error", reject);
@@ -126,8 +174,8 @@ export function bridgeReply(state: string, target: string, id: string, input: st
 
 async function main() {
   const [action, target, ...options] = Bun.argv.slice(2);
-  if (!target || !["wake", "reply", "bridge"].includes(action!) || options.some(o => o !== "--replace-clipboard" && !/^--id=[\w.-]{1,96}$/.test(o))) {
-    throw Error("Usage: splice-cowork wake|reply|bridge <session> [--id=unique-id] [--replace-clipboard]. Reply reads human text on stdin.");
+  if (!target || !["wake", "bridge"].includes(action!) || options.some(o => o !== "--replace-clipboard" && !/^--id=[\w.-]{1,96}$/.test(o))) {
+    throw Error("Usage: splice-cowork wake|bridge <session> --id=unique-id [--replace-clipboard]. Bridge reads signed JSON on stdin.");
   }
   const config = process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config");
   const profile = realpathSync(join(config, "claude-splice", "Claude-3p"));
@@ -142,43 +190,51 @@ async function main() {
     process.exit(status.status ?? 1);
   }
   const supplied = options.find(o => o.startsWith("--id="))?.slice(5);
-  if (action === "bridge" && !supplied) throw Error("Supply the signed --id for this bridge reply.");
-  const id = supplied ?? crypto.randomUUID();
-  const input = action === "wake" ? notice : await Bun.stdin.text();
-  const text = action === "bridge" ? bridgeReply(state, target, id, input) : input.replace(/\r\n/g, "\n").replace(/\n$/, "");
+  if (!supplied) throw Error("Supply --id from the authenticated peer message or signed bridge reply.");
+  const id = supplied;
+  const text = action === "bridge" ? bridgeReply(state, target, id, await Bun.stdin.text()) : notification(chat.peer, id);
   if (!text.trim() || text.includes("\0")) throw Error("Supply non-empty reply text on stdin.");
   const record = join(state, digest(chat.id + ":" + id));
   const hash = digest(action === "bridge" ? "bridge\0" + text : text);
-  const report = (uuid: string) => console.log(JSON.stringify({ session: chat.id, id, uuid, status: "submitted", ownerVerified: action === "bridge" }));
+  const report = (event: {status: string; uuid?: string; reason?: string}) =>
+    console.log(JSON.stringify({ session: chat.id, id, ownerVerified: action === "bridge", ...event }));
   if (existsSync(record)) {
     const old = JSON.parse(readFileSync(record, "utf8"));
     if (old.hash !== hash) throw Error("This ID already names another message. Use a new ID.");
-    const found = old.uuid ?? receipt(chat.audit, old.start, text);
-    if (found) return report(found);
-    throw Error("Earlier send is unconfirmed. Check the chat before sending again with a new ID.");
+    if (old.status === "delivered") return report({ uuid: old.uuid, status: old.status });
+    return confirm(chat.audit, old.start, text, report);
   }
   const lock = join(profile, "SingletonLock");
   const link = "claude://claude.ai/cowork/" + chat.id;
   const existing = currentPid(lock);
+  const ui = (pid: number, step: string) => {
+    const result = spawnSync("gjs", [join(import.meta.dir, "composer.js"), String(pid), chat.id, step, id], {
+      input: step === "submit" ? text : "", stdio: ["pipe", "inherit", "inherit"],
+    });
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw Error("Desktop could not complete the " + step + " step.");
+  };
+  const running = existing && existsSync("/proc/" + existing) ? existing : undefined;
+  if (running) ui(running, "before");
   const child = spawn(desktop, ["--class=ai.torad.claude-splice", "--force-renderer-accessibility",
     "--user-data-dir=" + profile, link], {
     env: { ...process.env, XDG_CONFIG_HOME: join(config, "claude-splice"), CLAUDE_SPLICE_DESKTOP: "1" },
     detached: true, stdio: "ignore",
   });
   child.unref();
-  const pid = existing && existsSync("/proc/" + existing) ? existing : child.pid;
+  const pid = running ?? child.pid;
   if (!pid || realpathSync("/proc/" + pid + "/exe") !== realpathSync(desktop)) throw Error("Desktop is starting; retry with the same ID.");
-  const ui = (step: string) => run(["gjs", join(import.meta.dir, "composer.js"), String(pid), chat.id, step], step === "submit" ? text : "");
   const start = statSync(chat.audit).size;
-  clipboard(text, () => ui("ready"), () => {
-    ui("menu");
-    ui("paste");
+  clipboard(text, () => ui(pid, "ready"), () => {
+    ui(pid, "menu");
+    ui(pid, "paste");
     writeFileSync(record, JSON.stringify({ hash, start }), { mode: 0o600, flag: "wx" });
-    ui("submit");
+    ui(pid, "submit");
   }, options.includes("--replace-clipboard"));
-  const uuid = await confirm(chat.audit, start, text);
-  writeFileSync(record, JSON.stringify({ hash, start, uuid }));
-  report(uuid);
+  await confirm(chat.audit, start, text, event => {
+    writeFileSync(record, JSON.stringify({ hash, start, ...event }));
+    report(event);
+  });
 }
 
 function currentPid(path: string) {

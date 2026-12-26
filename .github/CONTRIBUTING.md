@@ -112,7 +112,7 @@ migration oracle), the `/api/*` payload shapes (`WebuiContractTest`), the state-
 
 ## Releasing
 
-The `prod` branch is the release line, and **merging the `main -> prod` PR publishes the release directly to `splice.torad.ai/download` (Cloudflare R2)**. No GitHub Release is created; `install.sh` and `splice upgrade` read directly from `splice.torad.ai/download`:
+The `prod` branch is the release line, and **merging the `main -> prod` PR publishes the release directly to `splice.torad.ai/download` (Cloudflare R2)**. The workflow creates a git tag, not a GitHub Release; `install.sh` and `splice upgrade` read directly from `splice.torad.ai/download`:
 
 1. Land a version-bump PR on `main` (all three sites move together: `Versions.kt`
    `GATEWAY_VERSION`, `app/src/main/dist/bin/splice-launch` `SPLICE_GATEWAY_VERSION`, `package.json`), with
@@ -137,6 +137,12 @@ The `prod` branch is the release line, and **merging the `main -> prod` PR publi
    jar and show every provider passing. That machine needs Chromium (`bunx --bun --no-install playwright install
    --only-shell chromium`, or a Chrome named in `SCREEN_REVIEW_BROWSER`) and cores to spare: each sign-in waits
    seconds, not minutes, for its daemon and page.
+
+4. Verify the installer path before any GitHub Release: check the stable entry in
+   `https://splice.torad.ai/download/releases.json`, compare `/download/latest/sha256sums.txt` to
+   `/download/vX.Y.Z/sha256sums.txt`, verify the latest launcher against that manifest and check its version.
+   Confirm the tag points to the promoted commit. Only then, if requested, mirror the release on GitHub
+   from that existing tag and the accepted Cloudflare files. A GitHub Release alone never updates the installer.
 
 ### Betas
 

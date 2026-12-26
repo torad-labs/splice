@@ -27,7 +27,6 @@ import splice.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
 import splice.desktop.testing.DesktopFixtures
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
-import splice.sessions.command.hook.StreamTerminal
 import splice.setup.capability.SeatdRefresh
 import splice.setup.desktop.BackupTimestamp
 import splice.setup.desktop.DirectWritableProbe
@@ -38,9 +37,9 @@ import splice.setup.desktop.PrivilegeExit
 import splice.setup.desktop.PrivilegeRunner
 import splice.setup.wizard.ManagedPolicyOutcome
 import splice.setup.wizard.SetupManagedPolicy
-import splice.setup.wizard.SetupRecovery
 import splice.storage.config.InstallPaths
 import splice.storage.install.SeatdOnMachine
+import splice.terminal.ChoicePrompt
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -103,7 +102,7 @@ class HostScenarioMatrixTest(@param:TempDir private val tmp: Path) {
         )
         val lines = mutableListOf<String>()
         val out = TerminalOutput { lines += it }
-        val policy = SetupManagedPolicy(env, out, SetupRecovery(out, StreamTerminal { false }), managed, installer)
+        val policy = SetupManagedPolicy(env, out, ChoicePrompt(out, { false }), managed, installer)
         val launch = DesktopPrograms(state, env).launch
 
         val outcome = policy.install(launch, allowSudo = false)

@@ -25,7 +25,7 @@ public class BooksKeys(private val topology: Topology) {
     public fun traceForProvider(provider: String, retained: Set<String> = emptySet()): String {
         val direct = "$PROVIDER_LAYER_PREFIX$provider"
         if (direct in retained) return direct
-        val listener = topology.heads[provider] ?: return provider
+        val listener = topology.heads[provider] ?: return forProvider(provider)
         val route = topology.providers.getValue(provider)
         val split = listener.provider != provider ||
             tracePolicyKeys.any { it in route.overrides || it in listener.overrides }
@@ -55,8 +55,11 @@ public class BooksKeys(private val topology: Topology) {
         }
     }
 
-    private fun headNamedLikeServingAnother(provider: String): Boolean =
-        topology.heads[provider]?.let { head -> head.provider != provider } == true
+    /** A head that is off still owns the files it wrote. */
+    private fun headNamedLikeServingAnother(provider: String): Boolean {
+        val served = topology.heads[provider]?.provider ?: topology.switchedOff("heads.$provider")?.runsOn
+        return served != null && served != provider
+    }
 }
 
 internal val tracePolicyKeys = setOf(Knob.TRACE.key, Knob.TRACE_RETENTION_DAYS.key, Knob.TRACE_MAX_BODY_CHARS.key)

@@ -62,7 +62,7 @@ public class DoorChecks(private val topology: Topology) {
         val why = when {
             !prefix.endsWith(ALIAS_END) || prefix == ALIAS_END ->
                 "must end with \"$ALIAS_END\", where the model id starts, after something: claude-ollama-- or zeta--"
-            to !in topology.providers -> "names provider \"$to\", which splice.toml does not declare"
+            !topology.declaresProvider(to) -> "names provider \"$to\", which splice.toml does not declare"
             topology.providers.keys.any { it != to && prefix == GatewaySelectorPrefixes.canonical(it) } ->
                 "is the prefix of another provider's own models, so it cannot name \"$to\""
             else -> null
@@ -81,13 +81,18 @@ public class DoorChecks(private val topology: Topology) {
 
     private fun providerProblem(provider: String): String? =
         "names a provider splice.toml does not declare; name one of its [providers.*] tables"
-            .takeIf { provider !in topology.providers }
+            .takeIf { !topology.declaresProvider(provider) }
 
-    private fun headProblem(command: DoorCommandConfig): String? = when {
-        command.head.isBlank() -> "names no provider; set provider to the key of a [providers.*] table"
-        topology.heads[command.head] == null ->
-            "names a head splice.toml does not declare; name a provider with provider = \"<provider key>\""
-        else -> null
+    /** A command an older file gives a head has no provider while that head is off, so it goes off with it. */
+    private fun headProblem(command: DoorCommandConfig): String? {
+        val off = topology.switchedOff("heads.${command.head}")
+        return when {
+            command.head.isBlank() -> "names no provider; set provider to the key of a [providers.*] table"
+            off != null -> "its head ${command.head} is off: ${off.reason}"
+            topology.heads[command.head] == null ->
+                "names a head splice.toml does not declare; name a provider with provider = \"<provider key>\""
+            else -> null
+        }
     }
 
     /** A provider that forwards the caller's own Claude login is never on a door command. */

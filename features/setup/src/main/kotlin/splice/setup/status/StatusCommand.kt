@@ -30,6 +30,7 @@ import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
 import splice.diagnostics.probe.LocalRuntimeReach
 import splice.launch.install.InstallCommand
 import splice.storage.config.RunningJar
+import splice.topology.HeldBack
 import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths
 
@@ -95,7 +96,7 @@ internal class StatusCommand(
         // are said where a person looks.
         val prices = PriceTableLine(
             paths.publishedRatesFile,
-            on = topology.daemon.refreshPrices != false,
+            on = HeldBack(topology).daemon().refreshPrices != false,
         )
         out.line("  " + palette.paint(palette.quiet, prices.line()))
         // The console is named here because nothing a person runs on a new install named it (Nov 11, 2026).

@@ -11,6 +11,9 @@ public data class TopologyFinding(
     val origin: Origin = Origin.File,
     /** Where the value a finding names can be moved to, when the fix is a move; the fix session offers it. */
     val move: GatewayMove? = null,
+    /** True when the line sets nothing: a setting or a table splice does not know, or one it retired. Taking it out
+     *  changes nothing splice does. */
+    val inert: Boolean = false,
 ) {
     /** Where a finding was read, which says where it is fixed. Until the retry and fold knobs retired in 0.4.0, every
      *  finding was splice.toml's; a retired knob can also be set in splice's environment or in the settings splice
@@ -34,6 +37,47 @@ public data class TopologyFinding(
 
     /** The finding as one line for a person: the key path, the line it sits on when known, and the reason. */
     public fun text(): String = "$path${line?.let { " (line $it)" }.orEmpty()}: $message"
+}
+
+/** A part of splice.toml this splice started without, and why: a provider whose certificate is gone, one setting whose
+ *  value cannot be used, a mod whose file is not the pinned one. Everything else runs. */
+public data class SwitchedOff(
+    /** The part's key path without quotes: `providers.work`, `daemon.mcp_share`, `mods.jar[1]`. */
+    val part: String,
+    /** What is wrong, by key path and never by value. */
+    val reason: String,
+    /** The line it sits on in splice.toml, when it sits on one. */
+    val line: Int? = null,
+    /** True when one line or table was left out, false when a whole part is off. */
+    val setting: Boolean = false,
+    /** True when what was left out sets nothing: a name splice does not know, or one it retired. */
+    val inert: Boolean = false,
+    /** The names a person starts this part by, or asks for it by: a provider's key, a head's key and command. */
+    val names: Set<String> = emptySet(),
+    /** The provider a head that is off runs on, when its table says. */
+    val runsOn: String? = null,
+    /** The part as a person reads it. */
+    val label: String = part,
+) {
+    /** `providers.work is off (line 12): ...` or `daemon.foo is left out (line 3): ...`. */
+    public fun text(): String = "$label ${if (setting) "is left out" else "is off"}${at("line")}: $reason"
+
+    /** The reason with the line to fix, for a person who asked for this part. */
+    public fun because(): String = reason + at("splice.toml line")
+
+    private fun at(word: String): String = line?.let { " ($word $it)" }.orEmpty()
+
+    /** This part with what [other] says about it too. */
+    public fun and(other: SwitchedOff): SwitchedOff = if (other.reason in reason) {
+        this
+    } else {
+        copy(
+            reason = "$reason; ${other.reason}",
+            line = listOfNotNull(line, other.line).minOrNull(),
+            setting = setting && other.setting,
+            inert = inert && other.inert,
+        )
+    }
 }
 
 /** Where a value goes to when a finding is fixed by moving it: [key] in the table [table] (both spelled as TOML), with

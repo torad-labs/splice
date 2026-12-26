@@ -43,7 +43,8 @@ internal fun interface AntigravityChanged {
 }
 
 /** Antigravity from the last good roster until agy answers again. Read with [config]'s limits; what each
- *  try came to goes to [log]. [enabled] is whether Antigravity is on (DesktopHarnesses): false never asks agy. */
+ *  try came to goes to [log]. [enabled] is whether Antigravity is on (DesktopHarnesses): false never asks agy.
+ *  [declared] is whether splice.toml has a provider named antigravity: this one never stands in for it, off or not. */
 internal class AntigravityJoin(
     private val config: ConfigService,
     private val log: LogSink,
@@ -51,6 +52,7 @@ internal class AntigravityJoin(
     private val waiter: Waiter = ProcessWaiter(),
     private val policies: ToolSurfacePolicyResolver? = null,
     private val command: List<String> = agyCommand,
+    private val declared: Boolean = false,
 ) : ServingProviders {
     private val stateLock = Any()
     private val saved by lazy {
@@ -74,7 +76,7 @@ internal class AntigravityJoin(
 
     override fun invoke(): List<ServedProvider> = listOfNotNull(joined)
 
-    private fun awaitingJoin(): Boolean = enabled && !closed
+    private fun awaitingJoin(): Boolean = skipReason() == null && !closed
 
     override fun pendingKeys(): Set<String> =
         if (awaitingJoin() && joined == null) setOf(ANTIGRAVITY_KEY) else emptySet()
@@ -90,14 +92,14 @@ internal class AntigravityJoin(
     }
 
     /** Keep the picker available while the session bus or keyring is coming up. */
-    fun restore(scope: CoroutineScope, door: ServingProviders) {
-        if (closed || skipReason(door) != null) return
+    fun restore(scope: CoroutineScope) {
+        if (closed || skipReason() != null) return
         val catalog = saved.get().catalog() ?: return
         if (publish(catalog, scope)) log("[antigravity] restored ${catalog.models.size} models; checking agy\n")
     }
 
-    suspend fun join(scope: CoroutineScope, door: ServingProviders): Boolean {
-        val skip = skipReason(door)
+    suspend fun join(scope: CoroutineScope): Boolean {
+        val skip = skipReason()
         if (skip != null) {
             log("$skip\n")
             return false
@@ -110,16 +112,16 @@ internal class AntigravityJoin(
         return offered?.let { publish(it.catalog, scope, it.roster) } ?: false
     }
 
-    private fun skipReason(door: ServingProviders): String? = when {
+    private fun skipReason(): String? = when {
         !enabled -> "[antigravity] off (Desktop harnesses or splice.toml's [daemon] antigravity): agy is not asked"
-        door().any { it.key == ANTIGRAVITY_KEY } ->
+        declared ->
             "[antigravity] not served: splice.toml has a provider of its own named '$ANTIGRAVITY_KEY'"
         else -> null
     }
 
     /** Refresh never replaces a known roster with a failed read. */
-    suspend fun refresh(scope: CoroutineScope, door: ServingProviders): Boolean {
-        if (closed || skipReason(door) != null) return false
+    suspend fun refresh(scope: CoroutineScope): Boolean {
+        if (closed || skipReason() != null) return false
         return read(scope)?.let { publish(it.catalog, scope, it.roster) } ?: false
     }
 
@@ -159,12 +161,12 @@ internal class AntigravityJoin(
         }
 
     /** Periodically re-reads agy so new Antigravity models appear without restarting the daemon. */
-    fun startRefresh(scope: CoroutineScope, door: ServingProviders, onChanged: AntigravityChanged): Job =
+    fun startRefresh(scope: CoroutineScope, onChanged: AntigravityChanged): Job =
         scope.launch {
             while (isActive) {
                 waiter.wait(ANTIGRAVITY_REFRESH_MS)
                 if (!isActive) break
-                if (refresh(scope, door)) onChanged.changed()
+                if (refresh(scope)) onChanged.changed()
             }
         }
 }

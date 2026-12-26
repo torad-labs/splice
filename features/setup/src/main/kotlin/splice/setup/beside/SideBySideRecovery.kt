@@ -11,11 +11,11 @@ import splice.lifecycle.seatd.SeatdInstaller
 import splice.sessions.command.hook.StreamDevice
 import splice.sessions.command.hook.StreamTerminal
 import splice.setup.DaemonUp
-import splice.setup.wizard.RecoveryOption
 import splice.setup.wizard.SetupManagedPolicy
-import splice.setup.wizard.SetupRecovery
 import splice.storage.process.ProcessContext
 import splice.storage.process.ProcessRunner
+import splice.terminal.Choice
+import splice.terminal.ChoicePrompt
 import java.nio.file.Path
 
 /** Fallback action when the user chooses to open terminal `splice launch claude` instead of Desktop. */
@@ -26,7 +26,7 @@ internal fun interface TerminalClaudeFallback {
 /** Interactive terminal seams and recovery flows for side-by-side Desktop launches. */
 internal data class SideBySideUi(
     public val stdin: StreamTerminal,
-    public val recovery: SetupRecovery,
+    public val recovery: ChoicePrompt,
     public val managedPolicy: SetupManagedPolicy,
     public val terminalFallback: TerminalClaudeFallback,
     public val seatd: SeatdCompanion,
@@ -110,7 +110,7 @@ internal data class SideBySideUi(
 internal object DefaultSideBySideUi {
     public fun create(env: EnvReader, out: TerminalOutput): SideBySideUi {
         val stdin = StreamDevice()
-        val recovery = SetupRecovery(out, stdin)
+        val recovery = ChoicePrompt(out, stdin::isTerminal)
         return SideBySideUi(
             stdin = stdin,
             recovery = recovery,
@@ -132,23 +132,23 @@ internal object DefaultSideBySideUi {
 private const val OPTION_CANCEL = "Cancel"
 
 private val SIDE_BY_SIDE_SEATD_OPTIONS = listOf(
-    RecoveryOption("Install seatd now"),
-    RecoveryOption(OPTION_CANCEL),
+    Choice("Install seatd now"),
+    Choice(OPTION_CANCEL),
 )
 
 private val SIDE_BY_SIDE_SEATD_RETRY_OPTIONS = listOf(
-    RecoveryOption("Retry download"),
-    RecoveryOption(OPTION_CANCEL),
+    Choice("Retry download"),
+    Choice(OPTION_CANCEL),
 )
 
 private val DAEMON_RECOVERY_OPTIONS = listOf(
-    RecoveryOption("Retry starting daemon / inspect doctor"),
-    RecoveryOption("Launch terminal claude instead"),
-    RecoveryOption(OPTION_CANCEL),
+    Choice("Retry starting daemon / inspect doctor"),
+    Choice("Launch terminal claude instead"),
+    Choice(OPTION_CANCEL),
 )
 
 private val DESKTOP_MISSING_RECOVERY_OPTIONS = listOf(
-    RecoveryOption("Retry / inspect doctor"),
-    RecoveryOption("Launch terminal claude instead"),
-    RecoveryOption(OPTION_CANCEL),
+    Choice("Retry / inspect doctor"),
+    Choice("Launch terminal claude instead"),
+    Choice(OPTION_CANCEL),
 )

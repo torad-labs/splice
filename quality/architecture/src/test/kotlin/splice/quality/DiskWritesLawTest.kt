@@ -493,14 +493,13 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "integrations/storage/src/main/kotlin/splice/storage/process/LaunchOwners.kt" to mapOf("writeAtomic0600(" to 1),
     "features/mods/src/main/kotlin/splice/mods/sessions/ModLaunchFiles.kt" to mapOf("writeAtomic0600(" to 1),
     "features/mods/src/main/kotlin/splice/mods/sessions/ModSessionLedger.kt" to mapOf("writeAtomic0600(" to 1),
-    "app/src/main/kotlin/splice/app/cli/ConfigFixOffer.kt" to mapOf("writeAtomic0600(" to 1),
     "app/src/main/kotlin/splice/app/cli/ConfigFixSession.kt" to mapOf("writeAtomic0600(" to 1),
     // Failure-handling slice 4: the fix session clears a retired knob saved in config.json, after its backup, in the
     // config.json disk page row.
     "integrations/storage/src/main/kotlin/splice/storage/config/SavedSettings.kt" to mapOf("writeAtomic0600(" to 1),
     // upgrade-compat: the daemon's copy of a config.json before it clears a setting splice no longer reads, in the
     // config-backups disk page row.
-    "integrations/topology/src/main/kotlin/splice/topology/SavedSettingsPrune.kt" to mapOf("writeAtomic0600(" to 1),
+    "integrations/topology/src/main/kotlin/splice/topology/TopologyBackup.kt" to mapOf("writeAtomic0600(" to 1),
     // The splice.toml save lock documented in the splice.toml disk page row.
     "integrations/storage/src/main/kotlin/splice/storage/io/TopologyFileAccess.kt" to mapOf("FileChannel.open(" to 1),
     "integrations/topology/src/main/kotlin/splice/topology/TopologyWriter.kt" to mapOf("writeAtomic0600(" to 2),

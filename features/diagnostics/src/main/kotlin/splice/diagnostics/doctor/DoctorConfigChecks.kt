@@ -76,7 +76,7 @@ internal class DoctorConfigChecks(
                 CHECK_TOPOLOGY,
                 CheckStatus.FAIL,
                 "$configPath does not parse: ${topo.problem}",
-                topo.fix ?: SYNTAX_FIX,
+                SYNTAX_FIX,
             ),
         )
         is DoctorTopology.Parsed -> {

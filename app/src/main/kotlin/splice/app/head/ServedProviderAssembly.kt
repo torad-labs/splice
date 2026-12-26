@@ -43,7 +43,9 @@ internal class ServedProviderAssembly(
     private val logins = ProviderLogins()
     private val served = CopyOnWriteArrayList<ServedProvider>()
     private val runtimes = CopyOnWriteArrayList<ProviderRuntime>()
-    private val unbuilt = ConcurrentHashMap<String, String>()
+
+    /** Why each provider is not served: the ones that are off, then the ones that could not be built. */
+    private val unbuilt = ConcurrentHashMap(topology.offProviders.mapValues { (_, off) -> off.because() })
 
     /** Each provider as the gateway serves it: a 0.6.4 file's head still says what its provider does not (HeadFallbacks). */
     private val routes = HeadFallbacks(topology).routes()

@@ -13,8 +13,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonRestart
 import splice.lifecycle.seatd.SeatdRehearsal
-import splice.sessions.command.hook.StreamTerminal
-import splice.setup.wizard.SetupRecovery
+import splice.terminal.ChoicePrompt
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -58,7 +57,7 @@ class DesktopOnAgySignInTest(@param:TempDir private val home: Path) {
         val out = TerminalOutput { lines += it }
         val agy = Files.writeString(home.resolve("agy"), SIGNED_OUT_AGY)
         assertTrue(agy.toFile().setExecutable(true))
-        val recovery = SetupRecovery(out, StreamTerminal { true }) { "1" }
+        val recovery = ChoicePrompt(out, { true }) { "1" }
         val hooks = DefaultDesktopHooks.create(env, out, recovery, SeatdRehearsal(env).installer(), restart)
         runBlocking { hooks.agyCheck.check(agy) }
         lines.joinToString("\n")

@@ -84,6 +84,34 @@ public data class Topology(
     /** `[desktop]`: the Code-tab windows splice scales Claude Desktop's app-mode counts to (DesktopConfig). */
     public val desktop: DesktopConfig get() = extensions.desktop
 
+    /** What this splice started without: the parts and settings of splice.toml it could not use, each with its
+     *  reason. */
+    public val off: List<SwitchedOff> get() = extensions.off
+
+    /** The part named [part] when it is off or left out. */
+    public fun switchedOff(part: String): SwitchedOff? = off.firstOrNull { it.part == part }
+
+    /** The heads that are off, each a whole table. */
+    public val offHeads: List<SwitchedOff> get() = off.filter { it.part.startsWith("heads.") && it.names.isNotEmpty() }
+
+    /** The providers that are off, by their key. */
+    public val offProviders: Map<String, SwitchedOff>
+        get() = off.filter { it.part.startsWith("providers.") && it.names.isNotEmpty() }
+            .associateBy { it.part.removePrefix("providers.") }
+
+    /** Whether splice.toml declares the provider [key], one that is off included: a reference to an off provider is no
+     *  mistake of whatever names it. */
+    public fun declaresProvider(key: String): Boolean = key in providers || key in offProviders
+
+    /** Why [name] cannot be used, when it is a provider, a head, a command or a part (`launch.profiles.<name>`) that is
+     *  off, or a door command on a provider that is; null for a name that serves and for one splice.toml never held. */
+    public fun offReason(name: String): String? {
+        val part = off.firstOrNull { !it.setting && (name in it.names || name == it.part) }
+        return part?.because() ?: door.commands[name]?.providerKey(heads)?.let { provider ->
+            switchedOff("providers.$provider")?.let { "its provider $provider is off: ${it.because()}" }
+        }
+    }
+
     /** Resolve a user-supplied head name — the topology key or the installed wrapper command
      *  (starter: head `openrouter`, command `claude-openrouter`) — to matching topology keys. A topology-KEY
      *  match is exact and wins as the sole result; otherwise ALL heads whose wrapper command equals
@@ -161,11 +189,13 @@ public data class Topology(
      *  [compaction] table (§7, the console edits it) and `[daemon] mcp_share` (MCP hub step 3: the sharing choice
      *  applies to new connections, never after a restart), and since Oct 13 `[daemon] update_channel` and `auto_update`,
      *  which the daemon's updater reads from the file at each check. Two files equal here differ only in what a running daemon
-     *  already applies, so the edit needs no restart and the daemon runs the newer one. */
+     *  already applies, so the edit needs no restart and the daemon runs the newer one. What is off is not compared:
+     *  its line numbers move with any edit above them. */
     public fun withoutLiveKeys(): Topology =
         withoutWindows().copy(
             compaction = CompactionConfig(),
             daemon = daemon.copy(mcpShare = null, updateChannel = null, autoUpdate = null),
+            extensions = extensions.copy(off = emptyList()),
         )
 }
 
@@ -334,21 +364,23 @@ public data class ProviderConfig(
      */
     init {
         if (auth.kind == AuthKind.Client.wire) {
-            require(
-                extraHeaders.keys.none { raw ->
-                    val header = raw.trim('"')
-                    header.equals("Authorization", ignoreCase = true) ||
-                        header.equals("x-api-key", ignoreCase = true)
-                },
-            ) { "client auth cannot configure Authorization or x-api-key in extra_headers" }
-        }
-        if (quirks.codeMode == true) {
-            require(codeModeShape) { codeModeRefusal() }
-        }
-        quirks.codeModeModels?.let { models ->
-            require(models.isNotEmpty() && models.none(String::isBlank)) {
-                "code_mode_models must list at least one non-blank model id"
+            val credential = extraHeaders.keys.any { raw ->
+                val header = raw.trim('"')
+                header.equals("Authorization", ignoreCase = true) || header.equals("x-api-key", ignoreCase = true)
             }
+            if (credential) {
+                throw TopologyRuleViolation(
+                    "extra_headers",
+                    "client auth cannot configure Authorization or x-api-key in extra_headers",
+                )
+            }
+        }
+        if (quirks.codeMode == true && !codeModeShape) throw TopologyRuleViolation("code_mode", codeModeRefusal())
+        if (quirks.codeModeModels?.let { it.isEmpty() || it.any(String::isBlank) } == true) {
+            throw TopologyRuleViolation(
+                "code_mode_models",
+                "code_mode_models must list at least one non-blank model id",
+            )
         }
         val slots = modelSlots.keys.map { it.trim('"', '\'').lowercase() }
         if (slots.any { it !in headModelSlots }) throw TopologySlotsFailure(TopologySlotsFailure.Problem.UNKNOWN)
@@ -637,7 +669,7 @@ internal val headModelSlots = setOf("opus", "sonnet", "haiku", "fable")
 /** What a control-plane port collision names as its owner in [Topology.portCollisions] — the
  *  dotted form [DaemonConfig.controlPort]'s own TOML key, so the report points at where to look
  *  and cannot be confused with a head key. */
-private const val CONTROL_PLANE_OWNER: String = "daemon.controlPort"
+public const val CONTROL_PLANE_OWNER: String = "daemon.controlPort"
 
 /** What a LAN share port collision names as its owner in [Topology.portCollisions]: its own key path. */
 public const val SHARE_PORT_OWNER: String = "share.port"

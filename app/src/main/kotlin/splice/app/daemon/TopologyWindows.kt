@@ -50,6 +50,7 @@ import splice.core.util.SafeFailureText
 import splice.diagnostics.probe.LocalProbeInputs
 import splice.diagnostics.probe.LocalRowsCheck
 import splice.storage.compaction.CompactionInstructions
+import splice.topology.HeldBack
 import splice.topology.TopologyLoader
 import splice.topology.TopologySnapshot
 import splice.upstream.LifecycleScope
@@ -144,7 +145,7 @@ internal class TopologyWindows(
 
     /** `[daemon] mcp_share` as the file says it now (MCP hub step 3); null while the file never said it. */
     @Volatile
-    private var share: Boolean? = boot.daemon.mcpShare
+    private var share: Boolean? = HeldBack(boot).daemon().mcpShare
 
     /** #525 (Nov 13, 2026): heads attach one by one, and the first serves while the last is still assembled.
      *  A re-read in between would publish to the heads attached so far and never reach the rest, so the daemon
@@ -239,9 +240,11 @@ internal class TopologyWindows(
             }
             return
         }
-        share = declared.daemon.mcpShare
+        share = HeldBack(declared).daemon().mcpShare
+        val broken = declared.switchedOff("compaction")
+        broken?.let { log("[topology] [compaction] unchanged: ${it.reason}\n") }
         // A table that breaks a rule leaves the rules in force and says why.
-        compaction?.let { rules ->
+        compaction?.takeIf { broken == null }?.let { rules ->
             val reloaded = Cancellables.runCatchingBestEffort { rules.reload(declared.compaction) }
             reloaded.exceptionOrNull()?.let { failure ->
                 HandledFailures.record("topology_windows.compaction_reload", failure, log)

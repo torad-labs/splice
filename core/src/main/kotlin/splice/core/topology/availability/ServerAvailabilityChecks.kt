@@ -48,6 +48,7 @@ public class ServerAvailabilityChecks(private val topology: Topology) {
         val path = "$SERVER_UPSTREAMS_PATH.$providerKey"
         val provider = topology.providers[providerKey]
         val target = when {
+            providerKey in topology.offProviders -> null
             provider == null -> TopologyFinding(path, "names a provider splice.toml does not declare")
             provider.dialect != Dialect.OPENAI_CHAT ->
                 TopologyFinding(path, "names a provider whose dialect is not \"openai-chat\"")
@@ -114,6 +115,7 @@ public class ServerAvailabilityChecks(private val topology: Topology) {
         val each = names.withIndex().mapNotNull { (at, name) ->
             val provider = topology.providers[name]
             val why = when {
+                name in topology.offProviders -> null
                 provider == null -> "names a provider splice.toml does not declare"
                 provider.upstreams.isNotEmpty() || name in server.upstreams ->
                     "names a provider that lists upstreams, which the probe asks already"

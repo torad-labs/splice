@@ -26,8 +26,8 @@ import splice.sessions.command.hook.StreamTerminal
 import splice.setup.SetupHost
 import splice.setup.acp.DesktopAcpCommand
 import splice.setup.wizard.ManagedPolicyOutcome
-import splice.setup.wizard.SetupRecovery
 import splice.share.client.ShareAddress
+import splice.terminal.ChoicePrompt
 import splice.topology.TopologyStatePaths
 
 public const val DESKTOP_USAGE: String =
@@ -46,7 +46,7 @@ internal class DesktopCommand(
     private val confirm: DesktopConfirm = DesktopConfirm(DefaultDesktopHooks::confirmAnswer),
     private val seatd: SeatdCompanion = SeatdInstaller(env),
     private val hooks: DesktopCommandHooks =
-        DefaultDesktopHooks.create(env, host.out, SetupRecovery(host.out, stdin), seatd, host.restart),
+        DefaultDesktopHooks.create(env, host.out, ChoicePrompt(host.out, stdin::isTerminal), seatd, host.restart),
     /** How another machine's door is asked before `on --door` changes anything (desktop-remote-door). */
     private val remoteDoors: RemoteDoorAsk = SharedRemoteDoors(),
 ) {

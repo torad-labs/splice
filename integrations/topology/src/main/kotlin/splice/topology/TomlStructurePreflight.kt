@@ -75,11 +75,12 @@ internal object TomlStructurePreflight {
             }
             val written = KEY_ASSIGNMENT.findAll(section).map { assignment ->
                 val key = requireNotNull(assignment.groups[1]).range
-                unquoted(text.substring(sectionStart + key.first, sectionStart + assignment.range.last).trim())
+                val start = sectionStart + key.first
+                unquoted(text.substring(start, sectionStart + assignment.range.last).trim()) to start
             }
-            for (key in written.groupingBy { it }.eachCount().filterValues { it > 1 }.keys) {
+            for ((key, places) in written.groupBy({ it.first }, { it.second }).filterValues { it.size > 1 }) {
                 found += TopologyStructureFailure(
-                    "duplicate key $key in ${tableName(header)} (line ${lineOf(structure, sectionStart)}): " +
+                    "duplicate key $key in ${tableName(header)} (line ${lineOf(structure, places.last())}): " +
                         "TOML forbids writing a key twice in one table and ktoml silently keeps or merges them; " +
                         "keep exactly one $key line",
                 )

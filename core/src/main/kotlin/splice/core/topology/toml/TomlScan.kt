@@ -8,12 +8,14 @@ package splice.core.topology.toml
 private const val TRIPLE = 3
 private const val SCALAR_STOPS = "\n\r#"
 private const val BARE_PUNCTUATION = "_-"
+private const val STRING_QUOTES = "\"'"
 
 public enum class TomlKind { TABLE, ARRAY_TABLE, KEY }
 
 /** One statement: its kind, its full dotted path (a key's includes its table's), the range it
  *  occupies including its line break, for a KEY the range of its value alone, and how many of the
- *  path's segments its table header contributed. */
+ *  path's segments its table header contributed. One that is not [closed] has a quote or bracket nothing closes, so it
+ *  may have run over the statements after it. */
 public data class TomlEntry(
     val kind: TomlKind,
     val path: List<String>,
@@ -22,6 +24,7 @@ public data class TomlEntry(
     val valueStart: Int = end,
     val valueEnd: Int = end,
     val tableDepth: Int = path.size,
+    val closed: Boolean = true,
 )
 
 /** Where a TOML value ends, from its first character: strings, arrays and inline tables nest. */
@@ -31,6 +34,37 @@ public class TomlValue(private val text: String) {
         '[', '{' -> nested(start)
         '"', '\'' -> string(start)
         else -> scalar(start)
+    }
+
+    /** Whether every string and bracket of the value at [start] is closed: a one-line string on its own line, the
+     *  others before the file ends. */
+    public fun closed(start: Int): Boolean = when (text.getOrNull(start)) {
+        '[', '{' -> nestedCloses(start)
+        '"', '\'' -> stringCloses(start)
+        else -> true
+    }
+
+    private fun stringCloses(start: Int): Boolean {
+        val quote = text[start]
+        val triple = "$quote$quote$quote"
+        val multiline = text.startsWith(triple, start)
+        val delimiter = if (multiline) triple else "$quote"
+        var at = start + delimiter.length
+        while (at < text.length && !text.startsWith(delimiter, at)) at += step(at, quote)
+        val found = text.startsWith(delimiter, at)
+        return found && (multiline || '\n' !in text.substring(start, at))
+    }
+
+    private fun nestedCloses(start: Int): Boolean {
+        var depth = 0
+        var at = start
+        do {
+            val char = text[at]
+            if (char in STRING_QUOTES && !stringCloses(at)) return false
+            at = past(at, char)
+            depth += deeper(char)
+        } while (depth > 0 && at < text.length)
+        return depth == 0
     }
 
     public fun closeQuote(start: Int, quote: Char): Int {
@@ -65,13 +99,16 @@ public class TomlValue(private val text: String) {
         do {
             val char = text[at]
             at = past(at, char)
-            depth += when (char) {
-                '[', '{' -> 1
-                ']', '}' -> -1
-                else -> 0
-            }
+            depth += deeper(char)
         } while (depth > 0 && at < text.length)
         return at
+    }
+
+    /** How much deeper [char] takes a value: a bracket that opens one, or closes it. */
+    private fun deeper(char: Char): Int = when (char) {
+        '[', '{' -> 1
+        ']', '}' -> -1
+        else -> 0
     }
 
     private fun past(at: Int, char: Char): Int = when (char) {
@@ -88,7 +125,7 @@ public class TomlValue(private val text: String) {
     }
 }
 
-/** The statements of a TOML file, in order. Assumes a file the loader already parsed. */
+/** The statements of a TOML file, in order. A line with no `=` is a key with no value, and ends with its line. */
 public class TomlScan(private val text: String) {
     private val keys = TomlKeys()
     private val values = TomlValue(text)
@@ -113,18 +150,22 @@ public class TomlScan(private val text: String) {
         val array = text.startsWith("[[", at)
         at += if (array) 2 else 1
         table = segments()
+        val closed = text.startsWith(if (array) "]]" else "]", at) && '\n' !in text.substring(lineStart, at)
         at = lineEnd(at)
-        return TomlEntry(if (array) TomlKind.ARRAY_TABLE else TomlKind.TABLE, table, lineStart, at)
+        return TomlEntry(if (array) TomlKind.ARRAY_TABLE else TomlKind.TABLE, table, lineStart, at, closed = closed)
     }
 
     private fun key(lineStart: Int): TomlEntry {
         val path = table + segments()
-        at++
+        val named = '\n' !in text.substring(lineStart, at)
+        val assigned = text.getOrNull(at) == '='
+        if (assigned) at++
         skipSpace()
         val valueStart = at
-        val valueEnd = values.end(at)
+        val valueEnd = if (assigned) values.end(at) else at
+        val closed = named && (!assigned || values.closed(valueStart))
         at = lineEnd(valueEnd)
-        return TomlEntry(TomlKind.KEY, path, lineStart, at, valueStart, valueEnd, table.size)
+        return TomlEntry(TomlKind.KEY, path, lineStart, at, valueStart, valueEnd, table.size, closed)
     }
 
     private fun segments(): List<String> {
@@ -157,19 +198,4 @@ public class TomlScan(private val text: String) {
     }
 
     private fun lineEnd(from: Int): Int = text.indexOf('\n', from).let { if (it < 0) text.length else it + 1 }
-}
-
-/** The line each table and key of a TOML file the loader already parsed begins on, read statement by statement
- *  (TomlScan): a line inside a multi-line string is text, so a `[heads.one]` in a prompt's example is never that
- *  table, nor a `port = 1` in it that key. */
-public class TomlLines(private val text: String) {
-    private val entries = TomlScan(text).entries()
-
-    /** The line (1-based) that assigns [path], a dotted key's segments included, else the header of the table [path]
-     *  sits in, else null. */
-    public fun of(path: List<String>): Int? {
-        val found = entries.firstOrNull { it.kind == TomlKind.KEY && it.path == path }
-            ?: entries.firstOrNull { it.kind == TomlKind.TABLE && it.path == path.dropLast(1) }
-        return found?.let { entry -> text.substring(0, entry.start).count { it == '\n' } + 1 }
-    }
 }

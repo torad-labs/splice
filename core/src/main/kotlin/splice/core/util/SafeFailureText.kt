@@ -4,47 +4,6 @@
 // file's parse cause copied token/env bytes into daemon.log and /mgmt introspection.
 package splice.core.util
 
-// why: cap an operator-defined TOML key in the one diagnostic printed during a failed boot.
-private const val MAX_DIAGNOSTIC_KEY_LENGTH = 512
-
-/** A topology type diagnosis built only from a key, a source line and a fixed expected-type label.
- *  The parser's message and the operator's value never become fields or a cause. */
-public class TopologyTypeFailure(
-    public val key: String,
-    public val line: Int,
-    public val expected: Expected,
-) : IllegalArgumentException("splice.toml: $key at line $line expects ${expected.label}") {
-    public enum class Expected(public val label: String) {
-        QUOTED_STRING("quoted string"),
-        INTEGER("integer"),
-        BOOLEAN("boolean"),
-        NUMBER("number"),
-        TABLE("table"),
-        ARRAY("array"),
-    }
-
-    init {
-        require(key.isNotBlank() && key.length <= MAX_DIAGNOSTIC_KEY_LENGTH)
-        require(key.none { Character.isISOControl(it) })
-        require(line > 0)
-    }
-
-    /** What to write for the key this names, by the type it expects (V4-366): the one fix that boot and
-     *  `splice doctor` both print (V4-424). The example uses the key's own last segment and a
-     *  placeholder, never the value that was there. */
-    public fun fix(): String {
-        val leaf = key.substringAfterLast('.')
-        return when (expected) {
-            Expected.QUOTED_STRING -> "put the value in double quotes, as in $leaf = \"...\""
-            Expected.INTEGER -> "write a whole number, with no quotes"
-            Expected.NUMBER -> "write a number, with no quotes"
-            Expected.BOOLEAN -> "write true or false, with no quotes"
-            Expected.TABLE -> "write it as a table, [$key], not as a single value"
-            Expected.ARRAY -> "write it as an array, [ ... ]"
-        }
-    }
-}
-
 /** A fixed tier-declaration diagnosis. No source values or parser text enter its message. */
 public class TopologySlotsFailure(public val problem: Problem) : IllegalArgumentException(problem.detail) {
     public enum class Problem(public val detail: String) {
@@ -55,8 +14,6 @@ public class TopologySlotsFailure(public val problem: Problem) : IllegalArgument
             "models entries with slots and model_slots compete; keep slots in models or keep model_slots, not both",
         ),
     }
-
-    public fun fix(): String = problem.detail
 }
 
 /** A structural finding about splice.toml (a table defined twice, a models line repeated), named by its table header
@@ -89,8 +46,6 @@ public object SafeFailureText {
         is TopologySlotsFailure -> failure.problem.detail
         is TopologyStructureFailure -> failure.message.orEmpty()
         is TopologyRefusal -> failure.message.orEmpty()
-        is TopologyTypeFailure ->
-            "splice.toml: ${failure.key} at line ${failure.line} expects ${failure.expected.label}"
         // These exact filesystem/network classes carry paths, hosts or timeouts, never parsed file values.
         // This function is the wall's sink, named by file and function in SafeFailureRenderLawTest.
         is java.nio.file.FileSystemException,

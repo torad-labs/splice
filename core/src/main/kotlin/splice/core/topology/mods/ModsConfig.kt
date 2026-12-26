@@ -8,6 +8,11 @@ public data class ModsConfig(
     val dir: String? = null,
     val jars: List<ModJar> = emptyList(),
     val dirLine: Int? = null,
+    /** The paths of pinned archives whose entry has a fault, as written: never run, from the mods folder either. */
+    val withheld: List<String> = emptyList(),
+    /** True when an entry with a fault pins an archive nobody can name, so no archive of the mods folder can be told
+     *  from it. */
+    val unlocated: Boolean = false,
 )
 
 /** A well-formed declaration, still to be verified against its archive. */

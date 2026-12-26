@@ -14,8 +14,6 @@ import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
-import splice.core.util.TopologySlotsFailure
-import splice.core.util.TopologyTypeFailure
 import splice.daemonclient.DaemonSettings
 import splice.daemonclient.gateway.GatewayRead
 import splice.daemonclient.gateway.GatewayReadiness
@@ -325,12 +323,7 @@ public class DoctorCommand(
             if (genuinelyAbsent) {
                 DoctorTopology.Absent
             } else {
-                val fix = when (e) {
-                    is TopologyTypeFailure -> e.fix()
-                    is TopologySlotsFailure -> e.fix()
-                    else -> null
-                }
-                DoctorTopology.Broken(SafeFailureText.render(e), fix)
+                DoctorTopology.Broken(SafeFailureText.render(e))
             }
         }
 }

@@ -37,6 +37,7 @@ import splice.setup.capability.CapabilityAftercare
 import splice.storage.config.RunningJar
 import splice.storage.config.StatePaths
 import splice.topology.BootSettings
+import splice.topology.HeldBack
 import splice.topology.RetiredSettings
 import splice.topology.TopologyLoader
 import splice.topology.TopologySnapshot
@@ -107,7 +108,7 @@ internal object LifecycleWiring {
     }
 
     /** The daemon's updater over [runs], its policy read from the booted splice.toml at [path] at every look, so an edit
-     *  applies to the next one. A file that will not parse skips that look; the boot findings already refuse a bad one. */
+     *  applies to the next one. A file that will not parse skips that look; a switch in it nobody can read is off. */
     fun autoUpdate(runs: UpgradeRuns, path: TopologySnapshot, log: LogSink): UpgradeAuto =
         UpgradeAuto(EnvReader(System::getenv), runs, updateSettings(path, log), log)
 
@@ -116,11 +117,11 @@ internal object LifecycleWiring {
     fun priceRefresh(statePaths: StatePaths, path: TopologySnapshot?, log: LogSink): PriceRefresh =
         PriceRefresh(statePaths.publishedRatesFile, priceRefreshSettings(path, log), log)
 
-    /** `[daemon] refresh_prices` from the splice.toml at [path]: on unless the file says false. Null, which skips a
-     *  look, when there is no file or it does not parse; the boot findings already refuse a bad one. */
+    /** `[daemon] refresh_prices` from the splice.toml at [path]: on unless the file says false, or says what nobody can
+     *  read. Null, which skips a look, when there is no file or it does not parse. */
     fun priceRefreshSettings(path: TopologySnapshot?, log: LogSink): PriceRefreshSettings = PriceRefreshSettings {
         path?.let { file ->
-            Cancellables.runCatchingCancellable { file.read().daemon }
+            Cancellables.runCatchingCancellable { HeldBack(file.read()).daemon() }
                 .onFailure {
                     log("[prices] splice.toml unread this look: ${LogSafe.str(SafeFailureText.render(it))}\n")
                 }
@@ -155,7 +156,7 @@ internal object LifecycleWiring {
     }
 
     private fun policy(path: TopologySnapshot, log: LogSink): AutoUpdatePolicy? {
-        val daemon = Cancellables.runCatchingCancellable { path.read().daemon }
+        val daemon = Cancellables.runCatchingCancellable { HeldBack(path.read()).daemon() }
             .onFailure {
                 log("[auto-update] splice.toml unread this look: ${LogSafe.str(SafeFailureText.render(it))}\n")
             }

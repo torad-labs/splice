@@ -1,7 +1,7 @@
-// NEW: the paths the modes' routes claim (modes/README.md, "The contract"), checked when the control plane's routing is
-// built, against splice's own routes as that routing holds them, never a list kept beside it: two modes declaring one
-// method and path, or a mode declaring a path one of splice's own routes answers, refuses the daemon, every claim at
-// once, each finding naming the mode and the path. Raw routes and `{name}` segments take part the same way.
+// NEW: the paths the modes' routes claim (modes/README.md, "The contract"), checked before the control plane's routing
+// is built, against splice's own routes as that routing holds them, never a list kept beside it: two modes declaring
+// one method and path, or a mode declaring a path one of splice's own routes answers. Each finding names the mode and
+// the path, and the mode it names does not run (ModeBoot). Raw routes and `{name}` segments take part the same way.
 package splice.modeshost
 
 import io.ktor.server.routing.HttpMethodRouteSelector
@@ -12,24 +12,28 @@ import splice.core.topology.TopologyFinding
 import splice.modes.api.FoundMode
 
 public class ModeClaims(private val own: RoutingNode) {
-    /** The finding of each route of [modes] whose method and path is taken, by splice or by a mode before it. */
+    /** The finding of each route of [modes] whose method and path is taken, by splice or by a mode before it. A mode
+     *  with a finding holds none of its routes from the modes after it. */
     public fun findings(modes: List<FoundMode>): List<TopologyFinding> {
         val splice = routes()
         val claimed = HashMap<String, String>()
         return modes.flatMap { mode ->
             val declared = mode.handler.routes.map { RouteClaim(it.method, it.path) } +
                 mode.rawRoutes.map { RouteClaim(it.method, it.path) }
-            declared.mapNotNull { route ->
+            val held = HashMap(claimed)
+            val found = declared.mapNotNull { route ->
                 val method = route.method.uppercase()
                 val segments = route.segments()
                 val claim = "$method ${route.path}"
                 val said = when {
                     splice.any { it.answers(method, segments) } -> "$claim is splice's own"
-                    else -> claimed.putIfAbsent(route.key(method), mode.name)
+                    else -> held.putIfAbsent(route.key(method), mode.name)
                         ?.let { first -> "$claim is also mode $first's" }
                 }
                 said?.let { TopologyFinding("mode ${mode.name}", it, origin = TopologyFinding.Origin.Mode(mode.name)) }
             }
+            if (found.isEmpty()) claimed.putAll(held)
+            found
         }
     }
 

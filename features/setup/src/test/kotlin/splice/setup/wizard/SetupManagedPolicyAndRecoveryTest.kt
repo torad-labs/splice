@@ -45,7 +45,10 @@ import splice.setup.desktop.ManagedSettingsInstaller
 import splice.setup.desktop.PrivilegeRunner
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
+import splice.terminal.Choice
+import splice.terminal.ChoicePrompt
 import splice.terminal.ConfirmPrompt
+import splice.terminal.LineReader
 import splice.terminal.MultiSelectOutcome
 import splice.terminal.Spinner
 import splice.terminal.WizardFrame
@@ -70,18 +73,18 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
     private val noRestart = DaemonRestart { error("this test restarts no daemon") }
 
     @Test
-    fun `SetupRecovery returns null without blocking on non-TTY and parses numbered choices on TTY`() {
+    fun `ChoicePrompt returns null without blocking on non-TTY and parses numbered choices on TTY`() {
         val out = mutableListOf<String>()
-        val options = listOf(RecoveryOption("First"), RecoveryOption("Second"))
-        val nonTty = SetupRecovery(TerminalOutput { out += it }, StreamTerminal { false }) {
+        val options = listOf(Choice("First"), Choice("Second"))
+        val nonTty = ChoicePrompt(TerminalOutput { out += it }, { false }) {
             error("must never read stdin when non-TTY")
         }
         assertNull(nonTty.choose("Pick one:", options))
         assertTrue(out.any { "[1] First" in it } && out.any { "[2] Second" in it }, out.toString())
 
-        val ttyBlank = SetupRecovery(TerminalOutput {}, StreamTerminal { true }) { "" }
+        val ttyBlank = ChoicePrompt(TerminalOutput {}, { true }) { "" }
         assertEquals(1, ttyBlank.choose("Pick:", options, defaultIndex = 1))
-        val ttySecond = SetupRecovery(TerminalOutput {}, StreamTerminal { true }) { "2" }
+        val ttySecond = ChoicePrompt(TerminalOutput {}, { true }) { "2" }
         assertEquals(1, ttySecond.choose("Pick:", options))
     }
 
@@ -93,7 +96,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
         val showManual = SetupManagedPolicy(
             env,
             TerminalOutput { out += it },
-            SetupRecovery(TerminalOutput { out += it }, StreamTerminal { true }) { "2" },
+            ChoicePrompt(TerminalOutput { out += it }, { true }) { "2" },
             managed,
             installer,
         )
@@ -103,7 +106,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
         val skipped = SetupManagedPolicy(
             env,
             TerminalOutput { out += it },
-            SetupRecovery(TerminalOutput { out += it }, StreamTerminal { true }) { "3" },
+            ChoicePrompt(TerminalOutput { out += it }, { true }) { "3" },
             managed,
             installer,
         )
@@ -112,7 +115,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
         val install = SetupManagedPolicy(
             env,
             TerminalOutput { out += it },
-            SetupRecovery(TerminalOutput { out += it }, StreamTerminal { true }) { "1" },
+            ChoicePrompt(TerminalOutput { out += it }, { true }) { "1" },
             managed,
             installer,
         )
@@ -134,7 +137,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
         val check = SetupAgyCheck(
             env = env,
             out = TerminalOutput { out += it },
-            recovery = SetupRecovery(TerminalOutput { out += it }, StreamTerminal { true }) { "1" },
+            recovery = ChoicePrompt(TerminalOutput { out += it }, { true }) { "1" },
             seatd = SeatdRehearsal(env).installer(),
             managed = managed,
             restart = DaemonRestart {
@@ -169,7 +172,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
             onBody = { postedBodies += it },
         ) { portEnv ->
             val out = mutableListOf<String>()
-            val recovery = SetupRecovery(TerminalOutput { out += it }, StreamTerminal { true }) { "2" }
+            val recovery = ChoicePrompt(TerminalOutput { out += it }, { true }) { "2" }
             val cmd = DesktopCommand(
                 env = portEnv,
                 host = TestHost.host.copy(
@@ -186,7 +189,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
                     managedPolicy = SetupManagedPolicy(
                         portEnv,
                         TerminalOutput { out += it },
-                        SetupRecovery(TerminalOutput { out += it }, StreamTerminal { false }),
+                        ChoicePrompt(TerminalOutput { out += it }, { false }),
                         managed,
                     ),
                     agyCheck = SetupAgyCheck(
@@ -211,7 +214,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
         val mdmBody = """{"error":"$mdmPath exists: a managed configuration decides"}"""
         withMockDesktopServer(status = 409, responseBody = mdmBody) { portEnv ->
             val out = mutableListOf<String>()
-            val recovery = SetupRecovery(TerminalOutput { out += it }, StreamTerminal { true }) { "1" }
+            val recovery = ChoicePrompt(TerminalOutput { out += it }, { true }) { "1" }
             val cmd = desktopCommandWith(portEnv, out, recovery)
             assertEquals(1, cmd.run(listOf("on", "--yes")), out.toString())
             assertTrue(out.any { "including side-by-side profiles" in it }, out.toString())
@@ -219,7 +222,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
             assertFalse(out.any { "Launch isolated side-by-side" in it }, out.toString())
 
             val pathOut = mutableListOf<String>()
-            val showPath = SetupRecovery(TerminalOutput { pathOut += it }, StreamTerminal { true }) { "2" }
+            val showPath = ChoicePrompt(TerminalOutput { pathOut += it }, { true }) { "2" }
             val pathCmd = desktopCommandWith(portEnv, pathOut, showPath)
             assertEquals(1, pathCmd.run(listOf("on", "--yes")), pathOut.toString())
             assertTrue(pathOut.any { mdmPath in it }, pathOut.toString())
@@ -245,7 +248,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
             assertTrue(it.install() is SeatdInstaller.Result.Installed)
         }
         var enabled = false
-        val recovery = SetupRecovery(TerminalOutput { said.appendLine(it) }, StreamTerminal { false })
+        val recovery = ChoicePrompt(TerminalOutput { said.appendLine(it) }, { false })
         val step = SetupUpdateDesktop(
             frame = prompts.frame,
             seatd = SetupSeatd(prompts, env, seatd),
@@ -291,7 +294,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
         val body = """{"code":"no_provider","error":"No local provider; run splice setup"}"""
         withMockDesktopServer(status = 409, responseBody = body) { portEnv ->
             val out = mutableListOf<String>()
-            val recovery = SetupRecovery(TerminalOutput { out += it }, StreamTerminal { true }) { error("no menu") }
+            val recovery = ChoicePrompt(TerminalOutput { out += it }, { true }) { error("no menu") }
             val cmd = desktopCommandWith(portEnv, out, recovery)
             assertEquals(1, cmd.run(listOf("on", "--yes")), out.toString())
             assertTrue(out.any { "splice setup" in it }, out.toString())
@@ -303,7 +306,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
         val out = mutableListOf<String>()
         val err = mutableListOf<String>()
         val answers = ArrayDeque(listOf("1", "2"))
-        val recovery = SetupRecovery(TerminalOutput { out += it }, StreamTerminal { true }) { answers.removeFirst() }
+        val recovery = ChoicePrompt(TerminalOutput { out += it }, { true }) { answers.removeFirst() }
         var terminalLaunched = false
         val sideBySide = SideBySideDesktop(
             env = env,
@@ -430,7 +433,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
     private fun desktopCommandWith(
         portEnv: EnvReader,
         out: MutableList<String>,
-        recovery: SetupRecovery,
+        recovery: ChoicePrompt,
     ): DesktopCommand {
         val seatd = SeatdRehearsal(portEnv).installer().also {
             if (it.installed() == null) assertTrue(it.install() is SeatdInstaller.Result.Installed)

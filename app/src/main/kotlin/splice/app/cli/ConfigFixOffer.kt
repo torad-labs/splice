@@ -8,19 +8,14 @@ import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.TopologyRefusal
-import splice.storage.io.SecureFile
 import splice.storage.process.ProcessRunner
 import splice.topology.ConfigFindings
 import splice.topology.ConfigRead
-import splice.topology.TopologyBackupName
+import splice.topology.TopologyBackup
 import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths
 import java.nio.file.Files
 import java.nio.file.Path
-import java.time.Instant
-
-// why: the same twelve hex characters the console writer names its backups with (TopologyBackupName).
-private const val BACKUP_HASH_LENGTH = 12
 
 internal class ConfigFixOffer(
     private val env: EnvReader = EnvReader(System::getenv),
@@ -94,21 +89,12 @@ internal class ConfigFixOffer(
                     is ConfigRead.Ready -> if (advisory) read.warnings else emptyList()
                 }
             },
-            { source -> backup(source) },
+            { source -> TopologyBackup(backups).of(source) },
             advisory,
         )
 
     /** The topology's directory, where a head's relative system_prompt_file is read, as boot reads it. */
     private fun configDir(): Path = TopologyLoader.configPath(env).toAbsolutePath().let { it.parent ?: it }
-
-    private fun backup(source: Path): Path {
-        val bytes = Files.readAllBytes(source)
-        val hash = TopologyLoader.sha256Hex(bytes).take(BACKUP_HASH_LENGTH)
-        val _ = SecureFile.ownerOnlyDirectory(backups)
-        val copy = backups.resolve(TopologyBackupName.of(source, Instant.now(), hash))
-        SecureFile.writeAtomic0600(copy, bytes.toString(Charsets.UTF_8))
-        return copy
-    }
 }
 
 /** Reads replies from the terminal and runs $VISUAL or $EDITOR on the file. */

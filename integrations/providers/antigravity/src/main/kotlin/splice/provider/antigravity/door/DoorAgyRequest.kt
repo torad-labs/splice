@@ -9,7 +9,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.JsonScalars
-import splice.core.util.JsonWire
 import splice.provider.antigravity.AgyPromptBudget
 import java.util.UUID
 
@@ -198,8 +197,7 @@ internal object DoorAgyRequestParser {
 
     private fun formatToolUse(block: JsonObject): String? {
         val name = JsonScalars.str(block, ASK_NAME)?.takeIf { it.isNotEmpty() } ?: return null
-        val input = (block["input"] as? JsonObject)?.let(JsonWire::string) ?: "{}"
-        return "[Tool $name: ${budget.sliceChars(input, MAX_TOOL_INPUT_CHARS)}]"
+        return budget.toolCallLine(name, block["input"] as? JsonObject)
     }
 
     private fun formatHistoricalDocument(block: JsonObject): String {
@@ -235,9 +233,6 @@ private const val BLOCK_TOOL_USE = "tool_use"
 private const val BLOCK_TOOL_RESULT = "tool_result"
 private const val BLOCK_IMAGE = "image"
 private const val BLOCK_DOCUMENT = "document"
-
-// why: caps replayed historical tool_use input snippets so one large Write/Edit does not consume the 192 KB handoff.
-private const val MAX_TOOL_INPUT_CHARS = 4_000
 
 // why: caps replayed historical tool_result snippets when re-seeding a fresh agy session after eviction.
 private const val MAX_RESULT_CHARS = 2_000

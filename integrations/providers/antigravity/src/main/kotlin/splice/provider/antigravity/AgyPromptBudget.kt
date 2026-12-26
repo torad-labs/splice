@@ -3,8 +3,10 @@
 package splice.provider.antigravity
 
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import splice.core.util.JsonScalars
+import splice.core.util.JsonWire
 
 /** The sole ACP method literal for sending a prompt, guarded by `kt-agy-prompt-single-author`. */
 internal const val SESSION_PROMPT_METHOD: String = "session/prompt"
@@ -51,6 +53,10 @@ internal class AgyPromptBudget(
         return text.substring(0, end) + marker
     }
 
+    /** One earlier tool call as a handoff tells it, its arguments cut to [MAX_TOOL_INPUT_CHARS]. */
+    fun toolCallLine(name: String, input: JsonObject?): String =
+        "[Tool $name: ${sliceChars(input?.let(JsonWire::string) ?: "{}", MAX_TOOL_INPUT_CHARS)}]"
+
     /** Slices [text] so the returned string (including [marker] when cut) is at most [maxBytes] UTF-8 bytes. */
     fun clipUtf8(text: String, maxBytes: Int, marker: String = TRUNCATED_MARKER): String {
         val encoded = text.encodeToByteArray()
@@ -88,6 +94,9 @@ internal class AgyPromptBudget(
 }
 
 private const val TRUNCATED_MARKER = "… [truncated]"
+
+// why: bounds one earlier tool call's arguments so a large Write/Edit does not consume the 192 KB handoff.
+private const val MAX_TOOL_INPUT_CHARS = 4_000
 
 // why: agy clips its wrapped USER_REQUEST at 192,000 UTF-8 bytes.
 private const val AGY_WRAPPED_USER_BYTES = 192_000L

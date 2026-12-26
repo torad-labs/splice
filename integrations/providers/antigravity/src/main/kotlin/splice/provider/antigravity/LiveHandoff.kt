@@ -9,7 +9,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
-import splice.core.util.JsonWire
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -155,8 +154,7 @@ internal class LiveHandoff {
                     if (name.isEmpty()) {
                         null
                     } else {
-                        val rawInput = input?.let(JsonWire::string) ?: "{}"
-                        "[Tool $name: ${budget.sliceChars(rawInput, MAX_TOOL_INPUT_CHARS)}]"
+                        budget.toolCallLine(name, input)
                     }
                 }
                 else -> null
@@ -168,6 +166,3 @@ internal class LiveHandoff {
 
 private const val HANDOFF_HEADER = "Conversation so far before switching to Gemini:\n\n"
 private const val SUMMARY_ENTRY_PREFIX = "User: This session is being continued from a previous conversation"
-
-// why: bounds individual pre-switch tool call JSON arguments so one large Write/Edit does not consume the 192 KB handoff.
-private const val MAX_TOOL_INPUT_CHARS = 4_000

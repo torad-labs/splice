@@ -24,6 +24,7 @@ export function inventory(tasks: string[], platform: Platform): JourneyCase[] {
     cases.push({ id, platform, isolation, expected, seed });
   if (tasks.includes(":envE2eMatrix")) {
     add("H1a", "packaged", "CLI and Console keys follow the selected topology");
+    add("H1a.recut", "packaged", "verified recut refreshes consented seatd once");
     add("H5a", "packaged", "Desktop changes survive relaunch and undo preserves neighbors");
     for (const home of ["blank", "explicit"]) add("H5a.codex-" + home, "packaged", "peer uses selected home");
   }

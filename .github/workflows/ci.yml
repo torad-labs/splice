@@ -94,6 +94,7 @@ jobs:
       # A partial rerun keeps these outputs; rerunning plan starts a fresh artifact namespace.
       attempt: ${{ github.run_attempt }}
       matrix: ${{ steps.plan.outputs.matrix }}
+      macos: ${{ steps.plan.outputs.macos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -118,6 +119,7 @@ jobs:
           path: |
             .ci/plan.json
             .ci/empty/
+            .ci/plugins/
           include-hidden-files: true
           retention-days: 1
           if-no-files-found: error
@@ -135,11 +137,11 @@ jobs:
         with:
           persist-credentials: false
           # Attribution reads ancestry; retain the release rehearsal's existing checkout too.
-          fetch-depth: ${{ (matrix.worker == 'source' || matrix.worker == 'rehearsal') && '0' || '1' }}
+          fetch-depth: ${{ (matrix.worker == 'direct' || matrix.worker == 'rehearsal' || (matrix.worker == 'source' && github.event_name != 'pull_request')) && '0' || '1' }}
       - uses: ./.github/actions/ci-setup
         with:
           browser: ${{ matrix.worker == 'browser' || matrix.worker == 'rehearsal' || matrix.browser }}
-          sandbox: ${{ matrix.worker == 'packaged' || matrix.worker == 'rehearsal' }}
+          sandbox: ${{ startsWith(matrix.worker, 'packaged') || matrix.worker == 'rehearsal' }}
           cache-write: ${{ github.ref == 'refs/heads/main' && matrix.worker == 'source' }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: matrix.worker == 'native'
@@ -206,8 +208,7 @@ jobs:
     if: needs.platforms.outputs.macos != '[]'
     strategy:
       fail-fast: false
-      matrix:
-        lane: ${{ fromJSON(needs.platforms.outputs.macos) }}
+      matrix: ${{ fromJSON(needs.plan.outputs.macos) }}
     runs-on: macos-15
     # A main run takes 19 to 26 minutes on a normal day.
     timeout-minutes: 45
@@ -239,25 +240,27 @@ jobs:
       - name: verify stock Bash
         run: /bin/bash -c 'test "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" = 3.2'
       - name: portable process and hook tests
-        if: matrix.lane != 'packaged'
+        if: matrix.lane == 'portable' || matrix.lane == 'all'
         run: |
-          ./gradlew :integrations-storage:test --tests splice.storage.process.LaunchOwnersTest
-          ./gradlew :features-sessions:test --tests splice.sessions.registry.ProcessEnvironmentTest
-          # The /login hook's tests run the generated scripts with the `bash` on PATH: /bin first makes that the stock
-          # 3.2 the step above checked, which is what `#!/usr/bin/env bash` finds on a Mac with nothing added.
-          PATH="/bin:$PATH" ./gradlew :integrations-claude-code:test --tests splice.client.login.LoginHookScriptSafetyTest
-          ./gradlew :app:test --tests splice.app.cli.CommandParserTest
-          # The MCP host stops its child processes with signals and a shared grace period, and a Mac has no systemd unit to
-          # hold them: these tests start real child processes and check each one is signalled and gone.
-          ./gradlew :integrations-mcp:test --tests splice.control.mcp.McpHostLifecycleTest
+          # Keep stock Bash for the login hook while sharing one Gradle task graph.
+          PATH="/bin:$PATH" ./gradlew \
+            :integrations-storage:test --tests splice.storage.process.LaunchOwnersTest \
+            :features-sessions:test --tests splice.sessions.registry.ProcessEnvironmentTest \
+            :integrations-claude-code:test --tests splice.client.login.LoginHookScriptSafetyTest \
+            :app:test --tests splice.app.cli.CommandParserTest \
+            :integrations-mcp:test --tests splice.control.mcp.McpHostLifecycleTest
       - name: build daemon for the convention matrix and packaged journeys
+        if: matrix.lane != 'portable' || matrix.convention
         run: ./gradlew :app:shadowJar
       - name: launcher ownership across exec
-        if: matrix.lane != 'portable'
+        if: matrix.lane == 'packaged' || matrix.lane == 'all'
         run: bun test tools/e2e/test/launch-owner.test.ts
+      # The PR matrix worker already runs both files with per-cell receipts.
       - name: pairwise convention and drift matrix
+        if: matrix.convention
         run: bun test tools/e2e/test/pict-generator.test.ts tools/e2e/test/convention-matrix.test.ts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: matrix.lane != 'portable'
         with:
           name: ci-plan-${{ needs.plan.outputs.attempt }}
           path: .ci
@@ -271,19 +274,20 @@ jobs:
         if: matrix.lane != 'portable'
         env:
           SPLICE_E2E_DISPOSABLE_MACOS: '1'
-        run: bun tools/gate ci worker macos
+          WORKER: ${{ matrix.worker }}
+        run: bun tools/gate ci worker "$WORKER"
       - name: Keep macOS journey results
         if: ${{ !cancelled() && matrix.lane != 'portable' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ci-receipt-${{ needs.plan.outputs.attempt }}-macos
+          name: ci-receipt-${{ needs.plan.outputs.attempt }}-${{ matrix.worker }}
           overwrite: ${{ github.run_attempt != needs.plan.outputs.attempt }}
-          path: .ci/out/macos/
+          path: .ci/out/${{ matrix.worker }}/
           include-hidden-files: true
           retention-days: 1
           if-no-files-found: error
       - name: packaged daemon conformance
-        if: matrix.lane != 'portable'
+        if: matrix.lane == 'packaged' || matrix.lane == 'all'
         run: |
           mkdir -p test-results
           bun tools/e2e conformance --artifact app/build/libs/app-all.jar --json test-results/macos-conformance.json
@@ -291,7 +295,7 @@ jobs:
       # folders, where /usr/bin/java is the stub that asks to install Java. It takes a Java 21 the Mac has, or downloads
       # Temurin's, and splice runs on it.
       - name: installer on a Mac with no Java on PATH
-        if: matrix.lane != 'portable'
+        if: matrix.lane == 'packaged' || matrix.lane == 'all'
         run: |
           work="$(mktemp -d)"
           mkdir "$work/home"

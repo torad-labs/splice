@@ -499,6 +499,8 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
 
   const env = (extra: Record<string, string> = {}): Record<string, string> => {
     const jvmProps = [
+      // Short-lived fixture JVMs finish before optimizing compilation pays back.
+      "-XX:TieredStopAtLevel=1",
       "-Djdk.console=java.base",
       `-Duser.home=${box.home}`,
       ...(r2.seatdPinFile ? [`-Dsplice.seatdPinFile=${r2.seatdPinFile}`] : []),

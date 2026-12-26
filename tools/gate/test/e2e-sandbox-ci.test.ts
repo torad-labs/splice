@@ -50,7 +50,7 @@ describe("e2eFullMatrix CI routing and zero-override sandbox prerequisites", () 
     const ci = Bun.YAML.parse(readFileSync(join(repoRoot, ".github/workflows/ci.yml"), "utf8")) as Workflow;
     const workerSteps = ci.jobs?.workers?.steps ?? [];
     const setupStep = workerSteps.find((s) => s.uses === "./.github/actions/ci-setup");
-    expect(setupStep?.with?.sandbox).toBe("${{ matrix.worker == 'packaged' || matrix.worker == 'rehearsal' }}");
+    expect(setupStep?.with?.sandbox).toBe("${{ startsWith(matrix.worker, 'packaged') || matrix.worker == 'rehearsal' }}");
 
     const action = Bun.YAML.parse(
       readFileSync(join(repoRoot, ".github/actions/ci-setup/action.yml"), "utf8"),
@@ -63,7 +63,7 @@ describe("e2eFullMatrix CI routing and zero-override sandbox prerequisites", () 
     expect(sandboxInstall!.if).toContain("inputs.sandbox == 'true'");
 
     const macSteps = ci.jobs?.macos?.steps ?? [];
-    const macDisposable = macSteps.find((s) => s.run === "bun tools/gate ci worker macos");
+    const macDisposable = macSteps.find((s) => s.run === 'bun tools/gate ci worker "$WORKER"');
     const mac = partitionGraph([{ path: ":e2eFullMatrix", kind: "ladder", deps: [], actions: true }], [], 1)
       .workers.find(worker => worker.id === "macos");
     expect(mac?.direct).toContain("e2eFullMatrix");

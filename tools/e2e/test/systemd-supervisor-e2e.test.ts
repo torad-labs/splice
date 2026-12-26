@@ -2,7 +2,7 @@
 // a full service replacement is not rolling handover, and a recut is not a published predecessor.
 import { afterAll, beforeAll, test } from "bun:test";
 import { assertCiIsolationPrerequisites, detectLinuxCapabilities } from "../src/matrix/cell-runner.ts";
-import { journey, unavailable } from "../src/matrix/journey-results.ts";
+import { journey, ownsJourney, unavailable } from "../src/matrix/journey-results.ts";
 import { SupervisorCells, hubPair, type CellOptions } from "./systemd-cell.ts";
 import { previousStableDir } from "./systemd-releases.ts";
 
@@ -19,6 +19,7 @@ beforeAll(() => {
 afterAll(() => cells?.cleanup(), 60_000);
 
 function scenario(id: string, title: string, script: string, options: CellOptions = {}, missing?: string) {
+  if (!ownsJourney(id)) return;
   const reason = supported ? missing : "Requires Linux bubblewrap, private network, systemd --user and D-Bus";
   if (reason && process.platform === "linux") unavailable(id, isolation, reason);
   test.skipIf(Boolean(reason))(id + " " + title, async () => {

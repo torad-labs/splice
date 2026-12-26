@@ -1,3 +1,5 @@
+import { macMatrix, splitJourneys, shardCommand } from "./journey-shards.ts";
+import { platformLanes } from "./platforms.ts";
 import { randomUUID } from "node:crypto";
 import { artifactHashes, readJourneyResults, type JourneyContext } from "../../../e2e/src/matrix/journey-results.ts";
 import { jarFingerprint } from "../../../e2e/test/recut-rehearsal.ts";
@@ -12,7 +14,7 @@ import { CONSOLE_JVM, hasConsoleJvm } from "../lib/console-assets.ts";
 import { layout } from "../lib/repo.ts";
 import { runUnderSlot } from "../lib/slot.ts";
 import { files, hash, json, safePath, save } from "./files.ts";
-import { JVM_SHARDS, partitionGraph, joinReceipts, verifyReceipts, type Plan, type Receipt, type TaskNode } from "./plan.ts";
+import { JVM_SHARDS, PR_JVM_SHARDS, partitionGraph, joinReceipts, verifyReceipts, type Plan, type Receipt, type TaskNode } from "./plan.ts";
 
 interface CandidatePlan extends Plan { candidate: string; digest: string; main: boolean; graph: TaskNode[]; consoleJvm: boolean; }
 interface FileRecord { path: string; hash: string; }
@@ -33,7 +35,15 @@ const sha = () => {
   if (result.exitCode !== 0) throw new Error("Cannot bind candidate");
   return result.stdout.toString().trim();
 };
-const gradle = (args: string[], env: Record<string,string> = {}) => runUnderSlot({ layout: layout(), label: "ci-partition", args: ["--no-build-cache", "--no-configuration-cache", "--console=plain", "--continue", ...args], env: { ...env, SPLICE_CI_ROOT: root() } });
+// The PR dry run builds the plugins. Workers get only that plan-local cache, never cached checks.
+const gradle = (args: string[], env: Record<string,string> = {}) => runUnderSlot({
+  layout: layout(), label: "ci-partition",
+  args: [process.env.GITHUB_EVENT_NAME === "pull_request" ? "--build-cache" : "--no-build-cache", "--no-configuration-cache", "--console=plain", "--continue",
+    ...(env.SPLICE_CI_GRAPH && process.env.GITHUB_EVENT_NAME === "pull_request"
+      ? ["-Dorg.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m -XX:TieredStopAtLevel=1",
+         "-Pkotlin.daemon.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m -XX:TieredStopAtLevel=1"] : []), ...args],
+  env: { ...env, SPLICE_CI_ROOT: root() },
+});
 function stagedAssets(): StagedAssets | undefined {
   const raw = process.env.SPLICE_CI_STAGED;
   if (!raw) {
@@ -68,7 +78,14 @@ export async function prepare(base?: string): Promise<number> {
   // Included-build tasks are a separate Gradle graph, not root subproject nodes.
   const external = main ? ["build-logic:test", "build-logic:detekt", "build-logic:ktlintCheck"] : tasks.filter((task) => task.startsWith("build-logic:"));
   const consoleJvm = hasConsoleJvm(tasks);
-  const plan = partitionGraph(graph, scope?.direct.map((leg) => leg.task) ?? [], JVM_SHARDS, consoleJvm ? new Set([":app:test"]) : undefined, main);
+  const plan = partitionGraph(graph, scope?.direct.map((leg) => leg.task) ?? [], main ? JVM_SHARDS : PR_JVM_SHARDS, consoleJvm ? new Set([":app:test"]) : undefined, main);
+  if (!main) {
+    splitJourneys(plan);
+    // Direct legs have no Gradle prerequisites. In run 51905145678 they added
+    // another 75 seconds after the source worker finished its last Gradle task.
+    const source = plan.workers.find(w => w.id === "source")!;
+    if (source.direct.length) plan.workers.push({ id: "direct", tasks: [], direct: source.direct.splice(0) });
+  }
   plan.workers.find((worker) => worker.id === "source")!.tasks.push(...external);
   if (changed === undefined || changed.some(rehearsalInput)) plan.workers.push({ id: "rehearsal", tasks: [], direct: [] });
   const staged = stagedAssets();
@@ -84,12 +101,13 @@ export async function prepare(base?: string): Promise<number> {
   }
   rmSync(empty, { recursive: true, force: true });
   for (const worker of plan.workers.filter((entry) => !active.includes(entry))) save(join(root(), ".ci", "empty", worker.id, "receipt.json"), { ...worker, worker: worker.id, candidate: body.candidate, plan: bound.digest, ok: true, files: [] });
-  const include = active.filter(w => w.id !== "macos").map(({ id, cases }) => ({
+  const include = active.filter(w => !w.id.startsWith("macos")).map(({ id, cases }) => ({
     worker: id,
     previous: cases?.some(c => c.id === "H6a") ?? false,
     browser: cases?.some(c => c.isolation === "browser") ?? false,
   }));
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `matrix=${JSON.stringify({ include })}\n`);
+  const macos = macMatrix(platformLanes(changed).macos, active);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `macos=${JSON.stringify(macos)}\nmatrix=${JSON.stringify({ include })}\n`);
   console.log(JSON.stringify({ workers: active.map((worker) => worker.id), selectedTasks: graph.length, obligations: plan.obligations.length }));
   if (staged) {
     const supported = new Set<string>(Object.values(hostJar));
@@ -101,7 +119,7 @@ export async function prepare(base?: string): Promise<number> {
 }
 
 function journeyContext(plan: CandidatePlan, worker: string, hub: boolean): JourneyContext {
-  const platform = worker === "macos" ? "darwin" : "linux";
+  const platform = worker.startsWith("macos") ? "darwin" : "linux";
   if (process.platform !== platform || process.arch !== (platform === "linux" ? "x64" : "arm64")) {
     throw new Error(`Unsupported host for ${worker} journeys: ${process.platform}/${process.arch}`);
   }
@@ -138,14 +156,20 @@ export async function execute(id: string): Promise<number> {
       // and a Mac's native installer is the one a person runs: none of them may be the source tree's or another build's.
       if (plan.staged) verifyArtifacts(worker, artifactHashes(context), plan.staged);
       env.SPLICE_CI_JOURNEYS = JSON.stringify(context);
+      if (id.startsWith("packaged-")) {
+        const rows = readLadder(root()).filter(row => worker.tasks.includes(":" + row.task) &&
+          ["envE2eMatrix", "e2eFullMatrix"].includes(row.task));
+        env.SPLICE_CI_COMMANDS = JSON.stringify(Object.fromEntries(rows.map(row =>
+          [row.task, shardCommand(worker, row.task, row.command)])));
+      }
     }
-    if (id === "macos") {
+    if (id.startsWith("macos")) {
       // The disposable job already built the jar. Use the selected ladder commands, excluding
       // the Linux user-manager fixture rather than treating its skips as macOS successes.
       for (const name of worker.direct) {
         const row = readLadder(root()).find(leg => leg.task === name);
         if (!row) throw new Error(`Unknown macOS journey leg ${name}`);
-        const args = row.command.filter(arg => !arg.endsWith("/systemd-supervisor-e2e.test.ts"));
+        const args = shardCommand(worker, name, row.command);
         const child = Bun.spawn(args, { cwd: root(), env: { ...Bun.env, ...env }, stdout: "inherit", stderr: "inherit" });
         if (await child.exited !== 0) rc = 1;
       }
@@ -185,7 +209,7 @@ export async function execute(id: string): Promise<number> {
     ok = rc === 0;
     return rc;
   } finally {
-    const reportFiles = id === "macos" ? [] : plan.graph.filter((task) => task.kind === "test").flatMap((task) => {
+    const reportFiles = id.startsWith("macos") ? [] : plan.graph.filter((task) => task.kind === "test").flatMap((task) => {
       // Actual report directories are exported by Gradle, not inferred from module names.
       const extra = task as TaskNode & { reports?: string };
       return extra.reports ? files(safePath(root(), extra.reports)).filter((file) => file.endsWith(".xml")) : [];

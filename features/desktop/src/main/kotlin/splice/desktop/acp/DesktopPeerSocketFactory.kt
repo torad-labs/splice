@@ -7,7 +7,6 @@ package splice.desktop.acp
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
@@ -47,13 +46,11 @@ private const val ACP_PEER_TOKEN_BYTES = 16
 private const val ACP_PEER_CONNECTIONS = 4
 private const val ACP_SESSIONS_DIR = "sessions"
 private const val ACP_RUNTIME_DIR_ENV = "XDG_RUNTIME_DIR"
-private const val ACP_CLOSED_REASON = "session closed"
 
-/** Optional overrides for [DesktopPeerSocketFactory]: custom runtime socket dir, receipt store, and delivery timeout. */
+/** Optional overrides for [DesktopPeerSocketFactory]: custom runtime socket dir and receipt store. */
 public data class DesktopPeerSocketConfig(
     public val runtimeOverride: Path? = null,
     public val receiptStore: DesktopPeerReceiptStore? = null,
-    public val deliveryTimeoutMs: Long? = null,
 )
 
 /** Opens in-process UDS peer inboxes for `splice desktop acp` sessions. */
@@ -83,13 +80,12 @@ public class DesktopPeerSocketFactory(
         if (!writeKeyOrCleanup(registryFiles, sessionsDir, self, bound, token)) return null
         val registryDirs = listOf(sessionsDir, UserHome.claudeDir(env).resolve(ACP_SESSIONS_DIR)).distinct()
         val outbox = PeerNoteSocket(io, user = user, registryDirs = registryDirs)
-        val messages = Channel<DesktopPeerMessage>(Channel.UNLIMITED)
         val context = AcpPeerContext(
             token = token,
             user = user,
             sender = PeerSender(bound.socket.toString(), sessionId),
             outbox = outbox,
-            messages = messages,
+            queue = DesktopPeerQueue(io, log),
             io = io,
             log = log,
         )
@@ -101,9 +97,8 @@ public class DesktopPeerSocketFactory(
             registryFiles = registryFiles,
             pidDomain = self.pidDomain,
             procStart = self.procStart,
-            deliveryTimeoutMs = config.deliveryTimeoutMs,
         )
-        return LiveDesktopPeerInbox(target, messages, context, receipts, scope)
+        return LiveDesktopPeerInbox(target, context, receipts, scope)
     }
 
     private fun writeKeyOrCleanup(
@@ -158,12 +153,10 @@ private data class PeerSocketTarget(
     val registryFiles: PeerRegistryFiles,
     val pidDomain: String?,
     val procStart: String?,
-    val deliveryTimeoutMs: Long? = null,
 )
 
 private class LiveDesktopPeerInbox(
     private val target: PeerSocketTarget,
-    private val messages: Channel<DesktopPeerMessage>,
     private val context: AcpPeerContext,
     private val receipts: AcpReceiptSink?,
     scope: CoroutineScope,
@@ -177,7 +170,7 @@ private class LiveDesktopPeerInbox(
 
     override val procStart: String? get() = target.procStart
 
-    override val incoming: ReceiveChannel<DesktopPeerMessage> get() = messages
+    override val incoming: ReceiveChannel<DesktopPeerMessage> get() = context.queue.incoming
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
@@ -187,11 +180,7 @@ private class LiveDesktopPeerInbox(
             "desktop.peer.close_socket",
             context.log,
         )
-        messages.close()
-        while (true) {
-            val queued = messages.tryReceive().getOrNull() ?: break
-            queued.expire(ACP_CLOSED_REASON)
-        }
+        context.queue.close()
         HandledFailures.recordResult(
             Cancellables.runCatchingCleanup {
                 target.registryFiles.removeKey(target.sessionsDir, target.pid, target.bound.socket)
@@ -221,10 +210,7 @@ private class LiveDesktopPeerInbox(
                 }
                 launch {
                     try {
-                        val conn = target.deliveryTimeoutMs?.let {
-                            DesktopPeerConnection(channel, context, receipts, it)
-                        } ?: DesktopPeerConnection(channel, context, receipts)
-                        conn.serve()
+                        DesktopPeerConnection(channel, context, receipts).serve()
                     } finally {
                         HandledFailures.recordResult(
                             Cancellables.runCatchingCleanup { channel.close() },

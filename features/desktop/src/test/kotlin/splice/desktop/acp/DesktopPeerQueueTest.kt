@@ -1,0 +1,90 @@
+// What a sender is told of a message to a Desktop Antigravity session: nothing but `delivered` when the session takes
+// it at once, `held` and then its end when it waits, and a refusal at once when too many wait already.
+package splice.desktop.acp
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import splice.core.util.LogSink
+import splice.provider.antigravity.peer.DesktopPeerOutcome
+import splice.sessions.peer.store.DeliveryStatus
+
+class DesktopPeerQueueTest {
+    private val queue = DesktopPeerQueue(Dispatchers.IO, LogSink {})
+
+    /** One sender, and what it was told, in order. */
+    private class Sender : AcpPeerReceipt {
+        private val told = Channel<Pair<DeliveryStatus, String?>>(Channel.UNLIMITED)
+
+        override suspend fun tell(status: DeliveryStatus, detail: String?) {
+            told.send(status to detail)
+        }
+
+        suspend fun next(): Pair<DeliveryStatus, String?> = withTimeout(WAIT_MS) { told.receive() }
+
+        /** What it was told by now. */
+        fun now(): Pair<DeliveryStatus, String?>? = told.tryReceive().getOrNull()
+    }
+
+    @Test
+    fun `a message the session takes at once is only delivered`() = runBlocking {
+        val sender = Sender()
+        queue.add("hello", sender)
+        queue.incoming.receive().outcome.complete(DesktopPeerOutcome.Delivered)
+        assertEquals(DeliveryStatus.DELIVERED to null, sender.next())
+    }
+
+    @Test
+    fun `a message that waits is held, then delivered`() = runBlocking {
+        val sender = Sender()
+        queue.add("hello", sender)
+        val (status, why) = sender.next()
+        assertEquals(DeliveryStatus.HELD, status)
+        assertTrue("busy" in why.orEmpty(), why)
+        queue.incoming.receive().outcome.complete(DesktopPeerOutcome.Delivered)
+        assertEquals(DeliveryStatus.DELIVERED to null, sender.next())
+    }
+
+    @Test
+    fun `one message past the most that wait is refused at once, and there is room again when one was taken`() =
+        runBlocking {
+            val waiting = List(MOST) { Sender() }
+            waiting.forEach { queue.add("hello", it) }
+            val refused = Sender()
+            queue.add("one too many", refused)
+            val (status, why) = checkNotNull(refused.now()) { "it is told before anything else happens" }
+            assertEquals(DeliveryStatus.REFUSED, status)
+            assertTrue("$MOST messages already wait" in why.orEmpty(), why)
+
+            queue.incoming.receive().outcome.complete(DesktopPeerOutcome.Delivered)
+            val next = Sender()
+            queue.add("now there is room", next)
+            assertEquals(DeliveryStatus.HELD, next.next().first)
+        }
+
+    @Test
+    fun `when the session ends every sender still waiting has been told before the process may go`() = runBlocking {
+        val senders = List(MOST) { Sender() }
+        senders.forEach { queue.add("hello", it) }
+        senders.forEach { assertEquals(DeliveryStatus.HELD, it.next().first) }
+        queue.close()
+        senders.forEach { sender ->
+            val (status, why) = checkNotNull(sender.now()) { "told by the time the queue is closed" }
+            assertEquals(DeliveryStatus.DROPPED, status)
+            assertTrue("the session ended" in why.orEmpty(), why)
+        }
+        val late = Sender()
+        queue.add("too late", late)
+        assertEquals(DeliveryStatus.DROPPED, checkNotNull(late.now()).first)
+    }
+}
+
+// How many messages may wait for one session.
+private const val MOST = 100
+
+// The longest a sender's next word is waited for.
+private const val WAIT_MS = 10_000L

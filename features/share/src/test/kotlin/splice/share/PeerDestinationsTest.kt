@@ -11,6 +11,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -87,6 +88,7 @@ internal class PeerDestinationsTest {
         val reply = TailnetPeerClient(Dispatchers.IO, lan).send("build-box", 1, buildJsonObject { put("to", "x") })
         val unavailable = assertInstanceOf(TailnetPeerReply.Unavailable::class.java, reply)
         assertEquals(503, unavailable.status)
+        assertFalse(unavailable.sent, "nothing went out, so nothing can have arrived")
         assertTrue(unavailable.reason.contains("build-box resolves to no tailnet address here"), unavailable.reason)
     }
 

@@ -1,6 +1,7 @@
 // Integration tests for Desktop Antigravity's in-process peer UDS inbox (DesktopPeerSocketFactory + DesktopAcp) and
 // automatic outbound peer identity (DesktopPeerIdentity). Exercises real Unix domain sockets, key files, SO_PEERCRED,
-// SessionRegistry discovery, PeerNoteSocket delivery, PeerWire receipts (delivered / denied / dropped), and cleanup.
+// SessionRegistry discovery, PeerNoteSocket delivery, PeerWire receipts (held / delivered / denied / dropped), and
+// cleanup.
 package splice.setup.acp
 
 import com.sun.net.httpserver.HttpServer
@@ -103,7 +104,7 @@ class DesktopPeerInboxTest {
                     RouteOfPid { SessionRoute.Direct },
                     clock = WallClock { 1_795_300_000_000L },
                 ).read().single { it.sessionId == "s-peer-1" }
-                val receiptJob = scope.async(Dispatchers.IO) { readOneReceipt(sender.channel) }
+                val receiptJob = scope.async(Dispatchers.IO) { readEnd(sender.channel) }
                 val outbox = PeerNoteSocket(Dispatchers.IO, registryDirs = listOf(env.sessionsDir))
                 val outcome = outbox.send(
                     discovered,
@@ -171,7 +172,7 @@ class DesktopPeerInboxTest {
                     RouteOfPid { SessionRoute.Direct },
                     clock = WallClock { 1_795_300_000_000L },
                 ).read().single()
-                val receiptJob = scope.async(Dispatchers.IO) { readOneReceipt(sender.channel) }
+                val receiptJob = scope.async(Dispatchers.IO) { readEnd(sender.channel) }
                 val outbox = PeerNoteSocket(Dispatchers.IO, registryDirs = listOf(env.sessionsDir))
                 val out = outbox.send(
                     discovered,
@@ -185,6 +186,43 @@ class DesktopPeerInboxTest {
             val dropped = runBlocking { withTimeout(5_000L) { receipt.await() } }
             assertEquals(DeliveryStatus.DROPPED, dropped.status)
             assertEquals("msg-drop-1", dropped.origMsgId)
+        } finally {
+            sender.close()
+        }
+    }
+
+    @Test
+    fun `a message sent while agy answers is held, and its sender told when the session ends without taking it`() {
+        val env = sessionLayout("busy")
+        val sender = bindSender(env, 999007L, "peer-busy-test-token")
+        val working = """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-peer-1","update":""" +
+            """{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Working"}}}}"""
+        try {
+            runSession(SessionSpec("$opened\nread l; echo '$working'\nread l", env)) { scope ->
+                send(INIT_REQUEST)
+                next { it.str("type") == "control_response" }
+                send(
+                    """{"type":"user","message":{"role":"user","content":"work"},"parent_tool_use_id":null,""" +
+                        """"uuid":"u-1"}""",
+                )
+                next { it.str("type") == "stream_event" }
+                val target = SessionRegistry(
+                    env.sessionsDir,
+                    RouteOfPid { SessionRoute.Direct },
+                    clock = WallClock { 1_795_300_000_000L },
+                ).read().single()
+                val held = scope.async(Dispatchers.IO) { readOneReceipt(sender.channel) }
+                val outbox = PeerNoteSocket(Dispatchers.IO, registryDirs = listOf(env.sessionsDir))
+                val from = PeerSender(sender.socket.toString(), "walk-a")
+                val sent = outbox.send(target, "wait for me", from, "msg-busy-1")
+                assertEquals(SendOutcome.Submitted("msg-busy-1"), sent)
+                assertEquals(DeliveryStatus.HELD, held.await().status)
+            }
+            // The session has ended: its last receipt went out before it did, and waits on the sender's socket.
+            val end = readOneReceipt(sender.channel)
+            assertEquals(DeliveryStatus.DROPPED, end.status)
+            assertEquals("msg-busy-1", end.origMsgId)
+            assertTrue("the session ended" in end.detail.orEmpty(), end.detail)
         } finally {
             sender.close()
         }
@@ -348,6 +386,10 @@ class DesktopPeerInboxTest {
             else -> null
         }
     }
+
+    /** The receipt that says how the message ended, past a `held` one that a slow machine may bring first. */
+    private fun readEnd(server: ServerSocketChannel): InboundFrame.Receipt =
+        generateSequence { readOneReceipt(server) }.first { it.status != DeliveryStatus.HELD }
 
     private fun readOneReceipt(server: ServerSocketChannel): InboundFrame.Receipt {
         server.configureBlocking(false)

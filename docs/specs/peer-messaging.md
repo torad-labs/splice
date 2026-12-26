@@ -184,10 +184,15 @@ output is shut down and the connection closed.
 
 The frame may also carry `"status_detail":"<at most 200 chars>"`. Claude Code writes `"drop_reason"` on a
 `dropped` receipt, and Splice reads either field as the detail. The status is one of `held`, `denied`,
-`expired`, `delivered`, `refused`, `dropped` or Splice's `unconfirmed` for a lost Codex reply.
+`expired`, `delivered`, `refused`, `dropped` or Splice's `unconfirmed`, for a lost Codex reply or a message that
+another machine may have taken without an answer.
 Splice records whichever of these it receives. From a Claude Code recipient, no receipt is
 the normal case: it sends one only for `held`, `expired` or `dropped`. A peer send therefore reads as
 `submitted, no problem reported` until one of those arrives, and never claims `delivered` on its own.
+
+`held` is the one status another receipt for the same `orig_msg_id` follows. Each receipt comes on a connection of its
+own, so the two may be journaled in either order: a reader takes the newest receipt that is not `held`, and `held` only
+while there is no other. `denied`, `expired`, `refused` and `dropped` mean the message is lost.
 
 ### 1.3 Inbound (what a helper socket accepts)
 
@@ -417,6 +422,7 @@ suspend fun peerGuarded(call: ApplicationCall, block: suspend (PeerPrincipal) ->
 | Send rate, per peer | 60 per minute, token bucket, burst of 20 (Oct 27, 2026; was 20 and 5). `splice peer limit` sets one peer's own, 1 to 600 a minute and a burst of 1 to 100 | 429 |
 | Text size | 32,768 bytes | 413 |
 | Inbound rate, per claimed address, and per helper overall | 60 per minute with a burst of 20; 300 per minute overall | `refused` receipt with detail `"rate limit"`, not journaled |
+| Inbound receipts for the peer's own sends, per claimed address, and per helper overall | 1,200 per minute with a burst of 200; 6,000 per minute with a burst of 1,000. Twice the largest send limit, since a send may bring `held` and then its end | not journaled, and noted in the log |
 | Inbound text size | 32,768 bytes | `refused` receipt with detail `"too large"`, not journaled |
 | Peers per user | none (removed Nov 28, 2026; was 16) | — |
 
@@ -570,8 +576,9 @@ Exit codes 0, 1 and 2 keep their meaning across the CLI (`Cli.kt:17`, `:29`, `:7
 `features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerContracts.kt`, in package `splice.sessions.peer`:
 
 ```kotlin
-public enum class DeliveryStatus(public val wire: String) { HELD("held"), DENIED("denied"), EXPIRED("expired"),
-    DELIVERED("delivered"), REFUSED("refused"), DROPPED("dropped") }
+public enum class DeliveryStatus(public val wire: String, public val lost: Boolean = false) { HELD("held"),
+    DENIED("denied", lost = true), EXPIRED("expired", lost = true), DELIVERED("delivered"),
+    REFUSED("refused", lost = true), DROPPED("dropped", lost = true), UNCONFIRMED("unconfirmed") }
 
 /** Who a frame Splice writes is from: the peer's helper socket and its registered name. Built only from PeerStore.
  *  socket is the frame's `from` (receipts); replySocket is the envelope's `from` (replies). */

@@ -37,10 +37,12 @@ import splice.sessions.note.PeerTarget
 import splice.sessions.note.PeerWire
 import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.SendOutcome
+import splice.sessions.registry.SessionRecord
 import splice.share.client.RemotePeer
 import splice.share.client.SessionNames
 import splice.share.server.SharePeerAnswer
 import splice.share.server.SharePeers
+import java.util.UUID
 
 /** The sessions here a machine of this machine's owner may message, and its messages delivered to them. */
 public class TailnetPeerInbox(
@@ -194,8 +196,8 @@ public class TailnetPeerInbox(
         if (wait is SendAllowance.Wait) {
             return PeerReplies.refuse(HttpStatusCode.TooManyRequests, "over the send rate", wait.seconds)
         }
-        val from = from(sender)
-        val outcome = drivers.deliver(HarnessPeerMessage(target, text, from, request.id, resolution.local))
+        val message = outgoing(sender, to, target, text, request.id)
+        val outcome = drivers.deliver(message.copy(local = resolution.local))
         val word = when (outcome) {
             is SendOutcome.Submitted -> outcome.submission.wire
             is SendOutcome.Refused -> "refused"
@@ -206,6 +208,31 @@ public class TailnetPeerInbox(
                 "${LogSafe.str(target.name ?: target.sessionId.orEmpty())}: ${LogSafe.str(word)}\n",
         )
         return PeerReplies.delivered(outcome, target)
+    }
+
+    /** [text] as it goes to [target], under its sender's [id] or a new one. A sender with a stand-in here is told should
+     *  the message be lost, so the stand-in knows of it before it goes. */
+    private suspend fun outgoing(
+        sender: Sender,
+        to: String,
+        target: SessionRecord,
+        text: String,
+        id: String?,
+    ): HarnessPeerMessage {
+        val from = from(sender)
+        val message = HarnessPeerMessage(target, text, from, id ?: UUID.randomUUID().toString())
+        val peer = sender.peer
+        if (peer != null && from.inbox) {
+            standIns.carries(peer, CarriedMessage(message.id.orEmpty(), askedFor(to, target), text))
+        }
+        return message
+    }
+
+    /** The name the sender knows [target] by: what it asked for, or, when that was the session's id, the name the other
+     *  machines list it by. */
+    private fun askedFor(to: String, target: SessionRecord): String {
+        val id = target.sessionId
+        return if (id != null && id.startsWith(to)) sessions.shown(target.name, id) else to
     }
 
     private fun shared(answer: PeerAnswer): SharePeerAnswer =

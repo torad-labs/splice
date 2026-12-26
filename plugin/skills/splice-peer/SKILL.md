@@ -16,7 +16,7 @@ For general gateway operations, config, or daemon troubleshooting, use the `spli
 
 Follow this channel hierarchy in order so messages always carry truthful provenance:
 
-1. **Agent-to-agent messaging -> straight to the session.** It arrives in the middle of the session's turn, within seconds:
+1. **Agent-to-agent messaging -> straight to the session.** It arrives in the middle of the session's turn, within seconds (an Antigravity session takes it when its current answer ends):
    - **Claude Code to Claude Code (Claude Desktop's Code sessions included):** `SendMessage` to the session's **name** from `ListAgents`.
    - **Anything else, or when you want a receipt:** the Splice peer tools below, which take a name, a seat or any id.
    - **MCP (`splice-peers`):** `list_peers`, `send_peer_message`, `peer_status`
@@ -95,9 +95,11 @@ Native-inbox harnesses (Claude Code and Antigravity) receive replies on their ow
 | Status | Meaning |
 | --- | --- |
 | `delivered` | Target peer's UDS socket acknowledged receipt |
-| `queued` / `accepted` | Frame written to socket or queued; poll `peer_status` with the returned `msgId` |
+| `queued` / `accepted` | Frame written to the socket, or waiting there. A `held` receipt means the target is answering and takes the message when that answer ends, however long it lasts: do not send it again |
 | `unconfirmed` | Target accepted the frame but could not confirm delivery; inspect before resending |
-| `unavailable` | Refused, dropped, expired, or target offline |
+| `unavailable` | Lost: refused, dropped, expired, or target offline. `reason` says why |
+
+A message to a session on another machine that is lost after that machine took it comes back as one line from `shell@<machine>`: `Your message to <name> was not delivered (<reason>). It was message <msgId> and began: "…"`. It is a notice: do not reply to it. `peer_status` keeps saying `accepted` for that send.
 
 Pass a caller `id` (`--id`) whenever retrying so duplicate sends remain idempotent.
 

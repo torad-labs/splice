@@ -117,6 +117,22 @@ reply. Nothing in the request can change them.
 `splice peer status` shows the send's outcome, then a receipt if one came back. A Claude Code recipient sends a
 receipt only when it holds, expires or drops a message, so the usual answer is `no problem reported`.
 
+`held` means the message waits for the recipient. It is the one receipt another one follows: `status` shows `held`
+until the message's end is known, and then `delivered`, or why it was lost.
+
+### When the recipient is answering
+
+A Desktop Antigravity session (`splice desktop acp`) takes a message between answers. One that comes while it answers
+waits, and its sender gets `held` at once. When the answer ends, the waiting messages go to the session in the order
+they came, each one after the answer to the one before it.
+
+- There is no time limit on waiting while the session runs.
+- What the person types is not kept waiting. It joins the answer under way at once, as it always did, and goes before
+  any message that still waits. Pressing Stop ends the answer, and the next waiting message then starts.
+- At most 100 messages wait for one session. The next one gets `refused` at once, with that reason.
+- A message is lost only when the session ends, agy ends, or the person moves the session to a Claude model before the
+  message's turn came. Its sender then gets `dropped` with the reason.
+
 `splice peer status --as gary <msgId> --json` prints the same record as one line of JSON: the message id, its
 target, when it went, the outcome, and the receipt, or `null` when none came back. The target is the session the
 send resolved to, as `{"name","sessionId"}`, the same pair the send answered with, so a program matches it by
@@ -174,7 +190,8 @@ name too. A send from a shell with no peer bound and no `--as` arrives as `shell
   with `from` set to the peer's own name, never anything the request says. A send from a shell goes straight to
   build-box with no `from`. The machine name must resolve to a tailnet address (100.64.0.0/10 or fd7a:115c:a1e0::/48):
   a name that resolves anywhere else is refused before anything is sent. A machine that does not answer is
-  `unavailable` (503); its own refusals (404 for no such session, 409, 413, 429) are passed back as it gave them.
+  `unavailable` (503), and the reason says so when the message went out and may have arrived; its own
+  refusals (404 for no such session, 409, 413, 429) are passed back as it gave them.
 - **The receiving side.** The share listener answers `POST /peers/send` and `GET /peers` only to a caller on this
   machine's tailnet that `tailscale whois` names as an untagged node of the same Tailscale user as this machine.
   Another user's node shared into the tailnet, a tagged node, a LAN address, a browser page, or a machine where the
@@ -185,9 +202,10 @@ name too. A send from a shell with no peer bound and no `--as` arrives as `shell
   and `transport`, and each plain Claude Code session's `name`, `sessionId`, `alive`, `transport` and
   `"source": "session"` ([below](#sessions-on-your-other-machines)); nothing else: no socket, key, pid, path, working
   folder, scope or webhook.
-- **No reply socket.** The frame names no `from` address on this machine, so a reply or receipt cannot be sent back
-  over the socket; the recipient replies with `splice peer send <from>@<machine>`. (A named sender on one of your
-  machines has a stand-in here, below, and a reply to it does go back over the socket.)
+- **No reply socket.** The frame of a shell's message names no `from` address on this machine, so a reply or receipt
+  cannot be sent back over the socket. If the message is lost later, the shell cannot be told, and the log on the
+  receiving machine says so. (A named sender on one of your machines has a stand-in here, below: a reply to it goes
+  back over the socket, and it is told [when its message is lost](#when-a-message-is-lost).)
 
 ## Sessions on your other machines
 
@@ -235,9 +253,38 @@ splice peer send "can we please check the storage" "it is at 91%"   # a Claude D
   another machine names its stand-in as `from`, so a native reply goes back the same way. A stand-in is marked
   (`spliceStandIn`) so splice itself never lists, resolves, or shares it with another machine; there is never one for
   a session of this machine; at most 256 exist at once; and one whose session or machine goes away is removed, record,
-  socket and anchor process, as they all are when the daemon stops.
+  socket and anchor process, once no message it carried [is held here](#when-a-message-is-lost), as they all are when
+  the daemon stops.
 - **No loops.** A machine's `GET /peers` lists only its own sessions: never another machine's, and never a stand-in
   (splice's registry read skips every record marked `spliceStandIn`, so none is listed as a plain session).
+
+### When a message is lost
+
+A send to a session on another machine answers as soon as that machine took the message. If the message is lost after
+that, the session that wrote it is told, in one line:
+
+```
+Your message to walk-b was not delivered (dropped: the session ended before it took this message). It was message 3f0c8a52-6d1e-4b7a-9c25-1e8f4a7b0d93 and began: "is the build green?"
+```
+
+- **Which way it goes.** The receipt for the lost message (`dropped`, `refused`, `denied` or `expired`) comes to the
+  writer's stand-in on the receiving machine, and that machine sends the line to the writer over the ordinary
+  `POST /peers/send`. `held` and `delivered` are not passed on. `splice peer status` on the writer's machine keeps
+  saying `accepted`: the line is a message, not a receipt.
+- **It cannot loop.** The line names no sender, so it arrives as from `shell@<machine>` and brings no receipt back. A
+  line that is itself lost is only logged.
+- **When it cannot be sent.** A shell has no inbox, so nothing can be sent to it. A writer whose machine is offline at
+  that moment is not told later. Splice remembers the last 4,096 messages it carried this way, and forgets them when
+  the daemon restarts. In each case the log of the receiving machine says that the writer could not be told, except
+  after a restart, when the recipient's own log says that its receipt could not be sent.
+- **The stand-in stays.** While a session here holds a message, the stand-in of its writer keeps its socket, also when
+  the writer is listed under another name. When its machine stops listing the writer, the stand-in leaves the lists but
+  still takes the receipt, and passes a loss on. Only when 256 stand-ins exist and a new one is needed does one that is
+  on no list give way, and then the recipient's own log says that its receipt could not be sent.
+- **The other way.** A message written to a stand-in with Claude Code's `SendMessage` that the other machine refuses gets
+  its writer a `refused` receipt with the reason, and one that never left this machine gets `dropped`. If it was sent
+  and no proper answer came back, for example within 10 seconds, the receipt is `unconfirmed`: the message may have
+  arrived, so look before sending it again.
 
 ## Push each message to a webhook
 

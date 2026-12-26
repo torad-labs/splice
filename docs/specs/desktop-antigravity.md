@@ -127,10 +127,15 @@ local Unix user, and claimed `from` / `from-name` attributes never prove identit
 "Trust boundary"). Incoming `user` frames are always re-wrapped in a defused `<cross-session-message>` envelope — never
 promoted to bare human prompts — so peer messages remain visibly distinct from human instructions and carry peer rather
 than human-operator authority under the session's active permission mode. Accepted frames replay into Desktop's
-stream-json and transcript, steer `agy`'s `session/prompt` directly (bypassing slash-command interception such as
-`/login`), expire atomically on delivery timeout so a timed-out frame is never delivered after a `dropped` receipt, and
-return `delivered` / `dropped` / `refused` / `denied` receipts over `PeerNoteSocket`. On exit, the session record, key
-file and socket are removed. For outbound peer calls, `DesktopPeerIdentity` best-effort registers an owner-bound
+stream-json and transcript, and go to `agy`'s `session/prompt` directly (bypassing slash-command interception such as
+`/login`), one at a time and only while no answer runs. A frame that comes during an answer waits in the inbox's queue
+(`DesktopPeerQueue`, at most 100, first in first out, no time limit). When the answer ends, the loop hears `agy` first,
+then a line of Desktop's, then the queue, so a prompt the person typed is never put behind a waiting frame; one typed
+during an answer still joins it at once. The sender gets receipts over `PeerNoteSocket`: `held` when its frame is not
+taken within 250 ms, then `delivered` or `dropped` with the reason; `refused` at once when the queue is full or the text
+too long; `denied` for a bad token. A frame is dropped only when the session ends, `agy` has ended, or `set_model` moves
+the session to Claude Code, which runs in another process. On exit every waiting sender is told before the process may
+end (2 s at most), and the session record, key file and socket are removed. A lost frame that names no `from` is logged. For outbound peer calls, `DesktopPeerIdentity` best-effort registers an owner-bound
 `nativeInbox` peer pointing at the live `splice desktop acp` process (no duplicate `peer-host` helper or `ListAgents`
 entry; auto-retiring on exit) and injects `SPLICE_PEER_NAME` and `SPLICE_PEER_KEY_FILE` into `agy`'s environment so
 `agy` can run `splice peer send` without `--as`. Nothing touches `~/.gemini` and `agy` runs unmodified.

@@ -89,6 +89,17 @@ since Desktop shows the oldest first. The options must be the ones on screen, in
 must have stood still for a moment. It never offers a lasting permission.
 `splice-cowork features` lists what this version can do.
 
+## Send now
+
+`splice-cowork bridge <target> --id=<id> --now` (feature `bridge-now`) goes in at
+once: it waits for no pause in typing, open dialog, half-given answer or prompt.
+Words sent while a question is open are its answer; the waiting reason says so.
+A text draft is cut out, and pasted back after Send. It is kept in
+`<receipt>.draft` until it is back. A draft with a file still waits, since the
+file would go with the words, and one the person is typing right now waits for a
+second without a key. With the ID of a request that still waits, it goes
+in that one's place, once.
+
 ## Signed Torad Code replies
 
 Only the signed-in bridge should sign, after authenticating the owner.

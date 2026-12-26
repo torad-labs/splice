@@ -30,43 +30,70 @@ internal data class Project(
     val owner: NativeProcess,
 )
 
-/** Linux Desktop Project chats. No recursive search of user-controlled workspaces. */
+/** Linux Desktop Project chats across isolated (`claude-splice/Claude-3p`) and default (`Claude-3p`) profiles. */
 internal class Projects(
     private val home: Path = UserHome.dir(),
     private val proc: Path = Path.of("/proc"),
     private val processes: PeerOwnerProcesses = PeerOwnerProcesses(),
+    private val configBase: Path = home.resolve(".config"),
 ) {
-    private val profile = home.resolve(".config/claude-splice/Claude-3p")
+    private val profiles = listOf(
+        configBase.resolve("claude-splice/Claude-3p"),
+        configBase.resolve("Claude-3p"),
+    )
     private val uuid = Regex("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
     private val account = Regex("[0-9a-f]{8}/[0-9a-f]{8}")
     private val executable = Regex("claude-code/[^/]+/[0-9a-f]+/claude")
 
-    private val accounts = profile.resolve("local-agent-mode-sessions")
-
     fun find(session: String): Project? {
-        if (!uuid.matches(session) || !Files.isDirectory(accounts, NOFOLLOW_LINKS)) return null
+        if (!uuid.matches(session)) return null
+        return profiles.asSequence()
+            .mapNotNull { profile -> findInProfile(profile, session) }
+            .distinctBy { it.name }
+            .singleOrNull()
+    }
+
+    private fun findInProfile(profile: Path, session: String): Project? {
+        val accounts = profile.resolve("local-agent-mode-sessions")
+        if (!Files.isDirectory(accounts, NOFOLLOW_LINKS)) return null
         return Files.walk(accounts, ACCOUNT_DEPTH).use { paths ->
             paths.filter { it.fileName.toString() == "spaces.json" }
                 .filter { account.matches(accounts.relativize(it.parent).toString()) }
                 .filter { Files.isRegularFile(it, NOFOLLOW_LINKS) }
-                .toList().flatMap { chats(it, session) }.singleOrNull()
+                .toList()
+                .flatMap { chats(profile, it, session) }
+                .singleOrNull()
         }
     }
 
-    private fun chats(index: Path, session: String): List<Project> {
-        val spaces = Fields.read(index).getValue("spaces").jsonArray.map { it.jsonObject }
-            .filter { "archivedAt" !in it || it["archivedAt"] == JsonPrimitive(null) }
-            .filter { Fields.text(it, "id") != null }
+    private fun chats(profile: Path, index: Path, session: String): List<Project> {
+        val spaces = try {
+            Fields.read(index)["spaces"]?.jsonArray?.mapNotNull { it as? JsonObject }
+                ?.filter { "archivedAt" !in it || it["archivedAt"] == JsonPrimitive(null) }
+                ?.filter { Fields.text(it, "id") != null }
+                ?: return emptyList()
+        } catch (failure: IOException) {
+            skipped(index, failure)
+            return emptyList()
+        } catch (failure: SerializationException) {
+            skipped(index, failure)
+            return emptyList()
+        } catch (failure: IllegalArgumentException) {
+            skipped(index, failure)
+            return emptyList()
+        }
         return Files.newDirectoryStream(index.parent, "local_*.json").use { files ->
-            files.mapNotNull { file -> candidate(file, session, spaces) }
+            files.mapNotNull { file -> candidate(profile, file, session, spaces) }
         }
     }
 
-    private fun candidate(file: Path, session: String, spaces: List<JsonObject>): Project? = try {
-        match(file, session, spaces)
+    private fun candidate(profile: Path, file: Path, session: String, spaces: List<JsonObject>): Project? = try {
+        match(profile, file, session, spaces)
     } catch (failure: IOException) {
         skipped(file, failure)
     } catch (failure: SerializationException) {
+        skipped(file, failure)
+    } catch (failure: IllegalArgumentException) {
         skipped(file, failure)
     }
 
@@ -76,16 +103,29 @@ internal class Projects(
         return null
     }
 
-    private fun match(file: Path, session: String, spaces: List<JsonObject>): Project? {
+    private fun match(profile: Path, file: Path, session: String, spaces: List<JsonObject>): Project? {
         val local = file.fileName.toString().removePrefix("local_").removeSuffix(".json")
         if (!uuid.matches(local)) return null
         val dir = file.resolveSibling(local.take(PREFIX_LENGTH))
         val records = dir.resolve(".claude/sessions")
         if (!Files.isDirectory(records, NOFOLLOW_LINKS) || records.toRealPath() != records) return null
         val owner = Files.newDirectoryStream(records, "*.json").use { files ->
-            files.mapNotNull { record -> owner(record, session, dir.resolve("host-cwd")) }.singleOrNull()
+            files.mapNotNull { record -> safeOwner(profile, record, session, dir.resolve("host-cwd")) }.singleOrNull()
         } ?: return null
         return describe(file, session, spaces, owner)
+    }
+
+    private fun safeOwner(profile: Path, record: Path, session: String, cwd: Path): NativeProcess? = try {
+        owner(profile, record, session, cwd)
+    } catch (failure: IOException) {
+        skipped(record, failure)
+        null
+    } catch (failure: SerializationException) {
+        skipped(record, failure)
+        null
+    } catch (failure: IllegalArgumentException) {
+        skipped(record, failure)
+        null
     }
 
     private fun describe(file: Path, session: String, spaces: List<JsonObject>, owner: NativeProcess): Project? {
@@ -107,13 +147,13 @@ internal class Projects(
         return Project("dp-$suffix", "project-$label-${local.take(PREFIX_LENGTH)}", dir.resolve("host-cwd"), owner)
     }
 
-    private fun owner(record: Path, session: String, cwd: Path): NativeProcess? {
+    private fun owner(profile: Path, record: Path, session: String, cwd: Path): NativeProcess? {
         val pid = record.fileName.toString().removeSuffix(".json").toLongOrNull() ?: return null
         if (!Files.isRegularFile(record, NOFOLLOW_LINKS)) return null
         val row = Fields.read(record)
         if (!matchesRecord(row, session, pid, cwd)) return null
         val process = processes.capture(pid) ?: return null
-        return process.takeIf { live(it, row, cwd) }
+        return process.takeIf { live(profile, it, row, cwd) }
     }
 
     private fun matchesRecord(row: JsonObject, session: String, pid: Long, cwd: Path): Boolean {
@@ -122,13 +162,14 @@ internal class Projects(
         return "messagingSocketPath" !in row
     }
 
-    private fun live(process: NativeProcess, row: JsonObject, cwd: Path): Boolean {
+    private fun live(profile: Path, process: NativeProcess, row: JsonObject, cwd: Path): Boolean {
         val pid = process.pid
         val live = proc.resolve(pid.toString())
         val exe = Files.readSymbolicLink(live.resolve("exe"))
         if (Fields.text(row, "procStart") != process.procStart) return false
         if (Fields.text(row, "pidDomain") != process.pidDomain) return false
-        return executable.matches(profile.relativize(exe).toString()) &&
+        return exe.startsWith(profile) &&
+            executable.matches(profile.relativize(exe).toString()) &&
             Files.readSymbolicLink(live.resolve("cwd")) == cwd
     }
 }

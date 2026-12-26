@@ -122,6 +122,16 @@ function borrowXClipboard(replace: boolean): Lent {
   return { put: async text => copy(text), back: async () => { if (run(read) === last) copy(previous); } };
 }
 
+function parseLine(line: string): any | undefined {
+  if (!line) return undefined;
+  try {
+    return JSON.parse(line);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return undefined;
+  }
+}
+
 export function notification(peer: string | undefined, id: string) {
   if (!peer) throw Error("Use a Project chat with a Splice peer inbox for wake.");
   const current = join(homedir(), ".splice/state");
@@ -134,9 +144,8 @@ export function notification(peer: string | undefined, id: string) {
     const path = join(dir, file);
     if (!existsSync(path)) continue;
     for (const line of readFileSync(path, "utf8").split("\n").slice(0, -1)) {
-      if (!line) continue;
-      const item = JSON.parse(line);
-      if (item.kind === "message" && item.id === id && item.auth === "token" && item.from?.check === "registered" &&
+      const item = parseLine(line);
+      if (item?.kind === "message" && item.id === id && item.auth === "token" && item.from?.check === "registered" &&
           typeof item.from.name === "string" && /^[a-zA-Z0-9_.@-]+$/.test(item.from.name)) names.add(item.from.name);
     }
   }
@@ -244,6 +253,24 @@ async function lock(path: string): Promise<() => void> {
 
 const FEATURES = ["act", "links", "long", "clipboard", "mid-turn"];
 
+function resolveDesktopChat(config: string, target: string) {
+  const candidates = [
+    { dir: join(config, "claude-splice", "Claude-3p"), isolated: true },
+    { dir: join(config, "Claude-3p"), isolated: false },
+  ];
+  let lastError: unknown;
+  for (const candidate of candidates) {
+    if (!existsSync(candidate.dir)) continue;
+    const profile = realpathSync(candidate.dir);
+    try {
+      return { profile, isolated: candidate.isolated, chat: resolveChat(profile, target) };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw (lastError instanceof Error ? lastError : Error("Choose one existing chat by its full local_, CLI session or dp- ID."));
+}
+
 async function main() {
   const [action, target, ...options] = Bun.argv.slice(2);
   if (action === "features") return console.log(JSON.stringify({ features: FEATURES }));
@@ -251,9 +278,8 @@ async function main() {
   if (!target || !id || !["wake", "bridge", "act"].includes(action!) || options.some(o => o !== "--replace-clipboard" && !o.startsWith("--id="))) {
     throw Error("Usage: splice-cowork wake|bridge|act <session> --id=unique-id [--replace-clipboard], or splice-cowork features. Bridge and act read signed JSON on stdin.");
   }
-  const config = process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config");
-  const profile = realpathSync(join(config, "claude-splice", "Claude-3p"));
-  const chat = resolveChat(profile, target);
+  const config = process.env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config");
+  const { profile, isolated, chat } = resolveDesktopChat(config, target);
   const state = join(profile, "splice-wake");
   mkdirSync(state, { mode: 0o700, recursive: true });
   const act = action === "act" ? bridgeAct(state, target, id, await Bun.stdin.text()) : undefined;
@@ -286,10 +312,12 @@ async function main() {
   const from = statSync(chat.audit).size;
   if (act && !stands(act, chat.audit)) return report({ status: "gone" });
   const shared = { at, act, log: { path: chat.audit, from } };
+  // The person sent this one and waits for it: a pause between keystrokes is enough. Other sessions' mail waits longer.
+  const pause = action === "wake" ? "0" : "2000";
   let idleSince = 0;
   /** Runs one step in the window, and says how it ended. */
   const ui = (step: string, words = text): "done" | "here" | "edited" | "interrupted" | "gone" | "not shown" | "waits" => {
-    const result = spawnSync("gjs", ["-m", join(import.meta.dir, "composer.js"), String(pid), chat.id, step, id, String(idleSince)], {
+    const result = spawnSync("gjs", ["-m", join(import.meta.dir, "composer.js"), String(pid), chat.id, step, id, String(idleSince), pause], {
       input: JSON.stringify({ ...shared, text: words }), encoding: "utf8", // What it waits for here, for as long as it does, is said as it comes; a step that only looks says it once.
       stdio: ["pipe", step === "ready" ? "pipe" : "inherit", "pipe"],
     });
@@ -334,8 +362,8 @@ async function main() {
       idleSince = Date.now();
       if (place !== "here") {
         switched = true;
-        spawn(desktop, ["--class=ai.torad.claude-splice", "--user-data-dir=" + profile, at.replace("app://localhost/", "claude://claude.ai/")], {
-          env: { ...process.env, XDG_CONFIG_HOME: join(config, "claude-splice"), CLAUDE_SPLICE_DESKTOP: "1" },
+        spawn(desktop, [...(isolated ? ["--class=ai.torad.claude-splice"] : []), "--user-data-dir=" + profile, at.replace("app://localhost/", "claude://claude.ai/")], {
+          env: { ...process.env, ...(isolated ? { XDG_CONFIG_HOME: join(config, "claude-splice"), CLAUDE_SPLICE_DESKTOP: "1" } : { XDG_CONFIG_HOME: config }) },
           detached: true, stdio: "ignore",
         }).unref();
       }

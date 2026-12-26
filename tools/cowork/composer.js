@@ -6,7 +6,7 @@ import Gio from "gi://Gio";
 import System from "system";
 import { openRequests, over, rowsOf } from "./log.js";
 
-const [pid, session, action, id, since] = ARGV;
+const [pid, session, action, id, since, pause] = ARGV;
 // What this step is given on stdin. `text`: the words the box holds, or is to hold. `act`: what the request is tied to.
 // `log`: the file and offset its later rows are read from. `at`: the address, where it isn't the chat's own.
 const given = readInput();
@@ -136,6 +136,7 @@ function idleMillis() {
 }
 
 function threshold(app) {
+  if (Number(pause)) return Number(pause);
   // Mutter exposes the seat idle time, not a reliable foreground window.
   if (GLib.getenv("WAYLAND_DISPLAY")) return 60000;
   const active = node => children(node).some(n => n.get_role() === A.Role.FRAME && state(n, A.StateType.ACTIVE));

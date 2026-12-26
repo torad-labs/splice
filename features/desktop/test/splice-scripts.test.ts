@@ -138,6 +138,16 @@ test("images too large for a script to carry are named as left out", async () =>
   });
 });
 
+test("multi-byte text too large in UTF-8 bytes is truncated cleanly within the byte cap", async () => {
+  const cjk = "界".repeat(1_300_000);
+  const session = new Session(1, { text: cjk });
+  await session.script(1);
+  const delivered = session.sent[0] as { id: string; text: string };
+  expect(delivered.id).toBe("a");
+  expect(delivered.text.endsWith("\n[output truncated: too large for a script to carry]")).toBe(true);
+  expect(new TextEncoder().encode(JSON.stringify({ results: [delivered] })).byteLength).toBeLessThanOrEqual(3_500_000);
+});
+
 test("a long wait for the next step that is cut off is asked again", async () => {
   const session = new Session(1);
   const began = Date.now();

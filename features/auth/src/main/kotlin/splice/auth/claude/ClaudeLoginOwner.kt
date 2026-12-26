@@ -4,6 +4,8 @@
 // holds its launches. Only an edit of a place does.
 package splice.auth.claude
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import splice.accounts.claude.ClaudeAccountIdentity
 import splice.accounts.claude.ClaudeCarrying
 import splice.accounts.claude.ClaudeLoginPlaceId
@@ -15,7 +17,6 @@ import splice.accounts.signin.LoginState
 import splice.accounts.signin.LoginStatus
 import splice.client.ClaudeLogins
 import splice.launch.recipe.LaunchLoginGuard
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
 
@@ -26,12 +27,10 @@ public class ClaudeLoginOwner(
     private val changes: ClaudePoolChanges? = null,
     private val carried: ClaudeCarryingPlaces = ClaudeCarryingPlaces(locations, reads),
 ) : ClaudeLoginPlaces, LaunchLoginGuard, ClaudeCarrying by carried {
-    private val lock = Any()
+    private val relabelMutex = Mutex()
     private val logins = locations.associate { it.id to ClaudeLogins(it.storeDir) }
     private val removed = locations.associate { it.id to ClaudeRemovedOwnLogins(it.storeDir) }
-    private val mutating = mutableSetOf<ClaudeLoginPlaceId>()
     private val edits = ClaudeLoginEdits(reads)
-    private val dirs = ConfigDirs()
 
     private val names = ClaudeLoginNames { place, key -> logins[place]?.labelForCredential(key) }
 
@@ -49,13 +48,9 @@ public class ClaudeLoginOwner(
 
     override fun poll(id: String): LoginStatus? = signIn.poll(id)
 
-    /** A launch waits only while one of its command's own logins is being edited. A sign-in writes no login a session
-     *  reads, so it holds no launch. */
-    override fun refusal(configDir: Path): String? = synchronized(lock) {
-        "this native login is being edited; launch after it finishes".takeIf {
-            locations.any { it.id in mutating && dirs.same(it.target.head.configDir, configDir) }
-        }
-    }
+    /** Relabelling only updates splice's saved copy in `storeDir`, never Claude Code's own `.credentials.json`, so
+     *  launches in [configDir] never need to be refused. */
+    override fun refusal(configDir: Path): String? = null
 
     /** Sign in and Sign in again on [place]'s card: one more account for the place's own command, under [label] or the
      *  next free one, exactly as + Add account. The place's login, and the account its sessions run on, stay as they
@@ -76,31 +71,15 @@ public class ClaudeLoginOwner(
         return AccountMutation.Ok
     }
 
-    override suspend fun relabel(place: ClaudeLoginPlaceId, label: String): AccountMutation {
-        val location = synchronized(lock) {
-            val found = locations.singleOrNull { it.id == place }
-                ?: return AccountMutation.Refused("native login place is not configured")
-            if (refusal(found.target.head.configDir) != null) {
-                return AccountMutation.Refused("this native login is busy")
-            }
-            mutating += place
-            found
-        }
-        return try {
+    override suspend fun relabel(place: ClaudeLoginPlaceId, label: String): AccountMutation = relabelMutex.withLock {
+        val location = locations.singleOrNull { it.id == place }
+            ?: return@withLock AccountMutation.Refused("native login place is not configured")
+        try {
             edits.relabel(location, logins.getValue(place), label)
         } finally {
             changes?.publish(location.target.head.key)
-            synchronized(lock) { mutating -= place }
         }
     }
 
     override suspend fun submit(id: String, code: String): Boolean = signIn.submit(id, code)
-}
-
-/** Whether two config folders are one directory, following links. */
-private class ConfigDirs {
-    fun same(first: Path, second: Path): Boolean = canonical(first) == canonical(second)
-
-    private fun canonical(path: Path): Path =
-        if (Files.exists(path)) path.toRealPath() else path.toAbsolutePath().normalize()
 }

@@ -82,7 +82,10 @@ internal class Mailbox(private val route: MailRoute) {
         if (requested.isEmpty()) throw MailFailure("Choose a recipient with list")
         val peers = directory(project)
         val ids = peers.filter { Fields.text(it, PEER_ID) == requested }
-        val matches = ids.ifEmpty { peers.filter { Fields.text(it, "displayName") == requested } }
+        val exact = ids.ifEmpty { peers.filter { Fields.text(it, "displayName") == requested } }
+        val matches = exact
+            .ifEmpty { peers.filter { Fields.text(it, PEER_ID).equals(requested, ignoreCase = true) } }
+            .ifEmpty { peers.filter { Fields.text(it, "displayName").equals(requested, ignoreCase = true) } }
         val choices = matches.ifEmpty { peers }.mapNotNull { Fields.text(it, PEER_ID) }.sorted()
         return matches.singleOrNull() ?: throw MailFailure(
             when {

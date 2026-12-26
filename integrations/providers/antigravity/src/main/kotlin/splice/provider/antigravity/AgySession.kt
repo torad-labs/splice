@@ -38,6 +38,9 @@ internal class AgySession(private val agy: AcpConnection, val id: String, privat
     val desktopModel: String?
         get() = current(MODEL_OPTION)?.let { catalog?.names?.nameOf(it) ?: (ANTIGRAVITY_MODEL_PREFIX + it) }
 
+    /** Whether agy advertised image prompt support during `initialize`. */
+    val acceptsImages: Boolean get() = setup.blocks.images
+
     /** Whether agy has ended, so that this session takes no more prompts. */
     val ended: Boolean get() = agy.ended
 
@@ -49,7 +52,7 @@ internal class AgySession(private val agy: AcpConnection, val id: String, privat
         val named = ModelTierSuffix.strip(desktopModel)
         val model = catalog?.unwrap(named) ?: named.substringAfter("--")
         if (model == current(MODEL_OPTION)) return null
-        if (model !in values(MODEL_OPTION)) return "agy offers no model $model"
+        if (model !in values(MODEL_OPTION)) return AGY_NO_MODEL_PREFIX + model
         return set(MODEL_OPTION, model)
     }
 
@@ -89,7 +92,7 @@ internal class AgySession(private val agy: AcpConnection, val id: String, privat
             put(SESSION_ID, id)
             put("prompt", setup.blocks.of(content, prefixText))
         }
-        return agy.post("session/prompt", params)
+        return agy.post(SESSION_PROMPT_METHOD, params)
     }
 
     /** Re-sends `session/resume` in [cwd] with [mcpServers] to add MCP servers to a live session; null on success. */

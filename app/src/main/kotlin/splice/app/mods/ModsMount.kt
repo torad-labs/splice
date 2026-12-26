@@ -121,22 +121,21 @@ internal class ModsMount(
 
     private suspend inline fun serve(call: ApplicationCall, crossinline action: suspend (InstalledMods) -> Unit) {
         val mods = ports.mods
-        val why = mods?.unreadable
-        when {
-            mods == null -> error(call, HttpStatusCode.ServiceUnavailable, "this daemon has not loaded its mods")
-            why != null -> error(call, HttpStatusCode.ServiceUnavailable, why)
-            else -> withContext(io) {
-                try {
-                    action(mods)
-                } catch (refused: ModRefusal) {
-                    error(call, status(refused.kind), refused.message.orEmpty())
-                } catch (failure: IOException) {
-                    error(
-                        call,
-                        HttpStatusCode.InternalServerError,
-                        "could not update mods: ${SafeFailureText.render(failure)}",
-                    )
-                }
+        if (mods == null) {
+            error(call, HttpStatusCode.ServiceUnavailable, "this daemon has not loaded its mods")
+            return
+        }
+        withContext(io) {
+            try {
+                action(mods)
+            } catch (refused: ModRefusal) {
+                error(call, status(refused.kind), refused.message.orEmpty())
+            } catch (failure: IOException) {
+                error(
+                    call,
+                    HttpStatusCode.InternalServerError,
+                    "could not update mods: ${SafeFailureText.render(failure)}",
+                )
             }
         }
     }

@@ -181,7 +181,7 @@ test("wake names the authenticated sender, never the message text or an unverifi
     const journal = join(dir, "journal.jsonl");
     writeFileSync(journal, JSON.stringify(mail) + "\n");
     expect(() => notification("dp-test", "42")).toThrow("authenticated");
-    writeFileSync(journal, JSON.stringify({ ...mail, auth: "token" }) + "\n");
+    writeFileSync(journal, "{corrupt-line\n" + JSON.stringify({ ...mail, auth: "token" }) + "\n");
     const notice = notification("dp-test", "42");
     expect(notice.startsWith("[Splice peer: test-session]")).toBe(true);
     expect(notice).not.toContain(mail.text);

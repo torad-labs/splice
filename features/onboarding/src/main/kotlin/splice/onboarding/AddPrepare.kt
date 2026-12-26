@@ -36,10 +36,17 @@ internal data class AddCandidate(
     /** The resolved profile the table was rendered from: its origin titles the run and its
      *  listAuthoritative decides the models check. */
     val resolved: AddProfile,
+    /** Family tag used when rendering a sibling provider table, or null when extending or standalone. */
+    val family: String? = null,
+    /** True when [file] appends model rows onto an existing provider table rather than writing a new provider. */
+    val extending: Boolean = false,
 ) {
     /** The provider's rows this add writes, as the file will hold them: what the checks read, so a row the provider
      *  held before never refuses the add. */
     val rows: List<ModelEntry> get() = provider.models.filter { it.id in models }
+
+    val undeclaredWindowIds: Set<String>
+        get() = resolved.models.filterNot(AddModel::windowDeclared).mapTo(HashSet(), AddModel::id)
 }
 
 /** The config file an add edits: its [path], the text it held when the add was prepared ([existing]), the tables the
@@ -96,7 +103,7 @@ internal class AddPrepare(
         // that head's books are kept under the same name.
         val headed = key in file.topology.heads || file.topology.switchedOff("heads.$key") != null
         return if (headed || key in file.topology.providers) {
-            extended(asked, profile, key, file)
+            extended(asked, profile, key, file, env)
         } else {
             added(asked, profile, key, file, env)
         }
@@ -133,7 +140,7 @@ internal class AddPrepare(
         val adds = "[providers.$key]" +
             broken?.let { " in place of the one that was off; the file as it was is in ${it.backups}" }.orEmpty()
         val edit = AddFileEdit(file.path, file.existing, profiles.toml(rendered, key, family), adds, broken)
-        return candidate(edit, key, args, rendered)
+        return candidate(edit, key, args, rendered, env, family = family)
     }
 
     /** The table that is off under [key], which this add replaces. */
@@ -149,7 +156,13 @@ internal class AddPrepare(
 
     /** The provider the file holds under [key], when this add describes that same provider: the `--model` rows join it,
      *  and nothing else about it changes. */
-    private fun extended(args: AddArgs, profile: AddProfile, key: String, file: CurrentFile): AddPrepared {
+    private fun extended(
+        args: AddArgs,
+        profile: AddProfile,
+        key: String,
+        file: CurrentFile,
+        env: EnvReader,
+    ): AddPrepared {
         val held = file.topology.providers[key]?.takeIf { describes(args, profile, it) }
             ?: return AddPrepared.Refused(AddRefusal.Held(key, AddHeldProblem.Taken), conflict = true)
         val models = modelRows.given(args, profile)
@@ -162,7 +175,7 @@ internal class AddPrepare(
         valueProblem(resolved)?.let { return AddPrepared.Refused(it, conflict = false) }
         val adds = resolved.models.joinToString { it.id } + " in [providers.$key]"
         val edit = AddFileEdit(file.path, file.existing, profiles.modelsToml(resolved, key), adds)
-        return candidate(edit, key, args, resolved)
+        return candidate(edit, key, args, resolved, env, extending = true)
     }
 
     /** Why [models] cannot join [held]: none is named, one is there already, or its models are not its rows. */
@@ -201,20 +214,29 @@ internal class AddPrepare(
     private fun sameAddress(address: String?, provider: ProviderConfig): Boolean =
         address == null || address.trimEnd('/') == provider.baseUrl.trimEnd('/')
 
-    private fun candidate(edit: AddFileEdit, key: String, args: AddArgs, resolved: AddProfile): AddPrepared =
+    private fun candidate(
+        edit: AddFileEdit,
+        key: String,
+        args: AddArgs,
+        resolved: AddProfile,
+        env: EnvReader,
+        family: String? = null,
+        extending: Boolean = false,
+    ): AddPrepared =
         checks.parses(edit.text).fold(
             onSuccess = { topology ->
-                AddPrepared.Ready(
-                    AddCandidate(
-                        file = edit,
-                        topology = topology,
-                        key = key,
-                        provider = topology.providers.getValue(key),
-                        models = resolved.models.map { it.id },
-                        args = args,
-                        resolved = resolved,
-                    ),
+                val initial = AddCandidate(
+                    file = edit,
+                    topology = topology,
+                    key = key,
+                    provider = topology.providers.getValue(key),
+                    models = resolved.models.map { it.id },
+                    args = args,
+                    resolved = resolved,
+                    family = family,
+                    extending = extending,
                 )
+                AddPrepared.Ready(checks.adoptUndeclaredWindows(initial, profiles, env))
             },
             onFailure = { e ->
                 AddPrepared.Refused(AddRefusal.Unparseable(SafeFailureText.render(e)), conflict = true)

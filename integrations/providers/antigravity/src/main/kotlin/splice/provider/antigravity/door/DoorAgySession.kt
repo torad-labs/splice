@@ -21,6 +21,7 @@ import kotlinx.serialization.json.buildJsonArray
 import splice.core.util.JsonWire
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.provider.antigravity.AGY_PROMPT_TOO_LONG_PREFIX
 import splice.provider.antigravity.AGY_SIGN_IN
 import splice.provider.antigravity.AcpConnection
 import splice.provider.antigravity.AcpDispatch
@@ -70,8 +71,21 @@ internal class DoorAgySession(
         }
     }
 
+    /** A pending tool result resumes the MCP mailbox; it is not another session/prompt. */
+    fun dispatch(ask: DoorAgyAsk): DoorAgyDispatch {
+        val snap = state.snapshot()
+        if (snap.activePrompt == null) {
+            val overflow = DoorPromptSize().overflow(ask, fresh = snap.heard.isEmpty())
+            if (overflow != null) {
+                if (snap.session == null) state.markDead()
+                return overflow
+            }
+        }
+        return DoorAgyDispatch.Ready { sink -> runTurn(ask, sink) }
+    }
+
     /** Runs one HTTP `/v1/messages` turn against this session (either fresh prompt or tool_result resume). */
-    suspend fun runTurn(ask: DoorAgyAsk, sink: DoorAgySink): DoorAgyTurnResult = mutex.withLock {
+    private suspend fun runTurn(ask: DoorAgyAsk, sink: DoorAgySink): DoorAgyTurnResult = mutex.withLock {
         if (!state.enterTurn()) return@withLock DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
         var promptForTurn: ActivePrompt? = null
         var openedMailbox: PromptMailbox? = null
@@ -134,7 +148,12 @@ internal class DoorAgySession(
             DoorStep.Ready(existing)
         } else {
             if (existing != null) state.endPrompt(existing.mailbox, "replaced by new prompt", markDead = false)
-            startNewPrompt(activeSession, ask, onOpened)
+            val overflow = DoorPromptSize().overflow(ask, fresh = state.snapshot().heard.isEmpty())
+            if (overflow != null) {
+                DoorStep.Failed(DoorAgyTurnResult.Failed("$AGY_PROMPT_TOO_LONG_PREFIX: ${overflow.bytes} bytes"))
+            } else {
+                startNewPrompt(activeSession, ask, onOpened)
+            }
         }
     }
 

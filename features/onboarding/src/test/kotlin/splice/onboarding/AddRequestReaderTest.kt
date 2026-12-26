@@ -22,7 +22,7 @@ class AddRequestReaderTest {
     @Test
     fun `a row with no window keeps a tagged id whole and takes the default window`() {
         val parsed = models("""{"profile":"api-key","models":[{"id":"llama3:8"}]}""")
-        assertEquals(listOf(AddModel("llama3:8", "llama3:8", 128_000L)), parsed)
+        assertEquals(listOf(AddModel("llama3:8", "llama3:8", 128_000L, windowDeclared = false)), parsed)
     }
 
     @Test
@@ -32,8 +32,14 @@ class AddRequestReaderTest {
     }
 
     @Test
+    fun `a row with a shorthand window parses whole tokens`() {
+        val parsed = models("""{"profile":"api-key","models":[{"id":"m","context_window":"32k"}]}""")
+        assertEquals(listOf(AddModel("m", "m", 32_000L)), parsed)
+    }
+
+    @Test
     fun `a window that is not a whole number refuses the body`() {
-        val body = """{"profile":"api-key","models":[{"id":"m","context_window":"32k"}]}"""
+        val body = """{"profile":"api-key","models":[{"id":"m","context_window":"abc"}]}"""
         val request = reader.parse(Json.parseToJsonElement(body).jsonObject)
         assertEquals(AddRequest.Invalid("Each model needs an id, and a context_window in whole tokens."), request)
     }

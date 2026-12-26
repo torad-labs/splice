@@ -153,7 +153,7 @@ class DesktopHarnessRoutesTest {
 
     @Test
     fun `choosing Codex keeps it owner-only in the one file a launcher reads, and null puts it back`() = runBlocking {
-        val chosen = patch("""{"openai":{"harness":"codex"}}""")
+        val chosen = patch("""{"openai":{"harness":"codex","enabled":true}}""")
         assertEquals(HttpStatusCode.OK, chosen.status, chosen.bodyAsText())
         val answer = body(chosen)
         assertEquals("codex", family(answer, "openai").str("harness"))

@@ -6,10 +6,12 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.failure.CompactionFit
 import splice.core.failure.FailureCause
 import splice.core.failure.HeadVoice
 import splice.core.failure.LoginOwner
 import splice.core.failure.ProviderWordsFilter
+import splice.core.failure.RefusedBy
 import splice.core.failure.ServerFault
 import splice.core.index.WireBlockIndex
 import splice.core.json.SpliceJson
@@ -29,12 +31,17 @@ import splice.head.wire.direct.DirectToolSurface
 import splice.head.wire.direct.DirectTurnOutcome
 import splice.http.JsonReply
 import splice.http.RefusalVoice
+import splice.provider.antigravity.AGY_NO_MODEL_PREFIX
+import splice.provider.antigravity.AGY_PROMPT_REFUSED_MSG
+import splice.provider.antigravity.AGY_PROMPT_TOO_LONG_PREFIX
 import splice.provider.antigravity.ANTIGRAVITY_KEY
 import splice.provider.antigravity.door.AntigravityDoorEngine
+import splice.provider.antigravity.door.DoorAgyDispatch
 import splice.provider.antigravity.door.DoorAgySink
 import splice.provider.antigravity.door.DoorAgyTurnResult
 import splice.provider.antigravity.door.DoorToolAnswer
 import splice.provider.antigravity.door.DoorToolHandler
+import splice.provider.antigravity.door.DoorTurnScope
 import splice.upstream.sse.WireSink
 
 public class AntigravityDoorAdapter(
@@ -57,9 +64,19 @@ public class AntigravityDoorAdapter(
             is DirectOffer.Ready -> prepared
         }
         val stream = JsonScalars.str(body, "stream") == "true"
-        surface.serve(directTurn, upstreamModel, stream) { wire ->
-            val sink = DoorWireSink(wire, offer.tools)
-            result(engine.serve(offer.request, upstreamModel, sink, surface.sessionHint))
+        val scope = DoorTurnScope(surface.sessionHint, offer.tools.keys, directTurn.isCompaction(offer.request))
+        engine.withTurn(offer.request, upstreamModel, scope) { plan ->
+            when (plan) {
+                is DoorAgyDispatch.Overflow -> {
+                    // Only the input is byte-capped. agy's answer does not share that envelope.
+                    val input = (plan.bytes + CHARS_PER_TOKEN - 1) / CHARS_PER_TOKEN
+                    val fit = CompactionFit(input, plan.limit / CHARS_PER_TOKEN, summaryTokens = 0)
+                    directTurn.promptOverflow(call, offer.request, fit, singleMessageOverflow = plan.singleMessage)
+                }
+                is DoorAgyDispatch.Ready -> surface.serve(directTurn, upstreamModel, stream) { wire ->
+                    result(plan.run(DoorWireSink(wire, offer.tools)))
+                }
+            }
         }
     }
 
@@ -75,13 +92,20 @@ public class AntigravityDoorAdapter(
                 ),
             )
             is DoorAgyTurnResult.Failed -> DirectTurnOutcome(
-                error = if (res.signedOut) {
-                    FailureCause.Provider.AuthRejected(LoginOwner.SPLICE)
-                } else {
-                    FailureCause.Provider.ServerError(ServerFault.BAD_GATEWAY, ProviderWordsFilter.of(res.message))
-                },
+                error = classifyFailure(res),
             )
         }
+
+    private fun classifyFailure(res: DoorAgyTurnResult.Failed): FailureCause.Provider = when {
+        res.signedOut -> FailureCause.Provider.AuthRejected(LoginOwner.SPLICE)
+        res.message.startsWith(AGY_NO_MODEL_PREFIX) ->
+            FailureCause.Provider.ModelMissing(res.message.removePrefix(AGY_NO_MODEL_PREFIX).trim())
+        res.message == AGY_PROMPT_REFUSED_MSG ->
+            FailureCause.Provider.Refused(RefusedBy.MODEL, ProviderWordsFilter.of(res.message))
+        res.message.startsWith(AGY_PROMPT_TOO_LONG_PREFIX) ->
+            FailureCause.Provider.TooLong(limitTokens = null, whileAnswering = false)
+        else -> FailureCause.Provider.ServerError(ServerFault.BAD_GATEWAY, ProviderWordsFilter.of(res.message))
+    }
 
     public suspend fun countTokens(call: ApplicationCall, turn: GatewayTurn) {
         val estimate = (turn.body.size / CHARS_PER_TOKEN).coerceAtLeast(1)

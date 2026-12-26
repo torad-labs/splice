@@ -2,6 +2,7 @@ package splice.provider.antigravity.door
 
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.JsonScalars
+import splice.provider.antigravity.AGY_PROMPT_REFUSED_MSG
 import splice.provider.antigravity.AGY_SIGN_IN
 import splice.provider.antigravity.AUTH_REQUIRED
 
@@ -30,7 +31,7 @@ internal object DoorPromptReply {
             AcpStopReason.END_TURN -> DoorAgyTurnResult.Completed(false, false, input, output)
             AcpStopReason.MAX_TOKENS -> DoorAgyTurnResult.Completed(false, true, input, output)
             AcpStopReason.CANCELLED -> DoorAgyTurnResult.Failed("agy prompt cancelled")
-            AcpStopReason.REFUSAL -> DoorAgyTurnResult.Failed("agy prompt refused")
+            AcpStopReason.REFUSAL -> DoorAgyTurnResult.Failed(AGY_PROMPT_REFUSED_MSG)
             AcpStopReason.MAX_TURN_REQUESTS -> DoorAgyTurnResult.Failed("agy prompt stopped: max_turn_requests")
             null -> DoorAgyTurnResult.Failed(
                 if (stop.isNullOrBlank()) {

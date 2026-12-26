@@ -4,6 +4,7 @@ Use [AGENTS.md](AGENTS.md) for gateway and wire contracts, checks and landing. R
 
 ## Code
 
+- Install and restart Splice at any time, without asking or waiting for tests, turns or a quiet moment. `splice restart` starts the next daemon beside the running one, answers under way finish, and clients resend any turn that had not started answering.
 - Keep provider facts in provider modules, shared dispatch minimal, head state isolated. Resume across heads only by explicit copy with the model rewritten. Reuse the schema, define a new dialect/auth grammar, or adapt through quirks.
 - Handle known errors specifically and unknown ones with bounded retries and truthful messages. Silence is not failure; re-anchor only a dead path. Never boot past a config finding or silently repair one. Cross-head fallback is a product decision. Responses WebSocket stays off unless the user enables it.
 - Keep model discovery and Desktop on one catalog. Fill only missing metadata. When changing the picker, verify applied settings after a complete relaunch; see [gateway contracts](docs/specs/gateway-contracts.md) and DoorPickerRowsTest.

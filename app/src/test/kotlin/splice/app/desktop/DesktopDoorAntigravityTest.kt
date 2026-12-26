@@ -176,6 +176,50 @@ class DesktopDoorAntigravityTest {
         }
 
     @Test
+    fun `an oversize Gemini replay requests compaction before SSE and accepts a compacted retry`() =
+        UserHome.within(tempDir.resolve("compact")) {
+            testApplication {
+                buildHarness().use { harness ->
+                    harness.providers.publish()
+                    routing { post("/door/v1/messages") { harness.door.messages(call) } }
+                    val question = "Keep the tail"
+                    val marker = "Your task is to create a detailed summary of this conversation"
+                    val history = "界".repeat(65_000)
+                    suspend fun ask(prior: String?, latest: String, stream: Boolean) =
+                        client.post("/door/v1/messages") {
+                            header(HttpHeaders.Authorization, "Bearer ${harness.desktopKey.get()}")
+                            contentType(ContentType.Application.Json)
+                            val turns = prior?.let {
+                                """{"role":"user","content":"start"},{"role":"assistant","content":"$it"},"""
+                            }.orEmpty()
+                            setBody(
+                                """{"model":"claude-antigravity--gem-4-neon","stream":$stream,"max_tokens":128,""" +
+                                    """"messages":[$turns{"role":"user","content":"$latest"}]}""",
+                            )
+                        }
+                    for (stream in listOf(true, false)) {
+                        val tooBig = ask(history, question, stream)
+                        assertEquals(HttpStatusCode.BadRequest, tooBig.status)
+                        assertEquals("false", tooBig.headers["x-should-retry"])
+                        val error = tooBig.bodyAsText()
+                        assertTrue("invalid_request_error" in error && "prompt is too long" in error, error)
+                        assertTrue("message_start" !in error && "event:" !in error, error)
+                    }
+                    val summary = ask(history, marker, true)
+                    assertEquals(HttpStatusCode.BadRequest, summary.status)
+                    val shorterRetry = Regex("""prompt is too long: about \d+ tokens > \d+""")
+                    assertTrue(shorterRetry.containsMatchIn(summary.bodyAsText()))
+                    val first = ask(null, history, false)
+                    assertEquals(HttpStatusCode.BadRequest, first.status)
+                    assertTrue("prompt is too long" !in first.bodyAsText())
+                    val retry = ask("Earlier work summarized", question, true)
+                    assertEquals(HttpStatusCode.OK, retry.status)
+                    assertTrue("Gemini received the tail" in retry.bodyAsText())
+                }
+            }
+        }
+
+    @Test
     fun `door relay records main turn provider in SessionSpeeds and ignores subagent turns`() =
         UserHome.within(tempDir.resolve("home-speed")) {
             testApplication {
@@ -446,6 +490,7 @@ class DesktopDoorAntigravityTest {
               elif [[ "${'$'}line" == *'"method":"session/prompt"'* ]]; then
                 id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
                 reply="Hello from Gemini 4 Neon"
+                if [[ "${'$'}line" == *"Keep the tail"* ]]; then reply="Gemini received the tail"; fi
                 if [[ "${'$'}line" == *check-mode* ]]; then
                   rpc() { curl -fsS "${'$'}url" -H "Authorization: ${'$'}auth" -H "Content-Type: application/json" -d "${'$'}1"; }
                   tools=${'$'}(rpc '{"jsonrpc":"2.0","id":4,"method":"tools/list"}')

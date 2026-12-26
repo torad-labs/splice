@@ -47,31 +47,65 @@ internal class AddModelRows(private val output: TerminalOutput, private val prom
     }
 
     /** The `--model` rows alone. */
-    fun given(args: AddArgs, profile: AddProfile): List<AddModel> = args.models.map { spec -> given(spec, profile) }
+    fun given(args: AddArgs, profile: AddProfile): List<AddModel> =
+        args.models.map { spec -> given(spec, profile, args.undeclaredWindows) }
 
     /** One `--model` spec as a row: the profile's own when it names one, with the window given. */
-    private fun given(spec: String, profile: AddProfile): AddModel {
+    private fun given(spec: String, profile: AddProfile, undeclaredWindows: Set<String>): AddModel {
         // A model id may itself carry colons (ollama: qwen3:4b), so the window is the LAST segment
         // and only when it is a number; a non-positive number is refused below, never defaulted.
-        val window = spec.substringAfterLast(':', "").toLongOrNull()
+        val tail = spec.substringAfterLast(':', "")
+        val window = parsePlainDigits(tail)
         val id = if (window == null) spec else spec.substringBeforeLast(':')
-        val own = profile.models.firstOrNull { it.id == id } ?: return AddModel(id, id, window ?: DEFAULT_WINDOW)
-        return if (window == null) own else own.copy(contextWindow = window)
+        val declared = window != null && id !in undeclaredWindows
+        val own = profile.models.firstOrNull { it.id == id }
+            ?: return AddModel(id, id, window ?: DEFAULT_WINDOW, windowDeclared = declared)
+        return if (window == null) own else own.copy(contextWindow = window, windowDeclared = declared)
     }
 
-    /** A blank answer takes the default (the prompter returns it); "32k", a decimal or a number past
-     *  Long is asked again, never silently 128000 — the endpoint's model list does not validate a
-     *  window, so a wrong one would be saved (review 2026-09-14). Three misses are null: the add refuses. */
+    /** A blank answer takes the default (the prompter returns it); shorthand like "32k", "1m", "128,000" or "128_000"
+     *  is parsed in whole tokens; a decimal or non-positive value is asked again. Three misses refuse the add. */
     private fun window(id: String): Long? {
         repeat(WINDOW_ATTEMPTS) {
             val answer = prompt("context window for $id:", DEFAULT_WINDOW.toString())
-            val window = answer.toLongOrNull()
+            val window = WindowTokensParser().parse(answer)
             if (window != null && window > 0) return window
-            output.line("  context window for $id must be a positive integer (tokens), not '$answer'")
+            output.line(
+                "  context window for $id must be a positive integer (tokens, e.g. 32768 or 32k), not '$answer'",
+            )
         }
         return null
     }
+
+    private fun parsePlainDigits(raw: String): Long? =
+        raw.replace(",", "").replace("_", "").takeIf(PLAIN_DIGITS::matches)?.toLongOrNull()
 }
+
+private val PLAIN_DIGITS = Regex("-?[0-9]+")
+
+/** Parses human token window answers ("32768", "128,000", "128_000", "32k", "1m") into whole tokens. */
+internal class WindowTokensParser {
+    fun parse(raw: String): Long? {
+        val trimmed = raw.trim().replace(",", "").replace("_", "")
+        if (trimmed.isEmpty()) return null
+        val last = trimmed.last().lowercaseChar()
+        val multiplier = when (last) {
+            'k' -> THOUSAND_TOKENS
+            'm' -> MILLION_TOKENS
+            else -> 1L
+        }
+        val digits = if (multiplier > 1L) trimmed.dropLast(1).trim() else trimmed
+        val base = digits.toLongOrNull() ?: return null
+        if (base <= 0L) return base
+        return if (base > Long.MAX_VALUE / multiplier) null else base * multiplier
+    }
+}
+
+// why: 1k shorthand in interactive context-window prompts means 1,000 tokens.
+private const val THOUSAND_TOKENS = 1_000L
+
+// why: 1m shorthand in interactive context-window prompts means 1,000,000 tokens.
+private const val MILLION_TOKENS = 1_000_000L
 
 /** [AddModelRows.resolve]'s answer: the rows, or the prompted window that never became valid. */
 internal sealed class AddRows {

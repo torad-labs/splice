@@ -75,7 +75,7 @@ splice upgrade           # fetch, verify, check your config, activate, restart, 
 
 `splice upgrade` downloads the release from `https://splice.torad.ai/download` (or `SPLICE_RELEASE_BASE_URL`), streams each file through its SHA-256 from the release's `sha256sums.txt`, and stages it under `~/.local/share/splice/releases/`. It stages this platform's jar (`splice-linux-amd64.jar` and the like, about 121-127 MB) when the release lists one, the launch shim, and on Linux x86-64 the MCP hub pair. A SHA-256 mismatch refuses the upgrade and removes the download. [Verification](getting-started.md#verification) has the commands to check a release by hand.
 
-It then has the new release's own `doctor` and `check-config` read your install before anything stops. A release whose `check-config` refuses your `splice.toml` is never activated, and the running daemon stays as it was. After activation it restarts the daemon and requires `/health` to serve the new version with its heads ready and `splice doctor` to pass. When either fails, `splice upgrade` prints `putting back <old>, since <new> failed its checks`, activates the release you left again, restarts onto it, and records the failed release in `<state>/upgrade-rejected` so auto-update does not install it again.
+When upgrading from 0.6.4, it then has the new release's own `doctor` and `check-config` read your install before anything stops. A release whose `check-config` refuses your `splice.toml` is never activated, and the running daemon stays as it was. After activation it restarts the daemon and requires `/health` to serve the new version with its heads ready and `splice doctor` to pass. When either fails, `splice upgrade` prints `putting back <old>, since <new> failed its checks`, activates the release you left again, restarts onto it, and records the failed release in `<state>/upgrade-rejected` so auto-update does not install it again.
 
 The command you run belongs to the release you are leaving, so on this one hop **0.6.4's** `splice upgrade` does the work:
 
@@ -105,7 +105,7 @@ From 0.7.0 on, `splice upgrade` works as shown below. It has `--wait`, it offers
 | `splice upgrade --check` | Says what is installed and what is newest; stands alone. |
 | `splice upgrade --rollback` | See [Roll back to 0.6.4](#roll-back-to-064). |
 
-When a 0.7.0 or later `splice upgrade` finds that the new release refuses your `splice.toml`, it runs that release's own `check-config --fix` in your terminal, checks again, and continues only when the file passes (`✓ config <version> accepts splice.toml now`). Without a terminal, for example from a script, it refuses and tells you to run `splice upgrade` in one. A successful upgrade also re-lays `splice.service` from the new jar, but a unit you override in `~/.config/systemd/user` stays yours. A launch shim you edited by hand is saved beside its release as `splice-launch.edited` and the diff against the new one is printed, so nothing is lost. Its aftercare (the new jar's `splice upgrade --aftercare`, run once the upgrade passed) refreshes `seatd` to the new release's pin when you opted in and an older `seatd` is installed, lays the Antigravity shim and the bundled Splice plugin files where they are missing or stale, and refreshes the MCP hub's units where the hub is installed. A step that fails is said and never fails the upgrade.
+When a 0.7.x `splice upgrade` finds that the new release refuses your `splice.toml`, it runs that release's own `check-config --fix` in your terminal, checks again, and continues only when the file passes (`✓ config <version> accepts splice.toml now`). Without a terminal, for example from a script, it refuses and tells you to run `splice upgrade` in one. A successful upgrade also re-lays `splice.service` from the new jar, but a unit you override in `~/.config/systemd/user` stays yours. A launch shim you edited by hand is saved beside its release as `splice-launch.edited` and the diff against the new one is printed, so nothing is lost. Its aftercare (the new jar's `splice upgrade --aftercare`, run once the upgrade passed) refreshes `seatd` to the new release's pin when you opted in and an older `seatd` is installed, lays the Antigravity shim and the bundled Splice plugin files where they are missing or stale, and refreshes the MCP hub's units where the hub is installed. A step that fails is said and never fails the upgrade.
 
 Aftercare never asks for consent. If you already opted in and still have `seatd` installed, the activated Splice release refreshes it to that release's pinned version. Otherwise, the interactive **What's new / action needed** list explains what's missing and points to `splice setup --update` or `splice desktop on`. Automatic aftercare skips the list and never opts you in.
 
@@ -155,7 +155,7 @@ Boot fails closed. A finding (an unknown key, a bad value, a `[modes.<name>]` ta
 | Who reads your file | What a finding does |
 | --- | --- |
 | `splice check-config` | prints every finding and exits 3; with only warnings it prints them and exits 0. It reads and never writes. Another exit code (1 or 2) means the build could not run the check at all |
-| `splice upgrade` | asks the new release's `check-config` before it stops anything. Exit 3 refuses the upgrade; any other answer is no verdict and also keeps the running daemon |
+| `splice upgrade` from 0.7.x | asks the new release's `check-config` before it stops anything. Exit 3 refuses the upgrade; any other answer is no verdict and also keeps the running daemon |
 | `splice restart`, `POST /api/daemon/restart` and any launcher that must replace a stale daemon | refuse with the whole list and leave the running daemon up |
 | Any other `splice` verb that loads `splice.toml` | prints the whole list and exits 1 |
 
@@ -501,7 +501,7 @@ splice upgrade --rollback     # also takes --wait or --now; never --to
 ```
 
 1. Prints `splice upgrade --rollback: <installed> -> <previous>`. With no `previous` link it refuses: "no previous release to roll back to".
-2. Runs the **previous** release's own `check-config` on your current `splice.toml` before anything stops. If 0.6.4 would refuse the file, the rollback refuses, changes nothing and prints every finding. 0.6.4 has no fix session, so none is offered.
+2. In 0.7.x, runs the **previous** release's own `check-config` on your current `splice.toml` before anything stops. If 0.6.4 would refuse the file, the rollback refuses, changes nothing and prints every finding. 0.6.4 has no fix session, so none is offered.
 3. With `--wait`, waits for in-flight work first.
 4. Activates the previous release, records the release you left in `<state>/upgrade-rejected` so auto-update skips it, refreshes `splice.service`, restarts the daemon and runs `splice doctor`.
 
@@ -510,6 +510,8 @@ splice upgrade --rollback     # also takes --wait or --now; never --to
 **What it does not restore or remove.** Your `splice.toml` and its backups, credentials and sign-ins, state and transcripts, the `seatd` bundle, everything 0.7.0 laid for Desktop and for MCP sync, and the retirement backups. [What a rollback leaves behind](#what-a-rollback-leaves-behind) lists them, and [Before you roll back](#before-you-roll-back) says what to undo first.
 
 ### Before you roll back
+
+Starting in 0.8.0 the upgrade command offers to comment out settings an older release does not know, after testing a copy and before it switches. It backs up the file first. See [upgrade and rollback choices](cli-reference.md) for `--set-aside`, `--leave-out-broken` and `--unchecked`. On 0.7.x, use the manual procedure below.
 
 Save a copy of your current `splice.toml` and have your pre-upgrade copy ready to restore before running the rollback. If `check-config --fix` changed the file during the upgrade, its first backup may be in `<state>/config-backups/` (normally `~/.splice/state/config-backups/`).
 

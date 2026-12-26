@@ -654,7 +654,7 @@ Some notes on how the parts behave:
 - A shorter retention asks first, saying what it deletes (**Deletes 12 MB · 340 requests**) and saves only on **Delete**.
 - Upgrade, rollback and **Restart now** ask first only when running requests would be cut; a daemon that hands over
   finishes answers in progress on its own. An upgrade shows its steps (**Checked**, **Waiting for compactions**,
-  **Restarting**, **Serving**).
+  **Restarting**, **Serving**). A failed or interrupted run instead shows when it started, the reason or last output, the current version and **Try again** or the specific decision requested. **Show output** expands the run log. The button keeps the requested upgrade version or rollback.
 - MCP servers: sharing and sync are described in [mcp-hub-and-sync.md](mcp-hub-and-sync.md#mcp-servers-in-settings).
 - Claude Code Desktop Policy and Desktop harnesses: the keys, their defaults and the harness choices are in
   [claude-desktop.md](claude-desktop.md#policy-session-import-and-profile-sync) and

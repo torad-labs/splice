@@ -51,7 +51,7 @@ You: `free` (run it), `ask` (person's yes first), `person` (the person runs it i
 | `capabilities` | What this build can do about inherited sockets | none | no | no | ask (read-only) |
 | `shim-version` | Prints the launch-shim version this jar expects | none | no | no | ask (read-only) |
 | `restart` | Restarts the daemon (hands over at once under systemd) | `--wait`, `--now` | starts it | yes | ask |
-| `upgrade` | Fetches, verifies and activates a release, restarts, runs doctor | `--to vX.Y.Z`, `--wait`, `--now`, `--rollback`, `--check` | no (restarts it) | yes | ask (`--check` is read-only) |
+| `upgrade` | Fetches, verifies and activates a release, restarts, runs doctor | `--to vX.Y.Z`, `--wait`, `--now`, `--rollback`, `--check`, `--set-aside`, `--unchecked`, `--leave-out-broken` | no (restarts it) | yes | ask (`--check` is read-only) |
 | `console` | Bare: starts the daemon if needed and opens the console in the person's browser, unlocked. With an action: drives the console the person has open | `<action> [words]`, `--note TEXT`, `--clear`, `--json` | yes (with an action) | yes | bare: person. Actions: free to look and point, ask before an act |
 | `claude` | The lane the terminal's `claude` runs on: the Splice gateway (the door), or its head, which is deprecated. The gateway's address and window, the model a session starts on and why, the gateway's models (the one list every session's `/model` discovers) and each head left out. `door` puts `claude` on the gateway and links it to splice; `head` puts it back on its head and replaces the terminal's key. `retire` retires custom heads (deprecated and will be removed in a coming release) into a dated backup, `restore` brings them back exactly as they were, `check` says how Claude Code starts on this machine and what list each start gets | `[--json]`, `door [--model <selector>]`, `head`, `retire <command\|key>... \| --all`, `restore <command\|key>... \| --all`, `check [--json]` | yes | yes | bare and `check`: free. `door`, `head`, `retire`, `restore`: ask |
 | `login` | Signs in to a head (browser or device flow, or a masked key prompt) | `<head>`, `--label <name>`, `--discard` | no | no | person |
@@ -453,10 +453,12 @@ splice upgrade --rollback
 
 `--check` is read-only: it prints the installed and the newest release on the update channel, and stages nothing.
 A plain `upgrade` fetches the release, verifies checksums against `sha256sums.txt`, stages it
-under `~/.local/share/splice/releases/<version>`, runs the new release's own `doctor` and `check-config`, waits up
-to 30 minutes for turns in flight (`--now` skips the wait), repoints the live jar, restarts, and runs doctor. A
-release that does not come up healthy is put back. `--rollback` restores the previous release and takes no `--to`.
-A second upgrade while one runs is refused. Config and credentials are never touched.
+under `~/.local/share/splice/releases/<version>`, checks the config with the target, then restarts. It waits for
+in-flight turns only with `--wait`. A version that cannot serve goes back automatically. A newly red doctor row
+asks at a terminal; without one the version stays. `--rollback` restores the previous release and takes no `--to`.
+Exit 4 means an answer is needed. Get a yes before retrying with the named option: `--set-aside` comments
+out listed settings after backing up the file, `--unchecked` proceeds without a config verdict and
+`--leave-out-broken` switches off the listed parts. Never infer a yes from the original upgrade request.
 
 `--auto` is the daemon's own updater, not for you. The usage line `splice upgrade --help` prints omits `--check`
 (it is accepted; see `UpgradeArgs.kt:32`). Install and rollback detail: reliability-mcp-install.md.

@@ -12,7 +12,7 @@ counts-calls	features/sessions/src/test/kotlin/splice/sessions/command/launch/La
 counts-calls	features/setup/src/test/kotlin/splice/setup/wizard/SetupManagedPolicyAndRecoveryTest.kt	1
 counts-calls	features/turns/src/test/kotlin/splice/head/trace/body/TraceSummaryValidationTest.kt	2
 counts-calls	features/usage/src/test/kotlin/splice/usage/quota/QuotaPollerDiagnosticsTest.kt	1
-counts-calls	features/usage/src/test/kotlin/splice/usage/quota/QuotaPollerTest.kt	7
+counts-calls	features/usage/src/test/kotlin/splice/usage/quota/QuotaPollerTest.kt	5
 counts-calls	features/usage/src/test/kotlin/splice/usage/sources/PerfTurnsProjectionTest.kt	1
 counts-calls	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/CodeModeJournalRecoveryTest.kt	2
 counts-calls	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/CodexCodeModeBridgeTest.kt	3

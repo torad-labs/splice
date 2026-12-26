@@ -31,6 +31,9 @@ class Provider {
   /** Muse alone: whether the plan is paid, whether it is asked too often, and how often it was asked for a key. */
   plan: "paid" | "ended" | "asked too often" = "paid";
   keysAsked = 0;
+  /** What the page that says how much of the plan is used does, and how often it was asked. */
+  usage: "answers" | "cannot be reached" | "asked too often" | "answers a date nobody can read" = "answers";
+  usageAsked = 0;
   private made = 0;
   private readonly server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => this.answer(request) });
   readonly url = `http://127.0.0.1:${this.server.port}`;
@@ -78,6 +81,7 @@ class Provider {
     const bearer = (request.headers.get("authorization") ?? "").replace(/^Bearer /i, "") || (request.headers.get("x-api-key") ?? "");
     if (pathname === "/renew-json") return this.renew(((await request.json()) as { refresh_token: string }).refresh_token);
     if (pathname === "/renew" || pathname === "/api/oauth/token") return this.renew(new URLSearchParams(await request.text()).get("refresh_token") ?? "");
+    if (pathname === "/backend-api/wham/usage" || pathname === "/v1/usages") return this.used();
     if (pathname === "/key") return this.trade(bearer);
     if (!/\/(?:responses|messages)$/.test(pathname)) return new Response("not found", { status: 404 });
     const works = this.name === "muse" ? this.key : this.access;
@@ -90,6 +94,17 @@ class Provider {
 
   said(): string {
     return `${this.name} answered`;
+  }
+
+  private used(): Response {
+    this.usageAsked += 1;
+    if (this.usage === "cannot be reached") return Response.redirect("http://127.0.0.1:1/"); // where nothing listens
+    if (this.usage === "asked too often") return new Response("slow down", { status: 429 });
+    const unread = this.usage !== "answers";
+    if (this.name === "codex") {
+      return Response.json({ plan_type: "plus", rate_limit: { secondary_window: { used_percent: 37, limit_window_seconds: 604_800, reset_at: unread ? "soon" : 4_102_444_800 } } });
+    }
+    return Response.json({ usage: { limit: "100", remaining: "63", resetTime: unread ? "soon" : "2100-01-01T00:00:00Z" } });
   }
 
   private refusal(): Response | undefined {
@@ -190,6 +205,8 @@ interface Answer {
 }
 
 interface Running {
+  /** The usage the console shows for a provider; `open` is a person opening the page. */
+  usage(provider: Provider, open?: "open"): Promise<unknown>;
   turn(provider: Provider): Promise<Answer>;
   file(provider: Provider): string;
   path(provider: Provider): string;
@@ -229,6 +246,12 @@ async function withDaemon(all: readonly Provider[], endsAt: number, use: (daemon
     await use({
       file: (provider) => readFileSync(fileOf(provider), "utf8"),
       path: fileOf,
+      async usage(provider, open) {
+        const manager = readFileSync(join(home, "state/mgmt-key"), "utf8").trim();
+        const answer = await fetch(`http://127.0.0.1:${control}/api/usage${open ? "/probe" : ""}`, { method: open ? "POST" : "GET", headers: { authorization: `Bearer ${manager}` } });
+        const { heads } = (await answer.json()) as { heads: { key: string }[] };
+        return heads.find(({ key: name }) => name === provider.name);
+      },
       async turn(provider) {
         const answer = await fetch(`http://127.0.0.1:${control}/door/v1/messages`, {
           method: "POST",
@@ -249,9 +272,9 @@ async function withDaemon(all: readonly Provider[], endsAt: number, use: (daemon
 }
 
 /** One daemon for every provider at once, as a person runs it; each provider's test uses its own part of it. */
-function scenario(what: string, endsAt: () => number, before: (provider: Provider) => void, check: (provider: Provider, daemon: Running) => Promise<void>, only?: string): void {
+function scenario(what: string, endsAt: () => number, before: (provider: Provider) => void, check: (provider: Provider, daemon: Running) => Promise<void>, only: readonly string[] = []): void {
   describe(what, () => {
-    const all = providers().filter(({ name }) => only === undefined || name === only);
+    const all = providers().filter(({ name }) => only.length === 0 || only.includes(name));
     let daemon: Running;
     let done = (): void => {};
     let closed: Promise<void>;
@@ -367,7 +390,7 @@ scenario("the plan ends: the chat says so, and works once it is renewed", later,
   // As long as a person takes to pay, and far less than the hour it once stayed refused.
   await Bun.sleep(6_000);
   await expectAnswered(provider, daemon, AT_ONCE);
-}, "muse");
+}, ["muse"]);
 
 scenario("the plan is asked too often: the chat says it is a limit, and does not ask again and again", later, (provider) => {
   provider.endToken();
@@ -379,8 +402,54 @@ scenario("the plan is asked too often: the chat says it is a limit, and does not
   const asked = provider.keysAsked;
   for (let chat = 0; chat < AT_ONCE; chat++) await daemon.turn(provider);
   expect(provider.keysAsked).toBe(asked);
-}, "muse");
+}, ["muse"]);
 
 scenario("the plan cannot be read while the key works: chats do not notice", later, (provider) => {
   provider.plan = "ended";
-}, async (provider, daemon) => expectAnswered(provider, daemon, AT_ONCE), "muse");
+}, async (provider, daemon) => expectAnswered(provider, daemon, AT_ONCE), ["muse"]);
+
+const METERED = ["codex", "kimi"];
+
+const shows = (used: object): object => ({ usage: { quota: { seven_day: { current: true, ...used } } } });
+const openAtOnce = (provider: Provider, daemon: Running): Promise<unknown[]> => Promise.all(Array.from({ length: AT_ONCE }, () => daemon.usage(provider, "open")));
+
+scenario("the usage page cannot be reached when splice starts, as after a reboot: the bars come seconds after it can", later, (provider) => {
+  provider.usage = "cannot be reached";
+}, async (provider, daemon) => {
+  while (provider.usageAsked === 0) await Bun.sleep(20);
+  provider.usage = "answers";
+  const from = Date.now();
+  let shown = await daemon.usage(provider);
+  while (!Bun.deepMatch(shows({ used_pct: 37 }), shown) && Date.now() - from < 40_000) {
+    await Bun.sleep(200);
+    shown = await daemon.usage(provider);
+  }
+  expect(shown).toMatchObject(shows({ used_pct: 37, resets_at: 4_102_444_800 }));
+  // Answered, it is not asked every few seconds any more.
+  const asked = provider.usageAsked;
+  await Bun.sleep(12_000);
+  expect(provider.usageAsked).toBe(asked);
+}, ["codex"]);
+
+scenario("the usage page gives a date nobody can read: the bar is shown without one", later, (provider) => {
+  provider.usage = "answers a date nobody can read";
+}, async (provider, daemon) => {
+  const [shown] = await openAtOnce(provider, daemon);
+  expect(shown).toMatchObject(shows({ used_pct: 37 }));
+  expect(JSON.stringify(shown)).not.toContain("resets_at\":4");
+}, METERED);
+
+scenario("many people open the console at once, again and again: the provider is asked once", later, () => {}, async (provider, daemon) => {
+  for (let time = 0; time < 3; time++) {
+    for (const shown of await openAtOnce(provider, daemon)) expect(shown).toMatchObject(shows({ used_pct: 37 }));
+  }
+  expect(provider.usageAsked).toBe(1);
+}, METERED);
+
+scenario("the usage page says it is asked too often: opening the console does not ask it again, and chats go on", later, (provider) => {
+  provider.usage = "asked too often";
+}, async (provider, daemon) => {
+  for (let time = 0; time < 3; time++) await openAtOnce(provider, daemon);
+  expect(provider.usageAsked).toBe(1);
+  await expectAnswered(provider, daemon);
+}, METERED);

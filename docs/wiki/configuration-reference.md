@@ -71,7 +71,7 @@ Most of `splice.toml` is read once when the daemon starts. A running daemon pick
 
 | What changes | How to make it | When it applies |
 |---|---|---|
-| A knob marked `live` in the [knob table](#serving-knobs-in-defaults-and-override-tables) (32 knobs) | The console's settings, `PATCH /api/config`, or an edit of `<state>/config.json` | At the knob's next read: per admission, per request, per turn or per sweep, depending on the knob. |
+| A knob marked `live` in the [knob table](#serving-knobs-in-defaults-and-override-tables) (33 knobs) | The console's settings, `PATCH /api/config`, or an edit of `<state>/config.json` | At the knob's next read: per admission, per request, per turn or per sweep, depending on the knob. |
 | A knob a head or provider holds | `PATCH /api/config?head=<key>` | Writes `splice.toml` and updates the running route layer; live knobs act on the next request. |
 | A knob marked `restart` | Any of the above | Saved, but only read again at the next daemon start. `restart_required` names it. |
 | `[defaults]`, `[daemon]` knob fields, `[telemetry.operator]`, `[providers.<id>.overrides]` or `[heads.<key>.overrides]`, edited by hand | Edit `splice.toml` | Next daemon start. The running daemon does not re-read the knob tables. |
@@ -809,7 +809,7 @@ Scope codes:
 | `telemetryOtlpHeaders` | text | `{}` | restart | G | — | OTLP headers as a JSON object string; `otlp_headers`. |
 | `telemetryOtlpSignals` | text | `""` | restart | G | — | OTLP signal list; `otlp_signals`. |
 
-These 69 rows are every entry of `knobsByKey`. `GET /api/config` shows each one's effective value and source.
+These 70 rows are every entry of `knobsByKey`. `GET /api/config` shows each one's effective value and source.
 
 ### Request fields splice does not know
 

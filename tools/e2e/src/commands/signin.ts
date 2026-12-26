@@ -26,20 +26,24 @@ import { PROFILES, startStandIn, type FixtureLogin, type ProviderProfile, type S
 export const usage =
   "signin [--kind <kind>] [--jar <path>] [--json <file>]   verify every provider's sign-in end to end against stand-in servers";
 
-// Hold both sockets until their numbers are distinct. The JVM binds for itself; verify its
+/** The ports this run gave out. Kinds run side by side, and a port let go for a daemon stays free until it binds. */
+const givenPorts = new Set<number>();
+
+// Each socket is held until both numbers are new to this run. The JVM binds for itself; verify its
 // identity before sending any authority, even if someone else raced that bind.
 function daemonPorts(): [number, number] {
-  const reserve = () => Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(null) });
-  const control = reserve();
+  const held: ReturnType<typeof Bun.serve>[] = [];
+  const pick = (): number => {
+    const socket = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(null) });
+    held.push(socket);
+    if (givenPorts.has(socket.port!)) return pick();
+    givenPorts.add(socket.port!);
+    return socket.port!;
+  };
   try {
-    const head = reserve();
-    try {
-      return [control.port!, head.port!];
-    } finally {
-      head.stop(true);
-    }
+    return [pick(), pick()];
   } finally {
-    control.stop(true);
+    for (const socket of held) socket.stop(true);
   }
 }
 

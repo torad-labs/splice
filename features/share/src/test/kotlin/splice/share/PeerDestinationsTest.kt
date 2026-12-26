@@ -87,6 +87,7 @@ internal class PeerDestinationsTest {
         val reply = TailnetPeerClient(Dispatchers.IO, lan).send("build-box", 1, buildJsonObject { put("to", "x") })
         val unavailable = assertInstanceOf(TailnetPeerReply.Unavailable::class.java, reply)
         assertEquals(503, unavailable.status)
+        assertFalse(unavailable.sent, "nothing went out, so nothing can have arrived")
         assertTrue(unavailable.reason.contains("build-box resolves to no tailnet address here"), unavailable.reason)
     }
 

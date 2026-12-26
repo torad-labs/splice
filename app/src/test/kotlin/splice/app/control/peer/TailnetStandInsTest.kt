@@ -13,7 +13,8 @@
 //
 // Lost messages (Dec 25, 2026): one from elsewhere that is lost here is told to its writer there, once, in a line that
 // names no sender and so brings no receipt back; one that is only held, or arrived, is not. One written here that the
-// other machine did not take gets its writer a receipt; one it took does not.
+// other machine did not take gets its writer a receipt, and so does one it may have taken without an answer; one it
+// took does not. TailnetStandInsRenewalTest has what happens to the stand-in while a message is held.
 package splice.app.control.peer
 
 import kotlinx.coroutines.CompletableDeferred
@@ -275,7 +276,7 @@ class TailnetStandInsTest {
         assertEquals(THERE_ID, JsonScalars.str(body, "to"))
         assertEquals(
             "Your message to $HERE_SESSION was not delivered (dropped: the session ended). " +
-                "It began: \"is the build green?\"",
+                "It was message tell-1 and began: \"is the build green?\"",
             JsonScalars.str(body, "text"),
         )
         assertEquals(setOf("to", "text"), body.keys, "no sender is named, so no receipt for this line can come back")
@@ -284,7 +285,7 @@ class TailnetStandInsTest {
         receivedFromThere(dir, world, machines, "tell-2", "and now?")
         write(socket, receipt("tell-2", "expired", null))
         assertEquals(
-            "Your message to $HERE_SESSION was not delivered (expired). It began: \"and now?\"",
+            "Your message to $HERE_SESSION was not delivered (expired). It was message tell-2 and began: \"and now?\"",
             JsonScalars.str(machines.next().second, "text"),
         )
         world.close()
@@ -317,28 +318,35 @@ class TailnetStandInsTest {
     }
 
     @Test
-    fun `a message the other machine did not take gets its writer here a receipt, and one it took gets none`(
+    fun `a message the other machine did not take, or may have, gets its writer a receipt, and one it took none`(
         @TempDir dir: Path,
     ) {
         val gone = TailnetPeerReply.Answered(404, buildJsonObject { put("error", "no session has that name") })
-        val away = TailnetPeerReply.Unavailable(503, "$THERE can't be reached: nothing answered")
+        val away = TailnetPeerReply.Unavailable(503, "$THERE can't be reached: nothing answered", sent = false)
+        val silent = TailnetPeerReply.Unavailable(503, "the message may have arrived: no answer", sent = true)
         val taken = TailnetPeerReply.Answered(202, buildJsonObject { put("status", "accepted") })
         val machines = StandInMachines(
             listOf(RemotePeer(THERE_SESSION, THERE, transport = "native")),
-            replies = listOf(taken, gone, away),
+            replies = listOf(taken, gone, away, silent),
         )
         val world = World(dir, machines)
         runBlocking { world.standIns.sync(world.places) }
         val socket = Path.of(JsonScalars.str(world.standInRecords().single(), "messagingSocketPath").orEmpty())
-        for (id in listOf("m-taken", "m-gone", "m-away")) {
+        for (id in listOf("m-taken", "m-gone", "m-away", "m-silent")) {
             write(socket, frame(world.senderSocket, id, "is the build green?"))
             machines.next()
         }
-        val told = runBlocking { withTimeout(FORWARD_WAIT_MS) { List(2) { world.here.receipts.receive() } } }
+        val told = runBlocking { withTimeout(FORWARD_WAIT_MS) { List(3) { world.here.receipts.receive() } } }
         assertEquals(
             setOf(
                 ToldHere("m-gone", DeliveryStatus.REFUSED, "no session has that name", THERE_SESSION),
                 ToldHere("m-away", DeliveryStatus.DROPPED, "$THERE can't be reached: nothing answered", THERE_SESSION),
+                ToldHere(
+                    "m-silent",
+                    DeliveryStatus.UNCONFIRMED,
+                    "the message may have arrived: no answer",
+                    THERE_SESSION,
+                ),
             ),
             told.toSet(),
         )

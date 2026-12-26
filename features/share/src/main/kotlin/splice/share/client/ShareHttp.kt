@@ -34,8 +34,9 @@ import java.time.Duration
 internal sealed class ShareAnswer {
     data class Answered(val status: Int, val body: String) : ShareAnswer()
 
-    /** No answer at all: [why] is the connection's own reason (refused, timed out, no route). */
-    data class Unreachable(val why: String) : ShareAnswer()
+    /** No answer at all: [why] is the connection's own reason (refused, timed out, no route). [sent] when a connection
+     *  was made first, so the ask may have arrived though nothing came back. */
+    data class Unreachable(val why: String, val sent: Boolean) : ShareAnswer()
 }
 
 /** What an ask makes of the body of a 200: the value it asked for, or null when the body is not one. */
@@ -78,7 +79,11 @@ internal class ShareHttp(private val io: CoroutineDispatcher) {
         }
         return sent.fold(
             onSuccess = { ShareAnswer.Answered(it.statusCode(), it.body()) },
-            onFailure = { ShareAnswer.Unreachable(why(uri, it)) },
+            // java.net.http throws these two for a connection that was never made, and for nothing else.
+            onFailure = { failure ->
+                val unsent = failure is ConnectException || failure is HttpConnectTimeoutException
+                ShareAnswer.Unreachable(why(uri, failure), sent = !unsent)
+            },
         )
     }
 

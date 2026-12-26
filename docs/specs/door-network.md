@@ -181,11 +181,16 @@ receipt go, so the writer never learned of it.
 - **From another machine.** The stand-in remembers each message it carried (its id, the name its writer used for the
   recipient, and the first 80 characters; the last 4,096 in all). On a receipt that says `dropped`, `refused`, `denied`
   or `expired` it posts one line to the writer's machine as an ordinary `/peers/send`, to the writer's name or session
-  id, and forgets the message. On a 429 it waits for room and sends the line again.
+  id, and forgets the message. The line holds the message's id, because Claude Code drops a text it had from the same
+  sender within 30 s. On a 429 the line waits for room and goes again; lines to other machines do not wait for it.
+- **The socket stays while a message is held.** The receipt goes to the socket the message named. After a `held`
+  receipt the stand-in keeps its anchor and socket until the message ends: a new label rewrites its record in place, and
+  a session its machine no longer lists loses only the record. At the cap of 256, one without a record gives way.
 - **No loops.** The line carries no `from`, so the writer's machine delivers it as from `shell@<machine>`, with no reply
   socket. No receipt for it can come back. A message whose writer is a shell has no stand-in: its loss is only logged.
-- **To another machine.** A message written to a stand-in here that the other machine refused, or that never reached it,
-  gets its writer a `refused` or `dropped` receipt with the reason.
+- **To another machine.** A message written to a stand-in here that the other machine refused, or that never left this
+  one, gets its writer a `refused` or `dropped` receipt with the reason. One that went out and got no answer of a peer
+  route (none within 10 s, a connection cut, another program's answer) gets `unconfirmed`, since it may have arrived.
 - **Not covered.** The wire has no receipt between machines, so `peer status` on the writer's machine still says
   `accepted`, and `held` is not passed on. A daemon restart gives every stand-in a new socket, so a receipt for a message
   carried before it reaches nobody.

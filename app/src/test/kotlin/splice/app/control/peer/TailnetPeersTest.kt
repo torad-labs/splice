@@ -269,7 +269,9 @@ class TailnetPeersTest {
 
     @Test
     fun `the other machine's absence is the caller's 503`(@TempDir dir: Path) {
-        val gone = OtherMachine(TailnetPeerReply.Unavailable(503, "$MACHINE can't be reached: nothing answered"))
+        val gone = OtherMachine(
+            TailnetPeerReply.Unavailable(503, "$MACHINE can't be reached: nothing answered", sent = false),
+        )
         val sent = sent(dir, listOf("*"), gone, """{"to":"$SEAT_NAME@$MACHINE","text":"hi"}""")
         assertEquals(503, sent.status, "${sent.body}")
         assertEquals("unavailable", JsonScalars.str(sent.body, "status"))

@@ -22,7 +22,10 @@
 //
 // Dec 25, 2026 (docs/peers.md, "When a message is lost"): a lost message is told to the session that wrote it, both
 // ways. One written to a stand-in here that could not be sent on gets a receipt. One that came from another machine
-// and was lost here, which the stand-in hears by receipt, is told to its writer there (TailnetLosses).
+// and was lost here, which the stand-in hears by receipt, is told to its writer there (TailnetLosses). A receipt
+// goes to the socket the message named, so a stand-in keeps its socket for as long as a message it carried is held
+// here: under another name when the lists show the session by another, and on no list while its machine does not list
+// it.
 package splice.sessions.peercontrol
 
 import kotlinx.coroutines.CoroutineDispatcher
@@ -90,19 +93,19 @@ public class TailnetStandIns(
     private val random = SecureRandom()
     private val losses = TailnetLosses(parts.log, tailnet, waiter)
 
-    /** One stand-in: the name its record shows, its anchor, its socket and the loop serving it, and its last beat. */
+    /** One stand-in: its anchor, its socket, the [inbox] and the loop serving it, its record, and its last beat. */
     private data class StandIn(
-        val label: String,
         val anchor: Process,
         val socket: Path,
         val server: ServerSocketChannel,
         val record: PeerRegistryRecord,
+        val inbox: Forwarding,
         val serving: Job,
         var beat: Long,
     ) {
-        /** Whether it stands for [shown] and still answers: its accept loop runs and its anchor is alive. One whose
-         *  loop failed keeps its socket open with nobody reading it, so it is replaced, never handed out. */
-        fun answersFor(shown: String?): Boolean = label == shown && serving.isActive && anchor.isAlive
+        /** Whether it still answers: its accept loop runs and its anchor is alive. One whose loop failed keeps its
+         *  socket open with nobody reading it, so it is replaced, never handed out. */
+        val answers: Boolean get() = serving.isActive && anchor.isAlive
     }
 
     /** Keeps the stand-ins in step with the directory every [STAND_IN_SYNC_MS] until the daemon's scope ends, then removes each
@@ -120,7 +123,8 @@ public class TailnetStandIns(
 
     /** One step: a stand-in for each live remote session a message can reach, under the name the lists show it by, and
      *  none for any other; at most [MAX_STAND_INS], the sessions a send reaches directly first. A session-only seat gets
-     *  none, since no send reaches it. One that stopped answering is removed and made anew. A record not rewritten for
+     *  none, since no send reaches it. One whose session is listed no more goes, or, while a message it carried is held
+     *  here, only leaves the lists. One that stopped answering is removed and made anew. A record not rewritten for
      *  [STAND_IN_BEAT_MS] is rewritten, as a helper's is. */
     public suspend fun sync(places: StandInPlaces) {
         val wanted = rows.listed(rows.localNames(emptyList()))
@@ -133,8 +137,8 @@ public class TailnetStandIns(
             .take(MAX_STAND_INS)
             .associateBy { it.peer.key }
         lock.withLock {
-            held.filter { (key, standIn) -> !standIn.answersFor(wanted[key]?.label) }.keys.forEach(::remove)
-            wanted.values.filter { it.peer.key !in held }.forEach { listed -> open(places, listed) }
+            held.filterKeys { it !in wanted }.forEach { (key, standIn) -> unlist(places, key, standIn) }
+            wanted.values.forEach { listed -> standInFor(places, listed) }
             val now = clock()
             held.values.filter { now - it.beat >= STAND_IN_BEAT_MS }.forEach { standIn ->
                 standIn.beat = now
@@ -148,17 +152,39 @@ public class TailnetStandIns(
      *  one more. */
     internal suspend fun socketOf(peer: RemotePeer, label: String): String? {
         val places = parts.services.services().standIns ?: return null
-        return lock.withLock {
-            if (held[peer.key]?.answersFor(label) != true) remove(peer.key)
-            (held[peer.key] ?: open(places, ListedPeer(peer, label)))?.socket?.toString()
+        return lock.withLock { standInFor(places, ListedPeer(peer, label))?.socket?.toString() }
+    }
+
+    /** [standIn], whose session is listed no more: gone, or, while a message it carried is held here, only off the lists,
+     *  so the receipt that ends the message still finds its socket. */
+    private fun unlist(places: StandInPlaces, key: String, standIn: StandIn) {
+        if (standIn.answers && losses.waiting(key)) {
+            standIn.record.unlist()?.let { places.log.note("stand-in record", it) }
+        } else {
+            remove(key)
         }
+    }
+
+    /** The stand-in for [listed], on the lists under its label: the one there is, at the socket it has, or a new one
+     *  when there is none that still answers. */
+    private fun standInFor(places: StandInPlaces, listed: ListedPeer): StandIn? {
+        val kept = held[listed.peer.key]?.takeIf { it.answers }
+        if (kept == null) {
+            remove(listed.peer.key)
+            return open(places, listed)
+        }
+        kept.inbox.listed = listed
+        kept.record.list(listed.label)?.let { places.log.note("stand-in record", it) }
+        return kept
     }
 
     /** [message] is about to go to a session here as from [peer]'s stand-in: should it be lost, [peer] is told. */
     internal fun carries(peer: RemotePeer, message: CarriedMessage): Unit = losses.carries(peer, message)
 
-    /** A stand-in for [listed]: its anchor, its socket bound, its record and key file written, and its socket served. */
+    /** A stand-in for [listed]: its anchor, its socket bound, its record and key file written, and its socket served.
+     *  With no room for one more, the first that is on no list gives way. */
     private fun open(places: StandInPlaces, listed: ListedPeer): StandIn? {
+        if (held.size >= MAX_STAND_INS) held.entries.firstOrNull { !it.value.record.listed }?.let { remove(it.key) }
         if (held.size >= MAX_STAND_INS) return null
         val anchor = anchor() ?: return null
         val pid = anchor.pid()
@@ -181,11 +207,11 @@ public class TailnetStandIns(
             close(bound.channel, socket, anchor)
             return null
         }
-        val inbox = Forwarding(listed, PeerSender(socket.toString(), listed.label), places.scope)
+        val inbox = Forwarding(listed, socket, places.scope)
         val server =
             PeerInboxServer(bound.channel, token, inbox, PeerTargets(parts.registry), places.log, io, places.user)
         val serving = places.scope.launch { server.serve() }
-        val standIn = StandIn(listed.label, anchor, socket, bound.channel, record, serving, clock())
+        val standIn = StandIn(anchor, socket, bound.channel, record, inbox, serving, clock())
         held[listed.peer.key] = standIn
         return standIn
     }
@@ -221,9 +247,9 @@ public class TailnetStandIns(
         },
     )
 
-    /** What came of sending a message on: [word] for the log, and, when it was not taken, what its writer's receipt
-     *  says of it. */
-    private data class Forwarded(val word: String, val lost: DeliveryStatus? = null)
+    /** What came of sending a message on: [word] for the log, and, unless the other machine said that it took it, what
+     *  its writer's receipt says of it. */
+    private data class Forwarded(val word: String, val receipt: DeliveryStatus? = null)
 
     /** A message written to [listed]'s stand-in, sent on to the session it stands for: from the named peer here that
      *  wrote it, or from a plain session of the registry by its session name and id, or else by the peer name it
@@ -280,27 +306,33 @@ public class TailnetStandIns(
         return when (val reply = tailnet.send(peer.machine, body)) {
             is TailnetPeerReply.Answered -> PeerReplies.string(reply.body, "error")
                 ?.let { Forwarded(it, DeliveryStatus.REFUSED) } ?: Forwarded("HTTP ${reply.status}")
-            is TailnetPeerReply.Unavailable -> Forwarded(reply.reason, DeliveryStatus.DROPPED)
+            is TailnetPeerReply.Unavailable ->
+                Forwarded(reply.reason, if (reply.sent) DeliveryStatus.UNCONFIRMED else DeliveryStatus.DROPPED)
         }
     }
 
-    /** The inbox of [listed]'s stand-in, which answers as [self]. Every connection's messages are forwarded, and the
-     *  writer of one that could not be is told by receipt. A receipt that says a message was lost is passed on. */
+    /** The inbox at [socket] of the stand-in for [listed], which answers under its label. Every connection's messages
+     *  are forwarded, and the writer of one that could not be, or that may not have arrived, is told by receipt. A
+     *  receipt that says a message was lost is passed on. */
     private inner class Forwarding(
-        private val listed: ListedPeer,
-        private val self: PeerSender,
+        @Volatile var listed: ListedPeer,
+        private val socket: Path,
         private val scope: CoroutineScope,
     ) : ConnectionInbox, InboxHandler {
         override fun forConnection(tokenPresented: Boolean): InboxHandler = this
 
         override suspend fun onMessage(frame: InboundFrame.Message, sender: SenderCheck): DeliveryStatus? {
             val outcome = forward(listed, frame, sender)
-            return outcome.lost?.also { status -> answer(frame, status, outcome.word) }
+            return outcome.receipt?.also { status -> answer(frame, status, outcome.word) }
         }
 
-        /** Passed on apart from the connection: the other machine may take a while to answer. */
+        /** A loss is passed on apart from the connection: the other machine may take a while to answer. */
         override suspend fun onReceipt(frame: InboundFrame.Receipt, sender: SenderCheck) {
-            scope.launch { losses.heard(listed.peer, frame) }
+            if (frame.status == DeliveryStatus.HELD) {
+                losses.held(listed.peer, frame.origMsgId.orEmpty())
+            } else {
+                scope.launch { losses.ended(listed.peer, frame) }
+            }
         }
 
         override suspend fun onDenied(frame: InboundFrame.Message) {
@@ -310,6 +342,7 @@ public class TailnetStandIns(
         private suspend fun answer(frame: InboundFrame.Message, status: DeliveryStatus, detail: String) {
             val to = frame.claimedAddress
             val id = frame.msgId
+            val self = PeerSender(socket.toString(), listed.label)
             val told = if (to == null || id == null) null else parts.outbox?.receipt(to, id, status, detail, self)
             if (told != true) {
                 parts.log("[peers] the writer of a ${LogSafe.str(status.wire)} message could not be told\n")

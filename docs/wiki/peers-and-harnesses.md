@@ -12,7 +12,7 @@ Agents coordinating through splice have four channels. Use them in this order, e
 
 | Order | Channel | Use it for | How |
 | --- | --- | --- | --- |
-| 1 | Straight to the session, over Unix-domain sockets | Every agent-to-agent message between sessions, peers, Codex threads and harnesses. It arrives in the middle of the session's turn | Between Claude Code sessions, Claude Desktop's included, `SendMessage` to the session's name. Otherwise the `splice-peers` MCP tools (`list_peers`, `send_peer_message`, `peer_status`) or `splice peer list\|send\|inbox\|status` |
+| 1 | Straight to the session, over Unix-domain sockets | Every agent-to-agent message between sessions, peers, Codex threads and harnesses. It arrives in the middle of the session's turn (an Antigravity session takes it when its current answer ends) | Between Claude Code sessions, Claude Desktop's included, `SendMessage` to the session's name. Otherwise the `splice-peers` MCP tools (`list_peers`, `send_peer_message`, `peer_status`) or `splice peer list\|send\|inbox\|status` |
 | 2 | Claude Desktop's own session tools | Waking a Desktop session that is not running, or a message that can wait | Desktop's `send_message`, or `SendMessage` to a `local_…` id. Desktop holds either until that session's current turn ends, and shows no sent time |
 | 3 | `seatd` seats, under splice's own commands | Starting, reading, screening, stopping and resuming sessions | `splice session list\|read\|screen\|stop\|resume`, the MCP tools `read_peer_session`, `stop_peer_session`, `resume_peer_session`, and `splice launch claude` |
 | 4 | `seatd`'s seated messaging (`seatd send-message`, `seatd inbox send`) | Input that comes from a person, an app or a voice assistant and should arrive in the seat as the person typing | `seatd`'s own CLI. Never the agent-to-agent channel |
@@ -326,7 +326,7 @@ Claude Code sessions, Claude Desktop's Code-tab sessions included, are listed an
 | A plain-name send | This machine first; then the one machine that has it; several is 409 with `choices`; none is 404 |
 | Sender a session sees | The sender's plain name, or `<name>@<machine>` when a session here has that name; a plain Claude Code session by its session name (it sends `from` with `fromSession`, its session id); a shell is `shell@<machine>` |
 | Replies | By the name shown, from the CLI, the MCP tools or Claude Code's `SendMessage`; the sender is listed here from the moment its message arrives |
-| A lost message | When a message is lost after this machine took it, its writer on the other machine gets one line that names the recipient and the reason. The line comes from `shell@<machine>` and is never answered. A shell has no inbox and cannot be told |
+| A lost message | When a message is lost after this machine took it, its writer on the other machine gets one line that names the recipient, the reason and the message's id. The line comes from `shell@<machine>` and is never answered. A shell has no inbox and cannot be told |
 | Never | A machine lists only its own sessions in `GET /peers`: no other machine's, and no stand-in; never a socket, pid, path or working folder |
 
 The full rules are in [Sessions on your other machines](../peers.md#sessions-on-your-other-machines) and [When a message is lost](../peers.md#when-a-message-is-lost).

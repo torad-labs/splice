@@ -99,7 +99,7 @@ Native-inbox harnesses (Claude Code and Antigravity) receive replies on their ow
 | `unconfirmed` | Target accepted the frame but could not confirm delivery; inspect before resending |
 | `unavailable` | Lost: refused, dropped, expired, or target offline. `reason` says why |
 
-A message to a session on another machine that is lost after that machine took it comes back as one line from `shell@<machine>`: `Your message to <name> was not delivered (<reason>)`. It is a notice: do not reply to it. `peer_status` keeps saying `accepted` for that send.
+A message to a session on another machine that is lost after that machine took it comes back as one line from `shell@<machine>`: `Your message to <name> was not delivered (<reason>). It was message <msgId> and began: "…"`. It is a notice: do not reply to it. `peer_status` keeps saying `accepted` for that send.
 
 Pass a caller `id` (`--id`) whenever retrying so duplicate sends remain idempotent.
 

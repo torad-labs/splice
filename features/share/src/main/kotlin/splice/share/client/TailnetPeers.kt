@@ -126,11 +126,12 @@ internal class RemotePeerEntries {
 }
 
 /** What another machine's peer route answered: its status and JSON body, or why there was no usable answer, with the
- *  status that stands for it (503 unreachable, 502 an answer that is not a peer route's). */
+ *  status that stands for it (503 unreachable, 502 an answer that is not a peer route's) and whether the ask was
+ *  sent all the same, so what it asked for may have been done there. */
 public sealed class TailnetPeerReply {
     public data class Answered(val status: Int, val body: JsonObject) : TailnetPeerReply()
 
-    public data class Unavailable(val status: Int, val reason: String) : TailnetPeerReply()
+    public data class Unavailable(val status: Int, val reason: String, val sent: Boolean) : TailnetPeerReply()
 }
 
 /** Asks another machine's share listener for its peer routes, at a tailnet address its name resolves to. */
@@ -144,10 +145,16 @@ public class TailnetPeerClient(
     private val entries = RemotePeerEntries()
     private val tailnet = listOfNotNull(IpLiterals.prefix(TAILNET_IPV4_RANGE), IpLiterals.prefix(TAILNET_IPV6_RANGE))
 
-    /** Posts [body] (`{"from"?, "to", "text", "id"?}`) to [machine]'s `/peers/send` on [port]. */
+    /** Posts [body] (`{"from"?, "to", "text", "id"?}`) to [machine]'s `/peers/send` on [port]. When it went out and no
+     *  peer route answered, the reason says that the message may have arrived. */
     public suspend fun send(machine: String, port: Int, body: JsonObject): TailnetPeerReply {
         val base = base(machine, port) ?: return unresolved(machine)
-        return reply(machine, http.post(URI.create("$base/peers/send"), body.toString(), PEER_ANSWER_MS))
+        val reply = reply(machine, http.post(URI.create("$base/peers/send"), body.toString(), PEER_ANSWER_MS))
+        return if (reply is TailnetPeerReply.Unavailable && reply.sent) {
+            reply.copy(reason = "the message may have arrived, so look before sending it again: ${reply.reason}")
+        } else {
+            reply
+        }
     }
 
     /** Reads [machine]'s `GET /peers` on [port]: the sessions there this machine may address. */
@@ -196,15 +203,13 @@ public class TailnetPeerClient(
         HttpStatus.SERVICE_UNAVAILABLE,
         "$machine resolves to no tailnet address here, and Tailscale lists no peer by that name: is it on " +
             "your tailnet? (`tailscale status` lists the names)",
+        sent = false,
     )
 
     /** [answer] as the peer routes' answer: their JSON passed on as it is, and anything else said in words. */
     private fun reply(machine: String, answer: ShareAnswer): TailnetPeerReply {
         val answered = when (answer) {
-            is ShareAnswer.Unreachable -> return TailnetPeerReply.Unavailable(
-                HttpStatus.SERVICE_UNAVAILABLE,
-                "$machine can't be reached: ${answer.why}",
-            )
+            is ShareAnswer.Unreachable -> return unanswered(machine, answer)
             is ShareAnswer.Answered -> answer
         }
         val body = JsonScalars.objectOrNull(SpliceJson.ignoreUnknown, answered.body)
@@ -224,8 +229,18 @@ public class TailnetPeerClient(
             else -> TailnetPeerReply.Unavailable(
                 HttpStatus.BAD_GATEWAY,
                 "$machine answered HTTP ${answered.status}, but not as a peer route does",
+                sent = true,
             )
         }
+    }
+
+    private fun unanswered(machine: String, answer: ShareAnswer.Unreachable): TailnetPeerReply {
+        val what = if (answer.sent) "gave no answer" else "can't be reached"
+        return TailnetPeerReply.Unavailable(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "$machine $what: ${answer.why}",
+            answer.sent,
+        )
     }
 
     private fun error(reason: String): JsonObject = buildJsonObject { put("error", reason) }

@@ -1,5 +1,5 @@
 // PORT-OF: splice/gateway/head/HeadServer.kt (the Ktor/Netty bootstrap, the route table, the
-// `server` field, RUNNING_LIMIT / WRITE_TIMEOUT_S / STOP_GRACE_MS / STOP_TIMEOUT_MS) @ 1caedd6 —
+// `server` field, RUNNING_LIMIT / RESPONSE_WRITE_TIMEOUT_S / STOP_GRACE_MS / STOP_TIMEOUT_MS) @ 1caedd6 —
 // invariants unchanged: the loopback-only connector, the running limit that keeps a thousand
 // concurrent SSE turns off Netty's default queue, the response-write stall cap, and the
 // once-per-start tcp_nodelay verification log. Split out (HD-24): this is the server shell half of
@@ -42,6 +42,7 @@ import splice.http.ingress.HeapIngress
 import splice.http.ingress.IngressCalls
 import splice.http.listen.ActiveCallFence
 import splice.http.listen.AdoptedBootstrap
+import splice.http.listen.RESPONSE_WRITE_TIMEOUT_S
 import splice.upstream.codemode.ProcessDispatchers
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -54,16 +55,6 @@ private const val HEAD_CALL_UNWIND_MS = 200L
 
 // Concurrent long-lived SSE turns per head (2x the 1000-stream design target).
 private const val RUNNING_LIMIT = 2048
-
-// Response-write stall cap. Netty's WriteTimeoutHandler ticks only while a write is
-// PENDING — an upstream-idle lull writes nothing (bar the 10s keepalive pings), so this
-// never races the watchdog's 180s streamIdle. A pending write that cannot complete in 60s
-// means the client drained ZERO bytes for a full minute (coalesced frames clear in seconds
-// on even a slow-but-alive pipe): that is a dead reader pinning an admission slot, not a
-// slow one. The 300s bump quintupled dead-reader slot pinning for no live-client benefit
-// (review 2026-07-22); 60s already carries 6x headroom over the default-10s load-test
-// truncations (52/1000 stream tails).
-private const val WRITE_TIMEOUT_S = 60
 
 /** WHERE this head listens, as one value: the port it was configured with, and the already-listening socket a socket
  *  manager handed the daemon for it, when it did (integrations/http AdoptedListeners). One value and not two
@@ -166,7 +157,7 @@ internal class HeadEngine(
             // Default 10s killed stream TAILS during 1000-way completion bursts (load test:
             // 52/1000 truncated) — a write that waits on a busy client/kernel buffer is not a
             // dead stream. The watchdog owns real staleness; keep this as a last-resort cap.
-            responseWriteTimeoutSeconds = WRITE_TIMEOUT_S
+            responseWriteTimeoutSeconds = RESPONSE_WRITE_TIMEOUT_S
             // G26: verification-only (never sets a socket option) — fires on the first ACCEPTED
             // client connection with a real, already-connected socket (NettyChannelInitializer
             // .initChannel), logged once per start() so N connections don't spam the log.

@@ -174,6 +174,7 @@
   the saved login and leaves Claude Code's own credentials alone.
 - **Gemini in Desktop project Chat and Code** now accepts requests through the gateway even when Desktop
   sends Claude Code headers or file tools. Splice checks the Desktop key, not the tool list.
+  Slow Gemini replies no longer lose the connection while waiting for the first word.
 - Messages to a busy Antigravity session in Claude Desktop wait for its answer to finish instead of timing out.
   Up to 100 can wait in order. Local senders get a receipt when a message waits and when it arrives or fails.
   If a message from another machine is lost, Splice tries to notify the sending session there.

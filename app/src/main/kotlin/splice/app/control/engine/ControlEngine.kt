@@ -24,6 +24,7 @@ import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.ControlMount
 import splice.http.listen.ActiveCallFence
 import splice.http.listen.HttpListenerThreads
+import splice.http.listen.RESPONSE_WRITE_TIMEOUT_S
 
 // why: short control-plane stop grace so SSE/MCP listeners do not stall daemon shutdown past its halt floor.
 private const val CONTROL_STOP_GRACE_MS = 100L
@@ -74,6 +75,8 @@ internal class ControlEngine(
             },
         ) {
             HttpListenerThreads.configure(this)
+            // The Desktop gateway serves model streams here, on the same terms as a head.
+            responseWriteTimeoutSeconds = RESPONSE_WRITE_TIMEOUT_S
             connector {
                 host = "127.0.0.1"
                 port = listen.port

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## splice v0.8.0: sessions across machines and recovery without losing work - 2026-12-25
 
 ### Highlights
 - **Sessions on your other machines appear and are messaged as if local.** With `splice share on` on each machine, over

@@ -9,7 +9,7 @@ ChatGPT · Grok · Kimi · Muse · API backends · Claude
 [Why splice](#why-splice) · [Install](#install) · [Quick start](#quick-start) · [Docs](docs/wiki/README.md) · [Providers](#supported-providers) · [Trade-offs](docs/wiki/architecture-and-troubleshooting.md#why-you-might-not-want-splice) · [Changelog](CHANGELOG.md) · [Security](.github/SECURITY.md)
 
 [![ci](https://github.com/torad-labs/splice/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/torad-labs/splice/actions/workflows/ci.yml)
-[![release](https://img.shields.io/github/v/release/torad-labs/splice)](https://github.com/torad-labs/splice/releases/latest)
+[![release](https://img.shields.io/github/v/tag/torad-labs/splice?sort=semver&label=release)](CHANGELOG.md)
 [![releases attested](https://img.shields.io/badge/releases-attested-1f6feb)](https://github.com/torad-labs/splice/attestations)
 [![license](https://img.shields.io/github/license/torad-labs/splice)](LICENSE)
 

@@ -7,6 +7,7 @@ import splice.core.client.LocalLaunchHeaders
 import splice.core.turn.DisallowedToolCallMode
 import splice.core.turn.ObservedUsage
 import splice.core.turn.ToolSurfaceTurnMetrics
+import splice.core.turn.TurnLifecycleDecision
 import splice.core.turn.TurnLifecycleKind
 import splice.core.turn.TurnLifecycleObserver
 import splice.core.turn.TurnLifecycleOutcome
@@ -19,6 +20,7 @@ import splice.modes.api.ModeCaller
 import splice.modes.api.ModeLaunchInfo
 import splice.modes.api.ModeNativePrincipal
 import splice.modes.api.ModeTransport
+import splice.modes.api.ModeTurnDecision
 import splice.modes.api.ModeTurnIdentity
 import splice.modes.api.ModeTurnKind
 import splice.modes.api.ModeTurnListener
@@ -39,13 +41,45 @@ public class ModeLifecycleSource(
     private val launch: ModeLaunchLookup,
     private val log: LogSink = LogSink {},
 ) : TurnLifecycleSource {
-    override fun begin(start: TurnLifecycleStart): TurnLifecycleObserver? {
-        val modes = modesNow.held() ?: return null
+    override fun begin(start: TurnLifecycleStart): TurnLifecycleObserver? =
+        (admit(start) as? TurnLifecycleDecision.Admitted)?.observer
+
+    override fun observedHeaderPrefixes(): Set<String> {
+        val modes = modesNow.held() ?: return emptySet()
+        return modes.catalog.modes.flatMapTo(LinkedHashSet()) { mode ->
+            (mode.handler as? ModeTurnObserver)?.observedHeaderPrefixes.orEmpty()
+        }
+    }
+
+    override fun admit(start: TurnLifecycleStart): TurnLifecycleDecision {
+        val modes = modesNow.held() ?: return TurnLifecycleDecision.NotApplicable
         val caller = ModeCaller.entries.firstOrNull { it.wire == start.identity.caller }
         val observed = observers(modes, start.identity.head, caller)
-        if (observed.isEmpty()) return null
-        val listeners = observed.mapNotNull { (mode, observer) -> listen(modes, mode, observer, start, caller) }
-        return if (listeners.isEmpty()) null else Fanout(listeners, log)
+        if (observed.isEmpty()) return TurnLifecycleDecision.NotApplicable
+        val listeners = mutableListOf<ModeListener>()
+        for ((mode, observer) in observed) {
+            when (val decision = evaluate(modes, mode, observer, start, caller)) {
+                is ModeTurnDecision.Denied -> {
+                    abortAdmitted(listeners)
+                    return TurnLifecycleDecision.Denied(decision.status, decision.reason, decision.code)
+                }
+                is ModeTurnDecision.Admitted -> listeners += ModeListener(mode.name, decision.listener)
+                ModeTurnDecision.NotApplicable -> Unit
+            }
+        }
+        return if (listeners.isEmpty()) {
+            TurnLifecycleDecision.NotApplicable
+        } else {
+            TurnLifecycleDecision.Admitted(Fanout(listeners, log))
+        }
+    }
+
+    private fun abortAdmitted(listeners: List<ModeListener>) {
+        val settle = ModeTurnSettle(ModeTurnOutcome.ERROR, null)
+        listeners.forEach { entry ->
+            val run = ModeFailure.run(entry.mode) { entry.listener.settle(settle) }
+            if (run is ModeRun.Threw) log("[modes] ${run.said}\n")
+        }
     }
 
     private fun observers(
@@ -58,13 +92,13 @@ public class ModeLifecycleSource(
         mode to observer
     }
 
-    private fun listen(
+    private fun evaluate(
         modes: DaemonModes,
         mode: FoundMode,
         observer: ModeTurnObserver,
         start: TurnLifecycleStart,
         caller: ModeCaller?,
-    ): ModeListener? {
+    ): ModeTurnDecision {
         val identity = ModeTurnIdentity(
             sessionId = start.identity.sessionId,
             launchOwner = start.identity.launchOwner,
@@ -73,18 +107,19 @@ public class ModeLifecycleSource(
             model = start.identity.model,
             kind = kind(start.kind),
         )
+        val prefixes = observer.observedHeaderPrefixes
         val request = ModeTurnRequest(
             identity = identity,
-            headers = start.headers.filterKeys { LocalLaunchHeaders.lifecycleHeader(it) },
+            headers = start.headers.filterKeys { LocalLaunchHeaders.observedHeader(it, prefixes) },
             native = start.native?.let { ModeNativePrincipal(it.keyId, it.person, it.command) },
             launch = start.identity.launchOwner?.let(launch::find),
             store = modes.store(mode.name),
         )
-        return when (val run = ModeFailure.run(mode.name) { observer.begin(request) }) {
-            is ModeRun.Done -> run.value?.let { ModeListener(mode.name, it) }
+        return when (val run = ModeFailure.run(mode.name) { observer.admit(request) }) {
+            is ModeRun.Done -> run.value
             is ModeRun.Threw -> {
                 log("[modes] ${run.said}\n")
-                null
+                ModeTurnDecision.NotApplicable
             }
         }
     }

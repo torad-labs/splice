@@ -3,10 +3,44 @@
 // attempt as it ends, and the settled outcome and measured usage.
 package splice.modes.api
 
-/** A mode that observes admitted requests. The mode is asked once per admitted physical request. */
+import splice.core.wire.HttpStatus
+
+/** Outcome of pre-dispatch admission for one local request. */
+public sealed class ModeTurnDecision {
+    /** This request is not owned by the mode. */
+    public data object NotApplicable : ModeTurnDecision()
+
+    /** Request is admitted; [listener] observes upstream attempts, tool-surface events, and settle. */
+    public data class Admitted(val listener: ModeTurnListener) : ModeTurnDecision()
+
+    /** Request is denied before upstream dispatch with HTTP 403 or 409 and safe client [reason]. */
+    public data class Denied(
+        val status: Int,
+        val reason: String,
+        val code: String = "mode_denied",
+    ) : ModeTurnDecision() {
+        init {
+            require(status == HttpStatus.FORBIDDEN || status == HttpStatus.CONFLICT) {
+                "Denied status must be 403 or 409, got $status"
+            }
+            require(reason.isNotBlank()) { "Denied reason must not be blank" }
+            require(code.isNotBlank()) { "Denied code must not be blank" }
+        }
+    }
+}
+
+/** A mode that observes admitted requests and may deny local requests before upstream dispatch. */
 public interface ModeTurnObserver {
     /** Begin observing one request; null when this request is not the mode's. Must return promptly and do no I/O. */
     public fun begin(request: ModeTurnRequest): ModeTurnListener? = null
+
+    /** Pre-dispatch admission check. Defaults to adapting [begin]. Must return promptly and do no I/O. */
+    public fun admit(request: ModeTurnRequest): ModeTurnDecision =
+        begin(request)?.let(ModeTurnDecision::Admitted) ?: ModeTurnDecision.NotApplicable
+
+    /** Additional lowercase header name prefixes this mode inspects on [ModeTurnRequest.headers]
+     *  (e.g. `setOf("x-qgre-")`). Credential headers are always excluded by the host. */
+    public val observedHeaderPrefixes: Set<String> get() = emptySet()
 }
 
 /** The local identity facts of one admitted request. */

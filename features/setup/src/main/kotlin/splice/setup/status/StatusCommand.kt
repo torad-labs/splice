@@ -55,7 +55,7 @@ internal class StatusCommand(
     private val modeLines = ModeLines()
 
     internal fun status(envReader: EnvReader) {
-        val topology = TopologyLoader.loadOrMaterialize(TopologyLoader.configPath(envReader))
+        val topology = TopologyLoader.loadForBoot(TopologyLoader.configPath(envReader)).topology
         val port = DaemonSettings(err).controlPort(envReader)
         val probe = healthProbe(port)
         val health = (probe as? HealthProbe.Up)?.view
@@ -130,9 +130,10 @@ internal class StatusCommand(
         val quota = health.quota
         // V4-415: a local runtime is the operator's own process, so its silence is asked of it directly, at the
         // address its provider names.
+        val served = lineup.served.map { it.key }.toSet()
         val readings = StatusReadings(
             quota.refusedUntil,
-            localRuntimes.notAnswering(topology.providers, envReader),
+            localRuntimes.notAnswering(topology.providers.filterKeys { it in served }, envReader),
             quota.full,
             health.held,
             health.turns.refusing,

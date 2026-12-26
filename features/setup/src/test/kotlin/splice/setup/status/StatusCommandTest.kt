@@ -230,6 +230,35 @@ class StatusCommandTest {
         assertFalse(out.lines().any { it.trimStart().startsWith("provider") }, out)
     }
 
+    @Test
+    fun `status shows a disabled runtime without contacting its endpoint`(@TempDir home: Path) {
+        writeConfig(
+            home,
+            """
+            [providers.work]
+            dialect = "openai-chat"
+            base_url = "http://127.0.0.1:8999/work"
+            auth = { kind = "api-key", env = "WORK_KEY" }
+            ca_file = "missing.pem"
+            """.trimIndent(),
+        )
+        val heads = HealthHeads(total = 0, ready = 0, failed = 0)
+        val lineup = GatewayLineup(emptyList(), unbuilt = mapOf("work" to "missing.pem"))
+        val status = StatusCommand(
+            TestHost.out,
+            TestHost.err,
+            TestHost.jar,
+            healthProbe = { HealthProbe.Up(HealthView(GATEWAY_VERSION, heads = heads)) },
+            accountPools = AccountPoolRead { _, _ -> JdkAccountPoolRead().parsed("""{"accounts":[]}""") },
+            localRuntimes = LocalRuntimeReach(LocalHttp { _, url, _ -> error("disabled endpoint: $url") }),
+            gateway = GatewaySource { _, _ -> GatewayRead.Read(lineup) },
+        )
+
+        val out = UserHome.within(home) { printed { status.status(EnvReader { null }) } }
+
+        assertTrue(out.contains("missing.pem"), out)
+    }
+
     /** Nov 30, 2026: heads are not something a person sees. A splice.toml that still declares one prints its
      *  provider's row and nothing of the head: no row, port, launcher command, retire line or head login. */
     @Test

@@ -1,13 +1,36 @@
-// Run by gjs, not in Electron. Act only on the matching accessible document, never by screen position.
-const { Atspi: A, GLib, GioUnix } = imports.gi;
+// Run by gjs -m, not in Electron. Act only on the matching accessible document, never by screen position.
+import A from "gi://Atspi?version=2.0";
+import GLib from "gi://GLib";
+import GioUnix from "gi://GioUnix";
+import Gio from "gi://Gio";
+import System from "system";
+import { openRequests, over, rowsOf } from "./log.js";
+
 const [pid, session, action, id, since] = ARGV;
-const interrupted = 75;
+// What this step is given on stdin. `text`: the words the box holds, or is to hold. `act`: what the request is tied to.
+// `log`: the file and offset its later rows are read from. `at`: the address, where it isn't the chat's own.
+const given = readInput();
+const { text = "", act, log, at = "app://localhost/cowork/" + session } = given;
+const INTERRUPTED = 75, HERE = 10, EDITED = 11, OVER = 13, NOT_SHOWN = 14, WAITS = 15;
+const STEADY_MS = 700;
 let outcome = 0;
 A.init();
 const desktop = A.get_desktop(0);
-const uri = "app://localhost/cowork/" + session;
 const state = (node, flag) => node.get_state_set().contains(flag);
+const showing = node => state(node, A.StateType.SHOWING);
+const enabled = node => state(node, A.StateType.ENABLED);
+const nameOf = node => node.get_name() ?? "";
 const documentUri = node => node.get_document_iface()?.get_document_attribute_value("URI");
+const isButton = node => node.get_role() === A.Role.PUSH_BUTTON;
+const textOf = node => A.Text.prototype.get_text.call(node, 0, -1);
+
+function readInput() {
+  const input = new GioUnix.InputStream({ fd: 0 });
+  const all = Gio.MemoryOutputStream.new_resizable();
+  all.splice(input, Gio.OutputStreamSpliceFlags.CLOSE_TARGET, null);
+  return JSON.parse(new TextDecoder().decode(all.steal_as_bytes().get_data()) || "{}");
+}
+
 function children(node) {
   const nodes = [];
   for (let i = 0; i < node.get_child_count(); i++) {
@@ -17,91 +40,90 @@ function children(node) {
   return nodes;
 }
 
+/** Whether a page is the one asked for. A project's page adds what else is open on it to its address. */
+function isHere(uri) {
+  if (uri === at) return true;
+  const [path, thread] = at.split("?");
+  if (!path.includes("/epitaxy/project/") || uri?.split("?")[0] !== path) return false;
+  return !thread || uri.split(/[?&]/).includes(thread);
+}
+
 function find(node, matches) {
   if (matches(node)) return [node];
-  if (node.get_role_name() === "document web" && documentUri(node)?.startsWith("app://localhost/") && documentUri(node) !== uri) return [];
+  if (node.get_role_name() === "document web" && documentUri(node)?.startsWith("app://localhost/") && !isHere(documentUri(node))) return [];
   return children(node).flatMap(child => find(child, matches));
 }
+const inPage = (app, matches) => find(app, node => matches(node) && showing(node) && isHere(documentUri(node)));
 
+/** The reply box, and its Send, which stands there only once the box holds words while Claude responds. */
 function composer(app) {
-  const entries = find(app, node => node.get_role_name() === "entry" &&
-    node.get_attributes().class?.split(" ").includes("ProseMirror") &&
-    state(node, A.StateType.SHOWING) && documentUri(node) === uri);
+  const entries = inPage(app, node => node.get_role_name() === "entry" && node.get_attributes().class?.split(" ").includes("ProseMirror"));
   if (entries.length !== 1) return null;
-  const send = find(app, node => node.get_role_name() === "button" && node.get_name() === "Send message" &&
-    state(node, A.StateType.SHOWING) && documentUri(node) === uri);
-  return send.length === 1 ? { entry: entries[0], send: send[0] } : null;
+  const send = inPage(app, node => isButton(node) && nameOf(node) === "Send message");
+  return send.length > 1 ? null : { entry: entries[0], send: send[0] };
 }
 
-function value(entry) {
-  return children(entry).map(node => A.Text.prototype.get_text.call(node, 0, -1)).join("\n");
+/** A line's words. A link stands as a node of its own, which the line's text only marks. */
+function words(node) {
+  const inside = children(node).filter(child => child.get_role_name() !== "static");
+  return textOf(node).replace(/\ufffc/g, mark => inside.length ? words(inside.shift()) : mark);
+}
+/** The lines of the box that are laid out: all of them, or the last ones of long text. */
+const lines = entry => children(entry).map(words).map(line => line === "\n" ? "" : line);
+const isEmpty = entry => { const [first = "", ...more] = lines(entry); return !first && !more.length; };
+/** Whether the box holds exactly `expected`. Of over 100 lines only the last ones are laid out, and each piece is checked as it goes in. */
+function holds(entry, expected) {
+  if (!expected) return isEmpty(entry);
+  const seen = lines(entry), wanted = expected.split("\n");
+  if (seen.length > wanted.length || (seen.length < wanted.length && wanted.length <= 100)) return false;
+  return seen.join("\n") === wanted.slice(-seen.length).join("\n");
 }
 
 function click(node) {
-  if (!state(node, A.StateType.ENABLED) || !node.do_action(0)) throw Error("Desktop did not accept the action");
+  if (!enabled(node) || !node.do_action(0)) throw Error("Desktop did not accept the action");
 }
 
 function contextMenu(entry, focus) {
   if (focus && !entry.grab_focus()) throw Error("Could not focus the reply box");
-  const menu = Array.from({length: entry.get_n_actions()}, (_, i) => i)
-    .find(i => entry.get_action_name(i) === "showContextMenu");
-  if (menu === undefined || !entry.do_action(menu)) throw Error("Could not open the reply menu");
+  // On the last line: the middle of a long box can be out of sight, and its menu would be the page's.
+  const target = children(entry).at(-1) ?? entry;
+  const menu = Array.from({ length: target.get_n_actions() }, (_, i) => i).find(i => target.get_action_name(i) === "showContextMenu");
+  if (menu === undefined || !target.do_action(menu)) throw Error("Could not open the reply menu");
 }
+const menuItem = (app, name) => find(app, node => node.get_role() === A.Role.MENU_ITEM && showing(node) && nameOf(node).split(" ")[0] === name);
 
-function activity() {
-  return idleMillis() <= Date.now() - Number(since);
-}
+const activity = () => idleMillis() <= Date.now() - Number(since);
 
-function perform(app, editor, text) {
-  const { entry, send } = editor;
-  const current = value(entry);
-  if (action === "submit") {
-    if (current !== text || !state(send, A.StateType.ENABLED)) return false;
-    if (documentUri(send) !== uri || value(entry) !== text) throw Error("The conversation or draft changed");
-    if (blocked(app) || activity()) { outcome = interrupted; return true; }
-    if (documentUri(entry) !== uri || documentUri(send) !== uri || value(entry) !== text)
-      throw Error("The conversation or draft changed");
-    click(send);
-    return true;
-  }
-  if ((current !== "\n" && current !== "") || state(send, A.StateType.ENABLED)) {
-    throw Error("This chat has a draft. Finish or save it first; nothing was sent.");
-  }
-  if (action === "ready") return true;
-  if (action === "menu") {
-    contextMenu(entry, true);
-    return true;
-  }
-  if (action !== "paste") throw Error("Unknown action");
-  const choices = find(app, node => node.get_role_name() === "menu item" && /^Paste( |$)/.test(node.get_name()));
-  if (choices.length !== 1) return false;
-  if (activity()) { outcome = interrupted; return true; }
-  click(choices[0]);
-  return true;
-}
-
-// Check the whole application, not just the destination document. A native
-// permission sheet can be a sibling window rather than a child of the chat.
-function blocked(node) {
-  const role = node.get_role();
-  if (role === A.Role.PARAGRAPH || role === A.Role.STATIC) return "";
-  if (state(node, A.StateType.SHOWING)) {
-    if (role === A.Role.DIALOG || role === A.Role.FILE_CHOOSER || state(node, A.StateType.MODAL) ||
-        node.get_attributes()["xml-roles"]?.includes("dialog")) return "Desktop has an open dialog";
-    if (role === A.Role.ENTRY && (node.get_attributes().class?.includes("cds-question-field") ||
-        node.get_attributes().placeholder?.startsWith("Or reply directly"))) return "Desktop is asking a question";
-    if (action !== "back" && role === A.Role.PUSH_BUTTON && node.get_name() === "Stop response") return "Desktop is responding";
-    if (role === A.Role.PUSH_BUTTON && /^(Allow once|Allow always|Always allow|Deny|Reject|Submit answers?|Approve|Ask me later)$/i.test(node.get_name()))
-      return "Desktop is asking for permission or an answer";
-    if (action === "before" && role === A.Role.ENTRY && node.get_attributes().class?.split(" ").includes("ProseMirror") &&
-        !["", "\n"].includes(value(node))) return "Desktop has a draft";
-  }
+// The whole application, not just the page: a native permission sheet can be a sibling window of the chat.
+function dialogs(node) {
+  if (node.get_role() === A.Role.PARAGRAPH || node.get_role() === A.Role.STATIC) return "";
+  // Notices stand in a corner, over nothing.
+  if (nameOf(node) === "Notifications" && node.get_role() === A.Role.LANDMARK) return "";
+  if (showing(node) && (node.get_role() === A.Role.DIALOG || node.get_role() === A.Role.FILE_CHOOSER || state(node, A.StateType.MODAL) ||
+      node.get_attributes()["xml-roles"]?.includes("dialog"))) return "Desktop has an open dialog";
   for (const child of children(node)) {
-    const reason = blocked(child);
+    const reason = dialogs(child);
     if (reason) return reason;
   }
   return "";
 }
+
+const isPermission = node => nameOf(node).startsWith("Permission request:");
+const isField = node => node.get_attributes().class?.includes("cds-question-field");
+const askedHere = app => inPage(app, node => isPermission(node) || isField(node));
+
+/** What stands in the way of words in this chat. Words sent while it asks something would answer it. */
+function inTheWay(app) {
+  const reason = dialogs(app);
+  if (reason) return reason;
+  const asked = askedHere(app);
+  if (!asked.length || (act?.kind === "reply" && !asked.some(isPermission))) return "";
+  return "Desktop is asking for permission or an answer";
+}
+
+/** Whether he left an answer half given on the page he is on: leaving would lose it. A draft is kept. */
+const halfAnswered = app => find(app, node => showing(node) && node.get_attributes().class?.includes("cds-question-row") &&
+  (state(node, A.StateType.CHECKED) || state(node, A.StateType.PRESSED))).length > 0 || find(app, node => showing(node) && isField(node) && textOf(node).trim()).length > 0;
 
 function idleMillis() {
   const argv = GLib.getenv("WAYLAND_DISPLAY") ?
@@ -116,146 +138,281 @@ function idleMillis() {
 function threshold(app) {
   // Mutter exposes the seat idle time, not a reliable foreground window.
   if (GLib.getenv("WAYLAND_DISPLAY")) return 60000;
-  const frames = children(app).filter(n => n.get_role() === A.Role.FRAME);
-  if (frames.some(n => state(n, A.StateType.ACTIVE))) return 60000;
-  const knownOther = children(desktop).some(other => other.get_process_id() !== Number(pid) &&
-    children(other).some(n => n.get_role() === A.Role.FRAME && state(n, A.StateType.ACTIVE)));
-  return knownOther ? 5000 : 60000;
+  const active = node => children(node).some(n => n.get_role() === A.Role.FRAME && state(n, A.StateType.ACTIVE));
+  if (active(app)) return 60000;
+  return children(desktop).some(other => other.get_process_id() !== Number(pid) && active(other)) ? 5000 : 60000;
 }
+
+/** What Desktop logged since this began, up to this moment. */
+function logged() {
+  const file = Gio.File.new_for_path(log.path).read(null);
+  file.seek(log.from, GLib.SeekType.SET, null);
+  const all = Gio.MemoryOutputStream.new_resizable();
+  all.splice(file, 3, null);
+  return rowsOf(new TextDecoder().decode(all.steal_as_bytes().get_data() ?? new Uint8Array()));
+}
+const isOver = () => Boolean(act) && over(act, logged());
+
+function perform(app, editor) {
+  const { entry, send } = editor;
+  if (action === "submit") {
+    if (!send || !holds(entry, text) || !enabled(send)) return false;
+    // A question is in the log before it is on screen, and words sent then would answer it.
+    if (inTheWay(app) || activity() || (!act?.request && openRequests(logged()).length)) { outcome = INTERRUPTED; return true; }
+    if (isOver()) { outcome = OVER; return true; }
+    if (!isHere(documentUri(entry)) || !isHere(documentUri(send)) || !holds(entry, text)) throw Error("The conversation or draft changed");
+    click(send);
+    return true;
+  }
+  if (action === "ready") return true;
+  if (action === "menu") {
+    if (!holds(entry, text)) return false;
+    contextMenu(entry, true);
+    return true;
+  }
+  if (action !== "paste") throw Error("Unknown action");
+  const choices = menuItem(app, "Paste");
+  if (choices.length !== 1) return false;
+  if (activity()) { outcome = INTERRUPTED; return true; }
+  click(choices[0]);
+  pasted = true;
+  later(200);
+  return false;
+}
+/** Paste was pressed. It can take seconds to land behind another window, and until it has, nothing can take it back. */
+let pasted = false;
 
 function back(app) {
-  if (blocked(app) || activity()) return;
-  const buttons = find(app, node => node.get_role_name() === "button" && node.get_name() === "Back" &&
-    documentUri(node) === uri && state(node, A.StateType.SHOWING) && state(node, A.StateType.ENABLED));
-  if (buttons.length === 1 && !activity()) click(buttons[0]);
+  if (dialogs(app) || activity()) return;
+  const buttons = inPage(app, node => isButton(node) && nameOf(node) === "Back").filter(enabled);
+  if (buttons[0] && !activity()) click(buttons[0]);
 }
 
-function main() {
-  let text = "";
-  if (action === "submit" || action === "withdraw") {
-    const input = new GioUnix.InputStream({fd: 0});
-    const decoder = new TextDecoder();
-    const chunks = [];
-    for (let part = input.read_bytes(65536, null); part.get_size(); part = input.read_bytes(65536, null)) {
-      chunks.push(part.get_data());
-    }
-    const data = new Uint8Array(chunks.reduce((size, chunk) => size + chunk.length, 0));
-    let offset = 0;
-    for (const chunk of chunks) { data.set(chunk, offset); offset += chunk.length; }
-    text = decoder.decode(data);
+// ---- Presses. Each looks for the one thing it is tied to, waits until it has stood still, and asks the log again right before it presses.
+
+const plain = label => label.replace(/\s*\(recommended\)\s*$/i, "");
+/** The rows of a question's options, when they are the ones he was shown, in their order. */
+function optionRows(panel, options) {
+  const rows = find(panel, node => ["toggle button", "check box"].includes(node.get_role_name()) && node.get_attributes().class?.includes("cds-question-row"));
+  return rows.length === options.length && rows.every((row, i) => nameOf(row).includes(plain(options[i]))) ? rows : undefined;
+}
+
+const picked = new Set();
+/** The next press that `act` asks for: the node, or null once all are done; undefined while it isn't shown. */
+function nextPress(app) {
+  if (act.kind === "stop") return only(inPage(app, node => isButton(node) && nameOf(node) === "Stop response"));
+  if (act.kind === "permission") {
+    const panel = only(inPage(app, isPermission));
+    return panel && only(find(panel, node => isButton(node) && nameOf(node) === (act.choice === "once" ? "Allow once" : "Decline")));
   }
-  const loop = new GLib.MainLoop(null, false);
-  let failure;
-  let waiting = "";
-  let idleTimer = 0;
-  let expiry = 0;
-  function hold(reason) {
-    if (action !== "before" && action !== "ready" && action !== "withdraw") throw Error(reason + "; inspect the draft before retrying.");
-    if (expiry) { GLib.source_remove(expiry); expiry = 0; }
-    if (waiting !== reason) print(JSON.stringify({ session, id, status: "waiting", reason }));
-    waiting = reason;
+  if (act.kind === "card") {
+    const card = find(app, node => node.get_attributes().id?.endsWith(act.card))[0];
+    if (!card) return earlier(app);
+    const row = optionRows(card, act.options)?.[act.option];
+    if (row && !showing(row)) { row.scroll_to(A.ScrollType.ANYWHERE); return undefined; }
+    return row;
+  }
+  // A question tool's own prompt, which can ask several in turn.
+  const panel = only(inPage(app, node => node.get_role() === A.Role.PANEL && / Choose one (or more )?of \d+ options?\./.test(nameOf(node))));
+  if (!panel) return picked.size === act.answers.length ? null : undefined;
+  const at = act.answers.findIndex(({ question }) => nameOf(panel).startsWith(question + " Choose"));
+  const answer = act.answers[at];
+  const rows = answer && optionRows(panel, answer.options);
+  if (!rows) return undefined;
+  if (!answer.many) return picked.has(at) ? sendAll(app) : Object.assign(rows[answer.chosen[0]], { done: () => picked.add(at) });
+  const wrong = rows.find((row, i) => state(row, A.StateType.CHECKED) !== answer.chosen.includes(i));
+  if (wrong) return wrong;
+  picked.add(at);
+  return sendAll(app) ?? only(inPage(app, node => isButton(node) && nameOf(node) === "Next question").filter(enabled));
+}
+const only = nodes => nodes.length === 1 ? nodes[0] : undefined;
+const sendAll = app => picked.size === act.answers.length ? only(inPage(app, node => isButton(node) && ["Send", "Send all"].includes(nameOf(node))).filter(enabled)) : undefined;
+
+/** Only the last messages of a chat are laid out; bringing its first one into view lays out those before it. */
+let brought = "";
+function earlier(app) {
+  const feed = find(app, node => nameOf(node) === (at.includes("thread=") ? "Thread messages" : "Chat messages") && showing(node))[0];
+  const first = feed && find(feed, node => node.get_role_name() === "article")[0];
+  if (first && nameOf(first) !== brought) {
+    brought = nameOf(first);
+    extend();
+    first.scroll_to(A.ScrollType.TOP_EDGE);
+  }
+  return undefined;
+}
+
+/**
+ * A thread Desktop hasn't shown since it started: its address opens the project without it. The project's own list has
+ * a link to each thread by that very address.
+ */
+let followed = false;
+function openThread(app) {
+  const project = at.split("?")[0];
+  if (followed || project === at) return;
+  const links = [];
+  (function collect(node) {
+    if (node.get_role_name() === "link" && showing(node) && documentUri(node) === project && node.get_hyperlink()?.get_uri(0) === at) links.push(node);
+    children(node).forEach(collect);
+  })(app);
+  if (!links.length || activity()) return;
+  followed = true;
+  click(links[0]);
+  extend();
+}
+
+let steady = { key: "", from: 0 };
+function press(app) {
+  const reason = dialogs(app);
+  if (reason) { outcome = picked.size ? 1 : INTERRUPTED; return true; }
+  const node = nextPress(app);
+  if (node === undefined) { openThread(app); return false; }
+  if (node === null) return true;
+  const key = nameOf(node) + picked.size;
+  if (steady.key !== key) { steady = { key, from: Date.now() }; later(STEADY_MS); return false; }
+  if (Date.now() - steady.from < STEADY_MS) return false;
+  // Between two presses of one answer there is no way back, so only the first one gives way to him.
+  if (activity() && !pressedAny) { outcome = INTERRUPTED; return true; }
+  if (isOver()) { outcome = pressedAny ? 0 : OVER; return true; }
+  pressedAny = true;
+  click(node);
+  node.done?.();
+  extend();
+  steady = { key: "", from: 0 };
+  if (act.kind !== "question") return true;
+  // A single choice is sent by its own press.
+  if (picked.size === act.answers.length && (act.answers.length === 1 && !act.answers[0].many)) return true;
+  if (["Send", "Send all"].includes(nameOf(node))) return true;
+  later(300);
+  return false;
+}
+let pressedAny = false;
+
+// ---- One step.
+
+const loop = new GLib.MainLoop(null, false);
+let failure;
+let waiting = "";
+let idleTimer = 0;
+let expiry = 0;
+let scheduled = false;
+let undo = "open";
+let opened = 0;
+
+function hold(reason) {
+  if (expiry) { GLib.source_remove(expiry); expiry = 0; }
+  if (waiting !== reason && action !== "look") print(JSON.stringify({ session, id, status: "waiting", reason }));
+  waiting = reason;
+  if (action !== "ready" && action !== "look") return false;
+  outcome = WAITS;
+  return true;
+}
+
+/** Undoes what was pasted, piece by piece, while the box holds nothing but that. */
+function withdraw(app) {
+  const reason = dialogs(app);
+  if (reason) return hold(reason);
+  const editor = composer(app);
+  if (!editor) return false;
+  if (isEmpty(editor.entry)) return true;
+  // Enter, deletion and edits are indistinguishable here. Reconcile the original audit offset instead of treating a
+  // missing paste as undone.
+  const now = lines(editor.entry).join("\n");
+  if (!text.includes(now) && activity()) { outcome = EDITED; return true; }
+  if (undo === "open") {
+    if (!state(editor.entry, A.StateType.FOCUSED) || find(app, n => n.get_role() === A.Role.MENU_ITEM && showing(n)).length)
+      return hold("Waiting for the pasted draft to regain focus");
+    opened = Date.now();
+    contextMenu(editor.entry, false);
+    undo = "menu";
+  }
+  if (undo === "menu") {
+    const items = menuItem(app, "Undo");
+    if (items.length !== 1) return false;
+    if (!isHere(documentUri(editor.entry)) || idleMillis() <= Date.now() - opened) { outcome = EDITED; return true; }
+    click(items[0]);
+    undo = now;
+    later(400);
     return false;
   }
-  let undo = "open";
-  let opened = 0;
-  function withdraw(app) {
+  if (undo !== now) { undo = "open"; later(50); }
+  return false;
+}
+
+function check() {
+  const app = children(desktop).find(node => node.get_process_id() === Number(pid));
+  if (!app) return false;
+  if (action === "back") { back(app); return true; }
+  if (action === "withdraw") return withdraw(app);
+  if (action === "press") return press(app);
+  if (pasted) {
     const editor = composer(app);
-    if (blocked(app)) return hold("Desktop has a prompt or is responding");
-    if (!editor) return false;
-    const draft = value(editor.entry);
-    if (undo === "verify") return draft === "" || draft === "\n";
-    if (draft !== text) {
-      // Enter, deletion and edits are indistinguishable here. Reconcile the
-      // original audit offset instead of treating a missing paste as undone.
-      outcome = 11;
-      return true;
-    }
-    if (undo === "open") {
-      if (!state(editor.entry, A.StateType.FOCUSED) ||
-          find(app, n => n.get_role() === A.Role.MENU_ITEM && state(n, A.StateType.SHOWING)).length)
-        return hold("Waiting for the pasted draft to regain focus");
-      opened = Date.now();
-      contextMenu(editor.entry, false);
-      undo = "menu";
-    }
-    if (undo === "menu") {
-      const items = find(app, n => n.get_role_name() === "menu item" && /^Undo( |$)/.test(n.get_name()) &&
-        state(n, A.StateType.SHOWING));
-      if (items.length !== 1) return false;
-      if (documentUri(editor.entry) !== uri || value(editor.entry) !== text || idleMillis() <= Date.now() - opened) {
-        outcome = 11;
-        return true;
-      }
-      click(items[0]);
-      undo = "verify";
-    }
-    return false;
+    return Boolean(editor && holds(editor.entry, text));
   }
-  function check() {
-    const app = children(desktop).find(node => node.get_process_id() === Number(pid));
-    if (!app) return false;
-    if (action === "back") { back(app); loop.quit(); return true; }
-    if (action === "withdraw") {
-      if (!withdraw(app)) return false;
-      loop.quit();
-      return true;
-    }
-    if (action !== "before" && (activity() || blocked(app))) {
-      outcome = interrupted;
-      loop.quit();
-      return true;
-    }
-    const remaining = action === "before" ? threshold(app) - idleMillis() : 0;
+  if (action === "before" || action === "look") {
+    const remaining = threshold(app) - idleMillis();
     if (remaining > 0) {
-      if (!idleTimer) idleTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, remaining, () => {
+      if (!idleTimer && action === "before") idleTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, remaining, () => {
         idleTimer = 0;
         schedule();
         return GLib.SOURCE_REMOVE;
       });
       return hold("Desktop is in use");
     }
-    const reason = blocked(app);
+    const reason = dialogs(app);
     if (reason) return hold(reason);
-    if (action === "before") {
-      if (!children(app).some(frame => children(frame).length)) return false;
-      const current = find(app, n => n.get_role_name() === "document web" &&
-        documentUri(n)?.startsWith("app://localhost/") && state(n, A.StateType.SHOWING));
-      if (current.length !== 1) return false;
-      if (documentUri(current[0]) === uri) outcome = 10;
-      loop.quit();
-      return true;
-    }
-    const editor = composer(app);
-    if (editor && action === "ready" && (!["", "\n"].includes(value(editor.entry)) ||
-        state(editor.send, A.StateType.ENABLED))) return hold("This chat has a draft");
-    if (!editor || !perform(app, editor, text)) return false;
-    loop.quit();
+    if (!children(app).some(frame => children(frame).length)) return false;
+    const pages = [];
+    (function collect(node) {
+      if (node.get_role_name() === "document web" && documentUri(node)?.startsWith("app://localhost/") && showing(node)) pages.push(node);
+      else children(node).forEach(collect);
+    })(app);
+    if (pages.length !== 1) return false;
+    if (isHere(documentUri(pages[0]))) outcome = HERE;
+    else if (halfAnswered(pages[0])) return hold("Desktop is asking a question");
     return true;
   }
-  let scheduled = false;
-  function schedule() {
-    if (scheduled) return;
-    scheduled = true;
-    GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
-      scheduled = false;
-      try { check(); } catch (err) { failure = err; loop.quit(); }
-      return GLib.SOURCE_REMOVE;
-    });
-  }
-  const events = A.EventListener.new(event => {
-    if (!idleTimer && event.source.get_process_id() === Number(pid)) schedule();
+  const reason = inTheWay(app);
+  if (reason && action === "ready") return hold(reason);
+  if (reason || activity()) { outcome = INTERRUPTED; return true; }
+  const editor = composer(app);
+  if (editor && action === "ready" && (!isEmpty(editor.entry) || (editor.send && enabled(editor.send)))) return hold("This chat has a draft");
+  return editor ? perform(app, editor) : false;
+}
+
+function schedule() {
+  if (scheduled) return;
+  scheduled = true;
+  GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+    scheduled = false;
+    try { if (check()) loop.quit(); } catch (err) { failure = err; loop.quit(); }
+    return GLib.SOURCE_REMOVE;
   });
-  const watched = ["object:children-changed", "object:state-changed", "object:text-changed"];
-  for (const event of watched) events.register(event);
+}
+function later(ms) {
+  GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => { schedule(); return GLib.SOURCE_REMOVE; });
+}
+/** Gives it another while to show: something it did moved the page on. */
+function extend() {
+  if (expiry) GLib.source_remove(expiry);
   expiry = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 8000, () => {
-    failure = Error(action === "submit" ? "Check the draft in Desktop; it did not match the requested text." :
+    expiry = 0;
+    if (action === "press" && !pressedAny) outcome = NOT_SHOWN;
+    else failure = Error(["submit", "menu", "paste"].includes(action) ? "Check the draft in Desktop; it did not match the requested text." :
+      action === "press" ? "Desktop did not go on after the first press." :
       "No matching reply box. Open Claude (Splice) with --force-renderer-accessibility and try again.");
     loop.quit();
     return GLib.SOURCE_REMOVE;
   });
-  try { if (!check()) loop.run(); } finally {
-    for (const event of watched) events.deregister(event);
-  }
-  if (failure) throw failure;
 }
-try { main(); if (outcome) imports.system.exit(outcome); } catch (err) { printerr(err.message); imports.system.exit(1); }
+
+const events = A.EventListener.new(event => {
+  if (!idleTimer && event.source.get_process_id() === Number(pid)) schedule();
+});
+const watched = ["object:children-changed", "object:state-changed", "object:text-changed"];
+for (const event of watched) events.register(event);
+extend();
+schedule();
+loop.run();
+for (const event of watched) events.deregister(event);
+if (failure) { printerr(failure.message); System.exit(1); }
+System.exit(outcome);

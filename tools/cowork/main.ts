@@ -322,7 +322,7 @@ async function main() {
   let from = statSync(chat.audit).size;
   if (act) for (let now = stands(act, chat.audit); now !== true; now = stands(act, chat.audit)) {
     if (!now) return report({ status: "gone" });
-    says("An earlier prompt in this chat is still open");
+    says("Queued behind the prompt this chat shows first");
     await Bun.sleep(1000);
     from = statSync(chat.audit).size;
   }

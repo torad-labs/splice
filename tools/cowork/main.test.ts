@@ -1,6 +1,7 @@
-import { generateKeyPairSync, sign } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Act, over, rowsOf, runningTurn, took } from "./log.js";
@@ -211,3 +212,38 @@ test("wake names the authenticated sender, never the message text or an unverifi
     else process.env.SPLICE_STATE_DIR = old;
   }
 });
+
+test("the command itself: --now is for the person's own signed message, and an ID already sent is never sent again", () => {
+  const { root, id } = fixture();
+  const config = join(root, "config");
+  const profile = join(config, "claude-splice", "Claude-3p");
+  const dir = join(profile, "local-agent-mode-sessions", "account", "org");
+  const state = join(profile, "splice-wake");
+  mkdirSync(join(dir, "12345678"), { recursive: true });
+  mkdirSync(state);
+  writeFileSync(join(dir, id + ".json"), JSON.stringify({ sessionId: id, cliSessionId: "cli", spaceId: "space" }));
+  const audit = join(dir, "12345678", "audit.jsonl");
+  writeFileSync(audit, "");
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  writeFileSync(join(state, "torad-code.pub"), publicKey.export({ type: "spki", format: "pem" }));
+  const run = (args: string[], text = "") => {
+    const signature = sign(null, Buffer.from(JSON.stringify(["splice-cowork/v1", id, "42", text])), privateKey).toString("base64");
+    const ended = spawnSync(process.execPath, [join(import.meta.dir, "main.ts"), ...args], {
+      input: JSON.stringify({ text, signature }), encoding: "utf8", env: { ...process.env, XDG_CONFIG_HOME: config },
+    });
+    return { said: ended.stdout.trim().split("\n").filter(Boolean).map(row => JSON.parse(row)), error: ended.stderr, status: ended.status };
+  };
+  expect(run(["features"]).said[0].features).toContain("bridge-now");
+  expect(run(["wake", id, "--id=42", "--now"]).error).toContain("Usage");
+  const send = ["bridge", id, "--id=42", "--now"];
+  // Desktop isn't running here, so nothing can go in, and no receipt says that it did.
+  expect(run(send, "Ship it").error).toContain("not active");
+  const receipts = () => readdirSync(state).filter(name => name !== "torad-code.pub");
+  expect(receipts()).toEqual([]);
+  // Send was pressed under this ID before: the log settles it, and other words can't take the ID.
+  const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+  writeFileSync(join(state, digest(id + ":42")), JSON.stringify({ hash: digest("bridge\0Ship it"), start: 0 }));
+  writeFileSync(audit, line({ type: "user", uuid: "u1", message: { content: "Ship it" } }, cycle("started", "u1")));
+  expect(run(send, "Ship it").said).toEqual([{ session: id, id: "42", ownerVerified: true, uuid: "u1", status: "delivered" }]);
+  expect(run(send, "Something else")).toMatchObject({ said: [], status: 1 });
+}, 20_000);

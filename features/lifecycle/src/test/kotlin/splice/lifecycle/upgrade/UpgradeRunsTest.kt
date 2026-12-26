@@ -41,7 +41,13 @@ class UpgradeRunsTest {
         val dead = gone()
         val started = runs(share) { dead }.start(UpgradeRequest(null, false))
         assertTrue(started is UpgradeRunStart.Started, "$started")
+        val dir = Files.list(share.resolve("upgrade-runs")).use { it.toList() }.single()
+        Files.writeString(dir.resolve(RUN_OUTPUT), "splice upgrade: an unfinished report")
         assertEquals(UpgradeRunState.LOST, runs(share).latest()?.state)
+        assertEquals(null, runs(share).latest()?.said)
+        Files.writeString(dir.resolve(RUN_OUTPUT), "a release with no summary")
+        Files.writeString(dir.resolve(RUN_EXIT), "1")
+        assertEquals(null, runs(share).latest()?.said)
         assertTrue(runs(share).start(UpgradeRequest(null, false)) is UpgradeRunStart.Started, "a lost run held")
     }
 

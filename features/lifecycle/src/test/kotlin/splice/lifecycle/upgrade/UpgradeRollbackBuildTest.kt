@@ -88,7 +88,7 @@ internal class UpgradeRollbackBuildTest : UpgradeRig() {
         Files.copy(share.resolve("splice.jar"), dir.resolve("splice.jar"))
         Files.copy(share.resolve("splice-launch"), dir.resolve("splice-launch"))
         Files.createSymbolicLink(dir.resolveSibling("current"), Path.of(saved))
-        postUpgradeDoctor = 1
+        offlineVersion = reportedVersion
         servingVersion = { if (link(it, "current") == saved) INSTALLED else reportedVersion }
         val (ok, out) = captured { command(home, release(home)).upgrade(listOf("--now")) }
         assertFalse(ok, out)

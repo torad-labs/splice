@@ -191,7 +191,7 @@ class AgyMcpAdoptAndLifecycleTest {
                 aftercare = CapabilityAftercare(env, hub = { emptyList() }, seatd = SeatdRehearsal(env).installer())
                     .aftercare(out),
             )
-            assertTrue(verb.upgrade(listOf("--aftercare")))
+            assertEquals(0, verb.upgrade(listOf("--aftercare")))
             val agyFile = home.resolve(".gemini").resolve("config").resolve("mcp_config.json")
             val servers = readServers(agyFile)
             assertEquals("http://127.0.0.1:3096/mcp/compact/local-app", serverUrl(servers, "local-app"))

@@ -327,3 +327,9 @@
 @media (prefers-reduced-motion: reduce) {
   .mods-modal, .mods-modal > * { transition: none; }
 }
+
+.lens .run-result { display: grid; gap: 10px; min-width: 0; }
+.lens .run-result .btn { justify-self: start; white-space: normal; }
+.lens .run-result summary { cursor: pointer; }
+.lens .run-feedback { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.lens pre.run-feedback { max-height: 16em; overflow: auto; }

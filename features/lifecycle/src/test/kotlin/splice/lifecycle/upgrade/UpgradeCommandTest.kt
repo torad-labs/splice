@@ -18,11 +18,11 @@ internal class UpgradeCommandTest : UpgradeRig() {
     fun `a version that is not a normalized SemVer segment never becomes a path`(@TempDir home: Path) {
         flatInstall(home)
         reportedVersion = "current"
-        assertFalse(command(home, release(home)).upgrade(emptyList()))
+        assertEquals(1, command(home, release(home)).upgrade(emptyList()))
         assertEquals(0, stagingDirs(home), "the staged candidate was discarded")
         assertEquals(emptySet<String>(), releaseDirs(home), "no directory named after the bad version line")
         reportedVersion = "9.9.9"
-        assertFalse(command(home, release(home)).upgrade(listOf("--to", "../x")))
+        assertEquals(1, command(home, release(home)).upgrade(listOf("--to", "../x")))
         assertFalse(Files.exists(home.resolve("share/x")), "--to never escaped releases/")
         assertEquals(0, stagingDirs(home), "a refused --to never fetched anything")
     }
@@ -45,7 +45,7 @@ internal class UpgradeCommandTest : UpgradeRig() {
         assertEquals("old-jar", read(home, "releases/$INSTALLED/splice.jar"), "the flat jar was recorded")
         assertEquals(1 to 0, unitRestarts to verbRestarts, "the active unit that names this jar was restarted")
         assertTrue(out.contains("serving 9.9.9"), out)
-        assertTrue(calls.any { it.first() == "java" && it.last() == "doctor" }, "doctor ran on the new jar")
+        assertTrue(calls.any { it.takeLast(2) == listOf("doctor", "--json") }, "doctor ran on the new jar")
         assertTrue(calls.none { it.first() == "gh" }, "a file:// base needs no gh")
         assertIntact(intact)
     }

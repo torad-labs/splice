@@ -64,6 +64,7 @@ beforeEach(() => {
   delete s.answers["GET /api/daemon/restart"];
   delete s.answers["GET /api/topology"];
   delete s.answers["GET /api/upgrade"];
+  delete s.answers["GET /api/upgrade/run"];
   delete s.answers["PATCH /api/config"];
 });
 
@@ -772,3 +773,33 @@ test("restart offers the exact parts that would go off and preserves the chosen 
     await page.close();
   }
 }, 30_000);
+for (const [state, choice, button] of [
+  ["lost", null, "Try again"],
+  ["failed", null, "Try again"],
+  ["failed", "set_aside", "Set aside and roll back"],
+  ["failed", "leave_out_broken", "Restart without these parts"],
+  ["failed", "unchecked", "Go on without the check"],
+] as const) {
+  test("Settings explains " + state + " and offers " + button, async () => {
+    const rollback = choice === "set_aside";
+    const run = {
+      state, choice, started_at_epoch_millis: NOW, output: ["last output"],
+      args: rollback ? ["upgrade", "--rollback"] : ["upgrade", "--to", "1.1.8"],
+      said: state === "lost" ? null : "The release could not start.",
+    };
+    s.answers["GET /api/upgrade/run"] = { run };
+    const page = await at();
+    try {
+      await page.locator('[data-part="splice"]').click();
+      const row = glass(page).locator('[data-item="version"]');
+      await expect(row).toContainText("Now on 1.2.3");
+      await expect(row).toContainText(run.said || "last output");
+      await expect(row).not.toContainText("Pending");
+      await row.getByRole("button", { name: button, exact: true }).click();
+      bunExpect(sent("POST", "/api/upgrade")).toHaveLength(0);
+      await row.locator(".lr-ask").getByRole("button", { name: button }).click();
+      const request = { ...(rollback ? { rollback: true } : { to: "1.1.8" }), ...(choice ? { with: choice } : {}) };
+      await expect.poll(() => sent("POST", "/api/upgrade").map(c => c.body)).toEqual([request]);
+    } finally { await page.close(); }
+  }, 30_000);
+}

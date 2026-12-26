@@ -17,6 +17,17 @@ internal class WarmLaunch(private val env: EnvReader) {
     private val paths = StatePaths(envReader = env)
     private val before = fingerprint()
 
+    /** Only for contacting an existing daemon. Never stop or launch a process at a remembered port. */
+    fun last(): LaunchTarget? {
+        if ((harnessSelectors + "SPLICE_SUPERVISOR_UNIT").any { !env(it).isNullOrEmpty() }) return null
+        val file = paths.stateDir.resolve("launch-target")
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return null
+        val last = Cancellables.runCatchingCancellable { Files.readString(file) }
+            .onFailure { HandledFailures.record("launcher.warmTarget.read", it) }.getOrNull() ?: return null
+        val port = last.split(' ').getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..MAX_PORT } ?: return null
+        return LaunchTarget(paths, port)
+    }
+
     fun remember(target: LaunchTarget, serving: HealthProcess?) {
         if (before == null || paths.stateDir.toAbsolutePath() != target.stateDir) return
         val process = serving ?: DaemonProbe.healthView(target.controlPort)?.process
@@ -42,3 +53,6 @@ internal class WarmLaunch(private val env: EnvReader) {
         return state?.let { "$config $it" }
     }
 }
+
+// why: highest usable TCP port in the launch record.
+private const val MAX_PORT = 65_535

@@ -195,7 +195,7 @@ internal class UpgradeLayout(
 }
 
 /** The releases this machine refused after trying them: one an upgrade put back because it did not come up serving and
- *  ready or its doctor was red, and one `--rollback` left. The updater skips them (UpgradeAuto); a newer release is not
+ *  ready, or the person chose to go back. The updater skips them (UpgradeAuto); a newer release is not
  *  on the list, so it is tried, and `--to` never reads the list, so a person can always install one by hand. One
  *  version per line; each write replaces the file whole, so a reader never sees half a list. */
 internal class RejectedReleases(private val file: Path) {

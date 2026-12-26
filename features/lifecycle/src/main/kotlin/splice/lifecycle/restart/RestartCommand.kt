@@ -11,6 +11,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.topology.ServerAddress
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
+import splice.core.util.SafeFailureText
 import splice.daemonclient.DaemonProbe
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
@@ -127,8 +128,9 @@ public class RestartCommand(
      *  warm listener, then carry that route and the first observed process through replacement. */
     public fun ensureLaunch(): LaunchTarget? {
         val warm = WarmLaunch(env)
-        val topology = topologyRead.read() ?: return null
-        val location = locations.of(topology)
+        val attempt = topologyRead.attempt()
+        val topology = attempt.getOrNull()
+        val location = topology?.let(locations::of) ?: warm.last() ?: locations.of(null)
         val port = location.controlPort
         val route = when (val choice = coldStart.restartRoute(port, location, wrapper = true)) {
             is RestartRoute.Selected -> choice
@@ -138,17 +140,36 @@ public class RestartCommand(
             }
         }
         val serving = daemonStop.running(port)
+        if (topology == null) return useRunning(location, serving, checkNotNull(attempt.exceptionOrNull()))
         val current = serving?.version == GATEWAY_VERSION
-        val up = when {
-            current -> true
-            // No health reading to take a process from: nothing listens, or a bound listener has not answered its
-            // first /health yet, which the cold start waits out. A daemon that DID answer, with or without a pid,
-            // is judged below on what it reported.
-            serving?.process == null -> coldStart.ensureOn(route.start, port, GATEWAY_VERSION)
-            else -> replaceStale(route, targets(topology, location), serving)
-        }
+        val up = current || launch(topology, location, serving, route)
         if (up) warm.remember(location, serving?.process.takeIf { current })
         return location.takeIf { up }
+    }
+
+    private fun launch(
+        topology: Topology,
+        location: LaunchTarget,
+        serving: StopTarget?,
+        route: RestartRoute.Selected,
+    ): Boolean = if (serving?.process == null) {
+        coldStart.ensureOn(route.start, location.controlPort, GATEWAY_VERSION)
+    } else {
+        replaceStale(route, targets(topology, location), serving)
+    }
+
+    private fun useRunning(location: LaunchTarget, serving: StopTarget?, failure: Throwable): LaunchTarget? {
+        output.line("splice: the last edit to splice.toml is not in use: ${SafeFailureText.render(failure)}")
+        val usable = serving?.version == GATEWAY_VERSION &&
+            MgmtKeyFile().read(location.state.mgmtKeyFile) is MgmtKeyRead.Present
+        val message = when {
+            usable -> "This session runs on the settings already loaded."
+            serving == null -> "Splice is not running and cannot start with this file."
+            serving.version != GATEWAY_VERSION -> "${serving.version} is running. Cannot start $GATEWAY_VERSION."
+            else -> "Cannot read the running daemon's management key in ${location.stateDir}."
+        }
+        output.line("splice: $message Fix the file with: splice check-config --fix")
+        return location.takeIf { usable }
     }
 
     private fun replaceStale(route: RestartRoute.Selected, targets: RestartTargets, serving: StopTarget): Boolean {

@@ -481,15 +481,15 @@ Source: `app/.../cli/CommandParser.kt` 77-201; `app/.../InstallWiring.kt` 92-111
 
 | command | does |
 |---|---|
-| `splice upgrade` | fetch the latest release, check it against its sums, stage it under `releases/`, wait up to 30 min for in-flight turns, repoint the live jar, restart, run doctor |
+| `splice upgrade` | fetch the latest release, check it against its sums, stage it under `releases/`, with `--wait` wait up to 30 min for in-flight turns, repoint the live jar, restart, run doctor |
 | `splice upgrade --to vX.Y.Z` | one named version |
 | `splice upgrade --now` | skip the waits |
-| `splice upgrade --rollback` | put the previous release back. Refuses if that release would refuse your config |
+| `splice upgrade --rollback` | put the previous release back. Offers to set aside incompatible settings after backing up the file |
 | `splice upgrade --check` | read the newest release on your channel and say so (found in the code; the parser's help line omits it) |
 
-Before anything stops, the new release's own `doctor` must answer and its `check-config` must accept your
-config. A release that comes up unhealthy or red is put back and listed in `<state>/upgrade-rejected`. Config and
-credentials are never touched. An upgrade does not relaunch sessions.
+Before anything stops, the target checks the configuration. If the command exits 4, show the reason and ask
+before using the named option: `--set-aside`, `--unchecked` or `--leave-out-broken`. A release that does not serve is
+put back. A new red doctor row asks whether to go back; without a terminal a serving version stays.
 
 Auto-update is two keys under `[daemon]`, read live at each check:
 

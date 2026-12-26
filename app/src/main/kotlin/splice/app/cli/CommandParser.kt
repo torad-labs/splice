@@ -198,7 +198,7 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
         },
     ),
     "upgrade" to CommandRegistration(
-        "[--to vX.Y.Z] [--wait] [--now] [--rollback]",
+        "[--to vX.Y.Z] [--wait] [--now] [--rollback] [--set-aside] [--unchecked] [--leave-out-broken]",
         CommandFactory { a -> Command.Upgrade(a.drop(1)) },
     ),
     "status" to CommandRegistration("", CommandFactory.Alone(Command.Status)),

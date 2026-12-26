@@ -310,7 +310,7 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
             VersionedRestart { error("aftercare must not restart Splice") },
             aftercare = CapabilityAftercare(env, hub = { emptyList() }, seatd = installer).aftercare(out),
         )
-        return verb.upgrade(if (auto) listOf("--aftercare", "--auto") else listOf("--aftercare"))
+        return verb.upgrade(if (auto) listOf("--aftercare", "--auto") else listOf("--aftercare")) == 0
     }
 
     private fun inHome(block: suspend () -> Unit) = UserHome.within(home) { runTest { block() } }

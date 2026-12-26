@@ -1132,6 +1132,34 @@
     });
     return list;
   }
+  function runResult(run, retry) {
+    const back = run.args.includes('--rollback'), lost = run.state === 'lost';
+    const title = lost ? (back ? 'Rollback ended without an answer' : 'Upgrade ended without an answer')
+      : (back ? 'Did not roll back' : 'Did not upgrade');
+    const panel = h('div', 'lr-sub run-result span-all');
+    panel.append(h('strong', '', title));
+    const time = run.started_at_epoch_millis ? new Date(run.started_at_epoch_millis).toLocaleString() : '';
+    panel.append(h('span', 'small faint', [time, S.version.installed && 'Now on ' + S.version.installed].filter(Boolean).join(' · ')));
+    const output = run.output || [];
+    const reason = run.said || output.slice(-5).join('\n');
+    if (reason) panel.append(h('div', 'run-feedback', reason));
+    const actions = {
+      set_aside: back ? 'Set aside and roll back' : 'Set aside and upgrade',
+      unchecked: 'Go on without the check',
+      leave_out_broken: 'Restart without these parts',
+    };
+    const word = actions[run.choice] || 'Try again';
+    const button = h('button', 'btn press', word);
+    button.type = 'button';
+    button.addEventListener('click', () => retry(word));
+    panel.append(button);
+    if (output.length) {
+      const details = h('details', 'small');
+      details.append(h('summary', '', 'Show output'), h('pre', 'run-feedback', output.join('\n')));
+      panel.append(details);
+    }
+    return panel;
+  }
   function versionRow(item) {
     const { r, sv, ctl } = row('version', item.label);
     const paint = () => {
@@ -1143,7 +1171,13 @@
       if (S.version.latest && S.version.latest !== S.version.installed) ctl.append(btn('btn', `Upgrade to ${S.version.latest}`, () => askThen('Upgrade', () => commit(r, sv, () => S.upgrade()))), run);
       else ctl.append(btn('btn quiet', 'Check', () => commit(r, sv, () => S.checkVersion()).then(paint)));
       if (S.version.previous) ctl.append(btn('btn quiet', `Rollback to ${S.version.previous}`, () => askThen('Rollback', () => commit(r, sv, () => S.goBack()))));
-      if (S.upgradeRun && S.upgradeRun.state) r.append(upgradeSteps(S.upgradeRun));
+      const last = S.upgradeRun;
+      if (last && (last.state === 'lost' || last.state === 'failed')) {
+        r.append(runResult(last, word => askThen(word, () => commit(r, sv, () => S.runAgain(last)))));
+      } else if (last && last.state) {
+        r.append(upgradeSteps(last));
+        if (last.said) r.append(h('div', 'lr-sub run-feedback span-all', last.said));
+      }
     };
     paint(); return r;
   }

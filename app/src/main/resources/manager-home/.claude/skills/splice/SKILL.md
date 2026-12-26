@@ -93,6 +93,8 @@ console page the person has open.
 Reading `../splice.toml` or its backups is not free: Claude Code asks the person, and the plain Yes is the
 answer to ask for. `splice <verb> --help` prints usage and runs nothing, though Claude Code asks the person to approve it.
 
+An upgrade or rollback that exits 4 needs a decision. Show what would change and ask before using the named `--set-aside`, `--unchecked` or `--leave-out-broken` option.
+
 **Ask first, and wait for a yes.** Editing `splice.toml`, and running `splice restart`, `upgrade`, `install`,
 `uninstall`, `init`, `add`, `setup`, `sessions relaunch`, `share`, `remote`, bare
 `console`, `trace` or `wire`. Anything that deletes, signs

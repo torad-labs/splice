@@ -263,7 +263,7 @@ public sealed class Command {
             }
             val skipSeatd = args == listOf("--aftercare", "--auto", "--skip-seatd")
             val forwardArgs = if (skipSeatd) listOf("--aftercare", "--auto") else args
-            return outcomeExitCode(LifecycleWiring.upgradeVerb(includeSeatdAftercare = !skipSeatd).upgrade(forwardArgs))
+            return LifecycleWiring.upgradeVerb(includeSeatdAftercare = !skipSeatd).upgrade(forwardArgs)
         }
     }
 

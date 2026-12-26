@@ -56,7 +56,7 @@ import splice.auth.claude.ClaudeAccountsSource
 import splice.auth.claude.ClaudeLoginWiring
 import splice.auth.claude.ClaudePoolChanges
 import splice.auth.claude.LoginJoined
-import splice.client.wrap.WrappedHead
+import splice.client.wrap.WrapProfile
 import splice.core.topology.LaunchDoors
 import splice.core.usage.QuotaReadFailures
 import splice.core.version.ClientVersionTracker
@@ -172,7 +172,7 @@ internal class ControlPlane(
         log,
     )
 
-    private val wrap = WrappedHead(statePaths.homeDir)
+    private val wrap = WrapProfile.head(statePaths)
     private val loginChanges = ClaudePoolChanges(LoginJoined(ownership::joined))
     private val claudeLogin = ClaudeLoginWiring(
         statePaths,
@@ -329,7 +329,7 @@ internal class ControlPlane(
         val bound = mcp.host(sharing, heads.values.mapNotNull { it.launchSpec })
         val mcpServices = mcp.services(bound)
         val health = ControlHealth(topology, clientVersions, bound.verdict)
-        val signals = health.signals(heads, sessions, probes, statePaths.homeDir)
+        val signals = health.signals(heads, sessions, probes, wrap)
         val guard = parts.guard()
         val listen = services.adopted.control(controlPort)
         val launcher = launcher(bound, controlPort, heads, services)

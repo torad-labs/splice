@@ -4,9 +4,8 @@
 // bearer (LocalProbeInputs), the same transport the boot refusal probes with.
 package splice.app
 
-import splice.client.wrap.WrappedHead
+import splice.client.wrap.WrapProfile
 import splice.codemode.nativehost.NativeHostArtifact
-import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
@@ -56,7 +55,7 @@ internal object DoctorWiring {
             lane = ClaudeLaneRead { topology, env ->
                 val paths = TopologyStatePaths(env).of(topology)
                 val log = LogSink { System.err.print(it) }
-                val wrapped = WrappedHead(UserHome.dir(env)).status().isWrapped
+                val wrapped = WrapProfile.head(paths).status().isWrapped
                 ClaudeLaneLook(topology, paths, log, claudeWrapped = wrapped).reading()
                     .copy(desktop = DesktopLook(paths, env, log).reading())
             },

@@ -198,6 +198,7 @@ ${provider("mockchat", upstream.url.origin, 4105)}`);
       assertClosed(port);
       assert.ok(!existsSync(join(winner, "worker-artifacts")), "a worker archive was pinned in the selected state");
       assert.deepEqual(snapshot(winner), untouched, "losing profile changed");
+      assert.ok(existsSync(join(winner, ".claude-head-wrap.json.lock")), "wrap guard did not lock the selected profile");
       assert.deepEqual(seen, [], "default listener contacted");
       assert.ok(!existsSync(join(home, "keys.toml")));
     }

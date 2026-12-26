@@ -23,7 +23,6 @@ import splice.configuration.topology.TopologyStale
 import splice.core.version.ClientVersionTracker
 import splice.launch.wrap.WrappedClaudeLaunch
 import splice.sessions.registry.SessionSource
-import java.nio.file.Path
 
 internal class ControlHealth(
     /** JW-04 + V4-127: the booted config's identity and what it declared. */
@@ -32,15 +31,13 @@ internal class ControlHealth(
     private val hub: splice.app.control.api.McpHubVerdict,
 ) {
     /** The per-head readings the heads route and /health share, read from the daemon's probes per request. */
-    /** [home] is where the wrap of plain `claude` is kept: the name a person types for the Claude head is read
-     *  from it per request, the same file a launch reads, so a wrap or an unwrap shows at the next reply. */
     fun signals(
         heads: Map<String, ManagedHead>,
         sessions: SessionSource,
         probes: HeadProbeReadings,
-        home: Path,
+        wrap: WrappedHead,
     ): HeadSignals {
-        val claude = WrappedClaudeLaunch(WrappedHead(home))
+        val claude = WrappedClaudeLaunch(wrap)
         return HeadSignals(
             heads,
             RuntimeNotAnswering { probes.runtimeNotAnswering() },

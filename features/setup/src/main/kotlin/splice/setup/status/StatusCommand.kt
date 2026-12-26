@@ -5,9 +5,8 @@
 
 package splice.setup.status
 
-import splice.client.wrap.WrappedHead
+import splice.client.wrap.WrapProfile
 import splice.core.GATEWAY_VERSION
-import splice.core.config.UserHome
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepthProbe
 import splice.core.terminal.TerminalOutput
@@ -30,6 +29,7 @@ import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
 import splice.diagnostics.probe.LocalRuntimeReach
 import splice.launch.install.InstallCommand
 import splice.storage.config.RunningJar
+import splice.storage.config.StatePaths
 import splice.topology.HeldBack
 import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths
@@ -56,6 +56,7 @@ internal class StatusCommand(
 
     internal fun status(envReader: EnvReader) {
         val topology = TopologyLoader.loadForBoot(TopologyLoader.configPath(envReader)).topology
+        val paths = TopologyStatePaths(envReader).of(topology)
         val port = DaemonSettings(err).controlPort(envReader)
         val probe = healthProbe(port)
         val health = (probe as? HealthProbe.Up)?.view
@@ -73,13 +74,13 @@ internal class StatusCommand(
         val lineup = if (health != null && daemon.up) {
             lineup(health, port, topology, envReader, palette)
         } else {
-            sayUnknown(daemon.unread(launchCommand(envReader)), palette)
+            sayUnknown(daemon.unread(launchCommand(paths)), palette)
             null
         }
         out.line("")
         val readiness = GatewayReadiness(topology, lineup)
         val next = if (readiness.state == GatewayState.MODELS) {
-            palette.paint(palette.live, start(lineup, launchCommand(envReader)))
+            palette.paint(palette.live, start(lineup, launchCommand(paths)))
         } else {
             palette.paint(palette.quiet, readiness.state.status)
         }
@@ -89,7 +90,6 @@ internal class StatusCommand(
         // The modes the door adds (modes/README.md), as the running daemon has them.
         if (daemon.up) modes(port, envReader)
         out.line("")
-        val paths = TopologyStatePaths(envReader).of(topology)
         // Paths sink below the table: they are reference, not the answer.
         out.line("  " + palette.paint(palette.quiet, "config   ${TopologyLoader.configPath(envReader)}"))
         out.line("  " + palette.paint(palette.quiet, "jar      ${jarLine()}"))
@@ -152,11 +152,11 @@ internal class StatusCommand(
         return if (desktop.isEmpty()) terminal else "$terminal; ${desktop.joinToString(", ")} in Claude Desktop"
     }
 
-    private fun launchCommand(envReader: EnvReader): String {
+    private fun launchCommand(paths: StatePaths): String {
         val quiet = TerminalOutput { }
         return when {
-            WrappedHead(UserHome.dir(envReader)).status().isWrapped -> CLAUDE_COMMAND
-            InstallCommand(quiet, quiet).runsShim(CLAUDE_SPLICE_COMMAND, envReader) -> CLAUDE_SPLICE_COMMAND
+            WrapProfile.head(paths).status().isWrapped -> CLAUDE_COMMAND
+            InstallCommand(quiet, quiet).runsShim(CLAUDE_SPLICE_COMMAND, paths.envReader) -> CLAUDE_SPLICE_COMMAND
             else -> "splice launch claude"
         }
     }

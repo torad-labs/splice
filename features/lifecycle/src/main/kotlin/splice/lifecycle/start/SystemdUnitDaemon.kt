@@ -73,7 +73,7 @@ internal class SystemdUnitDaemon(
         // The caller already found that this exact file won't boot. Resolve the manager independently from
         // its environment and record. This answer is only for discovery, never permission to change a service.
         val target = Cancellables.runCatchingCancellable {
-            if (existing == targets.configFile) WarmLaunch(env).last() ?: targets.of(null) else targets.read()
+            if (existing == targets.configFile) WarmLaunch(env).last()?.target ?: targets.of(null) else targets.read()
         }.getOrElse { failure ->
             HandledFailures.record("systemd_unit_daemon.read_topology", failure)
             return null

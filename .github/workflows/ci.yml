@@ -5,18 +5,28 @@ on:
     branches: [main]
   pull_request:
   workflow_call:
+    inputs:
+      staged:
+        description: Accepted release checksums for the packaged workers
+        required: true
+        type: string
+
+env:
+  SPLICE_CI_STAGED: ${{ inputs.staged }}
 
 permissions:
   contents: read
 
+# A pull request's new push replaces its running check. On main the running check finishes and only the newest waiting one
+# follows it, so main keeps getting a verdict however fast merges land.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.workflow == 'ci' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # The existing required context joins exact-candidate receipts, not advisory coverage or Docker.
   gate:
-    needs: [plan, workers, macos]
+    needs: [plan, workers, platforms, macos]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -25,8 +35,18 @@ jobs:
         env:
           PLAN: ${{ needs.plan.result }}
           WORKERS: ${{ needs.workers.result }}
+          PLATFORMS: ${{ needs.platforms.result }}
+          LANES: ${{ needs.platforms.outputs.macos }}
           MACOS: ${{ needs.macos.result }}
-        run: test "$PLAN" = success && test "$WORKERS" = success && test "$MACOS" = success
+        run: |
+          test "$PLAN" = success
+          test "$WORKERS" = success
+          test "$PLATFORMS" = success
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$LANES" = '[]' ]; then
+            test "$MACOS" = skipped
+          else
+            test "$MACOS" = success
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -40,21 +60,25 @@ jobs:
       - name: Install collector dependencies
         if: github.event_name == 'pull_request'
         run: bun install --frozen-lockfile
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - name: Download the CI plan (re-run all jobs if expired)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: ci-plan-${{ github.run_attempt }}
+          name: ci-plan-${{ needs.plan.outputs.attempt }}
           path: .ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: ci-receipt-${{ github.run_attempt }}-*
+          # v8 selects the newest ID per name. Keep each worker's receipt.json and files together.
+          pattern: ci-receipt-${{ needs.plan.outputs.attempt }}-*
+          merge-multiple: false
           path: .ci/receipts
-      - name: Reconcile every obligation and test result
+      - name: Reconcile every obligation and test result (re-run all jobs if receipts expired)
         run: bun tools/gate ci collect .ci/receipts
       - name: Retain verified main products
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: splice-jar
+          overwrite: true
           path: |
             app/build/libs/app-all.jar
             app/src/main/dist/bin/splice-launch
@@ -67,7 +91,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
+      # A partial rerun keeps these outputs; rerunning plan starts a fresh artifact namespace.
+      attempt: ${{ github.run_attempt }}
       matrix: ${{ steps.plan.outputs.matrix }}
+      macos: ${{ steps.plan.outputs.macos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,6 +119,7 @@ jobs:
           path: |
             .ci/plan.json
             .ci/empty/
+            .ci/plugins/
           include-hidden-files: true
           retention-days: 1
           if-no-files-found: error
@@ -109,25 +137,42 @@ jobs:
         with:
           persist-credentials: false
           # Attribution reads ancestry; retain the release rehearsal's existing checkout too.
-          fetch-depth: ${{ (matrix.worker == 'source' || matrix.worker == 'rehearsal') && '0' || '1' }}
+          fetch-depth: ${{ (matrix.worker == 'direct' || matrix.worker == 'rehearsal' || (matrix.worker == 'source' && github.event_name != 'pull_request')) && '0' || '1' }}
       - uses: ./.github/actions/ci-setup
         with:
-          browser: ${{ matrix.worker == 'browser' || matrix.worker == 'rehearsal' }}
+          browser: ${{ matrix.worker == 'browser' || matrix.worker == 'rehearsal' || matrix.browser }}
+          sandbox: ${{ startsWith(matrix.worker, 'packaged') || matrix.worker == 'rehearsal' }}
           cache-write: ${{ github.ref == 'refs/heads/main' && matrix.worker == 'source' }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: matrix.worker == 'native'
         with:
           path: ~/.konan
           key: konan-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - name: Download the CI plan (re-run all jobs if expired)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: ci-plan-${{ github.run_attempt }}
+          name: ci-plan-${{ needs.plan.outputs.attempt }}
           path: .ci
       - name: Check the adapter against a real isolated Gradle fixture
         if: matrix.worker == 'tooling'
         env:
           SPLICE_CI_ADAPTER_TEST: '1'
         run: bun test tools/gate/test/ci-adapter.test.ts
+      - name: Download the accepted Linux package
+        if: inputs.staged != '' && matrix.worker == 'packaged'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: accepted-release
+          path: .ci/staged
+      - name: Prepare the published predecessor for H6a
+        if: matrix.previous
+        run: |
+          set -euo pipefail
+          source tools/e2e/docker/release-assets.sh
+          prior=$(mktemp -d)
+          tag=$(previous_stable app/src/main/dist/bin/splice-launch)
+          fetch_release "$tag" "$prior"
+          echo "SPLICE_E2E_PREVIOUS_STABLE_DIR=$prior" >> "$GITHUB_ENV"
       - name: Run owned verification
         env:
           WORKER: ${{ matrix.worker }}
@@ -136,7 +181,8 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ci-receipt-${{ github.run_attempt }}-${{ matrix.worker }}
+          name: ci-receipt-${{ needs.plan.outputs.attempt }}-${{ matrix.worker }}
+          overwrite: ${{ github.run_attempt != needs.plan.outputs.attempt }}
           path: .ci/out/${{ matrix.worker }}/
           include-hidden-files: true
           retention-days: 1
@@ -154,23 +200,36 @@ jobs:
           retention-days: 3
           if-no-files-found: ignore
 
+  platforms:
+    uses: ./.github/workflows/platforms.yml
+
   macos:
+    needs: [plan, platforms]
+    if: needs.platforms.outputs.macos != '[]'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.macos) }}
     runs-on: macos-15
-    timeout-minutes: 30
+    # A main run takes 19 to 26 minutes on a normal day.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '21'
+      # The Java 21 the runner image carries. setup-java does not see it on a Mac and asks Adoptium's API for one in every
+      # job, so these jobs stopped here when that API went offline on Dec 24, 2026.
+      - name: use the runner's Java 21
+        run: |
+          "$JAVA_HOME_21_arm64/bin/java" -version
+          echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_arm64/bin" >> "$GITHUB_PATH"
       # Gradle's caches (dependencies, build cache, wrapper): a pull request reads them and a push to main writes them, so a
       # fork or branch run can never poison what main serves. The configuration cache is on in gradle.properties.
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: ./.github/actions/zig-compiler
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -181,25 +240,54 @@ jobs:
       - name: verify stock Bash
         run: /bin/bash -c 'test "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" = 3.2'
       - name: portable process and hook tests
+        if: matrix.lane == 'portable' || matrix.lane == 'all'
         run: |
-          ./gradlew :core:test --tests splice.core.process.LaunchOwnersTest
-          ./gradlew :features-sessions:test --tests splice.sessions.registry.ProcessEnvironmentTest
-          # The /login hook's tests run the generated scripts with the `bash` on PATH: /bin first makes that the stock
-          # 3.2 the step above checked, which is what `#!/usr/bin/env bash` finds on a Mac with nothing added.
-          PATH="/bin:$PATH" ./gradlew :integrations-claude-code:test --tests splice.client.login.LoginHookScriptSafetyTest
-          ./gradlew :app:test --tests splice.app.cli.CommandParserTest
-          # The MCP host stops its child processes with signals and a shared grace period, and a Mac has no systemd unit to
-          # hold them: these tests start real child processes and check each one is signalled and gone.
-          ./gradlew :integrations-mcp:test --tests splice.control.mcp.McpHostLifecycleTest
-      - name: build packaged daemon
+          # Keep stock Bash for the login hook while sharing one Gradle task graph.
+          PATH="/bin:$PATH" ./gradlew \
+            :integrations-storage:test --tests splice.storage.process.LaunchOwnersTest \
+            :features-sessions:test --tests splice.sessions.registry.ProcessEnvironmentTest \
+            :integrations-claude-code:test --tests splice.client.login.LoginHookScriptSafetyTest \
+            :app:test --tests splice.app.cli.CommandParserTest \
+            :integrations-mcp:test --tests splice.control.mcp.McpHostLifecycleTest
+      - name: build daemon for the convention matrix and packaged journeys
+        if: matrix.lane != 'portable' || matrix.convention
         run: ./gradlew :app:shadowJar
       - name: launcher ownership across exec
+        if: matrix.lane == 'packaged' || matrix.lane == 'all'
         run: bun test tools/e2e/test/launch-owner.test.ts
-      - name: environment E2E matrix
-        run: bun test tools/e2e/test/env-e2e.test.ts
-      - name: fresh-user E2E journeys
-        run: bun test tools/e2e/test/fresh-user-e2e.test.ts
+      # The PR matrix worker already runs both files with per-cell receipts.
+      - name: pairwise convention and drift matrix
+        if: matrix.convention
+        run: bun test tools/e2e/test/pict-generator.test.ts tools/e2e/test/convention-matrix.test.ts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: matrix.lane != 'portable'
+        with:
+          name: ci-plan-${{ needs.plan.outputs.attempt }}
+          path: .ci
+      - name: Download the accepted macOS package
+        if: inputs.staged != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: accepted-release
+          path: .ci/staged
+      - name: Run selected packaged and disposable macOS journeys
+        if: matrix.lane != 'portable'
+        env:
+          SPLICE_E2E_DISPOSABLE_MACOS: '1'
+          WORKER: ${{ matrix.worker }}
+        run: bun tools/gate ci worker "$WORKER"
+      - name: Keep macOS journey results
+        if: ${{ !cancelled() && matrix.lane != 'portable' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-receipt-${{ needs.plan.outputs.attempt }}-${{ matrix.worker }}
+          overwrite: ${{ github.run_attempt != needs.plan.outputs.attempt }}
+          path: .ci/out/${{ matrix.worker }}/
+          include-hidden-files: true
+          retention-days: 1
+          if-no-files-found: error
       - name: packaged daemon conformance
+        if: matrix.lane == 'packaged' || matrix.lane == 'all'
         run: |
           mkdir -p test-results
           bun tools/e2e conformance --artifact app/build/libs/app-all.jar --json test-results/macos-conformance.json
@@ -207,11 +295,15 @@ jobs:
       # folders, where /usr/bin/java is the stub that asks to install Java. It takes a Java 21 the Mac has, or downloads
       # Temurin's, and splice runs on it.
       - name: installer on a Mac with no Java on PATH
+        if: matrix.lane == 'packaged' || matrix.lane == 'all'
         run: |
           work="$(mktemp -d)"
           mkdir "$work/home"
           cp install.sh "$work/install.sh"
+          # The candidate isn't published yet. Fetch its exact seatd release; the jar verifies the pinned archive.
+          seatd_base="$(jq -er '.repository + "/releases/download/v" + .version' tools/release/seatd.json)"
           env -i HOME="$work/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$RUNNER_TEMP" \
+            SPLICE_RELEASE_BASE_URL="$seatd_base" \
             SPLICE_JAR="$PWD/app/build/libs/app-all.jar" SPLICE_SHIM="$PWD/app/src/main/dist/bin/splice-launch" \
             /bin/bash "$work/install.sh"
           ls -la "$work/home/.local/share/splice/java"
@@ -220,7 +312,8 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: macos-proof
+          name: macos-proof-${{ matrix.lane }}
+          overwrite: true
           path: |
             **/build/test-results/**/*.xml
             test-results/macos-conformance.json
@@ -259,4 +352,4 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0

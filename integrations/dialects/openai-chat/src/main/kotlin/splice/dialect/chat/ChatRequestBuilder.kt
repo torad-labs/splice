@@ -57,7 +57,7 @@ public class ChatRequestBuilder(
         // that doesn't belong can't be added without a field.
         val cacheKey = quirks.sessionCacheKeyPrefix?.let { prefix -> sessionId?.let { "$prefix:$it" } }
         val lease = affinity?.let { it.lease(it.conversationOf(sessionId, messages)) }
-        val knobs = ChatKnobs(effort, cacheKey, lease?.slot)
+        val knobs = ChatKnobs(effort, cacheKey, lease?.slot, raw)
         val req = assembler.chatRequestObject(upstreamModel, messages, emitTools, listed, knobs)
         val meta = TurnMeta(
             compact = compact,

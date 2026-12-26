@@ -2,8 +2,8 @@
 // Flavored JSON Schema (MFJS, "walle" spec) — the shape Kimi's Anthropic tool surface accepts.
 // Invariants: total function (terminates on ANY input via SCHEMA_DEPTH_CAP; never throws); every schema
 // node gets an explicit `type` unless it is an anyOf/oneOf/allOf hub or a $ref; a $ref node keeps ONLY
-// the $ref key; tuple `items`/`prefixItems` collapse to a single item schema; a fixed key blocklist
-// is stripped at every node. No expansion of $ref targets, so a cyclic $ref cannot recurse — the
+// the $ref key; tuple `items` collapse to a single item schema; a fixed key blocklist (including
+// `prefixItems`) is stripped at every node. No expansion of $ref targets, so a cyclic $ref cannot recurse — the
 // depth cap is the belt-and-suspenders guard for pathologically deep (but finite) trees.
 package splice.dialect.anthropic
 
@@ -57,8 +57,7 @@ public object MfjsSanitizer {
         // but it was unsatisfiable BEFORE this change too, because the hub itself carried the same
         // `string` stamp. Repairing it means changing what rule 1 infers, which is an MFJS spec
         // question (there is no Node source to port from), not a routing defect.
-        val hasCombinator =
-            node.containsKey(ANY_OF) || node.containsKey(ONE_OF) || node.containsKey(ALL_OF)
+        val hasCombinator = COMBINATOR_KEYS.any(node::containsKey)
 
         return buildJsonObject {
             putNodeType(this, node, hasCombinator)
@@ -84,7 +83,7 @@ public object MfjsSanitizer {
             PROPERTIES -> sink.put(PROPERTIES, sanitizeSchemaMap(value, depth))
             ITEMS -> sink.put(ITEMS, sanitizeItems(value, depth))
             ADDITIONAL_PROPERTIES -> sink.put(ADDITIONAL_PROPERTIES, sanitizeChild(value, depth + 1))
-            ANY_OF, ONE_OF, ALL_OF -> sink.put(key, sanitizeBranches(value, depth))
+            in COMBINATOR_KEYS -> sink.put(key, sanitizeBranches(value, depth))
             DEFS, DEFINITIONS -> sink.put(key, sanitizeSchemaMap(value, depth))
             else -> sink.put(key, value)
         }
@@ -142,6 +141,7 @@ public object MfjsSanitizer {
     private const val ADDITIONAL_PROPERTIES = "additionalProperties"
     private const val ONE_OF = "oneOf"
     private const val ALL_OF = "allOf"
+    private val COMBINATOR_KEYS = setOf(ANY_OF, ONE_OF, ALL_OF)
 
     private const val STRING = "string"
     private const val BOOLEAN = "boolean"

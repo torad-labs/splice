@@ -1,12 +1,11 @@
 package splice.client.mcp
 
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 
@@ -43,38 +42,21 @@ internal class McpAccessPublication(stateDir: Path) {
     /** The owner-only directory every MCP key file lives in, created owner-only before any bearer is published. */
     fun prepareDirectory() {
         val dir = file.parent
-        try {
-            val before = attributes(dir)
+        // SecureFile creates an absent directory owner-only, before publishing any bearer.
+        attributesIfThere(dir)?.let { before ->
             if (before["isDirectory"] != true || before["owner"] != owner) {
                 throw IOException("MCP key directory is not owner-held")
             }
-        } catch (failure: NoSuchFileException) {
-            // SecureFile creates the new directory owner-only, before publishing any bearer.
-            HandledFailures.record("mcp_access_publication.dir_absent", failure)
         }
         SecureFile.ownerOnlyDirectory(dir)?.let { throw IOException("MCP key directory is not owner-only: $it") }
     }
 
-    fun present(): Boolean = try {
-        attributes(file)
-        true
-    } catch (failure: NoSuchFileException) {
-        HandledFailures.record("mcp_access_publication.key_absent", failure)
-        false
-    }
+    fun present(): Boolean = attributesIfThere(file) != null
 
     /** Whether an explicit rotation ever revoked the bootstrap bearer: boot must never restore it. A fence only the old
      *  location inside mcp-hub holds is copied beside the management key, so clearing mcp-hub cannot drop it. */
     fun carryFence(): Boolean {
-        val held = fences.map { fence ->
-            try {
-                attributes(fence)
-                true
-            } catch (failure: NoSuchFileException) {
-                HandledFailures.record("mcp_access_publication.fence_absent", failure)
-                false
-            }
-        }
+        val held = fences.map { fence -> attributesIfThere(fence) != null }
         if (!held.first() && held.last()) SecureFile.writeAtomic0600(fences.first(), REVOCATION_TEXT)
         return held.any { it }
     }
@@ -137,6 +119,11 @@ internal class McpAccessPublication(stateDir: Path) {
             throw IOException("$what is malformed")
         }
     }
+
+    /** Null only when nothing is at [path], which is normal here. A path that cannot be read still throws, so an
+     *  unreadable fence never passes for an absent one. */
+    private fun attributesIfThere(path: Path): Map<String, Any>? =
+        if (Files.notExists(path, NOFOLLOW_LINKS)) null else attributes(path)
 
     private fun attributes(path: Path): Map<String, Any> =
         Files.readAttributes(path, "posix:isDirectory,isRegularFile,owner,permissions,size", NOFOLLOW_LINKS)

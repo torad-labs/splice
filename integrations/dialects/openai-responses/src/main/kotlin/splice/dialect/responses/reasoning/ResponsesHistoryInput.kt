@@ -4,45 +4,38 @@ import kotlinx.serialization.json.JsonArrayBuilder
 import kotlinx.serialization.json.add
 import splice.core.reasoning.HISTORY_POSITION_PREFIX
 import splice.core.wire.AnthropicMessage
-import splice.core.wire.ContentBlock
-import splice.core.wire.DocumentBlock
-import splice.core.wire.ImageBlock
-import splice.core.wire.RedactedThinkingBlock
 import splice.core.wire.TextBlock
-import splice.core.wire.ThinkingBlock
-import splice.core.wire.ToolResultBlock
-import splice.core.wire.ToolUseBlock
-import splice.core.wire.UnknownBlock
-import splice.dialect.responses.request.BuildOptions
 import splice.dialect.responses.request.ResponsesAssistantText
 
 /** Rebuilds positions once per request, never per delta. A digest mismatch is a miss, never a guess.
  * Offsets locate possible boundaries inside text Claude Code coalesced; only a matching digest splits the wire. */
 internal class ResponsesHistoryInput(
-    private val opts: BuildOptions,
-    messages: List<AnthropicMessage> = emptyList(),
-    private val memo: HistoryMemoWalk? = null,
+    private val inject: ResponsesReasoningInject,
+    reasoning: Map<String, List<String>>,
+    phaseRecords: List<AssistantPhaseRecord>,
+    messages: List<AnthropicMessage>,
+    private val memo: HistoryMemoWalk,
 ) {
-    private val reasoningProofs = opts.handoff.resultProofs.reasoning()
-    private val nativePhaseProofs = opts.handoff.resultProofs.nativePhase()
-    val cursor = ResponsesHistoryCursor(opts.reasoningHistory, reasoningProofs)
-    private val saved = opts.handoff.history()
-    private val records = ResponsesAssistantPhaseRecords()
-    private val phases = ResponsesAssistantPhaseHistory(messages, records.read(saved), nativePhaseProofs, memo)
-    private val positions = records.reasoningOnly(saved).toMutableMap()
+    val cursor = ResponsesHistoryCursor(proofs = inject.handoff.resultProofs.reasoning())
+    private val phases = ResponsesAssistantPhaseHistory(
+        messages,
+        phaseRecords,
+        inject.handoff.resultProofs.nativePhase(),
+        memo,
+    )
+    private val positions = reasoning.toMutableMap()
     private val offsets = (
         positions.keys.mapNotNull {
             it.removePrefix(HISTORY_POSITION_PREFIX).substringBefore(':').toLongOrNull()
         } + phases.offsets
         ).toHashSet()
     private val orderedOffsets = offsets.sorted()
-    private val inject = ResponsesReasoningInject()
     private val aliases = linkedMapOf<String, String>()
 
     /** A known native phase is request state, so an older inferred fragment must not replace it. */
     fun advanceUnchanged(message: AnthropicMessage): Boolean {
         val start = cursor.history.offset
-        val end = start + message.content.sumOf(::visibleSize)
+        val end = start + cursor.visibleSize(message)
         if (message.role == "assistant" && phases.affects(start, end)) return false
         if (!hasInteriorOffset(start, end)) {
             cursor.advance(message, memo)
@@ -72,15 +65,14 @@ internal class ResponsesHistoryInput(
         val legacy = cursor.legacyKey
         val previous = if (legacy == stable) emptyList() else positions.remove(legacy).orEmpty()
         if (previous.isNotEmpty()) aliases[legacy] = stable
-        (previous + current).forEach { envelope ->
-            opts.handoff.decode(envelope)?.let { inject.addReasoningOnce(sink, it, opts) }
-        }
+        previous.forEach { inject.append(sink, it) }
+        current.forEach { inject.append(sink, it) }
     }
 
     /** One promotion batch after all matching positions have been reconstructed, never one rewrite per item. */
     fun promote() {
         if (aliases.isEmpty() && cursor.pendingProofs.isEmpty()) return
-        opts.handoff.historyAlias(ReasoningHistoryUpdate(aliases.toMap(), cursor.pendingProofs.toMap()))
+        inject.handoff.historyAlias(ReasoningHistoryUpdate(aliases.toMap(), cursor.pendingProofs.toMap()))
         aliases.clear()
         cursor.pendingProofs.clear()
     }
@@ -132,11 +124,5 @@ internal class ResponsesHistoryInput(
         val index = orderedOffsets.binarySearch(start + 1).let { if (it < 0) -it - 1 else it }
         val next = orderedOffsets.getOrNull(index) ?: return false
         return next < end
-    }
-
-    private fun visibleSize(block: ContentBlock): Long = when (block) {
-        is TextBlock -> block.text.length.toLong()
-        is ThinkingBlock, is RedactedThinkingBlock -> 0L
-        is ToolUseBlock, is ToolResultBlock, is ImageBlock, is DocumentBlock, is UnknownBlock -> 1L
     }
 }

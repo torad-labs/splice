@@ -22,9 +22,9 @@ import kotlinx.serialization.json.put
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.wire.HttpStatus
-import splice.upstream.readiness.ReadinessProbe
-import splice.upstream.readiness.ReadinessReading
-import splice.upstream.readiness.ReadinessRequest
+import splice.upstream.ReadinessProbe
+import splice.upstream.ReadinessReading
+import splice.upstream.ReadinessRequest
 
 public class ChatReadinessProbe(
     /** The field the provider reads the token cap from ([ChatQuirks.maxTokensField]). */
@@ -63,7 +63,7 @@ public class ChatReadinessProbe(
 }
 
 // Where an OpenAI chat-completions server takes a completion, under its API root.
-private const val COMPLETIONS_PATH = "/chat/completions"
+internal const val COMPLETIONS_PATH = "/chat/completions"
 
 // The words asked. Short and plain, so any model answers with something and a tokenizer spends little on it.
 private const val PROBE_PROMPT = "ping"

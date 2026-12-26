@@ -19,24 +19,35 @@ internal const val KEY_PREFIX = "splp_"
 
 /** Reads a fresh bearer without letting a stdio connection adopt a different peer registration. */
 public class PeerOwnedKeys internal constructor(private val folder: PeerFolder, private val keys: PeerKeys) {
-    /** Read the key first, then verify the same registration still owns its hash. */
-    public fun read(name: String, sessionId: String, owner: NativeProcess): String? {
-        val keyFile = folder.keyFile(name)
-        val key = if (!Files.exists(keyFile)) {
-            null
-        } else {
-            try {
-                Files.readString(keyFile).trim()
-            } catch (failure: IOException) {
-                HandledFailures.record("peer_owned_keys.read", failure)
-                null
-            }
-        } ?: return null
+    /** Read the key first, then verify the same active registration generation still owns its hash. */
+    public fun read(name: String, sessionId: String, owner: NativeProcess, generation: Long? = null): String? {
+        val key = readKeyFile(name) ?: return null
         val file = folder.read(name) ?: return null
+        val valid = isActive(file, generation) && owns(file, sessionId, owner)
+        return key.takeIf { valid && keys.matches(key, file.key.sha256) }
+    }
+
+    private fun readKeyFile(name: String): String? {
+        val keyFile = folder.keyFile(name)
+        if (!Files.isRegularFile(keyFile)) return null
+        return try {
+            Files.readString(keyFile).trim()
+        } catch (failure: IOException) {
+            HandledFailures.record("peer_owned_keys.read", failure)
+            null
+        }
+    }
+
+    private fun isActive(file: PeerFile, generation: Long?): Boolean {
+        val stateActive = file.keyState == PeerKeyState.ACTIVE && file.generation >= 1L
+        val generationMatches = generation == null || file.generation == generation
+        return stateActive && generationMatches
+    }
+
+    private fun owns(file: PeerFile, sessionId: String, owner: NativeProcess): Boolean {
         val recorded = file.owner ?: file.codex?.owner
         val registeredOwner = recorded?.let { NativeProcess(it.pid, it.procStart, it.pidDomain) }
-        val sameRegistration = file.sessionId == sessionId && registeredOwner == owner
-        return key.takeIf { sameRegistration && keys.hash(key) == file.key.sha256 }
+        return file.sessionId == sessionId && registeredOwner == owner
     }
 }
 
@@ -48,6 +59,14 @@ internal class PeerKeys(private val random: SecureRandom) {
 
     fun hash(key: String): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8)))
+
+    fun matches(key: String, expectedSha256: String): Boolean {
+        if (expectedSha256.isBlank() || !key.startsWith(KEY_PREFIX)) return false
+        return MessageDigest.isEqual(
+            hash(key).toByteArray(Charsets.UTF_8),
+            expectedSha256.toByteArray(Charsets.UTF_8),
+        )
+    }
 
     fun nextId(current: String): String = "k${(current.removePrefix("k").toIntOrNull() ?: 0) + 1}"
 

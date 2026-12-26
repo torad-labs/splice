@@ -56,6 +56,10 @@ Measured on Oct 12: 51 plain `claude` sessions ran 45 copies of ast-grep (3.0 Gi
    run on the machine (its front.json exists) and while a front answers on port 3095. Otherwise
    Claude Code starts its own servers, and the launch says so in one line.
 
+7. **Every way in (Dec 21, 2026).** Until then only a head's launch asked the hub, so once `claude` moved to the door
+   each session started its own copies again. `claude` on the door now gets the same file from `/launch`, and Claude
+   Desktop's Code tab gets it from `POST /hooks/desktop-mcp`, which its launcher calls before starting Claude Code.
+
 ## Seamless setup, update and crash: one mechanism
 
 Proof (c) set the bound: Claude Code 2.1.296 never resumes an MCP session id. It re-initializes
@@ -115,7 +119,9 @@ checkpoint names `owner_claim`; either state excludes the old generation from an
 the checkpoint never arrives. An active claim is released only by the durable drain outcome, never by a stale front
 snapshot. Explicit resume persists `unpinning` with its claim, releases idempotently, then checkpoints the drain removal.
 The front records each client-to-holder and holder-to-session exchange under its exact socket and generation before
-forwarding. A local timeout, disconnect, or error reply never settles the backend's outstanding operation. The holder
+forwarding. A local timeout, disconnect, or error reply never settles the backend's outstanding operation. A cancel that
+was sent does settle it, since a server that keeps MCP's cancellation rule never answers a cancelled call. The in-process
+host sends that cancel itself when a call times out and when a session ends with calls open. The holder
 retains bounded settlement evidence until the front durably checkpoints its receipt and acknowledges it. Recovery queries
 that evidence before releasing ownership. Only affirmative non-admission permits clearing a never-forwarded request, and
 only an affirmative never-flushed state permits retrying a retained reverse reply. Uncertain operations never replay.
@@ -128,12 +134,14 @@ generations; the daemon pins either one until the drain resolves.
 An affirmatively exited holder leaves the retained registry only after all route, drain, ledger, link and recovery owners
 release that exact generation. Successful replacement does not keep full old initialization state as unbounded history.
 Unknown generations remain owned rather than being discarded to satisfy a memory ceiling.
+When a holder stops, the front clears its route's socket and generation together while its sessions stay bound. The
+daemon reads such a route as holding no holder, and still fails closed on a malformed one.
 
 Capacity refusal does not settle an existing exchange. A reverse reply refused before queue admission keeps its incoming
 request charged and retains a bounded retry payload. Only a known never-queued reply may retry; an uncertain write must
 not replay. Retry work coalesces by exact holder generation instead of creating a timer for every retained reply.
 Hosted notification streams have both an item ceiling and a UTF-8 byte ceiling. Child output is frame-bounded before JSON
-parsing and fan-out, so the in-process fallback does not depend on the native front for memory admission. Only list-change
+parsing and fan-out, at 64 MiB a line, and a longer line fails only the call it answered, so the in-process fallback does not depend on the native front for memory admission. Only list-change
 invalidations may coalesce on overflow; losing another notification explicitly ends that session.
 
 Each daemon management connection has a monotonic deadline. Expiry closes that connection and completes it once with an
@@ -178,25 +186,23 @@ provenance permits sharing its exact command, arguments, environment and directo
 strings and environment names are refused before the prior registration is replaced.
 
 An app that serves MCP itself, on one HTTP endpoint for every session, registers that endpoint with the install
-command's `--endpoint URL`, alone or with `--codex-home` (Nov 11, 2026: the rebuilt app answers on a port of its
-own, and the registered stdio server's files were gone, so no session held one of its tools). The registration then holds `{"type":"http","url":URL}` and no process. Splice starts and hosts nothing for
+command's `--endpoint URL`, alone or with `--codex-home`. The registration then holds `{"type":"http","url":URL}` and no process. Splice starts and hosts nothing for
 it: every Claude launch plan and the native Codex entry carry the address as it is, with no Splice access key. A
 launch-form install replaces an endpoint whole, and an endpoint replaces a launch whole. Tool definitions then come
 from the app's own endpoint, so a stopped app fails initialization and tool discovery until it answers again.
 
 Every Claude launch plan includes this service under its registered name, with its tools still named after it.
-The app's current contract is its six fixed tools; dispatch remains available through `act`, not a legacy
-`dispatch_send` alias. Definitions come from the service's local stdio process, never the app's root URL.
-A missing app therefore fails an app-dependent tool call, not initialization or tool discovery.
+Definitions come from the service's local stdio process when it registers a launch. A missing app therefore fails
+an app-dependent tool call, not initialization or tool discovery.
 
 Native Codex is a separate client, not the Claude Code head backed by the Codex Responses API. Splice
 updates only its user-scoped entry of that name under `mcp_servers` through Codex's versioned configuration API, preserving
 other settings and server restrictions. This is the exception to the original no-client-file-write design.
 The entry carries MCP-scoped access only. Config backups and any file containing that access are owner-only.
 An existing shared app-server reloads MCP configuration without being stopped or restarted.
-The bridge preserves the registered runtime argument prefix, working directory and environment before initialization.
+Splice connects to Codex through `codex app-server proxy`, then falls back to an owned stdio config connection.
 Both transport directions admit retained bytes and pause their upstream reader while the downstream writer is blocked.
-A per-frame ceiling does not replace that aggregate queue budget. Refused oversized frames fail the bridge explicitly.
+A per-frame ceiling does not replace that aggregate queue budget. Refused oversized frames fail the connection explicitly.
 
 ## Build order
 

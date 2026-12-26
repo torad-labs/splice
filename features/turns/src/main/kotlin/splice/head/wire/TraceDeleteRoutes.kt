@@ -6,18 +6,19 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import splice.core.config.ConfigService
-import splice.core.storage.DayFileRemoval
-import splice.core.storage.DayFiles
-import splice.core.storage.DayInventory
-import splice.core.storage.TraceCapacityReason
 import splice.core.util.Cancellables
 import splice.core.util.JsonWire
 import splice.core.util.SafeFailureText
+import splice.head.TurnsHead
 import splice.head.TurnsHeadLookup
 import splice.head.trace.TraceDirPort
 import splice.head.trace.body.TraceStop
 import splice.http.JsonReply
+import splice.storage.DayFileRemoval
+import splice.storage.DayFiles
+import splice.storage.DayInventory
+import splice.storage.TraceCapacityReason
+import splice.storage.config.ConfigService
 import java.io.IOException
 import java.nio.file.Path
 
@@ -41,7 +42,7 @@ public class TraceDeleteRoutes @JvmOverloads constructor(
             ?: return refuse(HttpStatusCode.BadRequest, "unknown head: $head")
         val key = found.key
         val traceDir = dir() ?: return refuse(HttpStatusCode.ServiceUnavailable, TRACE_KEEP_UNWIRED)
-        return Cancellables.runCatchingCancellable { read(key, traceDir, delete, found.trace?.stopped) }
+        return Cancellables.runCatchingCancellable { read(found, traceDir, delete) }
             .fold(
                 onSuccess = { JsonReply(HttpStatusCode.OK, it) },
                 onFailure = { failure ->
@@ -57,11 +58,12 @@ public class TraceDeleteRoutes @JvmOverloads constructor(
             )
     }
 
-    private fun read(key: String, traceDir: Path, delete: Boolean, stopped: TraceStop?): String {
+    private fun read(head: TurnsHead, traceDir: Path, delete: Boolean): String {
+        val key = head.key
         val files = removal?.let { DayFiles(traceDir, key, true, it) } ?: DayFiles(traceDir, key, ownerOnly = true)
-        val retention = config.getConfig(key).traceKeptDays
+        val retention = config.getConfig(head.configKey).traceKeptDays
         val inventory = if (delete) files.deleteKept(retention) else files.inventory(retention)
-        return inventoryJson(inventory, retention, stopped)
+        return inventoryJson(inventory, retention, head.trace?.stopped)
     }
 
     private fun inventoryJson(inventory: DayInventory, keptDays: Int, stopped: TraceStop?): String = buildJsonObject {

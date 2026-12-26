@@ -9,16 +9,18 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HealthHeads
+import splice.daemonclient.HealthTurns
+import splice.daemonclient.HealthView
 
 class DoctorTurnPathCheckTest {
 
     private fun health(ok: Boolean?, stalled: List<String> = emptyList()) = HealthView(
         version = "kt-1",
         // the wedge's own numbers: everything "ready" while nothing works
-        heads = DaemonProbe.HealthHeads(total = 4, ready = 4, failed = 0),
+        heads = HealthHeads(total = 4, ready = 4, failed = 0),
         ok = ok,
-        turns = DaemonProbe.HealthTurns(stalled = stalled),
+        turns = HealthTurns(stalled = stalled),
     )
 
     @Test

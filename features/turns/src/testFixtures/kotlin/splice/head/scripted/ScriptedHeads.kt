@@ -12,12 +12,17 @@ import splice.core.auth.LoginAnswer
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.budget.HeadBudget
 import splice.core.budget.NoHeadBudget
+import splice.core.config.SettingPlace
 import splice.core.failure.FailureCause
 import splice.core.failure.Lift
 import splice.core.failure.VoiceFacts
 import splice.core.head.HeldTurnReading
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
+import splice.core.perf.observation.NoPerfObserver
+import splice.core.perf.observation.PerfIdentity
+import splice.core.perf.observation.PerfObserver
+import splice.core.perf.observation.PerfRecorder
 import splice.core.turn.WatchdogBudget
 import splice.core.usage.QuotaSnapshot
 import splice.core.util.LogSink
@@ -26,7 +31,7 @@ import splice.dialect.anthropic.PassthroughQuirks
 import splice.dialect.anthropic.failure.AnthropicReplies
 import splice.dialect.chat.ChatQuirks
 import splice.dialect.chat.failure.ChatReplies
-import splice.dialect.responses.failure.ResponsesReplies
+import splice.dialect.responses.ResponsesReplies
 import splice.head.HeadDeps
 import splice.head.HeadServer
 import splice.head.awaitListening
@@ -94,6 +99,7 @@ public object ScriptedLogin {
  * to before the client saw content, and [progressCap] only the whole turn's no-progress limit, so a test can make
  * one of them fire and not the other. [relayed] puts a [PathRelay] between the head and the provider. [model] is the
  * one model the head serves, for a provider that reads which model answered (codex's reasoning cut).
+ * [leavesOutUnknown] is the knob `leaveOutUnknownFields`.
  */
 public data class HeadShape(
     val maxInflight: Int = 0,
@@ -103,6 +109,7 @@ public data class HeadShape(
     val progressCap: Duration = budget,
     val relayed: Boolean = false,
     val model: String = MODEL,
+    val leavesOutUnknown: Boolean = true,
 )
 
 /** What a scripted head's lines name besides the failure (failure-handling slice 2): the command that signs it in and
@@ -336,7 +343,12 @@ internal data class HeadAccounts(
 }
 
 /** Builds heads of each API type in front of one [provider], on [time], storing what they keep under [tmp]. */
-public class ScriptedHeads(private val tmp: Path, public val time: VirtualTime) {
+public class ScriptedHeads(
+    private val tmp: Path,
+    public val time: VirtualTime,
+    private val sessions: HeadDeps.SessionSeams = HeadDeps.SessionSeams(),
+    private val observer: PerfObserver = NoPerfObserver,
+) {
     /** The provider every head built here talks to. */
     public val provider: ScriptedProvider = ScriptedProvider(time)
 
@@ -483,15 +495,29 @@ public class ScriptedHeads(private val tmp: Path, public val time: VirtualTime) 
             pacing = RetryPacing(waiter = time.waiter, wall = time.wall),
             clock = time.elapsed,
         )
-        val seams = HeadDeps.HeadSeams(time.elapsed, waiter, HeadDeps.HeadTicks(time.ticker, time.ticker))
+        val seams = HeadDeps.HeadSeams(
+            time.elapsed,
+            waiter,
+            HeadDeps.HeadTicks(time.ticker, time.ticker),
+            session = sessions,
+        )
         val base = headDeps(tmp, upstream, log, gate, seams)
         val suffix = "-$key-${built.incrementAndGet()}"
         val pool = accounts.loginPool(time)
         val quota = if (accounts.tracksQuota) QuotaTracker(tmp.resolve("quota$suffix.json"), time.wall) else null
+        val stores = headStores(tmp, suffix = suffix)
+        val identity = PerfIdentity(key, kind, shape.model, suffix)
+        val observations = PerfRecorder(identity, observer, time.elapsed, time.wall)
         val deps = base.copy(
             traffic = base.traffic.copy(liveTurns = liveTurns),
-            stores = headStores(tmp, suffix = suffix),
-            policy = base.policy.copy(stopDrainMs = 0, forwardClientAuth = accounts.login == HeadLogin.FORWARDED),
+            stores = stores.copy(captures = stores.captures.copy(observations = observations)),
+            policy = base.policy.copy(
+                stopDrainMs = 0,
+                forwardClientAuth = accounts.login == HeadLogin.FORWARDED,
+                unknownFieldsOff = {
+                    if (shape.leavesOutUnknown) null else SettingPlace("heads.$key.overrides")
+                },
+            ),
             quotaBundle = quotaFor(quota, pool, budget = accounts.budget ?: NoHeadBudget),
         )
         val relay = if (shape.relayed) PathRelay(URI(provider.baseUrl).port) else null
@@ -537,13 +563,16 @@ public class ScriptedHeads(private val tmp: Path, public val time: VirtualTime) 
 /**
  * Runs [block] against heads in front of one scripted provider, and stops them all when it ends, even when it was
  * cancelled. A failure to stop never hides the block's own failure: it rides on it as a suppressed exception.
+ * [observer] hears what each head observes of its turns, as the daemon's own observer does.
  */
 public suspend fun <T> withScriptedHeads(
     tmp: Path,
     time: VirtualTime = VirtualTime(autoAdvance = true),
+    sessions: HeadDeps.SessionSeams = HeadDeps.SessionSeams(),
+    observer: PerfObserver = NoPerfObserver,
     block: suspend ScriptedHeads.() -> T,
 ): T {
-    val heads = ScriptedHeads(tmp, time)
+    val heads = ScriptedHeads(tmp, time, sessions, observer)
     val outcome = runCatching { heads.block() }
     val stopped = withContext(NonCancellable) { runCatching { heads.stop() } }
     stopped.exceptionOrNull()?.let { failure -> outcome.exceptionOrNull()?.addSuppressed(failure) }

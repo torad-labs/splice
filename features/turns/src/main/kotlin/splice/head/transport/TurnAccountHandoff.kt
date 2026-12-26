@@ -21,8 +21,8 @@ import splice.core.failure.LimitWindow
 import splice.core.failure.LoginOwner
 import splice.head.HeldLogins
 import splice.head.admission.TurnQuota
+import splice.head.turn.HeldModelFallback
 import splice.head.turn.TurnDrive
-import splice.head.turn.fallback.HeldModelFallback
 import splice.upstream.credentials.AccountPool
 import splice.upstream.credentials.AccountPoolView
 import splice.upstream.credentials.AccountSelection
@@ -187,8 +187,7 @@ internal class TurnAccountHandoff(
         if (pool.members.none { it === next.account }) return false
         val quota = quotas.forSession(drive.meta.scope.sessionId, next)
         previous.releaseCredentialProbe()
-        drive.account = next
-        drive.quota = quota
+        drive.adopt(next, quota)
         return true
     }
 }

@@ -8,8 +8,18 @@ package splice.diagnostics.doctor
 
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
-import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HealthProbe
 import splice.daemonclient.gateway.GatewayRead
+import splice.diagnostics.doctor.codemode.CodeModeHostRead
+
+/** What only the executable can read, handed to the doctor together (Dec 15, 2026: one holder, because the doctor's
+ *  constructor was at its parameter ceiling when code mode's host joined the lane and the tools). Each one defaults to
+ *  "nothing reads it", which leaves its rows out. */
+public data class ExecutableReads(
+    val lane: ClaudeLaneRead = ClaudeLaneRead { _, _ -> null },
+    val tools: ToolsRead = ToolsRead { _, _ -> emptyList() },
+    val codeModeHost: CodeModeHostRead = CodeModeHostRead { null },
+)
 
 internal const val CHECK_DAEMON = "daemon"
 internal const val FIX_RESTART = "splice restart"
@@ -66,12 +76,11 @@ internal enum class FixKind(val wire: String) {
     ADVICE("advice"),
 }
 
-/** V4-220 item 4: the fixes the console may ask the daemon to run, each one the CLI verb it runs.
- *  Only a verb that is safe unattended belongs here — it creates or relinks splice's own files and
- *  refuses rather than replacing anything else. */
+/** Only replace_splice has permission to move a working command aside, keeping its backup. */
 public enum class DoctorFix(public val wire: String) {
     /** `splice install --all`: links every head's wrapper and `splice` onto the installed shim. */
     INSTALL_ALL("install_all"),
+    REPLACE_SPLICE("replace_splice"),
 }
 
 /** Resolved control port + the version the listener there reports (null = nothing answering).
@@ -80,28 +89,28 @@ public enum class DoctorFix(public val wire: String) {
 
 /** JW-02 payload shape now lives on DaemonProbe (concentration, 2026-08-19). The CLI
  *  name stays so same-package FQCN and the one test import do not churn. */
-internal typealias HealthView = DaemonProbe.HealthView
+internal typealias HealthView = splice.daemonclient.HealthView
 
 /** V4-230: [probe] is what /health found, each case its own; a daemon too slow to answer is not a
  *  stopped one. [gateway] is the lineup the daemon serves (GET /api/gateway), read once /health answered; null when
  *  it was not asked (Nov 30, 2026). */
 internal data class DaemonSnapshot(
     val port: Int,
-    val probe: DaemonProbe.HealthProbe,
+    val probe: HealthProbe,
     val gateway: GatewayRead? = null,
 ) {
-    val health: HealthView? get() = (probe as? DaemonProbe.HealthProbe.Up)?.view
+    val health: HealthView? get() = (probe as? HealthProbe.Up)?.view
     val healthVersion: String? get() = health?.version
 
     /** A daemon holds the port: it answered, or it accepted the probe and was too slow to answer. */
-    val running: Boolean get() = probe is DaemonProbe.HealthProbe.Up || probe is DaemonProbe.HealthProbe.Slow
+    val running: Boolean get() = probe is HealthProbe.Up || probe is HealthProbe.Slow
 
     /** Why the daemon's other reads are not asked, or null when /health answered and they are. */
     val unanswered: String? get() = when (probe) {
-        is DaemonProbe.HealthProbe.Up -> null
-        DaemonProbe.HealthProbe.Down -> "daemon stopped"
-        is DaemonProbe.HealthProbe.Slow -> "daemon slow to answer: /health waited ${probe.waitedMs}ms"
-        is DaemonProbe.HealthProbe.Odd -> "the listener on :$port is not splice's daemon: ${probe.detail}"
+        is HealthProbe.Up -> null
+        HealthProbe.Down -> "daemon stopped"
+        is HealthProbe.Slow -> "daemon slow to answer: /health waited ${probe.waitedMs}ms"
+        is HealthProbe.Odd -> "the listener on :$port is not splice's daemon: ${probe.detail}"
     }
 
     /** This snapshot with the lineup [reads] gives, asked only once /health answered. */
@@ -114,5 +123,5 @@ internal data class DaemonSnapshot(
 internal sealed class DoctorTopology {
     data object Absent : DoctorTopology()
     data class Parsed(val topology: Topology) : DoctorTopology()
-    data class Broken(val problem: String, val fix: String? = null) : DoctorTopology()
+    data class Broken(val problem: String) : DoctorTopology()
 }

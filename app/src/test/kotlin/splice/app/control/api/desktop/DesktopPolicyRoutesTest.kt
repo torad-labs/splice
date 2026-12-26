@@ -1,6 +1,6 @@
 // GET and PATCH /api/desktop/policy on a loopback control port, over a fixture home whose Claude Desktop library holds
 // splice's configuration, applied: what Settings reads (the five groups, each key's default, the value Desktop is given
-// and the console's own, the keys splice holds itself), what a PATCH refuses whole, and what one keeps: the console's
+// and the console's own, the keys splice holds itself), what a PATCH refuses, and what one keeps: the console's
 // value owner-only in the state folder, in Desktop's configuration at once, and back to the default on null.
 package splice.app.control.api.desktop
 
@@ -39,19 +39,20 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.ClaudeLink
-import splice.app.control.ConsolePorts
 import splice.app.control.ControlAuth
 import splice.app.control.DaemonWrap
 import splice.app.control.DesktopRoutes
-import splice.app.desktop.setup.DesktopAppLibrary
-import splice.app.desktop.setup.DesktopPolicyLayers
-import splice.app.desktop.setup.DesktopPolicyOverrides
-import splice.app.desktop.setup.DesktopPolicyTarget
+import splice.app.control.FixturePorts
 import splice.client.desktop.DesktopAppConfig
 import splice.client.desktop.GatewayModel
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.util.EnvReader
+import splice.desktop.setup.DesktopAppLibrary
+import splice.desktop.setup.DesktopPolicyLayers
+import splice.desktop.setup.DesktopPolicyOverrides
+import splice.desktop.setup.DesktopPolicyTarget
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -65,9 +66,15 @@ private class LibraryTarget(
         GatewayModel("claude-codex--gpt-6.2-sol", "GPT-6.2 Sol", "codex"),
     ),
 ) : DesktopPolicyTarget {
+    /** The library file a publication can't write, while a test names one. */
+    var unwritable: Path? = null
+
     override val policyLayers: DesktopPolicyLayers get() = library.layers
 
-    override suspend fun publishPolicy(reset: Set<String>): Int = if (library.publish(door, reset = reset)) 1 else 0
+    override suspend fun publishPolicy(reset: Set<String>): Int {
+        unwritable?.let { throw FileSystemException("$it") }
+        return if (library.publish(door, reset = reset)) 1 else 0
+    }
 
     override fun restartPending(): Boolean? = null
 
@@ -83,6 +90,7 @@ class DesktopPolicyRoutesTest {
     private lateinit var baseUrl: String
     private lateinit var mgmtKey: String
     private lateinit var library: DesktopAppLibrary
+    private lateinit var target: LibraryTarget
     private lateinit var config: DesktopAppConfig
     private lateinit var overrides: Path
     private lateinit var home: Path
@@ -99,9 +107,9 @@ class DesktopPolicyRoutesTest {
         val keys = MgmtKey(paths)
         mgmtKey = keys.get()
         val guard = ControlAuth(keys, log = {}).guard()
-        val target = LibraryTarget(library, door)
+        target = LibraryTarget(library, door)
         val link = ClaudeLink(DaemonWrap { null })
-        val routes = DesktopRoutes(ConsolePorts(), guard, link, PolicyTargetSource { target })
+        val routes = DesktopRoutes(FixturePorts(), guard, link, PolicyTargetSource { target })
         server = embeddedServer(Netty, host = "127.0.0.1", port = 0) {
             routing { routes.register(this) }
         }.start(wait = false)
@@ -189,10 +197,94 @@ class DesktopPolicyRoutesTest {
     }
 
     @Test
-    fun `a PATCH with any key the console does not set, or any value not of its kind, keeps nothing`() = runBlocking {
+    fun `Claude Code default saves alongside the classifier and persistent MCP permission`() = runBlocking {
+        val mode = "codeDefaultPermissionMode"
+        val answer = patch(
+            """{"codeDefaultPermissionMode":"default","mcpPersistentAlwaysAllowEnabled":true,""" +
+                """"autoModeClassifierModel":"claude-sonnet-5"}""",
+        )
+        assertEquals(HttpStatusCode.OK, answer.status, answer.bodyAsText())
+        val stored = json.parseToJsonElement(Files.readString(overrides)).jsonObject
+        val shown = key(json.parseToJsonElement(get().bodyAsText()).jsonObject, mode)
+        assertEquals("manual", stored.str(mode))
+        assertEquals("manual", shown.str("effective"))
+        assertEquals("manual", shown.getValue("aliases").jsonObject.str("default"))
+        val profile = desktop()
+        assertEquals("manual", profile.str(mode))
+        assertEquals("true", profile.str("mcpPersistentAlwaysAllowEnabled"))
+        assertEquals("claude-sonnet-5", profile.str("autoModeClassifierModel"))
+    }
+
+    @Test
+    fun `all permission modes survive override reload and Claude Code settings import`() = runBlocking {
+        val mode = "codeDefaultPermissionMode"
+        Files.createDirectories(overrides.parent)
+        Files.createDirectories(home.resolve(".claude"))
+        for (input in listOf("default", "manual", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions")) {
+            val expected = if (input == "default") "manual" else input
+            Files.writeString(overrides, """{"$mode":"$input"}""")
+            val loaded = json.parseToJsonElement(get().bodyAsText()).jsonObject
+            assertEquals("[]", loaded.getValue("ignored").toString(), input)
+            assertEquals(expected, key(loaded, mode).str("override"), input)
+            assertEquals(HttpStatusCode.OK, patch("""{"$mode":"$input"}""").status)
+            assertEquals(expected, desktop().str(mode))
+            Files.writeString(home.resolve(".claude/settings.json"), """{"permissions":{"defaultMode":"$input"}}""")
+            val reset = patch("""{"$mode":null}""")
+            assertEquals(HttpStatusCode.OK, reset.status)
+            assertEquals(expected, key(json.parseToJsonElement(reset.bodyAsText()).jsonObject, mode).str("default"))
+            assertEquals(expected, desktop().str(mode))
+        }
+    }
+
+    @Test
+    fun `malformed JSON leaves the saved and applied policy unchanged`() = runBlocking {
+        assertEquals(HttpStatusCode.OK, patch("""{"mcpToolTimeoutSec":600}""").status)
+        val savedBefore = Files.readString(overrides)
+        val appliedBefore = desktop()
+
+        val malformed = patch("""{"desktopHome":simple,"mcpToolTimeoutSec":670}""")
+        assertEquals(HttpStatusCode.BadRequest, malformed.status)
+        assertEquals(savedBefore, Files.readString(overrides))
+        assertTrue(appliedBefore == desktop(), "malformed JSON changed the applied configuration")
+
+        val mixed = patch("""{"desktopHome":"not-a-home","mcpToolTimeoutSec":670}""")
+        assertEquals(HttpStatusCode.OK, mixed.status)
+        assertEquals("670", desktop().str("mcpToolTimeoutSec"))
+    }
+
+    @Test
+    fun `a mixed patch publishes valid changes and resets but retains each rejected key`() = runBlocking {
+        val initial = patch("""{"codeDefaultPermissionMode":"plan","mcpToolTimeoutSec":600}""")
+        assertEquals(HttpStatusCode.OK, initial.status)
+        val answer = patch(
+            """{"codeDefaultPermissionMode":"unknown","mcpToolTimeoutSec":null,"projectsEnabled":false,""" +
+                """"deploymentMode":"1p","notAKey":true,"desktopHome":"default","autoModeEnabled":"true"}""",
+        )
+        assertEquals(HttpStatusCode.OK, answer.status, answer.bodyAsText())
+        val body = json.parseToJsonElement(answer.bodyAsText()).jsonObject
+        assertEquals(
+            setOf("codeDefaultPermissionMode", "deploymentMode", "notAKey", "desktopHome", "autoModeEnabled"),
+            body.getValue("keys").jsonObject.keys,
+        )
+        val applied = body.getValue("applied").jsonArray.map { it.jsonPrimitive.content }.toSet()
+        assertEquals(setOf("mcpToolTimeoutSec", "projectsEnabled"), applied)
+        assertEquals("1", body.str("published"))
+        assertEquals("true", body.str("restart_required"))
+        assertEquals("plan", key(body, "codeDefaultPermissionMode").str("override"))
+        val profile = desktop()
+        assertEquals("plan", profile.str("codeDefaultPermissionMode"))
+        assertEquals("false", profile.str("projectsEnabled"))
+        assertEquals("1800", profile.str("mcpToolTimeoutSec"))
+        assertEquals("3p", profile.str("deploymentMode"))
+        val stored = json.parseToJsonElement(Files.readString(overrides)).jsonObject
+        assertEquals(setOf("codeDefaultPermissionMode", "projectsEnabled"), stored.keys)
+    }
+
+    @Test
+    fun `a PATCH without a valid key keeps nothing`() = runBlocking {
         val refusedBodies = listOf(
             """{"inferenceProvider":"bedrock"}""" to "inferenceProvider",
-            """{"projectsEnabled":false,"deploymentMode":"1p"}""" to "deploymentMode",
+            """{"deploymentMode":"1p","codeDefaultPermissionMode":false}""" to "deploymentMode",
             """{"notAKey":true}""" to "notAKey",
             """{"projectsEnabled":"yes"}""" to "projectsEnabled",
             """{"mcpToolTimeoutSec":5}""" to "mcpToolTimeoutSec",
@@ -415,6 +507,21 @@ class DesktopPolicyRoutesTest {
         assertEquals("true", restored.str("artifactsDesignEnabled"))
         assertEquals("true", restored.str("artifactsSlidesEnabled"))
         assertFalse("artifactsDesignSystemPlugins" in restored)
+    }
+
+    @Test
+    fun `a saved policy Desktop could not be given says the file splice could not write`() = runBlocking {
+        val file = config.file(SPLICE_ID)
+        target.unwritable = file
+        val answer = try {
+            patch("""{"mcpToolTimeoutSec":600}""")
+        } finally {
+            target.unwritable = null
+        }
+        assertEquals(HttpStatusCode.InternalServerError, answer.status)
+        val said = json.parseToJsonElement(answer.bodyAsText()).jsonObject.str("error")
+        assertTrue("$file" in said, said)
+        assertEquals("600", json.parseToJsonElement(Files.readString(overrides)).jsonObject.str("mcpToolTimeoutSec"))
     }
 
     private suspend fun get(): HttpResponse =

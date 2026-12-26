@@ -9,8 +9,18 @@
 // (review 2026-07-22).
 package splice.upstream.failure
 
+import splice.core.failure.FailureCause
+import splice.core.failure.FailureEvidence
+import splice.core.failure.Moment
+import splice.core.failure.Position
+import splice.core.failure.Tear
 import splice.core.turn.TurnOutcome
+import splice.core.util.Cancellables
+import splice.upstream.ClientGone
+import splice.upstream.retry.MS_PER_S
 import splice.upstream.retry.WatchdogFired
+import java.io.IOException
+import java.util.concurrent.CancellationException
 
 /**
  * The outcome a dialect returns for a turn that reached its terminal frame — the success branch.
@@ -66,4 +76,89 @@ public data class TerminalStates(
         watchdogFired != null -> onWatchdog(watchdogFired)
         else -> onUnfinished()
     }
+}
+
+/** Read failures are not terminal verdicts. Close the wire before [TerminalStates] ranks the round. */
+public object StreamFailures {
+    /**
+     * Leave pre-content runtime faults to the transport. After output, keep the fault with the round's salvage.
+     * Responses can also keep a parsed terminal across cancellation, and settles held output in [cleanup]
+     * before deciding whether there is anything to salvage. Cleanup faults are not read faults.
+     */
+    public inline fun read(
+        canSettleCancellation: () -> Boolean,
+        canSalvage: () -> Boolean,
+        onIo: (IOException) -> Unit,
+        cleanup: () -> Unit = {},
+        collect: () -> Unit,
+    ): RuntimeException? {
+        val failure = try {
+            Cancellables.runCatchingBestEffort(collect).exceptionOrNull()
+        } catch (cancelled: CancellationException) {
+            if (!canSettleCancellation()) throw cancelled
+            null
+        } finally {
+            cleanup()
+        }
+        return when {
+            failure == null -> null
+            failure is IOException -> {
+                onIo(failure)
+                null
+            }
+            failure is RuntimeException && canSalvage() -> failure
+            else -> throw failure
+        }
+    }
+
+    /** Chat and Messages carry the same partial on idle and on EOF. The whole-turn cap forbids continuation. */
+    public inline fun stalled(
+        fired: WatchdogFired,
+        provider: String,
+        partialRound: () -> TurnOutcome.PartialRound,
+    ): TurnOutcome.Failure {
+        val message = when (fired) {
+            is WatchdogFired.TotalCap -> fired.retryMessage
+            is WatchdogFired.Idle ->
+                "$provider: splice idle watchdog fired after ${fired.idleMs / MS_PER_S}s " +
+                    "past the ${fired.limitMs / MS_PER_S}s ${fired.tier} tier; retry"
+        }
+        return TurnOutcome.Failure(
+            cause = fired.cause,
+            at = Position(Moment.MID_CONTENT, streamBegan = true),
+            evidence = FailureEvidence(message),
+            partial = if (fired is WatchdogFired.Idle) partialRound() else null,
+        )
+    }
+
+    /** The protocol-specific terminal that did not arrive. */
+    public data class MissingTerminal(val provider: String, val event: String)
+
+    /** The ending of a stream that stopped before its terminal: its partial says whether a tool call was left open. */
+    public inline fun unfinished(
+        clientGone: ClientGone,
+        missing: MissingTerminal,
+        unexpected: RuntimeException?,
+        partialRound: () -> TurnOutcome.PartialRound,
+    ): TurnOutcome {
+        if (clientGone()) return TurnOutcome.ClientAbandoned()
+        val partial = partialRound()
+        return TurnOutcome.Failure(
+            cause = if (unexpected != null) {
+                FailureCause.Splice.Internal()
+            } else {
+                FailureCause.Path.Torn(Tear.NO_TERMINAL, toolOpen = partial.toolTearOpen)
+            },
+            at = Position(Moment.MID_CONTENT, streamBegan = true),
+            evidence = FailureEvidence(
+                unexpected?.let { unexpectedMessage(missing.provider, it) }
+                    ?: "${missing.provider}: stream ended without a ${missing.event} (truncated); retry",
+            ),
+            partial = partial,
+        )
+    }
+
+    /** An unrecognised fault is not a diagnosis of upstream truncation. */
+    public fun unexpectedMessage(provider: String, error: RuntimeException): String =
+        "$provider: upstream stream failed ($error); retry"
 }

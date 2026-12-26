@@ -23,6 +23,9 @@
 #     resource by name and read the `jar:` URL (AdminSupport.selfJar) — same question the protection
 #     domain answered, no reflection. NOT `java.class.path`: that says how the JVM was launched, and
 #     a lone `.jar` entry can be a pathing/wrapper jar rather than this build.
+#   - for a service lookup through java.util.ServiceLoader, `ServiceLoader.load(Type::class.java, loader)`
+#     names the compile-time interface the loader resolves; that class token is the lookup, not a
+#     runtime type query, and stays exempt.
 #
 # A CLOSED `when` IS NOT AUTOMATICALLY AN IDENTITY (HD-18 review, 2026-08-16). The first version of
 # this wall replaced `e.javaClass.simpleName` in TurnDriver's L3 `unexpected` turn line with a `when`
@@ -55,7 +58,13 @@ files:
 rule:
   any:
     # The class token: `Daemon::class.java.getResourceAsStream(...)`, `X::class.java.protectionDomain`.
-    - pattern: $T::class.java
+    # ServiceLoader.load(Type::class.java, ...) is the standard compile-time service lookup; exempt it.
+    - all:
+        - pattern: $T::class.java
+        - not:
+            inside:
+              pattern: ServiceLoader.load($$$ARGS)
+              stopBy: end
     - pattern: $T::class.qualifiedName
     # The instance form — this is the one that had five of the six hits, always inside a catch.
     - pattern: $X.javaClass

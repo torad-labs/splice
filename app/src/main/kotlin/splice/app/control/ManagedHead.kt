@@ -1,6 +1,6 @@
 // NEW: what the control plane needs to manage one head — the :core Head lifecycle handle plus
 // the file-based truth sources (auth/usage/compact) it reads DIRECTLY, so a DOWN head still
-// shows last-known state (the AGENTS.md contract). :daemon-control depends on :core only; :app supplies
+// shows last-known state (the AGENTS.md contract). :app supplies the control plane with
 // the concrete pieces. Config is one shared in-process service (no PATCH fanout — single JVM).
 package splice.app.control
 
@@ -8,7 +8,6 @@ import splice.accounts.pool.HeadAccountAuthSource
 import splice.accounts.pool.HeadAccountPoolSource
 import splice.core.auth.AuthProvider
 import splice.core.head.Head
-import splice.core.model.ClientWindows
 import splice.core.model.ModelCatalog
 import splice.diagnostics.logs.HeadLogSource
 import splice.head.ProviderRuntime
@@ -18,6 +17,7 @@ import splice.head.usage.NoPlans
 import splice.head.wire.TraceSwitch
 import splice.launch.KeyPresenceProbe
 import splice.launch.LaunchSpec
+import splice.storage.model.ClientWindows
 import splice.usage.economics.HeadEconomicsSource
 import splice.usage.perf.HeadPerfSource
 import splice.usage.perf.PerfRowsSource
@@ -36,18 +36,7 @@ public data class ManagedHead(
     val launchSpec: LaunchSpec? = null,
     val authSurface: HeadAuthSurface = HeadAuthSurface(),
     val statusline: StatuslineContext = StatuslineContext(),
-    // V4-127: the head's DECLARED model list (`HeadConfig.models`) and its provider key are
-    // deliberately NOT fields here. Both were added first, and the constructor-width ratchet refused
-    // the change: ManagedHead is already a recorded offender at 17 parameters and this grew it to 19
-    // with a fourth subsystem, which the gate reads as WIDENED — "a recorded offender is DEBT, not
-    // permission to keep adding parameters". Re-baselining would be the bypass that gate exists to
-    // stop, so the two facts arrive through DeclaredModels instead: one injected role, assigned on
-    // ControlServer after construction (the shape V4-136 gave `compaction`). A per-route input does
-    // not belong on a whole-head record anyway.
-    //
-    // The route genuinely needs the declared list (a declared slot that resolved to NOTHING must
-    // still be its own row, and only the declared list knows it was declared), so this is a move,
-    // not a deletion.
+    // The declared model list belongs to the roster mount, not the running head.
 )
 
 /** The per-capability file-backed sources the control plane reads for one head, even when it is DOWN. */

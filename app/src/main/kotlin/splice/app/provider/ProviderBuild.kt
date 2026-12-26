@@ -3,27 +3,35 @@
 // qualifying through Daemon; read by HeadBuildInputs, the provider arms and LaunchSpecFactory.
 package splice.app.provider
 
-import splice.app.provider.local.LocalRowsCheck
 import splice.core.config.SpliceConfig
 import splice.core.model.HeadDiscoveredModels
 import splice.core.model.ModelCatalog
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
+import splice.core.topology.ServingSelection
 import splice.core.turn.LiveWatchdogBudget
 import splice.core.turn.WatchdogBudget
+import splice.diagnostics.probe.LocalRowsCheck
 import splice.upstream.retry.CLIENT_WALL_GRACE_MS
 import splice.upstream.retry.MAX_HOLD_MS
 
-/** The per-head inputs every provider builder threads through — a parameter object. */
+/** One provider build. [key] owns the books; [head] selects the models and prompt for this route. */
 internal data class ProviderBuild(
     val key: String,
-    val head: HeadConfig,
+    val head: ServingSelection,
     val providerCfg: ProviderConfig,
     val catalog: ModelCatalog,
     val cfg: SpliceConfig,
     val faultPlan: UpstreamFaultPlan,
     val roster: PublishedRoster = PublishedRoster(),
-)
+) {
+    /** Only a configured listener has a port, a launch command and written head overrides. */
+    val listener: HeadConfig
+        get() {
+            require(head is HeadConfig) { "Provider '$key' is served directly, without a listener" }
+            return head
+        }
+}
 
 /** What a head does when its upstream goes wrong: how long it waits, and the command that fixes the credential. */
 internal data class UpstreamFaultPlan(
@@ -48,5 +56,5 @@ internal data class PublishedRoster(
     /** Metadata already read before publishing the catalog; provider construction never repeats it. */
     val localRows: LocalRowsCheck? = null,
     /** The selectors as configured, when the assembled head carries a resolved boot pin. */
-    val selection: HeadConfig? = null,
+    val selection: ServingSelection? = null,
 )

@@ -28,7 +28,7 @@ export function assertCurrentHeadSettings(value: any, nonce: string): void {
     const outputs = outputItems(post, `settings-${label}-${nonce}`).concat(outputItems(post, `settings-wait-${label}-${nonce}`));
     const texts = textParts(outputs); assert.ok(texts.includes(`settings-${label}-completed`));
     const catalog = texts.find(text => text.includes("Health check") && text.includes("Namespace guidance.")); assert.ok(catalog, "actual native ALL_TOOLS metadata omitted namespace/tool documentation");
-    assert.equal(catalog.indexOf("Health check") < catalog.indexOf("Namespace guidance."), label === "configured", "head description order did not reach native tool metadata");
+    assert.equal(catalog.indexOf("Health check") < catalog.indexOf("Namespace guidance."), label === "default", "head description order did not reach native tool metadata");
     const headers = outputs.map(item => item.output?.[0]?.text).filter((item: any) => typeof item === "string");
     if (label === "configured") assert.ok(headers.some((header: string) => /\(code-mode .* seconds; overhead .* seconds\)/.test(header)), "configured actual provider output omitted cell overhead");
     else assert.equal(headers.some((header: string) => header.includes("(code-mode ")), false);
@@ -51,10 +51,10 @@ export function assertFailedToolOutputRestart(write: any, read: any, nonce: stri
     assert.equal(textParts(outputs).some(text => text.includes("unexpected-rejection=")), false);
   }
 }
-export async function appendCurrentApiFlows(java: string, jar: string, host: string, evidence: string, runId: string, execution: ExecutedVerifier): Promise<void> {
+export async function appendCurrentApiFlows(java: string, jar: string, probeRunner: string, host: string, evidence: string, runId: string, execution: ExecutedVerifier): Promise<void> {
   const root = resolve(evidence, `${runId}.current-api-flows`); await mkdir(root, { recursive: true });
   const run = async (id: string, state: string) => {
-    const observed = await capturedCommand(candidateCommand(java, jar, "--native-gateway-fixture", id, runId, state, host), root, undefined, 30_000);
+    const observed = await capturedCommand(candidateCommand(java, jar, probeRunner, "--native-gateway-fixture", id, runId, state, host), root, undefined, 30_000);
     const path = resolve(root, `${id}.json`); await writeFile(path, JSON.stringify({ schema: 2, runId, sourceRevision: execution.sourceRevision, ...observed }, null, 2) + "\n"); execution.artifacts.push(await artifact(path));
     assert.equal(observed.exitCode, 0, observed.stderr); const value = JSON.parse(observed.stdout);
     assert.equal(value.pid, observed.pid); assert.equal(value.schema, 1); assert.equal(value.nonce, runId); assert.equal(value.scope, "real-native-runtime-through-production-gateway"); return value;

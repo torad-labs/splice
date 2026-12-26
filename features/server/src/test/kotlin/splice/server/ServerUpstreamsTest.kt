@@ -23,6 +23,9 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.pool.UpstreamPool
 import splice.core.topology.UpstreamConfig
 import splice.core.util.LogSink
+import splice.server.profile.ServerMode
+import splice.server.relay.HeadUpstreams
+import splice.server.routes.ServerAnswer
 import java.net.InetSocketAddress
 import java.net.URI
 import java.net.http.HttpClient

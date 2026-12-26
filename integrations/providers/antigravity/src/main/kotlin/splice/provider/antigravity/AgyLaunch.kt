@@ -8,8 +8,8 @@ package splice.provider.antigravity
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import splice.core.util.LogSink
-import splice.core.util.SafeFailureText
 import java.io.IOException
+import java.nio.file.Files
 import java.nio.file.Path
 
 /** agy as it was started: its connection, or why there is none, and the scratch folder it was given. */
@@ -43,7 +43,7 @@ internal class AgyLaunch(
             )
         } catch (notStarted: IOException) {
             if (!forwardOptions) return StartedAgy(null, scratch, "the configured ACP harness could not be started")
-            val why = SafeFailureText.render(notStarted)
+            val why = AgyStartFailure.reason(cwd, notStarted)
             StartedAgy(null, scratch, "agy could not be started ($why); install it from Google and sign in with `agy`")
         }
     }
@@ -53,3 +53,21 @@ internal class AgyLaunch(
 internal const val BYPASS_MODE: String = "bypassPermissions"
 
 private const val SKIP_PERMISSIONS = "--dangerously-skip-permissions"
+
+/** ProcessBuilder wraps a native IOException. Classify the errno, never log its argv, paths or message. */
+internal object AgyStartFailure {
+    // JDKs report either "error=2, ..." or "Exec failed, error: 2 (...)". Only the number is safe.
+    private val errno = Regex("""^(?:Exec failed, )?error(?:=|: )(\d+)(?:,| )""")
+
+    fun reason(cwd: Path, failure: IOException): String {
+        val code = (failure.cause as? IOException)?.message?.let { errno.find(it)?.groupValues?.get(1) }
+        return when {
+            !Files.isDirectory(cwd) -> "working directory unavailable"
+            code == "2" -> "agy or its interpreter not found (ENOENT); check the service PATH"
+            code == "13" -> "permission denied: agy is not executable (EACCES)"
+            code == "11" -> "process resources temporarily unavailable (EAGAIN)"
+            code != null -> "process launch failed (OS error $code)"
+            else -> "process launch failed; check agy and the working directory"
+        }
+    }
+}

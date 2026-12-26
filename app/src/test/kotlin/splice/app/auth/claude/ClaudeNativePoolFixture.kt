@@ -15,6 +15,7 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import splice.accounts.claude.ClaudeAccountIdentity
 import splice.app.ControlPlane
@@ -23,34 +24,39 @@ import splice.app.TokenUrlRefreshCall
 import splice.app.control.ControlServer
 import splice.app.control.ManagedHead
 import splice.app.control.SilentHeadProbes
-import splice.app.control.servingAsProviders
+import splice.app.control.providerBooks
 import splice.app.daemon.BootedModelSources
 import splice.app.daemon.BootedTopology
+import splice.app.daemon.LaunchTopology
 import splice.app.head.HeadServerFactory
 import splice.app.head.HeadServing
 import splice.app.head.LaunchSpecFactory
 import splice.app.head.ManagedHeadFactory
-import splice.app.head.QuotaPollSeams
-import splice.app.head.StartQuotaPoller
-import splice.app.observability.PerfTelemetry
+import splice.app.head.books.QuotaPollSeams
+import splice.app.head.books.StartQuotaPoller
 import splice.app.provider.ProviderBuild
 import splice.app.provider.UpstreamFaultPlan
+import splice.auth.claude.ClaudeAccountFolders
+import splice.auth.claude.ClaudeAccountLanding
+import splice.auth.claude.ClaudeCredentialProfiles
+import splice.auth.claude.ClaudeLoginLocations
 import splice.core.auth.CredentialKey
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
-import splice.core.config.TurnKey
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.topology.Topology
 import splice.core.turn.WatchdogBudget
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
+import splice.core.util.EnvReader
 import splice.core.util.WallClock
 import splice.head.usage.CredentialQuotaFiles
 import splice.head.usage.QuotaTracker
 import splice.models.roster.DeclaredHead
 import splice.models.roster.DeclaredHeads
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.config.TurnKey
 import splice.topology.TopologyLoader
 import splice.usage.quota.ClientUserAgent
 import splice.usage.quota.QuotaCadence
@@ -69,7 +75,10 @@ private const val MESSAGE_DELTA =
     """{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}"""
 
 internal class ClaudeNativePoolFixture(private val home: Path) {
-    val paths = StatePaths(baseOverride = home.resolve(".splice/state"))
+    val paths = StatePaths(
+        baseOverride = home.resolve(".splice/state"),
+        envReader = EnvReader { name -> home.toString().takeIf { name == "HOME" } },
+    )
 
     fun seed(place: String, expiresAt: Long = NATIVE_ACCESS_EXPIRY, quota: QuotaSnapshot? = null) {
         val directory = home.resolve(".claude")
@@ -105,7 +114,7 @@ internal class ClaudeNativePoolFixture(private val home: Path) {
         Files.writeString(pending.directory.resolve(".claude.json"), """{"oauthAccount":{"accountUuid":"stale"}}""")
         val credential = requireNotNull(CredentialKey.fromHeaders(mapOf("Authorization" to "Bearer synthetic-added")))
         ClaudeCredentialProfiles(paths.stateDir, {}).observed(credential, ClaudeAccountIdentity("added-account", null))
-        assertEquals(ClaudeAccountLanding.Added("added"), folders.land(pending))
+        assertEquals(ClaudeAccountLanding.Added("added"), runBlocking { folders.land(pending) })
         val account = folders.accounts(NATIVE_HEAD).single()
         QuotaTracker(account.directory.resolve("quota.json")).record(
             QuotaSnapshot(fiveHour = QuotaWindow(27.0, 4_102_000_000L, 18_000L), updatedAt = 1000),
@@ -170,14 +179,21 @@ internal class ClaudeNativePoolFixture(private val home: Path) {
         headOverrides = mapOf("quotaPoll" to if (probes == null) "off" else "auto"),
     )
 
-    private fun plane(file: Path, config: ConfigService, key: MgmtKey): ControlPlane = ControlPlane(
+    private fun plane(
+        file: Path,
+        topology: Topology,
+        config: ConfigService,
+        key: MgmtKey,
+    ) = ControlPlane(
         DaemonEnvironment(paths, config, key, {}),
         {},
         BootedTopology(
             path = file,
+            launches = LaunchTopology(logins = ClaudeLoginLocations(paths).read(topology)),
             models = BootedModelSources(DeclaredHeads { mapOf(NATIVE_HEAD to DeclaredHead("native", null)) }),
         ),
         TokenUrlRefreshCall { _, _ -> error("native credentials must never be refreshed") },
+        performanceHeads = setOf(NATIVE_HEAD),
     )
 
     private fun factory(
@@ -189,12 +205,16 @@ internal class ClaudeNativePoolFixture(private val home: Path) {
     ): ManagedHeadFactory = ManagedHeadFactory(
         statePaths = paths,
         providerAssembly = plane.providerAssembly,
+        probes = probes,
         serving = HeadServing(
-            HeadServerFactory(config, key, {}).also {
-                it.sentCredentials = plane.sentCredentials
-                it.credentialAccountNames = plane.credentialAccountNames
-                it.performance = plane.performance
-            },
+            HeadServerFactory(
+                config,
+                key,
+                {},
+                sentCredentials = plane.sentCredentials,
+                credentialAccountNames = plane.credentialAccountNames,
+                performance = plane.performance,
+            ),
             plane.playgroundProviders,
         ),
         launchSpecFactory = LaunchSpecFactory(topology, plane.signInPlanner, key, plane.buildInputs),
@@ -222,19 +242,17 @@ internal class ClaudeNativePoolFixture(private val home: Path) {
     suspend fun rig(
         probes: QuotaProbes? = null,
         upstreamUrl: String = "https://synthetic.example",
-        performance: PerfTelemetry? = null,
     ): Rig {
         val file = topologyFile(upstreamUrl)
-        val topology = TopologyLoader.parse(Files.readString(file))
+        val topology = TopologyLoader.read(file)
         val config = configuration(probes)
         val key = MgmtKey(paths)
-        val plane = plane(file, config, key)
-        plane.performance = performance
+        val plane = plane(file, topology, config, key)
+        plane.performance.start()
         val model = ModelEntry("synthetic-model", contextWindow = 4_000)
         // A second model, as a session's helpers ask for: no login has a week of its own for it.
         val helper = ModelEntry("small-helper", contextWindow = 4_000)
         val factory = factory(plane, topology, config, key, probes)
-        probes?.let { factory.quotaProbes = it }
         val ctx = ProviderBuild(
             NATIVE_HEAD,
             topology.heads.getValue(NATIVE_HEAD).copy(port = 0),
@@ -245,9 +263,9 @@ internal class ClaudeNativePoolFixture(private val home: Path) {
         )
         val head = factory.assembleHead(ctx, 0)
         head.head.start()
-        val server = requireNotNull(
-            plane.start(0, mapOf(NATIVE_HEAD to head), { 0 }, 1, SilentHeadProbes),
-        ).servingAsProviders(mapOf(NATIVE_HEAD to head))
+        val heads = mapOf(NATIVE_HEAD to head)
+        val services = splice.app.ControlStart(books = providerBooks(heads))
+        val server = requireNotNull(plane.start(0, heads, { 0 }, 1, SilentHeadProbes, services))
         return Rig(plane, head, server, key)
     }
 
@@ -318,6 +336,7 @@ internal class ClaudeNativePoolFixture(private val home: Path) {
             server.stop()
             head.head.stop()
             plane.cancelProbes()
+            plane.performance.close()
         }
     }
 }

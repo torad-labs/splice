@@ -8,6 +8,7 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.prepareGet
+import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
@@ -15,6 +16,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.utils.io.readLine
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -34,28 +36,28 @@ import splice.app.control.ControlAuth
 import splice.app.control.ControlRuntime
 import splice.app.control.ControlServer
 import splice.app.control.controlServerFor
-import splice.client.mcp.DirectoryProbe
 import splice.client.mcp.GlobalMcpServersReader
 import splice.client.mcp.McpAccessKey
-import splice.client.mcp.McpGlobalPlan
-import splice.client.mcp.McpInventory
-import splice.client.mcp.McpSharing
-import splice.client.mcp.McpSourceKind
 import splice.client.mcp.PluginInlineReader
 import splice.client.mcp.PluginMcpJsonReader
 import splice.client.mcp.ProjectMcpServersReader
 import splice.client.mcp.RepoMcpJsonReader
 import splice.control.mcp.FakeMcpServer
 import splice.control.mcp.McpHost
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
+import splice.core.mcp.DirectoryProbe
+import splice.core.mcp.McpGlobalPlan
+import splice.core.mcp.McpInventory
+import splice.core.mcp.McpSharing
+import splice.core.mcp.McpSourceKind
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.writeText
 
-/** The HTTP face of shared MCP hosting: bearer-guarded, session header on initialize, JSON answers,
- *  an SSE notification stream on GET, DELETE ends the session. The child is the same scripted
+/** The HTTP face of shared MCP hosting: bearer-guarded, session header on initialize, JSON answers, an SSE answer to a
+ *  tool call that takes long, an SSE notification stream on GET, DELETE ends the session. The child is the same
  *  scripted server McpHostTest uses (FakeMcpServer). */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class McpRoutesTest {
@@ -122,14 +124,18 @@ class McpRoutesTest {
         client.close()
     }
 
-    private suspend fun post(body: String, session: String? = null, bearer: String? = key) =
-        client.post("http://127.0.0.1:$port/mcp/fake") {
-            bearer?.let { header("Authorization", "Bearer $it") }
-            session?.let { header("Mcp-Session-Id", it) }
-            header("Accept", "application/json, text/event-stream")
-            contentType(ContentType.Application.Json)
-            setBody(body)
-        }
+    private suspend fun post(
+        body: String,
+        session: String? = null,
+        bearer: String? = key,
+        accept: String = ACCEPT_BOTH,
+    ) = client.post("http://127.0.0.1:$port/mcp/fake") {
+        bearer?.let { header("Authorization", "Bearer $it") }
+        session?.let { header("Mcp-Session-Id", it) }
+        header("Accept", accept)
+        contentType(ContentType.Application.Json)
+        setBody(body)
+    }
 
     @Test
     fun `initialize needs the bearer and mints a session, calls answer as json, delete ends it`() = runBlocking {
@@ -170,6 +176,7 @@ class McpRoutesTest {
         }
         assertEquals(HttpStatusCode.OK, del.status)
         assertEquals(HttpStatusCode.NotFound, post(LIST_MSG, session).status)
+        assertEquals(HttpStatusCode.NotFound, post(NOTIFY_MSG, session).status, "a refused call keeps its status")
         // Ended session + the old negotiated version on GET and DELETE: 404, never 400.
         val gone = client.get("http://127.0.0.1:$port/mcp/fake") {
             header("Authorization", "Bearer $key")
@@ -197,6 +204,45 @@ class McpRoutesTest {
         }
         assertEquals(HttpStatusCode.Unauthorized, management.status)
         assertEquals(HttpStatusCode.OK, post(INIT_MSG).status, "existing management clients keep access")
+    }
+
+    @Test
+    fun `a tool call that keeps its client waiting is answered as a stream before it ends`() = runBlocking {
+        val session = checkNotNull(post(INIT_MSG).headers["Mcp-Session-Id"])
+        client.preparePost("http://127.0.0.1:$port/mcp/fake") {
+            header("Authorization", "Bearer $key")
+            header("Mcp-Session-Id", session)
+            header("Accept", ACCEPT_BOTH)
+            contentType(ContentType.Application.Json)
+            setBody(HELD_MSG)
+        }.execute { response ->
+            assertEquals(HttpStatusCode.OK, response.status)
+            assertTrue(response.headers["Content-Type"].orEmpty().startsWith("text/event-stream"))
+            val body = response.bodyAsChannel()
+            assertEquals(": ping", withTimeout(STREAM_WAIT_MS) { body.readLine() })
+            // the server answers this one after the held call, so it waits too; its client takes no stream
+            val whole = async { post(ECHO_MSG, session, accept = "application/json") }
+            assertEquals(HttpStatusCode.Accepted, post(FakeMcpServer.RELEASE, session).status)
+            val rest = mutableListOf<String>()
+            while (true) rest += withTimeout(STREAM_WAIT_MS) { body.readLine() } ?: break
+            val answer = json.parseToJsonElement(rest.last { it.startsWith("data: ") }.removePrefix("data: "))
+            assertEquals("6", answer.jsonObject["id"]!!.jsonPrimitive.content)
+            assertTrue(answer.toString().contains("echo=held"), "$answer")
+            val single = whole.await()
+            assertTrue(single.headers["Content-Type"].orEmpty().startsWith("application/json"))
+            assertTrue(single.bodyAsText().contains("echo=whole"), single.bodyAsText())
+        }
+    }
+
+    @Test
+    fun `a tool call's progress comes in its own answer`() = runBlocking {
+        val session = checkNotNull(post(INIT_MSG).headers["Mcp-Session-Id"])
+        val reply = post(PROGRESS_MSG, session)
+        assertTrue(reply.headers["Content-Type"].orEmpty().startsWith("text/event-stream"))
+        val events = reply.bodyAsText().lines().filter { it.startsWith("data: ") }
+        assertEquals(2, events.size, events.toString())
+        assertTrue(events[0].contains("notifications/progress") && events[0].contains("\"t-9\""), events[0])
+        assertTrue(events[1].contains("\"id\":9"), events[1])
     }
 
     @Test
@@ -228,6 +274,15 @@ class McpRoutesTest {
 
 private const val STREAM_WAIT_MS = 5_000L
 private const val MAX_SSE_LINES = 6
+private const val ACCEPT_BOTH = "application/json, text/event-stream"
+private const val HELD_MSG =
+    """{"jsonrpc":"2.0","id":6,"method":"tools/call",""" +
+        """"params":{"name":"echo","arguments":{"op":"slow","text":"held"}}}"""
+private const val ECHO_MSG =
+    """{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"echo","arguments":{"text":"whole"}}}"""
+private const val PROGRESS_MSG =
+    """{"jsonrpc":"2.0","id":9,"method":"tools/call",""" +
+        """"params":{"name":"echo","_meta":{"progressToken":"t-9"},"arguments":{"op":"progress"}}}"""
 private const val INITIALIZED_MSG = """{"jsonrpc":"2.0","method":"notifications/initialized"}"""
 private const val LIST_MSG = """{"jsonrpc":"2.0","id":2,"method":"tools/list"}"""
 private const val NOTIFY_MSG =

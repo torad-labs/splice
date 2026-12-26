@@ -6,33 +6,42 @@
 // apply rather than being switched on a provider KEY, because a per-vendor table is the hand-
 // authored list this feature exists to retire. A vendor whose version header differs already
 // declares it in `extra_headers`, and that declaration wins — the same precedence a turn uses.
+// The rule lives in core (ModelListHeaders, 2026-12-15), so `splice add` asks a list with the same headers.
 //
 // A REFUSAL NAMES WHICH REFUSAL IT IS. "The stored credential was rejected" and "splice held no
 // credential to send" are different problems with different fixes, and a 401 alone cannot tell them
 // apart — so whether a bearer was found is carried to the sentence rather than guessed at from it.
+//
+// A KEPT LIST IS FILED UNDER THE LOGIN, NOT ITS TOKEN (Dec 24, 2026). It was filed under the request as sent, bearer
+// included, so every renewal of an OAuth token started another file that nothing read again or deleted: one machine
+// gathered 1,300 in nine days, and a start with the endpoint down after a renewal could not find the newest list.
 package splice.models.list
 
 import splice.core.topology.AuthKind
-import splice.core.topology.Dialect
+import splice.core.topology.AuthKindRegistry
 import splice.core.topology.ProviderConfig
+import splice.core.topology.catalog.ModelListHeaders
 import splice.core.util.EnvReader
 import splice.core.util.WallClock
 import splice.core.wire.HttpStatus
+import splice.models.list.RosterMiss.CREDENTIAL
+import splice.models.list.RosterMiss.ENDPOINT
+import splice.models.list.RosterMiss.NOT_ASKED
+import splice.models.list.RosterMiss.NOT_A_LIST
 import java.time.Instant
 
 // Why a provider that forwards the caller's own Claude login is not asked, before the URL it would have asked.
-private const val NONE_HELD = "this provider forwards your own Claude login, and no Claude account is added to " +
-    "splice to ask with: "
+private const val NONE_HELD = "this provider forwards your own Claude login, and neither that login nor a Claude " +
+    "account added to splice is available to ask with: "
 
-// A release date at the end of an Anthropic model ID (`-20251001`).
-private val RELEASE_DATE = Regex("-\\d{8}$")
-
-/** One provider's answer, with the URL that produced it so the operator can re-run it by hand. */
+/** One provider's answer, with the URL that produced it so the operator can re-run it by hand, and the one-way
+ *  request key ([cacheKey]) so keys asking one endpoint as one account share one kept list on disk. */
 internal data class ProbedProvider(
     val key: String,
     val provider: ProviderConfig,
     val url: String,
     val roster: UpstreamRoster,
+    val cacheKey: String? = null,
 )
 
 internal class ModelsProbe(
@@ -42,34 +51,75 @@ internal class ModelsProbe(
     private val clock: WallClock = WallClock(System::currentTimeMillis),
 ) {
 
-    fun probe(key: String, provider: ProviderConfig, env: EnvReader): ProbedProvider {
+    /** [round] answers a request another ask of the round already sent (AskRound); alone, every request is sent. */
+    fun probe(key: String, provider: ProviderConfig, env: EnvReader, round: AskRound = AskRound()): ProbedProvider {
         val url = provider.rosterUrl
+        val asked = paged(provider, url)
         if (provider.auth.kind == AuthKind.Client.wire) {
-            // a Claude account added to the head is asked in the caller's place; the caller's own login never is
-            val held = credentials.heldLogin(key) ?: return unpublished(key, provider, url, NONE_HELD + url)
-            val answer = http(url, headers(provider, null) + held)
-            return ProbedProvider(key, provider, url, undated(read(answer, url, provider, key, held = true)))
+            val roster = held(key, provider, url, asked, round)
+            return ProbedProvider(key, provider, url, roster, keptAs(key, provider, bearer = null))
         }
         val bearer = credentials.bearer(provider, key, env)
-        val answer = http(url, headers(provider, bearer))
-        return ProbedProvider(key, provider, url, read(answer, url, provider, key, bearer != null))
+        val answer = round.answer(asked, ModelListHeaders.presenting(provider, bearer), http)
+        val roster = read(answer, url, provider, key, bearer != null)
+        return ProbedProvider(key, provider, url, roster, keptAs(key, provider, bearer))
     }
 
-    /** Anthropic lists a model under its dated snapshot ID (`claude-haiku-4-5-20251001`), which its undated ID names
-     *  too. The undated ID joins the row's spellings, so a row splice.toml declares under it covers the listing and the
-     *  picker shows that model once, not twice under one name. */
-    private fun undated(roster: UpstreamRoster): UpstreamRoster = when (roster) {
-        is UpstreamRoster.Published -> UpstreamRoster.Published(
-            roster.models.map { model ->
-                val bare = model.id.replace(RELEASE_DATE, "")
-                if (bare == model.id || bare in model.aliases) model else model.copy(aliases = model.aliases + bare)
-            },
-        )
-        is UpstreamRoster.Unpublished, is UpstreamRoster.Unreadable -> roster
+    /** The key [probe] files [key]'s list under now. */
+    fun cacheKey(key: String, provider: ProviderConfig, env: EnvReader): String =
+        keptAs(key, provider, credentials.bearer(provider, key, env))
+
+    /** The kept list [key]'s ask belongs to: its request, with the account in place of a token that renews. A sign-in
+     *  is named by its credential file, and the Claude logins of a head that forwards the caller's own by the head,
+     *  whose list any one of them can answer. An API key is itself the account, so another key keeps another list. */
+    private fun keptAs(key: String, provider: ProviderConfig, bearer: String?): String {
+        val signsIn = AuthKindRegistry.from(provider.auth.kind) != null
+        val account = if (signsIn) provider.auth.loginFile ?: key else bearer
+        val identified = ModelListHeaders.presenting(provider, account)
+        return RosterRequestKey.of(paged(provider, provider.rosterUrl), identified, provider.dialect)
     }
 
-    private fun unpublished(key: String, provider: ProviderConfig, url: String, why: String) =
-        ProbedProvider(key, provider, url, UpstreamRoster.Unpublished(why))
+    /** An Anthropic list is asked for its largest page, by the rule `splice add` asks by too (Dialect.listPage). The
+     *  roster's own URL stays the bare one, which is what the kept list is filed under. */
+    private fun paged(provider: ProviderConfig, url: String): String = provider.dialect.listPage(url)
+
+    /** A Claude account added to the head is asked in the caller's place; the caller's own login never is. The
+     *  accounts are asked in the order [credentials] gives them, and one the endpoint refuses (a token revoked, or its
+     *  account removed, before its expiry) passes the ask to the next: one refused account held the head on its kept
+     *  list until that token expired while another held one Anthropic accepts. Only a refusal passes it on; any other
+     *  answer is the endpoint's own, and the next account would be given the same. Each account's request is one ask of
+     *  [round], so a gateway provider asked with the same accounts shares its answers. */
+    private fun held(
+        key: String,
+        provider: ProviderConfig,
+        url: String,
+        asked: String,
+        round: AskRound,
+    ): UpstreamRoster {
+        val logins = credentials.heldLogins(key)
+        if (logins.isEmpty()) return UpstreamRoster.Unpublished(NONE_HELD + url, CREDENTIAL)
+        val refusals = mutableListOf<Int>()
+        for (login in logins) {
+            val answer = round.answer(asked, ModelListHeaders.holding(provider, login.headers), http)
+            if (answer !is ModelsAnswer.Answered || !refuses(answer.status)) {
+                return read(answer, url, provider, key, held = true)
+            }
+            login.refused()
+            refusals += answer.status
+        }
+        return UpstreamRoster.Unreadable(refusedEvery(url, key, refusals), CREDENTIAL)
+    }
+
+    /** The line when every added account it was asked with is refused: how many it was asked with, since an expired
+     *  account is not asked while another is held, and what renews one. */
+    private fun refusedEvery(url: String, key: String, statuses: List<Int>): String {
+        val accounts = if (statuses.size == 1) "the Claude account" else "the ${statuses.size} Claude accounts"
+        return "$url refused $accounts added to splice for '$key' that it was asked with " +
+            "(HTTP ${statuses.distinct().joinToString(", ")}); a turn on one renews its token, and one whose " +
+            "renewal fails needs signing in again on splice's accounts page"
+    }
+
+    private fun refuses(status: Int): Boolean = status == HttpStatus.UNAUTHORIZED || status == HttpStatus.FORBIDDEN
 
     private fun read(
         answer: ModelsAnswer,
@@ -84,14 +134,17 @@ internal class ModelsProbe(
         // red on any box where one of three local packs is up.
         is ModelsAnswer.NotListening ->
             if (provider.isLocal) {
-                UpstreamRoster.Unpublished("nothing answers at $url; this local runtime is not running")
+                UpstreamRoster.Unpublished("nothing answers at $url; this local runtime is not running", ENDPOINT)
             } else {
-                UpstreamRoster.Unreadable("nothing answers at $url")
+                UpstreamRoster.Unreadable("nothing answers at $url", ENDPOINT)
             }
         // NOT routed through the local branch above: a URL that does not parse or a TLS failure is a
         // fault whether the endpoint is on this machine or not, and "not running" would send the
         // operator to restart a process that is already up.
-        is ModelsAnswer.Failed -> UpstreamRoster.Unreadable("$url could not be asked: ${answer.detail}")
+        is ModelsAnswer.Failed -> UpstreamRoster.Unreadable(
+            "$url could not be asked: ${answer.detail}",
+            if (answer.sent) ENDPOINT else NOT_ASKED,
+        )
     }
 
     private fun served(
@@ -101,15 +154,24 @@ internal class ModelsProbe(
         key: String,
         held: Boolean,
     ): UpstreamRoster = when {
-        answer.status == HttpStatus.OK -> parser.parse(answer.body, url)
-        answer.status != HttpStatus.UNAUTHORIZED && answer.status != HttpStatus.FORBIDDEN ->
-            UpstreamRoster.Unreadable("HTTP ${answer.status} from $url")
+        answer.status == HttpStatus.OK -> parser.parse(answer.body, url, provider.dialect)
+        !refuses(answer.status) ->
+            UpstreamRoster.Unreadable("HTTP ${answer.status} from $url", statusMiss(answer.status))
         held -> UpstreamRoster.Unreadable(
             "$url refused the stored credential (HTTP ${answer.status}); ${fix(provider, key)}",
+            CREDENTIAL,
         )
         else -> UpstreamRoster.Unreadable(
             "$url wants a credential and splice holds none for '$key' (${provider.auth.kind}); ${fix(provider, key)}",
+            CREDENTIAL,
         )
+    }
+
+    /** A status that says the endpoint cannot answer now (failing, overloaded, rate-limited) is one asking again can
+     *  get past; any other is the answer it gives every time it is asked. */
+    private fun statusMiss(status: Int): RosterMiss = when {
+        status == HttpStatus.TOO_MANY_REQUESTS || status >= HttpStatus.INTERNAL_SERVER_ERROR -> ENDPOINT
+        else -> NOT_A_LIST
     }
 
     /** The remedy for a refused stored credential. An OAuth token past its expiry is refreshed by the
@@ -125,13 +187,4 @@ internal class ModelsProbe(
             else -> "run `splice login $key`"
         }
     }
-
-    private fun headers(provider: ProviderConfig, bearer: String?): Map<String, String> =
-        ModelList.headers(
-            provider,
-            buildMap {
-                if (provider.dialect == Dialect.ANTHROPIC_PASSTHROUGH) bearer?.let { put("x-api-key", it) }
-                bearer?.let { put("Authorization", "Bearer $it") }
-            },
-        )
 }

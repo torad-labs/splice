@@ -24,6 +24,7 @@ import splice.dialect.responses.ResponsesBackendQuirks
 import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.ResponsesReasoningQuirks
+import splice.dialect.responses.ResponsesToolChanges
 import splice.dialect.responses.ResponsesToolQuirks
 import splice.dialect.responses.reasoning.InjectPriorReasoning
 import splice.dialect.responses.reasoning.RequestEncryptedReasoning
@@ -370,8 +371,8 @@ class ResponsesRequestBuilderTest {
               {"role":"user","content":[
                 {"type":"tool_result","tool_use_id":"t1","content":[
                   {"type":"text","text":"result body"},
-                  {"type":"image","source":{"type":"base64","media_type":"image/png","data":"aGk="}}]},
-                {"type":"image","source":{"type":"base64","media_type":"image/png","data":"aGk="}},
+                  {"type":"image","source":{"type":"base64","media_type":"image/png","data":"$testPng"}}]},
+                {"type":"image","source":{"type":"base64","media_type":"image/png","data":"$testPng"}},
                 {"type":"text","text":"Your task is to create a detailed summary of the conversation so far."}
               ]}]}"""
         for (model in listOf("gpt-5.6-sol", "gpt-5.4-mini")) {
@@ -382,6 +383,21 @@ class ResponsesRequestBuilderTest {
             assertTrue(compaction.contains("input_image"), "images ride: $compaction")
             assertFalse(compaction.contains("COMPACT MODE"), "no directive anywhere: $compaction")
         }
+    }
+
+    @Test
+    fun `explicit none beats the budget and a rejected summary has no delivery or reported summary`() {
+        val parsed = AnthropicParse.parseAnthropicBody(
+            """{"model":"m","effort":"none","thinking":{"type":"enabled","budget_tokens":32000},
+                "messages":[{"role":"user","content":"hello"}]}""",
+        )
+        val profile = CODEX.copy(reasoning = CODEX.reasoning.copy(summaryDelivery = "sequential_cutoff"))
+        val built = ResponsesRequestBuilder(profile).build(parsed.typed, parsed.raw, opts(model = "spark"))
+
+        assertEquals("""{"effort":"none"}""", built.req["reasoning"].toString())
+        assertNull(built.req["stream_options"])
+        assertEquals("none", built.meta.reasoning.effort)
+        assertEquals("none", built.meta.reasoning.summary)
     }
 
     @Test
@@ -401,7 +417,7 @@ class ResponsesRequestBuilderTest {
                 {"role":"assistant","content":[{"type":"tool_use","id":"t9","name":"run","input":{"c":1}}]},
                 {"role":"user","content":[{"type":"tool_result","tool_use_id":"t9","content":[
                     {"type":"text","text":"out"},
-                    {"type":"image","source":{"type":"base64","media_type":"image/png","data":"aGk="}}
+                    {"type":"image","source":{"type":"base64","media_type":"image/png","data":"$testPng"}}
                 ]}]}
             ]}""",
         )
@@ -413,7 +429,7 @@ class ResponsesRequestBuilderTest {
         val parts = output["output"]!!.jsonArray.map { it.jsonObject }
         assertEquals(listOf("input_text", "input_image"), parts.map { it["type"]?.jsonPrimitive?.content })
         assertEquals("out", parts[0]["text"]?.jsonPrimitive?.content)
-        assertEquals("data:image/png;base64,aGk=", parts[1]["image_url"]?.jsonPrimitive?.content)
+        assertEquals("data:image/png;base64,$testPng", parts[1]["image_url"]?.jsonPrimitive?.content)
         assertEquals(
             listOf("developer", "function_call", "function_call_output"),
             inputs.map { it["type"]?.jsonPrimitive?.content ?: it["role"]?.jsonPrimitive?.content },
@@ -528,9 +544,9 @@ class ResponsesRequestBuilderTest {
     @Test
     fun `image with empty media_type falls back to image-png like Node`() {
         val body = """{"model":"gpt-5.6-sol","messages":[{"role":"user","content":[
-            {"type":"image","source":{"type":"base64","media_type":"","data":"aGk="}}]}]}"""
+            {"type":"image","source":{"type":"base64","media_type":"","data":"$testPng"}}]}]}"""
         val req = build(body)
-        assertTrue(req.toString().contains("data:image/png;base64,aGk="))
+        assertTrue(req.toString().contains("data:image/png;base64,$testPng"))
     }
 }
 
@@ -598,6 +614,37 @@ private const val TOOL_TURN_BODY = """{"model":"m","messages":[
 class ReasoningInjectionTest {
 
     private fun items(req: JsonObject) = req["input"]!!.jsonArray.map { it.jsonObject }
+
+    @Test
+    fun `rebuilding a tool turn keeps its replay and compaction prefix`() {
+        val parsed = AnthropicParse.parseAnthropicBody(TOOL_TURN_BODY)
+        val builder = ResponsesRequestBuilder(CODEX)
+        val options = cacheOpts(replay = true, lookup = { listOf("env1") })
+        val first = builder.build(parsed.typed, parsed.raw, options)
+        val repeat = builder.build(parsed.typed, parsed.raw, options)
+        val compact = builder.build(parsed.typed, parsed.raw, options.copy(compact = true))
+
+        assertEquals(1, items(first.req).count { it["id"] == JsonPrimitive("rs_env1") })
+        assertEquals(first.req.toString(), repeat.req.toString())
+        assertEquals(first.req.toString(), compact.req.toString())
+        assertEquals(first.meta.scope.reasoningHistory?.key, repeat.meta.scope.reasoningHistory?.key)
+    }
+
+    @Test
+    fun `a forced schema hides direct tools without rewriting historical calls through the caller`() {
+        val profile = OPENAI.copy(tools = OPENAI.tools.copy(toolChanges = ResponsesToolChanges.THROUGH_CALLER))
+        val request = TOOL_TURN_BODY.replace(
+            """"model":"m"""",
+            """"model":"m","tools":[{"name":"run","input_schema":{"type":"object"}},
+                {"name":"StructuredOutput","input_schema":{"type":"object"}}],
+                "tool_choice":{"type":"tool","name":"StructuredOutput"}""",
+        )
+        val built = build(request, profile)
+        val call = items(built).single { it["type"] == JsonPrimitive("function_call") }
+
+        assertNull(built["tools"])
+        assertEquals(JsonPrimitive("run"), call["name"])
+    }
 
     @Test
     fun `a cache hit injects the turn's reasoning immediately before its function_call`() {

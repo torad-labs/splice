@@ -1,13 +1,17 @@
-// NEW: 2026-09-22 — every head's discovered models, asked at daemon start and refreshed hourly
+// NEW: 2026-09-22 — every head's discovered models, asked at daemon start and refreshed every 15 minutes
 // (V4-440), so its catalog offers what the provider serves rather than only splice.toml's rows.
-// The daemon owns the refresh scope; a failed refresh retains the last live answer.
+// The daemon owns the refresh scope; a failed refresh retains the last live answer, and a head whose endpoint did not
+// answer is asked again on the short beat, waiting twice as long after each miss, until it answers or its waits reach
+// the refresh interval (RosterRefreshSchedule). A miss that asking again cannot fix (no credential, a refused one, a
+// provider not asked by design) waits for the refresh, or for its credential to change.
 //
 // A NEW SIGN-IN IS ASKED AT ONCE (fix 3, 2026-10-27). Setup restarts the daemon before it signs in, so the list
 // asked at the start had no credential, and code mode, which that list marks, waited up to an hour. Sign-in never
 // calls the daemon (it runs before the daemon is up as often as after), so each head's list records a one-way key
 // of the credential it was asked with: a sign-in's token, or an api-key head's key. The credential is reread on a
-// short beat and again as each turn arrives, and a changed one is asked at once, so the turn sent the moment after
-// a sign-in, or after a key is set in the console, already runs on that credential's list.
+// short beat, and a changed one is asked at once. A turn on a head whose list was asked with no credential rereads it
+// as the turn arrives, so the turn sent the moment after a sign-in, or after a key is set in the console, already runs
+// on that credential's list.
 //
 // NEVER BELOW THE STATUS QUO. Every head is asked at once, each bounded by [DISCOVERY_DEADLINE], and no
 // failure stops a head from starting: an endpoint that does not answer is replaced by the list it
@@ -29,22 +33,32 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.app.DaemonBoundary
-import splice.app.auth.HeadModelsSource
-import splice.core.config.StatePaths
+import splice.app.logStamp
+import splice.auth.HeadModelsSource
 import splice.core.model.DiscoveredModel
 import splice.core.model.DiscoveredRoster
 import splice.core.model.HeadDiscoveredModels
 import splice.core.topology.ProviderConfig
 import splice.core.util.Cancellables
+import splice.core.util.ElapsedClock
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.models.discovery.Discovery
 import splice.models.discovery.KeptRoster
 import splice.models.discovery.RosterCache
+import splice.models.list.AskRound
+import splice.models.list.RosterMiss
+import splice.models.pool.EndpointMisses
+import splice.models.pool.RosterRefreshSchedule
+import splice.storage.config.StatePaths
 import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessDispatchers
+import splice.upstream.codemode.ProcessElapsedNow
 import splice.upstream.codemode.ProcessTicker
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -56,15 +70,11 @@ import kotlin.time.Duration.Companion.seconds
 private val DISCOVERY_DEADLINE: Duration = 10.seconds
 private const val NONE_KEPT = "no list was kept, so the picker is splice.toml's rows"
 
-// why: a provider release joins every running head within 15 minutes, without polling its endpoint per turn.
-private const val REFRESH_INTERVAL_MS = 900_000L
-
-// why: an opted-in endpoint can switch models between launches; only live defaults and local lists need this beat.
-private const val LIVE_REFRESH_INTERVAL_MS = 10_000L
-
 // why: a sign-in or a key lands as a file the daemon is never told about, so each head's credential is reread on this
-// beat. A reread is one small file read per head, and two seconds is less than a person takes from a sign-in to a
-// first prompt. A turn does not wait for the beat: it rereads its head's credential as it arrives (awaitCurrent).
+// beat. A reread is one small file read per head, or a few per added Claude account for a head that forwards the
+// caller's own login (AddedLoginHeaders.watched), and two seconds is less than a person takes from a sign-in to a
+// first prompt. A turn on a head that held no credential does not wait for the beat: it rereads the credential as it
+// arrives (awaitCurrent).
 private const val CREDENTIAL_RECHECK_MS = 2_000L
 
 /** What a head's list was asked with when it presented no credential, and when its credential could not be read.
@@ -72,29 +82,19 @@ private const val CREDENTIAL_RECHECK_MS = 2_000L
 private const val NO_CREDENTIAL = "none"
 private const val CREDENTIAL_UNREADABLE = "unreadable"
 
-/** Uses the existing roster timer; only local opt-ins and explicit live defaults need the shorter cadence. */
-private class RosterRefreshSchedule(
-    private val providers: Map<String, ProviderConfig>,
-    firstModels: Set<String>,
-) {
-    private val live = providers.filter { (key, provider) ->
-        val followsLive = key in firstModels || provider.isLocal
-        followsLive && provider.discovery.enabled(provider) && provider.baseUrl.isNotBlank()
-    }
-    val interval: Long = if (live.isEmpty()) REFRESH_INTERVAL_MS else LIVE_REFRESH_INTERVAL_MS
-    private var elapsed = 0L
-
-    fun next(): Map<String, ProviderConfig> {
-        elapsed += interval
-        if (elapsed < REFRESH_INTERVAL_MS) return live
-        elapsed = 0L
-        return providers
-    }
-}
+/** A list asked with either of these was asked with no credential the head could use: the next turn waits for a
+ *  sign-in's list (awaitCurrent). */
+private val NO_USABLE_CREDENTIAL = setOf(NO_CREDENTIAL, CREDENTIAL_UNREADABLE)
 
 /** What a head's changed credential or model list is told to once its list has been published. */
 internal fun interface CredentialChanged {
     suspend fun changed(head: String)
+}
+
+/** What runs on the credential recheck's beat once every head's credential has been reread. It says its own failures:
+ *  one it throws ends the recheck. */
+internal fun interface CredentialBeat {
+    suspend fun beat()
 }
 
 /** Keeps the endpoint rosters under [statePaths]; live publications from [source] supersede those kept lists. */
@@ -103,11 +103,14 @@ internal class ModelRosters(
     private val log: LogSink,
     private val source: HeadModelsSource,
     private val deadline: Duration = DISCOVERY_DEADLINE,
-    private val ticker: Ticker = ProcessTicker(),
+    ticker: Ticker = ProcessTicker(),
     private val credentialTicker: Ticker = ProcessTicker(),
+    clock: ElapsedClock = ProcessElapsedNow(),
+    private val credentialChanged: CredentialChanged? = null,
 ) : HeadDiscoveredModels {
 
     private val cache = RosterCache(statePaths)
+    private val misses = EndpointMisses(ticker, clock)
     private val emptyRoster = DiscoveredRoster(emptyList(), emptyList())
 
     private val byHead = ConcurrentHashMap<String, Observation>()
@@ -121,17 +124,19 @@ internal class ModelRosters(
     /** The provider each head's list is asked of, as [resolve] was handed it, so a turn's wait asks the same one. */
     private val providers = ConcurrentHashMap<String, ProviderConfig>()
 
-    /** One ask per head at a time, so an hourly refresh and a recheck never publish out of order. */
+    /** One ask per head at a time, so a refresh and a recheck never publish out of order. */
     private val asking = ConcurrentHashMap<String, Mutex>()
 
-    /** Told when a head's credential or the roster it published changes; null until the daemon wires it. */
-    @Volatile
-    var credentialChanged: CredentialChanged? = null
-
-    /** Each head's last fallback line: the hourly refresh says it again only when it changed. A forwarded Claude login
-     *  and a local runtime are never asked, so their line printed every hour (the field audit, Oct 13). */
+    /** Each head's last fallback line: a later ask says it again only when it changed. A head that answers the
+     *  same way every time (a local runtime with discovery off, a signed-out head) printed its line at every refresh
+     *  (the field audit, Oct 13). */
     private val said = ConcurrentHashMap<String, String>()
+
+    /** Each head's listed ids and `listed at` line, as last said: said again when either changes. The line counts
+     *  the rows the endpoint rules out, which are not among those ids, so a row it newly marks unusable is said too. */
+    private val listedSaid = ConcurrentHashMap<String, Pair<List<String>, String>>()
     private val boundary = DaemonBoundary()
+    private val keptStore = KeptRosterStore(cache, source, boundary, log)
 
     /** What [key]'s provider published most recently, or last published when it did not answer. Empty
      *  before [resolve], and for a head whose provider discovered nothing. */
@@ -145,51 +150,78 @@ internal class ModelRosters(
 
     /** Ask every head's provider at once — [heads] maps a head key to the provider AS THAT HEAD
      *  RESOLVES IT (legacy knobs applied), because that is the endpoint its turns dial — and hold the
-     *  answers. With no argument, re-asks every provider already resolved. Never throws for a provider's sake. */
+     *  answers. With no argument, re-asks every provider already resolved. Never throws for a provider's sake.
+     *  Keys that send one endpoint the same request are answered by one exchange (AskRound), each reading it as its
+     *  own: a head and the gateway provider it serves under another key ask one endpoint with one credential. */
     suspend fun resolve(heads: Map<String, ProviderConfig> = providers.toMap()) {
-        coroutineScope { heads.forEach { (key, provider) -> launch { refresh(key, provider, always = true) } } }
+        val round = AskRound()
+        coroutineScope { heads.forEach { (key, provider) -> launch { refresh(key, provider, always = true, round) } } }
     }
 
     /** Ask again, at once, each head whose credential changed since its list was asked: a sign-in, another account's,
-     *  a sign-out, a key set or replaced. A head whose credential is unchanged is not asked, so a list that could not
-     *  be fetched waits for the hourly refresh, as it always has. */
+     *  a sign-out, a key set or replaced. A head whose credential is unchanged is not asked here; a list whose endpoint
+     *  did not answer is asked again by the roster timer (RosterRefreshSchedule). */
     suspend fun recheck(heads: Map<String, ProviderConfig>) {
-        coroutineScope { heads.forEach { (key, provider) -> launch { refresh(key, provider, always = false) } } }
+        val round = AskRound()
+        coroutineScope { heads.forEach { (key, provider) -> launch { refresh(key, provider, always = false, round) } } }
     }
 
-    /** A turn's wait: [key]'s credential is reread as the turn arrives, and a changed one is asked for its list
-     *  before the turn goes on, so no turn runs on the list of a credential the head no longer presents. An unchanged
-     *  credential costs the turn one small file read and never waits on an ask another refresh has in flight. A head
-     *  that was never asked has nothing to wait for. */
+    /** A turn's wait, for the turn after a sign-in. A head whose list was asked with no credential it could use rereads
+     *  its credential as the turn arrives, and one it holds now is asked for its list before the turn goes on, so the
+     *  turn sent the moment after a sign-in runs on that sign-in's list. Any other change (another account, a renewed
+     *  token, a replaced key, a sign-out) is left to the credential recheck, which asks within two seconds in the
+     *  background: an OAuth head's credential key is a hash of its token, so waiting on every change made the first
+     *  turn after each token renewal wait for a list ask and a republish, for a list that does not change. What that
+     *  trades: a turn in the first two seconds after an account switch can run on the previous account's list. A head
+     *  that held a credential costs the turn nothing here, and a head that was never asked has nothing to wait for. */
     override suspend fun awaitCurrent(key: String) {
         val provider = providers[key] ?: return
-        if (askedWith[key] != credentialOf(key, provider)) refresh(key, provider, always = false)
+        val before = askedWith[key]
+        if (before != null && before !in NO_USABLE_CREDENTIAL) return
+        if (before != credentialOf(key, provider)) refresh(key, provider, always = false, AskRound())
     }
 
-    /** Start after the initial [resolve]: the hourly refresh, and the recheck of every head's credential. Cancelling
-     *  the daemon scope stops both. */
+    /** Start after the initial [resolve]: the kept lists no provider is asked with now are deleted, then the roster
+     *  timer (RosterRefreshSchedule), and the recheck of every head's credential, with [credentialBeat] on its beat,
+     *  run. Cancelling the daemon scope stops both. */
     fun start(
         scope: CoroutineScope,
         heads: Map<String, ProviderConfig>,
         firstModels: Set<String> = emptySet(),
+        credentialBeat: CredentialBeat? = null,
     ): Job = scope.launch {
         launch {
-            while (isActive && credentialTicker.awaitTick(CREDENTIAL_RECHECK_MS)) recheck(heads)
+            Cancellables.runCatchingBestEffort {
+                runInterruptible(ProcessDispatchers().io()) { keptStore.retain(heads) }
+            }.onFailure { HandledFailures.record("provider.model_rosters.retain_kept", it, log) }
         }
-        val schedule = RosterRefreshSchedule(heads, firstModels)
-        while (isActive && ticker.awaitTick(schedule.interval)) resolve(schedule.next())
+        launch {
+            while (isActive && credentialTicker.awaitTick(CREDENTIAL_RECHECK_MS)) {
+                Cancellables.runCatchingBestEffort {
+                    recheck(heads)
+                    credentialBeat?.beat()
+                }.onFailure { HandledFailures.record("provider.model_rosters.credential_recheck", it) }
+            }
+        }
+        val schedule = RosterRefreshSchedule(heads, firstModels, misses.heads)
+        while (isActive) {
+            val seen = misses.seen()
+            val wait = schedule.interval()
+            val slept = misses.sleep(wait, seen) ?: break
+            if (slept < wait) schedule.passed(slept) else resolve(schedule.next(wait))
+        }
     }
 
     /** The credential is read before the ask, which reads it again: one that changes in between is asked twice, never
      *  missed. Its key is recorded only once the list it asked for is published (see [askedWith]). */
-    private suspend fun refresh(key: String, provider: ProviderConfig, always: Boolean) {
+    private suspend fun refresh(key: String, provider: ProviderConfig, always: Boolean, round: AskRound) {
         providers[key] = provider
         val changed = asking.computeIfAbsent(key) { Mutex() }.withLock {
             val now = credentialOf(key, provider)
             val before = askedWith[key]
             val previous = byHead[key]
             if (always || before != now) {
-                val observed = modelsFor(key, provider)
+                val observed = modelsFor(key, provider, round)
                 if (previous != observed) byHead[key] = observed
                 askedWith[key] = now
             }
@@ -212,23 +244,22 @@ internal class ModelRosters(
             }
         } ?: CREDENTIAL_UNREADABLE
 
-    private suspend fun modelsFor(key: String, provider: ProviderConfig): Observation {
+    private suspend fun modelsFor(key: String, provider: ProviderConfig, round: AskRound): Observation {
         val answer = withTimeoutOrNull(deadline) {
-            runInterruptible(ProcessDispatchers().io()) { ask(key, provider) }
-        } ?: Discovery.Unavailable(provider.rosterUrl, "no answer within $deadline")
+            runInterruptible(ProcessDispatchers().io()) { ask(key, provider, round) }
+        } ?: Discovery.Unavailable(provider.rosterUrl, "no answer within $deadline", RosterMiss.ENDPOINT)
         return when (answer) {
-            is Discovery.Found -> Observation(
-                KeptRoster.Kept(answer.models, answer.metadata),
-                DiscoveredRoster(answer.models, answer.models),
-            ).also { reading ->
-                val recovered = said.remove(key) != null
-                val previous = byHead[key]
-                if (previous?.kept != reading.kept) {
-                    Cancellables.runCatchingCancellable { cache.write(key, answer) }.onFailure {
-                        log("[$key] models: could not keep the discovered list (${SafeFailureText.render(it)})\n")
-                    }
+            is Discovery.Found -> {
+                val canonical = keptStore.keep(key, answer)
+                Observation(canonical, DiscoveredRoster(canonical.models, canonical.models)).also { reading ->
+                    misses.answered(key)
+                    val recovered = said.remove(key) != null
+                    // A price or window tick changes a row, not what is listed, and is not said.
+                    val line = "[$key] models: ${listed(answer, provider)}\n"
+                    val listing = reading.kept.models.map { it.id } to line
+                    val relisted = listedSaid.put(key, listing) != listing
+                    if (recovered || relisted) log(line)
                 }
-                if (recovered || previous != reading) log("[$key] models: ${listed(answer, provider)}\n")
             }
             is Discovery.Unavailable -> fallback(key, provider, answer).let {
                 Observation(it, DiscoveredRoster(it.models, emptyList()))
@@ -247,29 +278,95 @@ internal class ModelRosters(
     }
 
     /** A failure reading the credential or the answer is this head's no-answer, never the daemon's
-     *  failed start. Rendered safe: a credential file's parse error can quote the file. */
-    private fun ask(key: String, provider: ProviderConfig): Discovery =
-        boundary.runCatchingDaemonBoundary { source.discover(key, provider) }
-            .getOrElse { Discovery.Unavailable(null, "could not ask (${SafeFailureText.render(it)})") }
+     *  failed start. Rendered safe: a credential file's parse error can quote the file. Nothing was asked, and a
+     *  credential that could not be read is asked again once it can be (the credential recheck). */
+    private fun ask(key: String, provider: ProviderConfig, round: AskRound): Discovery =
+        boundary.runCatchingDaemonBoundary { source.discover(key, provider, round) }
+            .getOrElse { failure ->
+                Discovery.Unavailable(null, "could not ask (${SafeFailureText.render(failure)})", RosterMiss.NOT_ASKED)
+            }
 
     /** The list [provider] published last, or nothing — said once, either way, with where it was asked
      *  when the reason does not already say, and why no kept list stood in when none did. */
     private fun fallback(key: String, provider: ProviderConfig, missed: Discovery.Unavailable): KeptRoster.Kept {
+        misses.missed(key, missed.miss)
         val at = missed.url?.takeUnless { it in missed.reason }?.let { " (asked at $it)" }.orEmpty()
-        val kept = byHead[key]?.kept?.takeIf { it.models.isNotEmpty() || it.metadata.isNotEmpty() } ?: cache.read(
-            key,
-            provider,
-        )
-        val line = "[$key] models: ${missed.reason}$at; ${instead(kept)}\n"
+        val held = byHead[key]?.kept?.takeIf { it.models.isNotEmpty() || it.metadata.isNotEmpty() }
+        // A list read back from disk says when it was last written, in daemon.log's own clock and shape, so a start
+        // that runs on an old one shows it.
+        val (kept, writtenAt) = if (held != null) held to null else keptStore.read(key, provider)
+        val since = writtenAt?.let { LocalDateTime.ofInstant(it, ZoneId.systemDefault()) }
+        val line = "[$key] models: ${missed.reason}$at; ${instead(kept, since)}\n"
         if (said.put(key, line) != line) log(line)
         return (kept as? KeptRoster.Kept) ?: KeptRoster.Kept(emptyList())
     }
 
-    private fun instead(kept: KeptRoster): String = when (kept) {
-        is KeptRoster.Kept ->
-            if (kept.models.isEmpty()) NONE_KEPT else "using the ${kept.models.size} it published last"
+    private fun instead(kept: KeptRoster, since: LocalDateTime?): String = when (kept) {
+        is KeptRoster.Kept -> when {
+            kept.models.isEmpty() -> NONE_KEPT
+            since == null -> "using the ${kept.models.size} it published last"
+            else -> "using the ${kept.models.size} it published last, kept on disk since ${logStamp.format(since)}"
+        }
         KeptRoster.None -> NONE_KEPT
         is KeptRoster.OtherUrl -> "the list kept was published at ${kept.url}, so the picker is splice.toml's rows"
         is KeptRoster.Unreadable -> "${kept.reason}, so the picker is splice.toml's rows"
+    }
+}
+
+/** One kept model list per endpoint and account: coordinates disk writes and reads under request cache keys so keys
+ *  asking one endpoint as one account share one kept file on disk and one kept snapshot in memory. */
+private class KeptRosterStore(
+    private val cache: RosterCache,
+    private val source: HeadModelsSource,
+    private val boundary: DaemonBoundary,
+    private val log: LogSink,
+) {
+    private val written = ConcurrentHashMap<String, KeptRoster.Kept>()
+    private val writing = ConcurrentHashMap<String, Mutex>()
+
+    suspend fun keep(key: String, found: Discovery.Found): KeptRoster.Kept {
+        val cacheKey = found.cacheKey ?: key
+        val kept = KeptRoster.Kept(found.models, found.metadata)
+        return writing.computeIfAbsent(cacheKey) { Mutex() }.withLock {
+            val prior = written[cacheKey]
+            if (prior == kept) {
+                prior
+            } else {
+                Cancellables.runCatchingCancellable {
+                    cache.write(cacheKey, found)
+                    written[cacheKey] = kept
+                }.onFailure {
+                    log("[$key] models: could not keep the discovered list (${SafeFailureText.render(it)})\n")
+                }
+                kept
+            }
+        }
+    }
+
+    /** Delete the kept lists no configured provider is asked with now. */
+    fun retain(heads: Map<String, ProviderConfig>) {
+        cache.retain(heads.flatMap { (key, provider) -> source.cacheKeys(key, provider) }.toSet())
+    }
+
+    fun read(key: String, provider: ProviderConfig): Pair<KeptRoster, Instant?> {
+        val keys = boundary.runCatchingDaemonBoundary { source.cacheKeys(key, provider) }
+            .getOrElse { failure ->
+                HandledFailures.record("provider.model_rosters.cache_keys", failure, log)
+                emptyList()
+            }
+        var problem: KeptRoster? = null
+        for (cacheKey in keys) {
+            when (val found = cache.read(cacheKey, provider)) {
+                is KeptRoster.Kept -> return found to cache.writtenAt(cacheKey)
+                KeptRoster.None -> Unit
+                is KeptRoster.OtherUrl, is KeptRoster.Unreadable -> if (problem == null) problem = found
+            }
+        }
+        val legacy = cache.read(key, provider)
+        return when {
+            legacy !is KeptRoster.None -> legacy to cache.writtenAt(key)
+            problem != null -> problem to null
+            else -> KeptRoster.None to null
+        }
     }
 }

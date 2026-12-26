@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="deck.css">
 <link rel="stylesheet" href="reply-view/reply-view.css">
 <link rel="stylesheet" href="deck-sessions.css">
+<link rel="stylesheet" href="deck-mods.css">
 </head>
 <body class="no-rail-l">
 <main class="field" id="field">
@@ -28,6 +29,31 @@
         <div class="status"><span class="lamp live status-lamp"></span><span>Live</span><span class="faint">·</span><span id="clock"></span></div>
       </div>
     </header>
+    <div id="modBoard">
+      <section id="mods" aria-label="Mods" hidden>
+        <button type="button" class="btn quiet press" id="modSummary" aria-expanded="true" aria-controls="modTools modRows modNotice">
+          <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></svg>
+          Mods <span id="modCount"></span>
+        </button>
+        <div id="modTools"></div>
+        <button type="button" class="btn quiet press" id="modRefresh">Refresh Mods</button>
+        <ul id="modRows" aria-label="Mod work"></ul>
+        <p id="modNotice" role="status"></p>
+      </section>
+      <dialog id="modSheet" aria-labelledby="modTitle" aria-describedby="modOwner modContext">
+        <header>
+          <div>
+            <div class="quiet" id="modOwner"></div>
+            <h2 id="modTitle"></h2>
+          </div>
+          <button type="button" id="modClose" class="btn quiet press" autofocus>Close</button>
+        </header>
+        <div id="modContext"></div>
+        <div id="modBody"></div>
+        <p id="modStatus" role="status"></p>
+        <div id="modViews"></div>
+      </dialog>
+    </div>
     <div class="board" id="board"></div>
     <div class="conv" id="conv" hidden>
       <div class="cv-peers" id="peers" role="navigation" aria-label="Teammates" hidden></div>
@@ -71,6 +97,7 @@
 <script src="deck-composer.js"></script>
 <script src="deck-common.js"></script>
 <script src="pilot.js"></script>
+<script src="deck-mods.js"></script>
 <script src="deck-sessions.js"></script>
 </body>
 </html>

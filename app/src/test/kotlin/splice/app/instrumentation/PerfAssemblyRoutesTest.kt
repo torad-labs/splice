@@ -21,19 +21,20 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.control.ConsolePorts
 import splice.app.control.ControlAuth
+import splice.app.control.FixturePorts
+import splice.app.control.perf.MetricsKey
 import splice.app.control.perf.PerfMount
-import splice.app.observability.PerfTelemetry
-import splice.app.sources.PerfSourceFiles
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
-import splice.core.util.PerfWorkBudget
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.io.PerfWorkBudget
 import splice.usage.alerts.AlertStore
+import splice.usage.observability.PerfTelemetry
+import splice.usage.sources.PerfSourceFiles
 import java.nio.file.Path
 
 class PerfAssemblyRoutesTest {
@@ -43,7 +44,7 @@ class PerfAssemblyRoutesTest {
         val key = MgmtKey(paths)
         val guard = ControlAuth(key, LogSink {}).guard()
         testApplication {
-            application { routing { PerfMount(ConsolePorts(), guard).register(this) } }
+            application { routing { PerfMount(FixturePorts(), guard).register(this) } }
             listOf(
                 "schema", "series", "diagnose", "observations", "runtime", "metrics",
                 "profiles", "profiles/capabilities", "instrumentation/status",
@@ -73,7 +74,7 @@ class PerfAssemblyRoutesTest {
             )
         val key = MgmtKey(paths)
         val bearer = key.get()
-        val ports = ConsolePorts().apply { performance = telemetry }
+        val ports = FixturePorts().apply { performance = telemetry }
         val guard = ControlAuth(key, LogSink {}).guard()
         try {
             telemetry.start()
@@ -85,10 +86,18 @@ class PerfAssemblyRoutesTest {
                 val settings = client.get("/api/perf/objectives") { bearerAuth(bearer) }
                 assertEquals(HttpStatusCode.OK, settings.status)
                 assertTrue("revision" in Json.parseToJsonElement(settings.bodyAsText()).jsonObject)
+                assertQueryErrors(client, bearer)
                 assertInstrumentation(client, bearer, telemetry)
                 assertFileIoRuntime(client, bearer, telemetry)
                 val scrape = client.get("/api/perf/metrics") { bearerAuth(bearer) }
                 assertEquals(HttpStatusCode.NotFound, scrape.status)
+                // The metrics key reaches the scrape (404 here: Prometheus export is off) and no other route.
+                val metricsKey = MetricsKey(key).get()
+                assertEquals(HttpStatusCode.NotFound, client.get("/api/perf/metrics") { bearerAuth(metricsKey) }.status)
+                listOf("/api/perf/export/status", "/api/perf/objectives", "/api/perf/series").forEach { route ->
+                    val refused = client.get(route) { bearerAuth(metricsKey) }
+                    assertEquals(HttpStatusCode.Unauthorized, refused.status, route)
+                }
                 val malformed = client.post("/api/perf/profiles") {
                     bearerAuth(bearer)
                     setBody("{\"durationSeconds\":99999}")
@@ -102,6 +111,17 @@ class PerfAssemblyRoutesTest {
         } finally {
             telemetry.close()
         }
+    }
+
+    private suspend fun assertQueryErrors(client: HttpClient, bearer: String) {
+        val duplicate = client.get("/api/perf/series?head=one&head=two") { bearerAuth(bearer) }
+        assertEquals(HttpStatusCode.BadRequest, duplicate.status)
+        val reply = Json.parseToJsonElement(duplicate.bodyAsText()).jsonObject
+        assertEquals("duplicate_parameter", JsonScalars.str(reply, "reason"))
+        val invalid = client.get("/api/perf/observations?page_size=0") { bearerAuth(bearer) }
+        assertEquals(HttpStatusCode.BadRequest, invalid.status)
+        val error = Json.parseToJsonElement(invalid.bodyAsText()).jsonObject.getValue("error").jsonObject
+        assertEquals("invalid_query", JsonScalars.str(error, "code"))
     }
 
     private suspend fun assertInstrumentation(client: HttpClient, bearer: String, telemetry: PerfTelemetry) {

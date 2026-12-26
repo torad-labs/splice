@@ -41,37 +41,38 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.api.ControlAudit
 import splice.app.control.mount.ControlGuard
-import splice.app.peer.PeerMailbox
 import splice.core.config.Knob
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.failure.HeadVoice
 import splice.core.harness.HarnessCatalog
 import splice.core.harness.HarnessConfig
 import splice.core.harness.HarnessPeerConfig
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
-import splice.core.util.WallClock
 import splice.core.wire.HttpStatus
 import splice.head.admission.AdmissionErrorBody
 import splice.http.ingress.HeapIngress
 import splice.sessions.note.PeerNoteSocket
 import splice.sessions.note.PeerTargets
-import splice.sessions.peer.DeliveryStatus
-import splice.sessions.peer.PeerOutbox
-import splice.sessions.peer.PeerSender
-import splice.sessions.peer.SendOutcome
 import splice.sessions.peer.codex.CodexBinding
 import splice.sessions.peer.codex.CodexRequest
-import splice.sessions.peer.helper.HelperSetup
-import splice.sessions.peer.helper.HelperStart
-import splice.sessions.peer.helper.PeerHelper
+import splice.sessions.peer.helper.PeerHelperFixture
 import splice.sessions.peer.helper.PeerSockets
 import splice.sessions.peer.helper.SocketBind
 import splice.sessions.peer.journal.PeerInbox
 import splice.sessions.peer.journal.PeerJournal
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.DeliveryStatus
+import splice.sessions.peer.store.PeerOutbox
+import splice.sessions.peer.store.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.PeerStore
+import splice.sessions.peer.store.SendOutcome
+import splice.sessions.peercontrol.PEER_MCP_ENDPOINT
+import splice.sessions.peercontrol.PeerHelpers
+import splice.sessions.peercontrol.PeerParts
+import splice.sessions.peercontrol.PeerServiceSource
+import splice.sessions.peercontrol.PeerServices
+import splice.sessions.peercontrol.RunningHelper
+import splice.sessions.peerhost.PeerMailbox
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionClient
 import splice.sessions.registry.SessionListing
@@ -80,6 +81,8 @@ import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRoute
 import splice.sessions.registry.SessionSource
 import splice.sessions.registry.SessionStatus
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.upstream.memory.JvmHeap
 import java.net.InetSocketAddress
 import java.nio.channels.Channels
@@ -364,18 +367,8 @@ class PeerNativeInboxRouteTest {
         override fun list(): SessionListing = SessionListing(read())
     })
 
-    private fun startReturnHelper(dir: Path, registryDir: Path, sockets: PeerSockets): BoundHelper {
-        val setup = HelperSetup(
-            "caller-peer",
-            dir.resolve("settings"),
-            dir.resolve("state"),
-            listOf(registryDir),
-            sockets,
-            "test",
-        )
-        val start = PeerHelper(setup, WallClock(System::currentTimeMillis)).start()
-        return assertInstanceOf(HelperStart.Started::class.java, start).helper
-    }
+    private fun startReturnHelper(dir: Path, registryDir: Path, sockets: PeerSockets): BoundHelper =
+        PeerHelperFixture.start("caller-peer", dir, registryDir, sockets)
 
     private suspend fun assertCliReceipt(client: HttpClient, key: String) {
         val cli = client.get("/api/peer/status/receipt-id") { header(HttpHeaders.Authorization, "Bearer $key") }
@@ -538,9 +531,9 @@ class PeerHelperInboxRouteTest {
         val oldCliSocket = "/tmp/cc-socks/old-cli-${self.pid + 100}.sock"
         val senderSocket = "/tmp/cc-socks/sender-$parentPid.sock"
         var records = listOf(
-            sessionRecord(sharedSessionId, "llama-lead", self.pid + 100, oldCliSocket),
-            sessionRecord(sharedSessionId, "llama-lead", self.pid, desktopSocket, procStart = self.procStart),
-            sessionRecord("s-sender", "tpu-carbon", parentPid, senderSocket, procStart = senderOwner.procStart),
+            sessionRecord(sharedSessionId, "api-worker", self.pid + 100, oldCliSocket),
+            sessionRecord(sharedSessionId, "api-worker", self.pid, desktopSocket, procStart = self.procStart),
+            sessionRecord("s-sender", "blue-carbon", parentPid, senderSocket, procStart = senderOwner.procStart),
         )
         val store = PeerStore(dir.resolve("settings"))
         val outbox = RecordingOutbox()

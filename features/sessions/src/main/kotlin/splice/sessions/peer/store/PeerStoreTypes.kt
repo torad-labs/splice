@@ -1,8 +1,6 @@
 // Request and outcome types for PeerStore, separated by concern (ConcentrationLawTest).
 package splice.sessions.peer.store
 
-import splice.sessions.peer.PeerConfig
-import splice.sessions.peer.PeerLabel
 import splice.sessions.peer.codex.NativeProcess
 import java.nio.file.Path
 

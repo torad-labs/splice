@@ -2,7 +2,7 @@
 // follow-ups. Split from ResponsesRequestBuilder.kt (2026-08-17) so the message builder, tool-result
 // converter, and replay renderer share image/file parts without depending on one another. Profiles
 // with structured function output embed ordered media parts; text-only fallbacks and Codex code mode
-// use toolResultImageMessage to keep function and script output textual.
+// use toolResultMessage to keep function and script output textual.
 package splice.dialect.responses.request
 
 import kotlinx.serialization.json.JsonObject
@@ -12,6 +12,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.media.ImageFloor
 import splice.core.wire.MediaSource
+import splice.dialect.responses.media.ResponsesImages
 
 internal class ResponsesInputParts(minImageEdgePx: Int? = null) {
 
@@ -27,7 +28,8 @@ internal class ResponsesInputParts(minImageEdgePx: Int? = null) {
      *  dialect cannot tell two different stories about the same event. */
     internal fun floorReason(minPx: Int): String = floor.reason(minPx)
 
-    internal fun toolResultImageMessage(toolUseId: String, imageParts: List<JsonObject>): JsonObject =
+    /** The user message that carries a tool result's [media] beside its output, headed by what [kind] it is. */
+    internal fun toolResultMessage(kind: String, toolUseId: String, media: List<JsonObject>): JsonObject =
         buildJsonObject {
             put("role", "user")
             put(
@@ -36,10 +38,10 @@ internal class ResponsesInputParts(minImageEdgePx: Int? = null) {
                     add(
                         buildJsonObject {
                             put("type", "input_text")
-                            put("text", "[images from tool_result $toolUseId]")
+                            put("text", "[$kind from tool_result $toolUseId]")
                         },
                     )
-                    imageParts.forEach { add(it) }
+                    media.forEach { add(it) }
                 },
             )
         }
@@ -67,34 +69,7 @@ internal class ResponsesInputParts(minImageEdgePx: Int? = null) {
         }
     }
 
-    internal fun imagePart(source: MediaSource?): JsonObject? {
-        // Bound to a local BEFORE the branch so `isNullOrEmpty`'s contract narrows the type the
-        // compiler actually tracks. `source.data` is a property of a class from another module, so
-        // a read of it is not smart-cast-stable and the guard above could not carry into the body —
-        // that, and only that, is why this used to end in `!!`. Same guard, same value, now proven.
-        val data = source?.data
-        return when {
-            source == null -> null
-            source.type == "base64" && !data.isNullOrEmpty() -> {
-                // Build the data URL once into a capacity-sized buffer — the base64 payload is often
-                // multi-MB for screenshots; avoid intermediate template concat copies.
-                val mime = source.mediaType?.takeIf { it.isNotEmpty() } ?: "image/png"
-                val size = DATA_URL_PREFIX.length + mime.length + BASE64_SEPARATOR.length + data.length
-                val url = StringBuilder(size)
-                    .append(DATA_URL_PREFIX).append(mime).append(BASE64_SEPARATOR).append(data)
-                    .toString()
-                buildJsonObject {
-                    put("type", "input_image")
-                    put("image_url", url)
-                }
-            }
-            source.type == "url" && !source.url.isNullOrEmpty() -> buildJsonObject {
-                put("type", "input_image")
-                put("image_url", source.url)
-            }
-            else -> null
-        }
-    }
+    internal fun imagePart(source: MediaSource?): JsonObject? = ResponsesImages.part(source)
 
     /** A text message. An assistant's is [ResponsesAssistantText]'s item, with its [phase] (V4-335):
      *  code mode records the same item and compares the client's replay against it. */

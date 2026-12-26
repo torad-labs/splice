@@ -27,17 +27,18 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
-import splice.app.desktop.setup.DesktopManagedPolicy
 import splice.app.e2e.AnthropicFrames
 import splice.app.e2e.RecordingAnthropic
+import splice.client.mcp.McpAccessKey
 import splice.core.client.LAUNCH_OWNER_HEADER
+import splice.core.client.LAUNCH_PROOF_HEADER
 import splice.core.client.SESSION_HEADER
-import splice.core.config.LAUNCH_PROOF_HEADER
-import splice.core.config.MgmtKey
-import splice.core.config.TurnKey
 import splice.core.testing.TestPorts
-import splice.core.util.AsyncFileIo
+import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
+import splice.storage.config.MgmtKey
+import splice.storage.config.TurnKey
+import splice.storage.io.AsyncFileIo
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -92,6 +93,25 @@ class ModSessionHandoverTest {
             }
         } finally {
             launch.destroyForcibly().waitFor()
+        }
+    }
+
+    @Test
+    fun `mods keep running while a hand-over waits for an MCP server that is slow to stop`() = isolated {
+        val events = ModEventsTestRig(root)
+        val verdict = root.resolve("mod-while-server-stopped")
+        SessionDaemon(root, events).use { daemon ->
+            val stopped = events.runner.paths.modsDir.resolve("data/steady/stopped")
+            daemon.declareSlowServer(stopped, verdict)
+            daemon.start()
+            daemon.installSteady()
+            daemon.reachSlowServer()
+
+            daemon.retire()
+
+            // the heads still take turns while the server stops, and a turn can call a mod's tool
+            assertEquals("running", Files.readString(verdict).trim())
+            assertTrue(events.runner.eventually { true.takeIf { Files.exists(stopped) } })
         }
     }
 
@@ -201,7 +221,7 @@ class ModSessionHandoverTest {
     }
 
     private fun isolated(test: suspend () -> Unit) {
-        DesktopManagedPolicy.within(root.resolve("etc/managed-settings.json")) { runBlocking { test() } }
+        DesktopFixtures.within(root.resolve("etc/managed-settings.json")) { runBlocking { test() } }
     }
 }
 
@@ -281,6 +301,58 @@ private class SessionDaemon(
     }
 
     suspend fun install() = events.install(client, "recorder", base = base)
+
+    /** An MCP server that takes a second to stop and then says whether the mod had already stopped. */
+    fun declareSlowServer(modStopped: Path, verdict: Path) {
+        // a file, because a server whose arguments name a variable or a relative path is not shared
+        val script = home.resolve("slow-server")
+        Files.writeString(
+            script,
+            """
+            leave() { sleep 1; if [ -e "$modStopped" ]; then echo stopped; else echo running; fi > "$verdict"; exit 0; }
+            trap leave TERM
+            while read -r line; do
+              id=$(printf '%s' "${'$'}line" | sed -nE 's/.*"id":("[^"]*"|[0-9]+).*/\1/p')
+              case "${'$'}line" in *'"initialize"'*)
+                printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18",' "${'$'}id"
+                printf '"capabilities":{"tools":{}},"serverInfo":{"name":"slow","version":"1"}}}\n';;
+              esac
+            done
+            leave
+            """.trimIndent(),
+        )
+        val servers = """{"mcpServers":{"slow":{"command":"bash","args":["$script"]}}}"""
+        Files.writeString(home.resolve(".claude.json"), servers)
+    }
+
+    suspend fun reachSlowServer() {
+        val access = McpAccessKey(paths.stateDir, paths.mgmtKeyFile, source = { key.get() })
+        val answer = client.post("$base/mcp/slow") {
+            bearerAuth(access())
+            header("Accept", "application/json, text/event-stream")
+            header("Content-Type", "application/json")
+            setBody(
+                """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18",""" +
+                    """"capabilities":{},"clientInfo":{"name":"test","version":"1"}}}""",
+            )
+        }
+        assertEquals(HttpStatusCode.OK, answer.status, answer.bodyAsText())
+    }
+
+    suspend fun installSteady() {
+        val source = events.runner.fixture(
+            "steady",
+            """
+            import { writeFileSync } from "node:fs";
+            export function register(on) {
+              on("mod.start", async ($) => { $.log("up"); });
+              on("mod.stop", async () => { writeFileSync(Bun.env.SPLICE_MOD_DATA + "/stopped", ""); });
+            }
+            """.trimIndent(),
+        )
+        events.runner.install(client, source, base = base)
+        events.runner.eventually { true.takeIf { "up" in events.runner.log("steady") } }
+    }
 
     suspend fun installBackgroundChild(): ProcessHandle {
         val source = events.runner.fixture(

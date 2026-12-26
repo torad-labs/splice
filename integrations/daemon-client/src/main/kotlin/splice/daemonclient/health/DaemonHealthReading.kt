@@ -7,21 +7,33 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import splice.core.head.HeldTurnReading
+import splice.core.topology.SwitchedOff
 import splice.core.usage.QuotaFull
 import splice.core.usage.QuotaFullWindow
 import splice.core.util.JsonScalars
 import splice.daemonclient.DaemonProbe
-import splice.daemonclient.DaemonProbe.HealthClient
-import splice.daemonclient.DaemonProbe.HealthHeads
-import splice.daemonclient.DaemonProbe.HealthMcpHub
-import splice.daemonclient.DaemonProbe.HealthProcess
-import splice.daemonclient.DaemonProbe.HealthQuota
-import splice.daemonclient.DaemonProbe.HealthTopology
-import splice.daemonclient.DaemonProbe.HealthTurns
-import splice.daemonclient.DaemonProbe.HealthView
+import splice.daemonclient.HealthClient
+import splice.daemonclient.HealthHeads
+import splice.daemonclient.HealthMcpHub
+import splice.daemonclient.HealthProcess
+import splice.daemonclient.HealthQuota
+import splice.daemonclient.HealthTopology
+import splice.daemonclient.HealthTurns
+import splice.daemonclient.HealthView
 
 /** Pure decoding of the daemon's health document, independent of an HTTP probe's lifetime. */
 internal object DaemonHealthReading {
+    private fun off(row: JsonObject?): SwitchedOff? {
+        if (row == null) return null
+        return SwitchedOff(
+            part = JsonScalars.str(row, "part") ?: return null,
+            reason = JsonScalars.str(row, "reason") ?: return null,
+            line = JsonScalars.int(row, "line"),
+            setting = (row["setting"] as? JsonPrimitive)?.booleanOrNull == true,
+            inert = (row["inert"] as? JsonPrimitive)?.booleanOrNull == true,
+        )
+    }
+
     fun parse(body: String): HealthView {
         val obj = DaemonProbe.json.parseToJsonElement(body).jsonObject
         return HealthView(
@@ -39,6 +51,7 @@ internal object DaemonHealthReading {
             topology = HealthTopology(
                 digest = JsonScalars.str(obj, "topologyDigest"),
                 stale = (obj["topologyStale"] as? JsonPrimitive)?.booleanOrNull,
+                switchedOff = (obj["switchedOff"] as? JsonArray)?.mapNotNull { off(it as? JsonObject) }.orEmpty(),
             ),
             client = HealthClient(
                 versionWarning = JsonScalars.str(obj, "clientVersionWarning"),
@@ -52,6 +65,7 @@ internal object DaemonHealthReading {
             process = HealthProcess(
                 pid = JsonScalars.long(obj, "pid"),
                 launcher = (obj["launcher"] as? JsonPrimitive)?.takeIf { it.isString }?.content,
+                wantsLauncher = JsonScalars.str(obj, "wantShimVersion"),
             ),
         )
     }

@@ -18,32 +18,32 @@ class TopologyWithoutWindowsTest {
     private val provider = ProviderConfig(
         dialect = Dialect.OPENAI_CHAT,
         baseUrl = "http://127.0.0.1:8099/v1",
-        auth = AuthConfig(kind = "api-key", env = "BONSAI_API_KEY"),
+        auth = AuthConfig(kind = "api-key", env = "BOREAL_API_KEY"),
         models = listOf(
-            ModelEntry(id = "bonsai-27b", label = "Bonsai 27B", contextWindow = 131_072),
-            ModelEntry(id = "bonsai-9b", label = "Bonsai 9B", contextWindow = 65_536),
+            ModelEntry(id = "boreal-27b", label = "Boreal 27B", contextWindow = 131_072),
+            ModelEntry(id = "boreal-9b", label = "Boreal 9B", contextWindow = 65_536),
         ),
     )
 
     private val head = HeadConfig(
-        provider = "bonsai",
+        provider = "boreal",
         port = 3110,
-        discoveryPrefix = "claude-bonsai--",
-        pinnedModel = "bonsai-27b",
+        discoveryPrefix = "claude-boreal--",
+        pinnedModel = "boreal-27b",
     )
 
-    private val boot = Topology(providers = mapOf("bonsai" to provider), heads = mapOf("bonsai" to head))
+    private val boot = Topology(providers = mapOf("boreal" to provider), heads = mapOf("boreal" to head))
 
-    private fun withProvider(edit: ProviderConfig): Topology = boot.copy(providers = mapOf("bonsai" to edit))
+    private fun withProvider(edit: ProviderConfig): Topology = boot.copy(providers = mapOf("boreal" to edit))
 
-    private fun withHead(edit: HeadConfig): Topology = boot.copy(heads = mapOf("bonsai" to edit))
+    private fun withHead(edit: HeadConfig): Topology = boot.copy(heads = mapOf("boreal" to edit))
 
     @Test
     fun `every window edit compares equal once the windows are out`() {
         val edits = listOf(
             withProvider(provider.copy(models = provider.models.map { it.copy(contextWindow = 245_760) })),
-            withProvider(provider.copy(extraWindows = listOf(ExtraWindow("bonsai-aux", 32_768)))),
-            withProvider(provider.copy(windowRules = listOf(WindowRule("bonsai-", 16_384)))),
+            withProvider(provider.copy(extraWindows = listOf(ExtraWindow("boreal-aux", 32_768)))),
+            withProvider(provider.copy(windowRules = listOf(WindowRule("boreal-", 16_384)))),
             withProvider(provider.copy(defaultContextWindow = 245_760)),
             withHead(head.copy(contextWindow = 245_760)),
         )
@@ -61,7 +61,7 @@ class TopologyWithoutWindowsTest {
             withProvider(provider.copy(models = provider.models.take(1))),
             withProvider(provider.copy(quirks = QuirksConfig(reasoningEffort = false))),
             withHead(head.copy(port = 3111)),
-            withHead(head.copy(pinnedModel = "bonsai-9b")),
+            withHead(head.copy(pinnedModel = "boreal-9b")),
         )
 
         for (edited in edits) {

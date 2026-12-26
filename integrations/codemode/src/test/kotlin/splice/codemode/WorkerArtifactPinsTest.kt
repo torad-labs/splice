@@ -7,8 +7,8 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.process.LaunchProcess
-import splice.core.process.LaunchProcessIdentity
+import splice.storage.process.LaunchProcess
+import splice.storage.process.LaunchProcessIdentity
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -100,7 +100,7 @@ class WorkerArtifactPinsTest {
     fun `boot reaps gone and reused owners but preserves live owners and unknown births`(
         @TempDir root: Path,
     ) {
-        val artifactRoot = root.resolve("worker-artifacts")
+        val artifactRoot = root.resolve("reference-worker-artifacts")
         val live = Files.createDirectories(artifactRoot.resolve("101-1-0"))
         val gone = Files.createDirectories(artifactRoot.resolve("102-1-0"))
         val reused = Files.createDirectories(artifactRoot.resolve("103-1-0"))

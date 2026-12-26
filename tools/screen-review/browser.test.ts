@@ -1,8 +1,9 @@
 // NEW: durable full-page pin, below-fold reload, verdict, edit, and delete proofs through the real UI.
 import { afterAll, afterEach, beforeAll, beforeEach, test } from "bun:test";
-import { chromium, expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { launchBrowser } from "../lib/browser.ts";
 import { fixture } from "./fixtures/fixture.ts";
 import { startReview } from "./server.ts";
 
@@ -12,8 +13,7 @@ let browser: Browser;
 let context: BrowserContext;
 let page: Page;
 beforeAll(async () => {
-  browser = await chromium.launch({ executablePath: process.env.SCREEN_REVIEW_BROWSER || undefined,
-    args: ["--no-sandbox", "--disable-background-networking"] });
+  browser = await launchBrowser();
 }, 15_000);
 afterAll(async () => { await browser.close(); });
 beforeEach(async () => {

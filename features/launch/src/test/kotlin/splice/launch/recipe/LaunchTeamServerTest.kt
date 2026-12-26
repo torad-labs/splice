@@ -25,7 +25,6 @@ import splice.client.resume.ResumeAcrossHeads
 import splice.client.resume.TranscriptModelRewrite
 import splice.client.resume.originals.TranscriptOriginals
 import splice.core.GATEWAY_VERSION
-import splice.core.config.StatePaths
 import splice.core.util.EnvReader
 import splice.launch.GatewayBearer
 import splice.launch.HeadTrees
@@ -37,6 +36,7 @@ import splice.launch.LaunchSpec
 import splice.launch.LaunchTelemetry
 import splice.launch.TeamServerLaunch
 import splice.launch.launch
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -57,17 +57,20 @@ class LaunchTeamServerTest(@param:TempDir private val tmp: Path) {
         "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT" to "https://elsewhere.example",
     )
 
-    private val service = LaunchService(
+    private fun serviceWith(managed: ManagedSettings): LaunchService = LaunchService(
         ClaudeConfigMaterializer(tmp),
         envReader = EnvReader { shell[it] },
         resumeAcrossHeads = ResumeAcrossHeads(
             TranscriptModelRewrite(originals = TranscriptOriginals(StatePaths(baseOverride = tmp.resolve("state")))),
         ),
-    ).apply {
-        // why: a test never reads the machine's own managed settings (/etc/claude-code, a profile, the registry); this
-        // folder stands in for the files, and a Linux machine holds no system policy.
-        managed = ManagedSettings(platformDir = tmp.resolve("platform"), policy = PlatformPolicy(LINUX))
-    }
+        plugins = LaunchPlugins(managed = managed),
+    )
+
+    // why: a test never reads the machine's own managed settings (/etc/claude-code, a profile, the registry); this
+    // folder stands in for the files, and a Linux machine holds no system policy.
+    private var service = serviceWith(
+        ManagedSettings(platformDir = tmp.resolve("platform"), policy = PlatformPolicy(LINUX)),
+    )
 
     @Test
     fun `a command on a server with a relay exports its metrics and logs there, and never a prompt`() {
@@ -298,7 +301,7 @@ class LaunchTeamServerTest(@param:TempDir private val tmp: Path) {
         val relayed = spec(TeamServerLaunch(LaunchTelemetry(RELAY, OTEL_HELPER)))
         val vars = mapOf("CORP_HELPER" to "corp-helper", "NO_HELPER" to "")
         val policy = PlatformPolicy(WINDOWS, reg = standInReg(), env = EnvReader { vars[it] })
-        service.managed = ManagedSettings(WINDOWS, platform(), policy)
+        service = serviceWith(ManagedSettings(WINDOWS, platform(), policy))
         Files.createDirectories(platform())
         assertEquals(RELAY, launch(relayed).env["OTEL_EXPORTER_OTLP_ENDPOINT"], "the registry holds no policy")
         registry("hklm", "REG_SZ", """{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1"}}""")
@@ -330,7 +333,7 @@ class LaunchTeamServerTest(@param:TempDir private val tmp: Path) {
         val personal = preferences.resolve("alex")
         Files.createDirectories(personal)
         val policy = PlatformPolicy(MAC, preferences = preferences, user = "alex")
-        service.managed = ManagedSettings(MAC, platform(), policy)
+        service = serviceWith(ManagedSettings(MAC, platform(), policy))
         assertEquals(RELAY, launch(relayed).env["OTEL_EXPORTER_OTLP_ENDPOINT"], "no profile is installed")
         val device = preferences.resolve(PLIST)
         val otel = "<key>env</key><dict><key>OTEL_METRICS_EXPORTER</key><string>otlp</string></dict>"

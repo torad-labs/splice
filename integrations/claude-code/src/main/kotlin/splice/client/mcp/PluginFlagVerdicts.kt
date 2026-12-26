@@ -13,7 +13,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

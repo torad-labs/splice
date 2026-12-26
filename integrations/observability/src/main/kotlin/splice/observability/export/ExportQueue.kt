@@ -1,7 +1,7 @@
 package splice.observability.export
 
 import io.opentelemetry.sdk.trace.data.SpanData
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.atomic.AtomicLong
 

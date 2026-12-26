@@ -1,7 +1,6 @@
 package splice.upstream.codemode
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 class CodeModeFunctionPrefixesTest {
@@ -17,17 +16,12 @@ class CodeModeFunctionPrefixesTest {
         assertEquals(listOf(tool), prefixes.apply(listOf(tool)))
     }
 
+    /** Codex 0.179 dropped the 256-byte limit on this table alone; [CodeModePrefixBudget] covers every table. */
     @Test
-    fun `an available empty namespace still counts toward the source prefix budget`() {
-        val tool = CodeModeManual.NestedTool(
-            "alpha",
-            "Tool alpha",
-            null,
-            metadata = CodeModeManual.Metadata(namespace = ""),
-        )
-        val error = assertThrows(IllegalArgumentException::class.java) {
-            CodeModeFunctionPrefixes(mapOf("alpha" to "x".repeat(255)), listOf(tool))
-        }
-        assertEquals("Available functions' description prefixes exceed the 256-byte combined limit", error.message)
+    fun `a prefix longer than the retired function limit is applied whole`() {
+        val tool = CodeModeManual.NestedTool("alpha", "Tool alpha", null)
+        val guidance = "x".repeat(300)
+        val prefixes = CodeModeFunctionPrefixes(mapOf("alpha" to " $guidance "), listOf(tool))
+        assertEquals("$guidance\n\nTool alpha", prefixes.apply(listOf(tool)).single().description)
     }
 }

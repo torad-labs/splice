@@ -11,6 +11,14 @@ import kotlinx.serialization.json.JsonPrimitive
 import platform.posix.mkdtemp
 import platform.posix.rmdir
 import platform.posix.unlink
+import splice.hub.http.JsonText
+import splice.hub.http.Rpc
+import splice.hub.io.Clock
+import splice.hub.lifecycle.HubFiles
+import splice.hub.relay.McpResultDirectory
+import splice.hub.relay.McpResultHash
+import splice.hub.relay.McpResultIdentities
+import splice.hub.relay.NativeMcpResults
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull

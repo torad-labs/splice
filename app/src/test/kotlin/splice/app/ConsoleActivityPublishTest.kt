@@ -17,18 +17,16 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.auth.SignInPlanner
 import splice.app.control.SilentHeadProbes
 import splice.app.head.LaunchSpecFactory
 import splice.app.provider.HeadBuildInputs
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
+import splice.auth.SignInPlanner
 import splice.core.session.ActivityAction
+import splice.core.session.transcript.SentTexts
 import splice.core.topology.ClaudeWrapperConfig
 import splice.core.topology.HeadConfig
 import splice.core.topology.Topology
-import splice.core.util.AsyncFileIo
+import splice.core.util.EnvReader
 import splice.core.util.WallClock
 import splice.sessions.activity.ActivityRow
 import splice.sessions.activity.ActivityStores
@@ -36,15 +34,18 @@ import splice.sessions.activity.KeptState
 import splice.sessions.activity.MessageEdge
 import splice.sessions.activity.RecipientResolution
 import splice.sessions.http.ActivitySource
-import splice.sessions.http.SentTextSource
-import splice.sessions.http.TeamSource
-import splice.sessions.http.TeamsRoutes
+import splice.sessions.http.teams.SentTextSource
+import splice.sessions.http.teams.TeamSource
+import splice.sessions.http.teams.TeamsRoutes
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
 import splice.sessions.teams.Team
 import splice.sessions.teams.TeamSlot
 import splice.sessions.teams.TeamStore
-import splice.sessions.transcript.SentTexts
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.io.AsyncFileIo
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -70,6 +71,8 @@ class ConsoleActivityPublishTest {
         assertTrue(AsyncFileIo.drain(), "the file lane drained")
         return read().also { assertEquals(count, it.size, it.toString()) }
     }
+
+    private fun homeEnv() = EnvReader { name -> tmp.resolve("home").toString().takeIf { name == "HOME" } }
 
     @Test
     fun `a head's facts land in the stores under that head, and a sessionless fact nowhere`() {
@@ -120,7 +123,7 @@ class ConsoleActivityPublishTest {
 
     @Test
     fun `a SendMessage name is stored with the one live session holding it, and keeps it after the name moves`() {
-        val paths = StatePaths(baseOverride = tmp.resolve("home/.splice/state"))
+        val paths = StatePaths(baseOverride = tmp.resolve("home/.splice/state"), envReader = homeEnv())
         val stores = ActivityStores(tmp.resolve("activity"), 90, "*", WallClock { NOW })
         val names = ConsoleWiring.nameHolders(paths)
         val codex = ConsoleEventPublisher(stores, WallClock { NOW }, names = names).forHead("codex")
@@ -145,7 +148,7 @@ class ConsoleActivityPublishTest {
 
     @Test
     fun `a socket address is stored with the one live session holding it, and none or two keep it unresolved`() {
-        val paths = StatePaths(baseOverride = tmp.resolve("home/.splice/state"))
+        val paths = StatePaths(baseOverride = tmp.resolve("home/.splice/state"), envReader = homeEnv())
         val stores = ActivityStores(tmp.resolve("activity"), 90, "*", WallClock { NOW })
         val names = ConsoleWiring.nameHolders(paths)
         val codex = ConsoleEventPublisher(stores, WallClock { NOW }, names = names).forHead("codex")
@@ -175,7 +178,7 @@ class ConsoleActivityPublishTest {
 
     @Test
     fun `a hand-off to a socket keeps its holder after the registry forgets it`() {
-        val paths = StatePaths(baseOverride = tmp.resolve("home/.splice/state"))
+        val paths = StatePaths(baseOverride = tmp.resolve("home/.splice/state"), envReader = homeEnv())
         val stores = ActivityStores(tmp.resolve("activity"), 90, "*", WallClock { NOW })
         val names = ConsoleWiring.nameHolders(paths)
         val codex = ConsoleEventPublisher(stores, WallClock { NOW }, names = names).forHead("codex")
@@ -218,7 +221,7 @@ class ConsoleActivityPublishTest {
 
     @Test
     fun `the control plane's publisher resolves a name against the daemon's own registry`() {
-        val paths = StatePaths(baseOverride = tmp.resolve("home/.splice/state"))
+        val paths = StatePaths(baseOverride = tmp.resolve("home/.splice/state"), envReader = homeEnv())
         ClaudeSessionFiles(paths).register("s-gpt", "gpt", ProcessHandle.current().pid())
         val plane = ControlPlane(
             DaemonEnvironment(paths, ConfigService(paths), MgmtKey(paths), { }),
@@ -230,6 +233,7 @@ class ConsoleActivityPublishTest {
             assertEquals(listOf("s-gpt"), await({ stores.edges.edges() }, 1).map { it.toSession })
         } finally {
             plane.cancelProbes()
+            runBlocking { plane.performance.close() }
         }
     }
 
@@ -238,7 +242,10 @@ class ConsoleActivityPublishTest {
      *  hears a session through the turns its heads start. */
     @Test
     fun `the control plane's sessions read a turn its heads served as hearing from that session`() {
-        val paths = StatePaths(baseOverride = tmp.resolve("heard/.splice/state"))
+        val paths = StatePaths(
+            baseOverride = tmp.resolve("volume/splice/state"),
+            envReader = EnvReader { name -> tmp.resolve("heard").toString().takeIf { name == "HOME" } },
+        )
         val old = System.currentTimeMillis() - 12 * 3_600_000L
         ClaudeSessionFiles(paths).register("s-busy", "builder", ProcessHandle.current().pid(), updatedAt = old)
         val plane = ControlPlane(
@@ -264,6 +271,7 @@ class ConsoleActivityPublishTest {
         } finally {
             srv.stop()
             plane.cancelProbes()
+            runBlocking { plane.performance.close() }
         }
     }
 
@@ -345,7 +353,8 @@ class ConsoleActivityPublishTest {
 
 /** The Claude Code session registry of the home [paths] lives under, where ConsoleWiring reads it. */
 private class ClaudeSessionFiles(private val paths: StatePaths) {
-    /** Registers [session] under [name] on [pid]. */
+    /** Registers [session] under [name] on [pid]. Sessions here share one live pid, so a file is named for its session:
+     *  a number, as every registration's name is. */
     fun register(
         session: String,
         name: String,
@@ -353,10 +362,10 @@ private class ClaudeSessionFiles(private val paths: StatePaths) {
         socket: String? = null,
         updatedAt: Long = System.currentTimeMillis(),
     ) {
-        val dir = Files.createDirectories(checkNotNull(paths.rootDir.parent).resolve(".claude/sessions"))
+        val dir = Files.createDirectories(Path.of(requireNotNull(paths.envReader("HOME"))).resolve(".claude/sessions"))
         val at = socket?.let { ""","messagingSocketPath":"$it"""" }.orEmpty()
         Files.writeString(
-            dir.resolve("$session.json"),
+            dir.resolve("${session.hashCode().toUInt()}.json"),
             """{"pid":$pid,"sessionId":"$session","name":"$name","updatedAt":$updatedAt$at}""",
         )
     }

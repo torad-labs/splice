@@ -1,70 +1,40 @@
-// PORT-OF: server/src/config.mjs DEFAULTS + ENV_MAP + NUMBER_KEYS/BOOL_KEYS + RESTART_REQUIRED_KEYS
-// @ pre-public-port-baseline — invariants: env alias order matters (first present name wins); maxInflight accepts
-// unlimited/off/none/'' as 0; bool coercion is /^(1|true|yes|on)$/i, and since V4-286 false is
-// /^(0|false|no|off)$/i and anything else is refused by name (BoolKnobWords); RESTART_REQUIRED =
-// [port, grokPort, controlPort, upstreamTimeoutMs]. DELIBERATELY NOT PORTED (plan): the vestigial
-// anthropicUpstream + claudeCredentialsPath keys (nothing read them; claudithos leftovers).
 package splice.core.config
 
-// KnobKind + knobsByKey + restartRequiredKnobKeys live in KnobKind.kt
-// (concentration, 2026-08-19).
-
-// HONESTY (audit 2026-07-18): nearly every knob is SNAPSHOTTED at Daemon.start into constructed
-// objects (providers, watchdog budgets, auth caches, warn thresholds) — so nearly every knob is
-// restartRequired. A knob is LIVE only when something re-reads it AT THE ENFORCEMENT POINT through a
-// reader; what follows is a reading of the ones that do, taken 2026-10-10, and not a gate: maxInflight
-// and maxQueued (LiveLimit, per admission), requestReadTimeoutMs (RequestReadBudgetMs, per body read),
-// maxRequestBytes (RequestByteCap, per request, in the head path and the ingress guard both),
-// ingressReadIdleMs (IngressReadIdleMs, per chunk, the control listener's silent-body bound),
-// materializationHeapBytes (MaterializationBudgetBytes, per admission, which the gate caps into the
-// MaterializedByteCap that same guard asks), historyRetentionDays (KeptHistory, per read; RetentionDays is the trace days),
-// firstByteTimeoutMs, streamIdleMs and stallReanchorMs (LiveWatchdogBudget, per turn; the first also bounds each
-// request write through WriteBoundMs), progressLine (ProgressLineOn, per heartbeat of a quiet turn),
-// summary, showReasoning and replayReasoning (LiveReasoning, and ReasoningDisplayNow on a chat head, once as each turn
-// is built; effort is not among them, being part of the prompt-cache key).
-// activityRetentionDays and messageEdges (ActivityStores via LiveEdges, per sweep and per write),
-// Away from the turn: quotaPollIntervalMs (QuotaIntervalMs, per wait between two looks at
-// an account's usage endpoint), all four MCP host knobs — mcpRequestTimeoutMs (McpRequestBudget, per forwarded
-// request), mcpIdleTimeoutMs (McpIdleBudget, per idle sweep), mcpMaxServers (McpServerCeiling, once per spawn
-// attempt and carried into the refusal so the ceiling named is the ceiling that refused) and
-// mcpInitializeTimeoutMs (McpHandshakeBudget, per child handshake) — transcriptView
-// (SessionTranscriptViewEnabled, per console route)
-// activityRetentionDays and messageEdges (LiveEdges on the edge store, per sweep and per write),
-// and the warn pair usageWarnPct and usageWarnTokens5h (UsageWarningSource, per ask). Three more are live
-// WITHOUT a reader type, re-reading getConfig() at the use site itself, which is why a search for reader
-// lambdas misses them: statuslineGitRoots (per statusline ask and per sessions settings ask, keyed, since it is
-// per-head overridable), projectsFolders (per sessions settings ask, keyed the same way) and
-// budgetDefaultAction (per budget ask, unkeyed). The three keep switches do have readers: keepTranscriptCopies
-// (CopyingOriginals, per move, with transcriptCopyDays read by that same copy), keepCompactionSummaries
-// (KeepingRecordings, per save) and keepCodeModeWork (CodeModeJournaling, per save). That is thirty-one, which is
-// every knob here without a restartRequired flag — counted off the entries below on 2026-10-10, and again on
-// 2026-10-27 once the eight retry and fold knobs retired, so the flags and this line agree. Recount the same
-// way, entry by entry, and find each one's reader in the module that ENFORCES it rather than in :app, which wires most of them but not these last two. Make a knob live-read and it joins this
-// line and loses its restartRequired flag, in that same commit. A [headOnly] knob can never join it: its one
-// layer is [heads.KEY.overrides], which ConfigService holds from boot, where the state config.json and env are
-// re-read at every getConfig(). Which is also why a live knob reaches a running daemon through a PATCH or that
-// state file, and never through an edit of splice.toml.
+/**
+ * Settings as consumed by every layer, the control plane and topology migration. The first nonempty alias wins.
+ * A setting is live only if its consumer re-reads it at the point of use; a value captured at startup needs a
+ * restart. Manual edits to splice.toml are read at startup regardless of the setting's disposition.
+ */
 public enum class Knob(
     public val key: String,
     public val envNames: List<String>,
     private val typedDefault: KnobDefault,
     public val restartRequired: Boolean = false,
-    /** Set only through [heads.KEY.overrides]: no env alias, no global TOML, no state file, no PATCH
-     *  reaches it (ConfigService). For a knob that turns on keeping a head's conversations, where
-     *  the per-head table is the one switch `splice doctor` reads and names (v0.4.0 prompt-review). */
-    public val headOnly: Boolean = false,
+    public val scope: KnobScope = KnobScope.SHARED,
+    internal val rule: KnobRule = typedDefault.rule,
+    public val legacyOwner: LegacyKnobOwner? = null,
 ) {
-    PORT("port", listOf("CODEX_PROXY_PORT"), KnobDefault.Count(3099L), restartRequired = true),
+    PORT(
+        "port",
+        listOf("CODEX_PROXY_PORT"),
+        KnobDefault.Count(3099L),
+        restartRequired = true,
+        rule = CountRule.PORT,
+        legacyOwner = LegacyKnobOwner.CHATGPT,
+    ),
     CHATGPT_API_BASE(
         "chatgptApiBase",
         listOf("CHATGPT_API_BASE"),
         KnobDefault.Text("https://chatgpt.com/backend-api/codex"),
+        rule = TextRule.BASE_URL,
+        legacyOwner = LegacyKnobOwner.CHATGPT,
         restartRequired = true,
     ),
     PINNED_MODEL(
         "pinnedModel",
         listOf("CLAUDEX_PINNED_MODEL", "CLAUDEX_MODEL"),
         KnobDefault.Text("gpt-6-sol"),
+        legacyOwner = LegacyKnobOwner.CHATGPT,
         restartRequired = true,
     ),
 
@@ -75,6 +45,7 @@ public enum class Knob(
         "effort",
         listOf("CLAUDEX_REASONING_EFFORT", "CODEX_REASONING_EFFORT"),
         KnobDefault.None,
+        rule = TextRule.EFFORT,
         restartRequired = true,
     ),
 
@@ -85,6 +56,7 @@ public enum class Knob(
         "verbosity",
         listOf(),
         KnobDefault.None,
+        rule = TextRule.VERBOSITY,
         restartRequired = true,
     ),
 
@@ -93,11 +65,13 @@ public enum class Knob(
         "summary",
         listOf("CLAUDEX_REASONING_SUMMARY", "CODEX_REASONING_SUMMARY"),
         KnobDefault.Text("detailed"),
+        rule = TextRule.SUMMARY,
     ),
     SHOW_REASONING(
         "showReasoning",
         listOf("CLAUDEX_SHOW_REASONING", "CODEX_SHOW_REASONING"),
         KnobDefault.Text("text"),
+        rule = TextRule.REASONING,
     ),
 
     // ON for every head (Oct 22: off is a big defect and must not be the default). Off, splice
@@ -115,39 +89,42 @@ public enum class Knob(
     CODE_MODE_DEFAULT_EXEC_YIELD_TIME_MS(
         "codeModeDefaultExecYieldTimeMs",
         listOf(), // head-only: no env alias
-        // Codex's configured foreground exec budget (codex-rs/core/src/config/mod.rs:1206 at rust-v0.164.0); the
+        // Codex's configured foreground exec budget (codex-rs/core/src/config/mod.rs:1314 at rust-v0.179.0); the
         // protocol's own fallback in code-mode-protocol/src/runtime.rs stays ten seconds.
         KnobDefault.Count(30_000L),
+        rule = CountRule.STRICT_COUNT,
         restartRequired = true,
-        headOnly = true,
+        scope = KnobScope.ROUTE_ONLY,
     ),
     CODE_MODE_TOOL_DESCRIPTION_FIRST(
         "codeModeToolDescriptionFirst",
         listOf(), // head-only: no env alias
-        KnobDefault.Flag(false),
+        // Codex rust-v0.179.0 dropped its setting and always writes a tool's own instructions first.
+        KnobDefault.Flag(true),
         restartRequired = true,
-        headOnly = true,
+        scope = KnobScope.ROUTE_ONLY,
     ),
     CODE_MODE_SHOW_CELL_OVERHEAD(
         "codeModeShowCellOverhead",
         listOf(), // head-only: no env alias
         KnobDefault.Flag(false),
         restartRequired = true,
-        headOnly = true,
+        scope = KnobScope.ROUTE_ONLY,
     ),
     CODE_MODE_TOOL_INPUT_SCHEMA_MAX_BYTES(
         "codeModeToolInputSchemaMaxBytes",
         listOf(), // head-only: no env alias
         KnobDefault.NoCount,
         restartRequired = true,
-        headOnly = true,
+        scope = KnobScope.ROUTE_ONLY,
+        rule = CountRule.STRICT_COUNT,
     ),
     CODE_MODE_UNIFIED_IMAGE_BUDGET(
         "codeModeUnifiedImageBudget",
         listOf(), // head-only: no env alias
         KnobDefault.Flag(false),
         restartRequired = true,
-        headOnly = true,
+        scope = KnobScope.ROUTE_ONLY,
     ),
 
     // The transcript mirror ("[reasoning summary]" text block, L2) is operator-locked OFF.
@@ -157,6 +134,7 @@ public enum class Knob(
         "mirrorReasoning",
         listOf("CLAUDEX_MIRROR_REASONING"),
         KnobDefault.Flag(false),
+        rule = FlagRule.PINNED_OFF,
         restartRequired = true,
     ),
 
@@ -171,7 +149,17 @@ public enum class Knob(
         KnobDefault.Flag(true),
     ),
 
-    // Daemon-wide tool-surface kill switch. ONE-WAY OFF ONLY: "off" forces every head back to the
+    // A turn whose request carries a field splice does not know runs without it, and the session, `splice doctor` and
+    // the console name the field. Off refuses such a turn instead, for a person who would rather stop than have a
+    // control silently missing. A field splice knows is outside it: openai-responses refuses one it cannot carry
+    // (top_k) either way, and openai-chat ignores it either way.
+    LEAVE_OUT_UNKNOWN_FIELDS(
+        "leaveOutUnknownFields",
+        listOf(),
+        KnobDefault.Flag(true),
+    ),
+
+    // Tool-surface kill switch. ONE-WAY OFF ONLY: "off" forces the selected provider back to the
     // full eager tool array without editing TOML; any other value honours each provider's own
     // [providers.*.quirks.tool_surface] table. It can never turn the feature ON — forcing it on
     // globally would arm tool_search for grok/openai heads whose backends do not serve it.
@@ -179,18 +167,19 @@ public enum class Knob(
         "toolSurface",
         listOf("CLAUDEX_TOOL_SURFACE"),
         KnobDefault.Text("auto"),
+        rule = TextRule.TOOL_SURFACE,
         restartRequired = true,
     ),
 
-    // Daemon-wide plan-usage poll switch, same one-way shape as TOOL_SURFACE. Subscription heads
+    // Plan-usage poll switch, shared by commands on a provider. Subscription heads
     // (ChatGPT, Kimi, SuperGrok) poll their provider's usage endpoint every five minutes with the
     // operator's own bearer so the status line's 5h/7d bars are right from the first tick. "off"
-    // stops every poller without editing TOML; the bars then draw only from the rate-limit
-    // headers each round already carries. Any other value keeps polling.
+    // stops the poller; the bars then draw only from the rate-limit headers each round already carries.
     QUOTA_POLL(
         "quotaPoll",
         listOf("CLAUDEX_QUOTA_POLL"),
         KnobDefault.Text("auto"),
+        rule = TextRule.QUOTA,
         restartRequired = true,
     ),
 
@@ -201,6 +190,7 @@ public enum class Knob(
         "quotaPollIntervalMs",
         listOf("SPLICE_QUOTA_POLL_INTERVAL_MS"),
         typedDefault = KnobDefault.Count(300_000L),
+        rule = CountRule.THIRTY_SECONDS,
     ),
 
     // Per-head admission (each head is a different backend/account). Bounded by default since the
@@ -208,26 +198,43 @@ public enum class Knob(
     // 12 (was 100) — splice's own perf-JSONL measurement (app/src/main/resources/splice.example.toml: 0.3% turn
     // failure at inflight<=14, 11% at 38, 67% at 100) sits INSIDE the 0.3% band with headroom
     // over kimi's proven 8. The ceiling belongs to the upstream ACCOUNT (Daemon.kt reasoning);
-    // high-capacity backends (vLLM, enterprise keys) raise it per head via [heads.*.overrides]
+    // high-capacity backends (vLLM, enterprise keys) raise it via [providers.*.overrides]
     // or opt out with 0 = unlimited. Hot-PATCHable, no restart.
-    MAX_INFLIGHT("maxInflight", listOf("CLAUDEX_MAX_INFLIGHT"), KnobDefault.Count(12L)),
-    MAX_QUEUED("maxQueued", listOf("CLAUDEX_MAX_QUEUED"), KnobDefault.Count(512L)),
+    MAX_INFLIGHT("maxInflight", listOf("CLAUDEX_MAX_INFLIGHT"), KnobDefault.Count(12L), rule = CountRule.ADMISSION),
+    MAX_QUEUED("maxQueued", listOf("CLAUDEX_MAX_QUEUED"), KnobDefault.Count(512L), rule = CountRule.ADMISSION),
 
     // V4-354: one GLOBAL live switch for reading the redacted conversation Claude Code already wrote
     // locally. ON by default because it collects no new bytes. Exact request/response bodies belong to
     // per-head TRACE below (on by default since 2026-09-28, off per head);
     // this switch neither changes TRACE nor exposes its instructions, tools or raw headers.
-    TRANSCRIPT_VIEW("transcriptView", listOf(), KnobDefault.Flag(true)),
+    TRANSCRIPT_VIEW("transcriptView", listOf(), KnobDefault.Flag(true), scope = KnobScope.GLOBAL),
+
+    // What splice does for a session a plan limit stopped. On "list", the default, it wakes it at a new login, at the
+    // reset splice's own row stated and after a hold a restart cut, and writes down whom else it would wake. "on"
+    // wakes those too, and "off" wakes nobody. Read live before every wake.
+    SESSION_WAKE(
+        "sessionWake",
+        listOf(),
+        KnobDefault.Text(KnobWords.WAKE_LIST),
+        scope = KnobScope.GLOBAL,
+        rule = TextRule.SESSION_WAKE,
+    ),
 
     // The two prompt stores that are splice's own to stop (Oct 10: the user decides how much splice keeps). Both ON
     // by default, both read LIVE by their writers, so a PATCH stops the next copy with no restart. Off keeps what is
     // already held until Delete now.
-    KEEP_TRANSCRIPT_COPIES("keepTranscriptCopies", listOf(), KnobDefault.Flag(true)),
+    KEEP_TRANSCRIPT_COPIES("keepTranscriptCopies", listOf(), KnobDefault.Flag(true), scope = KnobScope.GLOBAL),
 
     // How many days a transcript copy is kept, apart from the history window (Oct 12):
     // each new copy first removes the copies of sessions last used before now minus this. Read live by that copy,
     // so a PATCH applies to the next one.
-    TRANSCRIPT_COPY_DAYS("transcriptCopyDays", listOf(), KnobDefault.Count(30L)),
+    TRANSCRIPT_COPY_DAYS(
+        "transcriptCopyDays",
+        listOf(),
+        KnobDefault.Count(30L),
+        scope = KnobScope.GLOBAL,
+        rule = CountRule.POSITIVE_INT,
+    ),
     KEEP_COMPACTION_SUMMARIES("keepCompactionSummaries", listOf(), KnobDefault.Flag(true)),
     KEEP_CODE_MODE_WORK("keepCodeModeWork", listOf(), KnobDefault.Flag(true)),
 
@@ -239,6 +246,8 @@ public enum class Knob(
         "upstreamTimeoutMs",
         listOf("CLAUDEX_UPSTREAM_TIMEOUT_MS"),
         KnobDefault.Count(1_800_000L),
+        scope = KnobScope.PROVIDER_BOUND,
+        rule = CountRule.THIRTY_SECONDS,
         restartRequired = true,
     ),
 
@@ -250,6 +259,8 @@ public enum class Knob(
         "firstByteTimeoutMs",
         listOf("CLAUDEX_FIRST_BYTE_TIMEOUT_MS"),
         typedDefault = KnobDefault.Count(90_000L),
+        scope = KnobScope.PROVIDER_BOUND,
+        rule = CountRule.FIRST_BYTE,
     ),
 
     // The Responses websocket pool closes a socket idle this long, so a finished conversation frees it. codex-rs
@@ -258,6 +269,7 @@ public enum class Knob(
         "wsIdleCloseMs",
         listOf("SPLICE_WS_IDLE_CLOSE_MS"),
         typedDefault = KnobDefault.Count(600_000L),
+        rule = CountRule.SECOND,
         restartRequired = true,
     ),
 
@@ -267,6 +279,7 @@ public enum class Knob(
         "wsMaxAgeMs",
         listOf("SPLICE_WS_MAX_AGE_MS"),
         typedDefault = KnobDefault.Count(2_100_000L),
+        rule = CountRule.SOCKET_AGE,
         restartRequired = true,
     ),
 
@@ -286,12 +299,14 @@ public enum class Knob(
     // machinery already owns. The 129 died because 180_000 was the last word anyone said about them.
     // 90_000 is a question, asked sooner, of a watchdog that no longer ends turns: it buys how long
     // the operator waits before the proxy starts healing rather than how long a silent backend is
-    // tolerated, and five minutes of the former is experienced as a hang. The bound is daemon-wide;
+    // tolerated, and five minutes of the former is experienced as a hang. The provider can override the bound;
     // a live path is held to its session's wall, so slow models do not need a different timeout.
     STREAM_IDLE_MS(
         "streamIdleMs",
         listOf("CLAUDEX_STREAM_IDLE_MS"),
         typedDefault = KnobDefault.Count(90_000L),
+        scope = KnobScope.PROVIDER_BOUND,
+        rule = CountRule.STREAM_IDLE,
     ),
 
     // V4-116. The MID-OUTPUT STALL RE-ANCHOR tier: how long a round may sit silent AFTER the client
@@ -311,36 +326,50 @@ public enum class Knob(
         // blocks a NEW bare literal in a call argument, and this is the spelling it blesses. The
         // sibling entries above pass only because their literals are pre-existing.
         typedDefault = KnobDefault.Count(20_000L),
+        scope = KnobScope.PROVIDER_BOUND,
     ),
     AUTH_CACHE_MS(
         "authCacheMs",
         listOf("CLAUDEX_AUTH_CACHE_MS"),
         KnobDefault.Count(60_000L),
+        rule = CountRule.AUTH_CACHE,
         restartRequired = true,
     ),
     DEBUG(
         "debug",
         listOf("CLAUDEX_DEBUG", "CODEX_PROXY_DEBUG"),
         KnobDefault.Flag(false),
+        scope = KnobScope.GLOBAL,
         restartRequired = true,
     ),
     CONTEXT_WINDOW_OVERRIDE(
         "contextWindowOverride",
         listOf("CODEX_MODEL_CONTEXT_WINDOW"),
         KnobDefault.NoCount,
+        rule = CountRule.OPTIONAL_POSITIVE,
         restartRequired = true,
     ),
-    GROK_PORT("grokPort", listOf("GROK_PROXY_PORT"), KnobDefault.Count(3100L), restartRequired = true),
+    GROK_PORT(
+        "grokPort",
+        listOf("GROK_PROXY_PORT"),
+        KnobDefault.Count(3100L),
+        restartRequired = true,
+        rule = CountRule.PORT,
+        legacyOwner = LegacyKnobOwner.GROK,
+    ),
     GROK_MODEL(
         "grokModel",
         listOf("CLAUDE_GROK_MODEL", "CLAUDE_GROK_PINNED_MODEL"),
         KnobDefault.Text("grok-4.7"),
+        legacyOwner = LegacyKnobOwner.GROK,
         restartRequired = true,
     ),
     XAI_API_BASE(
         "xaiApiBase",
         listOf("XAI_API_BASE"),
         KnobDefault.Text("https://api.x.ai/v1"),
+        rule = TextRule.BASE_URL,
+        legacyOwner = LegacyKnobOwner.GROK,
         restartRequired = true,
     ),
 
@@ -350,43 +379,55 @@ public enum class Knob(
         "controlPort",
         listOf("SPLICE_CONTROL_PORT", "CONTROL_PROXY_PORT"),
         KnobDefault.Count(3096L),
+        scope = KnobScope.GLOBAL,
+        rule = CountRule.PORT,
         restartRequired = true,
     ),
     USAGE_WARN_PCT(
         "usageWarnPct",
         listOf("SPLICE_USAGE_WARN_PCT"),
         KnobDefault.Count(80L),
+        rule = CountRule.PERCENT,
     ),
     USAGE_WARN_TOKENS_5H(
         "usageWarnTokens5h",
         listOf("SPLICE_USAGE_WARN_TOKENS_5H"),
         KnobDefault.Count(0L),
+        rule = CountRule.NON_NEGATIVE,
     ),
 
     // ── shared MCP hosting (v0.4.0, FEATURES.md §8) ────────────────────────────────────────────
     // One McpHost serves every head; these four shape its lifecycle. Daemon-global, and since Oct 10 all
     // four are read LIVE through a reader on McpHostConfig rather than once at ControlPlane.start — a
-    // per-head override is still meaningless but harmless. The [daemon] spellings (mcp_idle_timeout_ms
+    // per-head or provider override is refused. The [daemon] spellings (mcp_idle_timeout_ms
     // etc.) are the same knob under DaemonConfig's @SerialName transliteration.
     MCP_IDLE_TIMEOUT_MS(
         "mcpIdleTimeoutMs",
         listOf("SPLICE_MCP_IDLE_TIMEOUT_MS"),
         typedDefault = KnobDefault.Count(1_800_000L),
+        scope = KnobScope.GLOBAL,
+        rule = CountRule.SECOND,
     ),
     MCP_MAX_SERVERS(
         "mcpMaxServers",
         listOf("SPLICE_MCP_MAX_SERVERS"),
         typedDefault = KnobDefault.Count(32L),
+        scope = KnobScope.GLOBAL,
+        rule = CountRule.POSITIVE,
     ),
     MCP_REQUEST_TIMEOUT_MS(
         "mcpRequestTimeoutMs",
         listOf("SPLICE_MCP_REQUEST_TIMEOUT_MS"),
         typedDefault = KnobDefault.Count(1_800_000L),
+        scope = KnobScope.GLOBAL,
+        rule = CountRule.SECOND,
     ),
     MCP_INITIALIZE_TIMEOUT_MS(
         "mcpInitializeTimeoutMs",
         listOf("SPLICE_MCP_INITIALIZE_TIMEOUT_MS"),
         typedDefault = KnobDefault.Count(60_000L),
+        scope = KnobScope.GLOBAL,
+        rule = CountRule.SECOND,
     ),
 
     // ── request materialization (v0.4.0) ───────────────────────────────────────────────────────
@@ -399,11 +440,13 @@ public enum class Knob(
         "maxRequestBytes",
         listOf("SPLICE_MAX_REQUEST_BYTES"),
         typedDefault = KnobDefault.Count(32 * 1024 * 1024L),
+        rule = CountRule.POSITIVE_INT,
     ),
     REQUEST_READ_TIMEOUT_MS(
         "requestReadTimeoutMs",
         listOf("SPLICE_REQUEST_READ_TIMEOUT_MS"),
         typedDefault = KnobDefault.Count(30_000L),
+        rule = CountRule.POSITIVE,
     ),
 
     // How long the control listener lets a request body sit silent after its headers, before it closes
@@ -413,6 +456,8 @@ public enum class Knob(
         "ingressReadIdleMs",
         listOf("SPLICE_INGRESS_READ_IDLE_MS"),
         typedDefault = KnobDefault.Count(30_000L),
+        scope = KnobScope.GLOBAL,
+        rule = CountRule.POSITIVE,
     ),
 
     // PROCESS-SHARED heap bytes for decoding/translating across the daemon, not a request count.
@@ -424,6 +469,8 @@ public enum class Knob(
         "materializationHeapBytes",
         listOf("SPLICE_MATERIALIZATION_HEAP_BYTES"),
         typedDefault = KnobDefault.Count(0L),
+        scope = KnobScope.GLOBAL,
+        rule = CountRule.NON_NEGATIVE,
     ),
 
     // Extra trusted roots (colon-separated absolute paths) for the statusline git-branch lookup.
@@ -434,10 +481,17 @@ public enum class Knob(
         "statuslineGitRoots",
         listOf("CLAUDEX_STATUSLINE_GIT_ROOTS"),
         KnobDefault.Text(""),
+        scope = KnobScope.ROUTE_LOCAL,
     ),
 
     // Colon-separated absolute folders; a session's project is the folder under one that holds its cwd (ProjectResolver).
-    PROJECTS_FOLDERS("projectsFolders", listOf("SPLICE_PROJECTS_FOLDERS"), KnobDefault.Text("")),
+    PROJECTS_FOLDERS(
+        "projectsFolders",
+        listOf("SPLICE_PROJECTS_FOLDERS"),
+        KnobDefault.Text(""),
+        scope = KnobScope.ROUTE_LOCAL,
+        rule = TextRule.PROJECT_FOLDERS,
+    ),
 
     // V4-176: THE SUPERVISION CONTRACT, as two names the operator supplies rather than two constants
     // splice asserts about the box it happens to run on.
@@ -459,12 +513,14 @@ public enum class Knob(
         "supervisorUnit",
         listOf("SPLICE_SUPERVISOR_UNIT"),
         KnobDefault.Text("splice.service"),
+        scope = KnobScope.GLOBAL,
         restartRequired = true,
     ),
     MCP_SLICE(
         "mcpSlice",
         listOf("SPLICE_MCP_SLICE"),
         KnobDefault.Text("app-mcp.slice"),
+        scope = KnobScope.GLOBAL,
         restartRequired = true,
     ),
 
@@ -480,6 +536,8 @@ public enum class Knob(
         "activityRetentionDays",
         listOf("SPLICE_ACTIVITY_RETENTION_DAYS"),
         typedDefault = KnobDefault.Count(90L),
+        scope = KnobScope.GLOBAL,
+        rule = CountRule.POSITIVE_INT,
     ),
 
     // V4-367: a daemon-wide switch for storing SendMessage metadata. Existing day files remain until
@@ -488,6 +546,7 @@ public enum class Knob(
         "messageEdges",
         listOf("SPLICE_MESSAGE_EDGES"),
         KnobDefault.Flag(true),
+        scope = KnobScope.GLOBAL,
     ),
 
     // V4-130: the per-head switch for the activity label store. `*` stores every head, an empty value
@@ -496,6 +555,7 @@ public enum class Knob(
         "activityStoreHeads",
         listOf("SPLICE_ACTIVITY_STORE_HEADS"),
         KnobDefault.Text("*"),
+        scope = KnobScope.GLOBAL,
         restartRequired = true,
     ),
 
@@ -503,29 +563,26 @@ public enum class Knob(
     // the head keeps, in memory only, for `splice wire <head>`. OFF BY DEFAULT (0) and opt-in by
     // construction: a body carries the user's whole conversation, so nothing is kept unless an
     // operator names a count for a head, nothing is ever written to disk, and a restart forgets it.
-    // Set through [heads.KEY.overrides], never the global view, so turning it on for one head keeps
-    // every other head's bodies unkept.
+    // Set on one gateway route or legacy command, never globally or by inheritance.
     WIRE_TAP(
         "wireTap",
         listOf(), // head-only: no env alias
         typedDefault = KnobDefault.Count(0L),
+        rule = CountRule.NON_NEGATIVE_INT,
         restartRequired = true,
-        headOnly = true,
+        scope = KnobScope.ROUTE_ONLY,
     ),
 
     // V4-174/V4-387: every head's FULL TRACE records each request, upstream attempt, response
     // and client frame in owner-only UTC day files. On by default (operator 2026-09-28) so a
-    // failed session is replayable second by second. Every turn is recorded by its PROVIDER's store, so
-    // `[providers.KEY.overrides] trace = "false"` is what opts a provider out, read at start; the capture
-    // switch writes it and moves the running store's switch too, so it applies to the next request with no
-    // restart. A `trace` under [heads.KEY.overrides] is never read by the turn path. No global or env switch
-    // may silence it. `restartRequired` is true for any other way of writing it, which is read once at start.
+    // failed session is replayable second by second. A provider opt-out applies to its commands
+    // unless overridden on the command. There is no global switch.
     TRACE(
         "trace",
         listOf(), // head-only: no env alias
         KnobDefault.Flag(true),
         restartRequired = true,
-        headOnly = true,
+        scope = KnobScope.ROUTE_ONLY,
     ),
 
     // V4-174: how many UTC days of trace files a traced head keeps; a day file is deleted at the UTC
@@ -535,6 +592,8 @@ public enum class Knob(
         "traceRetentionDays",
         listOf("SPLICE_TRACE_RETENTION_DAYS"),
         typedDefault = KnobDefault.Count(7L),
+        scope = KnobScope.ROUTE_LOCAL,
+        rule = CountRule.POSITIVE_INT,
         restartRequired = true,
     ),
 
@@ -545,6 +604,8 @@ public enum class Knob(
         "traceMaxBodyChars",
         listOf("SPLICE_TRACE_MAX_BODY_CHARS"),
         typedDefault = KnobDefault.Count(16L shl 20),
+        scope = KnobScope.ROUTE_LOCAL,
+        rule = CountRule.POSITIVE_INT,
         restartRequired = true,
     ),
 
@@ -555,6 +616,8 @@ public enum class Knob(
         "budgetDefaultAction",
         listOf("SPLICE_BUDGET_DEFAULT_ACTION"),
         KnobDefault.Text("warn"),
+        scope = KnobScope.GLOBAL,
+        rule = TextRule.BUDGET,
     ),
 
     // V4-133: how many days of rolled-out perf generations every head keeps in <state>/perf-archive
@@ -571,6 +634,7 @@ public enum class Knob(
         "perfArchiveRetentionDays",
         listOf("SPLICE_PERF_ARCHIVE_RETENTION_DAYS"),
         typedDefault = KnobDefault.Count(90L),
+        scope = KnobScope.GLOBAL,
         restartRequired = true,
     ),
 
@@ -598,41 +662,53 @@ public enum class Knob(
         "historyRetentionDays",
         listOf("SPLICE_HISTORY_RETENTION_DAYS"),
         typedDefault = KnobDefault.None,
+        scope = KnobScope.GLOBAL,
+        rule = TextRule.HISTORY_WINDOW,
     ),
     PERF_COLLECTION_ENABLED(
         "perfCollectionEnabled",
         listOf(),
         KnobDefault.Flag(true),
+        scope = KnobScope.GLOBAL,
         restartRequired = true,
     ),
     TELEMETRY_PROMETHEUS_ENABLED(
         "telemetryPrometheusEnabled",
         listOf(),
         KnobDefault.Flag(false),
+        scope = KnobScope.GLOBAL,
         restartRequired = true,
     ),
     TELEMETRY_OTLP_ENDPOINT(
         "telemetryOtlpEndpoint",
         listOf(),
         KnobDefault.Text(""),
+        scope = KnobScope.GLOBAL,
+        rule = TextRule.ENDPOINT,
         restartRequired = true,
     ),
     TELEMETRY_OTLP_PROTOCOL(
         "telemetryOtlpProtocol",
         listOf(),
         KnobDefault.Text("http/protobuf"),
+        scope = KnobScope.GLOBAL,
+        rule = TextRule.PROTOCOL,
         restartRequired = true,
     ),
     TELEMETRY_OTLP_HEADERS(
         "telemetryOtlpHeaders",
         listOf(),
         KnobDefault.Text("{}"),
+        scope = KnobScope.GLOBAL,
+        rule = TextRule.HEADERS,
         restartRequired = true,
     ),
     TELEMETRY_OTLP_SIGNALS(
         "telemetryOtlpSignals",
         listOf(),
         KnobDefault.Text(""),
+        scope = KnobScope.GLOBAL,
+        rule = TextRule.SIGNALS,
         restartRequired = true,
     ),
 
@@ -641,8 +717,25 @@ public enum class Knob(
     /** The input kind follows the typed default, including a number with no default value. */
     public val kind: KnobKind = typedDefault.kind
 
+    init {
+        require(rule.kind == kind) { "$key has a ${rule.kind} rule for a $kind default" }
+    }
+
+    /** Only a route may set this for itself; there is no global or inherited value. */
+    public val headOnly: Boolean get() = scope == KnobScope.ROUTE_ONLY
+
+    /** Command edits stay local, but provider trace and display defaults still apply until overridden. */
+    internal val inherited: Boolean get() = this == TRACE || (!headOnly && scope.provider)
+    public val pinned: Boolean get() = rule == FlagRule.PINNED_OFF
+    public val minimum: Long? get() = (rule as? CountRule)?.min
+    public val maximum: Long? get() = (rule as? CountRule)?.max
+    public val disposition: String get() = if (restartRequired) "restart" else "live"
+
+    /** The actual destination of a command PATCH, absent for settings it cannot change. */
+    public val commandTarget: KnobTarget? get() = scope.commandTarget.takeUnless { pinned }
+
     /** The untyped default the config layers read. A reader that expects a kind uses [count], [text] or [flag]. */
-    internal val default: Any? get() = typedDefault.raw()
+    public val default: Any? get() = typedDefault.raw()
 
     /** The count this knob defaults to. A knob whose default is another kind fails here, by name. */
     public fun count(): Long = (typedDefault as? KnobDefault.Count)?.value ?: kindError("a count")

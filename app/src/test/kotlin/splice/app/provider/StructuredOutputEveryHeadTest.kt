@@ -42,15 +42,16 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.TokenUrlRefreshCall
 import splice.app.provider.muse.MuseResponsesArm
 import splice.core.auth.RefreshAttempt
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.index.WireBlockIndex
 import splice.core.parse.AnthropicParse
 import splice.core.turn.WatchdogBudget
 import splice.core.util.LogSink
 import splice.provider.muse.MuseKeyMintCall
 import splice.provider.muse.MuseMintAttempt
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
+import splice.upstream.BuiltTurn
 import splice.upstream.Provider
 import splice.upstream.TurnSignals
 import splice.upstream.sse.WireSink
@@ -733,12 +734,19 @@ class StructuredOutputEveryHeadTest {
     private fun inside(head: String, schema: JsonObject): Boolean =
         if (head == ON_XAI) XaiStrictSubset.holds(schema) else OpenAiStrictSubset.holds(schema)
 
-    /** The format [head] sends for [request], and the answer the client receives when the backend answers [answer]. */
-    private suspend fun round(provider: Provider, request: JsonObject, answer: (JsonObject) -> String): Round {
+    private fun buildTurn(provider: Provider, request: JsonObject): BuiltTurn {
         val body = AnthropicParse.parseAnthropicBody(request.toString())
-        assertNull(provider.requestRefusal(body), "splice declines nothing here: $request")
-        val built = provider.buildTurn(body, compact = false, sessionId = "structured")
-        val format = built.requestBody.getValue("text").jsonObject.getValue("format").jsonObject
+        assertNull(provider.requestRefusal(body)) { "splice declines nothing here: $request" }
+        return provider.buildTurn(body, compact = false, sessionId = "structured")
+    }
+
+    private fun BuiltTurn.sentFormat(): JsonObject =
+        requestBody.getValue("text").jsonObject.getValue("format").jsonObject
+
+    /** The format sent for [request], and the answer the client receives when the backend answers [answer]. */
+    private suspend fun round(provider: Provider, request: JsonObject, answer: (JsonObject) -> String): Round {
+        val built = buildTurn(provider, request)
+        val format = built.sentFormat()
         val sink = AnswerSink()
         val sent = format.getValue("schema").jsonObject
         provider.streamTranslator(built.meta, signals).driveTurn(answered(answer(sent)).asFlow(), sink)
@@ -783,6 +791,54 @@ class StructuredOutputEveryHeadTest {
         } finally {
             heads.close()
         }
+    }
+
+    @Test
+    fun `Codex and OpenAI use strict through each schema limit and preserve larger schemas as written`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val heads = StrictHeads(tmp, backgroundScope)
+        try {
+            checkLimits(heads, extra = 0)
+            checkLimits(heads, extra = 1)
+        } finally {
+            heads.close()
+        }
+    }
+
+    private fun checkLimits(heads: StrictHeads, extra: Int) {
+        for ((limit, schema) in limitSchemas(extra)) {
+            for (head in listOf(ON_CODEX, ON_OPENAI)) {
+                val request = askedRequest(head, schema, AskedIn.OUTPUT_CONFIG)
+                val format = buildTurn(heads.providers.getValue(head), request).sentFormat()
+                assertEquals(JsonPrimitive(extra == 0), format["strict"], "$head $limit + $extra")
+                if (extra > 0) assertEquals(schema, format["schema"], "$head $limit")
+            }
+        }
+    }
+
+    private fun limitSchemas(extra: Int): Map<String, JsonObject> {
+        fun field(child: JsonObject) = requiredObject(mapOf("x" to child))
+
+        // The outer field counts as one property and its name consumes one character.
+        val fields = List(4_999 + extra) { "p$it" }.associateWith { typed("string") }
+        return mapOf(
+            "levels" to (1..(10 + extra)).fold(typed("string")) { child, _ -> field(child) },
+            "properties" to field(requiredObject(fields)),
+            "enum" to field(
+                buildJsonObject {
+                    put("type", "string")
+                    put("enum", strings(List(1_000 + extra) { "v$it" }))
+                },
+            ),
+            "characters" to field(buildJsonObject { put("const", "a".repeat(119_999 + extra)) }),
+        )
+    }
+
+    private fun requiredObject(fields: Map<String, JsonObject>): JsonObject = buildJsonObject {
+        put("type", "object")
+        put("properties", JsonObject(fields))
+        put("required", strings(fields.keys.toList()))
     }
 
     @Test

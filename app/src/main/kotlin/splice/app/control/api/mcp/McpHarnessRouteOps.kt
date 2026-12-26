@@ -3,26 +3,27 @@
 package splice.app.control.api.mcp
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import splice.app.McpGlobalRead
-import splice.app.mcp.DiscoveredMcpServer
-import splice.app.mcp.McpHarnessDiscovery
-import splice.app.mcp.McpHarnessSync
-import splice.app.mcp.McpHarnessSyncSeams
-import splice.app.mcp.McpSyncReport
-import splice.client.mcp.TempleMcpEntry
-import splice.core.config.StatePaths
+import splice.client.mcp.McpServiceRegistry
 import splice.core.config.UserHome
 import splice.core.mcp.McpHarness
 import splice.core.mcp.McpImportSource
 import splice.core.mcp.McpRegistryNames
-import splice.core.mcp.McpUserRegistry
 import splice.core.util.EnvReader
-import splice.core.util.JsonScalars
 import splice.core.util.LogSink
+import splice.mcp.harness.DiscoveredMcpServer
+import splice.mcp.harness.McpGlobalRead
+import splice.mcp.harness.McpHarnessDiscovery
+import splice.mcp.harness.McpHarnessSyncSeams
+import splice.mcp.harness.McpSyncReport
+import splice.mcp.harness.McpTransport
+import splice.setup.mcp.sync.McpHarnessSync
+import splice.storage.config.StatePaths
+import splice.storage.mcp.McpUserRegistry
 import java.nio.file.Path
 import java.time.Instant
 
@@ -35,7 +36,11 @@ internal class McpHarnessRouteOps(
     private val log: LogSink,
     private val seams: McpHarnessSyncSeams,
 ) {
+    private val transport = McpTransport()
     private val names = McpRegistryNames()
+
+    private fun activeServers(userHome: Path, registry: McpUserRegistry) =
+        McpGlobalRead(userHome, LogSink {}, McpServiceRegistry(userHome, env, paths), registry).invoke()
 
     fun parseSources(raw: List<String>): List<McpImportSource>? {
         val all = listOf(
@@ -80,7 +85,7 @@ internal class McpHarnessRouteOps(
         val chosen = if (filter.isNotEmpty()) {
             candidates.filter { it.name in filter }
         } else {
-            val active = McpGlobalRead(userHome, LogSink {}, TempleMcpEntry(userHome, env, paths), registry).invoke()
+            val active = activeServers(userHome, registry)
             candidates.filter { it.name !in active }
         }
         if (chosen.isEmpty()) return emptyList()
@@ -95,7 +100,7 @@ internal class McpHarnessRouteOps(
         val registry = McpUserRegistry(paths)
         val existing = registry.readStrict()
         if (importFirst) {
-            val active = McpGlobalRead(userHome, LogSink {}, TempleMcpEntry(userHome, env, paths), registry).invoke()
+            val active = activeServers(userHome, registry)
             val found = dedupe(discovery.discover()).filter { it.name !in active }
             if (found.isNotEmpty()) {
                 val now = Instant.now().toString()
@@ -123,6 +128,8 @@ internal class McpHarnessRouteOps(
                     put("server_count", outcome.serverCount)
                     put("hosted_count", outcome.hostedCount)
                     put("detail", outcome.detail)
+                    // servers of the app's own, by a name another server in Splice has: left in its file as they are
+                    putJsonArray("kept") { outcome.unmanagedCollisions.forEach { add(JsonPrimitive(it)) } }
                 }
             }
         }
@@ -137,7 +144,7 @@ internal class McpHarnessRouteOps(
         val registry = McpUserRegistry(paths)
         val snapshot = registry.read()
         val discovery = McpHarnessDiscovery(userHome, env, seams.osName)
-        val active = McpGlobalRead(userHome, LogSink {}, TempleMcpEntry(userHome, env, paths), registry).invoke()
+        val active = activeServers(userHome, registry)
         val detected = discovery.detectedHarnesses()
         val available = dedupe(discovery.discover()).filter { it.name !in active }
         return buildJsonObject {
@@ -147,7 +154,7 @@ internal class McpHarnessRouteOps(
                     val reg = snapshot.servers[name]
                     addJsonObject {
                         put("name", name)
-                        put("transport", obj?.let(::transportOf) ?: "unknown")
+                        put("transport", obj?.let(transport::transportOf) ?: "unknown")
                         put("source", reg?.source?.wire ?: "claude-code")
                         put("in_registry", reg != null)
                     }
@@ -157,8 +164,9 @@ internal class McpHarnessRouteOps(
                 available.forEach { srv ->
                     addJsonObject {
                         put("name", srv.name)
-                        put("transport", transportOf(srv.entry))
+                        put("transport", transport.transportOf(srv.entry))
                         put("source", srv.source.wire)
+                        put("source_label", srv.source.displayName)
                     }
                 }
             }
@@ -180,7 +188,4 @@ internal class McpHarnessRouteOps(
         items.forEach { item -> seen.putIfAbsent(item.name, item) }
         return seen.values.sortedBy { it.name }
     }
-
-    private fun transportOf(entry: JsonObject): String =
-        JsonScalars.str(entry, "type") ?: if (JsonScalars.str(entry, "url") != null) "http" else "stdio"
 }

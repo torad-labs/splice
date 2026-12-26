@@ -22,7 +22,7 @@ ModelDiscoveryConfig.kt, ChatEffortVocabularyConfig.kt; core/src/main/kotlin/spl
 - **Strings, numbers, booleans.** Strings are quoted, integers bare, booleans `true`/`false` unquoted. Values
   under `[defaults]` and `[heads.<key>.overrides]` are always quoted strings, even numbers.
 - **Code Mode controls** belong only in `[heads.<key>.overrides]` and require a restart:
-  `codeModeDefaultExecYieldTimeMs = "30000"`, `codeModeToolDescriptionFirst = "false"`,
+  `codeModeDefaultExecYieldTimeMs = "30000"`, `codeModeToolDescriptionFirst = "true"`,
   `codeModeShowCellOverhead = "false"`, and `codeModeUnifiedImageBudget = "false"` are the defaults.
   Optional `codeModeToolInputSchemaMaxBytes = "16000"` raises the declaration budget above the bundled minimum.
   Exec pragmas override the ordinary observation budget; yielding never cancels the script.
@@ -42,10 +42,11 @@ model's `context_window` as live. The example's lines 500-501 say a window edit 
 
 ### Boot is fail-closed
 
-Boot and `splice check-config` run one findings pass. Any finding refuses boot, and every finding is listed at
-once. `check-config` prints nothing and exits 0 on a clean or absent file. On findings it prints
-`splice: splice.toml has N problem(s); splice will not start until all are fixed:` and one `  - <key> (line N): <why>`
-per finding, and exits 3. It never starts or contacts the daemon. It does ask a local runtime that is up what
+`splice check-config` reports all findings without starting or contacting the daemon. Exit 0 means a clean or
+absent file, or warnings only. Exit 3 means one or more findings. A `splice: off:` line names what is off;
+a bullet names a problem preventing startup. Check `splice status` for the running daemon's list.
+`splice check-config --fix` offers repairs after a backup. `splice restart` asks before disabling more parts;
+a script gets exit 4 and can use `--leave-out-broken`. The check can ask a local runtime what
 it serves. `SPLICE_CONFIG=<path> splice check-config` checks a candidate file at another path.
 
 | finding | message (start) |
@@ -126,11 +127,11 @@ Source: core/src/main/kotlin/splice/core/topology/LanShareConfig.kt; splice.exam
 | `auto_update` | bool | absent reads as false | install newer releases on the channel by itself | live |
 | `refresh_prices` | bool | absent reads as true | fetch splice's price table from the project's main branch on `raw.githubusercontent.com` once an hour (one anonymous request); false keeps the table in the build, or the last one fetched | live |
 | `alert_command` | array of strings | empty | a program of the person's own, run with no shell, the message on its standard input and its output discarded. It runs when a command with two or more logins is on the last one that can serve the model its sessions ask for and that login passes 80% of a limit, and when no login can serve it; each is said once, and again only when it returns after half an hour of not applying; a command set for the first time is sent one line saying so. Set only in this file: no route or console page writes it | restart |
-| `reserved_peer_names` | array of strings | empty | peer names no peer may register, on top of the built-in `system`, `user`, `operator`, `human`, `assistant`, `claude`, `anthropic`, `splice` and `splice-console` (docs/peers.md); for an inbox or role of your own that a peer must not pose as. An entry that is not a peer name (a lowercase letter, then 1 to 31 of a-z, 0-9 or -) refuses boot | restart |
+| `reserved_peer_names` | array of strings | empty | peer names no peer may register, on top of the built-in `system`, `user`, `operator`, `human`, `assistant`, `claude`, `anthropic`, `splice` and `splice-console` (docs/peers.md); for an inbox or role of your own that a peer must not pose as. An entry that is not a peer name (a lowercase letter, then 1 to 31 of a-z, 0-9 or -) gives a warning | restart |
 | `antigravity` | bool | absent reads as true | ask Google's `agy` at boot which models it offers, so Claude Desktop lists Antigravity's models (Chat and the Code tab); false never runs agy and leaves Antigravity out of Desktop's lists; a switch set in the console (Settings, Desktop harnesses) wins over it | restart |
 
 `fold_reasoning_models`, `fold_max_continue`, `fold_marker_text` and `fold_max_tier` were retired in 0.4.0: splice
-continues a codex answer its backend cut short on its own, on the models that cut it. Boot refuses them while set.
+continues a codex answer its backend cut short on its own, on the models that cut it. Boot reports them and leaves them out.
 
 The `[daemon]` fields are snake_case. The same knobs elsewhere (`[defaults]`, overrides) use the camelCase
 knob name: `show_reasoning` here is `showReasoning` there.
@@ -151,7 +152,7 @@ PATCH reaches the running daemon at its next use. Env aliases: the example file,
 
 `upstreamTimeoutMs`, `firstByteTimeoutMs`, `streamIdleMs` and `stallReanchorMs` are daemon-wide. Set them under
 `[defaults]` or through the shared settings layer. Boot lists every such key under a head's overrides or saved
-head settings and refuses to start until those entries are removed. Slow models use the same bounds: progress
+head settings and leaves those entries out. Slow models use the same bounds: progress
 renews the cap, and a live connection is held to the session's client timeout.
 
 | knob | default | HOT | what |
@@ -163,6 +164,7 @@ renews the cap, and a live connection is held to the session's client timeout.
 | `streamIdleMs` | `90000` | yes | mid-stream silence before the watchdog probes; a live path is held |
 | `stallReanchorMs` | `20000` | yes | mid-output silence before a re-anchor; only for a `reanchor_prefill` head; 0 off |
 | `progressLine` | `true` | yes | splice's status line on a quiet wire |
+| `leaveOutUnknownFields` | `true` | yes | run a turn without the request fields splice does not know, and name them; `"false"` refuses the turn |
 | `showReasoning` / `summary` / `replayReasoning` | as `[daemon]` | yes | reasoning display |
 | `effort` | none | no | default effort |
 | `verbosity` | none | no | `low`, `medium` or `high`: how long a Responses head's answers run, sent as `text.verbosity` on each turn, as Codex's `model_verbosity`. Unset sends what the head always has: `low` on a ChatGPT model that speaks responses-lite, as its backend's list marks it or, with no list, as its name reads, and nothing elsewhere. Best set per head in `[heads.<key>.overrides]`, since a backend or model that does not take it may refuse the request |
@@ -176,6 +178,7 @@ renews the cap, and a live connection is held to the session's client timeout.
 | `activityRetentionDays` | `90` | yes | days of message edges kept, at least 2 |
 | `messageEdges` | `true` | yes | keep SendMessage edges |
 | `activityStoreHeads` | `*` | no | heads that store activity labels: `*`, empty, or `a,b` |
+| `sessionWake` | `list` | yes | sessions a plan limit stopped go on by themselves at a new login and at their stated reset. `on` also wakes them once another login has room or other sessions are answered again, `list` only writes those down, `off` wakes nobody. Set it in the console, not here: an older release refuses a file that names it |
 | `transcriptView` | `true` | yes | read Claude Code's written conversation for the console |
 | `keepTranscriptCopies` / `transcriptCopyDays` | `true` / `30` | yes | copy a transcript before a move rewrites it, and how long |
 | `keepCompactionSummaries` | `true` | yes | park a finished compaction answer for a retry |
@@ -197,13 +200,13 @@ renews the cap, and a live connection is held to the session's client timeout.
 | `contextWindowOverride` | none | no | pins one client window |
 
 `upstreamRetries` and `retryBackoffBaseMs` / `retryBackoffCapMs` / `retryBackoffJitterPct` were retired in 0.4.0: splice
-decides how often and how soon a failed request is sent again from what failed. Boot refuses them while splice.toml,
+decides how often and how soon a failed request is sent again from what failed. Boot reports them when splice.toml,
 an environment variable or a saved setting still sets one.
 
 Legacy single-head knobs (`port`, `pinnedModel`, `chatgptApiBase`, `grokPort`, `grokModel`, `xaiApiBase`) are
 seeded from the TOML only when exactly one ChatGPT or Grok head exists. Set the head's own fields instead.
 `codexAuthPath` and `grokAuthPath` (and `CODEX_AUTH_PATH`, `GROK_AUTH_PATH`) are retired: the sign-in file is the
-provider's `auth.file`, and boot refuses either while it is set.
+provider's `auth.file`, and boot warns about either while it is set.
 
 Source: core/src/main/kotlin/splice/core/config/Knob.kt (defaults and restartRequired, for example lines 191-200,
 246-251); TopologyKnobLayer.kt (lines 53-96); splice.example.toml (lines 644-662, 799-932).
@@ -253,7 +256,7 @@ Accounts, a second login and pools: `accounts-sessions-console.md`.
 
 Source: TopologySchema.kt (AuthConfig, lines 49-62); AuthKind.kt; integrations/providers/openai/src/main/kotlin/splice/provider/openai/ApiKeyAuthProvider.kt
 (lines 106-111); core/src/main/kotlin/splice/core/auth/Credentials.kt (lines 19-22);
-app/src/main/kotlin/splice/app/cli/auth/CliSignIn.kt (lines 44-49, the env name derives from the head key).
+features/setup/src/main/kotlin/splice/setup/auth/CliSignIn.kt (lines 44-49, the env name derives from the head key).
 
 ### 5.2 Model rows: [[providers.<key>.models]]
 
@@ -338,7 +341,7 @@ Absent means the provider's base profile. Only the listed dialect reads a quirk.
 | `strip_sampling_params` | bool | off | passthrough | drop temperature, top_p, top_k |
 | `reanchor_prefill` | bool | off | passthrough | resume a cut stream by prefilling; only after a probe |
 | `tool_name_cap` | int | muse 64, else none | passthrough, muse | cap tool name length |
-| `compact_effort` | retired | | | refuses boot; remove it |
+| `compact_effort` | retired | | | left out; remove it |
 
 Source: QuirksConfig.kt; app/src/main/kotlin/splice/app/provider/QuirksOverlay.kt (lines 37-188);
 CodexResponsesArm.kt (line 97); app/src/main/kotlin/splice/app/head/UpstreamFactory.kt (line 31);
@@ -371,6 +374,7 @@ Source: TokenCost.kt (TomlRates, lines 168-212); SpeedRates.kt; HeadConfig.kt (l
 | `overrides` | map of knob to string | empty | knobs for this head only, section 4 |
 | `system_prompt` / `system_prompt_file` | string | absent | standing text on every turn of a session (not on Claude Code's side requests, which carry no tools, or its auto-mode review); never both. A relative file is beside splice.toml |
 | `system_prompt_mode` | string | `"append"` | `"append"`, `"replace"` or `"strip"` (a list of regex, one paragraph each) |
+| `system_prompt_strip` / `system_prompt_strip_file` | string | absent (the provider's) | a strip pattern list applied before the prompt above, so one table can strip and append; never both |
 | `rates` | map of id to rates | absent | this head's own cards, section 5.6 |
 
 A tier no row declares is not offered at launch, so Claude Code's built-in requests on it (titling,
@@ -463,7 +467,7 @@ Source: TopologySchema.kt (ProjectConfig, lines 10-29); splice.example.toml (lin
 
 `instructions` or `file`, never both, at the top, then `[[compaction.model]]` (`model`, plus `instructions` or
 `file`) and `[[compaction.project]]` (`path`, optional `model`, plus one of the two). The most specific scope
-wins and replaces the others; `instructions = ""` opts a scope out. An unreadable file refuses boot.
+wins and replaces the others; `instructions = ""` opts a scope out. An unreadable file disables that rule's text.
 
 Source: core/src/main/kotlin/splice/core/compaction/CompactionScope.kt (lines 8-28); TopologyWriter.kt (lines 314-329);
 splice.example.toml (lines 43-55).
@@ -504,7 +508,7 @@ The worker is posted `{"capability", "session", "turn", "fields"}` and answers 2
 `{"type": "progress", "message": "..."}`, then one `{"type": "result", "text": "..."}` or one
 `{"type": "refusal", "reason": "..."}`. Two capabilities that match one request run one at a time, in file order.
 splice never calls one for a side request without tools, for the auto-mode review, or for a session first seen
-mid-conversation. Any fault in a declaration refuses boot with every finding listed and no value quoted;
+mid-conversation. A faulty declaration leaves the capability off with every finding listed and no value quoted;
 `splice check-config` shows them. `splice status` lists each capability, its heads (`off` when none) and its worker.
 The thread records live in `<state>/heads/<head>/capabilities/`.
 

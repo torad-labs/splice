@@ -21,13 +21,13 @@
 // sends Claude Code's cwd, which can spell one directory two ways through a symlink.
 package splice.client.resume
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
 import splice.core.util.HandledFailures
@@ -66,7 +66,7 @@ public class SessionOwnership(
      *  hook, so a lock of the instance's own would let two hooks read the same file and each save without the other. */
     private val locks: ConcurrentHashMap<Path, Any> = ConcurrentHashMap(),
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val file: Path get() = configDir.resolve(SESSION_OWNERSHIP_FILE)
 
     /** Enter [id] as a session this head owns in [cwd]; a later record of the same id replaces the

@@ -73,20 +73,21 @@ async function withRun(state: string, output: string[]): Promise<Page> {
   run = { state, output };
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(`http://127.0.0.1:${server.port}/settings.html`);
-  await page.getByText("Version").first().click();
-  await expect(page.locator(".run h3")).toBeVisible({ timeout: 15_000 });
+  await page.locator('[data-part="splice"]').click();
+  await expect(panel(page)).toBeVisible({ timeout: 15_000 });
   return page;
 }
-const steps = (page: Page) => page.locator(".run .step");
+const panel = (page: Page) => page.locator('.lens:not([hidden]) [data-item="version"]');
+const steps = (page: Page) => panel(page).locator(".kvs.lr-sub div");
 
 test("an upgrade handing over reads Checked, Restarting, Serving, with Restarting the step under way", async () => {
   const page = await withRun("running", [...CHECKED, ROLL]);
   try {
-    await expect(steps(page)).toHaveText(["Checked", "Restarting", "Serving"]);
-    await expect(steps(page).locator(".lamp.done")).toHaveCount(1);
-    await expect(steps(page).nth(1)).not.toHaveClass(/pending/);
-    await expect(steps(page).nth(2)).toHaveClass(/pending/);
-    await expect(page.locator(".run")).not.toContainText("Waiting for running turns");
+    await expect(steps(page).locator("span")).toHaveText(["Checked", "Restarting", "Serving"]);
+    await expect(steps(page).locator("b", { hasText: "Done" })).toHaveCount(1);
+    await expect(steps(page).nth(1)).toContainText("Running");
+    await expect(steps(page).nth(2)).toContainText("Pending");
+    await expect(panel(page)).not.toContainText("Waiting for running turns");
   } finally {
     await page.close();
   }
@@ -96,9 +97,9 @@ test("a finished upgrade has every step done", async () => {
   const page = await withRun("running", [...CHECKED, ROLL]);
   try {
     run = { state: "succeeded", output: [...CHECKED, ROLL, SERVING] };
-    await expect(page.locator(".run h3")).toHaveText("Now on 0.4.1", { timeout: 10_000 });
-    await expect(steps(page)).toHaveText(["Checked", "Restarting", "Serving"]);
-    await expect(steps(page).locator(".lamp.done")).toHaveCount(3);
+    await page.evaluate('window.dispatchEvent(new Event("splice:signed-in"))');
+    await expect(steps(page).locator("b", { hasText: "Done" })).toHaveCount(3, { timeout: 10_000 });
+    await expect(steps(page).locator("span")).toHaveText(["Checked", "Restarting", "Serving"]);
   } finally {
     await page.close();
   }
@@ -107,10 +108,10 @@ test("a finished upgrade has every step done", async () => {
 test("a run that waits first for compactions it would cut shows that step, under way", async () => {
   const page = await withRun("running", [...CHECKED, ...KEPT]);
   try {
-    await expect(steps(page)).toHaveText(["Checked", "Waiting for compactions", "Restarting", "Serving"]);
-    await expect(steps(page).locator(".lamp.done")).toHaveCount(1);
-    await expect(steps(page).nth(1)).not.toHaveClass(/pending/);
-    await expect(steps(page).nth(2)).toHaveClass(/pending/);
+    await expect(steps(page).locator("span")).toHaveText(["Checked", "Waiting for compactions", "Restarting", "Serving"]);
+    await expect(steps(page).locator("b", { hasText: "Done" })).toHaveCount(1);
+    await expect(steps(page).nth(1)).toContainText("Running");
+    await expect(steps(page).nth(2)).toContainText("Pending");
   } finally {
     await page.close();
   }

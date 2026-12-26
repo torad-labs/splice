@@ -7,10 +7,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.app.auth.claude.OWN_SIGN_IN_LABEL
+import splice.accounts.OWN_SIGN_IN_LABEL
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.auth.Credentials
+import splice.desktop.ProviderLogin
 import java.io.IOException
 
 class ProviderLoginsTest {
@@ -37,7 +38,7 @@ class ProviderLoginsTest {
     private fun missing(login: ProviderLogin): String = (login as ProviderLogin.Missing).reason
 
     @Test
-    fun `a provider that forwards the caller's login with no account added says so, and never uses the person's own`() {
+    fun `a provider that forwards the caller's login needs a usable Claude login or added account`() {
         val none = read(AuthDescription(present = true, kind = "client"), forwardsCaller = true)
         val own = read(
             AuthDescription(present = true, kind = "client"),
@@ -50,11 +51,11 @@ class ProviderLoginsTest {
             labels = listOf("native:work"),
         )
 
-        val words = "no Claude account is added to it, and the door never sends your own Claude login; " +
-            "add one on splice's accounts page (`splice console`)"
+        val words = "no Claude login is available to it; sign in with Claude Code (`claude`) or " +
+            "add an account on splice's accounts page (`splice console`)"
         assertEquals(words, missing(none))
-        assertEquals(words, missing(own), "the sign-in a head forwards is the person's own, never an added account")
-        assertEquals(words, missing(native), "a login read from the person's own Claude folder is not an added account")
+        assertEquals(words, missing(own), "the sign-in a head forwards is the person's own, never a held account")
+        assertEquals(ProviderLogin.Ready, native, "a native login read from Claude Code's folder is usable read-only")
     }
 
     @Test

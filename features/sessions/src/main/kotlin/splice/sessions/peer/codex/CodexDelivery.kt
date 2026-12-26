@@ -11,10 +11,10 @@ import splice.core.util.JsonScalars
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.sessions.note.PeerWire
-import splice.sessions.peer.DeliveryStatus
-import splice.sessions.peer.PeerOutbox
-import splice.sessions.peer.PeerSender
 import splice.sessions.peer.journal.PeerJournal
+import splice.sessions.peer.store.DeliveryStatus
+import splice.sessions.peer.store.PeerOutbox
+import splice.sessions.peer.store.PeerSender
 
 // why: the journal is read 50 records at a time, as the webhook pusher reads it, so one read stays small.
 private const val CODEX_BATCH = 50
@@ -25,7 +25,7 @@ private const val CODEX_RECEIPT_DETAIL_CHARS = 200
 private const val MESSAGE_KIND = "message"
 
 /** Where a codex peer's refusals go: a receipt to the sender of the message Codex did not take. */
-public class CodexReturns(private val outbox: PeerOutbox, private val self: PeerSender) {
+internal class CodexReturns(private val outbox: PeerOutbox, private val self: PeerSender) {
     internal suspend fun receipt(record: JsonObject, status: DeliveryStatus, detail: String? = null): Boolean {
         val address = JsonScalars.str(record["from"] as? JsonObject, "address") ?: return false
         val id = JsonScalars.str(record, "id") ?: return false
@@ -34,7 +34,7 @@ public class CodexReturns(private val outbox: PeerOutbox, private val self: Peer
 }
 
 /** Hands one codex peer's journaled messages to its [thread]. */
-public class CodexDelivery(
+internal class CodexDelivery(
     private val journal: PeerJournal,
     private val thread: CodexThread,
     private val returns: CodexReturns,

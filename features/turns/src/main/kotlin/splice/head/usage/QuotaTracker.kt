@@ -15,13 +15,14 @@ import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
 import splice.core.util.WallClock
+import splice.storage.io.SecureFile
 import splice.upstream.retry.QuotaHeaderFamily
 import splice.upstream.transport.CredentialQuotaReceiver
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -40,21 +41,21 @@ public class QuotaTracker(
     private val accounts: QuotaAccountFiles? = null,
     /** Where each change in this login's reading is kept, so a reading can be read back by the hour. */
     private val history: QuotaHistory? = null,
+    /** Construction-time hooks: who to notify of a credential reading, and the record listeners. */
+    hooks: QuotaHooks = QuotaHooks(),
 ) : CredentialQuotaReceiver {
     private val codec = QuotaJson()
     private val headers = QuotaHeaders(clock)
     private val latest = AtomicReference<QuotaSnapshot?>(readFile())
     private val writes = ReentrantLock()
-    private var retired = false
+    private val retired = AtomicBoolean(false)
 
     /** Removed members retain in-flight observations in memory, but cannot recreate a deleted folder. */
     public fun retire() {
-        writes.withLock { retired = true }
+        writes.withLock { retired.set(true) }
     }
 
-    /** Bound by native-login composition. The head snapshot remains the aggregate view. */
-    @Volatile
-    public var credentialListener: CredentialQuotaListener? = null
+    private val credentialListener: CredentialQuotaListener? = hooks.credentialListener
 
     // One tracker can feed more than one route (a legacy head and the gateway's runtime for the same provider share it),
     // and each wakes its own held turns, so each registers here and none replaces another's.
@@ -66,10 +67,12 @@ public class QuotaTracker(
         allowedListeners += listener
     }
 
-    /** Hears each reading once it is kept: the login it belongs to weighs it against its plan holds, which a reading
-     *  that shows a window reset before its time ends (PlanHold.weigh). */
-    @Volatile
-    public var onRecorded: Runnable? = null
+    private val recordedListener = AtomicReference<Runnable?>(hooks.onRecorded)
+
+    /** Hears each reading once it is kept: a login weighs it against its plan holds (PlanHold.weigh). */
+    public fun onRecorded(listener: Runnable) {
+        recordedListener.set(listener)
+    }
 
     public fun snapshot(): QuotaSnapshot? = latest.get()
 
@@ -90,7 +93,7 @@ public class QuotaTracker(
         if (wasFull && nowAllowed) {
             allowedListeners.forEach(Runnable::run)
         }
-        onRecorded?.run()
+        recordedListener.get()?.run()
     }
 
     private fun keep(snapshot: QuotaSnapshot) {
@@ -99,7 +102,7 @@ public class QuotaTracker(
         val text = codec.encode(snapshot, named?.first)
         val targets = listOfNotNull(file, named?.second)
         writes.withLock {
-            if (!retired) {
+            if (!retired.get()) {
                 targets.forEach { target ->
                     Cancellables.runCatchingCancellable { SecureFile.writeAtomic0600(target, text) }
                         .onFailure { log("[quota] $target write FAILED (${SafeFailureText.render(it)})\n") }
@@ -163,3 +166,9 @@ public class QuotaTracker(
             null
         }
 }
+
+/** Construction-time hooks on a [QuotaTracker]: a credential reading listener and any record listeners. */
+public data class QuotaHooks(
+    public val credentialListener: CredentialQuotaListener? = null,
+    public val onRecorded: Runnable? = null,
+)

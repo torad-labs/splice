@@ -41,4 +41,4 @@ internal class CodeModeJsonCursor(val source: String) {
     }
 }
 
-private const val JSON_WHITESPACE = " \r\n\t"
+internal const val JSON_WHITESPACE = " \r\n\t"

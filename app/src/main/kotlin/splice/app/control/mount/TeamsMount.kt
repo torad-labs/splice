@@ -9,33 +9,28 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import splice.app.control.ConsolePorts
 import splice.app.control.ManagedHead
-import splice.core.config.UserHome
-import splice.core.util.JsonScalars
+import splice.app.control.SessionPorts
 import splice.sessions.end.SessionEnd
 import splice.sessions.end.TeamEnd
 import splice.sessions.http.ActivitySource
 import splice.sessions.http.ProjectAt
 import splice.sessions.http.ProjectLookup
 import splice.sessions.http.ProjectOf
-import splice.sessions.http.SentTextSource
-import splice.sessions.http.TeamScreen
-import splice.sessions.http.TeamSource
-import splice.sessions.http.TeamStart
-import splice.sessions.http.TeamsRoutes
+import splice.sessions.http.teams.SentTextSource
+import splice.sessions.http.teams.TeamScreen
+import splice.sessions.http.teams.TeamSource
+import splice.sessions.http.teams.TeamStart
+import splice.sessions.http.teams.TeamsRoutes
 import splice.sessions.registry.SessionSource
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessWaiter
 
-/** Registered only when a session registry is wired, as the team routes always were. [ports] is read at CALL
- *  time: ControlPlane assigns the activity and team stores after construction. */
 internal class TeamsMount(
     wiring: SessionsWiring,
     sessions: SessionSource?,
     heads: Map<String, ManagedHead>,
-    ports: ConsolePorts,
+    ports: SessionPorts,
     private val guard: ControlGuard,
 ) {
     private val blockingIo = ProcessDispatchers().io()
@@ -51,8 +46,6 @@ internal class TeamsMount(
         )
     }
 
-    /** Starting and stopping a member: the terminal and the team store are read per call, so a daemon that
-     *  wires them after this mount is constructed still serves them (the [ports] rule). */
     private val starts = TeamStart(
         teams = TeamSource { ports.teams },
         drive = wiring.drive,
@@ -61,7 +54,7 @@ internal class TeamsMount(
         arrival = RegistryArrival(sessions, ProcessWaiter()),
         // the recorded listing, so a member that registered and ended is an ended row, not one that never registered
         registry = wiring.listed,
-        home = UserHome.dir(),
+        home = wiring.home,
     )
 
     /** End all: every started member ended as its own End would, armed by what any would lose (TeamEnd). */
@@ -133,12 +126,7 @@ internal class TeamsMount(
             guard.guarded(call) { starts.stop(id(call), slot(call)).send(call) }
         }
         route.post("/api/teams/{id}/slots/{slot}/answer") {
-            guard.guarded(call) {
-                // the label is the words the page drew under the click, so a screen that changed is refused
-                val body = call.receiveText()
-                val label = JsonScalars.objectOrNull(Json, body)?.let { JsonScalars.str(it, "label") }
-                starts.answer(id(call), slot(call), choice(body), label).send(call)
-            }
+            guard.guarded(call) { starts.answerJson(id(call), slot(call), call.receiveText()).send(call) }
         }
         // The choices a member is showing, as its own client drew them (ScreenChoices): the card draws Allow /
         // Always allow / Deny because they are on the screen, never because splice keeps a list of them.
@@ -150,10 +138,4 @@ internal class TeamsMount(
     private fun id(call: ApplicationCall): String = call.parameters["id"].orEmpty()
 
     private fun slot(call: ApplicationCall): String = call.parameters["slot"].orEmpty()
-
-    /** The numbered choice a body names. A body that names none answers 0, which the route refuses in words. */
-    private fun choice(body: String): Int {
-        val asked = JsonScalars.objectOrNull(Json, body) ?: return 0
-        return JsonScalars.long(asked, "choice")?.toInt() ?: 0
-    }
 }

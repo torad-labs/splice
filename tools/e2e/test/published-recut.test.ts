@@ -9,7 +9,7 @@
 // /health pid, the instrumentation status (process_id, identity.build) and the jar the process holds open. A saved seatd
 // is launched directly, and which one ran is read from the process, never from the path it was started by.
 //
-// Recipe, on a machine that can build (on-mac, on-box), from the checkout:
+// Recipe, on a machine that can build, from the checkout:
 //   ./gradlew :app:shadowJar
 //   SPLICE_RECUT_BASE_JAR=$PWD/app/build/libs/app-all.jar bun test tools/e2e/test/published-recut.test.ts
 // Without the variable, the stand-in daemon and seatd tests below still run, and the flow is skipped.
@@ -160,7 +160,7 @@ async function recut(original: Bundle, candidate: Bundle) {
       const { bin, share, work } = sb.box;
       const env = () => sb.env({ SPLICE_CONFIG: sb.configFile, E2E_MOCK_KEY: "fixture", SPLICE_JAR: "", SPLICE_SHIM: "", GH_TOKEN: "", GITHUB_TOKEN: "",
         GH_CONFIG_DIR: join(sb.box.home, ".config/gh"), SPLICE_RELEASE_BASE_URL: versionUrl });
-      const run = (argv: string[]) => runQuiet(argv, { cwd: work, env: env(), timeoutMs: 120_000 });
+      const run = (argv: string[]) => runQuiet(argv, { cwd: work, env: env() });
       const update = () => run(["bash", "-c", 'bash -s < "$1"', "bash", join(candidate.dir, "install.sh")]);
       const running: Launched[] = [];
       const serving = (notPid?: number) => awaitServing(sb.controlPort, sb.state, notPid);
@@ -197,7 +197,9 @@ async function recut(original: Bundle, candidate: Bundle) {
       };
       try {
         sb.seedMinimalProviderTopology();
-        const start = await runPty(["bash", join(original.dir, "install.sh")], { cwd: work, env: env(),
+        const initial = env();
+        if (original.rehearsal) initial.SPLICE_SEATD = consent ? "yes" : "no";
+        const start = await runPty(["bash", join(original.dir, "install.sh")], { cwd: work, env: initial,
           trailingReplies: [{ match: "Install seatd? [y/N] ", reply: consent ? "y\n" : "n\n" },
             { match: "continue installing using verified SHA-256? [Y/n] ", reply: "y\n" },
             { match: /run that now to install [^?]+\? \[y\/N\] /, reply: "n\n" },
@@ -418,8 +420,10 @@ test.skipIf(!procEvidence)("a saved seatd launched directly shows which build ra
     const here = join(dir, build);
     mkdirSync(here);
     const fixture = seatdFixture(repoRoot, here, build);
-    const asset = fixture.pin.platforms[currentSeatdPlatform()].asset;
-    archives.set(build, { archive: join(fixture.upstream, asset), exe: await executableDigest(join(fixture.upstream, asset), `seatd-0.1.0-${currentSeatdPlatform()}/seatd`) });
+    const platform = currentSeatdPlatform();
+    const archive = join(fixture.upstream, fixture.pin.platforms[platform].asset);
+    const exe = await executableDigest(archive, `seatd-${fixture.pin.version}-${platform}/seatd`);
+    archives.set(build, { archive, exe });
   }
   expect(archives.get("original")!.exe).not.toBe(archives.get("candidate")!.exe);
   const unpack = (build: string, to: string) => {

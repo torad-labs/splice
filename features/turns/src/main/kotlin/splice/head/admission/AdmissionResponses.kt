@@ -32,7 +32,7 @@ import splice.core.perf.OutcomeTags
 import splice.core.wire.ErrorEnvelope
 import splice.core.wire.HttpStatus
 import splice.core.wire.SHOULD_RETRY_HEADER
-import splice.head.turn.delivery.CollectedReply
+import splice.head.turn.CollectedReply
 import splice.http.ingress.IngressErrorBody
 
 /** Shared pre-turn HTTP bodies: what was declined, said in [voice]'s line (failure-handling slice 2), in the envelope
@@ -115,7 +115,7 @@ internal class AdmissionResponses(private val voice: HeadVoice) {
     /** The refusal of a request that reaches a head that is stopping: its connection is closed with no HTTP answer.
      *  Claude Code 2.1.312 moves a session with a fallback model onto it after three overloaded answers in a row, and
      *  at once after any other 5xx, but never on a connection error, which it retries up to ten times; that retry opens
-     *  a new connection and reaches the next daemon (Eli, Oct 28: restart drains moved Haiku and Sonnet sessions onto
+     *  a new connection and reaches the next daemon (Oct 28: restart drains moved Haiku and Sonnet sessions onto
      *  their Opus fallbacks). Nothing went upstream for the request, so nothing is lost or done twice. Every head runs
      *  on Netty; an engine with no connection to drop, such as Ktor's test engine, still answers the stopping 529. */
     suspend fun respondStopping(call: ApplicationCall) {

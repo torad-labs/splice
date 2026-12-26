@@ -1,10 +1,11 @@
 // NEW: strict schema response text is the caller's StructuredOutput input, not a prose answer.
 package splice.dialect.responses.stream
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import splice.dialect.responses.ResponsesStrictSchema
 import splice.dialect.responses.ResponsesTurnState
-import splice.dialect.responses.schema.ResponsesStrictSchema
+import splice.upstream.sse.ToolInputJson
+import splice.upstream.sse.ToolInputParse
 import splice.upstream.sse.WireSink
 import java.util.UUID
 
@@ -23,24 +24,28 @@ internal class ResponsesSchemaOutput(
             return
         }
         val text = state.textBuf.toString()
-        val invalid = ResponsesFrameParse().invalidToolArgsReason(text)
-            ?: if (Json.parseToJsonElement(text) is JsonObject) null else "structured tool input is not an object"
-        if (invalid != null) {
-            state.toolArgsInvalid = invalid
-        } else {
-            // A wire id identifies this translated tool call, never an invented upstream call or cache key.
-            val block = sink.openTool("toolu_schema_${UUID.randomUUID()}", toolName)
-            sink.inputJsonDelta(block, input(text))
-            sink.closeBlock(block)
-            state.hasToolUse = true
-            state.schemaToolEmitted = true
+        when (val parsed = ToolInputJson.parse(text, "responses.tool_args_json")) {
+            is ToolInputParse.Invalid -> state.toolArgsInvalid = parsed.reason
+            is ToolInputParse.Valid -> {
+                val obj = parsed.value as? JsonObject
+                if (obj == null) {
+                    state.toolArgsInvalid = "structured tool input is not an object"
+                } else {
+                    // A wire id identifies this translated tool call, never an invented upstream call or cache key.
+                    val block = sink.openTool("toolu_schema_${UUID.randomUUID()}", toolName)
+                    sink.inputJsonDelta(block, input(text, obj))
+                    sink.closeBlock(block)
+                    state.hasToolUse = true
+                    state.schemaToolEmitted = true
+                }
+            }
         }
     }
 
     /** The tool input for [text]: brought back to the caller's schema when the backend answered a stricter form. */
-    private fun input(text: String): String {
+    private fun input(text: String, parsed: JsonObject): String {
         val schema = answerSchema ?: return text
-        return ResponsesStrictSchema.restore(Json.parseToJsonElement(text), schema).toString()
+        return ResponsesStrictSchema.restore(parsed, schema).toString()
     }
 
     /** A cancelled/failed sink cannot turn buffered schema text into a clean completion without delivering its tool. */

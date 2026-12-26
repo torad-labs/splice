@@ -1,5 +1,5 @@
-// PUT /api/topology refuses a changed system_prompt_file a turn could not read, in words naming why, and
-// splice.toml is byte-identical after it. Console walk of V4-348 on bb54736ea:
+// PUT /api/topology refuses a head's or provider's changed system_prompt_file a turn could not read, in words
+// naming why, and splice.toml is byte-identical after it. Console walk of V4-348 on bb54736ea:
 // the preview showed a refusal, Save wrote `system_prompt_file = "<missing path>"` anyway and dropped the
 // head's system_prompt. The real loader parses every candidate, so a refusal here is the route's, never a
 // stub's.
@@ -20,10 +20,10 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.topology.TopologyParse
-import splice.core.topology.TopologyWriter
-import splice.core.topology.TopologyWriterSource
 import splice.topology.TopologyLoader
+import splice.topology.TopologyParse
+import splice.topology.TopologyWriter
+import splice.topology.TopologyWriterSource
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -154,6 +154,24 @@ class InstructionWriteCheckTest {
         val written = Files.readString(file)
         assertTrue(written.contains("system_prompt_file = \"good.md\""), written)
         assertFalse(written.contains("keep this standing prompt"), written)
+    }
+
+    /** The gateway serves a provider's own prompt, so its file is held to the same check as a head's. */
+    @Test
+    fun `a provider's missing instruction file is refused on the provider`() {
+        val routes = routes(BASE)
+        val topology = Json.parseToJsonElement(routes.read().body).jsonObject.getValue("topology").jsonObject
+        val providers = topology.getValue("providers").jsonObject
+        val provider =
+            JsonObject(providers.getValue("ex").jsonObject + (SYSTEM_PROMPT_FILE to JsonPrimitive("gone.md")))
+        val updated = JsonObject(topology + ("providers" to JsonObject(providers + ("ex" to provider))))
+        val reply = routes.write(buildJsonObject { put("topology", updated) }.toString())
+        val answer = Json.parseToJsonElement(reply.body).jsonObject
+        assertFalse(answer.getValue("ok").jsonPrimitive.boolean, reply.body)
+        val finding = answer.getValue("findings").jsonArray.single().jsonObject
+        assertEquals("providers.ex.system_prompt_file", finding.getValue("path").jsonPrimitive.content)
+        assertEquals("instruction file does not exist", finding.getValue("message").jsonPrimitive.content)
+        assertEquals(BASE, Files.readString(file))
     }
 
     @Test

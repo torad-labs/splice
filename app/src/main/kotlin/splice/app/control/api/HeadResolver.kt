@@ -19,7 +19,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import splice.app.control.ManagedHead
 import splice.app.provider.ServedTargets
 import splice.core.topology.TopologyMessages
-import splice.heads.HeadStatus
+import splice.lifecycle.heads.HeadStatus
 
 internal class HeadResolver(
     private val heads: Map<String, ManagedHead>,
@@ -70,6 +70,10 @@ internal class HeadResolver(
             else -> byLabel.single()
         }
     }
+
+    /** Wire taps are addressed by the route layer even when both routes share the same books. */
+    fun wireTarget(name: String): ManagedHead? =
+        served().firstOrNull { it.configLayer == name }?.managed ?: headByName(name).firstOrNull()
 
     /** Whether [managed] is a provider the gateway serves rather than one of the heads. */
     fun isServed(managed: ManagedHead): Boolean = heads[managed.head.key] !== managed

@@ -5,28 +5,13 @@ import splice.core.model.ModelCatalog
 import splice.core.model.TurnPrice
 import splice.core.perf.PerfKeys
 import splice.core.server.ServedTokens
+import splice.core.server.StreamEdit
+import splice.core.server.WholeAnswer
+import splice.core.server.WholeEdit
 import splice.dialect.chat.ChatPassthrough
 import splice.dialect.chat.PassedChatStream
-import splice.server.ChatAsk
-import splice.server.ChatEndpoint
-import splice.server.ChatServer
-import splice.share.StreamEdit
-import splice.share.WholeAnswer
-import splice.share.WholeEdit
-import java.util.concurrent.ConcurrentHashMap
-
-/** The provider's native endpoint, paired with the same live model catalog its runtime reads. */
-internal data class NativeChatProvider(val endpoint: ChatEndpoint, val catalog: ModelCatalog)
-
-internal class NativeChatProviders {
-    private val providers = ConcurrentHashMap<String, NativeChatProvider>()
-
-    fun register(key: String, provider: NativeChatProvider) {
-        providers[key] = provider
-    }
-
-    operator fun get(key: String): NativeChatProvider? = providers[key]
-}
+import splice.server.relay.ChatAsk
+import splice.server.relay.ChatServer
 
 /** Prices a native Chat turn at the catalog of the scope that served it. */
 internal class DaemonTurnPricing {

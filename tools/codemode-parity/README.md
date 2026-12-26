@@ -8,8 +8,8 @@ command, even when their saved status is `QUALIFIED`. The current command writes
 It discovers CodeMode crates and modules across the reference tree and parses
 CodeMode-bearing consumers, Rust functions/types/fields/variants, embedded MCP
 TypeScript types/fields, JavaScript helpers and all protobuf RPC/schema members.
-`current-inventory.json` seals their source hashes and complete denominator.
-`current-dispositions.json` must contain exactly the generated unit set, with each
+`current-inventory.json.gz` seals their source hashes and complete denominator.
+`current-dispositions.json.gz` must contain exactly the generated unit set, with each
 unit's body hash and ownership/file-scope hash. Regeneration preserves only an
 already reviewed, byte-identical mapping. New helpers, changed function branches,
 changed ownership, and changed containing files become unsupported until reviewed.
@@ -70,10 +70,17 @@ bun tools/codemode-parity inventory-check
 bun tools/codemode-parity qualify-current \
   --java /absolute/java \
   --candidate-jar /absolute/candidate/splice.jar \
+  --probe-jar /absolute/candidate/codemode-probes.jar \
   --candidate-host /absolute/candidate/codex-code-mode-host \
   --baseline-jar /absolute/frozen-baseline/splice.jar \
   --evidence /absolute/current-artifacts
 ```
+
+`CODEX_REFERENCE_REPO` must name a Codex clone for this command, because the historical
+formatter reads an older revision that no release tag points to. The clone needs both
+`sourceRevision` in `contract.json` and `sourceRevision` in `current-reference.json`.
+The interactive scenarios run the installed Claude Code version that `interactive-gateway.ts`
+names. They see only `/usr/bin`, `/bin` and Java's folder on `PATH`.
 
 Compiler-backed source selection is explicit: add
 `--compiler-bindings /absolute/reviewed-proof-manifest.json` to inventory generation,
@@ -91,7 +98,7 @@ The current qualifier reruns the frozen regression floor against the current
 reference and adds source-based core/schema/description/BM25 comparisons and
 current protocol discriminators. The historical formatter remains an explicit
 old-source regression; the supplemental core verifier executes the current
-header, response adapter, image policy and truncation source. Its Rust dependencies
+header, response adapter, image policy, truncation and audio pricing source. Its Rust dependencies
 are locked and compiled offline with Rust 1.99.1, matching the official binary's
 compiler commit. A missing toolchain bootstraps through rustup without changing
 the user's default. Original Snowball vocabulary, Unicode and word-boundary inputs and all
@@ -101,12 +108,40 @@ verified native identities on other packaged targets are separate claims.
 Normal gate tests validate the verifier mechanism; their green result does not
 qualify the product.
 
-The explicit ledger currently contains 70 source functions reached by 412 unique
-base oracle inputs (432 vectors included 20 identical inputs), 1,264 native-owned
-declarations, and 1,278 context/accounting units. It leaves 2,232 declarations unlinked. These are completeness blockers,
-including conservative shared helper/type census entries that still require a
-source applicability decision. They must be resolved with a concrete witness or
-an explicit source predicate; the earlier path-family assignments do not count.
+The 0.179 ledger lists 35,553 source units. 633 are compared with Splice through named
+mandatory cases, 927 belong to the packaged host, and 33,993 are context that a source
+predicate excludes. None is unreviewed and no reference is unresolved. Either would be a
+completeness blocker for `inventory-check` and `qualify-current`. Each unit needs a
+concrete witness or an explicit source predicate; a path or file name is not one.
+
+A reviewed exclusion can name the functions its unit is reached through (`through` in
+`current-context.json.gz`), for example the approval review that Codex runs before its own
+sub-agent tools. `current-reached-through.ts` then checks every recorded reference: if CodeMode
+code reaches the unit by any route that passes none of them, the exclusion no longer applies
+and the unit counts as unreviewed. The rule only limits what a reviewed reason may claim.
+It excludes nothing itself.
+
+Known differences from Codex 0.179:
+
+- Codex asks its local script host to truncate output by default, and Splice truncates it
+  itself. The Claude client runs a script's tools between requests, so one answer can join
+  several observations of a cell, and Splice truncates once, after joining. Up to the host's
+  limits for one observation (1 MiB of text, 8 MiB of images, 62 MiB of audio) both give the
+  same text. Above them Codex drops the rest and adds a note about the loss; Splice does not.
+- Codex cuts a recorded result at the limit in the model's catalog entry. Splice uses 12,000
+  tokens for every model, which is what the entry gives for every model of Codex 0.179 and of
+  OpenAI's list on 22 December 2026.
+- `exec` sent as a function call, or `wait` as a custom tool call, ends the turn in Codex.
+  Splice answers with an argument error and the turn goes on.
+- Codex puts an ID of its own on each output item. Splice sends the outputs without one.
+- If OpenAI turned on `code_mode_all_tools_schema`, Codex would describe a script's tools in
+  another format. Splice does not read that setting.
+- Codex replaces a sound in a result with a short note when its format is unknown, its data is broken
+  or it is larger than 50 MiB. Splice sends it to OpenAI unchanged.
+- On a head without Code Mode, a custom tool call that the model was not offered still ends the turn.
+- `tool_search` puts the tools a query names, or whose names have all its words, before the rest, and finds them where
+  Codex's index does not hold the name: a search for `report` starts with `mcp__desk__report`, where Codex can start with
+  a tool that only describes a report. It also asks a client that has a tool search of its own, and joins the two answers.
 
 Candidate conformance runs before installation and exits successfully as
 `CANDIDATE_CONFORMANT` only after every candidate proof passes. Its sealed receipt
@@ -141,7 +176,8 @@ production formatter. Typed-content persistence through the provider is another
 required dimension. `audio-cases.ts` compiles the untouched upstream audio,
 cache and string modules against Symphonia 0.6 and generates real WAV, MP3, M4A,
 Ogg and WebM samples with ffmpeg. It compares exact native token estimates at
-keep/drop boundaries, including fragmented MP4, chained Ogg and zero cost.
+keep/drop boundaries, including chained Ogg and zero cost. For the current reference it
+adds fragmented and lossless MP4, piped and ADPCM WAV, Vorbis WebM and live Opus WebM.
 
 Execute the production candidate adapter and native oracle together with:
 
@@ -150,12 +186,15 @@ bun tools/codemode-parity qualify \
   --java /absolute/java \
   --reference-host /absolute/reference/codex-code-mode-host \
   --candidate-jar /absolute/candidate/splice.jar \
+  --probe-jar /absolute/candidate/codemode-probes.jar \
   --candidate-host /absolute/candidate/codex-code-mode-host \
   --baseline-jar /absolute/frozen-baseline/splice.jar \
   --evidence /absolute/artifacts
 ```
 
-The adapter runs through `splice.app.MainKt --internal-code-mode-parity` in the candidate jar.
+The adapter runs through `splice.codemode.probes.CodeModeProbeMainKt` in the separate
+`codemode-probes.jar`, laid beside the candidate fat jar on the classpath. Production
+classes load only from the candidate jar and probe classes only from the runner jar.
 It speaks host protocol V1 over little-endian length-prefixed JSON and exercises
 the production runtime. Its first argument is the expected native executable;
 the production packaged resolver chooses the actual executable. The harness
@@ -177,6 +216,12 @@ Read callbacks and preserved results. Gateway probes separately distinguish
 acknowledged replay from unknown reasoning and reject an unaccepted cleared
 result as authority. These are independent checks; a passing client flow does
 not prove that an older history bug was reproduced.
+
+The production candidate jar carries code mode's pinned native host and no legacy GraalJS runtime
+entries; `packaging.native-host` enforces their absence. The baseline jar is the frozen pre-removal
+release named in `reference-lock.json` and still carries the legacy GraalJS worker this historical
+comparison spawns. For development, `:app:codeModeReferenceTest` runs the legacy worker suite against
+a non-shipping reference jar assembled from `:integrations-codemode`; production never loads it.
 
 Run the harness guard tests with `bun test tools/codemode-parity`. The normal
 push gate runs the same whole directory, including guards against incomplete

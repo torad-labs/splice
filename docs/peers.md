@@ -71,7 +71,7 @@ same live local process. An incomplete, stale or reused-pid tuple is refused bef
 A name is 2 to 32 characters: a lowercase letter, then lowercase letters, digits or `-`. These names are
 reserved: `system`, `user`, `operator`, `human`, `assistant`, `claude`, `anthropic`, `splice` and `splice-console`.
 To reserve more, such as an inbox of your own that no peer should pose as, list them under `[daemon]` in `splice.toml`
-(`reserved_peer_names = ["inbox"]`) and restart splice. Each must itself be a peer name, or splice refuses to boot. A
+(`reserved_peer_names = ["inbox"]`) and restart splice. Each must itself be a peer name, or splice warns at startup. A
 name a running session or another peer already carries is refused. There is no cap on how many peers a user may register.
 
 Options:
@@ -117,6 +117,22 @@ reply. Nothing in the request can change them.
 `splice peer status` shows the send's outcome, then a receipt if one came back. A Claude Code recipient sends a
 receipt only when it holds, expires or drops a message, so the usual answer is `no problem reported`.
 
+`held` means the message waits for the recipient. It is the one receipt another one follows: `status` shows `held`
+until the message's end is known, and then `delivered`, or why it was lost.
+
+### When the recipient is answering
+
+A Desktop Antigravity session (`splice desktop acp`) takes a message between answers. One that comes while it answers
+waits, and its sender gets `held` at once. When the answer ends, the waiting messages go to the session in the order
+they came, each one after the answer to the one before it.
+
+- There is no time limit on waiting while the session runs.
+- What the person types is not kept waiting. It joins the answer under way at once, as it always did, and goes before
+  any message that still waits. Pressing Stop ends the answer, and the next waiting message then starts.
+- At most 100 messages wait for one session. The next one gets `refused` at once, with that reason.
+- A message is lost only when the session ends, agy ends, or the person moves the session to a Claude model before the
+  message's turn came. Its sender then gets `dropped` with the reason.
+
 `splice peer status --as gary <msgId> --json` prints the same record as one line of JSON: the message id, its
 target, when it went, the outcome, and the receipt, or `null` when none came back. The target is the session the
 send resolved to, as `{"name","sessionId"}`, the same pair the send answered with, so a program matches it by
@@ -152,6 +168,123 @@ owner-bound peer owned by an ancestor process in `<settings dir>/peers/`, and fi
 always read from its file and sent as a bearer header, never appearing in the command line or output. Desktop Antigravity (`splice desktop acp`) auto-registers an owner-bound `nativeInbox` peer (reusing its own UDS inbox
 socket without spawning a duplicate `peer-host` helper) and exports `SPLICE_PEER_NAME` and `SPLICE_PEER_KEY_FILE` into
 `agy` automatically.
+
+## Message a session on another machine
+
+With `splice share on` on both machines, a session on one of your machines can message a session or peer on another
+of them over Tailscale. Address it as `<peer>@<machine>`, where `<machine>` is the other machine's Tailscale name (its
+MagicDNS short name, as `tailscale status` shows it):
+
+```
+splice peer send --as gary walk-a@build-box "is the build green?"     # as the peer gary on this machine
+splice peer send walk-a@build-box "is the build green?"               # from a shell: arrives as shell@laptop
+splice peer list --machine build-box                                  # the sessions build-box takes messages for
+```
+
+The session on build-box sees the message as from `gary`, or as from `gary@laptop` when a session on build-box has that
+name too. A send from a shell with no peer bound and no `--as` arrives as `shell@laptop`. It replies the same way:
+`splice peer send gary "green"`. A target naming this machine is an ordinary local send.
+
+- **The sending side.** A bound peer's send goes through this machine's daemon, which checks the peer's `sendTo` (it
+  must hold `*` or the whole address, `walk-a@build-box`) and its send rate, then posts to build-box's share listener
+  with `from` set to the peer's own name, never anything the request says. A send from a shell goes straight to
+  build-box with no `from`. The machine name must resolve to a tailnet address (100.64.0.0/10 or fd7a:115c:a1e0::/48):
+  a name that resolves anywhere else is refused before anything is sent. A machine that does not answer is
+  `unavailable` (503), and the reason says so when the message went out and may have arrived; its own
+  refusals (404 for no such session, 409, 413, 429) are passed back as it gave them.
+- **The receiving side.** The share listener answers `POST /peers/send` and `GET /peers` only to a caller on this
+  machine's tailnet that `tailscale whois` names as an untagged node of the same Tailscale user as this machine.
+  Another user's node shared into the tailnet, a tagged node, a LAN address, a browser page, or a machine where the
+  `tailscale` CLI is missing or not logged in is refused with 403 and a sentence saying why. The message is then
+  resolved and delivered exactly as a local send is, under the sender's rate (20 at once, 60 a minute per
+  `<from>@<machine>`), with the same text limit and the same `id` rules. It never goes through seatd.
+- **What another machine can read.** `GET /peers` gives each peer's and seat's `name`, `displayName`, `seat`, `alive`
+  and `transport`, and each plain Claude Code session's `name`, `sessionId`, `alive`, `transport` and
+  `"source": "session"` ([below](#sessions-on-your-other-machines)); nothing else: no socket, key, pid, path, working
+  folder, scope or webhook.
+- **No reply socket.** The frame of a shell's message names no `from` address on this machine, so a reply or receipt
+  cannot be sent back over the socket. If the message is lost later, the shell cannot be told, and the log on the
+  receiving machine says so. (A named sender on one of your machines has a stand-in here, below: a reply to it goes
+  back over the socket, and it is told [when its message is lost](#when-a-message-is-lost).)
+
+## Sessions on your other machines
+
+With `splice share on` on your machines, the sessions on all of them show up and are messaged as if they ran on the
+one you are at. Nothing names the other machine unless two sessions share a name:
+
+```
+splice peer list                              # this machine's sessions, then walk-b, which runs on build-box
+splice peer send walk-b "is the build green?" # nothing here is walk-b, so it goes to build-box
+splice peer send "can we please check the storage" "it is at 91%"   # a Claude Desktop session on laptop
+```
+
+- **Which sessions.** Each machine lists its named peers and its seats, and also its plain Claude Code sessions: every
+  live session in Claude Code's session registry with an inbox socket of its own, Claude Desktop's Code-tab sessions
+  included, that no peer or seat already stands for. A plain session is listed under its session name, free text
+  with spaces and all (its short session id, the first 8 characters, when it has none or one that cannot be shown: a
+  name holding a quote, `<`, `>`, `@` or a control character, or longer than 128 characters). On the wire it also
+  carries its session id, and a message to it names that id, so it reaches that one session even where two share a
+  name. Two plain sessions of one name on one machine are listed as `<short id>@<machine>` each.
+- **Which machines.** Tailscale's own list (`tailscale status --json`): every node that is online, untagged and
+  logged in as the same Tailscale user as this one. An offline node, a tagged server, and another person's node
+  shared into the tailnet are never asked. Each is asked for its `GET /peers` in parallel, at most every 10 seconds,
+  with 1.5 seconds to answer; one that does not answer adds nothing and is not logged.
+- **Listing.** `splice peer list`, `GET /api/peers` and the `list_peers` MCP tool give the other machines' live
+  sessions as ordinary rows under their plain names. The JSON row carries `machine` and `source: "tailnet"`, and
+  never a socket, key, pid or scope; the human line does not show the machine. Only when a name is taken here, or on
+  two of the other machines, is the other machine's session listed as `<name>@<machine>`.
+- **Sending by a plain name.** `splice peer send <name>`, `POST /api/peers/self/send` and `send_peer_message` resolve
+  the name on this machine first, so a session here always wins. When nothing here answers to it, the other machines'
+  lists are read (asked again at once when the name is not in them): one session with that name gets the message over
+  the tailnet, exactly as `<name>@<machine>` would; two or more is 409, with each `<name>@<machine>` to choose from in
+  `choices`; none is the 404 it always was. A bound peer's `sendTo` applies to the plain name (or the whole address).
+  `<name>@<machine>` still works, and `splice peer list --machine` still asks one machine.
+- **Who it is from.** The session that receives a message sees the sender's plain name, unless a session on its own
+  machine has that name too; then it sees `<name>@<machine>`. A plain Claude Code session that writes through a
+  stand-in is shown by its session name, as it is listed, not as `shell`: its message carries `from`, its session
+  name, with `fromSession`, its session id, and the receiving machine accepts such a name only beside a well-formed
+  session id and only when an envelope can carry it as written. A send from a shell, or a CLI send from an unbound
+  session, still arrives as `shell@<machine>`. The sender is listed on the receiving machine from that moment, a plain
+  session by its id, so a reply by the name it was shown, or through its stand-in, goes back to that one session.
+- **In Claude Code's own tools.** For each live session on another machine the daemon keeps a stand-in in Claude
+  Code's session registry (`~/.claude/sessions`), under the name the lists show, with an inbox socket of its own. So
+  Claude Code's `ListAgents` lists the remote session, and `SendMessage` to it is sent on over the tailnet, as from
+  the session that wrote it and within that session's `sendTo` if it is a registered peer. A message from a session on
+  another machine names its stand-in as `from`, so a native reply goes back the same way. A stand-in is marked
+  (`spliceStandIn`) so splice itself never lists, resolves, or shares it with another machine; there is never one for
+  a session of this machine; at most 256 exist at once; and one whose session or machine goes away is removed, record,
+  socket and anchor process, once no message it carried [is held here](#when-a-message-is-lost), as they all are when
+  the daemon stops.
+- **No loops.** A machine's `GET /peers` lists only its own sessions: never another machine's, and never a stand-in
+  (splice's registry read skips every record marked `spliceStandIn`, so none is listed as a plain session).
+
+### When a message is lost
+
+A send to a session on another machine answers as soon as that machine took the message. If the message is lost after
+that, the session that wrote it is told, in one line:
+
+```
+Your message to walk-b was not delivered (dropped: the session ended before it took this message). It was message 3f0c8a52-6d1e-4b7a-9c25-1e8f4a7b0d93 and began: "is the build green?"
+```
+
+- **Which way it goes.** The receipt for the lost message (`dropped`, `refused`, `denied` or `expired`) comes to the
+  writer's stand-in on the receiving machine, and that machine sends the line to the writer over the ordinary
+  `POST /peers/send`. `held` and `delivered` are not passed on. `splice peer status` on the writer's machine keeps
+  saying `accepted`: the line is a message, not a receipt.
+- **It cannot loop.** The line names no sender, so it arrives as from `shell@<machine>` and brings no receipt back. A
+  line that is itself lost is only logged.
+- **When it cannot be sent.** A shell has no inbox, so nothing can be sent to it. A writer whose machine is offline at
+  that moment is not told later. Splice remembers the last 4,096 messages it carried this way, and forgets them when
+  the daemon restarts. In each case the log of the receiving machine says that the writer could not be told, except
+  after a restart, when the recipient's own log says that its receipt could not be sent.
+- **The stand-in stays.** While a session here holds a message, the stand-in of its writer keeps its socket, also when
+  the writer is listed under another name. When its machine stops listing the writer, the stand-in leaves the lists but
+  still takes the receipt, and passes a loss on. Only when 256 stand-ins exist and a new one is needed does one that is
+  on no list give way, and then the recipient's own log says that its receipt could not be sent.
+- **The other way.** A message written to a stand-in with Claude Code's `SendMessage` that the other machine refuses gets
+  its writer a `refused` receipt with the reason, and one that never left this machine gets `dropped`. If it was sent
+  and no proper answer came back, for example within 10 seconds, the receipt is `unconfirmed`: the message may have
+  arrived, so look before sending it again.
 
 ## Push each message to a webhook
 
@@ -386,3 +519,19 @@ Here is what Splice does guarantee:
 
 So `check: registered` tells you the address belongs to a live session. It does not prove which process wrote
 the message.
+
+### Across machines
+
+A message from another machine (`<peer>@<machine>`) crosses a second boundary: **the Tailscale user**. The receiving
+machine trusts Tailscale's answer to `tailscale whois` for the caller's address, and admits only an untagged node of
+its own Tailscale user. Tailscale's WireGuard encrypts and authenticates the traffic between the two machines; the HTTP
+on top of it carries no key of its own.
+
+- **The machine name is Tailscale's.** The `@<machine>` a recipient sees is the name Tailscale gives the caller's node,
+  never one taken from the request.
+- **The peer name is the other machine's claim.** The `from` in front of the `@` is whatever that machine's splice
+  says sent it, checked only for the shape of a peer name (or, beside a `fromSession`, for the shape of a session name
+  and id). Any process of your Tailscale user on that machine can send as `anything@that-machine`. Treat it as you
+  treat a same-user process here: a label, not a proof.
+- **Nothing reaches other users.** A node another user shared into your tailnet, or a tagged server, is refused even
+  when it can reach the port.

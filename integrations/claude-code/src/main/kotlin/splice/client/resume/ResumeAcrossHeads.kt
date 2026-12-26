@@ -53,11 +53,11 @@ package splice.client.resume
 import splice.client.Keys
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
-import splice.core.util.DirectoryListing
-import splice.core.util.FilesListing
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.storage.io.DirectoryListing
+import splice.storage.io.FilesListing
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS

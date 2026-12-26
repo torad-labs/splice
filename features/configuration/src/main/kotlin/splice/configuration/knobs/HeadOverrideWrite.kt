@@ -24,7 +24,6 @@
 package splice.configuration.knobs
 
 import io.ktor.http.HttpStatusCode
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -33,20 +32,22 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import splice.core.config.ConfigService
 import splice.core.config.Knob
-import splice.core.config.daemonWideKnobs
+import splice.core.config.KnobScope
 import splice.core.config.knobsByKey
 import splice.core.config.restartRequiredKnobKeys
+import splice.core.json.SpliceJson
 import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
+import splice.core.topology.TopologyKnobLayer
 import splice.core.topology.TopologyWriteResult
-import splice.core.topology.TopologyWriter
-import splice.core.topology.TopologyWriterSource
 import splice.core.util.Cancellables
 import splice.core.util.JsonWire
 import splice.core.util.SafeFailureText
 import splice.http.JsonReply
+import splice.storage.config.ConfigService
+import splice.topology.TopologyWriter
+import splice.topology.TopologyWriterSource
 
 private const val NOT_SCALAR = "invalid value (must be a scalar or null)"
 
@@ -57,9 +58,8 @@ private const val DAEMON_WIDE =
 // why: mirrorReasoning is read per command, but ConfigCoercion pins it false on every layer, so a value is ignored.
 private const val MIRROR_PINNED_FALSE = "pinned false by project rule on every command; not configurable"
 
-// Each knob a command's own value never reaches, with the words it is refused in.
-private val PER_COMMAND_REFUSALS: Map<Knob, String> =
-    daemonWideKnobs.associateWith { DAEMON_WIDE } + (Knob.MIRROR_REASONING to MIRROR_PINNED_FALSE)
+private const val PROVIDER_BOUND =
+    "set this bound under [providers.<key>.overrides] or for every command (PATCH /api/config)"
 private const val HEAD_WRITE_UNWIRED =
     "the topology writer is not wired into this control plane; a command's value cannot be written"
 
@@ -67,7 +67,7 @@ internal class HeadOverrideWrite(
     private val config: ConfigService,
     private val topology: TopologyWriterSource,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** What the request asks of one command: the values to set (null clears) and the keys refused before any write. */
     private data class Ask(val wanted: Map<String, String?>, val rejected: Map<String, String>)
@@ -75,7 +75,7 @@ internal class HeadOverrideWrite(
     /** [partial] is knob key to the value to set, or JSON null to clear the command's own value. */
     fun write(head: String, partial: JsonObject): JsonReply {
         val writer = topology() ?: return refuse(HttpStatusCode.ServiceUnavailable, HEAD_WRITE_UNWIRED)
-        return writeWith(writer, head, partial)
+        return synchronized(config.headLayer) { writeWith(writer, head, partial) }
     }
 
     private fun writeWith(writer: TopologyWriter, head: String, partial: JsonObject): JsonReply {
@@ -99,7 +99,7 @@ internal class HeadOverrideWrite(
         val wanted = LinkedHashMap<String, String?>()
         for ((key, value) in partial) {
             val knob = knobsByKey[key]
-            val refusal = knob?.let { PER_COMMAND_REFUSALS[it] ?: legacy.refusal(head, it) }
+            val refusal = knob?.let { refusal(it, head, legacy) }
             when {
                 knob == null -> rejected[key] = "unknown key"
                 refusal != null && value !is JsonNull -> rejected[key] = refusal
@@ -110,13 +110,19 @@ internal class HeadOverrideWrite(
         return Ask(wanted, rejected)
     }
 
+    private fun refusal(knob: Knob, head: String, legacy: LegacyKnobScope): String? = when {
+        knob.pinned -> MIRROR_PINNED_FALSE
+        knob.scope == KnobScope.PROVIDER_BOUND -> PROVIDER_BOUND
+        knob.commandTarget == null -> DAEMON_WIDE
+        else -> legacy.refusal(head, knob)
+    }
+
     private fun land(writer: TopologyWriter, base: JsonObject, current: Topology, head: String, ask: Ask): JsonReply {
         val to = HeadOverrideLanding(current, head, ask.wanted)
         return when (val result = writer.write(to.requested, base)) {
             is TopologyWriteResult.Refused -> refused(to.tables, ask.rejected, result.findings)
             is TopologyWriteResult.Written -> {
-                config.headLayer.set(head, to.own)
-                to.shared?.let { config.headLayer.setProvider(to.provider, to.sharing, it) }
+                TopologyKnobLayer(to.requested).publishProvider(to.provider, config.headLayer)
                 JsonReply(HttpStatusCode.OK, writtenJson(ask, to))
             }
         }

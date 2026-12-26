@@ -1,7 +1,8 @@
 // These calls are type-checked by mods/tsconfig.json, never executed.
 import type {
-  FullRequestSend, FullResponseReceive, FullStreamEvent, FullToolCall, FullTurnComplete, FullTurnStart, Labels, On, Payload,
-  RequestSend, ResponseReceive, RowAction, SessionRow, StreamEvent, ToolCall, TurnComplete, TurnStart,
+  EventName, FullRequestSend, FullResponseReceive, FullStreamEvent, FullToolCall, FullTurnComplete, FullTurnStart, Labels, On, Payload,
+  RequestSend, ResponseReceive, RowAction, ServedEventName, SessionRow, StreamEvent, ToolCall, TurnComplete,
+  TurnStart, UnservedEventName,
 } from "./index.ts";
 
 export function hookTypes(on: On<"full">, name: "ui.render" | "tool.call"): void {
@@ -41,6 +42,24 @@ export function hookTypes(on: On<"full">, name: "ui.render" | "tool.call"): void
   on("ui.render", { page: "queue" }, async (_, e, next) => next(e));
   // @ts-expect-error A lifecycle registration has no filter.
   on("session.start", {}, async (_, e, next) => next(e));
+}
+
+export function servingTypes(on: On<"serve">): void {
+  on("tool.call", { server: "reviews", tool: "board" }, async ($, e, next) => {
+    if (e.caller === "model") e.session.toUpperCase();
+    if (e.arguments.preview) return $.ui.respond({ text: "Ready", ui: "ui://reviews/board" });
+    return next(e);
+  });
+  on("command.run", { command: "queue" }, async (_, e) => ({ text: e.args }));
+  on("sessions.list", async ($, e, next) => {
+    const rows = await next(e);
+    const sessions = await $.sessions.list();
+    return rows.length > 0 ? rows : sessions;
+  });
+  on("request.send", async (_, e, next) => {
+    e.round.toFixed();
+    return next(e);
+  });
 }
 
 export function observerTypes(on: On): void {
@@ -87,12 +106,16 @@ pin<Same<Payload<"stream.event">, StreamEvent>>();
 pin<Same<Payload<"tool.call">, ToolCall>>();
 pin<Same<Payload<"response.receive">, ResponseReceive>>();
 pin<Same<Payload<"turn.complete">, TurnComplete>>();
+pin<Same<Payload<"tool.call", "serve">, FullToolCall>>();
+pin<Same<Payload<"request.send", "serve">, RequestSend>>();
 pin<Same<Payload<"turn.start", "full">, FullTurnStart>>();
 pin<Same<Payload<"request.send", "full">, FullRequestSend>>();
 pin<Same<Payload<"stream.event", "full">, FullStreamEvent>>();
 pin<Same<Payload<"tool.call", "full">, FullToolCall>>();
 pin<Same<Payload<"response.receive", "full">, FullResponseReceive>>();
 pin<Same<Payload<"turn.complete", "full">, FullTurnComplete>>();
+pin<Same<UnservedEventName, "launch.prepare" | "http.request">>();
+pin<Same<ServedEventName, Exclude<EventName, UnservedEventName>>>();
 
 export function servedShapes(
   start: TurnStart, request: RequestSend, frame: StreamEvent, tool: ToolCall, response: ResponseReceive, end: TurnComplete,

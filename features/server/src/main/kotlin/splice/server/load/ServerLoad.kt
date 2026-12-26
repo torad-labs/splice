@@ -17,10 +17,10 @@ import splice.core.pool.UpstreamOffer
 import splice.core.pool.UpstreamPool
 import splice.core.topology.ServerLimits
 import splice.core.wire.HttpStatus
-import splice.server.LimitVerdict
-import splice.server.ServedCommand
-import splice.server.UpstreamApi
 import splice.server.pool.PoolModelTurn
+import splice.server.profile.LimitVerdict
+import splice.server.relay.ServedCommand
+import splice.server.relay.UpstreamApi
 import java.nio.file.Path
 
 private enum class ServingPhase { Serving, Draining, Retiring }
@@ -48,6 +48,9 @@ internal class ServerLoad(
 
     /** A successor is taking the socket: do not begin auth checks against this worker's departing state. */
     val retiring: Boolean get() = phase == ServingPhase.Retiring
+
+    /** The seconds a transient server refusal asks clients to wait (`[server.limits] busy_retry_after`). */
+    val retryAfterSeconds: Long get() = limits.busyRetryAfter.toLong()
 
     /** Holds a server-wide place before a route may have to read a body to choose an upstream. */
     fun begin(): LimitVerdict<Place> {

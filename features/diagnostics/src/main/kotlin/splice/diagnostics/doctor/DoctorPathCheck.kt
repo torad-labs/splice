@@ -8,15 +8,15 @@ import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
+import splice.storage.config.LauncherLinks
+import splice.storage.process.ProcessContext
+import splice.storage.process.ProcessRequest
+import splice.storage.process.ProcessRunner
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
-import java.util.concurrent.ExecutionException
-import java.util.concurrent.Executors
-import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 
 internal class DoctorPathCheck(private val probes: DoctorProbes) {
     fun check(binDir: Path, envReader: EnvReader): DoctorCheck {
@@ -63,10 +63,10 @@ internal class DoctorPathCheck(private val probes: DoctorProbes) {
     }
 
     /** A command's link, with the command it is about beside the finding (DoctorCheckNotes.command). */
-    internal fun wrapperCheck(link: Path, command: String): DoctorCheck =
-        linkCheck(link, command).let { it.copy(notes = it.notes.copy(command = command)) }
+    internal fun wrapperCheck(link: Path, command: String, shim: Path? = null): DoctorCheck =
+        linkCheck(link, command, shim).let { it.copy(notes = it.notes.copy(command = command)) }
 
-    private fun linkCheck(link: Path, command: String): DoctorCheck {
+    private fun linkCheck(link: Path, command: String, shim: Path?): DoctorCheck {
         // DR-69: the entry stat is the probe — NoSuch through a traversable parent is genuinely
         // not-linked; any other failure is a PRESENT-but-unreadable bin, a different diagnosis.
         val entryStat = Cancellables
@@ -88,6 +88,14 @@ internal class DoctorPathCheck(private val probes: DoctorProbes) {
                     CheckStatus.FAIL,
                     "'$command' at $link is unreadable (${SafeFailureText.render(entryStat)}), not missing",
                     "fix access to $link and its parents, then re-run doctor",
+                )
+            shim != null && Files.exists(link) && !LauncherLinks().owns(link, shim) ->
+                DoctorCheck(
+                    CHECK_WRAPPER,
+                    CheckStatus.WARN,
+                    "'$command' at $link is not this install's launcher. Replacing it keeps a copy.",
+                    "SPLICE_HEAD=splice '$shim' install --replace splice",
+                    DoctorFix.REPLACE_SPLICE,
                 )
             !Files.isSymbolicLink(link) ->
                 DoctorCheck(
@@ -174,20 +182,11 @@ internal class DoctorShellPath {
         }
     }
 
-    private fun framedPath(bytes: ByteArray): String {
-        val text = bytes.toString(Charsets.UTF_8)
+    private fun framedPath(text: String): String {
         val end = text.lastIndexOf('\u0000')
         val start = if (end > 0) text.lastIndexOf('\u0000', end - 1) else -1
         if (start < 0) throw IOException("user shell PATH unavailable: shell supplied no path")
         return text.substring(start + 1, end)
-    }
-
-    private fun readOutput(output: Future<ByteArray>): ByteArray = try {
-        output.get(PROBE_SECONDS, TimeUnit.SECONDS)
-    } catch (failure: TimeoutException) {
-        throw IOException("user shell PATH unavailable: output timed out", failure)
-    } catch (failure: ExecutionException) {
-        throw IOException("user shell PATH unavailable: output could not be read", failure)
     }
 
     private fun shell(env: EnvReader): String = env("SHELL")?.takeIf { it.isNotBlank() }
@@ -195,27 +194,16 @@ internal class DoctorShellPath {
 
     private fun capture(env: EnvReader): String {
         val shell = shell(env)
-        val process = ProcessBuilder(shell, "-lic", "printf '\\0%s\\0' \"\$PATH\"")
-            .redirectError(ProcessBuilder.Redirect.DISCARD)
-            .apply { environment()["HOME"] = UserHome.dir(env).toString() }
-            .start()
-        val pool = Executors.newSingleThreadExecutor()
-        return try {
-            val output = pool.submit<ByteArray> { process.inputStream.use { it.readNBytes(SHELL_PATH_BYTES + 1) } }
-            if (!process.waitFor(PROBE_SECONDS, TimeUnit.SECONDS) || process.exitValue() != 0) {
-                throw IOException("user shell PATH unavailable: shell did not complete")
-            }
-            val bytes = readOutput(output)
-            if (bytes.size > SHELL_PATH_BYTES) throw IOException("user shell PATH unavailable: output exceeded bound")
-            framedPath(bytes)
-        } finally {
-            // Only descendants of our probe are stopped, never another session's shell.
-            process.descendants().forEach { it.destroy() }
-            process.destroy()
-            process.waitFor(PROBE_SECONDS, TimeUnit.SECONDS)
-            process.inputStream.close()
-            pool.shutdownNow()
-        }
+        val request = ProcessRequest(
+            listOf(shell, "-lic", "printf '\\0%s\\0' \"\$PATH\""),
+            TimeUnit.SECONDS.toMillis(PROBE_SECONDS),
+            context = ProcessContext(environment = mapOf("HOME" to UserHome.dir(env).toString())),
+            killProcessTree = true,
+            captureBytes = SHELL_PATH_BYTES,
+        )
+        val result = ProcessRunner().run(request).exitOrThrow()
+        if (result?.code != 0) throw IOException("user shell PATH unavailable: shell did not complete")
+        return framedPath(result.stdout)
     }
 }
 

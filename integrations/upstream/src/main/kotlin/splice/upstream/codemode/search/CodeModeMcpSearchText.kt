@@ -2,7 +2,7 @@ package splice.upstream.codemode.search
 
 import splice.upstream.codemode.CodeModeText
 
-/** PORT-OF: immutable Codex 0.165 core/tools/handlers/mcp.rs::build_mcp_search_text. */
+/** PORT-OF: immutable Codex 0.179 core/tools/handlers/mcp.rs::build_mcp_search_text. */
 internal object CodeModeMcpSearchText {
     public fun build(info: CodeModeMcpSearchInfo): String {
         val identity = info.identity

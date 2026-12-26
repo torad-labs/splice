@@ -3,16 +3,16 @@
 // `/props` alone without re-running runtime detection or `/v1/models`.
 package splice.upstream.local
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import splice.core.json.SpliceJson
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
-import splice.upstream.transport.LocalHttp
+import splice.core.wire.ProbeHttp
 
-public class LocalPropsWindow(baseUrl: String, private val http: LocalHttp) {
-    private val json = Json { ignoreUnknownKeys = true }
+public class LocalPropsWindow(baseUrl: String, private val http: ProbeHttp) {
+    private val json = SpliceJson.ignoreUnknown
     private val root = baseUrl.trimEnd('/').removeSuffix("/v1")
 
     /** The `default_generation_settings.n_ctx` served by a llama-server `/props` endpoint, or null. */

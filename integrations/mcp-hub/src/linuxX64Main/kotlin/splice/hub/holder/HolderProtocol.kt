@@ -42,6 +42,9 @@ object HolderProtocol {
 
     fun forward(line: String): String? = wire.forward(line)
 
+    /** The forwarded request a cancellation names. */
+    fun cancelled(line: String): String? = wire.cancelled(line)
+
     fun initialized(line: String): Boolean = wire.initialized(line)
 
     fun response(line: String): String? = wire.response(line)
@@ -140,6 +143,13 @@ private class HolderControlFrames(private val prefix: String) {
 private class HolderWireIds {
     fun forward(line: String): String? = request(line)?.takeIf(::forwardKey)
 
+    fun cancelled(line: String): String? = objectOrNull(line)
+        ?.takeIf { method(it) == CANCELLED }
+        ?.let { it[PARAMS] as? JsonObject }
+        ?.get(REQUEST_ID)
+        ?.let(::scalar)
+        ?.takeIf(::forwardKey)
+
     fun initialized(line: String): Boolean = objectOrNull(line)?.let(::method) == INITIALIZED
 
     fun response(line: String): String? = responseId(line)?.let(::scalar)?.takeIf(::forwardKey)
@@ -196,6 +206,9 @@ private const val SETTLED = "settled"
 private const val REFUSED = "refused"
 private const val STATE = "state"
 private const val INITIALIZED = "notifications/initialized"
+private const val CANCELLED = "notifications/cancelled"
+private const val PARAMS = "params"
+private const val REQUEST_ID = "requestId"
 private const val ID = "id"
 private const val METHOD = "method"
 private const val RESULT = "result"

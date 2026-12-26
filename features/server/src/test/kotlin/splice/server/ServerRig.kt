@@ -9,21 +9,28 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertInstanceOf
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
-import splice.core.config.TurnKey
 import splice.core.server.ServedTurnBoard
 import splice.core.server.ServerModRoutes
+import splice.core.server.SharedHead
+import splice.core.server.SharedHeads
+import splice.core.server.SharedLaunchRead
 import splice.core.testing.TestPorts
 import splice.core.topology.ServerAddress
 import splice.core.topology.ServerConfig
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
-import splice.launch.LaunchSpec
 import splice.server.backup.BackupRun
 import splice.server.backup.ServerBackupStore
-import splice.share.SharedHead
-import splice.share.SharedHeads
+import splice.server.profile.ServerMode
+import splice.server.profile.ServerReach
+import splice.server.profile.ServerRelay
+import splice.server.relay.HeadUpstreams
+import splice.server.relay.TeamGateway
+import splice.server.routes.ServerAnswer
+import splice.share.relay.AuthenticatedRelay
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.config.TurnKey
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessWaiter
 import java.nio.file.Path
@@ -44,7 +51,8 @@ internal class StandInHead(
 ) : SharedHead {
     override fun running(): Boolean = up
 
-    override fun launch(): LaunchSpec? = null
+    override fun launch(auth: String?, models: String?): SharedLaunchRead =
+        SharedLaunchRead.Refused(404, "$command on gpu-box launches nothing")
 
     override fun windows(): Map<String, Long> = windows
 
@@ -98,7 +106,8 @@ internal class ServerRig(
         }
         val serverDir = state.resolve("server")
         ServerBackupStore(server.backup, serverDir, BackupRun(Dispatchers.IO, clock, waiter, log)).restoreIfEmpty(env)
-        val reach = ServerReach(TurnKey(MgmtKey(StatePaths(baseOverride = state))), board, env, gateway, mods = mods)
+        val key = TurnKey(MgmtKey(StatePaths(baseOverride = state)))
+        val reach = ServerReach(ServerRelay(AuthenticatedRelay(key)::open), board, env, gateway, mods = mods)
         val opened = ServerMode(server, serverDir, Dispatchers.IO, log, clock, upstreams, waiter)
         mode = opened
         opened.open(ServerAddress("127.0.0.1", port), machine, reach, state, signinSecret)

@@ -129,7 +129,7 @@
   /** a provider's state, as the gateway says it */
   function status(p) {
     const g = p.gw;
-    if (g.unbuilt) return { word: 'Could not start', c: 'var(--vermilion)', ring: true };
+    if (g.unbuilt) return { word: g.off ? 'Off' : 'Could not start', c: 'var(--vermilion)', ring: true };
     if (g.status === 'needs_signin') return { word: 'Needs sign-in', c: 'var(--vermilion)', ring: true };
     if (!g.served && !g.desktopOnly) return { word: 'Not served', c: 'var(--ink-faint)', ring: true };
     if (p.server && !p.server.reachable) return { word: 'Server not reachable', c: 'var(--ormolu)', ring: true };
@@ -328,6 +328,16 @@
       if ((g.unbuilt || (g.status && g.status !== 'ready')) && g.detail) { const d = h('div', 'faint small'); d.append(SP.sentence(g.unbuilt ? `Why: ${g.detail}. Splice tries it again when it restarts (\`splice restart\`).` : g.detail)); r.append(d); }
       el.append(r);
     }
+    // what its turns ran without, and the setting that refuses them instead
+    if (g.leftOut.length) {
+      const r = h('div', 'lr'); r.dataset.item = 'left-out';
+      const nm = h('div', 'lr-nm'); nm.append(h('span', '', 'Left out of requests'), h('small', '', 'Splice does not know these fields or their values, so turns ran without them'));
+      const go = h('a', 'btn quiet press', 'Open Settings'); go.href = 'settings.html#sessions';
+      const k = h('div', 'kvs');
+      g.leftOut.forEach(({ field, turns }) => { const d = h('div'); d.append(h('span', '', field), h('b', '', turns === 1 ? '1 turn' : `${n(turns)} turns`)); k.append(d); });
+      r.append(nm, go, k, h('div', 'lr-sub faint small', 'Counted since splice started. To refuse such turns instead, turn off "Leave out unknown request fields" (leaveOutUnknownFields)'));
+      el.append(r);
+    }
     // accounts
     {
       const r = h('div', 'lr'); r.dataset.item = 'accounts'; r.append(h('div', 'lr-nm', p.accounts.length ? `Accounts · ${p.accounts.length}` : 'Accounts'));
@@ -344,10 +354,28 @@
       const { r, sv, ctl } = row('route', 'Send the claude command through splice', 'Off: claude goes straight to Anthropic');
       let c; c = Deck.choice([{ v: false, label: 'Off' }, { v: true, label: 'On' }], on, v => commit(sv, async () => {
         const res = await API.post('/api/claude-head/' + (v ? 'wrap' : 'unwrap'), {});
-        const again = await API.get('/api/claude-head'); if (again.ok) P.claude = again.body;
+        const again = await API.get('/api/claude-head'); if (again.ok) { P.claude = again.body; showProgram(); }
         return res;
       }, () => c.set(P.claude.mode === 'wrapped')));
-      ctl.append(c); el.append(r);
+      ctl.append(c);
+      const details = h('div', 'kvs');
+      function showProgram() {
+        details.replaceChildren();
+        for (const text of [P.claude.settings_problem, P.claude.problem, P.claude.real_path]) {
+          if (text) details.append(h('div', '', text));
+        }
+        for (const path of P.claude.found || []) {
+          const button = h('button', 'btn quiet press', 'Use ' + path);
+          button.onclick = () => commit(sv, async () => {
+            const res = await API.post('/api/claude-head/use', { path });
+            if (res.ok) { P.claude = res.body; showProgram(); }
+            return res;
+          }, showProgram);
+          details.append(button);
+        }
+      }
+      showProgram();
+      r.append(details); el.append(r);
     }
     // last 24 h and last 7 days, where splice keeps them under this provider
     if (p.day.requests) {

@@ -34,6 +34,10 @@ export function jsonCorpusFixtures(): Fixture[] {
   return [...new Map(rows.map(row => [JSON.stringify(row), row])).values()];
 }
 
+/** A ranking case has a corpus too: the list of documents it ranks. Only a name marks the JSON corpus. */
+export function inJsonCorpus(fixture: { corpus?: unknown }): boolean {
+  return typeof fixture.corpus === "string" && fixture.corpus.startsWith("json-");
+}
 export function assertJsonCorpus(fixtures: Fixture[]): void {
   const lock = JSON.parse(readFileSync(resolve(import.meta.dir, "current-json.lock.json"), "utf8"));
   assert.equal(lock.schema, 1); assert.equal(fixtures.length, lock.cases, "mandatory JSON byte/string cases omitted");

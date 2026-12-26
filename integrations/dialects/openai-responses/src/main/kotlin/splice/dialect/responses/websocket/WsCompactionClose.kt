@@ -37,7 +37,7 @@ internal object WsCompactionClose {
         pendingCalls: Set<String>,
         evidence: WsServerEvidence,
     ): WsChainedSend? {
-        if (!WsChainingChecks.extendsPrefix(previous, current)) return null
+        // The session verified the prefix before trying either chaining path.
         val suffix = current.drop(previous.size)
         val echoed = suffix.takeWhile(WsSuffixDisposition::isServerItem)
         val fresh = suffix.drop(echoed.size)

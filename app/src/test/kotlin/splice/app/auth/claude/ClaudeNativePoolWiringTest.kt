@@ -32,19 +32,18 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.accounts.pool.HeadAccountPinSource
-import splice.app.probe.UpstreamPlaygroundProbe
 import splice.core.auth.ClientAuthProvider
 import splice.core.auth.CredentialKey
-import splice.core.config.LAUNCH_PROOF_HEADER
+import splice.core.client.LAUNCH_PROOF_HEADER
 import splice.core.usage.ModelQuota
 import splice.core.usage.PlanLimit
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
 import splice.core.util.EnvReader
 import splice.diagnostics.doctor.AccountPoolsRead
-import splice.diagnostics.doctor.accounts.AccountPoolText
 import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
 import splice.diagnostics.playground.PlaygroundHead
+import splice.diagnostics.probe.UpstreamPlaygroundProbe
 import splice.head.usage.CredentialQuotaFiles
 import splice.upstream.RetryNotice
 import splice.usage.quota.QuotaProbes
@@ -85,7 +84,7 @@ class ClaudeNativePoolWiringTest {
                     respond("{}", HttpStatusCode.OK)
                 },
             ).use { client ->
-                splice.app.probe.UpstreamPlaygroundProbe(rig.plane.playgroundProviders, client)
+                splice.diagnostics.probe.UpstreamPlaygroundProbe(rig.plane.playgroundProviders, client)
                     .run(PlaygroundHead(NATIVE_HEAD, rig.head.auth), "synthetic native selection", null)
             }
             assertEquals("Bearer synthetic-native", authorization)
@@ -162,8 +161,8 @@ class ClaudeNativePoolWiringTest {
                 Files.writeString(state.resolve("mgmt-key"), rig.key.get())
                 val env = mapOf("SPLICE_STATE_DIR" to state.toString())
                 val read = JdkAccountPoolRead()(rig.server.listeningPort, EnvReader { env[it] })
-                val pools = assertInstanceOf(AccountPoolsRead.Read::class.java, read).pools
-                val said = AccountPoolText().summary(pools.getValue(NATIVE_HEAD))
+                val pools = assertInstanceOf(AccountPoolsRead.Read::class.java, read)
+                val said = requireNotNull(pools.summary(NATIVE_HEAD))
                 assertTrue(said.contains("Synthetic used up on every login"), said)
             } finally {
                 rig.close()

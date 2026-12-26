@@ -24,6 +24,7 @@ import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import splice.core.parse.AnthropicParse
+import splice.core.turn.ToolSurfacePolicy
 import splice.upstream.ToolNameShortener
 import java.util.function.Supplier
 import kotlin.random.Random
@@ -241,6 +242,17 @@ private fun callable(
 }
 
 class PassthroughToolChangeTest {
+    @Test
+    fun `an inline definition cannot bring a denied tool back`() {
+        val body = AnthropicParse.parseAnthropicBody(
+            """{"messages":[{"role":"system","content":[{"type":"tool_addition",
+                "tool":{"type":"tool_definition","definition":{"name":"Write","input_schema":{"type":"object"}}}
+            }]},{"role":"user","content":"go"}]}""",
+        )
+        val policy = ToolSurfacePolicy(denyTools = listOf("Write"))
+        val request = PassthroughRequestBuilder(kimi).build(body, "model", "model", false, policy)
+        assertEquals(null, request.req["tools"])
+    }
 
     private val kimi = KimiProfileFixture().kimi("claude-kimi")
 
@@ -288,6 +300,44 @@ class PassthroughToolChangeTest {
                 assertEquals(case.current, callable(request, names, case.tools.map(::nameOf)), why)
             }
         }
+    }
+
+    @Test
+    fun `a nested search restores the exact added definition without its deferral`() {
+        val definition = JsonObject(
+            tool("lookup", setOf("query"), deferred = true) + ("future_field" to words("keep this")),
+        )
+        val addition = buildJsonObject {
+            put("type", "tool_addition")
+            putJsonObject("tool") {
+                put("type", "tool_definition")
+                put("definition", definition)
+            }
+        }
+        val removal = buildJsonObject {
+            put("type", "tool_removal")
+            putJsonObject("tool") { put("name", "lookup") }
+        }
+        val start = turn("user", JsonPrimitive("Start"))
+        val added = turn("system", JsonArray(listOf(words("Added"), addition)))
+        val removed = turn("system", JsonArray(listOf(words("Removed"), removal)))
+        val (deferred, _) = built(capped, changeRequest(emptyList(), listOf(start, added)))
+        assertEquals(definition, deferred.getValue("tools").jsonArray.single())
+        val (withdrawn, _) = built(capped, changeRequest(emptyList(), listOf(start, added, removed)))
+        assertEquals(JsonArray(emptyList()), withdrawn["tools"])
+
+        val found = buildJsonObject {
+            put("type", "tool_reference")
+            put("tool_name", "lookup")
+        }
+        fun result(id: String, child: JsonObject): JsonObject = buildJsonObject {
+            put("type", "tool_result")
+            put("tool_use_id", id)
+            put("content", JsonArray(listOf(child)))
+        }
+        val search = turn("user", JsonArray(listOf(result("outer", result("inner", found)))))
+        val (loaded, _) = built(capped, changeRequest(emptyList(), listOf(start, added, removed, search)))
+        assertEquals(JsonObject(definition - DEFER), loaded.getValue("tools").jsonArray.single())
     }
 
     @Test

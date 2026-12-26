@@ -4,11 +4,14 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import splice.accounts.pool.GatewayRoster
+import splice.accounts.pool.HeadAccountCredential
 import splice.accounts.pool.HeadAccountHolds
 import splice.accounts.pool.HeadAccountPoolView
 import splice.accounts.pool.HeadAccountQuota
 import splice.accounts.pool.HeadAccountView
 import splice.core.auth.AuthDescription
+import splice.core.failure.AccountBlock
+import splice.core.failure.OwnerStep
 import splice.core.usage.PlanLimit
 
 class GatewayAvailabilityTest {
@@ -43,5 +46,27 @@ class GatewayAvailabilityTest {
         assertEquals(AvailabilityStatus.PARTIAL, result.status)
         assertEquals(listOf("public-b"), result.models.readyModels)
         assertEquals(listOf(HeldModel("public-a", until)), result.models.heldModels)
+    }
+
+    @Test
+    fun `a login whose plan grants no access leaves the available list and names where its owner changes the plan`() {
+        // xAI's 0/0 rate limit and Kimi's "no access to Kimi Code" (Dec 17, 2026) read as open beside every refusal.
+        val blocked = HeadAccountCredential(ownerBlock = AccountBlock(OwnerStep.CHANGE_PLAN, "console.x.ai"))
+        val account = HeadAccountView("primary", true, false, true, null, credential = blocked)
+        val roster = GatewayRoster(
+            "xai",
+            HeadAccountPoolView(null, listOf(account), null),
+            mapOf("primary" to AuthDescription(true, "test", emptyMap())),
+            singleLogin = true,
+        )
+        val report = AccountAvailability().report(listOf(gateway.provider("xai", roster, models, 1000, "test")), null)
+
+        assertEquals(emptyList<ProviderAvailability>(), report.filterAvailable().providers)
+        val row = report.providers.single()
+        assertEquals(AvailabilityStatus.UNAUTHENTICATED, row.status)
+        assertEquals(
+            "0 of 1 login open · Blocked: its plan has no access; its owner changes the plan in console.x.ai",
+            row.reason,
+        )
     }
 }

@@ -248,6 +248,24 @@ class SummaryStatusHeadersTest {
     }
 
     @Test
+    fun `a closed status can still acquire a body from a later item snapshot`() = runTest {
+        val header = "**Checking files**"
+        val whole = "$header\n\nOnly the stylesheet needs a change."
+        val sink = RecordingSink()
+        val item = summaryItem(listOf(whole))
+        val upstream = flow {
+            emit(itemEvent("response.output_item.added", 0, summaryItem(emptyList())))
+            emit(summaryPartDone(header))
+            assertEquals("close#0", sink.calls.last())
+            emit(itemEvent("response.output_item.done", 0, item))
+            emit(terminalOutput(listOf(item)))
+        }
+        val outcome = ResponsesStreamTranslator(ctx()).driveTurn(upstream, sink) as TurnOutcome.Success
+        assertEquals(whole, visibleThinking(sink))
+        assertEquals(whole, outcome.text.thinkingText)
+    }
+
+    @Test
     fun `completed multi-part snapshots preserve each part once with explicit or implicit indices`() = runTest {
         val parts = listOf("**Read**\n\nThe first paragraph.", "**Check**\n\nThe second paragraph.")
         for (explicit in listOf(false, true)) {

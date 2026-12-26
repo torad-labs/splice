@@ -5,12 +5,15 @@ import splice.app.Handoff
 import splice.app.SocketHandoff
 import splice.app.SocketMode
 import splice.app.StartState
-import splice.core.config.StatePaths
+import splice.core.storage.StateFile
 import splice.core.util.EnvReader
 import splice.core.wire.HttpStatus
 import splice.daemonclient.ControlPlaneClient
-import splice.server.ServerTlsPreflight
-import splice.share.StateFile
+import splice.server.profile.ServerTlsPreflight
+import splice.storage.config.StatePaths
+import splice.storage.io.FileStateFile
+import splice.storage.process.ProcessRunner
+import splice.storage.process.SpawnRequest
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -58,7 +61,7 @@ internal class ContainerWorker(private val env: EnvReader) {
     }
 
     fun requestingRetirement() {
-        StateFile(directory.resolve("$ticket.requested"), Unit.serializer()).write(Unit)
+        FileStateFile(directory.resolve("$ticket.requested"), Unit.serializer()).write(Unit)
     }
 
     /** The lock only excludes writers; a crashed predecessor has not completed a live transfer. */
@@ -77,10 +80,10 @@ internal class ContainerWorker(private val env: EnvReader) {
     }
 
     private fun receipt(generation: Long): StateFile<Unit> =
-        StateFile(directory.resolve("$generation.transferred"), Unit.serializer())
+        FileStateFile(directory.resolve("$generation.transferred"), Unit.serializer())
 
     private fun readiness(generation: Long): StateFile<String> =
-        StateFile(directory.resolve("$generation.ready"), String.serializer())
+        FileStateFile(directory.resolve("$generation.ready"), String.serializer())
 
     fun ready(paths: StatePaths, controlPort: Int) {
         val key = Files.readString(paths.mgmtKeyFile).trim()
@@ -90,7 +93,7 @@ internal class ContainerWorker(private val env: EnvReader) {
             "container worker's socket owner exited"
         }
         readiness(ticket).write(location(paths))
-        ProcessBuilder("kill", "-USR1", parent.pid().toString()).start().waitFor()
+        ProcessRunner().spawn(SpawnRequest(listOf("kill", "-USR1", parent.pid().toString()))).waitFor()
     }
 
     private fun location(paths: StatePaths): String = paths.stateDir.toAbsolutePath().normalize().toString()

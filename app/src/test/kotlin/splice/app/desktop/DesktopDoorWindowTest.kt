@@ -26,24 +26,26 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.desktop.catalog.CatalogBuild
-import splice.app.desktop.catalog.CatalogFile
-import splice.app.desktop.catalog.DesktopProviders
-import splice.app.desktop.catalog.PublishedCatalog
-import splice.app.desktop.catalog.SelectorAliases
-import splice.app.desktop.record.DesktopKey
-import splice.app.desktop.record.DesktopRecords
-import splice.app.provider.ProviderLogin
 import splice.app.provider.ServedProvider
 import splice.app.provider.ServingProviders
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
+import splice.core.topology.Topology
 import splice.core.topology.desktop.DesktopConfig
 import splice.core.usage.QuotaFull
 import splice.core.util.LogSink
+import splice.desktop.DesktopCaller
+import splice.desktop.DesktopDoor
+import splice.desktop.NetworkCaller
+import splice.desktop.ProviderLogin
+import splice.desktop.catalog.CatalogFile
+import splice.desktop.catalog.DesktopProviders
+import splice.desktop.catalog.PublishedCatalog
+import splice.desktop.catalog.SelectorAliases
+import splice.desktop.lane.TerminalDoor
+import splice.desktop.record.DesktopKey
+import splice.desktop.record.DesktopRecords
 import splice.head.GatewayTurn
 import splice.head.ProviderRuntime
 import splice.head.scripted.HeadShape
@@ -51,6 +53,8 @@ import splice.head.scripted.HeadlessProvider
 import splice.head.scripted.HeadlessWindows
 import splice.head.scripted.reply
 import splice.head.scripted.withScriptedHeads
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.usage.UsageHead
 import splice.usage.UsageHeadLookup
 import splice.usage.UsageHeadStatusline
@@ -152,7 +156,7 @@ class DesktopDoorWindowTest {
     ) = runTest {
         withScriptedHeads(tmp) {
             provider.script(reply { chatAnswer("answered") })
-            val model = "local-tpu-model"
+            val model = "local-accel-model"
             val runtime = headless.chat(HeadShape(model = model), windows = HeadlessWindows(294_912)).runtime
             val app = Ask(model, listOf("x-splice-desktop" to "app"), model = "$prefix$model", window = 294_912)
             // With no `[desktop]` table in splice.toml, counts stay 1:1 (never scaled down by a hardcoded 200k).
@@ -177,6 +181,77 @@ class DesktopDoorWindowTest {
             val advertised = discovery.getValue("data").jsonArray.single().jsonObject.getValue("runtime").jsonObject
             assertEquals("2000000", advertised.getValue("max_input_tokens").jsonPrimitive.content)
             assertEquals(24L, reportedInput(asked(tmp, runtime, DesktopConfig(), TURN, app)))
+        }
+    }
+
+    @Test
+    fun `a Code-tab request on a model narrower than clientLaunchWindow reports exact counts unless below 100k`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        withScriptedHeads(tmp) {
+            provider.script(
+                reply { chatAnswer("answered") },
+                reply { chatAnswer("answered") },
+            )
+            // ScriptedHeads leaves pinnedModel blank and defaultContextWindow at 200,000, so clientLaunchWindow is
+            // 200,000 while this row's own contextWindow is 140,000 (the same shape as Codex pinned 400k vs Astra 272k).
+            val astraId = "gpt-6.3-astra"
+            val runtime = headless.chat(
+                HeadShape(model = astraId),
+                windows = HeadlessWindows(140_000),
+            ).runtime
+            val codeAsk = Ask(astraId, headers = emptyList(), model = "$prefix$astraId", window = 140_000)
+            val catalog = ModelCatalog(
+                discoveryPrefix = prefix,
+                models = listOf(
+                    ModelEntry("gpt-6.1-sol", label = "Sol", contextWindow = 200_000),
+                    ModelEntry(astraId, label = "Astra", contextWindow = 140_000, maxContextWindow = 872_000),
+                ),
+                defaultContextWindow = 200_000,
+                pinnedModel = "gpt-6.1-sol",
+            )
+            assertEquals(
+                12L,
+                reportedInput(asked(tmp.resolve("astra"), runtime, DesktopConfig(), TURN, codeAsk, catalog)),
+                "Code-tab turns carry per-model autoCompactWindow and must not inflate against clientLaunchWindow",
+            )
+            val tinyId = "inkling-mini"
+            val smallRuntime = headless.chat(
+                HeadShape(model = tinyId),
+                windows = HeadlessWindows(10_240),
+            ).runtime
+            val tinyAsk = Ask(tinyId, headers = emptyList(), model = "$prefix$tinyId", window = 10_240)
+            val tinyReported =
+                reportedInput(asked(tmp.resolve("tiny"), smallRuntime, DesktopConfig(), TURN, tinyAsk))
+            assertTrue(tinyReported > 1_000L, "sub-100k models omitted from desktop-code-windows must still scale up")
+        }
+    }
+
+    // door-network, decision 6: the relay to another machine's door holds Desktop's key back, so its Desktop is answered
+    // there as that machine, whose terminal sessions hold the starting model's window.
+    @Test
+    fun `another machine's Desktop is counted against the model it runs, not the one its terminal starts on`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        withScriptedHeads(tmp) {
+            provider.script(reply { chatAnswer("answered") }, reply { chatAnswer("answered") })
+            val model = "gpt-6.3-astra"
+            val runtime = headless.chat(HeadShape(model = model), windows = HeadlessWindows(140_000)).runtime
+            val terminal = Ask(model, headers = emptyList(), model = "$prefix$model", window = 140_000)
+            val app = terminal.copy(headers = listOf("x-splice-desktop" to "app"))
+            val catalog = ModelCatalog(
+                discoveryPrefix = prefix,
+                models = listOf(
+                    ModelEntry("gpt-6.1-sol", label = "Sol", contextWindow = 200_000),
+                    ModelEntry(model, label = "Astra", contextWindow = 140_000),
+                ),
+                defaultContextWindow = 200_000,
+                pinnedModel = "gpt-6.1-sol",
+            )
+            val desktop = asked(tmp.resolve("app"), runtime, DesktopConfig(), NETWORK_TURN, app, catalog)
+            assertEquals(12L, reportedInput(desktop))
+            val claude = asked(tmp.resolve("terminal"), runtime, DesktopConfig(), NETWORK_TURN, terminal, catalog)
+            assertTrue(reportedInput(claude) > 12L, "a terminal session there holds the starting model's 200,000")
         }
     }
 
@@ -251,6 +326,7 @@ class DesktopDoorWindowTest {
             listOf("x-splice-desktop" to "app", "anthropic-beta" to "context-1m-2025-08-07"),
             model = "${prefix}muse-spark",
         ),
+        catalogOverride: ModelCatalog? = null,
     ): String =
         UserHome.within(state.resolve("home")) {
             val log = LogSink {}
@@ -258,12 +334,14 @@ class DesktopDoorWindowTest {
             val key = DesktopKey(paths.desktopKeyFile, log)
             val records = DesktopRecords(paths.desktopFile, log).also { r -> r.update { it.copy(on = true) } }
             val providers = DesktopProviders(
-                serving = ServingProviders { listOf(Served(runtime, ask)) },
+                serving = ServingProviders { listOf(Served(runtime, ask, catalogOverride)) },
                 desktopOnly = ServingProviders { emptyList() },
                 aliases = SelectorAliases(emptyList()),
-                published = PublishedCatalog(CatalogBuild(), CatalogFile(paths.modelCatalogFile, log), Dispatchers.IO),
+                published = PublishedCatalog(CatalogFile(paths.modelCatalogFile, log), Dispatchers.IO),
             )
             val door = DesktopDoor(listOf(DesktopCaller(key, records, log)), providers, desktop = desktop)
+            val lane = TerminalDoor(Topology(), paths, log).open(providers, "http://127.0.0.1/door").first
+            val network = NetworkCaller(lane, "devbox")
             var text = ""
             testApplication {
                 providers.publish()
@@ -271,8 +349,9 @@ class DesktopDoorWindowTest {
                     get(MODELS) { door.models(call) }
                     post(TURN) { door.messages(call) }
                     post(COUNT) { door.countTokens(call) }
+                    post(NETWORK_TURN) { door.answerAs(call, network, counting = false) }
                 }
-                val bearer = "Bearer ${key.get()}"
+                val bearer = if (path == NETWORK_TURN) "Bearer splice-lan" else "Bearer ${key.get()}"
                 val response = if (path == MODELS) {
                     client.get(path) { header("Authorization", bearer) }
                 } else {
@@ -303,15 +382,19 @@ class DesktopDoorWindowTest {
         Json.parseToJsonElement(answer).jsonObject.getValue("input_tokens").jsonPrimitive.content.toLong()
 
     /** The scripted provider as the door reads it: its `[1m]` row under its selector, its turns run by [runtime]. */
-    private inner class Served(private val runtime: ProviderRuntime, ask: Ask) : ServedProvider {
+    private inner class Served(
+        private val runtime: ProviderRuntime,
+        ask: Ask,
+        catalogOverride: ModelCatalog? = null,
+    ) : ServedProvider {
         override val key: String = "scripted-headless-chat"
-        override val catalog: ModelCatalog = ModelCatalog(
+        override val catalog: ModelCatalog = catalogOverride ?: ModelCatalog(
             discoveryPrefix = prefix,
             models = listOf(ModelEntry(ask.row, label = "Scripted", contextWindow = ask.window)),
             defaultContextWindow = ask.window,
         )
         override val tiers: Map<String, String> = emptyMap()
-        override val pinnedModel: String = ask.row
+        override val pinnedModel: String = catalogOverride?.pinnedModel?.ifEmpty { ask.row } ?: ask.row
         override val dialect: String = "openai-chat"
         override val usage: HeadUsageSource = HeadUsageSource { UsageView(0L, 0, null) }
         override val usesLogin: Boolean = false
@@ -328,3 +411,4 @@ class DesktopDoorWindowTest {
 private const val TURN = "/door/v1/messages"
 private const val COUNT = "/door/v1/messages/count_tokens"
 private const val MODELS = "/door/v1/models"
+private const val NETWORK_TURN = "/network/v1/messages"

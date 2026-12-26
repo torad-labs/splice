@@ -13,12 +13,11 @@
    to a member through POST /api/sessions/{session}/say, the route the console steers a session by. */
 (() => {
   'use strict';
-  const { $, $$, h, px } = Deck, SP = window.SPLICE;
+  const { $, $$, h, px, why } = Deck, SP = window.SPLICE;
   const tm = $('#tm'), ins = Deck.inspector(tm);
   const enc = encodeURIComponent;
   const READ_MS = 5000, DAY = 86400000, WEEK_MS = 7 * DAY, CO_ACTIVE_MS = 30 * 60000;
   const DISMISSED_KEY = 'splice.teams.dismissed-suggestions';
-  const why = res => (res.status === 0 ? 'splice is not answering' : (res.body && (res.body.error || res.body.reason)) || 'splice answered ' + res.status);
   const projAccent = key => (SP.projectAccent ? SP.projectAccent(key) : null);
   const normPath = p => String(p || '').trim().replace(/\/+$/, '').toLowerCase();
   const baseName = p => { const s = String(p || '').trim().replace(/\/+$/, ''); return s ? (s.split('/').filter(Boolean).pop() || s) : ''; };
@@ -48,7 +47,6 @@
   // past two days an age reads in days (the shell's ago), so a team ended last week says 9 d, not 216 h
   const ago = ms => (ms < 60000 ? 'now' : Deck.ago(ms));
   const ROLES = ['Lead', 'Builder', 'Reviewer', 'Cases', 'Coordinator'];
-  const STATE = { working: 'Working', needs: 'Needs you', idle: 'Idle', stalled: 'Stalled', stopped: 'Stopped', starting: 'Starting' };
   const LAMP = { working: 'working', needs: 'needs', idle: 'idle', stalled: 'stalled', stopped: 'ended', starting: 'next' };
   const GO = '<svg class="ico" viewBox="0 0 24 24"><path d="M8 16L16 8M10 8h6v6"/></svg>';
   const MSG = '<svg class="ico" viewBox="0 0 24 24"><path d="M5 8h14M15 3.5L19.5 8 15 12.5M19 16H5M9 11.5L4.5 16 9 20.5"/></svg>';
@@ -73,28 +71,22 @@
   const loginsFor = head => accounts.filter(x => (x.heads || []).includes(head) && x.kind !== 'api-key').map(x => loginOf(head, labelOn(x, head)));
   function stateOf(slot, s, screen) {
     if (screen) return 'needs';
-    if (!slot.session || !s || s.availability !== 'live') return 'stopped';
+    if (!slot.session || !s || s.availability === 'gone') return 'stopped';
     if (s.waiting_for) return 'needs';
-    if (s.status === 'working' || s.status === 'busy') return 'working';
+    if (s.availability !== 'stale' && (s.status === 'working' || s.status === 'busy')) return 'working';
     if (s.status === 'stalled') return 'stalled';
     return 'idle';
   }
-  /** what a member's screen asks, where its transcript carries no question: a permission prompt, or the folder trust
-   *  question a start stopped on before its session registered. The words are the client's, read off its screen. */
-  function screenAsk(screen, s) {
-    const line = (screen.panel || []).map(p => p.text || '').find(x => x.includes('?'));
-    const question = line ? line.slice(0, line.indexOf('?') + 1) : (s && s.waiting_for) || screen.asked || 'Needs you';
-    return { kind: 'dialog', question, choices: screen.choices.map(c => c.label), picks: screen.choices.map(c => c.choice) };
-  }
   function memberOf(t, slot, week, screen) {
     const s = slot.session ? sessions.get(slot.session) : null;
-    const asked = s && s.last && Array.isArray(s.last.asks) ? s.last.asks[0] : null;
     const state = stateOf(slot, s, screen);
+    // a permission prompt, or the folder trust question a start stopped on before its session registered, is on the screen
+    const ask = state === 'needs' ? Deck.askOf(s, screen) : null;
     return {
       id: slot.id, slot, session: slot.session || null, name: (s && (s.name || s.title)) || slot.id, role: slot.role || 'Builder', lead: !!slot.lead,
       head: slot.head, model: slot.model || (s && (s.served_model || s.model)) || null, login: loginOf(slot.head, slot.account || (s && s.account)),
-      state, instructions: slot.instructions || '', last: s && s.last ? s.last.text : '',
-      ask: screen ? screenAsk(screen, s) : state === 'needs' && asked && Array.isArray(asked.options) && asked.options.length ? { kind: 'input', question: asked.question || s.waiting_for, choices: asked.options.slice() } : null,
+      state, word: state === 'stopped' ? 'Stopped' : Deck.stateWord(state, !!s && s.availability === 'stale'), instructions: slot.instructions || '', last: Deck.lastSaid(s && s.last),
+      ask: ask && ask.choices.length ? ask : null,
       waiting: state === 'needs' ? (s && s.waiting_for) || 'Needs you' : null,
       sinceMs: s && s.status_updated_at ? Date.now() - s.status_updated_at : 0,
       week: week ? { requests: week.turns, outputTokens: week.tokens ? week.tokens.output : null, apiValue: week.cost_usd } : { requests: null, outputTokens: null, apiValue: null },
@@ -118,7 +110,7 @@
     // its screen, as the old page read it
     const unasked = live.flatMap(r => (r.slots || []).filter(slot => {
       const s = slot.session ? sessions.get(slot.session) : null;
-      return slot.session && (!s || (s.waiting_for && !(s.last && Array.isArray(s.last.asks) && s.last.asks.length)));
+      return slot.session && (!s || (s.waiting_for && !Deck.askedOf(s)));
     }).map(slot => [r, slot]));
     const screens = new Map((await Promise.all(unasked.map(([r, slot]) => API.get('/api/teams/' + enc(r.id) + '/slots/' + enc(slot.id) + '/screen'))))
       .map((res, i) => [unasked[i][0].id + '/' + unasked[i][1].id, res.ok && res.body && Array.isArray(res.body.choices) && res.body.choices.length ? res.body : null]));
@@ -172,9 +164,12 @@
     const under = more();
     const wired = JSON.stringify(order.map(t => [t.id, t.members.map(m => m.id + ':' + m.state), t.messages.map(x => x.from_slot + '>' + x.to_slot)]));
     if (placed || wired !== drawnWires) { drawnWires = wired; requestAnimationFrame(wiresAll); }
-    return placed || sugChanged || under;
+    // a member's glass shows its whole prompt, which its band does not: another prompt is drawn there too
+    const asks = JSON.stringify(needs.map(([t, m]) => [t.id, m.id, m.ask])), asked = asks !== drawnAsks;
+    drawnAsks = asks;
+    return placed || sugChanged || under || asked;
   }
-  let drawnWires = '';
+  let drawnWires = '', drawnAsks = '';
   const rank = t => t.members.some(m => m.state === 'needs') * 100 + t.members.filter(m => m.state === 'working').length;
 
   function band(t) {
@@ -215,7 +210,7 @@
     const top = h('span', 'mb-top'); top.append(Deck.lamp(LAMP[m.state] || 'idle'), h('span', 'mb-name', m.name));
     const meta = h('span', 'mb-meta'), mod = h('span'); mod.append(!m.model ? provName(m.head) || modelName(null) : modelName(m.model));
     meta.append(mod, h('b', '', `${kfmt(m.week.requests)} req`));
-    const last = m.state === 'needs' ? `Needs you · ${m.ask ? m.ask.question : m.waiting}` : m.state === 'stopped' ? 'Stopped' : m.last || STATE[m.state];
+    const last = m.state === 'needs' ? `Needs you · ${m.ask ? m.ask.question : m.waiting}` : m.state === 'stopped' ? m.word : m.last || m.word;
     b.append(goMark(), h('span', 'mb-role', m.role), top, meta, h('span', 'mb-last', last));
     return b;
   }
@@ -605,8 +600,8 @@
   }
   const titleOf = w => w.kind === 'member' ? w.m.name : w.kind === 'team' ? w.t.name : w.kind === 'messages' ? 'Messages today' : w.kind === 'loose' ? 'Running, not on a team' : w.kind === 'new' ? 'New team' : 'Ended teams';
   /** closes the glass and forgets it at once, so a read landing while it fades never opens it again */
-  function closeLens() { openKey = null; if (openAnchor) openAnchor.setAttribute('aria-expanded', 'false'); openAnchor = null; ins.close(); }
-  new MutationObserver(() => { if (ins.el.hidden && openAnchor) { openAnchor.setAttribute('aria-expanded', 'false'); openAnchor = null; openKey = null; } }).observe(ins.el, { attributes: true, attributeFilter: ['hidden'] });
+  function closeLens() { openKey = null; if (openAnchor) openAnchor.setAttribute('aria-expanded', 'false'); openAnchor = null; unanswered = null; ins.close(); }
+  new MutationObserver(() => { if (ins.el.hidden && openAnchor) { openAnchor.setAttribute('aria-expanded', 'false'); openAnchor = null; openKey = null; unanswered = null; } }).observe(ins.el, { attributes: true, attributeFilter: ['hidden'] });
   /** after a read that redraws the field, the same lens again on the new element, its figures from the read; one he is
    *  typing in, or whose save is on its way, is left as it is */
   function reopen() {
@@ -661,16 +656,29 @@
   /** a slot id the team does not hold yet */
   const freeSlot = (t, base) => { let n = 1; while (t.row.slots.some(s => s.id === base + (n > 1 ? '-' + n : ''))) n++; return base + (n > 1 ? '-' + n : ''); };
 
+  /** the last answer that did not go: whose it was, why, and the words typed for it, shown in that member's glass */
+  let unanswered = null;
+  async function answerMember(t, m, i, typed) {
+    saving++;
+    const got = await Deck.sendAnswer(slotPath(t, m, 'answer'), m.session, m.ask, i, typed);
+    saving--;
+    unanswered = got.ok ? null : { member: t.id + '/' + m.id, said: got.said, words: typed };
+    // what the member waits on now is drawn afresh, the same question again included
+    redrawn = true;
+    await read();
+  }
   function memberLens(body, { t, m }) {
+    const failed = unanswered && unanswered.member === t.id + '/' + m.id ? unanswered : null;
     if (m.state === 'needs') {
       const r = h('div', 'lr');
       // the answer is the key the person would press: the option's own number, with the words drawn under it
-      if (m.ask) r.append(Deck.answer(m.ask, { waited: m.sinceMs ? `waiting ${ago(m.sinceMs)}` : undefined, onAnswer: (i, label) => { saving++; API.post(slotPath(t, m, 'answer'), { choice: m.ask.picks ? m.ask.picks[i] : i + 1, label }).finally(() => { saving--; read(); }); } }));
+      if (m.ask) r.append(Deck.answer(m.ask, { waited: m.sinceMs ? `waiting ${ago(m.sinceMs)}` : undefined, onAnswer: (i, label, typed) => answerMember(t, m, i, typed) }));
       else r.append(h('div', 'lr-nm', m.waiting || 'Needs you'), h('span'), h('div', 'last', 'Its terminal shows the choices; open it in Sessions to answer.'));
       body.append(r);
     }
+    if (failed) { const r = h('div', 'lr'); r.append(h('div', 'lr-why', failed.said)); if (failed.words) r.append(h('div', 'last', 'Your words are kept under Message below.')); body.append(r); }
     { const r = h('div', 'lr'), f = h('div', 'figs'); f.classList.add('span-all');
-      [[STATE[m.state], m.state === 'working' || m.state === 'needs' ? `Status · ${ago(m.sinceMs)}` : 'Status'], [kfmt(m.week.requests), 'Requests · 7 d'], [kfmt(m.week.outputTokens), 'Output tokens · 7 d'], [usd(m.week.apiValue), 'API value · 7 d']]
+      [[m.word, m.state !== 'stopped' && m.sinceMs ? `Status · ${ago(m.sinceMs)}` : 'Status'], [kfmt(m.week.requests), 'Requests · 7 d'], [kfmt(m.week.outputTokens), 'Output tokens · 7 d'], [usd(m.week.apiValue), 'API value · 7 d']]
         .forEach(([v, w]) => { const d = h('div'); d.append(h('b', '', v), h('span', '', w)); f.append(d); });
       r.append(f); body.append(r); }
     if (m.last) { const r = h('div', 'lr'); r.append(h('div', 'lr-nm', 'Last message'), h('span'), h('div', 'last', m.last)); body.append(r); }
@@ -704,7 +712,8 @@
     if (m.session && m.state !== 'stopped') {
       const { r, sv, ctl } = row('Message', `To ${m.name}`);
       const i = h('input', 'lr-in'); i.placeholder = 'Message'; i.spellcheck = true;
-      const send = () => { const v = i.value.trim(); if (!v) return; commit(sv, async () => { const res = await API.post('/api/sessions/' + enc(m.session) + '/say', { text: v }); if (res.ok) i.value = ''; return res; }, 'Sent'); };
+      if (failed && failed.words) i.value = failed.words;
+      const send = () => { const v = i.value.trim(); if (!v) return; commit(sv, async () => { const res = await API.post('/api/sessions/' + enc(m.session) + '/say', { text: v }); if (res.ok) { i.value = ''; unanswered = null; } return res; }, 'Sent'); };
       i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); send(); } e.stopPropagation(); });
       ctl.append(i, btn('btn', 'Send', send)); body.append(r);
     }

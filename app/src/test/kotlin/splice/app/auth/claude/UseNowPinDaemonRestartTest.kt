@@ -25,6 +25,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.accounts.claude.ClaudeAccountIdentity
+import splice.auth.claude.ClaudeAccountFolders
+import splice.auth.claude.ClaudeAccountLanding
+import splice.auth.claude.ClaudeCredentialProfiles
 import splice.core.auth.CredentialKey
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
@@ -51,7 +54,7 @@ class UseNowPinDaemonRestartTest {
         Files.writeString(pending.directory.resolve(".claude.json"), """{"oauthAccount":{"accountUuid":"stale"}}""")
         val credential = requireNotNull(CredentialKey.fromHeaders(mapOf("Authorization" to "Bearer synthetic-added")))
         ClaudeCredentialProfiles(fixture.paths.stateDir, {}).observed(credential, ClaudeAccountIdentity("added", null))
-        assertEquals(ClaudeAccountLanding.Added("added"), folders.land(pending))
+        assertEquals(ClaudeAccountLanding.Added("added"), runBlocking { folders.land(pending) })
         QuotaTracker(folders.accounts(NATIVE_HEAD).single().directory.resolve("quota.json")).record(
             QuotaSnapshot(fiveHour = QuotaWindow(27.0, 4_102_000_000L, 18_000L), updatedAt = 1000),
         )

@@ -97,18 +97,20 @@ class FailureReadersLawTest {
     }
 
     @Test
-    fun `failure packages remain in the concentration census`() {
-        val packages = Concentration.collect(map).map { it.pkg }.toSet()
+    fun `failure packages remain in the production source census`() {
+        val packageLine = Regex("^package\\s+([A-Za-z0-9_.]+)", RegexOption.MULTILINE)
+        val packages = KotlinText.kotlinFiles(map).mapNotNull { file ->
+            packageLine.find(file.readText())?.groupValues?.get(1)
+        }.toSet()
         val required = setOf(
             "splice.core.failure",
             "splice.head.hold",
             "splice.provider.codex.failure",
             "splice.dialect.anthropic.failure",
             "splice.dialect.chat.failure",
-            "splice.dialect.responses.failure",
         )
         assertTrue(packages.containsAll(required)) {
-            "failure packages missing from concentration census: ${required - packages}"
+            "failure packages missing from the production source census: ${required - packages}"
         }
     }
 

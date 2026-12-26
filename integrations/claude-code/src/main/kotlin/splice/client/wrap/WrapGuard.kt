@@ -77,7 +77,7 @@ public class WrapGuard(
             try {
                 stopped.await(tickSeconds, TimeUnit.SECONDS)
             } catch (failure: InterruptedException) {
-                HandledFailures.record("wrap_guard.await_interrupted", failure)
+                if (!closed) HandledFailures.record("wrap_guard.await_interrupted", failure)
             }
             return
         }
@@ -90,9 +90,11 @@ public class WrapGuard(
             }
         } catch (failure: ClosedWatchServiceException) {
             watcher = null
-            // close() ended the wait: run() sees `closed` next and returns.
-            HandledFailures.record("wrap_guard.watch_closed", failure)
-            if (!closed) log("[wrap] the watch on $binDir closed unexpectedly\n")
+            // close() ends the wait this way: run() sees `closed` next and returns. Any other close is a failure.
+            if (!closed) {
+                HandledFailures.record("wrap_guard.watch_closed", failure)
+                log("[wrap] the watch on $binDir closed unexpectedly\n")
+            }
         }
     }
 

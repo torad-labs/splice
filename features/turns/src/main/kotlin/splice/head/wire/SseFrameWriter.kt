@@ -95,13 +95,33 @@ internal class SseFrameWriter(private val write: FrameWrite, private val ending:
         // fluent chain breaks here. Same builder, same order, same bytes — only the call shape moved.
         escaper.appendJsonEscaped(frameBuf, value)
         frameBuf.append("\"}}\n\n")
-        // The frame's shape rides with it, so the client channel's pacer does not decode the frame to learn what
-        // this writer already knew (whether the client reads it as text or thinking, and whether it holds any).
+        // The frame's facts ride with it, so the client channel's pacer, splitter and delivery observer do not
+        // decode the frame to learn what this writer already knew.
         val shape = when {
             !visible -> DeltaShape.HIDDEN
             value.isEmpty() -> DeltaShape.EMPTY
             else -> DeltaShape.ARRIVING
         }
-        write.delta(frameBuf.toString(), shape)
+        val contentKind = if (value.isEmpty()) {
+            null
+        } else {
+            when (deltaType) {
+                "text_delta" -> "text"
+                "thinking_delta" -> "reasoning"
+                "input_json_delta" -> "tool"
+                else -> null
+            }
+        }
+        write.delta(
+            frameBuf.toString(),
+            DeltaFacts(
+                shape = shape,
+                contentKind = contentKind,
+                blockIndex = index.value,
+                deltaType = deltaType,
+                field = field,
+                value = value,
+            ),
+        )
     }
 }

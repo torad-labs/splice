@@ -35,42 +35,33 @@ internal class SkillInvocation {
     }
 
     /** [typed] expanded, or null when it invokes no local skill or command that agy lacks. `/login` and
-     *  `/splice:login` are splice's own and never expand, whatever a local command of that name says. A project skill
-     *  whose real document lies outside the project and the person's own roots sends its name, arguments and a notice
-     *  naming its real path without reading its body. */
+     *  `/splice:login` are splice's own and never expand, whatever a local command of that name says. Only Desktop's
+     *  menu names an outside target: telling agy the path would invite it to read the document we withheld. */
     private fun expanded(typed: String, items: List<LocalSkillItem>, native: Set<String>): String? {
         val match = INVOCATION.matchEntire(typed.trim()) ?: return null
         val name = match.groupValues[1]
         val item = items.firstOrNull { it.name == name }?.takeUnless { name in native || name in RESERVED }
             ?: return null
         val args = match.groupValues[2].trim()
+        val header = "<command-name>/$name</command-name>\n<command-args>$args</command-args>"
         return if (item.external) {
-            externalPrompt(item, args)
+            val kind = if (item.isSkill) "skill" else "command"
+            "$header\n\nThis $kind links outside the project and was not sent. Desktop's menu shows the path."
         } else {
-            markdown.body(item.file)?.let { prompt(item, args, it) }
+            markdown.body(item.file)?.let { body ->
+                val base = item.folder?.let { "\nBase directory for this skill: $it" }.orEmpty()
+                "$header$base\n\n${filled(body, args)}".trimEnd()
+            }
         }
     }
 
-    private fun externalPrompt(item: LocalSkillItem, args: String): String = listOf(
-        "<command-name>/${item.name}</command-name>",
-        "<command-args>$args</command-args>",
-        "",
-        "This skill's document lies outside the project and was not sent: ${item.file}",
-    ).joinToString("\n")
-
-    private fun prompt(item: LocalSkillItem, args: String, markdownBody: String): String {
-        val header = listOfNotNull(
-            "<command-name>/${item.name}</command-name>",
-            "<command-args>$args</command-args>",
-            item.folder?.let { "Base directory for this skill: $it" },
-        )
+    private fun filled(markdownBody: String, args: String): String {
         val body = markdownBody.trim('\n', '\r')
-        val filled = when {
+        return when {
             ARGUMENTS in body -> body.replace(ARGUMENTS, args)
             args.isEmpty() -> body
             else -> listOf(body, "ARGUMENTS: $args").filter(String::isNotEmpty).joinToString("\n\n")
         }
-        return (header.joinToString("\n") + "\n\n" + filled).trimEnd()
     }
 }
 

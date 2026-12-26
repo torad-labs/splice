@@ -11,9 +11,11 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import splice.app.control.TopologyDigest
+import splice.app.daemon.RunningTopology
 import splice.configuration.topology.TopologyStale
 import splice.core.GATEWAY_VERSION
 import splice.core.SHIM_VERSION
+import splice.core.topology.SwitchedOff
 import splice.core.version.ClientVersionTracker
 import splice.core.wire.ControlFields
 
@@ -26,7 +28,19 @@ internal class ControlHealthReport(
     private val mcpHub: McpHubVerdict? = null,
     /** #523: the process that answers. Null, every report a test builds, leaves both fields out. */
     private val process: ServingProcess? = null,
+    private val running: RunningTopology? = null,
 ) {
+    /** Read after a live edit as well as on the first health request. */
+    fun off(): List<SwitchedOff> = running?.off().orEmpty()
+
+    private fun putOff(into: JsonObjectBuilder) {
+        val parts = off()
+        if (parts.isEmpty()) return
+        val names = parts.joinToString(", ") { it.part }
+        into.put("switchedOff", JsonArray(parts.map { it.json() }))
+        into.put("switchedOffWarning", "Not in use: $names. Run splice check-config --fix, then splice restart.")
+    }
+
     /** The /health body, read at the current instant. */
     fun json(): String = json(System.currentTimeMillis())
 
@@ -67,6 +81,7 @@ internal class ControlHealthReport(
             // version the daemon RUNS, which a window-only edit moves, so it is read per request too.
             put("topologyDigest", topologyDigest())
             put("topologyStale", topologyStale())
+            putOff(this)
             mcpHub?.let { hub ->
                 put("mcpHub", if (hub.offReason == null) "on" else "off")
                 hub.offReason?.let { put("mcpHubOffReason", it) }

@@ -5,6 +5,7 @@
 // for none.
 package splice.app.modes
 
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -19,14 +20,19 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.testing.TestPorts
 import splice.core.topology.Topology
-import splice.core.topology.TopologyParse
-import splice.core.topology.TopologyWriter
 import splice.core.topology.gateway.BooksKeys
 import splice.harness.agent.AgentSession
 import splice.modes.api.ModeCatalogReader
+import splice.modeshost.DaemonModes
+import splice.modeshost.ModeRows
+import splice.modeshost.ModeSwitch
+import splice.modeshost.ModeTools
+import splice.modeshost.Switched
 import splice.topology.ConfigFindings
 import splice.topology.ConfigRead
 import splice.topology.TopologyLoader
+import splice.topology.TopologyParse
+import splice.topology.TopologyWriter
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -59,7 +65,8 @@ class ProviderModeSwitchTest {
     private fun offered(modes: DaemonModes, topology: Topology, provider: String): List<String> {
         // The key the gateway's route for the provider builds its harness under.
         val key = BooksKeys(topology).forProvider(provider)
-        return ModeTools(modes, key).offer(AgentSession("s1", null, key, "m", "door")).tools.map { it.label }
+        val offer = runBlocking { ModeTools(modes, key).offer(AgentSession("s1", null, key, "m", "door")) }
+        return offer.tools.map { it.label }
             .filter { it.startsWith("template:") }
     }
 

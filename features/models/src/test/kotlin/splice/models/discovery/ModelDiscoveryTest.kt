@@ -10,7 +10,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.StatePaths
 import splice.core.model.DiscoveredModel
 import splice.core.model.LongContextRates
 import splice.core.model.ModelRates
@@ -22,8 +21,10 @@ import splice.core.util.EnvReader
 import splice.models.list.ModelCredentialSource
 import splice.models.list.ModelList
 import splice.models.list.ProbedProvider
+import splice.models.list.RosterMiss
 import splice.models.list.UpstreamRoster
 import splice.models.list.UpstreamRosterParser
+import splice.storage.config.StatePaths
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
@@ -73,7 +74,7 @@ class ModelDiscoveryTest {
         val wire = """{"data":[{"id":"image","output_modalities":["image"]},
             {"id":"new","display_name":"New Model","aliases":["new-latest"],"context_length":64000},
             {"id":"another"}]}"""
-        val projected = ModelList.discoveryModels(checkNotNull(ModelList.rows(wire)))
+        val projected = ModelList.discoveryModels(checkNotNull(ModelList.rows(wire, Dialect.OPENAI_CHAT)))
         val discovered = (answered(wire) as Discovery.Found).models
         assertEquals(listOf("new", "another"), projected.map { it.id })
         assertEquals(discovered, projected)
@@ -99,8 +100,9 @@ class ModelDiscoveryTest {
         val garbled = answered("<html>sign in</html>")
         assertTrue(garbled is Discovery.Unavailable, "got $garbled")
         assertEquals(LIST_URL, (garbled as Discovery.Unavailable).url)
-        val unpublished = ProbedProvider("test", remote, LIST_URL, UpstreamRoster.Unpublished("no list"))
-        assertEquals(Discovery.Unavailable(LIST_URL, "no list"), discovery.answer(unpublished))
+        val noList = UpstreamRoster.Unpublished("no list", RosterMiss.CREDENTIAL)
+        val unpublished = ProbedProvider("test", remote, LIST_URL, noList)
+        assertEquals(Discovery.Unavailable(LIST_URL, "no list", RosterMiss.CREDENTIAL), discovery.answer(unpublished))
     }
 
     @Test
@@ -109,6 +111,7 @@ class ModelDiscoveryTest {
         val answer = discovery.discover("test", local, env)
         assertTrue(answer is Discovery.Unavailable)
         assertNull((answer as Discovery.Unavailable).url)
+        assertEquals(RosterMiss.NOT_ASKED, answer.miss, "only a change to splice.toml asks it")
         assertTrue(credentialReads.isEmpty(), "a local runtime's list names a file, so nothing is asked of it")
     }
 
@@ -170,6 +173,24 @@ class ModelDiscoveryTest {
         val moved = cache.read("test", remote.copy(modelsUrl = "https://elsewhere.test/models"))
         assertEquals(KeptRoster.OtherUrl(LIST_URL), moved, "and the line names the endpoint the kept list came from")
         assertEquals(KeptRoster.None, cache.read("other-head", remote), "each head keeps its own list")
+    }
+
+    @Test
+    fun `only the lists the providers are asked with now stay on disk`(@TempDir tmp: Path) {
+        val paths = StatePaths(baseOverride = tmp)
+        val cache = RosterCache(paths)
+        val found = Discovery.Found(LIST_URL, listOf(DiscoveredModel("m-chat")))
+        val current = discovery.cacheKeys("test", remote, env).single()
+        val orphan = discovery.cacheKeys("test", remote.copy(modelsUrl = "https://removed.test/models"), env).single()
+        listOf(current, orphan, "test").forEach { cache.write(it, found) }
+        Files.writeString(tmp.resolve("gateway-models.json"), "{}")
+
+        cache.retain(setOf(current))
+        val left = Files.list(tmp).use { files ->
+            files.map { it.fileName.toString() }.filter { it.endsWith("-models.json") }.sorted().toList()
+        }
+        val expected = listOf(current, "test").map { paths.modelRosterFile(it).fileName.toString() }
+        assertEquals((expected + "gateway-models.json").sorted(), left, "per-head lists and other state files stay")
     }
 
     // V4-438: the card the endpoint lists rides the same answer, so the catalog can price the model.

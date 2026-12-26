@@ -31,7 +31,7 @@ public class AvailabilitySummaryText(private val times: LocalTimeText = LocalTim
         val available = report.providers.filter { it.status.usable }.map(::availableChip)
         val exhausted = report.providers.filter { it.status == AvailabilityStatus.EXHAUSTED }.map(::unavailableChip)
         val otherDown = report.providers
-            .filter { it.status == AvailabilityStatus.UNAUTHENTICATED }
+            .filter { it.status.knownUnavailable && it.status != AvailabilityStatus.EXHAUSTED }
             .map(::unavailableChip)
         val unknown = report.providers.filter { it.status == AvailabilityStatus.UNKNOWN }.map { it.provider }
         val sections = buildList {

@@ -10,8 +10,13 @@ public class WsAttemptTiming(private val perf: TurnPerf, private val recordLegac
         it.attempt("ws")
     }
     private val lock = Any()
-    private val attempt = if (recordLegacy) perf.upstream.begin(observations) else 0L
+    private val attempt = if (recordLegacy) {
+        perf.upstream.begin(observations).also { perf.observed?.attempted(it, "ws") }
+    } else {
+        0L
+    }
     private val attemptStartedAt = perf.elapsedMs()
+    private var generation = perf.lifecycle?.takeIf { recordLegacy }
     private var acceptedAt: Long? = null
     private var fragmentAt: Long? = null
     private var earlyFragment = false
@@ -20,7 +25,13 @@ public class WsAttemptTiming(private val perf: TurnPerf, private val recordLegac
     private var callbackAt: Long? = null
     private var previousFragmentAt: Long? = null
 
+    /** A local frame-size refusal is a transport decision, not a generation send. */
+    public fun declinedLocally() {
+        generation = null
+    }
+
     public fun finish(outcome: String) {
+        generation?.upstream(splice.core.turn.TurnTransport.WS, null, perf.elapsedMs() - attemptStartedAt)
         if (recordLegacy) perf.upstream.beforeFinish(attempt)
         observations?.finish(outcome)
     }

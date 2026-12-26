@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.util.AsyncFileIo
+import splice.storage.io.AsyncFileIo
 import splice.upstream.Waiter
 import java.net.Socket
 import java.nio.file.Path

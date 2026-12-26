@@ -5,10 +5,9 @@ package splice.sessions.note
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
-import splice.sessions.peer.DeliveryStatus
-import splice.sessions.peer.InboundFrame
-import splice.sessions.peer.PeerSender
-
+import splice.sessions.peer.store.DeliveryStatus
+import splice.sessions.peer.store.InboundFrame
+import splice.sessions.peer.store.PeerSender
 class PeerWireTest {
     private val gary = PeerSender("/run/user/1000/cc-socks/42.sock", "gary")
 
@@ -20,6 +19,18 @@ class PeerWireTest {
                 "\"<cross-session-message from=\\\"uds:/run/user/1000/cc-socks/42.sock\\\" from-name=\\\"gary\\\">\\n" +
                 "reply with PONG\\n</cross-session-message>\"}}\n",
             PeerWire.encodeMessage("m-1", "s-1", "reply with PONG", gary),
+        )
+    }
+
+    @Test
+    fun `a sender on another machine has no inbox here, so its frame names none and only its from-name`() {
+        val remote = PeerSender(socket = "", name = "harbor@build-box", inbox = false)
+        assertEquals(
+            "{\"msgV\":1,\"msg_id\":\"m-2\",\"type\":\"user\",\"session_id\":\"s-1\",\"priority\":\"next\"," +
+                "\"message\":{\"role\":\"user\",\"content\":" +
+                "\"<cross-session-message from-name=\\\"harbor@build-box\\\">\\nare you done?\\n" +
+                "</cross-session-message>\"}}\n",
+            PeerWire.encodeMessage("m-2", "s-1", "are you done?", remote),
         )
     }
 

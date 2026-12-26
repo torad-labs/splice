@@ -14,18 +14,14 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.auth.SignInPlanner
 import splice.app.control.ControlAuth
 import splice.app.control.controlServerFor
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ProviderBuild
 import splice.app.provider.UpstreamFaultPlan
+import splice.auth.SignInPlanner
 import splice.client.ClaudeConfigMaterializer
 import splice.core.auth.CLIENT_AUTH_KIND
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
-import splice.core.config.TurnKey
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.topology.AuthConfig
@@ -42,6 +38,10 @@ import splice.launch.GatewayBearer
 import splice.launch.HeadTrees
 import splice.launch.LaunchOutcome
 import splice.launch.recipe.LaunchService
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.config.TurnKey
 import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
@@ -162,7 +162,7 @@ class LaunchSpecClientAuthTest {
     fun `tier map reaches the launch spec without becoming a serving allowlist`(@TempDir tmp: Path) {
         val base = build(tmp, Dialect.OPENAI_CHAT)
         val tiers = mapOf("opus" to "m", "sonnet" to "m2", "haiku" to "m3")
-        val head = base.head.copy(modelSlots = tiers)
+        val head = base.listener.copy(modelSlots = tiers)
         val provider = base.providerCfg.copy(
             models = listOf("m", "m2", "m3", "m4").map { ModelEntry(it, contextWindow = 200_000) },
         )
@@ -228,7 +228,7 @@ class LaunchSpecClientAuthTest {
         val shown = ModelEntry(id = "shown", label = "Shown", contextWindow = 500_000)
         val hidden = ModelEntry(id = "hidden", label = "Hidden", contextWindow = 256_000)
         val base = build(tmp, Dialect.OPENAI_CHAT)
-        val head = base.head.copy(
+        val head = base.listener.copy(
             pinnedModel = shown.id,
             models = listOf(HeadModel(shown.id, slot = "opus")),
             claude = base.head.claude.copy(configDir = "$tmp/.claude-labels"),

@@ -4,10 +4,12 @@
 package splice.lifecycle.upgrade
 
 import splice.core.util.SafeFailureText
-import splice.lifecycle.start.UserManagerBus
-import java.io.IOException
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.TimeUnit
+import splice.storage.process.ProcessOutcome
+import splice.storage.process.ProcessRequest
+import splice.storage.process.ProcessRunner
+import splice.storage.process.ProcessStderr
+import splice.storage.process.ProcessStdin
+import splice.storage.process.ProcessStdout
 
 /** The exit a command that could not be started reports (the shell's 127). */
 internal const val NO_SUCH_COMMAND = 127
@@ -26,30 +28,26 @@ internal fun interface UpgradeProcess {
     operator fun invoke(command: List<String>, inherit: Boolean): UpgradeExit
 }
 
-internal class JdkUpgradeProcess(private val timeoutMs: Long = DEFAULT_TIMEOUT_MS) : UpgradeProcess {
-    override fun invoke(command: List<String>, inherit: Boolean): UpgradeExit = try {
+internal class JdkUpgradeProcess(
+    private val timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+    private val runner: ProcessRunner = ProcessRunner(),
+) : UpgradeProcess {
+    override fun invoke(command: List<String>, inherit: Boolean): UpgradeExit {
         // The upgrade restarts the unit through `systemctl --user`, which needs the user manager's bus.
-        val builder = UserManagerBus.supply(ProcessBuilder(command))
-            .redirectErrorStream(false)
-            .redirectError(ProcessBuilder.Redirect.INHERIT)
         // An inherited command may ask the person something (the release's fix session), so it reads their terminal too.
-        if (inherit) {
-            builder.redirectOutput(ProcessBuilder.Redirect.INHERIT).redirectInput(ProcessBuilder.Redirect.INHERIT)
+        val request = ProcessRequest(
+            command = command,
+            timeoutMs = timeoutMs,
+            stdout = if (inherit) ProcessStdout.INHERIT else ProcessStdout.CAPTURE,
+            stderr = ProcessStderr.INHERIT,
+            stdin = if (inherit) ProcessStdin.INHERIT else ProcessStdin.DEFAULT,
+            userManagerBus = true,
+        )
+        return when (val outcome = runner.run(request)) {
+            is ProcessOutcome.Exited -> UpgradeExit(outcome.code, outcome.stdout)
+            is ProcessOutcome.TimedOut ->
+                UpgradeExit(TIMED_OUT, "${command.first()} did not finish within ${timeoutMs / MILLIS_PER_SECOND} s")
+            is ProcessOutcome.Failed -> UpgradeExit(NO_SUCH_COMMAND, SafeFailureText.render(outcome.cause))
         }
-        val process = builder.start()
-        // Read on a thread so a command that neither exits nor closes stdout still hits the deadline.
-        val out = if (inherit) {
-            CompletableFuture.completedFuture("")
-        } else {
-            CompletableFuture.supplyAsync { process.inputStream.bufferedReader().readText() }
-        }
-        if (process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
-            UpgradeExit(process.exitValue(), out.get())
-        } else {
-            process.destroyForcibly()
-            UpgradeExit(TIMED_OUT, "${command.first()} did not finish within ${timeoutMs / MILLIS_PER_SECOND} s")
-        }
-    } catch (e: IOException) {
-        UpgradeExit(NO_SUCH_COMMAND, SafeFailureText.render(e))
     }
 }

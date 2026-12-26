@@ -16,6 +16,8 @@ internal class AvailabilityReasonText(private val times: LocalTimeText = LocalTi
     ): String = when (status) {
         AvailabilityStatus.UNKNOWN -> "gateway account standing unknown"
         AvailabilityStatus.UNAUTHENTICATED -> unauthenticatedReason(counts, accounts)
+        AvailabilityStatus.NOT_READY -> "runtime not ready"
+        AvailabilityStatus.NO_MODELS -> "serves no model"
         AvailabilityStatus.EXHAUSTED -> exhaustedReason(counts, accounts, earliestReset)
         AvailabilityStatus.PARTIAL -> partialReason(counts, accounts, heldModels)
         AvailabilityStatus.AVAILABLE -> availableReason(counts, accounts)
@@ -32,9 +34,6 @@ internal class AvailabilityReasonText(private val times: LocalTimeText = LocalTi
 
     fun allModelsHeldReason(earliestReset: Long?): String =
         earliestReset?.let { "all models held until ${times.at(it)}" } ?: "all models held"
-
-    fun resetSuffix(resetEpochSeconds: Long?): String =
-        resetEpochSeconds?.let { "resets ${times.at(it)}" } ?: ""
 
     private fun unauthenticatedReason(counts: AccountCounts, accounts: List<AccountStatusView>): String {
         val base = loginCounts(counts)

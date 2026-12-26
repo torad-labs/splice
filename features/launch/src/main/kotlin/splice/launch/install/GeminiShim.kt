@@ -3,14 +3,15 @@
 package splice.launch.install
 
 import splice.client.wrap.UNWRAPPED_CLAUDE
-import splice.core.config.InstallPaths
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
-import splice.core.install.SeatdOnMachine
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.storage.config.InstallPaths
+import splice.storage.install.SeatdOnMachine
+import splice.storage.io.SecureFile
+import splice.topology.TopologyStatePaths
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -41,7 +42,7 @@ public class GeminiShim(
         Cancellables.runCatchingBestEffort {
             Files.isRegularFile(path(), LinkOption.NOFOLLOW_LINKS) &&
                 Files.getPosixFilePermissions(path()) == EXECUTABLE && Files.readString(path()) == text()
-        }.getOrDefault(false)
+        }.onFailure { HandledFailures.record("launch.gemini_shim.current", it) }.getOrDefault(false)
 
     /** Lays the shim when it is missing or holds other bytes, atomically, 0755. Never throws. */
     public fun lay(): GeminiShimLaid {
@@ -59,19 +60,19 @@ public class GeminiShim(
         val fallbackPipe = InstallPaths(envReader = env).desktopPipe?.takeIf { pipe == null && it != resolvedPipe }
         if (resolvedPipe != null) {
             appendLine("pipe=${word(resolvedPipe)}")
-            appendLine("if [ -f \"\$pipe\" ] && [ -x \"\$pipe\" ]; then exec \"\$pipe\" --acp \"\$@\"; fi")
+            appendLine("if [ -f \"\$pipe\" ] && [ -x \"\$pipe\" ]; then exec \"\$pipe\" --agy \"\$@\"; fi")
         }
         if (fallbackPipe != null) {
             appendLine("fallback_pipe=${word(fallbackPipe)}")
             appendLine(
                 "if [ -f \"\$fallback_pipe\" ] && [ -x \"\$fallback_pipe\" ]; then " +
-                    "exec \"\$fallback_pipe\" --acp \"\$@\"; fi",
+                    "exec \"\$fallback_pipe\" --agy \"\$@\"; fi",
             )
         }
         val layout = InstallLayout()
         appendLine("local_claude=${word(layout.localBin(env).resolve("claude"))}")
         appendLine("splice_launcher=${word(layout.launchShimPath(env))}")
-        appendLine("unwrapped=${word(StatePaths(envReader = env).stateDir.resolve(UNWRAPPED_CLAUDE))}")
+        appendLine("unwrapped=${word(TopologyStatePaths(env).current().stateDir.resolve(UNWRAPPED_CLAUDE))}")
         append(checkNotNull(Thread.currentThread().contextClassLoader.getResource("gemini-fallback.sh")).readText())
     }
 

@@ -16,10 +16,16 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import splice.client.Keys
+import splice.core.mcp.McpBearer
+import splice.core.mcp.McpPlan
+import splice.core.mcp.McpServerInput
+import splice.core.mcp.McpServerProvenance
+import splice.core.mcp.McpShareClass
+import splice.core.mcp.McpSharing
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -37,6 +43,9 @@ private const val HUB_LAUNCH_FILE_PREFIX = "launch-"
 private const val HUB_LAUNCH_FILE_SUFFIX = ".json"
 private const val HUB_FRONT_HOST = "127.0.0.1"
 private const val HUB_FRONT_STATE = "front.json"
+
+// why: Claude Desktop's binary sits two folders below the one its version names.
+private const val BINARY_PATH_NAMES = 3
 private const val HUB_UNREACHED =
     "this session starts its own MCP servers: the MCP hub is not answering, or its launch file could not be written"
 private const val HUB_UNREACHED_OVERLAY =
@@ -95,47 +104,38 @@ public class McpHubLaunch(
     /** The V4-445 file a wrapped launch carries when the hub carries nothing. */
     private val overlay: HostedMcpOverlay? = null,
 ) {
+    private val versionName = Regex("\\d+\\.\\d+\\.\\d+.*")
     private val dir: Path get() = front.dir
     private val frontPort: Int get() = front.port
     private val procRoot: Path get() = front.procRoot
 
     public fun args(launch: HubLaunchFor): HubLaunchArgs {
-        val hub = hubArgs(launch)
+        val folder = launch.folder ?: return HubLaunchArgs(
+            (
+                launch.overlayHead?.let { overlay?.args(it) }
+                    ?: overlay?.managedArgs(launch.configDir.fileName.toString())
+                ).orEmpty(),
+        )
+        val installations = planner.services.read()
+        val plan = planner.plan(launch.configDir, folder, installations)
+        // Every service record the folder's plan kept, the operator's or a trusted project's, is splice's to pass on.
+        val records = plan.servers.filter { it.provenance == McpServerProvenance.REGISTERED_SERVICE }.map { it.name }
+        val managed = installations.map { it.server.name }.toSet() + records
+        val id = launch.launch?.takeIf(::isPid)
+        val hub = if (id == null) HubLaunchArgs(emptyList()) else planned(launch, id, plan, managed)
         if (hub.args.isNotEmpty()) return hub
-        val fallback = fallback(launch)
-        // the overlay still sends the hosted user-scope servers to splice, so the line says only what is true of them
+        val fallback = overlay?.selectedArgs(launch, plan, managed).orEmpty()
         val warning = hub.warning?.let { if (fallback.isEmpty()) it else HUB_UNREACHED_OVERLAY }
         return HubLaunchArgs(fallback, warning)
     }
 
-    private fun fallback(launch: HubLaunchFor): List<String> {
-        val head = launch.overlayHead
-        if (launch.folder == null) {
-            return (
-                head?.let { overlay?.args(it) }
-                    ?: overlay?.managedArgs(launch.configDir.fileName.toString())
-                ).orEmpty()
-        }
-        val selected = planner.plan(launch.configDir, launch.folder).servers
-            .firstOrNull { it.name == TEMPLE_MCP_NAME }?.let { server ->
-                McpServerInput(server.name, server.entry, server.provenance)
-            }
-        return if (head == null) {
-            overlay?.managedArgs(launch.configDir.fileName.toString(), selected).orEmpty()
-        } else {
-            overlay?.args(head, selected).orEmpty()
-        }
-    }
-
-    private fun hubArgs(launch: HubLaunchFor): HubLaunchArgs {
-        val id = launch.launch?.takeIf(::isPid)
-        val folder = launch.folder
-        return if (id == null || folder == null) HubLaunchArgs(emptyList()) else planned(launch, id, folder)
-    }
-
     /** The hub file and plugin flags for a launch whose id and folder are known. */
-    private fun planned(launch: HubLaunchFor, id: String, folder: Path): HubLaunchArgs {
-        val plan = planner.plan(launch.configDir, folder)
+    private fun planned(
+        launch: HubLaunchFor,
+        id: String,
+        plan: McpLaunchPlan,
+        managed: Set<String>,
+    ): HubLaunchArgs {
         val classes = sharing.plan(
             plan.servers.map { server ->
                 McpServerInput(server.name, server.entry, server.provenance)
@@ -145,7 +145,7 @@ public class McpHubLaunch(
         val plugins = if (flagHolds(launch.claude)) pluginsHeld(plan, runs) else emptyMap()
         val ownPlugin = plan.servers.filter { it.pluginRoot != null && it.pluginRoot !in plugins }.map { it.name }
         val held = runs - ownPlugin.toSet()
-        val ownEntries = ownPassthrough(plan, classes)
+        val ownEntries = ownPassthrough(plan, classes, managed)
         val frontRan = front.hub.live() && Files.exists(dir.resolve(HUB_FRONT_STATE))
         val nothingToPass = held.isEmpty() && ownEntries.isEmpty()
         if (nothingToPass || !frontRan) return HubLaunchArgs(emptyList())
@@ -155,11 +155,11 @@ public class McpHubLaunch(
         return HubLaunchArgs(listOf("--mcp-config", file.toString()) + flags)
     }
 
-    private fun ownPassthrough(plan: McpLaunchPlan, classes: McpPlan): JsonObject {
+    private fun ownPassthrough(plan: McpLaunchPlan, classes: McpPlan, managed: Set<String>): JsonObject {
         val entries = LinkedHashMap<String, JsonObject>()
         plan.servers.forEach { server ->
-            val fromRegistry = server.source.fileName?.toString() == splice.core.mcp.MCP_REGISTRY_FILE_NAME
-            val isManaged = server.name == TEMPLE_MCP_NAME || fromRegistry
+            val fromRegistry = server.source.fileName?.toString() == splice.storage.mcp.MCP_REGISTRY_FILE_NAME
+            val isManaged = server.name in managed || fromRegistry
             if (isManaged && classes.classOf(server.name) == McpShareClass.OWN) {
                 entries[server.name] = server.entry
             }
@@ -176,11 +176,12 @@ public class McpHubLaunch(
             .keys.associateWith { it.toString() }
     }
 
-    /** The binary's version is its real file's name (`~/.local/share/claude/versions/<version>`); a binary that does
-     *  not resolve to one is a version no check covers. */
+    /** The binary's version is its real file's name (`~/.local/share/claude/versions/<version>`), or for the one Claude
+     *  Desktop brings a folder above it (`claude-code/<version>/<build>/claude`); a binary that does not resolve to
+     *  one is a version no check covers. */
     private fun flagHolds(claude: Path?): Boolean {
         val version = try {
-            claude?.toRealPath()?.fileName?.toString()
+            claude?.toRealPath()?.map(Path::toString)?.takeLast(BINARY_PATH_NAMES)?.lastOrNull(versionName::matches)
         } catch (failure: IOException) {
             HandledFailures.record("mcp_hub_launch.claude_real_path", failure)
             null
@@ -214,6 +215,7 @@ public class McpHubLaunch(
                     putJsonObject(name) {
                         put("type", "http")
                         put("url", "http://$HUB_FRONT_HOST:$frontPort/mcp/$name")
+                        put("timeout", sharing.callTimeout())
                         putJsonObject("headers") {
                             put("Authorization", "Bearer $key")
                             put(HUB_LAUNCH_HEADER, id)

@@ -11,39 +11,44 @@ import splice.core.budget.HeadBudget
 import splice.core.config.Knob
 import splice.core.config.ProgressLineOn
 import splice.core.config.RequestByteCap
-import splice.core.model.ClientWindows
+import splice.core.config.UnknownFieldsOff
 import splice.core.perf.observation.PerfRecorder
 import splice.core.perf.observation.PerfRecorders
 import splice.core.prompt.HeadSystemPrompt
+import splice.core.prompt.SlotInstructions
 import splice.core.prompt.SystemPromptLayers
 import splice.core.server.ServedTurnBoard
 import splice.core.server.ServedTurns
-import splice.core.session.ActivityAction
+import splice.core.session.HeadEvents
+import splice.core.session.NoHeadEvents
 import splice.core.turn.LiveWatchdogBudget
+import splice.core.turn.ToolSurfacePolicyResolver
+import splice.core.turn.TurnLifecycleSource
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.core.util.MonoClock
 import splice.core.version.ClientVersionTracker
+import splice.head.admission.LeftOutFields
 import splice.head.admission.RequestMaterializationGate
 import splice.head.admission.TurnQuota
 import splice.head.compact.CompactStats
+import splice.head.compact.CompactionRecordings
+import splice.head.compact.CompactionTail
+import splice.head.compact.SessionProjectLookup
 import splice.head.compact.ShadowClassifier
-import splice.head.compaction.CompactionRecordings
-import splice.head.compaction.CompactionTail
-import splice.head.compaction.SessionProjectLookup
 import splice.head.live.LiveReplies
 import splice.head.observe.NoTurnObservers
 import splice.head.observe.TurnObservers
 import splice.head.perf.PerfStats
 import splice.head.port.TurnHarness
 import splice.head.turn.LiveTurns
-import splice.head.turn.fallback.SessionFallbacks
+import splice.head.turn.SessionFallbacks
 import splice.head.usage.EconomicsStore
 import splice.head.usage.QuotaTracker
 import splice.head.usage.UsageStore
 import splice.head.wire.TraceStore
 import splice.head.wire.WireTap
-import splice.sessions.prompt.SlotInstructions
+import splice.storage.model.ClientWindows
 import splice.upstream.Provider
 import splice.upstream.Ticker
 import splice.upstream.Waiter
@@ -172,21 +177,18 @@ public data class HeadDeps(
         /** Fix 3 (Oct 27): what a turn waits on before [gate] admits it. The default waits for nothing, a head with no
          *  model list (tests, tools); HeadServerFactory gives every production head the daemon's roster. */
         val models: CurrentModels = CurrentModels {},
-        /** door-default, decision 9: the requests another head answers in this one's place. The default claims none;
-         *  HeadServerFactory gives the head keyed `claude` the door's models. */
-        val others: OtherHeads = OtherHeads { null },
         /** The logins a turn through a door may run on (HeldLogins). The default takes every one; the daemon leaves
          *  out the person's own Claude login. */
         val held: HeldLogins = HeldLogins { true },
     )
 
-    /** A head's model list, as a turn waits on it: the list its provider gives the credential the turn will be sent
-     *  with. A sign-in lands as a file the daemon is never told of, so without the wait a turn sent the moment after
-     *  one would be prepared from the previous credential's list, and code mode, which that list marks, would miss
-     *  the first turn after sign-in (fix 3, Oct 27). */
+    /** A head's model list, as a turn waits on it after a sign-in: the list its provider gives the credential that
+     *  sign-in left. A sign-in lands as a file the daemon is never told of, so without the wait a turn sent the moment
+     *  after one would be prepared from the list asked with no credential, and code mode, which that list marks, would
+     *  miss the first turn after sign-in (fix 3, Oct 27). */
     public fun interface CurrentModels {
-        /** Returns at once while the list already follows the head's credential; otherwise once the list was asked
-         *  again, with its answer or, when none comes, the list the head keeps. */
+        /** Returns at once unless the list was asked with no credential and a sign-in has landed since; then once the
+         *  list was asked again, with its answer or, when none comes, the list the head keeps. */
         public suspend fun await()
     }
 
@@ -292,6 +294,8 @@ public data class HeadDeps(
          *  to has a board nobody waits on, which drops what it is told. */
         val served: ServedTurns = ServedTurnBoard(),
         val observers: TurnObservers = NoTurnObservers,
+        /** What the provider's turns ran without: the daemon hands every route on one provider the same record. */
+        val leftOut: LeftOutFields = LeftOutFields(),
     )
 
     /** Separate ticking consumers keep the pinger's cadence independent of watchdog progress. */
@@ -318,6 +322,11 @@ public data class HeadDeps(
          *  capabilities splice.toml declares, over this head's threads. Null (tests, tools, a daemon that declares
          *  none) calls nothing and places nothing. */
         val harness: TurnHarness? = null,
+        val policyResolver: ToolSurfacePolicyResolver? = null,
+        /** Generic per-request lifecycle observation for modes; null observes nothing. */
+        val lifecycleSource: TurnLifecycleSource? = null,
+        /** The mode-facing head name, derived from the provider key. */
+        val modeHead: String = "",
     )
 
     /** What an operator sets, never what a turn produces — which is what makes it policy rather than state. Most of
@@ -330,82 +339,11 @@ public data class HeadDeps(
         val stopDrainMs: Long = DEFAULT_STOP_DRAIN_MS,
         val mirrorReasoning: Boolean = false,
         val progressLine: ProgressLineOn = ProgressLineOn { true },
+        val unknownFieldsOff: UnknownFieldsOff = UnknownFieldsOff { null },
         val forwardClientAuth: Boolean = false,
         /** V4-124: the head layer plus any per-project layers, resolved per turn against the
          *  session's working directory ([SessionSeams.sessionProject]). No projects = the head layer
          *  alone, which is exactly V4-36's bytes. */
         val systemPrompt: SystemPromptLayers = SystemPromptLayers(HeadSystemPrompt()),
     )
-}
-
-// V4-134, FEATURES.md §6 — HeadEvents: what a head tells the console's stores, at the seams that already hold each
-// fact. A head reports through this interface and :app records it, once, in ConsoleEventPublisher. Nothing here
-// is a new probe: every call site is a line that already knew the fact — the ready turn's admission, the one
-// perf-row emitter, the request that carries a SendMessage or a label query.
-//
-// ONE INSTANCE PER HEAD, keyed by :app when it builds that head's HeadSeams, so no call site passes
-// its head key and none can pass the wrong one.
-//
-// EVERY METHOD MUST RETURN AT ONCE AND NEVER THROW: they run on the turn path and inside the
-// lifecycle lock, and the console is an observer — a slow or broken observer must lose events, never
-// stall a turn or a restart.
-//
-// V4-130 ADDED THREE METHODS, ALL ABSTRACT: messageSent, activityLabel, labelQueryUpstream. None has a
-// default no-op body, on purpose: a defaulted method is how a producer forgets a family; an
-// implementer of this interface must now say what it does with each fact, even if that is nothing.
-//
-// WHY IN THIS FILE: HeadSeams.events is the interface's only holder, and every other seam a head is
-// built with is declared here; the seam's type sits beside the field that carries it.
-
-public interface HeadEvents {
-    /** A turn was admitted and is about to be served or refused with a perf row. Fired for exactly
-     *  the turns that end in [turnEnded], so a console can pair the two. [session] is the client's
-     *  full session id, or null for a request that carried none. */
-    public fun turnStarted(session: String?)
-
-    /** A turn's perf row was written. [perfRowId] is that row's `ts`, the key /api/perf/turns
-     *  reports it under (PerfRoutes); [outcome] is the row's outcome tag, verbatim; [session] is the
-     *  session [turnStarted] named for the same turn, so a console hears from a session when its turn
-     *  ends as well as when it starts. */
-    public fun turnEnded(perfRowId: String, outcome: String, session: String?)
-
-    /** V4-130: [session] called SendMessage addressed to [to] (an address or a name, verbatim from the
-     *  tool_use input). [toolUseId] is that block's id, unique per call. Reported once per call, from
-     *  the request that carries the assistant turn which made it (MessageEdges). */
-    public fun messageSent(session: String, to: String, toolUseId: String)
-
-    /** V4-130: the head answered Claude Code's activity side query locally with [action]. [session] is
-     *  null for a request that carried no session header. */
-    public fun activityLabel(session: String?, action: ActivityAction)
-
-    /** V4-130: a request that looks like the activity side query but did not match its opening went
-     *  upstream as an ordinary turn (ActivityLabel.looksLikeSideQuery). Counted so an empty label
-     *  history can name a client mismatch instead of reading as an idle session. */
-    public fun labelQueryUpstream(session: String?)
-
-    /** [session]'s turn ended clean on the tool calls [toolUseIds], so the client now runs them, for as long as
-     *  they take, and answers on its next request. Fired after [turnEnded] for the same turn, and only when the
-     *  client was shown a whole answer: a turn it never finished receiving opens nothing. */
-    public fun toolsOpened(session: String, toolUseIds: List<String>)
-
-    /** A request from [session] carries the results of [toolUseIds]: the client finished those tools. */
-    public fun toolsClosed(session: String, toolUseIds: List<String>)
-}
-
-/** The head that reports to nobody: a head built without a console (tests, tools). Production heads
- *  get a real one from HeadServerFactory, and HeadEventsTest fails if a turn stops reaching it. */
-public object NoHeadEvents : HeadEvents {
-    override fun turnStarted(session: String?): Unit = Unit
-
-    override fun turnEnded(perfRowId: String, outcome: String, session: String?): Unit = Unit
-
-    override fun messageSent(session: String, to: String, toolUseId: String): Unit = Unit
-
-    override fun activityLabel(session: String?, action: ActivityAction): Unit = Unit
-
-    override fun labelQueryUpstream(session: String?): Unit = Unit
-
-    override fun toolsOpened(session: String, toolUseIds: List<String>): Unit = Unit
-
-    override fun toolsClosed(session: String, toolUseIds: List<String>): Unit = Unit
 }

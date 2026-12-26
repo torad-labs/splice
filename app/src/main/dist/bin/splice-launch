@@ -1,7 +1,7 @@
 #!/bin/sh
 # splice-launch — the wrapper the installed argv[0] symlinks (claudex, grok, …) exec.
-# All logic lives in the daemon; this shim does the version handshake, cold-starts the daemon
-# if down, POSTs /launch to get the exec recipe, and execs `claude` under the recipe's environment.
+# The JVM resolves and ensures the daemon. This shim checks the handshake, POSTs /launch for the exec recipe,
+# then execs Claude Code under the recipe's environment.
 # Head is inferred from argv[0] (the symlink name) or $SPLICE_HEAD.
 #
 # POSIX sh and curl, no Node and no JSON parser. A person with Java and a native Claude Code install has no Node
@@ -9,14 +9,13 @@
 # third runtime to ask for. The daemon does the JSON: the shim writes its request with `curl --data-urlencode`, which
 # puts every argv word on the wire byte for byte, and reads the answer in the line form the daemon names with
 # `Accept: text/x-splice-launch` (LaunchRecipeLines.kt): one record per line, parsed with `read`, never `eval`.
-# What it still reads out of JSON is the daemon's own flat /health body and the control port in config.json, both
-# written by splice with plain string and number fields. Shipped by :app's installDist from app/src/main/dist/bin/.
+# Only the daemon's flat /health fields and the installed launcher-owner record are read out of JSON here.
 
 # Hand-paired with splice.core.SHIM_VERSION (core/src/main/kotlin/splice/core/Versions.kt)
 # — bump both together whenever this shim's behavior changes. No code generation.
-SPLICE_SHIM_VERSION="shim-34"
+SPLICE_SHIM_VERSION="shim-44"
 # Hand-paired with splice.core.GATEWAY_VERSION. Release acceptance verifies the marker.
-SPLICE_GATEWAY_VERSION="0.7.3"
+SPLICE_GATEWAY_VERSION="0.8.0"
 
 NL='
 '
@@ -36,9 +35,7 @@ fail() {
 CLAUDE_PLAIN=0
 without_splice() {
   [ "$CLAUDE_PLAIN" = 1 ] || return 0
-  ws_file=$STATE_DIR/claude-head-wrap.json
-  ws_binary=""
-  [ -r "$ws_file" ] && ws_binary=$(json_string real_binary_path "$ws_file")
+  ws_binary=$(real_path "$STATE_DIR/claude-unwrapped")
   case $ws_binary in /*) ;; *) return 0 ;; esac
   { [ -x "$ws_binary" ] && [ -f "$ws_binary" ] && ! [ "$ws_binary" -ef "$SELF" ]; } || return 0
   warn "splice: claude was not started. To run Claude Code without splice this once, on its own login: $ws_binary"
@@ -57,6 +54,12 @@ warn() {
 # A wait shorter than a second, on a sleep that takes only whole seconds: one second, never none.
 nap() {
   sleep "$1" 2>/dev/null || sleep 1
+}
+
+# shim-43: every request the shim makes, all of them to the daemon on loopback. curl sends 127.0.0.1 through http_proxy and
+# ALL_PROXY like any other host, and some of these carry the management key: no proxy variable and no ~/.curlrc applies.
+daemon_curl() {
+  curl -q -s --noproxy '*' "$@"
 }
 
 # True for an empty value or one of only whitespace: a variable holding only whitespace is NOT set (Kotlin's isNotBlank).
@@ -128,55 +131,6 @@ live_state_dir() {
   else
     printf '%s' "$lsd_current"
   fi
-}
-
-# The [daemon] control_port of a splice.toml, "" when there is none. config is the SPLICE_CONFIG value or "".
-# toml_control_port HOME SPLICE_CONFIG XDG_CONFIG_HOME
-toml_control_port() {
-  tcp_file=$2
-  if [ -z "$tcp_file" ]; then
-    tcp_file=${3:-$1/.config}/splice/splice.toml
-  fi
-  case $tcp_file in
-    "~/"*) tcp_file=$1/${tcp_file#"~/"} ;;
-  esac
-  [ -r "$tcp_file" ] || return 0
-  awk '
-    /^[ \t]*\[/ { inDaemon = ($0 ~ /^[ \t]*\[daemon\][ \t]*$/) }
-    inDaemon && /^[ \t]*control_port[ \t]*=/ {
-      value = $0
-      sub(/^[^=]*=[ \t]*/, "", value)
-      sub(/[ \t#].*$/, "", value)
-      if (value ~ /^[0-9]+$/) { print value; exit }
-    }
-  ' "$tcp_file" 2>/dev/null
-}
-
-# The controlPort the daemon wrote into state/config.json, "" unless it is a port.
-state_control_port() {
-  [ -r "$1/config.json" ] || return 0
-  scp_raw=$(sed -n 's/.*"controlPort"[[:space:]]*:[[:space:]]*\([^,}]*\).*/\1/p' "$1/config.json" 2>/dev/null | head -n 1)
-  scp_raw=$(printf '%s' "$scp_raw" | tr -d '"[:space:]')
-  case $scp_raw in
-    '' | *[!0-9+-]* | *[+-]*[0-9]*[+-]* ) return 0 ;;
-  esac
-  scp_raw=${scp_raw#+}
-  case $scp_raw in
-    -* | '' | *[!0-9]*) return 0 ;;
-  esac
-  # strip leading zeros: $(( )) would read 0100 as octal
-  while [ "${#scp_raw}" -gt 1 ] && [ "${scp_raw#0}" != "$scp_raw" ]; do scp_raw=${scp_raw#0}; done
-  if [ "${#scp_raw}" -le 5 ] && [ "$scp_raw" -gt 0 ] && [ "$scp_raw" -le 65535 ]; then printf '%s' "$scp_raw"; fi
-}
-
-# Match ConfigService exactly: default < TOML < state/config.json < env aliases.
-# control_port_for HOME STATE_DIR SPLICE_CONFIG XDG_CONFIG_HOME SPLICE_CONTROL_PORT CONTROL_PROXY_PORT
-control_port_for() {
-  cpf=$(toml_control_port "$1" "$3" "$4")
-  cpf=${cpf:-3096}
-  cpf2=$(state_control_port "$2")
-  cpf=${cpf2:-$cpf}
-  printf '%s' "${5:-${6:-$cpf}}"
 }
 
 # Replaces this process: the launched program is the terminal's foreground job, not a child of the shim. The
@@ -269,6 +223,18 @@ real_path() {
   printf '%s' "$rp_file"
 }
 
+# shim-41: the class archive beside [$1], in START_ARCHIVE, or nothing. install.sh and `splice upgrade` record it from
+# the build's own boot check, and java then maps splice's classes instead of reading each from the jar. Only one at least
+# as new as the jar is passed: java turns its own shared classes off when the file is missing, and ignores one that
+# another jar or another java made.
+start_archive() {
+  START_ARCHIVE=""
+  sa_jar=$1
+  [ ! -L "$sa_jar" ] || sa_jar=$(real_path "$sa_jar")
+  sa_file=${sa_jar%.jar}.jsa
+  if [ -s "$sa_file" ] && [ -r "$sa_file" ] && [ ! "$sa_jar" -nt "$sa_file" ]; then START_ARCHIVE=$sa_file; fi
+}
+
 # One path's canonical spelling: the directory followed, or the path as it stands when it does not exist.
 canonical_dir() {
   (cd "$1" 2>/dev/null && pwd -P) || printf '%s' "$1"
@@ -277,19 +243,6 @@ canonical_dir() {
 same_home() {
   [ -n "$1" ] || return 1
   [ "$(canonical_dir "$HOME_FOR_SAME")" = "$(canonical_dir "$1")" ]
-}
-
-# Two spellings of one port: 3096 and 03096 name the same listener, so the comparison is numeric. Anything that is not
-# all digits is only equal to itself.
-same_port() {
-  case $1$2 in
-    '' | *[!0-9]*) [ "$1" = "$2" ]; return ;;
-  esac
-  sp_a=$1
-  sp_b=$2
-  while [ "${#sp_a}" -gt 1 ] && [ "${sp_a#0}" != "$sp_a" ]; do sp_a=${sp_a#0}; done
-  while [ "${#sp_b}" -gt 1 ] && [ "${sp_b#0}" != "$sp_b" ]; do sp_b=${sp_b#0}; done
-  [ "$sp_a" = "$sp_b" ]
 }
 
 # One flat string field of a JSON file splice itself wrote ("" when it is not there). A value holding a quote or a
@@ -302,7 +255,7 @@ json_string() {
 
 SELF=$0
 HEAD=${SPLICE_HEAD:-${SELF##*/}}
-[ "$HEAD" = "splice-launch" ] && HEAD=claudex
+if [ "${1-}" = daemon ]; then HEAD=splice; elif [ "$HEAD" = "splice-launch" ]; then HEAD=claudex; fi
 
 # Match UserHome: whitespace is not a home. The shim leaves HOME itself alone, since the launched program must see
 # the caller's own environment, and uses SHIM_HOME for its own paths.
@@ -313,13 +266,8 @@ else
 fi
 HOME_FOR_SAME=$SHIM_HOME
 
+# Only for pre-boot diagnostics, ownership discovery, and the proven warm path. Never a stop target.
 STATE_DIR=$(live_state_dir "$SHIM_HOME" "${SPLICE_STATE_DIR-}" "${CLAUDEX_STATE_DIR-}")
-
-# Remembered before the resolution below: an inherited CONTROL_PORT is a caller-local endpoint selector, and the
-# unit-first cold start must not answer it (unit_defaults).
-CONTROL_PORT_FROM_ENV=${CONTROL_PORT:-}
-CONTROL_PORT=$(control_port_for "$SHIM_HOME" "$STATE_DIR" "${SPLICE_CONFIG-}" "${XDG_CONFIG_HOME-}" "${SPLICE_CONTROL_PORT-}" "${CONTROL_PROXY_PORT-}")
-CONTROL="http://127.0.0.1:$CONTROL_PORT"
 LAUNCH_SHARE=${SPLICE_SHARE_DIR:-$SHIM_HOME/.local/share/splice}
 JAR=${SPLICE_JAR:-$LAUNCH_SHARE/splice.jar}
 # shim-22: the java splice runs on. SPLICE_JAVA names one for a machine whose java on PATH is older than 21 for its own
@@ -333,11 +281,11 @@ elif [ -x "$LAUNCH_SHARE/java" ]; then
 else
   JAVA=java
 fi
-# shim-23: the heap's ceiling flags for SPLICE_JVM_OPTS below. 16 GiB where 75% of the memory the daemon may use
-# reaches it, otherwise the JVM's own 75%. That memory is the machine's RAM, MemTotal from /proc/meminfo on Linux or
-# hw.memsize on macOS, or the memory limit of this process's control group or of a group above it where one is lower:
-# a container, or a unit with MemoryMax, from which the JVM takes its own 75% too. Read with builtins; when nothing
-# reads as a number, the JVM's 75% stands. 22369622 KiB is the memory whose 75% is 16 GiB.
+# shim-23: the heap's bounds for SPLICE_JVM_OPTS below. 1.5 to 16 GiB where 75% of the memory the daemon may use
+# reaches 16 GiB, otherwise 512 MiB to the JVM's own 75%. That memory is the machine's RAM, MemTotal from
+# /proc/meminfo on Linux or hw.memsize on macOS, or the memory limit of this process's control group or of a group
+# above it where one is lower: a container, or a unit with MemoryMax, from which the JVM takes its own 75% too. Read
+# with builtins; when nothing reads as a number, the JVM's 75% stands. 22369622 KiB is the memory whose 75% is 16 GiB.
 # usable_memory_kb leaves that memory in hcf_kb, in KiB, or leaves it empty.
 usable_memory_kb() {
   hcf_kb=""
@@ -382,15 +330,15 @@ usable_memory_kb() {
   fi
 }
 
-heap_ceiling_flags() {
+heap_bounds_flags() {
   usable_memory_kb
   case $hcf_kb in
-    '' | *[!0-9]*) printf '%s' "-XX:MaxRAMPercentage=75" ;;
+    '' | *[!0-9]*) printf '%s' "-Xms512m -XX:MaxRAMPercentage=75" ;;
     *)
       if [ "$hcf_kb" -ge 22369622 ]; then
-        printf '%s' "-Xmx16g -XX:G1HeapRegionSize=32m"
+        printf '%s' "-Xms1536m -Xmx16g -XX:G1HeapRegionSize=32m"
       else
-        printf '%s' "-XX:MaxRAMPercentage=75"
+        printf '%s' "-Xms512m -XX:MaxRAMPercentage=75"
       fi
       ;;
   esac
@@ -410,7 +358,7 @@ cli_heap_flag() {
 }
 
 # The daemon's JVM options, in ONE place: every daemon start runs `splice daemon` through this file (the user unit's
-# ExecStart, the cold start below, and the CLI's raw spawn in DaemonLaunch.kt), so this line is what every install
+# ExecStart and the CLI's standalone spawn in DaemonLaunch.kt), so this line is what every install
 # runs. Override with SPLICE_JVM_OPTS.
 # The heap's ceiling is 16 GiB, or 75% of RAM where that is less (a cap near 16 GB, which is not the only way
 # the heap is kept under control). On Oct 25 the 75% ceiling let committed heap reach 39 GiB on a 120 GiB machine while
@@ -423,25 +371,16 @@ cli_heap_flag() {
 # GCTimeRatio=12 grows the heap rather than collect during the boot burst. Min/MaxHeapFreeRatio 20/40 hold committed
 # within 1.25 to 1.67 times live at each concurrent cycle, GCTimeRatio=4 lets a burst spend up to 20% of its time
 # collecting before the heap grows, and the 60s periodic collection returns an idle heap.
-SPLICE_JVM_OPTS=${SPLICE_JVM_OPTS:-"-XX:+UseG1GC $(heap_ceiling_flags) -Xms512m -XX:MinHeapFreeRatio=20 -XX:MaxHeapFreeRatio=40 -XX:GCTimeRatio=4 -XX:+UseStringDeduplication -XX:G1PeriodicGCInterval=60000"}
-# JW-01: the spawned JVM's output lands here, never /dev/null — a boot-dead daemon must leave a tailable stack trace.
-# One rolled generation at 1MB, same cap discipline as daemon.log.
-LOGS_DIR=$STATE_DIR/../logs
-BOOT_LOG=$LOGS_DIR/daemon-boot.log
-# V4-258: DaemonLaunch.kt's BOOT_LOG_FLAG, the argument both cold-start paths pass.
-BOOT_LOG_FLAG=--stderr-is-boot-log
+# shim-42: those ratios need a floor. At 300 MiB live they held the heap near 600 MiB, where G1 collected every 4 to 6
+# seconds: 9 to 16 ms of CPU per turn on Dec 24, up to a fifth of the daemon's. The same daemon, given 1376 MiB, spent
+# 1.5 ms, for 0.8 GB more RSS, so -Xms keeps 1.5 GiB. A machine too small for the 16 GiB ceiling keeps 512 MiB.
+# shim-39: no -XX:+UseStringDeduplication. It hashed every string that survived a few collections, 11% of the
+# daemon's CPU on Dec 16; a 12-minute A/B with identical answers ran 105 ms of CPU per turn with it and 84 without.
+# The CPU saving was chosen over the peak memory it costs: peak RSS 3.6-3.7 GiB with it, 4.2-6.0 GiB without.
+SPLICE_JVM_OPTS=${SPLICE_JVM_OPTS:-"-XX:+UseG1GC $(heap_bounds_flags) -XX:MinHeapFreeRatio=20 -XX:MaxHeapFreeRatio=40 -XX:GCTimeRatio=4 -XX:G1PeriodicGCInterval=60000"}
 KEY_FILE=$STATE_DIR/mgmt-key
 # Safe by default: the daemon never adds --dangerously-skip-permissions unless explicitly told to.
 if [ "${CLAUDEX_DANGEROUSLY_SKIP_PERMISSIONS-}" = 1 ]; then DANGEROUS=true; else DANGEROUS=false; fi
-
-# The GC log: the live set after every collection stays on record in the logs folder (the profiler reads it), five files
-# of 20 MB with the time and uptime on each line. Printed empty when the folder cannot hold it, because a JVM handed an
-# -Xlog file it cannot open refuses to start: an unwritable home, or a ':' or '%' in the path, which -Xlog reads as syntax.
-gc_log_flag() {
-  case $LOGS_DIR in *:* | *%*) return 0 ;; esac
-  mkdir -p "$LOGS_DIR" 2>/dev/null && [ -w "$LOGS_DIR" ] || return 0
-  printf '%s' "-Xlog:gc:file=$LOGS_DIR/gc.log:time,uptime:filecount=5,filesize=20m"
-}
 
 # shim-25 (#523): the daemon's generations. A daemon started with a socket manager's sockets (systemd's, through
 # splice.service) does not replace this shell: the shell keeps the sockets and stays the unit's main process, and each
@@ -460,19 +399,160 @@ sd_signal_all() {
     if sd_ours "$sd_pid"; then kill -TERM "$sd_pid" 2>/dev/null; fi
   done
 }
+# The supervisor may predate login. Refresh only executable search and desktop-session
+# variables, not the unit's install selectors, socket ownership or credentials. Never
+# evaluate or log the manager's shell output. A missing manager keeps the unit defaults.
+sd_refresh_session() {
+  [ -n "${INVOCATION_ID-}" ] || return 0
+  sd_environment=$(timeout 5 systemctl --user show-environment 2>/dev/null) || {
+    warn "splice: cannot refresh user-manager environment; keeping the service environment"
+    return 0
+  }
+  while IFS= read -r sd_line; do
+    case "$sd_line" in
+      PATH=*|DBUS_SESSION_BUS_ADDRESS=*|DISPLAY=*|WAYLAND_DISPLAY=*|XAUTHORITY=*) ;;
+      *) continue ;;
+    esac
+    sd_value=${sd_line#*=}
+    case "$sd_value" in
+      \$\'*\') sd_value=${sd_value#??}; sd_value=$(printf '%b' "${sd_value%?}") ;;
+    esac
+    [ -n "$sd_value" ] || continue
+    # splice.service prepends the install JDK. Keep that unit override for the daemon's children too.
+    case "$sd_line" in
+      PATH=*) case "$PATH" in "${JAVA_HOME-}/bin:"*) sd_value="$JAVA_HOME/bin:$sd_value" ;; esac ;;
+    esac
+    export "${sd_line%%=*}=$sd_value"
+  done <<EOF
+$sd_environment
+EOF
+  unset sd_environment sd_line sd_value
+}
+# shim-40: bounded crash-loop rollback and failed-successor protection for the socket-supervised daemon.
+# A daemon that crashes SD_CRASH_LIMIT times within SD_CRASH_WINDOW seconds (a fresh supervisor start follows each
+# exit under systemd) is rolled back to the release named by releases/previous, whose pristine jar and launcher
+# install.sh / splice upgrade already kept. The failed release directory is left in place for diagnosis and the
+# previous link is removed so a second crash loop cannot ping-pong between the two builds. A successor that exits
+# before the older daemon hands over is not a crash of the serving daemon: the older daemon stays up.
+# shim-43: a daemon that exits SD_REFUSED refused the splice.toml or the sockets it was given (DAEMON_REFUSED_EXIT in Main.kt).
+# That is no fault of the release, whose install checked it against that file, so it is not counted as a crash. Not 3,
+# check-config's status for a refused file: java also exits 3 under -XX:+ExitOnOutOfMemoryError.
+SD_REFUSED=78
+SD_CRASH_LIMIT=3
+SD_CRASH_WINDOW=300
+SD_CRASH_FILE=$STATE_DIR/launcher-crashes
+sd_current_slot() {
+  sd_cs=$(readlink "$LAUNCH_SHARE/releases/current" 2>/dev/null) || sd_cs=""
+  case $sd_cs in
+    '' | . | .. | .* | *[!A-Za-z0-9._+-]*) sd_cs="-" ;;
+  esac
+  printf '%s' "$sd_cs"
+}
+sd_valid_slot() {
+  case $1 in
+    '' | . | .. | .* | *[!A-Za-z0-9._+-]*) return 1 ;;
+  esac
+}
+sd_record_crash() {
+  sd_slot=$(sd_current_slot)
+  mkdir -p "$STATE_DIR" 2>/dev/null || { printf '0'; return 0; }
+  sd_now=$(date +%s)
+  sd_cut=$((sd_now - SD_CRASH_WINDOW))
+  sd_tmp="$STATE_DIR/.launcher-crashes.$$"
+  awk -v cut="$sd_cut" -v slot="$sd_slot" '$1 + 0 >= cut + 0 && $2 == slot { print $1, $2 }' \
+    "$SD_CRASH_FILE" 2>/dev/null > "$sd_tmp" || : > "$sd_tmp"
+  printf '%s %s\n' "$sd_now" "$sd_slot" >> "$sd_tmp"
+  if mv -f "$sd_tmp" "$SD_CRASH_FILE" 2>/dev/null; then :; else rm -f "$sd_tmp"; printf '0'; return 0; fi
+  awk 'NF { n++ } END { print n + 0 }' "$SD_CRASH_FILE"
+}
+sd_rollback() {
+  rb_live_jar=$LAUNCH_SHARE/splice.jar
+  rb_live_shim=$LAUNCH_SHARE/splice-launch
+  rb_rel=$LAUNCH_SHARE/releases
+  [ "$JAR" = "$rb_live_jar" ] || return 1
+  [ -n "${SELF-}" ] && [ "$SELF" -ef "$rb_live_shim" ] || return 1
+  [ -L "$rb_rel/current" ] && [ -L "$rb_rel/previous" ] || return 1
+  rb_current=$(readlink "$rb_rel/current" 2>/dev/null) || return 1
+  rb_previous=$(readlink "$rb_rel/previous" 2>/dev/null) || return 1
+  sd_valid_slot "$rb_current" || return 1
+  sd_valid_slot "$rb_previous" || return 1
+  [ "$rb_current" != "$rb_previous" ] || return 1
+  rb_new_dir=$rb_rel/$rb_previous
+  rb_old_dir=$rb_rel/$rb_current
+  [ -d "$rb_new_dir" ] && [ ! -L "$rb_new_dir" ] || return 1
+  [ -f "$rb_new_dir/splice.jar" ] && [ ! -L "$rb_new_dir/splice.jar" ] || return 1
+  [ -f "$rb_new_dir/splice-launch" ] && [ ! -L "$rb_new_dir/splice-launch" ] || return 1
+  [ -f "$rb_live_shim" ] && [ ! -L "$rb_live_shim" ] || return 1
+  if [ -L "$JAR" ]; then
+    rb_link=$(readlink "$JAR" 2>/dev/null) || return 1
+    case $rb_link in
+      "releases/$rb_current/splice.jar" | "$rb_rel/$rb_current/splice.jar") ;;
+      *) return 1 ;;
+    esac
+  else
+    [ -f "$JAR" ] && cmp -s "$JAR" "$rb_rel/$rb_current/splice.jar" || return 1
+  fi
+  cmp -s "$rb_live_shim" "$rb_rel/$rb_current/splice-launch" || return 1
+  rb_stamp=$$
+  rb_shim_tmp=$rb_live_shim.rollback.$rb_stamp
+  rb_jar_tmp=$rb_live_jar.rollback.$rb_stamp
+  rm -f "$rb_shim_tmp" "$rb_jar_tmp"
+  if ! cp "$rb_new_dir/splice-launch" "$rb_shim_tmp" || ! chmod 0755 "$rb_shim_tmp" ||
+    ! ln -s "releases/$rb_previous/splice.jar" "$rb_jar_tmp"; then
+    rm -f "$rb_shim_tmp" "$rb_jar_tmp"
+    warn "splice: auto-rollback could not stage release '$rb_previous'; the live install was left as it was"
+    return 1
+  fi
+  if ! mv -f "$rb_jar_tmp" "$rb_live_jar" || ! mv -f "$rb_shim_tmp" "$rb_live_shim"; then
+    rm -f "$rb_shim_tmp" "$rb_jar_tmp"
+    warn "splice: auto-rollback to release '$rb_previous' did not finish; check $rb_rel and reinstall"
+    return 1
+  fi
+  if ! ln -sfn "$rb_previous" "$rb_rel/current" ||
+    [ "$(readlink "$rb_rel/current" 2>/dev/null)" != "$rb_previous" ]; then
+    warn "splice: auto-rollback updated the live jar and launcher to '$rb_previous' but not $rb_rel/current; check $rb_rel and reinstall"
+    return 1
+  fi
+  rm -f "$rb_rel/previous" 2>/dev/null || warn "splice: auto-rollback left $rb_rel/previous in place"
+  # shim-43: one refused release to a line, as RejectedReleases in UpgradeLayout.kt reads it.
+  grep -qxF "$rb_current" "$STATE_DIR/upgrade-rejected" 2>/dev/null ||
+    printf '%s\n' "$rb_current" >> "$STATE_DIR/upgrade-rejected" ||
+    warn "splice: could not record release '$rb_current' in $STATE_DIR/upgrade-rejected; auto-update may install it again"
+  rm -f "$SD_CRASH_FILE" 2>/dev/null || :
+  warn "splice: release '$rb_current' failed its boot $SD_CRASH_LIMIT times within $SD_CRASH_WINDOW seconds; rolled back the live install to release '$rb_previous'"
+  warn "splice: release '$rb_current' is kept at $rb_old_dir for diagnosis; jar and launcher restored from $rb_new_dir"
+  warn "splice: check: systemctl --user status splice.service; journalctl --user -u splice.service -n 50; when fixed, reinstall or run: splice upgrade --to v<fixed version>"
+  return 0
+}
+sd_reexec_rolled_back() {
+  case ${SELF-} in
+    */splice | splice) exec "$SELF" daemon ;;
+    *) exec "$LAUNCH_SHARE/splice-launch" daemon ;;
+  esac
+}
+
 # Runs from the HUP trap too, where the positional parameters are whatever the interrupted code had: the daemon's
 # java arguments are kept as quoted words and rebuilt here.
 sd_start() {
   eval "set -- $sd_argv"
+  # Looked for at every start: an install under a running supervisor brings its own.
+  start_archive "$JAR"
+  [ -z "$START_ARCHIVE" ] || set -- "-XX:SharedArchiveFile=$START_ARCHIVE" '-Xlog:cds*=off' "$@"
   # LISTEN_PID has to name the process that becomes java: the inner shell sets it to its own pid, and exec keeps
   # that pid. SPLICE_SUCCEEDS tells a daemon started beside another which one it takes over from, and
   # SPLICE_GENERATIONS which launcher supervises it: a daemon from a later build hands over only under its own.
-  SPLICE_GENERATIONS=$SPLICE_SHIM_VERSION SPLICE_SUCCEEDS=$sd_newest \
-    sh -c 'LISTEN_PID=$$; export LISTEN_PID; exec "$@"' sh "$JAVA" "$@" &
+  (
+    if [ -n "$sd_newest" ]; then sd_refresh_session; fi
+    export SPLICE_GENERATIONS=$SPLICE_SHIM_VERSION SPLICE_SUCCEEDS=$sd_newest
+    exec "$sd_shell" -c 'LISTEN_PID=$$; export LISTEN_PID; exec "$@"' sh "$sd_java" "$@"
+  ) &
   sd_newest=$!
   sd_all="$sd_all $sd_newest"
 }
 supervise_daemon() {
+  # Resolve the launcher tools before a successor gets a different session PATH.
+  sd_java=$(command -v "$JAVA") || fail "splice: cannot locate the selected Java runtime"
+  sd_shell=$(command -v sh) || fail "splice: cannot locate sh"
   sd_newest=""
   sd_all=""
   sd_argv=$(quote_words "$@")
@@ -485,12 +565,37 @@ supervise_daemon() {
     sd_code=$?
     # A trapped signal ends the wait early, with the daemon still running: wait again, for the newest one.
     if sd_ours "$sd_watched"; then continue; fi
+    sd_older=""
     if [ "$sd_watched" = "$sd_newest" ]; then
-      trap "" HUP TERM INT
-      sd_signal_all
-      wait
-      exit "$sd_code"
+      for sd_pid in $sd_all; do
+        if [ "$sd_pid" != "$sd_watched" ] && sd_ours "$sd_pid"; then sd_older=$sd_pid; fi
+      done
     fi
+    if [ -n "$sd_older" ]; then
+      sd_newest=$sd_older
+      warn "splice: the daemon started beside the serving one exited with status $sd_code; the serving daemon $sd_older was left running"
+      continue
+    fi
+    if [ "$sd_watched" != "$sd_newest" ]; then continue; fi
+    if [ "$sd_code" = "$SD_REFUSED" ]; then
+      warn "splice: the daemon refused its splice.toml or its sockets and did not start; the reasons are above. The installed release was kept. Run splice check-config --fix, then restart the user unit splice.service"
+    elif [ "$sd_code" != 0 ]; then
+      sd_crashes=$(sd_record_crash)
+      case $sd_crashes in '' | *[!0-9]*) sd_crashes=0 ;; esac
+      if [ "$sd_crashes" -ge "$SD_CRASH_LIMIT" ]; then
+        if sd_rollback; then
+          sd_reexec_rolled_back
+        fi
+        warn "splice: the daemon crashed $sd_crashes times within $SD_CRASH_WINDOW seconds; no auto-rollback was applied, systemd will restart it with backoff"
+        rm -f "$SD_CRASH_FILE" 2>/dev/null || :
+      fi
+    else
+      rm -f "$SD_CRASH_FILE" 2>/dev/null || :
+    fi
+    trap "" HUP TERM INT
+    sd_signal_all
+    wait
+    exit "$sd_code"
   done
 }
 
@@ -600,23 +705,24 @@ supervise_container() {
   done
 }
 
-# Required daemon diagnostics follow the caller's options, so a custom heap does not disable them. The resolved dump
-# and GC log paths are one argv item each, never split with the caller's whitespace-delimited options. Runs in a
-# function: it rebuilds the positional parameters, and the caller's are not its own.
+# Required daemon diagnostics follow the caller's options, so a custom heap does not disable them. The shim asks no
+# JVM where the daemon's state lives: the daemon resolves that itself, once, and points its heap dump at the state
+# folder and its GC log at the logs folder (DaemonJvmLogs). So a configuration the daemon refuses is refused by the
+# daemon, with every finding listed, and no second JVM starts ahead of it. Runs in a function: it rebuilds the
+# positional parameters, and the caller's are not its own.
 exec_cli() {
   if [ "${1-}" = daemon ]; then
-    ec_gc=$(gc_log_flag)
     set -f
     # shellcheck disable=SC2086
     if [ -n "${SPLICE_CONTAINER_RELEASES-}" ]; then
       [ "$#" -eq 1 ] || fail "splice: container owner must start with just 'daemon'"
       set -- -Djdk.console=java.base "-Duser.home=$SHIM_HOME" $SPLICE_JVM_OPTS -XX:+ExitOnOutOfMemoryError \
-        -XX:+HeapDumpOnOutOfMemoryError "-XX:HeapDumpPath=$STATE_DIR/splice-oom.hprof" ${ec_gc:+"$ec_gc"}
+        -XX:+HeapDumpOnOutOfMemoryError
       set +f
       supervise_container "$@"
     fi
     set -- -Djdk.console=java.base "-Duser.home=$SHIM_HOME" $SPLICE_JVM_OPTS -XX:+ExitOnOutOfMemoryError \
-      -XX:+HeapDumpOnOutOfMemoryError "-XX:HeapDumpPath=$STATE_DIR/splice-oom.hprof" ${ec_gc:+"$ec_gc"} -jar "$JAR" "$@"
+      -XX:+HeapDumpOnOutOfMemoryError -jar "$JAR" "$@"
     set +f
     # Only where the sockets were handed to this very process and the tools the supervisor needs are here; every
     # other start replaces this shell with the daemon, as before. SPLICE_HANDOVER=off keeps it that way for a machine
@@ -627,42 +733,153 @@ exec_cli() {
       supervise_daemon "$@"
     fi
   else
+    # One stdio bridge lives with each harness and spends most of its time waiting for input. Keep the
+    # ordinary CLI ceiling, but start small and skip the server compiler and parallel GC worker pools.
     ec_cli=${SPLICE_CLI_JVM_OPTS-$(cli_heap_flag)}
+    if [ "${1-}" = peer ] && [ "${2-}" = mcp ] && [ -z "${SPLICE_CLI_JVM_OPTS+x}" ]; then
+      ec_cli="$ec_cli -Xms16m -XX:+UseSerialGC -XX:TieredStopAtLevel=1"
+    fi
+    ec_jar=$JAR
+    if [ -L "$ec_jar" ]; then
+      ec_jar=$(real_path "$ec_jar")
+      ec_jar="$(canonical_dir "$(dirname "$ec_jar")")/$(basename "$ec_jar")"
+    fi
     set -f
     # shellcheck disable=SC2086
-    set -- -Djdk.console=java.base "-Duser.home=$SHIM_HOME" $ec_cli -jar "$JAR" "$@"
+    set -- -Djdk.console=java.base "-Duser.home=$SHIM_HOME" $ec_cli -jar "$ec_jar" "$@"
     set +f
   fi
+  start_archive "$JAR"
+  [ -z "$START_ARCHIVE" ] || set -- "-XX:SharedArchiveFile=$START_ARCHIVE" '-Xlog:cds*=off' "$@"
   exec_argv "$JAVA" "$@"
 }
 
-# ---- the admin command, and sign-in ------------------------------------------------------------------------
+# A port and an absolute path, never shell text. Only the JVM's ensure-launch can change a service.
+select_target() {
+  st_port=${1%%"$NL"*}
+  st_state=${1#*"$NL"}
+  case $st_port in '' | *[!0-9]* | ??????*) return 1 ;; esac
+  [ "$st_port" -gt 0 ] && [ "$st_port" -le 65535 ] || return 1
+  case $st_state in *"$NL"*) return 1 ;; /*) ;; *) return 1 ;; esac
+  TARGET_PORT=$st_port
+  CONTROL="http://127.0.0.1:$TARGET_PORT"
+  STATE_DIR=$st_state
+  KEY_FILE=$STATE_DIR/mgmt-key
+}
 
-# Invoked as `splice` (the admin command): every subcommand goes straight to the CLI
-# (setup, status, console, login <head>, launch claude, launch claude-desktop, install, …).
-# `claude-splice` (argv[0] symlink or SPLICE_HEAD=claude-splice, which `ClaudeSeatLauncher` sets for
-# seatd and direct launches) keeps the zero-JVM-hop path directly into `/launch/claude-splice`.
-if [ "$HEAD" = splice ]; then
-  if [ "${1-}" != daemon ] || [ -z "${SPLICE_CONTAINER_RELEASES-}" ]; then need_jar; fi
-  if [ "${1-}" = login ]; then
-    shift
-    head=$(login_head "$@")
-    set -- login "$@"
-    [ -n "$head" ] && record_launch "$head" "" login
+# The CLI goes directly to the installed jar with the caller's selectors intact. This never dispatches a head.
+resolve_target() {
+  rt_answer=$(SPLICE_JAVA=$JAVA SPLICE_JVM_OPTS=$SPLICE_JVM_OPTS exec_cli "$@" </dev/null) ||
+    fail "splice: $1 failed; the launch was not attempted"
+  select_target "$rt_answer" || fail "splice: invalid target from $1; no launch was attempted"
+}
+
+# ---- splice-peers: the session's MCP server, relayed ---------------------------------------------------------
+
+# shim-37: every Claude Code, Claude Desktop and agy session runs `splice peer mcp` for its splice-peers tools, and each
+# was a JVM of its own, 70 to 130 MB apiece (81 of them held 7.5 GiB on Dec 16, 2026). Now this shell relays the
+# session's stdio to the daemon, one line per POST (PeerMcpRelay.kt), and the daemon answers each line as the session's
+# own bridge would: it reads the peer from this process's ancestry, so this shell's pid is all it is told of who asks.
+# A daemon that cannot take the relay (down, older than this launcher, or unable to see this process) leaves the
+# session on the JVM bridge, as before, and so does SPLICE_PEER_MCP=jvm.
+PEER_MCP_RELAY=/api/peers/mcp-relay
+
+# One curl config line: data-urlencode with [$1] as its value, the backslashes and double quotes escaped as curl's
+# config reader takes them back.
+relay_field() {
+  printf 'data-urlencode = "%s"\n' "$(printf '%s' "$1" | sed 's/[\\"]/\\&/g')"
+}
+
+# Sends one line [$1]. Answers curl's exit code, with RELAY_STATUS the HTTP status and RELAY_BODY the reply. The key
+# and the line ride in curl's config on stdin, never in an argv another user's `ps` can read.
+relay_post() {
+  rp_out=$(
+    {
+      printf 'header = "Authorization: Bearer %s"\n' "$(cat "$KEY_FILE" 2>/dev/null)"
+      relay_field "pid=$$"
+      relay_field "cwd=$RELAY_CWD"
+      [ -z "${CODEX_THREAD_ID-}" ] || relay_field "thread=$CODEX_THREAD_ID"
+      relay_field "line=$1"
+    } | daemon_curl -m 120 -K - -w "${NL}SPLICE_HTTP_STATUS=%{http_code}" "$CONTROL$PEER_MCP_RELAY" 2>/dev/null
+  )
+  rp_rc=$?
+  RELAY_STATUS=${rp_out##*SPLICE_HTTP_STATUS=}
+  RELAY_BODY=${rp_out%"${NL}SPLICE_HTTP_STATUS="*}
+  return "$rp_rc"
+}
+
+# The top-level "id" and "method" of the JSON-RPC message [$1], one `name=<raw JSON value>` line each where present.
+# A scanner, not a pattern: a tool's arguments can hold keys of the same names.
+relay_fields() {
+  printf '%s\n' "$1" | awk '{
+    s = $0; n = length(s); depth = 0; key = ""; expect = 0; colon = 0; i = 1
+    while (i <= n) {
+      c = substr(s, i, 1)
+      if (c == "\"") {
+        j = i + 1
+        while (j <= n) { d = substr(s, j, 1); if (d == "\\") j += 2; else if (d == "\"") break; else j++ }
+        tok = substr(s, i, j - i + 1)
+        if (depth == 1 && expect) { key = tok; expect = 0 }
+        else if (depth == 1 && colon) { if (key == "\"id\"" || key == "\"method\"") print substr(key, 2, length(key) - 2) "=" tok; colon = 0 }
+        i = j + 1; continue
+      }
+      if (c == "{" || c == "[") { depth++; if (depth == 1) expect = 1; colon = 0; i++; continue }
+      if (c == "}" || c == "]") { depth--; i++; continue }
+      if (depth == 1 && c == ",") { expect = 1; i++; continue }
+      if (depth == 1 && c == ":") { colon = 1; i++; continue }
+      if (depth == 1 && colon && c !~ /[ \t]/) {
+        j = i
+        while (j <= n && substr(s, j, 1) !~ /[,} \t]/) j++
+        if (key == "\"id\"") print "id=" substr(s, i, j - i)
+        colon = 0; i = j; continue
+      }
+      i++
+    }
+  }'
+}
+
+# The answer to a request [$1] the daemon did not answer, with [$2] the reason, as the JVM bridge words it: a tool call
+# is told in its result, anything else in a JSON-RPC error. A notification has no answer.
+relay_failed() {
+  rf_fields=$(relay_fields "$1")
+  rf_id=$(printf '%s\n' "$rf_fields" | sed -n 's/^id=//p' | head -n 1)
+  rf_method=$(printf '%s\n' "$rf_fields" | sed -n 's/^method=//p' | head -n 1)
+  [ -n "$rf_id" ] && [ -n "$rf_method" ] || return 0
+  if [ "$rf_method" = '"tools/call"' ]; then
+    printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{\\"status\\":\\"unavailable\\",\\"reason\\":\\"%s\\"}"}]}}\n' "$rf_id" "$2"
+  else
+    printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"%s"}}\n' "$rf_id" "$2"
   fi
-  exec_cli "$@"
-fi
-
-# `<command> login [--label NAME]` runs the OAuth browser flow for this head directly (no daemon needed); the
-# arguments after `login` go to the CLI unchanged (v0.4.0: --label signs in another account of this head's kind).
-head_login() {
-  need_jar
-  shift
-  record_launch "$HEAD" "" login
-  set -- -Djdk.console=java.base "-Duser.home=$SHIM_HOME" -jar "$JAR" login "$HEAD" "$@"
-  exec_argv "$JAVA" "$@"
 }
-if [ "${1-}" = login ] && [ "$HEAD" != claude ] && [ "$HEAD" != claude-splice ]; then head_login "$@"; fi
+
+# Relays this session's stdio until it closes, then exits. Returns, having read nothing, when the daemon cannot take it.
+peer_mcp_relay() {
+  [ "${SPLICE_PEER_MCP-}" != jvm ] || return 0
+  command -v curl >/dev/null 2>&1 || return 0
+  RELAY_CWD=$(pwd -P 2>/dev/null) || return 0
+  # Admin verbs do not pass through head launch. Use the same verified warm target, or ask the
+  # read-only resolver once before consuming stdio. Never start or replace a daemon for a relay.
+  if ! warm_receipt || ! warm_target; then
+    need_jar
+    resolve_target target --lines
+  fi
+  relay_post '{"jsonrpc":"2.0","id":0,"method":"ping"}' && [ "$RELAY_STATUS" = 200 ] || return 0
+  while IFS= read -r pmr_line || [ -n "$pmr_line" ]; do
+    blank "$pmr_line" && continue
+    if relay_post "$pmr_line"; then
+      case $RELAY_STATUS in
+        200) [ -z "$RELAY_BODY" ] || printf '%s\n' "$RELAY_BODY" ;;
+        202) ;;
+        *) relay_failed "$pmr_line" "the control plane refused this session's relay (HTTP $RELAY_STATUS)" ;;
+      esac
+    elif [ "$rp_rc" = 7 ]; then
+      relay_failed "$pmr_line" "the control plane is not reachable"
+    else
+      relay_failed "$pmr_line" "the control plane stopped answering; the message may have gone out"
+    fi
+  done
+  exit 0
+}
 
 # ---- talking to the daemon ---------------------------------------------------------------------------------
 
@@ -670,7 +887,7 @@ HEALTH_JSON=""
 
 # The body of one GET, "" on a connection failure or after the timeout, whatever the status.
 health() {
-  curl -s -m 2 "$CONTROL/health" 2>/dev/null || true
+  daemon_curl -m 2 "$CONTROL/health" 2>/dev/null || true
 }
 
 # A string field of the last /health body: "" when it is not there or is empty. The body is the daemon's own flat
@@ -690,96 +907,13 @@ read_key() {
   echo "$(cat "$KEY_FILE" 2>/dev/null)"
 }
 
-wait_for_health() {
-  wfh_left=$1
-  while [ "$wfh_left" -gt 0 ]; do
-    HEALTH_JSON=$(health)
-    [ -n "$HEALTH_JSON" ] && break
-    nap 0.2
-    wfh_left=$((wfh_left - 1))
-  done
-}
-
-# Fail-closed boot, ahead of the stop: the NEW jar boots only on a splice.toml it finds no fault in, so it is asked
-# first (`check-config`, which reads and reports and writes nothing). A refusal leaves the running daemon up and ends
-# this launch with the whole list. Only a clean exit lets the stop go ahead: a jar that has no such verb, or no java
-# at all, gives no verdict, and no verdict keeps the serving daemon too.
-CONFIG_REFUSED_EXIT=3
-refuse_unbootable_config() {
-  if command -v timeout >/dev/null 2>&1; then
-    ruc_out=$(timeout 60 "$JAVA" "-Duser.home=$SHIM_HOME" -jar "$JAR" check-config 2>/dev/null </dev/null)
-  else
-    ruc_out=$("$JAVA" "-Duser.home=$SHIM_HOME" -jar "$JAR" check-config 2>/dev/null </dev/null)
-  fi
-  ruc_rc=$?
-  [ "$ruc_rc" -eq 0 ] && return 0
-  if [ "$ruc_rc" -eq "$CONFIG_REFUSED_EXIT" ]; then
-    fail "$ruc_out${NL}splice: the running $1 daemon was not stopped; fix splice.toml, then launch again"
-  fi
-  # ONLY a clean exit permits the replacement. A check that could not run (no java, a crash, a timeout, a build that
-  # does not know the verb) is no verdict, and no verdict keeps the serving daemon, same as a refusal does.
-  fail "splice: could not check splice.toml with $SPLICE_GATEWAY_VERSION (exit $ruc_rc), so the running $1 daemon was not stopped; fix that, then launch again"
-}
-
 # The mgmt-key as curl's own config on stdin, so it never rides in an argv another user's `ps` can read.
 auth_config() {
   printf 'header = "Authorization: Bearer %s"\n' "$1"
 }
 
-# A listener is valid only when it is splice and its version matches the installed JAR/shim. New daemons can shut
-# themselves down cleanly for an automatic upgrade. Legacy daemons without that route fail loudly instead of
-# silently serving an incompatible API forever.
-#
-# The supervising unit's own daemon is replaced by its unit (restart_through_unit): systemd stops it, which drains
-# its turns, and starts the next at once with the restart counter reset. Asked to shut itself down, with the unit
-# started after, the start reached a unit still active in its shutdown tail, a no-op, and the daemon's exit then
-# waited out the unit's restart backoff: V4-243 for `splice restart`, and on Nov 21, 2026 an install's first launch,
-# 46 s at the sixth restart.
-replace_stale_daemon() {
-  # replace_stale_daemon UNIT MANAGER_HOME PRESENT
-  rsd_running=$(health_field version)
-  [ -n "$rsd_running" ] || fail "splice: port $CONTROL_PORT is occupied by a non-splice or malformed health endpoint"
-  [ "$rsd_running" = "$SPLICE_GATEWAY_VERSION" ] && return 0
-  rsd_key=$(read_key)
-  [ -n "$rsd_key" ] || fail "splice: daemon version $rsd_running is stale, but $KEY_FILE is unavailable; stop it and retry"
-  refuse_unbootable_config "$rsd_running"
-  warn "splice: replacing stale daemon $rsd_running with $SPLICE_GATEWAY_VERSION…"
-  if [ "${3-}" = 1 ] && same_home "${2-}" && unit_defaults; then
-    restart_through_unit "$1"
-    return 0
-  fi
-  rsd_status=$(auth_config "$rsd_key" | curl -s -m 3 -K - -X POST -o /dev/null -w '%{http_code}' "$CONTROL/api/daemon/shutdown" 2>/dev/null) || rsd_status=000
-  case $rsd_status in
-    000 | [45]??) fail "splice: stale daemon cannot self-stop; terminate it once, then retry" ;;
-  esac
-  rsd_left=50
-  while [ "$rsd_left" -gt 0 ]; do
-    HEALTH_JSON=$(health)
-    [ -z "$HEALTH_JSON" ] && break
-    nap 0.2
-    rsd_left=$((rsd_left - 1))
-  done
-  [ -z "$HEALTH_JSON" ] || fail "splice: stale daemon did not stop within 10 seconds"
-}
-
-# UNIT-FIRST cold start (a host requirement: the supervising unit owns the daemon's process). When the user unit
-# serves this HOME, the daemon is started THROUGH it and this shim only waits for health. A raw spawn on the unit's
-# port would squat beside it (restart counter 22,463 once). An alternate HOME is a different profile: it may raw-spawn
-# only on a different control port, checked BEFORE health can accept a same-version daemon from the unit's home. The
-# other selectors below likewise identify a harness's own daemon. The unit is SPLICE_SUPERVISOR_UNIT (default
-# splice.service).
-unit_defaults() {
-  for ud in "${SPLICE_CONFIG-}" "${XDG_CONFIG_HOME-}" "${SPLICE_JAR-}" "${SPLICE_SHARE_DIR-}" "${SPLICE_STATE_DIR-}" \
-    "${CLAUDEX_STATE_DIR-}" "${SPLICE_CONTROL_PORT-}" "${CONTROL_PROXY_PORT-}" "$CONTROL_PORT_FROM_ENV"; do
-    [ -z "$ud" ] || return 1
-  done
-  return 0
-}
-
-# systemctl --user finds the user manager through XDG_RUNTIME_DIR or DBUS_SESSION_BUS_ADDRESS. A shell outside a login
-# session (su, sudo -u, cron) has neither, and every user verb failed as if there were no unit, so the shim ran the
-# daemon in the shell beside the unit. The manager's runtime dir is /run/user/<uid> (pam_systemd); the JVM's
-# UserManagerBus supplies the same, so the two cold-start paths agree.
+# Read-only compatibility for wraps that predate the launcher-owner record. Like the JVM's UserManagerBus,
+# let systemctl find the login manager even from a shell without the usual session variables.
 user_systemctl() {
   if [ -z "${XDG_RUNTIME_DIR-}" ] && [ -z "${DBUS_SESSION_BUS_ADDRESS-}" ] && [ -d "/run/user/$(id -u)" ]; then
     XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user "$@"
@@ -792,7 +926,7 @@ unit_exists() {
   user_systemctl cat "$1" >/dev/null 2>&1
 }
 
-# Read only the manager's path selectors: its HOME and control port define the user unit's profile. Do not print
+# Read only the manager's path selectors for the native binary, not for a service decision. Do not print
 # show-environment: other variables in it may contain credentials. Sets MANAGED_* and answers whether it could be read.
 read_unit_environment() {
   rue_text=$(user_systemctl show-environment 2>/dev/null) || return 1
@@ -801,8 +935,6 @@ read_unit_environment() {
   MANAGED_XDG_CONFIG_HOME=""
   MANAGED_SPLICE_STATE_DIR=""
   MANAGED_CLAUDEX_STATE_DIR=""
-  MANAGED_SPLICE_CONTROL_PORT=""
-  MANAGED_CONTROL_PROXY_PORT=""
   while IFS= read -r rue_line; do
     rue_value=${rue_line#*=}
     case $rue_line in
@@ -811,113 +943,12 @@ read_unit_environment() {
       XDG_CONFIG_HOME=*) MANAGED_XDG_CONFIG_HOME=$rue_value ;;
       SPLICE_STATE_DIR=*) MANAGED_SPLICE_STATE_DIR=$rue_value ;;
       CLAUDEX_STATE_DIR=*) MANAGED_CLAUDEX_STATE_DIR=$rue_value ;;
-      SPLICE_CONTROL_PORT=*) MANAGED_SPLICE_CONTROL_PORT=$rue_value ;;
-      CONTROL_PROXY_PORT=*) MANAGED_CONTROL_PROXY_PORT=$rue_value ;;
     esac
   done <<EOF
 $rue_text
 EOF
   blank "$MANAGED_HOME" && MANAGED_HOME=$(passwd_home)
   return 0
-}
-
-# The unit restarted whole, and the daemon it then runs waited for: HEALTH_JSON is that daemon's answer when this
-# returns, so start_through_unit after it has nothing to start.
-restart_through_unit() {
-  SUPERVISOR_UNIT=$1
-  (
-    if [ -z "${XDG_RUNTIME_DIR-}" ] && [ -z "${DBUS_SESSION_BUS_ADDRESS-}" ] && [ -d "/run/user/$(id -u)" ]; then
-      XDG_RUNTIME_DIR=/run/user/$(id -u)
-      export XDG_RUNTIME_DIR
-    fi
-    systemctl --user restart "$SUPERVISOR_UNIT" >/dev/null 2>&1
-  ) || true # the wait below reports the outcome; a failed restart never answers with the installed version
-  rtu_wait=${SPLICE_UNIT_WAIT_SECONDS:-30}
-  case $rtu_wait in '' | *[!0-9]*) rtu_wait=30 ;; esac
-  rtu_deadline=$(($(date +%s) + rtu_wait))
-  while [ "$(date +%s)" -lt "$rtu_deadline" ]; do
-    HEALTH_JSON=$(health)
-    [ -n "$HEALTH_JSON" ] && [ "$(health_field version)" = "$SPLICE_GATEWAY_VERSION" ] && return 0
-    nap 0.2
-  done
-  fail "splice: $1 did not come back answering /health with $SPLICE_GATEWAY_VERSION within ${rtu_wait}s. See: systemctl --user status $1; journalctl --user -u $1 -n 50"
-}
-
-start_through_unit() {
-  # start_through_unit UNIT MANAGER_HOME PRESENT
-  [ -z "$HEALTH_JSON" ] && [ "$3" = 1 ] && same_home "$2" && unit_defaults || return 0
-  warn "splice: starting $1…"
-  # The line below is the literal unit-first form a host's launcher check looks for: a line that begins
-  # `systemctl --user start "$SUPERVISOR_UNIT"`. tools/release/test/launcher.test.ts holds the shipped shim to it. The
-  # user-bus fallback of user_systemctl is kept in the subshell, so the XDG_RUNTIME_DIR it sets never reaches the program
-  # this shim execs.
-  SUPERVISOR_UNIT=$1
-  (
-    if [ -z "${XDG_RUNTIME_DIR-}" ] && [ -z "${DBUS_SESSION_BUS_ADDRESS-}" ] && [ -d "/run/user/$(id -u)" ]; then
-      XDG_RUNTIME_DIR=/run/user/$(id -u)
-      export XDG_RUNTIME_DIR
-    fi
-    systemctl --user start "$SUPERVISOR_UNIT" >/dev/null 2>&1
-  ) || true # the wait below reports the outcome; a failed start never answers
-  # Wall clock, not iterations: health() itself may block up to its timeout per probe, so a probe count is not a
-  # deadline. SPLICE_UNIT_WAIT_SECONDS raises it on a box whose JVM boots slowly.
-  stu_wait=${SPLICE_UNIT_WAIT_SECONDS:-30}
-  case $stu_wait in '' | *[!0-9]*) stu_wait=30 ;; esac
-  stu_deadline=$(($(date +%s) + stu_wait))
-  while [ "$(date +%s)" -lt "$stu_deadline" ]; do
-    HEALTH_JSON=$(health)
-    [ -n "$HEALTH_JSON" ] && break
-    nap 0.2
-  done
-  if [ -z "$HEALTH_JSON" ]; then
-    fail "splice: $1 did not answer /health within ${stu_wait}s; never starting a second daemon beside it. See: systemctl --user status $1; journalctl --user -u $1 -n 50"
-  fi
-}
-
-cold_start() {
-  [ -z "$HEALTH_JSON" ] || return 0
-  [ -f "$JAR" ] || fail "splice: daemon jar not found at $JAR (run: splice install, or set SPLICE_JAR)"
-  warn "splice: starting…"
-  mkdir -p "$LOGS_DIR" 2>/dev/null || true # an unwritable home degrades the redirect below, never the launch
-  if [ -f "$BOOT_LOG" ] && [ "$(wc -c <"$BOOT_LOG" 2>/dev/null || echo 0)" -gt 1048576 ]; then
-    mv "$BOOT_LOG" "$BOOT_LOG.1" 2>/dev/null || true
-  fi
-  # A read-only home must degrade the redirect, never break launching (JW-01 risk note). shim-21: the boot log is
-  # owner-only before the daemon appends to it, as the daemon's own restart holds it (682bdbd0d): a new one is created
-  # 0600 and one already there is tightened, since a boot can write each launch's --settings into it. A log that cannot
-  # be made owner-only is not written at all.
-  if (umask 077 && : >>"$BOOT_LOG") 2>/dev/null && chmod 600 "$BOOT_LOG" 2>/dev/null; then
-    cs_log=$BOOT_LOG
-    cs_flag=$BOOT_LOG_FLAG
-  else
-    cs_log=/dev/null
-    cs_flag=""
-  fi
-  if ! command -v "$JAVA" >/dev/null 2>&1; then
-    # A java that cannot be run leaves no JVM output, so the boot log says so itself (nohup used to): the handshake
-    # below shows the tail, and this line is what it has to show.
-    printf "splice: failed to run command '%s': not found\n" "$JAVA" >>"$cs_log" 2>/dev/null || true
-  else
-    cold_start_java "$cs_log" "$cs_flag"
-  fi
-  wait_for_health 50
-}
-
-# The daemon, detached: its own session when setsid is there, so a ^C at this terminal does not reach it.
-cold_start_java() {
-  csj_log=$1
-  csj_flag=$2
-  csj_gc=$(gc_log_flag)
-  set -f
-  # shellcheck disable=SC2086
-  set -- "-Duser.home=$SHIM_HOME" $SPLICE_JVM_OPTS -XX:+ExitOnOutOfMemoryError -XX:+HeapDumpOnOutOfMemoryError \
-    "-XX:HeapDumpPath=$STATE_DIR/splice-oom.hprof" ${csj_gc:+"$csj_gc"} -jar "$JAR" daemon ${csj_flag:+"$csj_flag"}
-  set +f
-  if command -v setsid >/dev/null 2>&1; then
-    setsid nohup "$JAVA" "$@" >>"$csj_log" 2>&1 </dev/null &
-  else
-    nohup "$JAVA" "$@" >>"$csj_log" 2>&1 </dev/null &
-  fi
 }
 
 # The shim generation as a number: shim-19 is 19. Empty when the text is not that shape.
@@ -942,12 +973,6 @@ handshake() {
   hs_running=$(health_field version)
   [ "$hs_running" = "$SPLICE_GATEWAY_VERSION" ] && { require_daemon_current; return 0; }
   warn "splice: daemon failed version handshake (expected $SPLICE_GATEWAY_VERSION, got ${hs_running:-<none>})"
-  # JW-01: the answer to "why?" is in the boot log — show it instead of making the operator know to hand-run the jar.
-  hs_boot=$(tail -n 15 "$BOOT_LOG" 2>/dev/null)
-  if [ -n "$hs_boot" ]; then
-    warn "splice: last boot output ($BOOT_LOG):"
-    warn "$hs_boot"
-  fi
   without_splice
   exit 1
 }
@@ -959,6 +984,8 @@ warnings() {
   if [ -n "$w_want" ] && [ "$w_want" != "$SPLICE_SHIM_VERSION" ]; then
     warn "splice: WARNING: installed launch shim ($SELF) is stale (marker=$SPLICE_SHIM_VERSION, daemon expects=$w_want). Run ./install.sh from a checkout, or re-run the release installer, to refresh it."
   fi
+  w_off=$(health_field switchedOffWarning)
+  [ -z "$w_off" ] || warn "splice: $w_off"
   # JW-04, same non-fatal shape: topology loads once by design, so an edited splice.toml is inert until a restart —
   # the daemon re-compares its booted digest to the file per /health request (topologyStale, fail-open), and this
   # names the fix instead of leaving the edit silently dead.
@@ -974,7 +1001,61 @@ LAUNCH_BUSY_DELAYS="0.2 0.4 0.8 1.6 2 2 2 2"
 # Asks the daemon for the exec recipe (env sets/unsets + argv), passing through the arguments and the working
 # directory (shim-4, V4-183): a bare -c is resolved by the daemon to this head's own newest session in this cwd, so it
 # never continues another head's session. Answers the recipe text in LAUNCH_RECIPE, or fails with what the daemon said.
+# A recipe may ask for a program or settings. Values are form data, never shell source.
+ask_choice() {
+  warn "splice: $rl_err"
+  [ "$rl_terminal" = true ] || exit 4
+  choice_tab=$(printf '\t')
+  count=0
+  while IFS= read -r line; do
+    case $line in
+      "O "*|"X "*) count=$((count + 1)); unescape "${line#*"$choice_tab"}"; warn "  [$count] $UNESCAPED" ;;
+    esac
+  done <<EOF
+$rl_body
+EOF
+  printf 'Choose [1-%s] (Enter = 1, q = cancel): ' "$count" >&2
+  IFS= read -r picked || exit 4
+  case $picked in q|Q) exit 1 ;; '') picked=1 ;; *[!0-9]*) exit 4 ;; esac
+  which_choice=0
+  edit_file=
+  while IFS= read -r line; do
+    case $line in "O "*|"X "*) ;; *) continue ;; esac
+    which_choice=$((which_choice + 1))
+    [ "$which_choice" = "$picked" ] || continue
+    opt=${line#??}
+    unescape "${opt%%"$choice_tab"*}"
+    case $line in
+      "X "*) edit_file=$UNESCAPED; break ;;
+      *) case $rl_field in
+           claude) launch_claude=$UNESCAPED ;;
+           claudeSettings) launch_settings=$UNESCAPED ;;
+           *) exit 4 ;;
+         esac ;;
+    esac
+    return 0
+  done <<EOF
+$rl_body
+EOF
+  # Outside the recipe loop the editor inherits the terminal, not the heredoc.
+  [ -n "$edit_file" ] || exit 4
+  "${VISUAL:-${EDITOR:-vi}}" "$edit_file" || exit 1
+}
+
 request_launch() {
+  rl_terminal=false
+  if [ -t 0 ] && [ -t 2 ] && [ "${SPLICE_NONINTERACTIVE:-}" != 1 ]; then rl_terminal=true; fi
+  launch_claude=
+  launch_settings=${SPLICE_CLAUDE_SETTINGS-}
+  while :; do
+    request_recipe "$@"
+    [ -n "$rl_field" ] || return 0
+    ask_choice
+  done
+}
+
+request_recipe() {
+  rl_field=
   rl_key=$(read_key)
   [ -n "$rl_key" ] || fail "splice: mgmt-key not found at $KEY_FILE"
   # curl states the body's length itself, so the daemon's heap ingress never meets a chunked body of unknown size
@@ -1005,10 +1086,13 @@ request_launch() {
   done
   if [ -n "${SPLICE_MODS_OFF-}" ]; then set -- "$@" --data-urlencode "modsOff=$SPLICE_MODS_OFF"; fi
   if [ -n "${SPLICE_NO_HOLD-}" ]; then set -- "$@" --data-urlencode "noHold=$SPLICE_NO_HOLD"; fi
+  set -- "$@" --data-urlencode "path=$PATH" --data-urlencode "terminal=$rl_terminal"
+  if [ -n "$launch_claude" ]; then set -- "$@" --data-urlencode "claude=$launch_claude"; fi
+  if [ -n "$launch_settings" ]; then set -- "$@" --data-urlencode "claudeSettings=$launch_settings"; fi
   rl_try=0
   rl_delays=$LAUNCH_BUSY_DELAYS
   while :; do
-    rl_out=$(auth_config "$rl_key" | curl -s -K - -H 'Accept: text/x-splice-launch' \
+    rl_out=$(auth_config "$rl_key" | daemon_curl -K - -H 'Accept: text/x-splice-launch' \
       -w "${NL}SPLICE_HTTP_STATUS=%{http_code}" "$@" "$CONTROL/launch/$HEAD" 2>/dev/null) || true
     rl_status=${rl_out##*SPLICE_HTTP_STATUS=}
     rl_body=${rl_out%"${NL}SPLICE_HTTP_STATUS="*}
@@ -1025,12 +1109,14 @@ request_launch() {
       while IFS= read -r rl_line; do
         case $rl_line in
           "E "*) unescape "${rl_line#E }"; rl_err=$UNESCAPED ;;
+          "F "*) rl_field=${rl_line#F } ;;
           end) rl_end=1; break ;;
         esac
       done <<EOF
 $rl_body
 EOF
       if [ "$rl_end" -eq 1 ] && [ -n "$rl_err" ]; then
+        [ -z "$rl_field" ] || return 0
         fail "splice: $rl_err"
       else
         fail "splice: launch failed (HTTP ${rl_status:-unknown})"
@@ -1147,8 +1233,10 @@ caller_headers() {
     esac
     ch_name=$(printf '%s' "${ch_line%%:*}" | tr -d ' \t' | tr '[:upper:]' '[:lower:]')
     case $ch_name in
-      '' | x-splice-client | x-splice-client-wall-ms | x-splice-client-window | x-splice-launch-proof | x-splice-launch-owner) ;;
+      '' | x-splice-client | x-splice-client-wall-ms | x-splice-client-window | x-splice-launch-proof | x-splice-launch-owner | x-splice-mod-proof | x-splice-session-id) ;;
       x-splice-no-hold) blank "${SPLICE_NO_HOLD-}" && CALLER_HEADERS=${CALLER_HEADERS:+$CALLER_HEADERS$NL}$ch_line ;;
+      x-splice-wrapper) CALLER_HEADERS=${CALLER_HEADERS:+$CALLER_HEADERS$NL}$ch_line ;;
+      x-splice-*) ;;
       *) CALLER_HEADERS=${CALLER_HEADERS:+$CALLER_HEADERS$NL}$ch_line ;;
     esac
   done
@@ -1243,19 +1331,7 @@ unwrapped_claude() {
   # unwrapped_claude PROFILE_HOME PROFILE_SPLICE_STATE_DIR PROFILE_CLAUDEX_STATE_DIR, then the caller's words
   uc_state=$(live_state_dir "$1" "$2" "$3")
   shift 3
-  uc_file=$uc_state/claude-head-wrap.json
-  [ -r "$uc_file" ] || fail "splice: wrapped Claude's wrap state is missing or unreadable; no daemon was contacted"
-  # A file that is not a JSON object is no wrap state at all, which is not the same finding as one with no binary in it.
-  uc_text=$(tr -d '[:space:]' <"$uc_file" 2>/dev/null)
-  case $uc_text in
-    "{"*"}") ;;
-    *) fail "splice: wrapped Claude's wrap state is missing or unreadable; no daemon was contacted" ;;
-  esac
-  uc_binary=$(json_string real_binary_path "$uc_file")
-  case $uc_binary in
-    /*) ;;
-    *) fail "splice: wrapped Claude's recorded real binary is missing or invalid; no daemon was contacted" ;;
-  esac
+  uc_binary=$(real_path "$uc_state/claude-unwrapped")
   if [ ! -x "$uc_binary" ] || [ ! -f "$uc_binary" ]; then
     fail "splice: wrapped Claude's recorded real binary is missing or not executable; no daemon was contacted"
   fi
@@ -1296,6 +1372,102 @@ launcher_under_home() {
   return 1
 }
 
+# Owner lookups run in a subshell with only that profile's selectors. They cannot mutate the caller's environment.
+owner_port() {
+  HOME=$OWNER_HOME
+  SHIM_HOME=$OWNER_HOME
+  SPLICE_CONFIG=$OWNER_SPLICE_CONFIG
+  XDG_CONFIG_HOME=$OWNER_XDG_CONFIG_HOME
+  SPLICE_STATE_DIR=$OWNER_STATE_DIR
+  SPLICE_CONTROL_PORT=$OWNER_SPLICE_CONTROL_PORT
+  CONTROL_PROXY_PORT=$OWNER_CONTROL_PROXY_PORT
+  unset CLAUDEX_STATE_DIR CONTROL_PORT
+  export HOME SPLICE_CONFIG XDG_CONFIG_HOME SPLICE_STATE_DIR SPLICE_CONTROL_PORT CONTROL_PROXY_PORT
+  resolve_target target --lines
+  printf '%s' "$TARGET_PORT"
+}
+
+manager_state() {
+  # Pre-locator native wraps were recorded under the manager's environment layout. This branch never
+  # contacts a daemon or reads a credential. A manager with a selected topology needs that profile's JVM.
+  if [ -z "$MANAGED_SPLICE_CONFIG$MANAGED_XDG_CONFIG_HOME" ]; then
+    live_state_dir "$MANAGED_HOME" "$MANAGED_SPLICE_STATE_DIR" "$MANAGED_CLAUDEX_STATE_DIR"
+    return
+  fi
+  HOME=$MANAGED_HOME
+  SHIM_HOME=$MANAGED_HOME
+  SPLICE_CONFIG=$MANAGED_SPLICE_CONFIG
+  XDG_CONFIG_HOME=$MANAGED_XDG_CONFIG_HOME
+  SPLICE_STATE_DIR=$MANAGED_SPLICE_STATE_DIR
+  CLAUDEX_STATE_DIR=$MANAGED_CLAUDEX_STATE_DIR
+  unset SPLICE_CONTROL_PORT CONTROL_PROXY_PORT CONTROL_PORT
+  export HOME SPLICE_CONFIG XDG_CONFIG_HOME SPLICE_STATE_DIR CLAUDEX_STATE_DIR
+  JAR=${SPLICE_JAR:-$HOME/.local/share/splice/splice.jar}
+  if [ -z "${SPLICE_JAVA-}" ] && [ -x "$HOME/.local/share/splice/java" ]; then JAVA=$HOME/.local/share/splice/java; fi
+  resolve_target target --lines
+  printf '%s' "$STATE_DIR"
+}
+
+# A previous JVM resolution is usable only for discovery, under unchanged default inputs and the same
+# responding process. Nothing here authorizes a later stop. Every miss goes back through the lifecycle owner.
+warm_location() {
+  [ "$has_owner" = 0 ] || same_home "$OWNER_HOME" || return 1
+  [ "$managed" = 0 ] || same_home "$MANAGED_HOME" || return 1
+  warm_receipt
+}
+
+warm_receipt() {
+  [ -z "${SPLICE_CONFIG-}${XDG_CONFIG_HOME-}${SPLICE_STATE_DIR-}${CLAUDEX_STATE_DIR-}" ] || return 1
+  [ -z "${SPLICE_CONTROL_PORT-}${CONTROL_PROXY_PORT-}${CONTROL_PORT-}${SPLICE_JAR-}${SPLICE_SHARE_DIR-}" ] || return 1
+  [ -z "${SPLICE_SUPERVISOR_UNIT-}" ] || return 1
+  [ -s "$KEY_FILE" ] && [ -r "$STATE_DIR/launch-target" ] || return 1
+  read -r wt_pid wt_port wt_topology wt_settings <"$STATE_DIR/launch-target" || return 1
+  case $wt_pid in '' | *[!0-9]*) return 1 ;; esac
+  [ -n "$wt_topology" ] && [ -n "$wt_settings" ] || return 1
+  wt_file=$SHIM_HOME/.config/splice/splice.toml
+  [ -r "$wt_file" ] && [ "$(sha256_hex <"$wt_file")" = "$wt_topology" ] || return 1
+  wt_actual=-
+  if [ -e "$STATE_DIR/config.json" ] || [ -L "$STATE_DIR/config.json" ]; then
+    wt_actual=$(sha256_hex <"$STATE_DIR/config.json")
+  fi
+  [ "$wt_actual" = "$wt_settings" ] && select_target "$wt_port$NL$STATE_DIR"
+}
+
+warm_target() {
+  HEALTH_JSON=$(health)
+  [ "$(health_field version)" = "$SPLICE_GATEWAY_VERSION" ] &&
+    printf '%s' "$HEALTH_JSON" | grep -Eq '"pid"[[:space:]]*:[[:space:]]*'"$wt_pid"'[[:space:]]*[,}]'
+}
+
+# ---- the admin command, and sign-in ------------------------------------------------------------------------
+
+# Invoked as `splice` (the admin command): every subcommand goes straight to the CLI
+# (setup, status, console, login <head>, launch claude, launch claude-desktop, install, …).
+# `claude-splice` (argv[0] symlink or SPLICE_HEAD=claude-splice, which `ClaudeSeatLauncher` sets for
+# seatd and direct launches) keeps the zero-JVM-hop path directly into `/launch/claude-splice`.
+if [ "$HEAD" = splice ]; then
+  if [ "$#" -eq 2 ] && [ "$1" = peer ] && [ "$2" = mcp ]; then peer_mcp_relay; fi
+  if [ "${1-}" != daemon ] || [ -z "${SPLICE_CONTAINER_RELEASES-}" ]; then need_jar; fi
+  if [ "${1-}" = login ]; then
+    shift
+    head=$(login_head "$@")
+    set -- login "$@"
+    [ -n "$head" ] && record_launch "$head" "" login
+  fi
+  exec_cli "$@"
+fi
+
+# `<command> login [--label NAME]` runs the OAuth browser flow for this head directly (no daemon needed); the
+# arguments after `login` go to the CLI unchanged (v0.4.0: --label signs in another account of this head's kind).
+head_login() {
+  need_jar
+  shift
+  record_launch "$HEAD" "" login
+  set -- -Djdk.console=java.base "-Duser.home=$SHIM_HOME" -jar "$JAR" login "$HEAD" "$@"
+  exec_argv "$JAVA" "$@"
+}
+if [ "${1-}" = login ] && [ "$HEAD" != claude ] && [ "$HEAD" != claude-splice ]; then head_login "$@"; fi
+
 main() {
   # From here to the recipe, a wrapped plain `claude` that cannot get a launch is told how to run without splice
   # (shim-27): it is never run that way for it.
@@ -1304,50 +1476,41 @@ main() {
   if [ "$has_owner" = 1 ] && [ "$HEAD" = claude ] && ! same_home "$OWNER_HOME"; then
     unwrapped_claude "$OWNER_HOME" "$OWNER_STATE_DIR" "" "$@"
   fi
-  unit=${SPLICE_SUPERVISOR_UNIT:-splice.service}
-  present=0
   managed=0
-  if unit_exists "$unit"; then
-    present=1
-    read_unit_environment && managed=1
-  fi
-  if [ "$managed" = 0 ] && { [ "$has_owner" = 0 ] || ! same_home "$OWNER_HOME"; } && [ -z "$(read_key)" ] && ! launcher_under_home; then
-    fail "splice: cannot establish this launcher's owning HOME or this HOME's splice state; no daemon was contacted"
-  fi
-  # The profile that owns this launcher: its recorded owner, else the unit manager's own environment.
-  profile=none
-  if [ "$has_owner" = 1 ]; then
-    profile=owner
-    PROFILE_HOME=$OWNER_HOME
-  elif [ "$managed" = 1 ]; then
-    profile=managed
-    PROFILE_HOME=$MANAGED_HOME
-  fi
-  if [ "$profile" != none ] && [ "$HEAD" = claude ] && ! same_home "$PROFILE_HOME"; then
-    if [ "$profile" = owner ]; then
-      unwrapped_claude "$OWNER_HOME" "$OWNER_STATE_DIR" "" "$@"
-    else
-      unwrapped_claude "$MANAGED_HOME" "$MANAGED_SPLICE_STATE_DIR" "$MANAGED_CLAUDEX_STATE_DIR" "$@"
+  unit=${SPLICE_SUPERVISOR_UNIT:-splice.service}
+  # A pre-locator wrap still belongs to the manager's profile. This lookup never starts the service.
+  if [ "$has_owner" = 0 ] && unit_exists "$unit" && read_unit_environment; then
+    managed=1
+    if [ "$HEAD" = claude ] && ! same_home "$MANAGED_HOME"; then
+      mstate=$(manager_state) || fail "splice: cannot locate wrapped Claude; no daemon was contacted"
+      unwrapped_claude "$MANAGED_HOME" "$mstate" "" "$@"
     fi
+  fi
+  warm=0
+  if [ "${1-}" != login ] && warm_location; then warm=1; fi
+  discovered=$warm
+  if [ "$managed" = 0 ] && { [ "$has_owner" = 0 ] || ! same_home "$OWNER_HOME"; } && ! launcher_under_home; then
+    # An external launcher is not proof of ownership. Check the key in the selected state, not a shadowed root.
+    if [ "$discovered" = 0 ] && [ -f "$JAR" ]; then
+      resolve_target target --lines
+      discovered=1
+    fi
+    [ -n "$(read_key)" ] || fail "splice: cannot establish this launcher's owning HOME or this HOME's splice state; no daemon was contacted"
   fi
   if [ "${1-}" = login ]; then head_login "$@"; fi
-  if [ "$profile" != none ] && ! same_home "$PROFILE_HOME"; then
-    if [ "$profile" = owner ]; then
-      pp=$(control_port_for "$OWNER_HOME" "$OWNER_STATE_DIR" "$OWNER_SPLICE_CONFIG" "$OWNER_XDG_CONFIG_HOME" "$OWNER_SPLICE_CONTROL_PORT" "$OWNER_CONTROL_PROXY_PORT")
-    else
-      mstate=$(live_state_dir "$MANAGED_HOME" "$MANAGED_SPLICE_STATE_DIR" "$MANAGED_CLAUDEX_STATE_DIR")
-      pp=$(control_port_for "$MANAGED_HOME" "$mstate" "$MANAGED_SPLICE_CONFIG" "$MANAGED_XDG_CONFIG_HOME" "$MANAGED_SPLICE_CONTROL_PORT" "$MANAGED_CONTROL_PROXY_PORT")
-    fi
-    if same_port "$CONTROL_PORT" "$pp"; then
-      fail "splice: $unit belongs to another HOME on port $CONTROL_PORT; set SPLICE_CONTROL_PORT to an isolated port"
+  need_curl
+  if [ "$has_owner" = 1 ] && ! same_home "$OWNER_HOME"; then
+    pp=$(owner_port) || fail "splice: cannot resolve this launcher's owner; no daemon was contacted"
+    [ "$discovered" = 1 ] || resolve_target target --lines
+    if [ "$TARGET_PORT" = "$pp" ]; then
+      fail "splice: launcher belongs to another HOME on port $pp; set SPLICE_CONTROL_PORT to an isolated port"
     fi
   fi
-  need_curl
-  HEALTH_JSON=$(health)
-  if [ "$managed" = 1 ]; then rsd_home=$MANAGED_HOME; else rsd_home=""; fi
-  [ -z "$HEALTH_JSON" ] || replace_stale_daemon "$unit" "$rsd_home" "$present"
-  start_through_unit "$unit" "$rsd_home" "$present"
-  cold_start
+  if [ "$warm" != 1 ] || ! warm_target; then
+    need_jar
+    resolve_target ensure-launch
+    HEALTH_JSON=$(health)
+  fi
   handshake
   warnings
   request_launch "$@"

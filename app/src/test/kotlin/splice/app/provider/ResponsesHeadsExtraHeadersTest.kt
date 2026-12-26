@@ -19,16 +19,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.TokenUrlRefreshCall
 import splice.app.provider.muse.MuseResponsesArm
 import splice.core.auth.RefreshAttempt
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.turn.WatchdogBudget
+import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.head.HeadDeps
 import splice.head.HeadServer
@@ -41,6 +44,8 @@ import splice.head.scripted.VirtualTime
 import splice.head.scripted.reply
 import splice.provider.muse.MuseKeyMintCall
 import splice.provider.muse.MuseMintAttempt
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import splice.upstream.transport.UpstreamClient
 import java.nio.file.Files
@@ -50,6 +55,8 @@ import kotlin.time.Duration.Companion.seconds
 private const val LANE_HEADER = "x-synthetic-lane"
 private const val FILE_KEY = "synthetic-file-key"
 private const val GROK_ACCESS = "synthetic-grok-access"
+private const val SESSION = "synthetic-header-session"
+private const val OPENAI_BY_SESSION = """responses_profile = "openai", cache_key = "session-id""""
 
 // The websocket transport, with no prefill round: the scripted backend answers every frame with an answer, and a
 // prefill frame must be answered with none. A prefill frame rides the same handshake, so it changes nothing here.
@@ -138,33 +145,73 @@ class ResponsesHeadsExtraHeadersTest {
         }
 
     @Test
-    fun `Grok's Responses head on an API key sends its configured headers`(@TempDir root: Path) = runBlocking {
-        val rig = HeadRig.start(root, key = "synthetic-grok-key") { backend ->
+    fun `a custom OpenAI profile can key by session without taking on Grok's wire format`(@TempDir root: Path) =
+        runBlocking {
+            val ordinary = apiKeyRequest(root.resolve("default"), "custom", "")
+            val request = apiKeyRequest(root.resolve("session"), "custom", OPENAI_BY_SESSION)
+            assertProfile(request, effort = "max", strict = false, cacheKey = "openai:$SESSION")
+            assertNull(request.headers["x-grok-conv-id"])
+            val original = Json.parseToJsonElement(ordinary.body).jsonObject
+            val hash = requireNotNull(JsonScalars.str(original, "prompt_cache_key"))
+            assertTrue(hash.matches(Regex("splice-[0-9a-f]{32}")))
+            assertEquals(ordinary.body.replace(hash, "openai:$SESSION"), request.body)
+        }
+
+    @Test
+    fun `Grok aliases and legacy session-keyed tables keep Grok routing and schema support`(@TempDir root: Path) =
+        runBlocking {
+            val tables = mapOf("xai" to "", "grok" to "", "legacy" to """cache_key = "session-id"""")
+            for ((provider, quirks) in tables) {
+                val request = apiKeyRequest(root.resolve(provider), provider, quirks)
+                assertProfile(request, effort = "xhigh", strict = true, cacheKey = "claude-grok:$SESSION")
+                assertEquals(SESSION, request.headers["x-grok-conv-id"])
+            }
+        }
+
+    @Test
+    fun `an explicit xAI profile can turn off caching without losing Grok routing`(@TempDir root: Path) =
+        runBlocking {
+            val request = apiKeyRequest(root, "custom", """responses_profile = "xai", cache_key = "off"""")
+            assertProfile(request, effort = "xhigh", strict = true, cacheKey = null)
+            assertEquals(SESSION, request.headers["x-grok-conv-id"])
+        }
+
+    private fun assertProfile(request: ProviderRequest, effort: String, strict: Boolean, cacheKey: String?) {
+        val body = Json.parseToJsonElement(request.body).jsonObject
+        assertEquals(JsonPrimitive(effort), body.getValue("reasoning").jsonObject["effort"])
+        val format = body.getValue("text").jsonObject.getValue("format").jsonObject
+        assertEquals(JsonPrimitive(strict), format["strict"])
+        assertEquals(cacheKey?.let { JsonPrimitive(it) }, body["prompt_cache_key"])
+    }
+
+    private suspend fun apiKeyRequest(root: Path, provider: String, quirks: String): ProviderRequest {
+        val rig = HeadRig.start(root, key = "synthetic-key") { backend ->
             val keyFile = Files.writeString(root.resolve("key"), FILE_KEY)
-            // A table not named xai that keys its cache by session is served by Grok's provider (ApiKeyResponsesArm).
             """
-            |[providers.synthetic-grok-key]
+            |[providers.$provider]
             |dialect = "openai-responses"
             |base_url = "${backend.baseUrl}/v1"
             |auth = { kind = "api-key", file = "${slashes(keyFile)}" }
-            |${configured("grok-key-lane")}
-            |[providers.synthetic-grok-key.quirks]
-            |cache_key = "session-id"
-            |[[providers.synthetic-grok-key.models]]
-            |id = "grok-synthetic"
+            |${configured("key-lane")}
+            |quirks = { $quirks }
+            |[[providers.$provider.models]]
+            |id = "synthetic"
             |context_window = 256000
-            |[heads.synthetic-grok-key]
-            |provider = "synthetic-grok-key"
+            |[heads.synthetic-key]
+            |provider = "$provider"
             |port = 31397
-            |discovery_prefix = "claude-grok--"
-            |pinned_model = "grok-synthetic"
+            |discovery_prefix = "claude-synthetic--"
+            |pinned_model = "synthetic"
             """.trimMargin()
         }
         try {
-            val request = rig.ask("claude-grok--grok-synthetic")
-
-            assertEquals("grok-key-lane", request.headers[LANE_HEADER], "the configured header rides")
+            // Only xAI can enforce an optional field under strict mode without changing its type.
+            val output = """{"effort":"max","format":{"type":"json_schema","schema":{"type":"object",""" +
+                """"properties":{"optional":{"type":"string"}}}}}"""
+            val request = rig.ask("claude-synthetic--synthetic", output)
+            assertEquals("key-lane", request.headers[LANE_HEADER], "the configured header rides")
             assertEquals("Bearer $FILE_KEY", request.headers["authorization"], "the key's own auth header wins")
+            return request
         } finally {
             rig.stop()
         }
@@ -214,14 +261,15 @@ private class HeadRig(
     private val client = HttpClient(CIO)
 
     /** One request for [model], answered by the backend; returns what the backend received. */
-    suspend fun ask(model: String): ProviderRequest {
+    suspend fun ask(model: String, outputConfig: String? = null): ProviderRequest {
+        val output = outputConfig?.let { """"output_config":$it,""" }.orEmpty()
         backend.script(reply { responsesAnswer("synthetic header answer") })
         val answer = client.post("http://127.0.0.1:${head.port}/v1/messages") {
             bearerAuth("test-inference-token")
             header("Content-Type", "application/json")
-            header("x-claude-code-session-id", "synthetic-header-session")
+            header("x-claude-code-session-id", SESSION)
             setBody(
-                """{"model":"$model","stream":true,"max_tokens":1024,""" +
+                """{"model":"$model","stream":true,"max_tokens":1024,$output""" +
                     """"messages":[{"role":"user","content":"Send the synthetic header probe."}]}""",
             )
         }.bodyAsText()

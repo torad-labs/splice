@@ -63,15 +63,20 @@ class ModelsHttpTest {
 
     private fun asked(failure: Exception, at: String = url) = JdkModelsHttp(FailingClient(failure))(at, emptyMap())
 
+    // A request that went out and failed on the way can go through when asked again; one that never left (a URL that
+    // does not parse) fails the same way every time, so the daemon leaves it to the refresh.
     @Test
     fun `a list that does not arrive in time says so, with the budget`() {
-        assertEquals(ModelsAnswer.Failed("no answer within 10 s"), asked(HttpTimeoutException("request timed out")))
+        assertEquals(
+            ModelsAnswer.Failed("no answer within 10 s", sent = true),
+            asked(HttpTimeoutException("request timed out")),
+        )
     }
 
     @Test
     fun `a TLS failure is named as one`() {
         assertEquals(
-            ModelsAnswer.Failed("the TLS connection failed"),
+            ModelsAnswer.Failed("the TLS connection failed", sent = true),
             asked(IOException(SSLHandshakeException("PKIX path building failed"))),
         )
     }
@@ -79,13 +84,13 @@ class ModelsHttpTest {
     @Test
     fun `a URL that does not parse is named as one`() {
         val unparsed = asked(IOException("never sent"), "http://bad host/models")
-        assertEquals(ModelsAnswer.Failed("the URL does not parse"), unparsed)
+        assertEquals(ModelsAnswer.Failed("the URL does not parse", sent = false), unparsed)
     }
 
     @Test
     fun `any other failure stays withheld`() {
         assertEquals(
-            ModelsAnswer.Failed("failure (message withheld: it may quote file bytes)"),
+            ModelsAnswer.Failed("failure (message withheld: it may quote file bytes)", sent = true),
             asked(IOException("GOAWAY received")),
         )
     }

@@ -9,7 +9,7 @@ The main change is that splice is now **one gateway with one model list**. Every
 ## What's new in 0.7.0
 
 - **One door for every client.** Claude Code, Claude Desktop, the LAN door and a team server read one model list, served at `/door/v1`; see [Door and launchers](door-and-launchers.md#claude-on-splices-door).
-- **The newest models by default, and a Gateway page to change that.** Each provider lists the newest model of each of its families plus the models you configured; a model left out still runs when you name it. The console's Gateway page switches a provider to `all` or to a list of your own; see [Which models a provider lists](door-and-launchers.md#which-models-a-provider-lists-latest-all-custom).
+- **The newest models by default, and a Gateway page to change that.** Each provider lists the newest model of each of its families plus the models you configured; a model left out still runs when you name it. The console's Gateway page switches a provider to `all` or `none` and single models on or off; see [Which models a provider lists](door-and-launchers.md#which-models-a-provider-lists-latest-all-none).
 - **`seatd` ships with the release.** The `seatd` 0.1.0 runtime bundle is republished beside the jar, checked against a pinned hash, and installed only with your consent; see [The seatd runtime](getting-started.md#the-seatd-runtime).
 - **Managed Claude Code policy for Desktop.** `splice desktop wrapper --install` merges the `processWrapper` and `parentSettingsBehavior` keys Desktop's Code tab needs, with a backup; see [Claude Desktop](claude-desktop.md#managed-code-tab-launcher).
 - **Peers over sockets, and seatd-backed sessions.** `splice peer` gives any session or program a named mailbox, and `splice launch claude` starts a named `seatd` seat that `splice session list|read|screen|stop|resume` inspects and controls; see [Peers and harnesses](peers-and-harnesses.md#named-peers) and [Door and launchers](door-and-launchers.md).
@@ -35,6 +35,33 @@ The main change is that splice is now **one gateway with one model list**. Every
 | Lifecycle | Restarts and upgrades hand over at once (`--wait` brings the full wait back), `splice setup --update`, upgrade aftercare, an activated release that fails its checks is put back, rollback that checks your config first, the installer and `splice upgrade` verify every file | This page, [Getting started](getting-started.md) |
 | Turns | LAN share is the door alone, compaction is refused only against a known ceiling, empty error tool results are repaired | [Door and launchers](door-and-launchers.md), [Architecture and troubleshooting](architecture-and-troubleshooting.md) |
 
+## Linux with systemd: coming from 0.5.1
+
+**Do not use 0.5.1's `splice upgrade` for a direct jump to the published 0.7.3.** The running updater is still 0.5.1. It can read the replacement jar's socket template and leave a literal `@ADDRESS@` in the unit files. A newer jar cannot change the rollback code already running.
+
+Before migrating, save your working configuration, release directory and links, launcher and unit files, including any overrides. Record which TCP sockets systemd holds. To avoid running the old updater, use the [release installer](getting-started.md#install-a-release) pinned to a release containing the [socket template and symlink fixes](https://github.com/torad-labs/splice/pull/1040). If none is available, stay on the working build. Run `splice check-config`, then `splice restart` from a terminal if the installer left the old daemon running. Check `splice doctor` and the listeners below.
+
+### If 0.5.1 already put itself back
+
+Check the release links **before** considering another rollback, then compare the running version and listeners with the working installation:
+
+```bash
+releases="${SPLICE_SHARE_DIR:-$HOME/.local/share/splice}/releases"
+ls -l "$releases/current" "$releases/previous"
+splice version
+splice listeners
+systemctl --user show -p Id -p ActiveState -p Result -p Listen -p FragmentPath \
+  splice.service splice-control.socket 'splice-head-*.socket'
+ss -ltnp
+curl -fsS http://127.0.0.1:3096/health    # repeat for each configured head port
+```
+
+- **Wrong rollback target:** 0.5.1 can leave `current` on 0.5.1 but `previous` on the rejected candidate. The rejection record stops automatic updates, not `--rollback`. Do not run `splice upgrade --rollback` in that state. Stay on the working release until a successful install makes it `previous`, or restore the known-good release **and** its link from your backup. The older updater may have pruned that release. A missing `previous` means there is no rollback target.
+- **Healthy HTTP but failed sockets:** Java can hold every port alone. If the old daemon is running under `splice.service`, the socket files still match your working copies and the units failed with `service-start-limit-hit`, run `splice restart` once from a terminal and repeat the checks. Each formerly active socket should be active again, with systemd and Java sharing its port. Check the **new** startup entry in `~/.splice/logs/daemon.log`: for a control port and three inherited heads, expect `inherited=4 self-bound=0`.
+- **Changed or invalid units:** the restart above was verified with intact unit files, not files containing `@ADDRESS@`. Compare `systemctl --user cat <unit>` with your backup before making changes. Do not remove custom services or socket overrides. The Linux ARM64 rehearsal needed external native epoll libraries; it did not establish that stock 0.5.1 can adopt sockets there.
+
+When the updater itself includes the rollback repair, it keeps the earlier `previous` target and restores previously active Splice-owned TCP sockets before reporting recovery. It does not repair pre-existing damage.
+
 ## Upgrade step by step
 
 ### 1. Upgrade the release
@@ -46,9 +73,9 @@ splice upgrade --check   # optional: says whether a newer release is published
 splice upgrade           # fetch, verify, check your config, activate, restart, run doctor
 ```
 
-`splice upgrade` downloads the release from `https://splice.torad.ai/download` (or `SPLICE_RELEASE_BASE_URL`), streams each file through its SHA-256 from the release's `sha256sums.txt`, and stages it under `~/.local/share/splice/releases/`. It stages this platform's jar (`splice-linux-amd64.jar` and the like, about 210 MB) when the release lists one, the launch shim, and on Linux x86-64 the MCP hub pair. A SHA-256 mismatch refuses the upgrade and removes the download. [Verification](getting-started.md#verification) has the commands to check a release by hand.
+`splice upgrade` downloads the release from `https://splice.torad.ai/download` (or `SPLICE_RELEASE_BASE_URL`), streams each file through its SHA-256 from the release's `sha256sums.txt`, and stages it under `~/.local/share/splice/releases/`. It stages this platform's jar (`splice-linux-amd64.jar` and the like, about 121-127 MB) when the release lists one, the launch shim, and on Linux x86-64 the MCP hub pair. A SHA-256 mismatch refuses the upgrade and removes the download. [Verification](getting-started.md#verification) has the commands to check a release by hand.
 
-It then has the new release's own `doctor` and `check-config` read your install before anything stops. A release whose `check-config` refuses your `splice.toml` is never activated, and the running daemon stays as it was. After activation it restarts the daemon and requires `/health` to serve the new version with its heads ready and `splice doctor` to pass. When either fails, `splice upgrade` prints `putting back <old>, since <new> failed its checks`, activates the release you left again, restarts onto it, and records the failed release in `<state>/upgrade-rejected` so auto-update does not install it again.
+When upgrading from 0.6.4, it then has the new release's own `doctor` and `check-config` read your install before anything stops. A release whose `check-config` refuses your `splice.toml` is never activated, and the running daemon stays as it was. After activation it restarts the daemon and requires `/health` to serve the new version with its heads ready and `splice doctor` to pass. When either fails, `splice upgrade` prints `putting back <old>, since <new> failed its checks`, activates the release you left again, restarts onto it, and records the failed release in `<state>/upgrade-rejected` so auto-update does not install it again.
 
 The command you run belongs to the release you are leaving, so on this one hop **0.6.4's** `splice upgrade` does the work:
 
@@ -71,14 +98,14 @@ From 0.7.0 on, `splice upgrade` works as shown below. It has `--wait`, it offers
 
 | Form | What it does |
 | --- | --- |
-| `splice upgrade` | Hands over at once under splice's systemd unit. Answers and compactions already arriving finish on the old daemon while the new one takes every new request. It still waits for compactions the restart would cut: on a provider that stops whole (Muse), on a local runtime with `slot_affinity` on, or on a daemon running outside the unit. |
+| `splice upgrade` | Hands over at once under splice's systemd unit. Answers and compactions already arriving finish on the old daemon while the new one takes every new request. It still waits for compactions the restart would cut: on a provider that stops whole (Muse), on a local runtime with `slot_affinity` on, or on a daemon running outside the unit. A release with a new launcher version restarts the unit whole: that waits for every compaction and ends the other turns still running, unless you use `--wait`. |
 | `splice upgrade --wait` | Waits for in-flight work on every command before restarting, up to the daemon's whole-turn cap (30 minutes by default). |
 | `splice upgrade --now` | Still accepted; prints that it is no longer needed and upgrades without waiting. `--now` and `--wait` together are refused. |
 | `splice upgrade --to vX.Y.Z` | Installs one version, including one listed in `upgrade-rejected`. |
 | `splice upgrade --check` | Says what is installed and what is newest; stands alone. |
 | `splice upgrade --rollback` | See [Roll back to 0.6.4](#roll-back-to-064). |
 
-When a 0.7.0 or later `splice upgrade` finds that the new release refuses your `splice.toml`, it runs that release's own `check-config --fix` in your terminal, checks again, and continues only when the file passes (`✓ config <version> accepts splice.toml now`). Without a terminal, for example from a script, it refuses and tells you to run `splice upgrade` in one. A successful upgrade also re-lays `splice.service` from the new jar, but a unit you override in `~/.config/systemd/user` stays yours. A launch shim you edited by hand is saved beside its release as `splice-launch.edited` and the diff against the new one is printed, so nothing is lost. Its aftercare (the new jar's `splice upgrade --aftercare`, run once the upgrade passed) refreshes `seatd` to the new release's pin when you opted in and an older `seatd` is installed, lays the Antigravity shim and the bundled Splice plugin files where they are missing or stale, and refreshes the MCP hub's units where the hub is installed. A step that fails is said and never fails the upgrade.
+When a 0.7.x `splice upgrade` finds that the new release refuses your `splice.toml`, it runs that release's own `check-config --fix` in your terminal, checks again, and continues only when the file passes (`✓ config <version> accepts splice.toml now`). Without a terminal, for example from a script, it refuses and tells you to run `splice upgrade` in one. A successful upgrade also re-lays `splice.service` from the new jar, but a unit you override in `~/.config/systemd/user` stays yours. A launch shim you edited by hand is saved beside its release as `splice-launch.edited` and the diff against the new one is printed, so nothing is lost. Its aftercare (the new jar's `splice upgrade --aftercare`, run once the upgrade passed) refreshes `seatd` to the new release's pin when you opted in and an older `seatd` is installed, lays the Antigravity shim and the bundled Splice plugin files where they are missing or stale, and refreshes the MCP hub's units where the hub is installed. A step that fails is said and never fails the upgrade.
 
 Aftercare never asks for consent. If you already opted in and still have `seatd` installed, the activated Splice release refreshes it to that release's pinned version. Otherwise, the interactive **What's new / action needed** list explains what's missing and points to `splice setup --update` or `splice desktop on`. Automatic aftercare skips the list and never opts you in.
 
@@ -119,16 +146,16 @@ A head's `pinned_model` and its display and trace settings stay on the head. `mo
 
 The fix session checks a move before offering it. It offers `[m]` only when the result passes the same strict check boot uses. A standing prompt moves as one unit, and only if the provider has no prompt of its own and every head on that provider is served the same prompt, so one head's `append` never becomes another's `replace`. When a move isn't safe, including when sibling heads disagree, the warning says why and no `[m]` is offered. A key that isn't on offer, or a bare Enter, is answered with the keys that are, and the warning is not repeated. Multi-line strings move whole with their comments, and Windows line endings are kept.
 
-Boot still refuses a provider `context_window` of zero or less, and a provider that sets both `system_prompt` and `system_prompt_file`. A retired knob saved in splice's state is cleared at daemon start after a copy to `config-backups/`. A retired knob set in your environment must be unset where you export it (a shell profile or a systemd unit).
+Boot still refuses a provider `context_window` of zero or less, a provider that sets both `system_prompt` and `system_prompt_file`, and one whose `system_prompt_file` cannot be read. A retired knob saved in splice's state is cleared at daemon start after a copy to `config-backups/`. A retired knob set in your environment must be unset where you export it (a shell profile or a systemd unit).
 
 ### When the daemon refuses your configuration
 
-Boot fails closed. A finding (an unknown key, a bad value, a `[modes.<name>]` table that names no mode) stops the daemon from starting, and every finding is listed at once, never one per attempt. A warning, such as the head-held values above, never stops it. Nothing ever boots past a finding and nothing fixes one silently.
+**This describes 0.7.x.** From 0.8.0, [a part can be off while the rest runs](configuration-reference.md). In 0.7.x boot fails closed. A finding (an unknown key, a bad value, a `[modes.<name>]` table that names no mode) stops the daemon from starting, and every finding is listed at once, never one per attempt. A warning, such as the head-held values above, never stops it. Nothing ever boots past a finding and nothing fixes one silently.
 
 | Who reads your file | What a finding does |
 | --- | --- |
 | `splice check-config` | prints every finding and exits 3; with only warnings it prints them and exits 0. It reads and never writes. Another exit code (1 or 2) means the build could not run the check at all |
-| `splice upgrade` | asks the new release's `check-config` before it stops anything. Exit 3 refuses the upgrade; any other answer is no verdict and also keeps the running daemon |
+| `splice upgrade` from 0.7.x | asks the new release's `check-config` before it stops anything. Exit 3 refuses the upgrade; any other answer is no verdict and also keeps the running daemon |
 | `splice restart`, `POST /api/daemon/restart` and any launcher that must replace a stale daemon | refuse with the whole list and leave the running daemon up |
 | Any other `splice` verb that loads `splice.toml` | prints the whole list and exits 1 |
 
@@ -196,7 +223,7 @@ flowchart TD
 | Restart and upgrade **don't wait for compactions** by default, except where a restart would cut them | Scripts that relied on the full wait | Add `--wait` (or `?wait=1` on `POST /api/daemon/restart`) |
 | Bare `splice login` opens the console's **Accounts** page; `--no-browser` prints its address | Scripts that ran bare `splice login` | Name the head: `splice login <head>` |
 | `splice setup` no longer wraps plain `claude`; an existing wrap stays | New setups | Use `splice launch claude` beside it, or keep the wrap |
-| LAN share is the **door alone**; per-command share addresses stop working | Machines that added another machine's command | Re-run `splice remote add http://<box>:<port>` |
+| LAN share is the **door alone**; per-command share addresses stop working | Machines that added another machine's command | Re-run `splice remote add http://<box>:<port> --as claude-remote` |
 | **Antigravity is on** when `agy` is installed and signed in | Desktop users with `agy` | `[daemon] antigravity = false`, or the console switch |
 | The **`ccdsession` mode is on**; other shipped modes are off | Door and head sessions | `[modes.ccdsession] on = false` to turn it off |
 | Each provider lists its **newest models** (`latest`), not every model it offers | Anyone who picked an older model from `/model` or Desktop's picker | Name the model (it still runs), or switch the provider to `all` on the console's Gateway page |
@@ -347,8 +374,8 @@ splice mcp sync --to agy,codex             # or --to claude, --to all; --import 
 `splice mcp` works but is deliberately left out of `splice --help`. The sources it reads are `~/.claude.json`, Claude Desktop's `claude_desktop_config.json`, agy's `~/.gemini/config/mcp_config.json` and Codex's `config.toml`. The console's Settings → **MCP servers** has the same import and sync controls.
 
 - **Sync** writes agy's and Codex's files in their own shapes, keeps your unrelated entries, and backs up each file first under `~/.splice/state/`. `--to claude` fills every Claude Desktop third-party profile that already exists.
-- **Auto-sync.** Once a harness has been synced, the daemon keeps it in sync, re-syncing when `~/.claude.json`, the registry or the Temple registration changes. A harness you never connected is never touched.
-- **Pruning applies to agy only.** A server splice managed that is gone is removed; one splice never managed is removed only when it is demonstrably dead (an absolute command path that is gone, or a `temple` entry on a loopback port with nothing listening). Codex sync only adds and updates.
+- **Auto-sync.** Once a harness has been synced, the daemon keeps it in sync, re-syncing when `~/.claude.json`, the registry or an installed MCP service registration changes. A harness you never connected is never touched.
+- **Pruning applies to agy only.** A server splice managed that is gone is removed; one splice never managed is removed only when it is demonstrably dead (an absolute command path or script that is gone). Codex sync only adds and updates.
 - **URL key normalization is for Exa only.** An `https://mcp.exa.ai/...` URL carrying `?exaApiKey=` is rewritten so the key travels as an `x-api-key` header. Every other URL passes through unchanged.
 
 **Who is affected.** Only people who opt in.
@@ -430,10 +457,10 @@ The console's switch takes effect at once, with no restart. Either way, quit Cla
 
 **Who is affected.** Machines that added a per-command share from another machine.
 
-**What to do.** Nothing changes on the sharing machine. On each client, re-add the door. A leftover `[remote.<command>]` still loads, and its launch prints this line:
+**What to do.** Nothing changes on the sharing machine. On each client, re-add the door. A leftover `[remote.<command>]` still loads, and use a free alias alongside your personal Claude:
 
 ```bash
-splice remote add http://devbox.lan:3097
+splice remote add http://devbox.lan:3097 --as claude-remote
 ```
 
 Sharing has no login, token or encryption, so share only on a network you trust. See [Door and launchers](door-and-launchers.md).
@@ -457,7 +484,7 @@ None of these needs any action. See [Architecture and troubleshooting](architect
 - [ ] `seatd`, if you opted in: `splice doctor` shows `seatd` as `installed (0.1.0)`, and `splice session list` answers.
 - [ ] Claude Desktop, if you use it: after `splice desktop on`, Desktop was quit fully and reopened, and `splice desktop` shows mode `app`.
 - [ ] Gemini in the Code tab, if you want it: `splice desktop wrapper --check` exits 0 (the launcher is laid and the managed files it read name it) and asks for no edit: its `what to do:` line, if it prints one, is only the check of the places it did not read. So the files it read give both keys as on the `wanted:` line, `parentSettingsBehavior` to `"merge"` included, and you have checked that the places it names set neither key to another value.
-- [ ] Other machines using your LAN share have re-run `splice remote add http://<box>:<port>`.
+- [ ] Other machines using your LAN share have re-run `splice remote add http://<box>:<port> --as claude-remote`.
 - [ ] Scripts that ran bare `splice login`, or relied on restart waiting for every compaction, are updated.
 - [ ] Team servers: `splice server audit` answers, and any new `[server]` tables pass `splice check-config`.
 
@@ -474,7 +501,7 @@ splice upgrade --rollback     # also takes --wait or --now; never --to
 ```
 
 1. Prints `splice upgrade --rollback: <installed> -> <previous>`. With no `previous` link it refuses: "no previous release to roll back to".
-2. Runs the **previous** release's own `check-config` on your current `splice.toml` before anything stops. If 0.6.4 would refuse the file, the rollback refuses, changes nothing and prints every finding. 0.6.4 has no fix session, so none is offered.
+2. In 0.7.x, runs the **previous** release's own `check-config` on your current `splice.toml` before anything stops. If 0.6.4 would refuse the file, the rollback refuses, changes nothing and prints every finding. 0.6.4 has no fix session, so none is offered.
 3. With `--wait`, waits for in-flight work first.
 4. Activates the previous release, records the release you left in `<state>/upgrade-rejected` so auto-update skips it, refreshes `splice.service`, restarts the daemon and runs `splice doctor`.
 
@@ -483,6 +510,8 @@ splice upgrade --rollback     # also takes --wait or --now; never --to
 **What it does not restore or remove.** Your `splice.toml` and its backups, credentials and sign-ins, state and transcripts, the `seatd` bundle, everything 0.7.0 laid for Desktop and for MCP sync, and the retirement backups. [What a rollback leaves behind](#what-a-rollback-leaves-behind) lists them, and [Before you roll back](#before-you-roll-back) says what to undo first.
 
 ### Before you roll back
+
+Starting in 0.8.0 the upgrade command offers to comment out settings an older release does not know, after testing a copy and before it switches. It backs up the file first. See [upgrade and rollback choices](cli-reference.md) for `--set-aside`, `--leave-out-broken` and `--unchecked`. On 0.7.x, use the manual procedure below.
 
 Save a copy of your current `splice.toml` and have your pre-upgrade copy ready to restore before running the rollback. If `check-config --fix` changed the file during the upgrade, its first backup may be in `<state>/config-backups/` (normally `~/.splice/state/config-backups/`).
 
@@ -544,7 +573,7 @@ An explicit `--to` installs a release listed in `upgrade-rejected` and takes it 
 Use this when an upgrade or a rollback leaves an install you would rather rebuild. It keeps your configuration unless you remove it.
 
 1. Stop your `seatd` seats with `splice session list` and `splice session stop <name>`; uninstalling does not stop them.
-2. `splice uninstall`. It removes every command link in `~/.local/bin` (your own `claude` stays), the systemd user units on Linux, Splice's `/login`, the bundled plugin files, the `Claude (Splice)` app launcher and what `splice desktop on` changed in Claude Desktop. It leaves the jar, your topology, keys, sign-ins, state and the `seatd` bundle.
+2. `splice uninstall`. It removes every command link in `~/.local/bin` (a wrapped `claude` is put back on Claude Code unless you choose `--keep-claude`), the systemd user units on Linux, Splice's `/login`, the bundled plugin files, the `Claude (Splice)` app launcher and what `splice desktop on` changed in Claude Desktop. It leaves the jar, your topology, keys, sign-ins, state and the `seatd` bundle.
 3. To keep nothing, move `~/.local/share/splice`, `~/.config/splice` and `~/.splice` to the trash as [Clean uninstall](disk-and-privacy.md#clean-uninstall) lists them, and remove the two `seatd` links if `ls -l ~/.local/bin/seatd ~/.local/bin/seat` shows they point into the folder you removed.
 4. Install again with the one-liner from [Getting started](getting-started.md#install-a-release). With your configuration kept it ends on `splice setup --update`; on a clean machine it ends on `splice setup`.
 

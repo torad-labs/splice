@@ -23,25 +23,21 @@ import splice.configuration.topology.TopologyStale
 import splice.core.version.ClientVersionTracker
 import splice.launch.wrap.WrappedClaudeLaunch
 import splice.sessions.registry.SessionSource
-import java.nio.file.Path
 
 internal class ControlHealth(
     /** JW-04 + V4-127: the booted config's identity and what it declared. */
     private val topology: BootedTopology,
     private val clientVersions: ClientVersionTracker,
-    /** The MCP wiring, whose hub verdict /health reports once the host is built. */
-    private val mcp: ControlMcpWiring,
+    private val hub: splice.app.control.api.McpHubVerdict,
 ) {
     /** The per-head readings the heads route and /health share, read from the daemon's probes per request. */
-    /** [home] is where the wrap of plain `claude` is kept: the name a person types for the Claude head is read
-     *  from it per request, the same file a launch reads, so a wrap or an unwrap shows at the next reply. */
     fun signals(
         heads: Map<String, ManagedHead>,
         sessions: SessionSource,
         probes: HeadProbeReadings,
-        home: Path,
+        wrap: WrappedHead,
     ): HeadSignals {
-        val claude = WrappedClaudeLaunch(WrappedHead(home))
+        val claude = WrappedClaudeLaunch(wrap)
         return HeadSignals(
             heads,
             RuntimeNotAnswering { probes.runtimeNotAnswering() },
@@ -65,11 +61,12 @@ internal class ControlHealth(
         return ControlHealthReport(
             readiness = HeadReadiness(heads, failedHeads, headCount, TurnPathStalled { probes.stalledKeys() }),
             signals = signals,
+            running = running,
             topologyDigest = TopologyDigest { running?.digest() ?: topology.digest },
             topologyStale = running?.let { TopologyStale(it::stale) }
                 ?: TopologyStaleness.probe(topology.path, topology.digest),
             clientVersions = clientVersions,
-            mcpHub = mcp.hub,
+            mcpHub = hub,
             process = ServingProcess(ProcessHandle.current().pid(), Generations().launcher()),
         )
     }

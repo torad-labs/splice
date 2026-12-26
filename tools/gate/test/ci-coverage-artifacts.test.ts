@@ -9,7 +9,7 @@ test("coverage merge accepts exactly the complete candidate's binaries and rejec
   try {
     const settings = readFileSync(join(layout().repoRoot, "settings.gradle.kts"), "utf8");
     writeFileSync(join(root, "settings.gradle.kts"), settings);
-    const modules = [...settings.matchAll(/project\("(:[^"]+)"\)\.projectDir = file\("([^"]+)"\)/g)]
+    const modules = [...settings.matchAll(/project\("(:[^"]+)"\)\.projectDir\s*=\s*file\("([^"]+)"\)/g)]
       .filter(match => match[1] !== ":integrations-mcp-hub");
     for (const match of modules) {
       const dir = join(root, match[2]!, "build/reports/kover");

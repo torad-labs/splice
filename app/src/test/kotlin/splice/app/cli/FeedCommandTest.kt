@@ -24,14 +24,15 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.control.ControlAuth
 import splice.app.control.ControlServer
 import splice.app.control.controlServerFor
-import splice.app.modes.DaemonModes
-import splice.app.modes.ModeMcp
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
+import splice.app.control.fixture
 import splice.core.mode.ModeSetting
 import splice.core.terminal.TerminalOutput
 import splice.modes.api.ModeCatalogReader
+import splice.modeshost.DaemonModes
+import splice.modeshost.ModeMcp
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.net.InetAddress
@@ -65,7 +66,7 @@ class FeedCommandTest {
             ConfigService(paths, envReader = { null }),
             ControlAuth(MgmtKey(paths), {}),
         )
-        control.ports.modes = modes
+        control.fixture.modes = modes
         runBlocking { control.start() }
     }
 

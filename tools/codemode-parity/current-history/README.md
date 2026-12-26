@@ -6,7 +6,7 @@ census and every original disposition, including unsupported obligations.
 every current qualification/readiness load. A reference refresh cannot replace,
 shrink, or silently resolve this historical record.
 
-`current-inventory.json` is independently regenerated from the selected current
+`current-inventory.json.gz` is independently regenerated from the selected current
 official Git revision. It includes additions and changed declarations. A byte
 offset is revision-specific: an upstream insertion can change a unit's ID while
 its source body stays identical. `historySuccessors` reports exact body

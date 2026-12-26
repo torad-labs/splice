@@ -8,11 +8,11 @@ import splice.accounts.claude.CLAUDE_LOGIN_HEAD
 import splice.app.control.GatewayRoutes
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.LiveRosterCatalog
+import splice.app.provider.ProviderBuild
 import splice.app.provider.ProviderLogins
 import splice.app.provider.ServedProvider
 import splice.app.provider.ServedTarget
 import splice.app.provider.ServingProviders
-import splice.core.auth.ClientAuthProvider
 import splice.core.config.PROVIDER_LAYER_PREFIX
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
@@ -26,37 +26,48 @@ import splice.head.ProviderRuntime
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
+/** A provider's gateway build with its catalog's windows following splice.toml from then on (TopologyWindows.attach,
+ *  in the daemon). */
+internal fun interface FollowedWindows {
+    fun follow(ctx: ProviderBuild, provider: String): ProviderBuild
+}
+
 internal class ServedProviderAssembly(
     private val topology: Topology,
     private val buildInputs: HeadBuildInputs,
     private val managedHeadFactory: ManagedHeadFactory,
     private val log: LogSink,
+    private val windows: FollowedWindows = FollowedWindows { ctx, _ -> LiveRosterCatalog(ctx).attached() },
 ) : ServingProviders, GatewayRoutes {
     private val keys = BooksKeys(topology)
     private val logins = ProviderLogins()
     private val served = CopyOnWriteArrayList<ServedProvider>()
     private val runtimes = CopyOnWriteArrayList<ProviderRuntime>()
-    private val unbuilt = ConcurrentHashMap<String, String>()
+
+    /** Why each provider is not served: the ones that are off, then the ones that could not be built. */
+    private val unbuilt = ConcurrentHashMap(topology.offProviders.mapValues { (_, off) -> off.because() })
 
     /** Each provider as the gateway serves it: a 0.6.4 file's head still says what its provider does not (HeadFallbacks). */
-    private val providers = HeadFallbacks(topology).providers()
+    private val routes = HeadFallbacks(topology).routes()
 
     /** The model rosters the gateway needs beside the heads': one per provider, under the key its books are kept under, so
      *  a head of the same identity and the gateway read one roster and the endpoint is asked once. */
-    fun rosterProviders(): Map<String, ProviderConfig> = providers.entries.associate { (provider, config) ->
-        val key = keys.forProvider(provider)
-        key to buildInputs.effectiveProvider(key, config, legacyKnobsGovern = false)
+    fun rosterProviders(): Map<String, ProviderConfig> = routes.entries.associate { (provider, route) ->
+        keys.forProvider(provider) to route.provider
     }
 
-    fun firstModels(): Set<String> = providers.mapNotNull { (key, provider) ->
-        keys.forProvider(key).takeIf { selectionOf(key, provider).selectsFirstModel }
+    fun firstModels(): Set<String> = routes.mapNotNull { (key, route) ->
+        keys.forProvider(key).takeIf { route.selection.selectsFirstModel }
     }.toSet()
 
     /** Assembles and starts one runtime per provider. After the heads are assembled, since a head of the same identity
-     *  builds the books first and the gateway's route is a second route over them. */
-    fun open() {
-        providers.forEach { (provider, config) ->
-            Cancellables.runCatchingCancellable { serve(provider, config) }.onFailure { failure ->
+     *  builds the books first and the gateway's route is a second route over them. Uses
+     *  [Cancellables.runCatchingBestEffort] so any non-cancellation, non-Error provider failure (including
+     *  [IllegalStateException]) isolates that provider alone and can never abort daemon startup. */
+    fun open(retained: Set<String>) {
+        routes.forEach { (provider, route) ->
+            val trace = keys.traceForProvider(provider, retained)
+            Cancellables.runCatchingBestEffort { serve(provider, route, trace) }.onFailure { failure ->
                 val why = SafeFailureText.render(failure)
                 unbuilt[provider] = why
                 log("[$provider] not served by the gateway: $why\n")
@@ -71,26 +82,17 @@ internal class ServedProviderAssembly(
     /** The direct routes join the heads in the daemon's drain and handover phases. */
     override fun running(): List<ProviderRuntime> = runtimes.toList()
 
-    private fun selectionOf(key: String, config: ProviderConfig) =
-        GatewayProviderRoute(key, config, publishedOnly = key in topology.server.upstreams).assembly
-
-    private fun serve(provider: String, config: ProviderConfig) {
+    private fun serve(provider: String, selection: GatewayProviderRoute, trace: String) {
         val key = keys.forProvider(provider)
         // the provider's own overrides, apart from every head key: the gateway reads no head block
         val layer = "$PROVIDER_LAYER_PREFIX$provider"
-        val ctx = buildInputs.providerContext(
-            key,
-            selectionOf(provider, config),
-            config,
-            legacyKnobsGovern = false,
-            configKey = layer,
-        )
-        val live = LiveRosterCatalog(ctx).attached()
-        val route = managedHeadFactory.assembleRoute(live, layer)
+        val ctx = buildInputs.gatewayContext(key, selection, layer)
+        val live = windows.follow(ctx, provider)
+        val route = managedHeadFactory.assembleRoute(live, layer, trace)
         route.runtime.open()
         runtimes += route.runtime
-        val managed = managedHeadFactory.managed(live, route.wired, route.books, route.runtime.head, launchSpec = null)
-        val forwardsLogin = route.wired.auth is ClientAuthProvider
+        val managed = managedHeadFactory.managed(live, route.prepared, route.runtime.head, launchSpec = null)
+        val forwardsLogin = route.prepared.forwardClientAuth
         val target = ServedTarget(managed, layer, command = CLAUDE_LOGIN_HEAD.takeIf { forwardsLogin })
         served += ServedProviderRoute(provider, live, route, logins, target)
     }

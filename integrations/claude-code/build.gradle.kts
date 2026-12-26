@@ -7,7 +7,6 @@ dependencies {
     // Client mechanics stay on core; the transcript reader implements the narrow contract owned by
     // sessions without pulling the feature back toward Claude Code's on-disk format.
     implementation(project(":core"))
-    api(project(":features-sessions"))
-    implementation(libs.jackson.core)
+    implementation(project(":integrations-storage"))
     testImplementation(testFixtures(project(":core")))
 }

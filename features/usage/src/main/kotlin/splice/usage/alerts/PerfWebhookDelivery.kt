@@ -8,12 +8,12 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.JsonScalars
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.objectives.PerfAlertDelivery
 import splice.usage.perf.objectives.PerfObjectiveStore
 
 /** One bounded worker reuses AlertDelivery; desktop consumption belongs to the console with preference and permission. */
-public class PerfWebhookDelivery(
+internal class PerfWebhookDelivery(
     private val transport: AlertDelivery,
     scope: CoroutineScope,
     private val objectives: PerfObjectiveStore? = null,

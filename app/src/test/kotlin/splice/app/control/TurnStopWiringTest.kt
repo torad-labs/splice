@@ -23,9 +23,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.head.Head
 import splice.core.head.HeadHealth
 import splice.diagnostics.logs.HeadLogSource
@@ -33,6 +30,9 @@ import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
 import splice.head.turn.LiveTurns
 import splice.head.turn.LiveTurnsByHead
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.RateLimitView
 import splice.usage.quota.UsageView
@@ -88,7 +88,7 @@ class TurnStopWiringTest {
 
     /** What a test sets on the server's ports before it serves. */
     private fun interface PortsSetup {
-        fun set(ports: ConsolePorts)
+        fun set(ports: FixturePorts)
     }
 
     /** A real control plane with one head keyed codex, its ports set by [ports]. */
@@ -101,7 +101,7 @@ class TurnStopWiringTest {
             config = ConfigService(paths),
             auth = ControlAuth(mgmtKey = mgmt, log = { }),
         )
-        ports.set(control.ports)
+        ports.set(control.fixture)
         runBlocking { control.start() }
         val port = control.listeningPort
         val client = HttpClient(CIO) { expectSuccess = false }

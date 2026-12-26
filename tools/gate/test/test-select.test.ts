@@ -57,6 +57,11 @@ describe("narrowBunTest", () => {
     const other: Leg = { task: "x", command: ["bun", "tools/gate", "audit"], inputs: ["**"] };
     expect(narrowBunTest(tree(), other, ["tools/gate/src/lib/a.ts"])).toBe(other);
   });
+
+  test("a bun test leg outside tools/ is returned whole rather than dropped by the tools/ import graph", () => {
+    const modsLeg: Leg = { task: "modContractTests", command: ["bun", "test", "./mods"], inputs: ["mods/**"] };
+    expect(narrowBunTest(tree(), modsLeg, ["mods/host/host.ts"])).toBe(modsLeg);
+  });
 });
 
 // The hook's tests judge the hook against a stub gradle. The probes that
@@ -78,6 +83,13 @@ describe("a change to the hook runs its tests on a stub gradle, never the real o
       const files = selected([source]);
       expect(files, source).toContain("tools/gate/test/git-hooks.test.ts");
       expect(files.filter(runsRealGradle), source).toEqual([]);
+    }
+  });
+
+  test("the CLI's write-hook tests run once even though they spawn the entry point rather than importing it", () => {
+    const hook = "tools/gate/test/hook.test.ts";
+    for (const source of ["tools/gate/index.ts", "tools/gate/src/lib/hook.ts", hook]) {
+      expect(selected([source]).filter(path => path === hook)).toEqual([hook]);
     }
   });
 

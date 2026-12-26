@@ -2,7 +2,6 @@
 // or malformed file is "no snapshot yet", never a failed head.
 package splice.core.usage
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -15,6 +14,7 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import splice.core.json.SpliceJson
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 
@@ -25,7 +25,7 @@ private const val USED = "used_percent"
 private const val RESETS_AT = "resets_at"
 
 public class QuotaJson {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** [account] names whose reading this is, as `"account": {"ref": ..., "label": ...}`; a reader that does not know
      *  the member reads the windows as before. */

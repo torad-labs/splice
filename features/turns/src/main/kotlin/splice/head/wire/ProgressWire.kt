@@ -27,9 +27,11 @@ package splice.head.wire
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import splice.core.config.ProgressLineOn
 import splice.core.failure.SpliceLine
 import splice.core.index.WireBlockIndex
 import splice.core.turn.SpliceNotice
+import splice.core.util.ElapsedClock
 import java.util.concurrent.atomic.AtomicInteger
 
 /** The pinger's frame writer and block writer, and the one notice block they may hold open. */
@@ -38,6 +40,9 @@ internal class ProgressWire(
     private val retryWrite: FrameWrite,
     start: MessageStart,
     indexes: AtomicInteger,
+    val toolInput: ToolInputNotices? = null,
+    // Written and cleared under lock, once. Volatile for [endNoticeAtBoundary]'s read, as [notice] is.
+    @Volatile private var opening: OpeningNotice? = null,
 ) {
     // All access, including the temporary retry route, is under lock.
     private var activeWrite = ordinaryWrite
@@ -86,6 +91,17 @@ internal class ProgressWire(
      *  lift it says nothing new. The caller holds [lock]. */
     suspend fun closeEpisodeLocked() {
         heldEpisode = true
+        closeNoticeLocked()
+    }
+
+    /** A complete signed block is visible before the call exists. Never take over a recovery or quiet notice. */
+    suspend fun toolInputLocked(line: SpliceLine) {
+        if (notice != null || episode) return
+        appendLocked(line.text, commits = true)
+        closeNoticeLocked()
+    }
+
+    private suspend fun closeNoticeLocked() {
         notice?.let { index ->
             blocks.signatureDelta(index, SpliceNotice.SIGNATURE)
             blocks.closeBlock(index)
@@ -106,11 +122,26 @@ internal class ProgressWire(
         }
     }
 
-    /** The turn writer's form of [endNotice], run at each of its block boundaries: one volatile read
-     *  when no notice is open, which is nearly always. A notice still being opened at that instant is
+    /** The turn writer's form of [endNotice], run at each of its block boundaries: a volatile read or two
+     *  when no notice is open, which is nearly always. The first boundary writes the reply's opening line, if it has
+     *  one: earlier would commit HTTP 200 on a turn the provider may still refuse for its size, and the client compacts
+     *  only on that refusal's 400. A notice still being opened at that instant is
      *  not seen, and is ended at the turn's next boundary or its ending instead. */
     suspend fun endNoticeAtBoundary() {
+        if (opening != null) writeOpening()
         if (notice != null || episode) endNotice()
+    }
+
+    /** Taken before it is written, so it is written once. */
+    private suspend fun writeOpening() {
+        lock.withLock {
+            val line = opening?.invoke()
+            opening = null
+            if (line != null) {
+                appendLocked(separated(line), commits = false)
+                closeNoticeLocked()
+            }
+        }
     }
 
     /** End the open notice, if any: splice's own signature after its last delta (Claude Code stores
@@ -119,13 +150,35 @@ internal class ProgressWire(
      *  relies on that. The next quiet stretch opens a fresh block. */
     suspend fun endNotice() {
         lock.withLock {
-            notice?.let { index ->
-                blocks.signatureDelta(index, SpliceNotice.SIGNATURE)
-                blocks.closeBlock(index)
-            }
-            notice = null
+            closeNoticeLocked()
             episode = false
             heldEpisode = false
         }
     }
 }
+
+/** The line a reply opens with, asked for once, as the model's first block arrives; null writes nothing. */
+internal fun interface OpeningNotice {
+    operator fun invoke(): SpliceLine?
+}
+
+/** Per client stream. Only a fresh source delta can trigger a notice; never claim work on a quiet socket. */
+internal class ToolInputNotices(
+    private val clock: ElapsedClock,
+    private val enabled: ProgressLineOn,
+    private val lastFrame: ElapsedClock,
+) {
+    private var next: Long? = null
+
+    fun due(): Boolean {
+        val now = clock()
+        if (now - lastFrame() < FIRST_INPUT_NOTICE_MS) return false
+        if (next?.let { now < it } == true || !enabled()) return false
+        next = now + INPUT_NOTICE_INTERVAL_MS
+        return true
+    }
+}
+
+// Skip short scripts. While deltas keep arriving, refresh before the ordinary 30 s "paused" heartbeat.
+private const val FIRST_INPUT_NOTICE_MS = 8_000L
+private const val INPUT_NOTICE_INTERVAL_MS = 24_000L

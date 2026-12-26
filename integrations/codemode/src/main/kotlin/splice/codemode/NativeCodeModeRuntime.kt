@@ -13,6 +13,7 @@ import splice.codemode.host.PoolLimits
 import splice.codemode.nativehost.NativeCellAdmission
 import splice.codemode.nativehost.NativeConnection
 import splice.codemode.nativehost.NativeConnectionClosed
+import splice.codemode.nativehost.NativeFrames
 import splice.codemode.nativehost.NativeHostArtifact
 import splice.codemode.nativehost.NativeHostLaunch
 import splice.codemode.nativehost.NativeRequests
@@ -25,10 +26,10 @@ import splice.codemode.nativehost.trace.NativeStartTiming
 import splice.codemode.nativehost.trace.NativeTraceContext
 import splice.codemode.nativehost.trace.NativeTracing
 import splice.codemode.nativehost.trace.NativeTracingProvider
-import splice.core.perf.runtime.PerfRuntimeSource
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.MonoClock
+import splice.observability.runtime.PerfRuntimeSource
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.CodeModeCell
 import splice.upstream.codemode.CodeModeManual
@@ -136,7 +137,8 @@ public class NativeCodeModeRuntime(
                 NativeStartTiming.record("tool_cold_start_ms", 0.0)
                 return@withLock current
             }
-            current?.close()
+            // Closing on purpose clears [connection], so one still here that cannot serve has lost its host.
+            current?.fail(IOException("Native code-mode host is gone"))
             NativeStartTiming.coldStart { open() }
         }
     }
@@ -177,7 +179,8 @@ public class NativeCodeModeRuntime(
         scope.launch {
             HandledFailures.recordResult(
                 Cancellables.runCatchingBestEffort {
-                    session.host.operation(NativeRequests.session("session/shutdown", session.id)).response.await()
+                    val shutdown = session.host.operation(NativeRequests.session("session/shutdown", session.id))
+                    NativeFrames.value(shutdown.response.await())
                 },
                 "codemode.nativeRuntime.closeSession",
             )

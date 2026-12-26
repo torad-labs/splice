@@ -8,13 +8,13 @@
 // rotation, a logout) wins: the retained document is dropped, never written over the newer file.
 package splice.upstream.credentials
 
-import splice.core.auth.CredentialFileDigest
-import splice.core.auth.CredentialFileIdentity
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.storage.auth.CredentialFileDigest
+import splice.storage.auth.CredentialFileIdentity
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path

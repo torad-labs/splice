@@ -15,6 +15,7 @@ import splice.core.parse.AnthropicParse
 import splice.core.turn.ReasoningDisplay
 import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesQuirks
+import splice.dialect.responses.admission.ResponsesLeftOut
 import splice.dialect.responses.reasoning.InjectPriorReasoning
 
 /** Ordinary client functions remain callable, while unsupported execution semantics never become callable. */
@@ -107,6 +108,19 @@ class ResponsesToolDeclarationAdmissionTest {
     }
 
     @Test
+    fun `a cache hint splice does not know leaves the function whole and is named`() {
+        val known = tool(""","cache_control":{"type":"ephemeral"}""")
+        val unknown = tool(""","cache_control":{"type":"persistent"}""")
+        val rule = ResponsesLeftOut(ResponsesQuirks(providerTag = "openai", lite = ResponsesLiteQuirks()))
+        listOf(false, true).forEach { inline ->
+            assertNull(assertFunctionPreserved(body(unknown, inline))["cache_control"])
+            fun leftOut(tool: String) = rule.of(AnthropicParse.parseAnthropicBody(body(tool, inline)))
+            assertEquals(listOf("tools.cache_control"), leftOut(unknown))
+            assertEquals(emptyList<String>(), leftOut(known))
+        }
+    }
+
+    @Test
     fun `eager input streaming uses the existing incremental Responses argument path`() {
         listOf(false, true).forEach { inline ->
             val function = assertFunctionPreserved(body(tool(""","eager_input_streaming":true"""), inline))
@@ -131,7 +145,6 @@ class ResponsesToolDeclarationAdmissionTest {
             tool(""","allowed_callers":[]""") to "TOOL_ALLOWED_CALLERS",
             tool(""","type":"web_search_20260318"""") to "TOOL_TYPE",
             tool(""","eager_input_streaming":false""") to "TOOL_EAGER_INPUT_STREAMING",
-            tool(""","cache_control":{"type":"persistent"}""") to "TOOL_CACHE_CONTROL",
         ).forEach { (definition, expected) ->
             listOf(false, true).forEach { inline ->
                 val parsed = AnthropicParse.parseAnthropicBody(body(definition, inline))

@@ -30,7 +30,9 @@ export async function run(input: Manifest, directory: string, dry = false) {
     planned_steady_arrivals: m.load.kind === 'arrival_rate' ? Math.ceil(m.load.value * m.duration_ms / 1000) * m.repetitions : null,
     fixture_script: { first_wait_ms: m.fixture.first_wait_ms, chunk_wait_ms: m.fixture.chunk_wait_ms, chunks: m.fixture.chunks, flush: 'each SSE event / each WS frame', request_content_recorded: false }, measured: false };
   await mkdir(output, { recursive: false, mode: 0o700 });
-  if (!(await realpath(output)).startsWith('/tmp/splice-instrumentation-')) throw new Error('output escaped task directory');
+  // On macOS the direct loopback control runs under /private/tmp, the canonical /tmp.
+  const tempRoot = m.target.kind === 'direct' ? await realpath('/tmp') : '/tmp';
+  if (!(await realpath(output)).startsWith(join(tempRoot, 'splice-instrumentation-'))) throw new Error('output escaped task directory');
   if (dry) { await writeVerified(join(output, 'manifest.json'), JSON.stringify(m, null, 2) + '\n'); await writeVerified(join(output, 'samples.jsonl'), ''); await writeVerified(join(output, 'plan.json'), JSON.stringify(experiment, null, 2) + '\n'); return { status: 'planned', measured: false }; }
   await writeVerified(join(output, 'manifest.json'), JSON.stringify(m, null, 2) + '\n');
   await writeVerified(join(output, 'samples.jsonl'), '');
@@ -118,12 +120,20 @@ export async function run(input: Manifest, directory: string, dry = false) {
       const before = await resource(desk.pid, desk.state);
       const timing = await phase(repetition, 'steady', m.duration_ms);
       const after = await resource(desk.pid, desk.state);
-      await telemetry?.pause(); const telemetryAfter = telemetry?.points.length ?? 0; const last = await telemetry?.sample();
+      await telemetry?.pause();
+      // The production proof covers committed checkpoints, not the latest timer tick. No traffic, polling
+      // or retries here: the recorded request interval and endpoint resources already closed above.
+      if (m.collection.evidence_settle_ms) await sleep(m.collection.evidence_settle_ms);
+      const telemetryAfter = telemetry?.points.length ?? 0; const last = await telemetry?.sample();
       if (profile) try { profile.bindRuntime(last?.status === 'ok' ? last.identity : null); }
       catch (error) { if (telemetry) telemetryPoints.push(...telemetry.points); throw error; }
       if (telemetry) { const offset = telemetryPoints.length; telemetryPoints.push(...telemetry.points); telemetryBoundaries.push({ repetition, before: offset + telemetryBefore, after: offset + telemetryAfter, from_ms: timing.from_epoch_ms, until_ms: timing.until_epoch_ms }); }
       activeTelemetry = null;
-      if (telemetry) { extras.query_summaries ??= []; extras.query_summaries.push(await telemetry.summary(timing.from_epoch_ms, timing.until_epoch_ms)); }
+      if (telemetry) {
+        const result = await telemetry.summary(timing.from_epoch_ms, timing.until_epoch_ms);
+        (extras.query_summaries ??= []).push(result);
+        if (m.collection.evidence_settle_ms && result.status !== 'ok') extras.partial_reason = 'evidence_summary_incomplete';
+      }
       if (profile) { await profile.stop(timing.from_epoch_ms, timing.until_epoch_ms); (extras.profiles ??= []).push(profile.receipt); if (profile.receipt.error_class) extras.partial_reason = 'profile_capture_partial'; }
       extras.repetitions.push({ repetition, ...timing, cpu_ms: before.cpu_ms !== null && after.cpu_ms !== null ? after.cpu_ms - before.cpu_ms : null,
         rss_start_bytes: before.rss_bytes, rss_end_bytes: after.rss_bytes, disk_start_bytes: before.disk_bytes, disk_end_bytes: after.disk_bytes });

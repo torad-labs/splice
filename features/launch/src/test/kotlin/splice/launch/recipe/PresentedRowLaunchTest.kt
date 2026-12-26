@@ -39,26 +39,26 @@ class PresentedRowLaunchTest(@param:TempDir private val tmp: Path) {
     private val service = LaunchService(ClaudeConfigMaterializer(tmp))
 
     private fun catalog(window: Long, clientModel: String? = "claude-sonnet-4-6") = ModelCatalog(
-        discoveryPrefix = "claude-bonsai--",
-        models = listOf(ModelEntry("bonsai-2-27b", "Bonsai", contextWindow = window, clientModel = clientModel)),
+        discoveryPrefix = "claude-boreal--",
+        models = listOf(ModelEntry("boreal-2-27b", "Boreal", contextWindow = window, clientModel = clientModel)),
         defaultContextWindow = window,
-        pinnedModel = "bonsai-2-27b",
+        pinnedModel = "boreal-2-27b",
     )
 
     private fun spec(cat: ModelCatalog) = LaunchSpec(
-        trees = HeadTrees(tmp.resolve(".claude-bonsai")),
+        trees = HeadTrees(tmp.resolve(".claude-boreal")),
         models = LaunchModels(
             pinnedModel = cat.pinnedModel,
             availableModelIds = cat.availableModelIds(),
-            modelLabels = mapOf("bonsai-2-27b" to "Bonsai"),
+            modelLabels = mapOf("boreal-2-27b" to "Boreal"),
             discoveryPrefix = cat.discoveryPrefix,
             tiers = ModelTiers(modelOverrides = cat.presented.overrides),
             contextWindow = cat.clientLaunchWindow,
             modelOptionsCache = buildJsonObject { },
         ),
         signIn = LaunchSignIn(
-            loginCommand = "claude-bonsai login",
-            signInLabel = "Bonsai",
+            loginCommand = "claude-boreal login",
+            signInLabel = "Boreal",
         ),
         gateway = LaunchGateway(
             statuslineCommand = "true",
@@ -75,7 +75,7 @@ class PresentedRowLaunchTest(@param:TempDir private val tmp: Path) {
     private fun realCeiling(cat: ModelCatalog): Double {
         val env = service.launch(spec(cat), emptyList(), dangerouslySkipPermissions = false).env
         val compact = env.getValue("CLAUDE_CODE_AUTO_COMPACT_WINDOW").toLong()
-        val sizing = WindowUsage(cat).of("bonsai-2-27b", ClientWindow.Hint())
+        val sizing = WindowUsage(cat).of("boreal-2-27b", ClientWindow.Hint())
         return minOf(checkNotNull(sizing.contextWindow), compact) / sizing.factor
     }
 
@@ -101,7 +101,7 @@ class PresentedRowLaunchTest(@param:TempDir private val tmp: Path) {
         service.launch(spec(catalog(245_760L)), emptyList(), dangerouslySkipPermissions = false)
 
         // head-catalog: no modelOverrides. The presented spelling stays in the launch's tier env.
-        val written = settings(tmp.resolve(".claude-bonsai/settings.json"))
+        val written = settings(tmp.resolve(".claude-boreal/settings.json"))
         assertFalse("modelOverrides" in written, written.toString())
         assertFalse("availableModels" in written)
     }
@@ -111,7 +111,7 @@ class PresentedRowLaunchTest(@param:TempDir private val tmp: Path) {
         val env = service.launch(spec(catalog(245_760L)), emptyList(), dangerouslySkipPermissions = false).env
         val tiers = listOf("OPUS", "SONNET", "HAIKU", "FABLE").associateWith { env["ANTHROPIC_DEFAULT_${it}_MODEL"] }
 
-        assertEquals(1, tiers.values.count { it == "bonsai-2-27b" }, "the first tier plants the row: $tiers")
+        assertEquals(1, tiers.values.count { it == "boreal-2-27b" }, "the first tier plants the row: $tiers")
         assertEquals(3, tiers.values.count { it == "claude-sonnet-4-6" }, "each repeat plants its Claude model: $tiers")
     }
 
@@ -120,7 +120,7 @@ class PresentedRowLaunchTest(@param:TempDir private val tmp: Path) {
         val env = service.launch(spec(catalog(245_760L, clientModel = null)), emptyList(), false).env
         val tiers = listOf("OPUS", "SONNET", "HAIKU", "FABLE").associateWith { env["ANTHROPIC_DEFAULT_${it}_MODEL"] }
 
-        assertEquals(3, tiers.values.count { it == "claude-bonsai--bonsai-2-27b" }, "$tiers")
+        assertEquals(3, tiers.values.count { it == "claude-boreal--boreal-2-27b" }, "$tiers")
     }
 
     @Test
@@ -130,7 +130,7 @@ class PresentedRowLaunchTest(@param:TempDir private val tmp: Path) {
 
         assertEquals("32768", env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"])
         assertEquals("60000", env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "the 60k floor")
-        assertNull(settings(tmp.resolve(".claude-bonsai/settings.json"))["modelOverrides"])
+        assertNull(settings(tmp.resolve(".claude-boreal/settings.json"))["modelOverrides"])
     }
 
     @Test

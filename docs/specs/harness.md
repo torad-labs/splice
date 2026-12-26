@@ -143,10 +143,11 @@ text as one more user item after them, before the first answer. A dialect that c
 alone, and the turn's record says so.
 
 The client never saw that block, so its history does not hold it. splice stores the text with a hash of the first
-user message's content as the client sent it (its `cache_control` marks left out, since Claude Code moves them from
-turn to turn), and adds the same bytes, through one function, to every request of the session whose first user
-message has that hash: the first turn, every later turn, and the compaction request. After the first compaction
-the first user message is the summary, the hash no longer matches, and nothing is added. So:
+user message's content as the client sent it (its `cache_control` marks left out and a lone text block read as a bare
+string, since Claude Code changes both from turn to turn), and adds the same bytes, through one function, to every
+request of the session whose first user message has that hash: the first turn, every later turn, and the compaction
+request. After the first compaction the first user message is the summary, the hash no longer matches, and nothing is
+added. So:
 
 - The added bytes are the same on every request, and every cached prefix of the session already includes them.
 - `/clear` starts a new session. `/model` and `--continue` keep the session and its first message, so the text
@@ -168,6 +169,9 @@ the first user message is the summary, the hash no longer matches, and nothing i
 - The person presses Esc, or the client goes away: the work is stopped and nothing is placed.
 - The head drains or stops: the work is stopped, nothing is placed, and the turn goes upstream as today, so the
   drain counts it from then on.
+- The head hands over to the next daemon and finishes the answers it was giving: the same, but for a project's tools.
+  Their calls go on, and one made from then on is run by the next daemon once the project's mods have loaded there. It
+  runs once: a mod answers the calls it has before it stops, and only a call it was never handed is sent on.
 - A second request of the same thread while the first still waits (Esc and send again does this) ends the wait
   with nothing placed, and both go on as today.
 
@@ -320,12 +324,18 @@ agent's call.
   prefix holds; the client's history is never what changes. A compaction request carries them like any other. The
   record is on disk before the answer reaches the client, so a restarted daemon puts it back the same way. A later
   request whose record is gone (removed, or the session copied to another head) still goes upstream in a shape the
-  provider accepts.
+  provider accepts. A client may send its copy back changed: Claude Code leaves the thinking blocks out in some
+  sessions. A copy that no longer matches by content is matched by the ids of the client's tool calls it holds, or by
+  its text when it holds none and only one message and one record have that text. Where the copy holds no thinking,
+  what goes back holds none either.
 - **Beside the client's calls.** When one message calls the capability's tool and tools of the client's, the client
   gets its own calls and never the capability's. The worker runs while the client runs its tools, and when the
   client sends its results splice adds the capability's result beside them, in the order the calls were made. A
   failure with `on_failure = "closed"` refuses the request that carries the client's results. When the client's
-  next request answers none of its calls (the person pressed Esc), the capability's call is left out with them.
+  next request answers none of its calls (the person pressed Esc), the capability's call is left out with them. Work
+  under way is owed to that next request whether or not the request is offered the tool again. The result is written to
+  the record as it comes, so a request the next daemon takes gets it too, and waits for it while the daemon that works
+  the call still runs. If that daemon died first, the tool result says the work was lost.
 - **Failure.** With `on_failure = "open"` the tool result says the capability failed and why, and the model goes on.
   With `"closed"` the turn is refused as decision 6 says. A refusal from a worker that `may` refuse refuses the turn.
   Esc, the client leaving, a drain: decision 6.

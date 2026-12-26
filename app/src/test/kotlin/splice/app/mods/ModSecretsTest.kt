@@ -21,22 +21,22 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
-import splice.app.desktop.setup.DesktopManagedPolicy
 import splice.app.e2e.AnthropicFrames
 import splice.app.e2e.RecordingAnthropic
 import splice.client.mcp.McpAccessKey
 import splice.core.auth.RefreshAttempt
 import splice.core.client.FOREGROUND_OWNER_HEADER
 import splice.core.client.LAUNCH_OWNER_HEADER
+import splice.core.client.LAUNCH_PROOF_HEADER
 import splice.core.client.SESSION_HEADER
-import splice.core.config.KeyStore
-import splice.core.config.KeyStorePath
-import splice.core.config.LAUNCH_PROOF_HEADER
-import splice.core.config.MgmtKey
-import splice.core.config.TurnKey
 import splice.core.config.UserHome
 import splice.core.testing.TestPorts
+import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
+import splice.storage.config.KeyStore
+import splice.storage.config.KeyStorePath
+import splice.storage.config.MgmtKey
+import splice.storage.config.TurnKey
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -73,7 +73,7 @@ class ModSecretsTest {
     }
 
     private fun inScratchHome(scenario: suspend () -> Unit) = UserHome.within(root) {
-        DesktopManagedPolicy.within(root.resolve("etc/managed-settings.json")) {
+        DesktopFixtures.within(root.resolve("etc/managed-settings.json")) {
             runBlocking { scenario() }
         }
     }

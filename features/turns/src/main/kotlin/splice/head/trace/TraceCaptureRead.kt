@@ -1,20 +1,20 @@
 package splice.head.trace
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import splice.core.json.SpliceJson
 import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapCategory
 import splice.core.memory.HeapJson
 import splice.core.memory.HeapLease
 import splice.core.memory.HeapReservations
-import splice.core.memory.HeapText
-import splice.core.storage.DayLine
-import splice.core.storage.LineVisit
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.head.trace.body.TraceBodyReaders
+import splice.storage.DayLine
+import splice.storage.LineVisit
+import splice.storage.memory.HeapText
 import java.io.IOException
 import java.io.Reader
 import java.nio.file.Path
@@ -25,12 +25,12 @@ private const val CAPTURE_LATE_WRITE_SLACK_MS = 60_000L
 // why: an 8 Ki-character buffer verifies every referenced byte without retaining the complete captured body.
 private const val CAPTURE_VERIFY_CHARS = 8_192
 
-/** Selects the same newest turn and oldest available client attempt as TraceTail, without hydrating its bodies. */
+/** The client request lives on the terminal record, or on an attempt in older traces. */
 internal class TraceCaptureRead(
     private val ask: TraceAsk,
     private val heap: HeapReservations,
 ) : LineVisit, AutoCloseable {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val stamps = TraceStamps(json, heap)
     private val readers = TraceBodyReaders(heap)
     private var selected: TraceCaptureBody? = null
@@ -58,7 +58,8 @@ internal class TraceCaptureRead(
     }
 
     private fun take(line: DayLine, stamp: TraceStamp) {
-        if (stamp.isTurnRecord) ended = true else candidate(line)
+        if (!ended || selected == null) candidate(line)
+        if (stamp.isTurnRecord) ended = true
         if (stamp.opens) {
             opened = true
             atOpen = stamp.at

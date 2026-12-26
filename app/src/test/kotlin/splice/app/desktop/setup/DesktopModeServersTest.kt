@@ -17,18 +17,14 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.mcp.McpFrontCheck
-import splice.app.mcp.McpHarnessSyncSeams
-import splice.app.mcp.stdio.McpStdioResolution
-import splice.app.mcp.stdio.McpStdioTargets
-import splice.app.modes.DaemonModes
-import splice.app.modes.ModeMcp
-import splice.app.modes.ModeRows
 import splice.app.modes.PersonMcpNames
-import splice.core.config.StatePaths
 import splice.core.mode.ModeSetting
 import splice.core.util.EnvReader
-import splice.core.util.LogSink
+import splice.desktop.setup.DesktopOwnMcp
+import splice.desktop.setup.DesktopProfileSync
+import splice.desktop.setup.SpliceDesktopMcp
+import splice.mcp.harness.McpFrontCheck
+import splice.mcp.harness.McpHarnessSyncSeams
 import splice.modes.api.FoundMode
 import splice.modes.api.Mode
 import splice.modes.api.ModeAnswer
@@ -39,6 +35,11 @@ import splice.modes.api.ModeKind
 import splice.modes.api.ModeManifest
 import splice.modes.api.ModeOffer
 import splice.modes.api.ModeTool
+import splice.modeshost.DaemonModes
+import splice.modeshost.ModeMcp
+import splice.modeshost.ModeRows
+import splice.setup.testing.StdioBridge
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -70,7 +71,7 @@ class DesktopModeServersTest {
                 name,
                 "A $name.",
                 name,
-                "splice.app.desktop.setup.Answers",
+                "splice.desktop.setup.Answers",
                 listOf("look"),
                 kind,
                 ModeOffer(on = on, only = emptyList(), off = emptyList(), callersOff = callersOff),
@@ -172,8 +173,7 @@ class DesktopModeServersTest {
         assertEquals("true", ModeRows(held).row(checkNotNull(held.mode("harbor"))).getValue("server_taken").toString())
         assertNull(ModeMcp { held }.server("harbor", null, null), "the daemon's address for the name is theirs too")
         val seams = McpHarnessSyncSeams(osName = "Linux", frontLive = McpFrontCheck { _, _ -> false })
-        val reached = McpStdioTargets(home, paths, env, LogSink {}, seams).resolve("harbor")
-        val why = (reached as McpStdioResolution.Missing).why
+        val why = checkNotNull(StdioBridge(env, home, seams).refusal("harbor", paths))
         assertTrue("Claude Desktop starts it itself" in why, "the bridge reaches theirs, never the mode: $why")
     }
 
@@ -217,5 +217,27 @@ class DesktopModeServersTest {
         assertEquals("false", ModeRows(held).row(harbor).getValue("server_taken").toString())
         Files.writeString(target, """{"mcpServers":{"harbor":{"command":"/opt/harbor/bin/serve"}}}""")
         assertEquals("true", ModeRows(held).row(harbor).getValue("server_taken").toString(), "their new server is seen")
+    }
+
+    @Test
+    fun `legacy project-tag desktop entries are pruned from the record and the configuration on sync`() {
+        Files.createDirectories(home)
+        val config = Files.createDirectories(profile).resolve("claude_desktop_config.json")
+        val body = """
+            {"mcpServers":{
+              "research-58173ce5":{"command":"$bridge","args":["research-58173ce5"]},
+              "research-60b421de":{"command":"$bridge","args":["research-60b421de"]},
+              "notes":{"command":"notes-mcp"}}}
+        """.trimIndent()
+        Files.writeString(config, body)
+        Files.createDirectories(state)
+        Files.writeString(
+            state.resolve("desktop-own-mcp.json"),
+            """{"servers":["research-58173ce5","research-60b421de","harbor"]}""",
+        )
+        assertTrue(commandSync())
+        assertEquals(mapOf("harbor" to listOf("harbor")), bridged())
+        assertEquals(setOf("harbor", "notes"), servers().keys)
+        assertEquals("""{"servers":["harbor"]}""", Files.readString(state.resolve("desktop-own-mcp.json")))
     }
 }

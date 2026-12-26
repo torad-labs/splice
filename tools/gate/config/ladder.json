@@ -9,17 +9,11 @@
     },
     {
       "task": "gateRules",
-      "inputs": ["quality/rules/**","sgconfig.yml","tools/gate/**","quality/detekt/detekt.yml",".github/dependabot.yml","**/*.kt","**/*.kts","**/*.java","**/*.html","**/*.css","**/*.js","**/baseline.xml","**/detekt-baseline.xml"],
+      "inputs": ["quality/rules/**","sgconfig.yml","tools/gate/**","quality/detekt/detekt.yml",".github/dependabot.yml","**/*.kt","**/*.kts","**/*.java","**/*.html","**/*.css","**/*.js","**/*.ts","**/*.mts","**/*.cts","**/baseline.xml","**/detekt-baseline.xml"],
       "commit": ["sgconfig.yml","quality/rules/**"],
       "why": "The ast-grep walls, then RULE ROUTING (the walls prove the routed rules pass and cannot prove they are ALL routed; .rules/kotlin sat unreferenced for a month reporting zero findings), then the CONFIG GUARD (no detekt baseline, maxIssues 0, every rule document severity:error, the dependabot scope, the concentration leg's routing), then the P1 coverage proof.",
       "commitCommand": ["bun", "tools/gate", "rules", "--tests"],
       "command": ["bun", "tools/gate", "rules"]
-    },
-    {
-      "task": "hookTests",
-      "inputs": ["tools/gate/**","sgconfig.yml","quality/rules/**",".claude/settings.json","package.json"],
-      "why": "The Claude Code hook's red-green arms: the write-time wall (tools/gate/test/hook.test.ts).",
-      "command": ["npm", "run", "--silent", "test:hooks"]
     },
     {
       "task": "oracleReplay",
@@ -37,27 +31,48 @@
     },
     {
       "task": "launchOwnerPackagedProof",
-      "inputs": ["tools/e2e/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","fixtures/conformance/**"],
-      "why": "The real launch shim records the PID and exact process birth that survive exec, including wrapped Claude and flag-first administrative logins. A missing-writer mutant fails, and an unrelated JVM cannot declare another parent. Loopback fixtures only, no provider login; the packaged CLI requires the freshly built jar.",
+      "inputs": ["tools/e2e/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","tools/gate/src/lib/handled-error.ts","tools/release/src/lib/shim.ts","fixtures/conformance/**","app/src/main/dist/bin/splice-launch","app/src/main/kotlin/splice/app/cli/LaunchOwnerCommand.kt","app/src/main/kotlin/splice/app/cli/CommandParser.kt","core/src/main/kotlin/splice/core/process/LaunchOwners.kt","features/launch/src/main/**","integrations/claude-code/src/main/kotlin/splice/client/wrap/**"],
+      "why": "The real launch shim records the PID and exact process birth that survive exec, including wrapped Claude and flag-first administrative logins. A missing-writer mutant fails, and an unrelated JVM cannot declare another parent. Loopback fixtures only, no provider login; the packaged CLI requires the freshly built jar. The row also reads what decides who owns a launch: the shim itself, the declaration's writer and parser, the recipe that plants the owner header and the wrapped-launch state, so a change to any of them runs it. It runs the built jar and the source shim, not a staged release bundle, and states no claim about staged bytes.",
       "command": ["bun", "test", "tools/e2e/test/launch-owner.test.ts"],
       "dependsOn": [":app:shadowJar"]
     },
     {
       "task": "envE2eMatrix",
-      "inputs": ["tools/e2e/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","tools/release/src/lib/sandbox.ts","tools/release/src/lib/seatd.ts","tools/release/src/lib/shim.ts","tools/release/test/seatd-fixture.ts","tools/release/seatd.json","install.sh","app/src/main/dist/bin/splice-launch"],
-      "why": "Hermetic Tier 1 Environment + fresh-user E2E matrix over real install.sh, real packaged splice.jar, real splice-launch, real ManagedSettingsInstaller, real PTYs, and a loopback R2 HTTP server: clean piped/interactive install, default claude-splice launch preserving user settings/hooks/MCPs/skills without touching default claude, Cloudflare-only SHA-256 fallback, seatd bundle install/decline/corrupt-SHA recovery, 0.6.4 multi-head upgrade preservation, stale Desktop self-healing to UUID app mode, managed-policy backup/merge via sudo, side-by-side seatd prompt, and org MDM block recovery.",
+      "inputs": ["tools/e2e/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","tools/release/src/lib/sandbox.ts","tools/release/src/lib/seatd.ts","tools/release/src/lib/shim.ts","tools/release/test/seatd-fixture.ts","tools/release/seatd.json","tools/release/src/lib/dist.ts","tools/gate/src/lib/handled-error.ts","install.sh","app/src/main/dist/bin/splice-launch","integrations/topology/src/main/**","core/src/main/kotlin/splice/core/config/**","features/lifecycle/src/main/**","features/launch/src/main/**","integrations/claude-code/src/main/**","app/src/main/kotlin/splice/app/cli/**","app/src/main/kotlin/splice/app/desktop/**","features/desktop/src/main/**","features/setup/src/main/**","features/accounts/src/main/kotlin/splice/accounts/command/**","features/mods/src/main/kotlin/splice/mods/command/**","features/server/src/main/kotlin/splice/server/command/**","features/sessions/src/main/kotlin/splice/sessions/command/**","features/share/src/main/kotlin/splice/share/command/**","tools/lib/**"],
+      "why": "Hermetic Tier 1 Environment + fresh-user E2E matrix over real install.sh, real packaged splice.jar, real splice-launch, real ManagedSettingsInstaller, real PTYs, and a loopback R2 HTTP server: clean piped/interactive install, default claude-splice launch preserving user settings/hooks/MCPs/skills without touching default claude, Cloudflare-only SHA-256 fallback, seatd bundle install/decline/corrupt-SHA recovery, 0.6.4 multi-head upgrade preservation, stale Desktop self-healing to UUID app mode, managed-policy backup/merge via sudo, side-by-side seatd prompt, and org MDM block recovery. Its inputs include the owners of the host facts it observes (the jar and seatd pin names and upgrade in features/lifecycle, the launch recipe, Desktop's locations and MCP sync in the client integration and app, host capability) because each of them reinterprets the platform separately and a drift in one shows only as a different install.",
       "command": ["bun", "test", "tools/e2e/test/env-e2e.test.ts", "tools/e2e/test/fresh-user-e2e.test.ts"],
       "dependsOn": [":app:shadowJar"]
     },
     {
+      "task": "e2eFullMatrix",
+      "inputs": ["tools/e2e/**","tools/desktop-sandbox/lib/**","tools/desktop-sandbox/test/daemon-ownership.test.ts","tools/codemode-parity/interactive-*.ts",".campaign/checks/signin-e2e/lib/report.ts","integrations/codemode/src/main/kotlin/splice/codemode/RetiredWorkerArchives.kt","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","tools/release/**","install.sh","app/src/main/**","features/desktop/src/main/**","features/setup/src/main/**","features/accounts/src/main/kotlin/splice/accounts/command/**","features/mods/src/main/kotlin/splice/mods/command/**","features/server/src/main/kotlin/splice/server/command/**","features/sessions/src/main/kotlin/splice/sessions/command/**","features/share/src/main/kotlin/splice/share/command/**","core/src/main/kotlin/splice/core/config/**","features/lifecycle/src/main/**","features/launch/src/main/**","integrations/topology/src/main/**","integrations/claude-code/src/main/**","integrations/mcp/src/main/**","integrations/mcp-hub/**","mods/**","tools/gate/src/lib/handled-error.ts"],
+      "why": "Zero-override 5-axis 2-way pairwise convention & drift matrix (Linux bwrap --unshare-net canonical /home/tester + /etc/claude-* + 127.0.0.1:3096, macOS APFS CoW clones) plus real Linux private systemd --user socket activation, zero-drop mid-SSE ExecReload=SIGHUP handover, Dec 12 same-state/foreign-port polluted-shell guards, rejected download, failed activation with automatic recovery, and manual rollback with and without sockets (#1033), external seatd on PATH (#1010), missing processWrapper doctor check (#855), Desktop isolated CLAUDE_CONFIG_DIR (#1001), and TypeScript Mods MCP Apps ui.render (#1021). The hermetic arms ride the same row because they judge the fixtures the matrix stands on: matrix-wire (a resume sends only the selected conversation and an identical fresh prompt knows nothing; a held turn fails on expiry instead of fabricating its tail; release aliases share pinned sums while previous, invalid and distinct assets stay separate), signin-isolation (a private daemon ignores both control-port aliases, host state and provider secrets; a healthy stranger on the port cannot satisfy startup; an early exit leaves no home and no child) and upgrade_064 (the Docker upgrade's receipt refuses a recut, a prerelease, a wrong predecessor or an out-of-order transition). The hub case reads its gate in integrations/mcp.",
+      "command": ["bun", "test", "tools/e2e/test/pict-generator.test.ts", "tools/e2e/test/matrix-wire.test.ts", "tools/e2e/test/signin-isolation.test.ts", "tools/e2e/test/conformance-ownership.test.ts", "tools/e2e/test/signin-report.test.ts", "tools/desktop-sandbox/test/daemon-ownership.test.ts", "tools/codemode-parity/interactive-gateway-ownership.test.ts", "tools/e2e/docker/upgrade_064.test.ts", "tools/e2e/test/convention-matrix.test.ts", "tools/e2e/test/systemd-supervisor-e2e.test.ts", "tools/e2e/test/macos-host-conventions.test.ts"],
+      "dependsOn": [":app:shadowJar"]
+    },
+    {
+      "task": "accountJourneys",
+      "inputs": ["tools/e2e/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/handled-error.ts","tools/release/src/lib/sandbox.ts","features/accounts/src/main/**","integrations/oauth/src/main/**","integrations/providers/*/src/main/**","core/src/main/kotlin/splice/core/topology/AuthKind.kt","core/src/main/kotlin/splice/core/config/**","features/auth/src/main/**","features/setup/src/main/kotlin/splice/setup/auth/**","app/src/main/kotlin/splice/app/control/**","app/src/main/resources/console/deck-accounts.js","app/src/main/resources/console/deck-common.js"],
+      "why": "An occupied login survives Add, and removal and sign-in work independently, for each registered synthetic profile on the packaged Console, and after B signs in A's credential still identifies A. The row reads every owner a login passes through: each provider's own sign-in and refresh, the account store and roster the Console lists, and the control mounts that serve them. A registered kind with no case fails by name (the profile list is read from AuthKind.kt, so a new kind owes both cases), and the hermetic isolation arms of the sign-in command (signin-isolation) run in the e2eFullMatrix row.",
+      "command": ["bun", "tools/e2e", "signin"],
+      "dependsOn": [":app:shadowJar"]
+    },
+    {
+      "task": "modClientJourney",
+      "inputs": ["tools/e2e/**","tools/lib/**","mods/**","app/src/main/kotlin/splice/app/mods/**","features/mods/src/main/**","app/src/main/resources/console/**","tools/console/deck-stub.ts","tools/console-own/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/handled-error.ts","tools/release/src/lib/sandbox.ts","tools/release/src/lib/seatd.ts","tools/release/src/lib/shim.ts","tools/release/src/lib/dist.ts","tools/release/test/seatd-fixture.ts"],
+      "why": "A rendered Mod action changes the next read, and disabling and reconnecting leave no hidden queue.",
+      "command": ["bun", "test", "tools/e2e/test/mod-client-e2e.test.ts"],
+      "dependsOn": [":app:shadowJar"]
+    },
+    {
       "task": "e2eTypecheck",
-      "inputs": ["tools/e2e/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","tools/release/src/lib/sandbox.ts","tools/release/src/lib/seatd.ts","tools/release/src/lib/shim.ts","tools/release/test/seatd-fixture.ts","package.json","bun.lock"],
+      "inputs": ["tools/e2e/**","tools/lib/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","tools/release/src/lib/sandbox.ts","tools/release/src/lib/seatd.ts","tools/release/src/lib/shim.ts","tools/release/test/seatd-fixture.ts","package.json","bun.lock"],
       "why": "94 strict TypeScript errors accumulated in tools/e2e because its older per-file debt baseline masked the project. Check the whole project without a baseline so new drift fails CI immediately.",
       "command": ["bun", "node_modules/@typescript/native/bin/tsc", "--noEmit", "--project", "tools/e2e/tsconfig.json"]
     },
     {
       "task": "codeModePackagedMock",
-      "inputs": ["tools/e2e/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","fixtures/conformance/**"],
+      "inputs": ["tools/e2e/**","tools/lib/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","fixtures/conformance/**"],
       "why": "Exercises the fat JAR the build produced, with synthetic auth and loopback-only tools. The receipt goes under app/build/ — never the tree. The leg owns its receipt and removes it when it starts, so a rerun writes its own; the mock still refuses any receipt that is there and was not removed by this leg.",
       "command": ["bun", "tools/e2e", "code-mode", "mock", "--artifact", "app/build/libs/app-all.jar", "--receipt", "app/build/receipts/code-mode-mock.json"],
       "dependsOn": [":app:shadowJar"],
@@ -87,25 +102,36 @@
     {
       "task": "typescriptTypecheck",
       "inputs": ["**/*.ts","tools/gate/config/typecheck.json","package.json","bun.lock"],
-      "commit": ["**/*.ts","tools/gate/config/typecheck.json"],
       "why": "Nothing in the gate ran tsc: bun executes TypeScript without checking it, so a campaign wall carried 19 errors the gate's own tsconfig reported and no leg read, and 49 of 437 tracked .ts files sat in no program (2026-09-23). Every tracked .ts is now in a program or excused by name, and tools/gate/config/typecheck.json's per-file baseline is the older debt, which may only shrink.",
       "command": ["bun", "tools/gate", "typecheck"]
     },
     {
       "task": "consoleTests",
-      "inputs": ["app/src/main/resources/console/**","tools/console/**","tools/console-own/**","tools/gate/src/lib/repo.ts","package.json","bun.lock"],
+      "inputs": ["app/src/main/resources/console/**","tools/console/**","tools/console-own/**","tools/lib/**","tools/gate/src/lib/repo.ts","package.json","bun.lock"],
       "why": "The console's own tests, through the real pages in Chromium against a stub daemon (tools/console): every page loads its nine classic scripts without an error, the pilot's ticking rule, and each page's reads, controls and words as a person sees them. Until Nov 3, 2026 no row ran them: a console script reached dev checked by `node --check` alone, and kit.js shipped a regex tag-stripper CodeQL then flagged (PR 450). Every job that runs the gate installs Playwright's Chromium for this row (ci.yml's ladder, release.yml's build, and tools/gate/test/console-browser.test.ts holds them to it); locally the tests use the browser Playwright installed, or SCREEN_REVIEW_BROWSER.",
       "command": ["bun", "test", "tools/console"]
     },
     {
+      "task": "toolsLibTests",
+      "inputs": ["tools/lib/**","tools/gate/src/lib/handled-error.ts","package.json","bun.lock"],
+      "why": "Unit tests for the shared TypeScript harness library under tools/lib/ (daemon startup/health polling, live state-root and management-key resolution, and Playwright Chromium launch options).",
+      "command": ["bun", "test", "tools/lib"]
+    },
+    {
+      "task": "scriptModTests",
+      "inputs": ["features/desktop/src/main/resources/splice-scripts/**","features/desktop/test/**","features/desktop/types/**","features/desktop/tsconfig.json","package.json","bun.lock"],
+      "why": "The Claude Code mod that runs GPT's scripts in a session, against a stand-in for Claude Code. Claude Code skips a hook for every call made inside it, so on Dec 22, 2026 a /code-review that GPT started from a script had each of its own scripts go unanswered, and it reported an empty list of findings.",
+      "command": ["bun", "test", "features/desktop"]
+    },
+    {
       "task": "gateTests",
-      "inputs": ["tools/gate/**","tools/e2e/**/*.ts","tools/probes/**/*.ts","tools/release/**/*.ts","tools/screen-review/**/*.ts","tools/console/**/*.ts","tools/console-own/**/*.ts","sgconfig.yml","quality/rules/**","quality/detekt/detekt.yml",".github/**",".claude/**","build.gradle.kts","build-logic/src/main/kotlin/splice.gate-ladder.gradle.kts","settings.gradle.kts","package.json",".gitignore"],
-      "why": "Every red-green arm of the gate CLI: the slot, the JDK resolver, the title preflight, rule routing, the config guard, the no-python wall (every census RED on its mutation, and the write guard still refusing a synthetic event), the write-time hook and the coverage proof.",
+      "inputs": ["tools/gate/**","tools/e2e/**/*.ts","tools/probes/**/*.ts","tools/release/**/*.ts","tools/screen-review/**/*.ts","tools/console/**/*.ts","tools/console-own/**/*.ts","core/src/main/kotlin/splice/core/topology/AuthKind.kt","sgconfig.yml","quality/rules/**","quality/detekt/detekt.yml",".github/**",".claude/**","build.gradle.kts","build-logic/src/main/kotlin/splice.gate-ladder.gradle.kts","settings.gradle.kts","package.json",".gitignore","tools/lib/**/*.ts"],
+      "why": "Every red-green arm of the gate CLI: the slot, the JDK resolver, the title preflight, rule routing, the config guard, the no-python wall (every census RED on its mutation, and the write guard still refusing a synthetic event), the write-time hook and the coverage proof, and the CI plan's journey inventory (which cases each host owes, read from the registered sign-in kinds in AuthKind.kt and the generated convention matrix) with the rule that a worker's results must name the staged jar, launcher and installer the release accepted.",
       "command": ["bun", "test", "tools/gate"]
     },
     {
       "task": "releaseTests",
-      "inputs": ["tools/release/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","install.sh",".github/workflows/release.yml","CHANGELOG.md","app/build.gradle.kts","app/src/main/dist/bin/splice-launch","package.json","core/src/main/kotlin/splice/core/Versions.kt","core/src/main/kotlin/splice/core/perf/HistoryWindow.kt","core/src/main/kotlin/splice/core/topology/LanShareConfig.kt","app/src/main/kotlin/splice/app/cli/share/ShareCommand.kt","app/src/main/kotlin/splice/app/cli/share/RemoteCommand.kt","app/src/main/kotlin/splice/app/cli/share/RemoteAdd.kt"],
+      "inputs": ["tools/release/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","install.sh",".github/workflows/release.yml","CHANGELOG.md","app/build.gradle.kts","app/src/main/dist/bin/splice-launch","package.json","core/src/main/kotlin/splice/core/Versions.kt","core/src/main/kotlin/splice/core/perf/HistoryWindow.kt","core/src/main/kotlin/splice/core/topology/LanShareConfig.kt","features/share/src/main/kotlin/splice/share/command/ShareCommand.kt","features/share/src/main/kotlin/splice/share/command/RemoteCommand.kt","features/share/src/main/kotlin/splice/share/command/RemoteAdd.kt"],
       "why": "The release tooling's own red-green arms, which shipped with no row and so ran in nothing: dist's disposition law (an undispositioned file, a directory and a blank reason each fail BY NAME, with a placeholder-word positive control so the reason check is not vacuous), accept's semantic floor (a zero-byte artifact is EMPTY rather than present, a checksum that is not the file's own fails, the launcher and the jar must agree on a version, and an unmutated bundle passes every leg and still reds on the SBOM), the launch shim's arms measured against the SHIPPED shim (no fake curl survives \u2014 it speaks node:http, so PATH mocks are java and systemctl only), promote's abort paths (mismatched confirmation, EOF, main moving under the prompt, an existing tag, a missing or failing gh, each named rather than a silent exit 1), release.yml's legs (the gated stage command spelled exactly once, a comment decoy that passes a text check and fails this one, the asset list checked in both directions), verify's verb surface and zip's STORED/DEFLATED reads. Hermetic: every fixture is an mkdtemp under the OS temp dir, so the row needs no slot and no jar.",
       "command": ["bun", "test", "tools/release"]
     },
@@ -113,7 +139,7 @@
       "task": "modContractTests",
       "inputs": ["mods/**","package.json","bun.lock"],
       "why": "Checks the contract's JSON examples and example mod against their types, and drives the installed Bun host over its stdio pipe.",
-      "command": ["bun", "test", "mods"]
+      "command": ["bun", "test", "./mods"]
     },
     { "task": "prTitle", "fresh": true, "on": "push", "why": "The commit subject against the conventional-type vocabulary; in CI the org gate judges the PR title instead.", "command": ["bun", "tools/gate", "title"] },
     {

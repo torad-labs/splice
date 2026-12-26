@@ -7,17 +7,17 @@ package splice.oauth
 
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.header
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import splice.core.auth.CredentialJson
+import splice.core.json.SpliceJson
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import splice.upstream.credentials.CredentialLock
+import splice.upstream.credentials.CredentialRefresh
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -157,7 +157,29 @@ internal class LoginIo(
     private val browser: BrowserOpener = SystemBrowserOpener(output),
 ) {
 
-    private val loginJson = Json { ignoreUnknownKeys = true }
+    private val loginJson = SpliceJson.ignoreUnknown
+
+    /** Only an authored diagnosis crosses into the console. Extra CLI detail never enters a login record. */
+    internal fun failed(
+        account: OAuthLoginAccount?,
+        reason: String,
+        terminal: String = "splice: $reason",
+        kind: OAuthLoginRefusal = OAuthLoginRefusal.NOT_COMPLETED,
+    ) {
+        account?.recordRefusal(reason, kind)
+        output.line(terminal)
+    }
+
+    internal fun exchangeError(account: OAuthLoginAccount?, operation: String, failure: Throwable) {
+        val network = failure is java.io.IOException
+        val why = if (network) "could not reach the provider" else "could not read the provider's response"
+        failed(
+            account,
+            "$operation: $why",
+            "splice: $operation: ${SafeFailureText.render(failure)}",
+            if (network) OAuthLoginRefusal.NETWORK else OAuthLoginRefusal.NOT_COMPLETED,
+        )
+    }
 
     /** Best-effort open of a URL in the operator's default browser; false when unsupported/failed. */
     internal fun openBrowser(url: String): Boolean = browser.open(url)
@@ -187,6 +209,54 @@ internal class LoginIo(
      *  any, is left intact rather than replaced by a worthless one. */
     internal suspend fun persistIfSignedIn(
         path: Path,
+        result: AuthJsonResult,
+        account: OAuthLoginAccount? = null,
+    ): Boolean {
+        val signedIn = when (result) {
+            is AuthJsonResult.Refused -> {
+                failed(account, result.reason)
+                null
+            }
+            is AuthJsonResult.Credential -> result.takeUnless {
+                accessTokenOf(it.json, account).isNullOrBlank()
+            } ?: run {
+                failed(account, "token endpoint returned no access token; NOT signed in, nothing written")
+                null
+            }
+        } ?: return false
+        val target = writeSignedIn(path, signedIn, account) ?: return false
+        output.line("splice: signed in; credentials written to $target")
+        return true
+    }
+
+    private suspend fun writeSignedIn(
+        path: Path,
+        signedIn: AuthJsonResult.Credential,
+        account: OAuthLoginAccount?,
+    ): Path? =
+        Cancellables.runCatchingCancellable {
+            if (account == null || account.primary) {
+                underRefreshLock(path) { writeCredentialFile(path, mergedOntoDisk(path, signedIn)) }
+                path
+            } else {
+                persistLabeled(path, account, signedIn.json)
+            }
+        }.getOrElse { failure ->
+            val refused = failure as? OAuthAccountRefused
+            val reason = refused?.reason ?: "credential persistence error: ${SafeFailureText.render(failure)}"
+            failed(account, reason, kind = refused?.kind ?: OAuthLoginRefusal.DISK)
+            null
+        }
+
+    /** Runs [write] under the lock a refresh of [credential] holds, so a refresh granted during the sign-in persists
+     *  first and the sign-in lands over it. The lock file sits beside the credential, so its folder comes first. */
+    private suspend fun <T> underRefreshLock(credential: Path, write: CredentialRefresh<T>): T {
+        Files.createDirectories(credential.toAbsolutePath().parent)
+        return CredentialLock.withLock(credential, block = write)
+    }
+
+    internal suspend fun persistIfSignedIn(
+        path: Path,
         authJson: String,
         account: OAuthLoginAccount? = null,
     ): Boolean {
@@ -195,37 +265,18 @@ internal class LoginIo(
         }.onFailure {
             output.line("splice: token endpoint body did not parse (${SafeFailureText.render(it)})")
         }.getOrNull()
-        val token = parsed?.let(::accessTokenOf)
-        if (token.isNullOrBlank()) {
-            output.line("splice: token endpoint returned no access token; NOT signed in, nothing written")
-            return false
-        }
-        val target = Cancellables.runCatchingCancellable {
-            if (account == null || account.primary) {
-                // Under the lock a refresh of this file holds, so a refresh granted during the sign-in persists first
-                // and the sign-in lands over it. The lock file sits beside the credential, so its folder comes first.
-                Files.createDirectories(path.toAbsolutePath().parent)
-                CredentialLock.withLock(path) { writeCredentialFile(path, mergedOntoDisk(path, parsed)) }
-                path
-            } else {
-                persistLabeled(path, account, parsed)
-            }
-        }.getOrElse { failure ->
-            val refused = failure as? OAuthAccountRefused
-            val reason = refused?.reason ?: "credential persistence error: ${SafeFailureText.render(failure)}"
-            account?.recordRefusal(reason, refused?.kind ?: OAuthLoginRefusal.DISK)
-            output.line("splice: $reason")
-            null
-        } ?: return false
-        output.line("splice: signed in; credentials written to $target")
-        return true
+        val result = parsed?.let { AuthJsonResult.Credential(it) }
+            ?: AuthJsonResult.Refused("token endpoint returned no access token; NOT signed in, nothing written")
+        return persistIfSignedIn(path, result, account)
     }
 
     /** V4-298: the primary file is often the vendor CLI's own (auth.file), so a sign-in merges onto it as a
      *  refresh does (SH-10). The fields the CLI stores beside ours survive, and each key the sign-in writes
-     *  replaces the old identity's whole, codex's and grok's nested `tokens` object included. A file that
-     *  does not parse is said and replaced; an absent one is the first sign-in. */
-    private fun mergedOntoDisk(path: Path, signedIn: JsonObject): String {
+     *  replaces the old identity's whole, codex's and grok's nested `tokens` object included. What the old
+     *  identity's sign-in derived from its account and this one names no value for goes with it
+     *  ([AuthJsonResult.Credential.drops]). A file that does not parse is said and replaced; an absent one is
+     *  the first sign-in. */
+    private fun mergedOntoDisk(path: Path, signedIn: AuthJsonResult.Credential): String {
         val onDisk = Cancellables.runCatchingCancellable {
             loginJson.parseToJsonElement(Files.readString(path)) as? JsonObject
         }.fold(
@@ -240,49 +291,78 @@ internal class LoginIo(
                 null
             },
         )
-        return loginJson.encodeToString(JsonObject.serializer(), CredentialJson.mergedCredentialJson(onDisk, signedIn))
+        val kept = onDisk?.let { JsonObject(it - signedIn.drops) }
+        val merged = CredentialJson.mergedCredentialJson(kept, signedIn.json)
+        return loginJson.encodeToString(JsonObject.serializer(), merged)
     }
 
-    private fun persistLabeled(path: Path, account: OAuthLoginAccount, parsed: JsonObject): Path? {
+    private suspend fun persistLabeled(path: Path, account: OAuthLoginAccount, parsed: JsonObject): Path? {
         val label = account.resolvedLabel(parsed)
         if (label.isNullOrBlank()) {
-            output.line("splice: token endpoint returned no stable account id; NOT signed in, nothing written")
+            failed(account, "token endpoint returned no stable account id; NOT signed in, nothing written")
             return null
         }
         val files = OAuthAccountFiles(loginJson)
-        val target = if (!account.tokenDerivedLabel) {
-            val written = files.writeLabeledRenewal(account.kind, path, label, parsed)
-            account.recordSetAsideQuota(written.setAsideQuota)
-            written.setAsideQuota?.let { archive ->
+        val renewed = files.renewedLabel(account, path, label, parsed)
+        val target = when {
+            !account.tokenDerivedLabel -> writeLabeled(files, path, account, label, parsed)
+            renewed == null -> writeTokenDerived(files, path, account, label, parsed)
+            else -> writeLabeled(files, path, account, renewed, parsed).also {
                 output.line(
-                    "splice: renewed '$label'; old usage record set aside as ${archive.fileName}; " +
-                        "usage is read again on the next request",
+                    "splice: that account was already added as '$renewed', so its login was renewed; " +
+                        "saved credentials as ${it.fileName}",
                 )
             }
-            written.file
-        } else {
-            val written = files.writeTokenDerived(account.kind, path, label, parsed, account.identity)
-            written.retainedQuota?.let { quota ->
-                output.line(
-                    "splice: retained quota in ${quota.fileName}; saved credentials as ${written.file.fileName}",
-                )
-            }
-            written.file
         }
         account.recordPersistedLabel(target.fileName.toString().removeSuffix(".json"))
         account.releaseReservation()
         return target
     }
 
-    /** DR-172 gap (2026-09-01): the codex and grok login specs hand this the ON-DISK shape their
-     *  providers read back — the token nested under "tokens" (CodexAuthJson / GrokAuthJson) — while
-     *  kimi's is flat. The first cut read the top level only, so every real codex and grok exchange was
-     *  refused as tokenless. A JSON null is not a token either: JsonNull is a JsonPrimitive whose
-     *  content is the string "null", the same trap [errorCode] already steps around. */
-    private fun accessTokenOf(obj: JsonObject): String? {
-        val nested = (obj["tokens"] as? JsonObject)?.get("access_token")
-        val primitive = (obj["access_token"] ?: nested) as? JsonPrimitive
-        return primitive?.takeUnless { it is JsonNull }?.content
+    /** Writes the sign-in as the added login [label], a new one or one signed in again. */
+    private suspend fun writeLabeled(
+        files: OAuthAccountFiles,
+        path: Path,
+        account: OAuthLoginAccount,
+        label: String,
+        parsed: JsonObject,
+    ): Path {
+        val credential = files.poolDir(account.kind, path).resolve("$label$JSON_SUFFIX")
+        val written = underRefreshLock(credential) { files.writeLabeledRenewal(account.kind, path, label, parsed) }
+        account.recordSetAsideQuota(written.setAsideQuota)
+        written.setAsideQuota?.let { archive ->
+            output.line(
+                "splice: renewed '$label'; old usage record set aside as ${archive.fileName}; " +
+                    "usage is read again on the next request",
+            )
+        }
+        return written.file
+    }
+
+    /** Files a new login under its token-derived label. No refresh can be in flight for it, so it takes no lock. */
+    private fun writeTokenDerived(
+        files: OAuthAccountFiles,
+        path: Path,
+        account: OAuthLoginAccount,
+        label: String,
+        parsed: JsonObject,
+    ): Path {
+        val written = files.writeTokenDerived(account.kind, path, label, parsed)
+        written.retainedQuota?.let { quota ->
+            output.line(
+                "splice: retained quota in ${quota.fileName}; saved credentials as ${written.file.fileName}",
+            )
+        }
+        return written.file
+    }
+
+    /** Reads the access token through the account's [splice.upstream.credentials.CredentialShape.material]
+     *  (never `presented()`, since Muse stores its account token in `access_token` before minting a key). */
+    private fun accessTokenOf(obj: JsonObject, account: OAuthLoginAccount?): String? {
+        val shape = account?.kind?.let { StoredCredential().shapeFor(it.wire) }
+        if (shape != null) return shape.material(obj)?.access
+        return JsonScalars.str(obj, "access_token")
+            ?: (obj["tokens"] as? JsonObject)?.let { JsonScalars.str(it, "access_token") }
     }
 
     internal fun formHeaders(request: HttpRequestBuilder, identityHeaders: Map<String, String>) {
@@ -296,7 +376,7 @@ internal class LoginIo(
         if (!body.trimStart().startsWith("{")) return ""
         return try {
             (loginJson.parseToJsonElement(body) as? JsonObject)?.let { obj ->
-                (obj["error"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.content
+                JsonScalars.str(obj, "error")
             }
         } catch (failure: IllegalArgumentException) {
             HandledFailures.record("oauth.login_io.parse_error_code", failure)

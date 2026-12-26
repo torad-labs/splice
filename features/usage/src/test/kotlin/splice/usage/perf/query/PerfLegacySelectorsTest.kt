@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.util.JsonScalars
+import splice.core.util.WallClock
 import splice.usage.UsageHead
 import splice.usage.UsageHeadLookup
 import splice.usage.UsageHeadSinks
@@ -37,7 +38,7 @@ class PerfLegacySelectorsTest {
     @Test
     fun `legacy roots survive and unsupported selectors are refused`() = testApplication {
         val payloads = PerfPayloads(UsageHeads { listOf(head) }) { 100_000_000 }
-        val turns = PerfRoutes(UsageHeadLookup { listOf(head) }) { 100_000_000 }
+        val turns = PerfRoutes(UsageHeadLookup { listOf(head) }, WallClock { 100_000_000 })
         application {
             routing {
                 get("/summary") { payloads.summary(call) }

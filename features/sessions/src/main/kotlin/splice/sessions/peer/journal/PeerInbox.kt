@@ -1,9 +1,9 @@
 // NEW: Oct 19, 2026 (docs/specs/peer-messaging.md 4.3): what a helper does with each frame its inbox socket takes.
 // A message within the limits is journaled, flushed, and answered with `delivered`. One past a limit, or one the
 // journal could not keep, is answered `refused` or `dropped` and not journaled. A frame behind a bad token is
-// answered `denied`. A receipt for one of this peer's sends is journaled. This handler sends every receipt; its
-// caller sends none. Oct 27, 2026: the same message again under its msg_id, from the same sender, is answered
-// `delivered` as the first was and journaled once; another message under an id the journal holds is `refused`.
+// answered `denied`. A receipt for one of this peer's sends is journaled, under a rate of its own. This handler sends
+// every receipt; its caller sends none. Oct 27, 2026: the same message again under its msg_id, from the same sender, is
+// answered `delivered` as the first was and journaled once; another message under an id the journal holds is `refused`.
 package splice.sessions.peer.journal
 
 import splice.core.util.Cancellables
@@ -12,12 +12,13 @@ import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.MonoClock
 import splice.core.util.SafeFailureText
-import splice.sessions.peer.DeliveryStatus
-import splice.sessions.peer.InboundFrame
-import splice.sessions.peer.InboxHandler
-import splice.sessions.peer.PeerOutbox
-import splice.sessions.peer.PeerSender
-import splice.sessions.peer.SenderCheck
+import splice.sessions.peer.store.ConnectionInbox
+import splice.sessions.peer.store.DeliveryStatus
+import splice.sessions.peer.store.InboundFrame
+import splice.sessions.peer.store.InboxHandler
+import splice.sessions.peer.store.PeerOutbox
+import splice.sessions.peer.store.PeerSender
+import splice.sessions.peer.store.SenderCheck
 import java.util.UUID
 
 // why: spec 3.4, an inbound text is at most 32,768 bytes; a longer one is refused and never journaled.
@@ -47,8 +48,9 @@ public class PeerInbox(
     private val log: LogSink,
     elapsed: ElapsedClock = ElapsedClock { MonoClock.nowMs() },
     private val receiptOnJournal: Boolean = true,
-) : InboxHandler {
+) : InboxHandler, ConnectionInbox {
     private val limits = InboundLimits(elapsed)
+    private val receiptLimits = InboundLimits(elapsed, InboundRate.RECEIPTS)
 
     private data class Verdict(val status: DeliveryStatus, val detail: String?)
 
@@ -70,7 +72,7 @@ public class PeerInbox(
      * The handler for one connection: `auth: token` in the journal when [tokenPresented], `auth: none` when the
      * connection sent no auth line. The inbox itself journals no `auth`, because the contract's frames do not carry it.
      */
-    public fun forConnection(tokenPresented: Boolean): InboxHandler =
+    override fun forConnection(tokenPresented: Boolean): InboxHandler =
         Labeled(if (tokenPresented) PEER_AUTH_TOKEN else PEER_AUTH_NONE)
 
     override suspend fun onMessage(frame: InboundFrame.Message, sender: SenderCheck): DeliveryStatus? =
@@ -78,7 +80,11 @@ public class PeerInbox(
 
     override suspend fun onReceipt(frame: InboundFrame.Receipt, sender: SenderCheck) {
         val orig = frame.origMsgId
-        if (orig == null || !limits.admit(frame.claimedAddress)) return
+        if (orig == null) return
+        if (!receiptLimits.admit(frame.claimedAddress)) {
+            note("a ${frame.status.wire} receipt was over the receipt rate and is not journaled")
+            return
+        }
         val detail = frame.detail?.take(PEER_INBOUND_DETAIL_CHARS)
         val entry = JournalRecords.ReceiptEntry(orig, frame.status, detail, sender)
         Cancellables.runCatchingCancellable { journal.appendReceipt(entry) }
@@ -100,7 +106,12 @@ public class PeerInbox(
         val to = frame.claimedAddress
         val id = frame.msgId
         val waitForDriver = !receiptOnJournal && verdict.status == DeliveryStatus.DELIVERED
-        if (to == null || id == null) return null
+        if (to == null || id == null) {
+            if (verdict.status.lost) {
+                note("a message was ${verdict.status.wire} (${verdict.detail}); its sender has no inbox to be told in")
+            }
+            return null
+        }
         if (waitForDriver) return null
         if (!outbox.receipt(to, id, verdict.status, verdict.detail, self)) {
             note("a ${verdict.status.wire} receipt could not be sent")

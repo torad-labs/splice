@@ -7,13 +7,12 @@
 // the repo · branch. A parse failure falls back to a bare dim marker (never crashes the bar).
 package splice.usage.statusline
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.accounts.pool.HeadAccountPoolSource
 import splice.accounts.pool.HeadAccountPoolView
 import splice.core.head.HeldSaying
-import splice.core.model.ClientWindows
+import splice.core.json.SpliceJson
 import splice.core.model.ModelCatalog
 import splice.core.session.SessionContext
 import splice.core.usage.RateLimitState
@@ -21,6 +20,7 @@ import splice.core.usage.UsageWarn
 import splice.core.usage.UsageWarnPolicy
 import splice.core.util.JsonScalars
 import splice.core.util.WallClock
+import splice.storage.model.ClientWindows
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
 import java.util.concurrent.TimeUnit
@@ -46,7 +46,7 @@ internal class StatuslineRenderer(
     /** What the cost segment reads: the head's session cost, perf skips and upstream (V4-37/45/240). */
     private val spend: StatuslineSpend = StatuslineSpend(),
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     private val blob = StatuslineJson()
     private val row = StatuslineRow(catalog)

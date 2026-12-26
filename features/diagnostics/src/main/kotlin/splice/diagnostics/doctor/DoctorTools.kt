@@ -1,14 +1,15 @@
-// NEW: the doctor's "tools" section — the optional programs splice works beside (Claude Desktop, Antigravity's agy,
-// Codex, systemd for the MCP hub) and what splice laid for them (the Antigravity shim, Claude Code's managed settings).
+// NEW: the doctor's "tools" section — the optional programs it works beside (Claude
+// Desktop, Antigravity's agy, Codex, systemd for the MCP hub) and what splice laid for them (the Antigravity shim, Claude
+// Code's managed settings).
 // The executable reads them (it holds Desktop's mode and the MCP hub's state) and hands the doctor the readings, as it
-// does the lane (ClaudeLaneRead). Every row is OK, INFO or WARN, never FAIL: a machine that does not use a tool is not
-// a broken install, so nothing here can turn the exit status red.
+// does the lane (ClaudeLaneRead). An optional tool is OK, INFO or WARN: a machine that does not use one is not a broken
+// install.
 package splice.diagnostics.doctor
 
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
 
-/** How a tool reads: fine, worth knowing, or something the person may want to fix. Never a failure. */
+/** How a tool reads: fine, worth knowing, something the person may want to fix. */
 public enum class ToolLevel { OK, INFO, WARN }
 
 /** One tool in words: its [name] (the row's label), its [level], [said] what was found, and [fix] what to run. */

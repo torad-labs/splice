@@ -4,6 +4,8 @@ package splice.accounts.pool
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import splice.accounts.claude.CLAUDE_ACCOUNT_AUTH_KIND
+import splice.core.topology.AuthKindRegistry
 
 // why: the label the edit routes name a command's first OAuth account by (OAuthAccountFiles reserves it).
 internal const val PRIMARY_ID = "primary"
@@ -15,12 +17,34 @@ internal data class FirstAccountEdit(val name: String?, val removable: Boolean)
 internal data class RowEdit(val canRename: Boolean, val canRemove: Boolean, val id: String?)
 
 internal class AccountRowManagement {
-    /** An added account can be renamed and removed. A first OAuth account can be renamed, and removed when its file is
-     *  splice's own. Any other row keeps the edit target it had and offers neither. */
-    fun edit(label: String?, primary: Boolean, first: FirstAccountEdit?): RowEdit = when {
-        label != null && !primary -> RowEdit(canRename = true, canRemove = true, id = label)
-        first != null -> RowEdit(canRename = true, canRemove = first.removable, id = label ?: PRIMARY_ID)
-        else -> RowEdit(canRename = false, canRemove = false, id = label)
+    /** A signed-out added slot can still own a quota or a refused link. An empty first slot owns nothing.
+     *  A proved ref is named in splice's own store, even without an editable credential. */
+    fun edit(row: JoinedAccount, first: FirstAccountEdit?): RowEdit {
+        val target = target(row, first)
+        return if (row.authExclusion.ref != null) target.copy(canRename = true) else target
+    }
+
+    private fun target(row: JoinedAccount, first: FirstAccountEdit?): RowEdit {
+        val present = row.flags.credentialPresent
+        return when {
+            !hasEditRoute(row) -> RowEdit(false, false, null)
+            row.label != null && !row.primary -> RowEdit(present, true, row.label)
+            first != null -> {
+                val owned = first.removable && (present || row.authExclusion.refusal != null)
+                RowEdit(present, owned, row.label ?: PRIMARY_ID)
+            }
+            else -> RowEdit(false, false, row.label)
+        }
+    }
+
+    /** Provider-only pools use the same edit routes for stored Claude and OAuth logins. Native Claude
+     *  places have separate rows. Never guess which provider or selector owns a shared credential. */
+    private fun hasEditRoute(row: JoinedAccount): Boolean {
+        if (row.heads.isNotEmpty()) return true
+        val kind = row.credential.kind
+        if (kind != CLAUDE_ACCOUNT_AUTH_KIND && !AuthKindRegistry.isOAuth(kind)) return false
+        if (row.credential.path.isNullOrBlank()) return false
+        return row.gatewayLabels.values.singleOrNull() == (row.label ?: PRIMARY_ID)
     }
 
     /** [verified]: the credential proved which account it is, its ref read from the vendor and not a stored label. */

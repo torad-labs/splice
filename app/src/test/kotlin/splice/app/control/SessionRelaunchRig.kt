@@ -19,21 +19,15 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.io.TempDir
-import splice.app.cli.sessions.SessionsRelaunchCommand
 import splice.client.ClaudeConfigMaterializer
 import splice.client.ClaudePolicy
 import splice.client.wrap.WrapStateStore
 import splice.client.wrap.WrappedHead
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
-import splice.core.config.ConfigService
-import splice.core.config.InstallPaths
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.head.Head
 import splice.core.head.HeadHealth
-import splice.core.process.LaunchOwners
 import splice.core.session.SessionKey
 import splice.core.session.SessionPane
 import splice.core.session.SessionPanes
@@ -51,13 +45,19 @@ import splice.launch.LaunchSignIn
 import splice.launch.LaunchSpec
 import splice.launch.recipe.LaunchService
 import splice.launch.wrap.WrappedClaudeLaunch
-import splice.sessions.http.SessionDriver
+import splice.sessions.http.teams.SessionDriver
 import splice.sessions.registry.DarwinPs
 import splice.sessions.registry.PidAlive
 import splice.sessions.registry.ProcessEnvironment
 import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
+import splice.sessions.testing.SessionVerbs
+import splice.storage.config.ConfigService
+import splice.storage.config.InstallPaths
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.process.LaunchOwners
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.RateLimitView
 import splice.usage.quota.UsageView
@@ -172,8 +172,8 @@ internal abstract class SessionRelaunchRig {
                 auth = ControlAuth(mgmtKey = mgmt, log = { }),
                 runtime = ControlRuntime(launchService = launch, sessions = registry()),
             )
-            control.ports.sessionDriver = SessionDriver(terminal, panes)
-            control.ports.processes = ProcessReads { processes }
+            control.fixture.sessionDriver = SessionDriver(terminal, panes)
+            control.fixture.processes = ProcessReads { processes }
             runBlocking { control.start() }
             val client = HttpClient(CIO) { expectSuccess = false }
             try {
@@ -210,13 +210,12 @@ internal abstract class SessionRelaunchRig {
                 "SPLICE_CONFIG" to home.resolve("splice.toml").toString(),
                 "HOME" to home.toString(),
             )
-            val exit = SessionsRelaunchCommand(
+            val exit = SessionVerbs().relaunch(
                 env = { name -> env[name] },
-                out = TerminalOutput { said += it },
                 sessions = registry(),
                 environment = processes,
-                ancestors = SessionsRelaunchCommand.Ancestors { emptySet() },
-            ).run()
+                out = TerminalOutput { said += it },
+            )
             return exit to said
         }
     }

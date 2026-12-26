@@ -7,9 +7,9 @@ import { preDispatchArtifact, preDispatchBoundedArgs, preDispatchDriver, preDisp
 import type { Artifact, Identity } from "./qualification";
 import { isErrno, recordHandledError } from "../gate/src/lib/handled-error";
 
-export type PreDispatchKotlinCompiler = { compiler: Artifact; dependencies: Artifact[]; version: "2.3.21" };
+export type PreDispatchKotlinCompiler = { compiler: Artifact; dependencies: Artifact[]; version: "2.4.21" };
 export type PreDispatchCandidateOptions = {
-  jar: Identity; java: Identity; compiler: PreDispatchKotlinCompiler; directory: string; runId: string;
+  jar: Identity; runner: Identity; java: Identity; compiler: PreDispatchKotlinCompiler; directory: string; runId: string;
 };
 export type PreDispatchCandidate = { directory: string; config: Artifact; driver: Artifact; command: Artifact; result: Artifact;
   compile: Artifact; receipt: Artifact; recipe: Artifact; events: Artifact; posted: Artifact; nativeDecoded: Artifact; files: Artifact[] };
@@ -30,33 +30,44 @@ async function retireOwnedNative(directory: string): Promise<void> {
 /** Only the transparent fixture classes are compiled. All production code is loaded from the exact candidate jar. */
 export async function producePreDispatchCandidate(options: PreDispatchCandidateOptions): Promise<void> {
   const jar = await preDispatchArtifact(options.jar.path); assert.equal(jar.sha256, options.jar.sha256);
+  const runner = await preDispatchArtifact(options.runner.path); assert.equal(runner.sha256, options.runner.sha256);
+  const listingOf = async (path: string) => {
+    const listing = await capturedCommand(["unzip", "-Z1", path], options.directory);
+    assert.equal(listing.exitCode, 0); return listing.stdout.trimEnd().split("\n");
+  };
+  const candidateEntries = await listingOf(jar.path);
+  assert.ok(candidateEntries.length > 0 && !candidateEntries.some(name => name.startsWith("splice/codemode/probes/") || name.startsWith("splice/dispatchprototype/")), "candidate jar shadows probe or fixture classes");
+  await preDispatchWrite(resolve(options.directory, "candidate-entries.json"), candidateEntries);
+  const runnerEntries = await listingOf(runner.path);
+  assert.ok(runnerEntries.length > 0 && runnerEntries.every(name => name.startsWith("splice/codemode/probes/") || name.startsWith("META-INF/") || name === "splice/" || name === "splice/codemode/"), "probe runner shadows production classes");
+  assert.ok(runnerEntries.includes("splice/codemode/probes/CodeModeHttpInterruptProbe.class"), "probe runner lacks probe class");
+  await preDispatchWrite(resolve(options.directory, "runner-entries.json"), runnerEntries);
   await preDispatchVerify(options.java); await preDispatchVerify(options.compiler.compiler);
   for (const dependency of options.compiler.dependencies) await preDispatchVerify(dependency);
-  assert.equal(options.compiler.version, "2.3.21");
+  assert.equal(options.compiler.version, "2.4.21");
   const fixtures = ["PendingDeliveryPrototype", "NativeStreamDecoder"], sourceFiles: Array<{ fixture: Artifact; source: Artifact }> = [];
   for (const name of fixtures) {
     const fixture = await preDispatchArtifact(preDispatchDriver(`${name}.kt.fixture`)), target = resolve(options.directory, `${name}.kt`);
     await copyFile(fixture.path, target); sourceFiles.push({ fixture, source: await preDispatchArtifact(target) });
   }
-  const output = resolve(options.directory, "pending-delivery.jar"), classpath = [options.compiler.compiler.path, jar.path, ...options.compiler.dependencies.map(pin => pin.path)].join(":");
+  const output = resolve(options.directory, "pending-delivery.jar"), classpath = [options.compiler.compiler.path, jar.path, runner.path, ...options.compiler.dependencies.map(pin => pin.path)].join(":");
   const version = await capturedCommand([options.java.path, "-Xmx1g", "-cp", classpath, "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-version"], options.directory);
-  assert.equal(version.exitCode, 0); assert.match(version.stdout + version.stderr, /kotlinc-jvm 2\.3\.21\b/);
+  assert.equal(version.exitCode, 0); assert.match(version.stdout + version.stderr, /kotlinc-jvm 2\.4\.21\b/);
   const argv = [options.java.path, "-Xmx1g", "-cp", classpath, "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-no-stdlib", "-no-reflect",
-    "-classpath", jar.path, `-Xfriend-paths=${jar.path}`, "-jvm-target", "21", "-d", output, ...sourceFiles.map(pair => pair.source.path)];
+    "-classpath", `${runner.path}:${jar.path}`, `-Xfriend-paths=${jar.path},${runner.path}`, "-jvm-target", "21", "-d", output, ...sourceFiles.map(pair => pair.source.path)];
   const command = await capturedCommand(argv, options.directory, undefined, 60_000);
-  const compile = { schema: 1, command, version, candidate: jar, java: options.java, compiler: options.compiler, sourceFiles,
+  const compile = { schema: 1, command, version, candidate: jar, probeRunner: runner, java: options.java, compiler: options.compiler, sourceFiles,
     output: command.exitCode === 0 ? await preDispatchArtifact(output) : null, gradle: false };
   await preDispatchWrite(resolve(options.directory, "compile.json"), compile); assert.equal(command.exitCode, 0, command.stderr);
-  const listing = await capturedCommand(["unzip", "-Z1", output], options.directory);
-  assert.equal(listing.exitCode, 0); const entries = listing.stdout.trimEnd().split("\n");
+  const entries = await listingOf(output);
   assert.ok(entries.length > 0 && entries.every(name => name.startsWith("splice/dispatchprototype/") || name.startsWith("META-INF/")), "fixture jar shadows production classes");
   await preDispatchWrite(resolve(options.directory, "fixture-entries.json"), entries);
-  const recipe = { ...preDispatchScenario(options.runId), inputSha256: preDispatchInputSha256, candidateJar: jar,
+  const recipe = { ...preDispatchScenario(options.runId), inputSha256: preDispatchInputSha256, candidateJar: jar, probeRunner: runner,
     scope: "Linux fixture-only controlled scheduling; no inference or installed-state mutation", boundary: preDispatchControl.candidateBoundary };
   await preDispatchWrite(resolve(options.directory, "recipe.json"), recipe);
   await mkdir(resolve(options.directory, "native-tmp"));
   const execute = [options.java.path, "-Xmx1g", `-Djava.io.tmpdir=${resolve(options.directory, "native-tmp")}`, `-Duser.home=${resolve(options.directory, "private-home")}`,
-    "-cp", `${output}:${jar.path}`, "splice.dispatchprototype.PendingDeliveryPrototype", options.directory];
+    "-cp", `${output}:${jar.path}:${runner.path}`, "splice.dispatchprototype.PendingDeliveryPrototype", options.directory];
   const run = await capturedCommand(execute, options.directory, undefined, 60_000);
   await preDispatchWrite(resolve(options.directory, "process.json"), run);
   await retireOwnedNative(options.directory);
@@ -67,11 +78,13 @@ export async function producePreDispatchCandidate(options: PreDispatchCandidateO
   assert.equal(run.exitCode, 0, run.stderr);
   const decode = await capturedCommand([options.java.path, "-Xmx256m", "-cp", `${output}:${jar.path}`, "splice.dispatchprototype.NativeStreamDecoder", options.directory], options.directory, undefined, 30_000);
   await preDispatchWrite(resolve(options.directory, "native-decode-command.json"), decode); assert.equal(decode.exitCode, 0, decode.stderr);
-  await preDispatchVerify(jar); for (const pair of sourceFiles) { await preDispatchVerify(pair.fixture); await preDispatchVerify(pair.source); }
+  await preDispatchVerify(jar); await preDispatchVerify(runner); for (const pair of sourceFiles) { await preDispatchVerify(pair.fixture); await preDispatchVerify(pair.source); }
   const result = JSON.parse((await readFile(resolve(options.directory, "result.json"))).toString());
-  for (const origin of Object.values(result.classOrigins)) assert.equal(origin, jar.path);
+  for (const [type, origin] of Object.entries(result.classOrigins as Record<string, string>)) {
+    assert.equal(origin, type.startsWith("splice.codemode.probes.") ? runner.path : jar.path, `${type} origin`);
+  }
   await preDispatchWrite(resolve(options.directory, "receipt.json"), { schema: 1, inputSha256: preDispatchInputSha256, runId: options.runId,
-    jar, processPid: run.pid, nativeHostSha256: preDispatchControl.nativeHostSha256, qualified: false, behavioralCoverage: false,
+    jar, probeRunner: runner, processPid: run.pid, nativeHostSha256: preDispatchControl.nativeHostSha256, qualified: false, behavioralCoverage: false,
     disclosure: "The public notification delivery permit is distinct from the source watch readiness gate. Request cancellation alone does not authorize interruption." });
 }
 export async function executePreDispatchCandidate(options: PreDispatchCandidateOptions & { bun: Identity }): Promise<PreDispatchCandidate> {
@@ -81,7 +94,7 @@ export async function executePreDispatchCandidate(options: PreDispatchCandidateO
   const result = await capturedCommand(argv, options.directory, undefined, 195_000);
   const command = await preDispatchWrite(resolve(options.directory, "command.json"), result); assert.equal(result.exitCode, 0, result.stderr);
   const artifact = (name: string) => preDispatchArtifact(resolve(options.directory, name));
-  const files = ["process.json", "cleanup.json", "pending-delivery.jar", "PendingDeliveryPrototype.kt", "NativeStreamDecoder.kt", "fixture-entries.json", "limits.json",
+  const files = ["process.json", "cleanup.json", "pending-delivery.jar", "PendingDeliveryPrototype.kt", "NativeStreamDecoder.kt", "fixture-entries.json", "runner-entries.json", "candidate-entries.json", "limits.json",
     "native-client-to-host.raw", "native-host-to-client.raw", "native-decode-command.json"];
   const storage = await readdir(resolve(options.directory, "records"), { recursive: true, withFileTypes: true });
   for (const entry of storage) if (entry.isFile()) files.push(resolve(entry.parentPath, entry.name));

@@ -23,7 +23,7 @@ internal object NativeCodeModeTruncation {
         return if (items.all { JsonScalars.str(it, "type") == "input_text" }) {
             textItems(items, maxTokens)
         } else {
-            mixedItems(items, maxTokens)
+            inOrder(items, maxTokens)
         }
     }
 
@@ -59,7 +59,8 @@ internal object NativeCodeModeTruncation {
         return listOf(NativeCodeModeOutput.textItem(warning + text(value, maxTokens)))
     }
 
-    private fun mixedItems(items: List<JsonObject>, maxTokens: Int): List<JsonObject> {
+    /** Charges items against one budget in their order; media other than audio is free and empty text is dropped. */
+    fun inOrder(items: List<JsonObject>, maxTokens: Int): List<JsonObject> {
         val budget = MixedBudget(maxTokens.toLong())
         items.forEach { item -> budget.append(item) }
         return budget.finish()
@@ -74,7 +75,10 @@ internal object NativeCodeModeTruncation {
             when (JsonScalars.str(item, "type")) {
                 "input_text" -> appendText(JsonScalars.str(item, "text").orEmpty())
                 "input_audio" -> {
-                    val cost = NativeCodeModeAudio.tokens(JsonScalars.str(item, "audio_url").orEmpty())
+                    val url = JsonScalars.str(item, "audio_url")
+                    val byFile = url == null && JsonScalars.str(item, "file_id") != null
+                    val inline = url.orEmpty()
+                    val cost = if (byFile) NativeCodeModeAudio.fileTokens() else NativeCodeModeAudio.tokens(inline)
                     if (cost <= remaining) {
                         output.add(item)
                         remaining -= cost

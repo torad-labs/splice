@@ -4,11 +4,11 @@ package splice.oauth
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.core.auth.AccountRef
+import splice.core.json.SpliceJson
 import splice.core.topology.AuthKind
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
-import splice.upstream.credentials.CredentialLock
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -22,8 +22,9 @@ internal const val JSON_SUFFIX = ".json"
 internal const val MAX_LABEL_CHARS = 48
 
 // The sign-in page signs in whichever account its browser holds, so this is what an add most often comes back as.
-private const val ALREADY_FIRST = "that account is already this command's first login, so nothing was added. " +
-    "To add another account, finish the sign-in page as that other account"
+private const val SIGN_IN_AS_ANOTHER = "To add another account, finish the sign-in page as that other account"
+private const val ALREADY_FIRST =
+    "that account is already this command's first login, so nothing was added. $SIGN_IN_AS_ANOTHER"
 
 /** One credential's non-secret durable identity. [refusal] is set only for an entry splice will not load,
  *  in words for the operator. */
@@ -42,7 +43,8 @@ public fun interface OAuthAccountLabel {
     public operator fun invoke(authJson: JsonObject?): String?
 }
 
-/** Stable provider identity used only to recognize an existing credential, never printed. */
+/** Who a credential signs in, used only to recognize a login the command already holds, never printed. It names the
+ *  person as well as any workspace they signed in to: the members of one workspace each keep their own login. */
 public fun interface OAuthAccountIdentity {
     public operator fun invoke(authJson: JsonObject): String?
 }
@@ -140,10 +142,11 @@ public class OAuthAccountRefused(
 ) : IllegalArgumentException(reason)
 
 /** Finds the in-place legacy primary and validated labeled accounts for one OAuth kind. */
-public class OAuthAccountFiles(private val json: Json = Json { ignoreUnknownKeys = true }) {
-    private val validation = OAuthAccountValidation(json)
+public class OAuthAccountFiles(private val json: Json = SpliceJson.ignoreUnknown) {
+    internal val validation = OAuthAccountValidation(json)
     private val writes = OAuthAccountWrites(json, validation)
     private val unloaded = OAuthPoolListing(validation)
+    internal val edits = OAuthSlotEdits(validation, writes)
 
     /** Every account of [primaryFile]'s pool, the primary first. [log] receives each pool file skipped
      *  as not a credential: the daemon hands in the head's log, so the line reaches /mgmt/logs. It
@@ -220,7 +223,7 @@ public class OAuthAccountFiles(private val json: Json = Json { ignoreUnknownKeys
                 identity = identity,
             )
         }
-        return OAuthLoginAccount(kind, primary = false, label = requestedLabel)
+        return OAuthLoginAccount(kind, primary = false, label = requestedLabel, identity = identity)
     }
 
     /** The pool of [primaryFile]: `<dir>/<kind>/<primary file name>/`. Keyed by the PRIMARY FILE, not
@@ -248,73 +251,49 @@ public class OAuthAccountFiles(private val json: Json = Json { ignoreUnknownKeys
     ): OAuthAccountWrite =
         writes.writeLabeledRenewal(kind, poolDir(kind, primaryFile), label, providerJson)
 
-    /** Post-exchange collision handling is only for labels that cannot be resolved before OAuth. A sign-in that came
-     *  back as the account the command's first login holds adds nothing. It filed a second login for that one
-     *  account: the first login's file carries no label of ours, so the pool's own match for a returning account
-     *  never saw it (seen when adding new accounts, Nov 11, 2026). */
+    /** Files a new login under a label that could not be resolved before OAuth, never over one already there. */
     public fun writeTokenDerived(
         kind: AuthKind.OAuth,
         primaryFile: Path,
         label: String,
         providerJson: JsonObject,
-        identity: OAuthAccountIdentity? = null,
-    ): OAuthAccountWrite {
-        if (writes.firstHolds(kind, primaryFile, providerJson, identity)) {
-            throw OAuthAccountRefused(ALREADY_FIRST, OAuthLoginRefusal.ALREADY_THERE)
+    ): OAuthAccountWrite = writes.writeTokenDerived(kind, poolDir(kind, primaryFile), label, providerJson)
+
+    /** The label of the added login a finished sign-in under [label] renews, or null when it files a new one. One
+     *  account gets one login: an automatic add that came back as an account the pool holds renews that login, under
+     *  the label it has, and one that would file a second login under a label the person chose, or beside the
+     *  command's first login, is refused. Signing in again to a login that is already there renews it, whichever
+     *  account it comes back as. */
+    internal fun renewedLabel(
+        account: OAuthLoginAccount,
+        primaryFile: Path,
+        label: String,
+        providerJson: JsonObject,
+    ): String? {
+        val dir = poolDir(account.kind, primaryFile)
+        val again = !account.tokenDerivedLabel &&
+            Files.isRegularFile(dir.resolve("$label$JSON_SUFFIX"), LinkOption.NOFOLLOW_LINKS)
+        if (again) return label
+        val holder = writes.holder(account.kind, primaryFile, dir, providerJson, account.identity) ?: return null
+        if (account.tokenDerivedLabel && holder != PRIMARY) return holder
+        val reason = if (holder == PRIMARY) {
+            ALREADY_FIRST
+        } else {
+            "that account is already added as '$holder', so nothing was added. $SIGN_IN_AS_ANOTHER"
         }
-        return writes.writeTokenDerived(kind, poolDir(kind, primaryFile), label, providerJson, identity)
+        throw OAuthAccountRefused(reason, OAuthLoginRefusal.ALREADY_THERE)
     }
 
     /** DELETE /api/auth/{head}/accounts/{label} (FEATURES.md §6): the credential and any retained
-     *  quota file. True when a credential existed to remove. The primary is refused — it is not a
+     *  quota and name. A retained quota alone is a listed, signed-out slot too. The primary is refused — not a
      *  labeled file under [poolDir], there is nothing here to delete for it. */
-    public fun remove(kind: AuthKind.OAuth, primaryFile: Path, label: String): Boolean {
-        if (label == PRIMARY) refuse("the primary account cannot be removed; delete its credential file directly")
-        // The label comes from a URL path: it names a file under the pool and nothing else, so it passes the one
-        // label rule before it reaches the filesystem (a label such as ../../x once resolved outside the pool).
-        validation.requireLabel(label)
-        val dir = poolDir(kind, primaryFile)
-        val existed = Files.deleteIfExists(dir.resolve("$label$JSON_SUFFIX"))
-        Files.deleteIfExists(dir.resolve("$label-quota$JSON_SUFFIX"))
-        return existed
-    }
+    public suspend fun remove(kind: AuthKind.OAuth, primaryFile: Path, label: String): Boolean =
+        edits.remove(poolDir(kind, primaryFile), label)
 
-    /** PATCH /api/auth/{head}/accounts/{label} (FEATURES.md §6): renames a labeled account's
-     *  credential (and any retained quota) in place, re-embedding the new label — [OAuthAccountValidation.poolFile]
-     *  requires the file's `splice_account_label` to match its own filename, so a rename that only
-     *  moved the file would make discovery refuse that login on the very next boot. Reuses [decorated] (via
-     *  [writes]) for that re-embedding and its label-syntax check, rather than re-deriving them. */
-    public suspend fun relabel(kind: AuthKind.OAuth, primaryFile: Path, label: String, newLabel: String): Path {
-        if (label == PRIMARY) refuse("the primary account cannot be relabeled")
-        // Both names come from a request and name files under the pool, so both pass the one label rule first.
-        validation.requireLabel(label)
-        validation.requireLabel(newLabel)
-        val dir = poolDir(kind, primaryFile)
-        val credential = dir.resolve("$label$JSON_SUFFIX")
-        if (!Files.isRegularFile(credential, LinkOption.NOFOLLOW_LINKS)) {
-            refuse("no OAuth account labeled '$label'")
-        }
-        // writeLabeled's own retainedQuota guard only refuses an ORPHANED quota with no credential
-        // at the destination; a destination that already has its OWN credential would otherwise be
-        // silently overwritten, so that collision is checked here first.
-        if (label != newLabel && Files.exists(dir.resolve("$newLabel$JSON_SUFFIX"), LinkOption.NOFOLLOW_LINKS)) {
-            refuse("an OAuth account is already labeled '$newLabel'")
-        }
-        // Under the lock every refresh of this file holds across its read, POST and write: a refresh in flight
-        // writes its rotated tokens first and they move with the account, instead of re-creating the old file.
-        val destination = CredentialLock.withLock(credential) {
-            // Unreadable and unparseable both refuse below by the same name.
-            val parsed = validation.jsonObjectOrNull(credential) ?: refuse("credential for '$label' is not valid JSON")
-            val written = writes.writeLabeled(kind, dir, newLabel, parsed)
-            if (written != credential) Files.delete(credential)
-            written
-        }
-        val quota = dir.resolve("$label-quota$JSON_SUFFIX")
-        if (label != newLabel && Files.isRegularFile(quota, LinkOption.NOFOLLOW_LINKS)) {
-            Files.move(quota, dir.resolve("$newLabel-quota$JSON_SUFFIX"))
-        }
-        return destination
-    }
+    /** PATCH /api/auth/{head}/accounts/{label} (FEATURES.md §6): renames a labeled account in place, its credential,
+     *  retained quota and name together ([OAuthSlotEdits.relabel]). */
+    public suspend fun relabel(kind: AuthKind.OAuth, primaryFile: Path, label: String, newLabel: String): Path =
+        edits.relabel(kind, poolDir(kind, primaryFile), label, newLabel)
 
     private fun account(label: String, path: Path, poolDir: Path, primary: Boolean): OAuthAccountFile =
         OAuthAccountFile(
@@ -334,7 +313,7 @@ public class OAuthAccountFiles(private val json: Json = Json { ignoreUnknownKeys
         return OAuthAccountLabel { resolved }
     }
 
-    private fun occupiedLabels(kind: AuthKind.OAuth, primaryFile: Path): Set<String> {
+    internal fun occupiedLabels(kind: AuthKind.OAuth, primaryFile: Path): Set<String> {
         val dir = poolDir(kind, primaryFile)
         if (!Files.isDirectory(dir)) return emptySet()
         val labels = mutableSetOf<String>()
@@ -351,14 +330,14 @@ public class OAuthAccountFiles(private val json: Json = Json { ignoreUnknownKeys
 }
 
 /** Non-PII defaults used when login was not given --label. */
-internal object OAuthAccountLabels {
-    fun chatGpt(plan: String?, accountId: String): String {
+public object OAuthAccountLabels {
+    public fun chatGpt(plan: String?, accountId: String): String {
         val safePlan = plan.orEmpty().lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifBlank { "chatgpt" }
         // The account's own ref, so the default label and every surface that names this account by its ref agree.
         return "$safePlan-${AccountRef.of(accountId)}".take(MAX_LABEL_CHARS)
     }
 
-    fun ordinal(kind: AuthKind.OAuth, used: Set<String>): String {
+    public fun ordinal(kind: AuthKind.OAuth, used: Set<String>): String {
         val base = kind.wire.removeSuffix("-oauth")
         val ordinal = generateSequence(2, Int::inc).first { "$base-$it" !in used }
         return "$base-$ordinal"

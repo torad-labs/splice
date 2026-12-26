@@ -43,17 +43,19 @@ internal object AccountAvailability {
                 (heldForSelection(account, model) || account.cooldown.providerUnavailableForMs() > 0L)
         }.sortedBy { blockedUntil(it, at, model) ?: Long.MAX_VALUE }
 
-    /** Held only by the provider's short rate limit, its plan named spent by neither a hold nor a full reading: admission
-     *  waits that hold out on the same login (CredentialHoldAdmission), so it is no exhausted login. A pool flipped from
+    /** Its plan named spent by neither a hold nor a full reading. A login the provider limited only for a moment still
+     *  has room: the turn waits that out on it (RetryLimits), so it is no exhausted login. A pool flipped from
      *  such a login to one held on its seven-day window until the next day, and failed turns as every login exhausted
      *  while the first had plan room (claude-splice, Oct 13). */
     fun planRoom(account: PoolAccount, at: Long, model: String? = null): Boolean =
         !account.quotaHeld && account.cooldown.planHold.live(model) == null && !fullReading(account, at)
 
+    /** What keeps a login from a turn: the provider's own long pushback on it, its reading held, or a plan window named
+     *  spent. The horizon a short limit arms (RateLimitCooldown.remainingMs) is no hold: an overload arms it too, and
+     *  the turn waits it out on the login, whose cache is worth more than the seconds. */
     private fun heldForSelection(account: PoolAccount, model: String?): Boolean =
         account.cooldown.unavailableForMs() > 0L || account.quotaHeld ||
-            account.cooldown.planHold.live(model) != null ||
-            (account.cooldown.rateLimitReply != null && account.cooldown.remainingMs() > 0L)
+            account.cooldown.planHold.live(model) != null
 
     /** The login a turn takes from [order], then the one it moves to when that one runs out: the first free login, or
      *  when every one is held, the one whose hold ends soonest. At most two; empty when none could serve. A warm
@@ -90,16 +92,14 @@ internal object AccountAvailability {
         return when {
             credential != null -> credential
             plan != null -> AccountSwitchReason.planLimit(plan.windowWords)
-            account.cooldown.rateLimitReply != null && account.cooldown.remainingMs() > 0L ->
-                AccountSwitchReason.PROVIDER_LIMIT
-            account.cooldown.unavailableForMs() > 0L -> AccountSwitchReason.WAIT_BUDGET
+            account.cooldown.unavailableForMs() > 0L -> AccountSwitchReason.PROVIDER_LIMIT
             else -> AccountSwitchReason.ACCOUNT_UNAVAILABLE_REASON
         }
     }
 
     /** The credential's half of [limitReason], or null when the credential can send. A login its provider blocked
      *  until its owner acts names the step, which no sign-in takes. */
-    private fun credentialReason(credential: AccountCredentialEligibility.Status): String? = when {
+    private fun credentialReason(credential: Status): String? = when {
         credential.block != null -> AccountSwitchReason.ownerStep(credential.block.step)
         credential.excludedUntilEpochMillis != null -> AccountSwitchReason.SIGN_IN_NEEDED
         credential.renewable -> AccountSwitchReason.TOKEN_EXPIRED
@@ -170,21 +170,23 @@ internal object AccountAvailability {
         val quotaReset = blocked.takeIf { account.quotaHeld }?.mapNotNull(QuotaWindow::resetsAt)?.maxOrNull()
         // Rank by when selection opens, including local backoff that never became a stored provider reset.
         val cooldown = account.cooldown
-        val shortHold = cooldown.remainingMs().takeIf { cooldown.rateLimitReply != null } ?: 0L
-        val remaining = maxOf(cooldown.providerUnavailableForMs(), cooldown.unavailableForMs(), shortHold)
+        val remaining = maxOf(cooldown.providerBackoffMs, cooldown.unavailableForMs())
+        // The pool sampled its wall clock before reading elapsed time. Rebuilding a plan reset
+        // from the remaining delay can lose a second between those reads.
+        val planReset = cooldown.planHold.live()?.resetEpochSeconds
         // Vendors stamp a reset in epoch seconds while the pool's clock runs in milliseconds; a part second rounds up.
         val wholeSeconds = TimeUnit.MILLISECONDS.toSeconds(remaining)
         val extraSecond = if (TimeUnit.SECONDS.toMillis(wholeSeconds) == remaining) 0L else 1L
         val cooldownSeconds = wholeSeconds + extraSecond
         val epochSeconds = TimeUnit.MILLISECONDS.toSeconds(at)
-        val cooldownReset = epochSeconds + cooldownSeconds
+        val cooldownReset = (epochSeconds + cooldownSeconds).takeIf { remaining > 0L }
         val authReset = credential.excludedUntilEpochMillis?.let { millis ->
             val seconds = TimeUnit.MILLISECONDS.toSeconds(millis)
             val rounded = TimeUnit.SECONDS.toMillis(seconds) < millis && seconds < Long.MAX_VALUE
             seconds + if (rounded) 1L else 0L
         }
         val week = model?.let { asked -> account.cooldown.planHold.models().firstOrNull { it.model == asked } }
-        return listOfNotNull(quotaReset, cooldownReset.takeIf { remaining > 0L }, authReset, week?.resetEpochSeconds)
+        return listOfNotNull(quotaReset, planReset, cooldownReset, authReset, week?.resetEpochSeconds)
             .maxOrNull()
     }
 }
@@ -216,7 +218,7 @@ public fun interface EarlyResetHeard {
 /** The pool's word that a login became one a waiting turn may take, and who hears it. Split from AccountPool on
  *  Nov 12, 2026, when a fourth way for that to happen arrived: a usage reading that shows a held window reset before
  *  its time (PlanHold.weigh). */
-public class PoolJoins internal constructor() {
+public class PoolJoins internal constructor(private val onLimit: Runnable? = null) {
     // One pool's books can be served by more than one route (a legacy head and the gateway's runtime for the same
     // provider), and each wakes its own held turns, so each registers here and none replaces another's.
     private val joinedListeners = CopyOnWriteArrayList<Runnable>()
@@ -256,6 +258,9 @@ public class PoolJoins internal constructor() {
 
     /** Each of [accounts] says here when a reading ends one of its holds. */
     internal fun hears(accounts: List<PoolAccount>) {
-        accounts.forEach { it.onEarlyReset = reset }
+        accounts.forEach {
+            it.onEarlyReset = reset
+            it.cooldown.onAttributedLimit = onLimit
+        }
     }
 }

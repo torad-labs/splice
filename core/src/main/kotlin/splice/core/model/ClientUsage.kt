@@ -14,7 +14,7 @@ public data class ClientInput(val uncached: Long, val cached: Long, val written:
 public data class ActualContext(val input: Long, val window: Long)
 
 /** Recent replies in this daemon only. An unrecognized or ambiguous post is displayed as sent. */
-public class ClientUsage internal constructor(private val capacity: Int) {
+public class ClientUsage public constructor(private val capacity: Int) {
     private data class Key(val session: String, val reported: ClientInput)
 
     private val replies =

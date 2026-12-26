@@ -7,6 +7,7 @@ import { compareInterruption, sourceInterruption } from "./interruption-contract
 import { canonicalMcpSearchPackets } from "./mcp-search-contract";
 import { canonicalSelectedMcpCall, mcpSearchCallbackPlan, selectedMcpTranscript } from "./mcp-search-call";
 import { compareAvailabilityBoundary } from "./availability-contract";
+import { execItem, waitItem } from "./call-items";
 
 const callTypes = new Set(["function_call", "custom_tool_call", "function_call_output", "custom_tool_call_output"]);
 const status = /^(Script (?:completed|failed|terminated|running with cell ID [^\n]+)\n)Wall time [0-9]+\.[0-9] seconds\nOutput:\n$/;
@@ -27,6 +28,16 @@ export function protocolSequence(input: ObjectValue[]): ObjectValue[] {
   ));
 }
 
+// NativeSessionBinding.publicCellId: the host's own id behind the generation and random id of its session binding.
+const cellHandle = /\bg1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:(?=\d+\b)/g;
+
+/** The model gets an opaque cell handle from Splice and the host's id from Codex. One run must keep one binding. */
+export function hostCellIds(input: ObjectValue[]): ObjectValue[] {
+  const text = JSON.stringify(input), bindings = new Set(text.match(cellHandle));
+  assert.ok(bindings.size <= 1, "Gateway cell handles name more than one session binding");
+  return JSON.parse(text.replace(cellHandle, "")) as ObjectValue[];
+}
+
 export function compareControlPackets(source: CliRun, candidate: ObjectValue, candidateDirectory?: string): void {
   const hash = (value: string) => createHash("sha256").update(value).digest("hex");
   assert.equal(source.inputSha256, hash(JSON.stringify(source.scenario)), "Reference scenario identity differs");
@@ -36,7 +47,7 @@ export function compareControlPackets(source: CliRun, candidate: ObjectValue, ca
   if (!source.observations.length) throw Error("Actual reference supplied no actual model requests");
   const input = candidate.posted.at(-1);
   if (!Array.isArray(input) || input.some(item => item === null || typeof item !== "object" || Array.isArray(item))) throw Error("Invalid candidate model input");
-  const reference = protocolSequence(source.observations.at(-1)!.input), actual = protocolSequence(input as ObjectValue[]);
+  const reference = protocolSequence(source.observations.at(-1)!.input), actual = protocolSequence(hostCellIds(input as ObjectValue[]));
   const mcp = source.scenario.mcp ? sourceMcpTranscript(source) : undefined;
   let packets = [reference, actual];
   if (mcp && source.scenario.rankedSearch) {
@@ -68,12 +79,11 @@ export function gatewayInput(scenario: CliScenario, mcp?: McpTranscript, freefor
   if (!scenario.interruption && interruption) throw Error("A generic scenario cannot claim user interruption");
   const actions = scenario.actions.map((action, index): ObjectValue => {
     const id = `probe-${scenario.id}-${index}`;
-    if (action.kind === "wait") return { type: "function_call", name: "wait", call_id: id, arguments: {
+    if (action.kind === "wait") return waitItem(id, {
       cell_id: action.cellId ?? "last_yielded_cell", yield_time_ms: action.yieldTimeMs ?? 1000, ...(action.terminate ? { terminate: true } : {}),
-    } };
-    const calls = [action.source, ...(action.followingSources ?? [])].map((input, extra) => ({
-      type: "custom_tool_call", name: "exec", call_id: id + (extra ? `-${extra}` : ""), input,
-    }));
+    }, action.members?.id, action.members);
+    const calls = [action.source, ...(action.followingSources ?? [])].map((input, extra) =>
+      execItem(id + (extra ? `-${extra}` : ""), input, action.members?.id, action.members));
     return calls.length > 1 ? { calls } : calls[0]!;
   });
   return {

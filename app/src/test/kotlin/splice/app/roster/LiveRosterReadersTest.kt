@@ -10,8 +10,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.auth.HeadModelsSource
-import splice.app.auth.SignInPlanner
 import splice.app.daemon.HeadCatalogs
 import splice.app.daemon.TopologyWindows
 import splice.app.head.LaunchSpecFactory
@@ -20,9 +18,8 @@ import splice.app.provider.ModelRosters
 import splice.app.provider.ProviderBuild
 import splice.app.provider.PublishedRoster
 import splice.app.provider.UpstreamFaultPlan
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
+import splice.auth.HeadModelsSource
+import splice.auth.SignInPlanner
 import splice.core.model.DiscoveredModel
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
@@ -35,6 +32,9 @@ import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.turn.WatchdogBudget
 import splice.models.discovery.Discovery
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
 
@@ -106,7 +106,7 @@ class LiveRosterReadersTest {
 
     private fun assertReaders(catalog: ModelCatalog, price: TurnPrice) {
         assertTrue(catalog.contains(NEW_MODEL), "turn admission must see the refreshed roster")
-        assertTrue(catalog.discoveryRows().any { it.id == catalog.wrap(NEW_MODEL) }, "/v1/models")
+        assertTrue(catalog.live().models.any { catalog.wrap(it.id) == catalog.wrap(NEW_MODEL) }, "/v1/models")
         assertEquals("New synthetic", catalog.labelFor(NEW_MODEL), "status line name")
         assertEquals(256_000L, catalog.contextWindowFor(NEW_MODEL))
         val counters = mapOf(

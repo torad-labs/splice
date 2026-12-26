@@ -2,9 +2,9 @@ package splice.app.provider.codex
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import splice.client.mcp.names.ClaudeMcpToolNames
+import splice.client.mcp.ClaudeMcpToolNames
+import splice.codemode.bridge.catalog.CodeModeMcpSearchCatalog
 import splice.core.util.JsonScalars
-import splice.provider.codex.catalog.CodeModeMcpSearchCatalog
 import splice.upstream.codemode.CodeModeManual
 import splice.upstream.codemode.search.CodeModeMcpSearchDescriptions
 import splice.upstream.codemode.search.CodeModeMcpSearchInfo

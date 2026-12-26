@@ -2,7 +2,9 @@
 // session from the console, by its own id.
 //
 //   POST /api/sessions/{id}/say      {"text": "..."}  give the session a message, whole, as the person would type it
-//   POST /api/sessions/{id}/answer   {"choice": n}    press the numbered choice it is waiting on, 1 to 9
+//   POST /api/sessions/{id}/answer   {"choice": n}    press the numbered choice it is waiting on, 1 to 9; with the
+//                                    "label", the "asked" and the "panel" the page showed, only while the screen
+//                                    still shows them
 //   POST /api/sessions/{id}/stop                       stop the turn it is running, nothing else
 //   GET  /api/sessions/{id}/screen                     what its prompt asks, and the choices its client drew
 //
@@ -17,6 +19,9 @@ package splice.sessions.http
 
 import io.ktor.http.HttpStatusCode
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.booleanOrNull
@@ -33,14 +38,12 @@ import splice.core.util.SafeFailureText
 import splice.http.JsonReply
 import splice.sessions.http.Refusal.CLOSED
 import splice.sessions.http.Refusal.REFUSED
+import splice.sessions.http.teams.SessionDriver
+import splice.sessions.http.teams.TerminalSource
 import splice.sessions.prompt.ScreenChoices
+import splice.sessions.prompt.ScreenLine
 import splice.sessions.prompt.ScreenOffer
 import splice.sessions.registry.FeedbackDrafts
-import splice.sessions.registry.PidAlive
-import splice.sessions.registry.PidIdentity
-import splice.sessions.registry.ProcPidIdentity
-import splice.sessions.registry.SessionProcess
-import java.util.concurrent.ConcurrentHashMap
 
 internal const val NO_TERMINAL_TO_DRIVE = "splice has no terminal to drive sessions in yet"
 internal const val STOP_NOT_OURS =
@@ -52,7 +55,7 @@ private const val SAY_NOT_OURS =
 private const val SCREEN_NOT_OURS =
     "splice did not start this session, so it cannot read its screen; look at the terminal it runs in"
 private const val ANSWER_CLOSED = "its terminal is closed, so nothing is being asked"
-private const val SCREEN_MOVED = "the screen no longer shows that choice where it was, so nothing was pressed"
+private const val SCREEN_MOVED = "the screen no longer shows what was answered, so nothing was pressed"
 private const val DRAFT_HELD = "its prompt already holds words, and a message would be sent with them"
 private const val DRAFT_UNREAD =
     "splice could not read its screen, so it cannot tell whether its prompt holds unsent words, and did nothing: "
@@ -61,15 +64,15 @@ private const val CHOICE_UNREAD =
 private const val SAY_CLOSED = "its terminal is closed, so nothing can be sent to it"
 private const val TERMINAL_REFUSED = "the terminal did not take it: "
 
+/** The name a read gives the prompt above the choices, which an answer sends back as it got it. */
+private const val PANEL = "panel"
+
 // why: how many monitors the panes share, so two acts in one pane never interleave and a pane splice will not see
 // again leaves nothing behind. Two panes that share a monitor only take turns.
-private const val PANE_TURNS = 64
 private const val LAUNCH_PANE_GONE =
     "the terminal this session was started in is gone; open it where it runs now"
 private const val LAUNCH_PANE_TAKEN =
     "the terminal this session was started in is running something else now, so nothing is typed into it"
-private const val PANE_CHANGED = "its terminal changed while this waited its turn, so nothing was typed into it"
-private const val PANE_LEAVING = "it is ending, so nothing more is typed into its terminal"
 
 /** A person acted on the session with this id: said something to it, answered it, or stopped it. */
 public fun interface SessionActed {
@@ -140,11 +143,18 @@ public class SessionDrive(
 
     /** Answer what the session is waiting on as the person would: a numbered choice by its digit, and a menu drawn
      *  without numbers (the folder trust question) by moving the pointer from where the screen shows it, then
-     *  accepting. [label], when the page sends the words it showed, must still be that choice's words on the screen:
-     *  a screen that changed under the click is refused, never answered with whatever now sits at that place, and a
-     *  screen splice could not read is refused too, since nothing on it can be said to be where it was. The screen
-     *  is read inside the pane's turn, so the keys pressed are the ones the screen showed when they went. */
-    public fun answer(session: String, choice: Int, label: String? = null): JsonReply {
+     *  accepting. [label], [asked] and [panel], when the page sends the words and the prompt it showed, must still be
+     *  that choice's words, the words above the choices and the prompt on the screen: a screen that changed under the
+     *  click is refused, never answered with whatever now sits at that place, and a screen splice could not read is
+     *  refused too, since nothing on it can be said to be where it was. The screen is read inside the pane's turn, so
+     *  the keys pressed are the ones the screen showed when they went. */
+    public fun answer(
+        session: String,
+        choice: Int,
+        label: String? = null,
+        panel: List<ScreenLine>? = null,
+        asked: String? = null,
+    ): JsonReply {
         driver() ?: return unwired
         val key = choiceKeys.getOrNull(choice - 1)
             ?: return refuse(HttpStatusCode.BadRequest, "a choice is one of the numbered options, 1 to 9")
@@ -160,13 +170,19 @@ public class SessionDrive(
                 when {
                     unread != null ->
                         refuse(HttpStatusCode.Conflict, CHOICE_UNREAD + SafeFailureText.render(unread), REFUSED)
-                    offer?.moved(choice, label) == true ->
+                    offer?.moved(key, label, panel, asked) == true ->
                         refuse(HttpStatusCode.Conflict, SCREEN_MOVED, Refusal.SCREEN_MOVED)
                     else -> null
                 }
             },
-        ) { driving, at -> (offer?.keys(choice, key) ?: listOf(key)).forEach { driving.terminal.press(at, it) } }
+        ) { driving, at -> (offer?.keys(key) ?: listOf(key)).forEach { driving.terminal.press(at, it) } }
     }
+
+    /** Whether [pane] shows a question right now: a client told to exit that asks one is held on it, not leaving. */
+    internal fun asks(driving: SessionDriver, pane: SessionPane): Boolean =
+        Cancellables.runCatchingCleanup { choices.on(driving.terminal.screen(pane)).offering }
+            .onFailure { HandledFailures.record("session_drive.read_exit", it) }
+            .getOrDefault(false)
 
     /** POST .../say's body, {"text": "...", "clear": true}: a body that names no text is refused as an empty message,
      *  and [say]'s clear is only ever the literal true. */
@@ -176,8 +192,9 @@ public class SessionDrive(
         return say(session, obj?.let { JsonScalars.str(it, "text") }.orEmpty(), clear)
     }
 
-    /** POST .../answer's body, {"choice": n, "label": "..."}: a body that names none answers 0, which [answer] refuses
-     *  in words; the label is optional and, when sent, is checked against the screen. */
+    /** POST .../answer's body, {"choice": n, "label": "...", "asked": "...", "panel": [...]}: a body that names no
+     *  choice answers 0, which [answer] refuses in words; the label, the asked and the panel, as [screen] answered
+     *  them, are optional and, when sent, are checked against the screen. */
     public fun answerJson(session: String, body: String): JsonReply {
         val obj = JsonScalars.objectOrNull(Json, body)
         return answer(
@@ -186,7 +203,16 @@ public class SessionDrive(
                 JsonScalars.long(it, "choice")
             }?.toInt() ?: 0,
             obj?.let { JsonScalars.str(it, "label") },
+            obj?.get(PANEL)?.let(::shown),
+            obj?.let { JsonScalars.str(it, "asked") },
         )
+    }
+
+    /** The prompt a page showed, read back from the [panel] this drive's [screen] gave it. Anything else is no prompt
+     *  a screen shows, so it matches none that has one. */
+    private fun shown(panel: JsonElement): List<ScreenLine> = (panel as? JsonArray).orEmpty().map { line ->
+        val drawn = line as? JsonObject
+        ScreenLine(JsonScalars.str(drawn, "text").orEmpty(), framed = JsonScalars.str(drawn, "framed") == "true")
     }
 
     /** Stop the turn the session is running, and nothing else. */
@@ -269,7 +295,7 @@ public class SessionDrive(
             put("asked", offer.asked)
             put("draft", offer.draft)
             // The whole prompt above the choices: the tool, what it runs (framed) and why, read before answering.
-            putJsonArray("panel") {
+            putJsonArray(PANEL) {
                 offer.panel.forEach { line ->
                     add(
                         buildJsonObject {
@@ -295,153 +321,4 @@ public class SessionDrive(
 
     private fun refuse(status: HttpStatusCode, sentence: String, reason: Refusal? = null) =
         Refusals.reply(status, sentence, reason)
-}
-
-/** One act at a time in a pane, from what it checks on the screen to its last key: two messages at once would each
- *  find the prompt empty, and one's paste or clear would land between the other's paste and its Enter. Say, answer,
- *  stop, End and Continue on all take a pane's turn here, and once `/exit` is typed into a pane for a session, nothing
- *  but that session's own End or move is typed there until its client is seen gone. */
-internal class PaneTurns(
-    /** Whether a client process still runs: the operating system's answer, read for a pane whose exit wait ran out. */
-    private val alive: PidAlive = PidAlive { pid -> pid > 0 && ProcessHandle.of(pid).map { it.isAlive }.orElse(false) },
-    /** A pid's kernel start time, the registry's own reading: what tells a marked client from a later process under
-     *  its pid. */
-    private val identity: PidIdentity = ProcPidIdentity(),
-) {
-    /** Each monitor serializes the terminal calls it wraps and guards no state. */
-    private val monitors = List(PANE_TURNS) { Any() }
-
-    /** Each pane `/exit` was typed into, with the session and client process it was typed for: what lands after the
-     *  client goes lands in whatever it leaves in front, a shell that would run it. The mark goes once the client is
-     *  seen leaving. A wait that ran out or was cancelled keeps it, since the client may still be going (PR #247's
-     *  fourth review), until a later act finds that process gone, the way a client resumed in the same pane is
-     *  reached again (fifth review). A mark with no process known stays until an End or a move sees it leave. */
-    private val leaving = ConcurrentHashMap<String, Leaver>()
-
-    /** How many acts each session has been given, so an End or a move decided on an earlier look sees one land. */
-    private val acts = ConcurrentHashMap<String, Long>()
-
-    /** What a say, answer or stop gets in a pane being left. */
-    private val refusedLeaving = InTurn { Refusals.reply(HttpStatusCode.Conflict, PANE_LEAVING, Refusal.ENDED) }
-
-    /** What an End's or a move's Escape gets there: nothing typed, nothing refused. */
-    private val nothing = InTurn { null }
-
-    /** How many acts [session] has been given: End and Continue on read it as the request arrives, before anything
-     *  reads the session, and again in their turn. */
-    fun acts(session: String): Long = acts[session] ?: 0L
-
-    /** Count an act on [session], in its pane's turn once nothing refused it and before its first key: a terminal
-     *  call that fails may still have taken effect, as a send whose Enter tmux took before its reply was lost, so the
-     *  attempt counts, not only a success (PR #247's sixth review). */
-    fun acting(session: String) {
-        acts.merge(session, 1L, Long::plus)
-    }
-
-    /** [act] for [session] in [pane] holding its turn, once [again] (the session located anew inside the turn) still
-     *  finds it there and no `/exit` was typed there for it: a client that exited, or a pane that came to hold another
-     *  process, while this waited is refused, never typed into. Null when [act] went through; [act] counts itself with
-     *  [acting] before its keys. */
-    fun turn(pane: SessionPane, session: String, again: Relocate, act: InTurn): JsonReply? =
-        held(pane, session, again, refusedLeaving, act)
-
-    /** End's and Continue on's own keys before `/exit` (the Escape that stops a turn), in the same turn. In a pane
-     *  already being left by [session]'s client, nothing is typed and null answers: that client is leaving, so there
-     *  is nothing to stop, and the exit that follows waits on it ([leave]). */
-    fun ending(pane: SessionPane, session: String, again: Relocate, act: InTurn): JsonReply? =
-        held(pane, session, again, nothing, act)
-
-    /** [exit]'s check and keys in [pane]'s turn, then its wait for the client to leave. From the keys on, [pane] is
-     *  marked as being left by [session]'s [Exit.process] until the client is seen gone; a terminal that refused the
-     *  keys may still have taken them, so it keeps the mark too. A pane another End or move already marked for this
-     *  same client gets nothing typed again: once [Exit.check] still passes, this one waits on that client to leave, so
-     *  a second `/exit` cannot land in the shell the first one leaves in front, and a request an act since made stale
-     *  is still refused (PR #247's seventh and eighth reviews). A mark an earlier client of [session] left there, one
-     *  still running, refuses it. Null once the client has left; else the refusal, or [Exit.stayed]. */
-    suspend fun leave(pane: SessionPane, session: String, again: Relocate, exit: Exit): JsonReply? {
-        var mark = Leaver(session, exit.process)
-        val join = InTurn {
-            exit.check() ?: run {
-                val going = joined(pane, exit) ?: return@run refusedLeaving()
-                mark = going
-                null
-            }
-        }
-        held(pane, session, again, join) {
-            exit.check() ?: run {
-                leaving[pane.id] = mark
-                exit.keys()
-            }
-        }?.let { return it }
-        if (!exit.left()) return exit.stayed()
-        leaving.remove(pane.id, mark)
-        return null
-    }
-
-    /** [act] in [pane]'s turn once [again] still finds [session] there; [beingLeft] instead while the pane is being
-     *  left by [session]'s client. */
-    private fun held(pane: SessionPane, session: String, again: Relocate, beingLeft: InTurn, act: InTurn): JsonReply? =
-        synchronized(monitors[Math.floorMod(pane.id.hashCode(), PANE_TURNS)]) {
-            val now = again()
-            when {
-                now.pane == null -> requireNotNull(now.refusal)
-                now.pane != pane -> Refusals.reply(HttpStatusCode.Conflict, PANE_CHANGED, Refusal.PANE_TAKEN)
-                stillLeaving(pane, session) -> beingLeft()
-                else -> act()
-            }
-        }
-
-    /** The mark [exit] waits on in a pane already being left: one another End or move typed `/exit` under for this
-     *  same client. Null when the mark is an earlier client's, still running. */
-    private fun joined(pane: SessionPane, exit: Exit): Leaver? =
-        leaving[pane.id]?.takeIf { it.process?.sameAs(exit.process) == true }
-
-    /** Whether [pane] is still being left by [session]'s client: marked for it, and that client, when known, not
-     *  [gone]. A mark whose client has gone is dropped here, in the pane's turn. */
-    private fun stillLeaving(pane: SessionPane, session: String): Boolean {
-        val mark = leaving[pane.id]?.takeIf { it.session == session } ?: return false
-        val gone = gone(mark.process)
-        if (gone) leaving.remove(pane.id, mark)
-        return !gone
-    }
-
-    /** Whether [client] has gone: its pid no longer runs, or another process runs under that pid now, told by the
-     *  start times the client registered as the registry tells them (PidIdentity.reused; PR #247's eighth and ninth
-     *  reviews). One with no pid known never goes here. */
-    private fun gone(client: SessionProcess?): Boolean {
-        val pid = client?.pid ?: return false
-        return !alive(pid) || identity.reused(pid, client.procStart, client.startedAt)
-    }
-
-    /** A pane's `/exit` mark: the session it was typed for, and its client's process when the record knew one. */
-    private data class Leaver(val session: String, val process: SessionProcess?)
-
-    /** The session located anew inside its pane's turn, as SessionDrive.locate answers it. */
-    fun interface Relocate {
-        operator fun invoke(): SessionDrive.Located
-    }
-
-    /** What an act types once its pane's turn is held: the refusal that stopped it, or null once its keys went. */
-    fun interface InTurn {
-        operator fun invoke(): JsonReply?
-    }
-
-    /** What End and Continue on type to end a client, in the order [leave] runs it. */
-    interface Exit {
-        /** The client `/exit` is typed to, as the session's record knows it; one with no pid keeps the pane marked
-         *  until an End or a move sees the client leave. */
-        val process: SessionProcess?
-
-        /** The refusal that keeps the keys from going, read inside the turn; null lets them go. */
-        fun check(): JsonReply?
-
-        /** `/exit` and what empties the prompt before it; the refusal when the terminal did not take them. */
-        fun keys(): JsonReply?
-
-        /** Whether the client left the pane within the route's wait. */
-        suspend fun left(): Boolean
-
-        /** The answer when it did not. */
-        fun stayed(): JsonReply
-    }
 }

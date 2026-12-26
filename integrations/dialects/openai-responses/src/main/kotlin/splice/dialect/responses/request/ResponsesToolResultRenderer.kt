@@ -46,7 +46,7 @@ internal class ResponsesToolResultRenderer(
     }
 
     private fun stringOutput(block: ToolResultBlock): JsonPrimitive {
-        val text = fallbackToolResult(block)
+        val text = (block.content.singleOrNull() as? TextBlock)?.text ?: fallbackToolResult(block)
         val loopGuarded = loopGuardDirectives[block.toolUseId]?.let { "$it\n\n$text" } ?: text
         // A tool's error verdict is content, not the Responses item's lifecycle status.
         val errorVerdict = block.isError?.let { "[is_error=$it]" }
@@ -73,7 +73,7 @@ internal class ResponsesToolResultRenderer(
     private fun fallbackText(result: ToolResultBlock, content: ContentBlock): String = when (content) {
         is TextBlock -> content.text
         is ImageBlock -> imageOmission(result, "structured tool output unsupported")
-        is DocumentBlock -> documents.toolResult(content, result.toolUseId)
+        is DocumentBlock -> documents.toolResult(content, result.toolUseId).parts
             .joinToString("\n") { (it.getValue(TOOL_RESULT_TEXT_FIELD) as JsonPrimitive).content }
         is UnknownBlock -> omission.text(content)
         is ThinkingBlock -> unsupportedText(result, "thinking")
@@ -85,7 +85,7 @@ internal class ResponsesToolResultRenderer(
     private fun toolResultParts(result: ToolResultBlock, content: ContentBlock): List<JsonObject> = when (content) {
         is TextBlock -> listOf(text(content.text))
         is ImageBlock -> listOf(imagePart(result, content))
-        is DocumentBlock -> documents.toolResult(content, result.toolUseId)
+        is DocumentBlock -> documents.toolResult(content, result.toolUseId).parts
         is UnknownBlock -> listOf(text(omission.text(content)))
         is ThinkingBlock -> listOf(text(unsupportedText(result, "thinking")))
         is RedactedThinkingBlock -> listOf(text(unsupportedText(result, "redacted_thinking")))

@@ -19,7 +19,7 @@ val moduleLaw: Map<String, Set<String>> =
 val coreExternalGroups = setOf("org.jetbrains.kotlin", "org.jetbrains.kotlinx")
 
 /** Modules exempt from explicitApi (executables and test harnesses, not libraries). */
-val nonLibrary = setOf(":app", ":quality-architecture", ":quality-compiler-plugin")
+val nonLibrary = setOf(":app", ":integrations-codemode-probes", ":quality-architecture", ":quality-compiler-plugin")
 
 // The module law is a MAIN-source architecture rule. Test configs are intentionally NOT covered:
 // integration tests legitimately wire sibling modules (e.g. :daemon-head tests use

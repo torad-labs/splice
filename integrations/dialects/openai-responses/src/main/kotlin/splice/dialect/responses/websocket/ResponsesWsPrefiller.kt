@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
+import splice.core.client.LocalLaunchHeaders
 import splice.core.perf.OutcomeTag
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
@@ -51,7 +52,7 @@ internal class ResponsesWsPrefiller(
         val clientMetadata = metadata.forTurn(
             context.request,
             context.headers,
-            context.meta.upstreamHeaders.snapshot(),
+            context.meta.upstreamHeaders.snapshot().filterKeys { !LocalLaunchHeaders.privateHeader(it) },
         )
         var accepted = false
         try {

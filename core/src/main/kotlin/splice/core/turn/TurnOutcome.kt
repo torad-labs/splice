@@ -173,6 +173,9 @@ public data class ResponseShape(
      *  as [messageClosed], the model's finished silence, unless the turn's re-anchor rule carries it on
      *  (ReanchorPolicy.continuationForEmpty); a closed message item never sets this. */
     val endedInReasoning: Boolean = false,
+    /** The output cap ended the response inside a tool call: the client holds the half-written call, so nothing is
+     *  promoted in its place and nothing grades the turn empty. */
+    val callCut: Boolean = false,
 )
 
 /** What a round hands on to the gateway's controllers, which forward it without reading it. */

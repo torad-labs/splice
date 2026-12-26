@@ -11,28 +11,32 @@ import io.ktor.server.routing.put
 import kotlinx.coroutines.withContext
 import splice.accounts.claude.ClaudeLoginPlacesSource
 import splice.app.ConsoleWiring
-import splice.app.control.ConsolePorts
+import splice.app.control.LiveBooks
 import splice.app.control.ManagedHead
 import splice.app.control.UsageHeadAdapter
+import splice.app.control.UsageMountPorts
 import splice.app.control.api.HeadResolver
 import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.ControlReplies
-import splice.app.sources.mcp.McpAttached
-import splice.app.sources.mcp.McpHolders
-import splice.app.sources.mcp.McpMemory
-import splice.app.sources.mcp.McpSignatures
 import splice.control.mcp.APP_MCP_SLICE
-import splice.core.config.ConfigService
 import splice.core.config.Knob
-import splice.core.retired.RetiredHeads
 import splice.core.util.LogSink
 import splice.core.version.ClientVersionTracker
+import splice.mcp.sources.McpAttached
+import splice.mcp.sources.McpHolders
+import splice.mcp.sources.McpMemory
+import splice.mcp.sources.McpSignatures
+import splice.storage.config.ConfigService
+import splice.storage.retired.RetiredHeads
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.memory.JvmHeap
 import splice.usage.alerts.AlertRoutes
 import splice.usage.alerts.AlertSource
+import splice.usage.alerts.WebhookClient
 import splice.usage.budgets.BudgetRoutes
 import splice.usage.budgets.BudgetSource
+import splice.usage.perf.HeadAccountNames
+import splice.usage.perf.NoProjectTags
 import splice.usage.perf.PerfPayloads
 import splice.usage.perf.RecordedAccounts
 import splice.usage.perf.RequestProjects
@@ -47,10 +51,13 @@ internal class UsageMount(
     resolver: HeadResolver,
     private val config: ConfigService,
     clientVersions: ClientVersionTracker,
-    private val ports: ConsolePorts,
+    private val ports: UsageMountPorts,
     private val guard: ControlGuard,
     /** The daemon log, where the startup scan says when each command's history is ready. */
     log: LogSink? = null,
+    projects: RequestProjects = RequestProjects { NoProjectTags },
+    accounts: RecordedAccounts = RecordedAccounts { HeadAccountNames { null } },
+    webhooks: WebhookClient,
 ) {
     // usage-gateway-turns: the readers read the providers the gateway serves, never the heads (UsageHeadAdapter).
     private val books = UsageHeadAdapter.consoleBooks(ports)
@@ -84,26 +91,19 @@ internal class UsageMount(
                 ConsoleWiring.sessionsByPid(config.statePaths),
             ),
         ),
-    ).also { it.performance = performance }
+        projects = projects,
+        accounts = accounts,
+    )
 
     // Settings > Your data's one window, with its own wiring: see HistoryWiring.
-    private val history = HistoryWiring(ports, config, guard, fileIo, heads)
+    private val history = HistoryWiring(ports, config, guard, fileIo, LiveBooks(heads, ports))
 
-    // V4-133 (FEATURES.md §5/§6): read at CALL time through the same BudgetSource/AlertSource
-    // discipline every other console port keeps — see ConsolePorts.
     private val budgetRoutes = BudgetRoutes(BudgetSource { ports.budgets }, config, usageLookup, usageHeads)
-    private val alertRoutes = AlertRoutes(AlertSource { ports.alerts })
+    private val alertRoutes = AlertRoutes(AlertSource { ports.alerts }, webhooks)
 
-    /** Which project each request row belongs to, set once the sessions wiring exists. */
-    fun tagProjects(tags: RequestProjects) = usageReads.tagProjects(tags)
-
-    fun nameAccounts(names: RecordedAccounts) = usageReads.nameAccounts(names)
-
-    fun prepare(app: Application) = usageReads.prepare(app)
-
-    fun register(route: Route) {
+    fun register(route: Route, app: Application?) {
         performance.register(route)
-        usageReads.register(route)
+        usageReads.register(route, app, performance)
         route.get("/api/usage") { guard.guarded(call) { ControlReplies.respond(call, usagePayloads.usageJson()) } }
         route.post("/api/usage/probe") {
             guard.guarded(call) { ControlReplies.respond(call, usagePayloads.probeNowJson()) }

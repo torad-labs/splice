@@ -1,20 +1,33 @@
 package splice.app.desktop.catalog
 
 import io.ktor.server.application.ApplicationCall
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.provider.ProviderLogin
 import splice.app.provider.ServedProvider
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.usage.QuotaFull
+import splice.desktop.ProviderLogin
+import splice.desktop.catalog.DesktopLineup
+import splice.desktop.catalog.DoorCatalog
+import splice.desktop.catalog.DoorModel
+import splice.desktop.catalog.GatewayModelPolicyStore
+import splice.desktop.catalog.ModelDiscovery
+import splice.desktop.catalog.SelectorAliases
 import splice.head.GatewayTurn
+import splice.models.catalog.CatalogModel
+import splice.models.catalog.GatewayModelPolicy
+import splice.models.catalog.ModelServeMode
+import splice.models.catalog.ProviderCatalog
+import splice.models.catalog.ProviderModelPolicy
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
 import java.nio.file.Files
@@ -24,56 +37,6 @@ import java.nio.file.attribute.PosixFilePermissions
 internal class GatewayModelPolicyTest {
     @TempDir
     lateinit var tmp: Path
-
-    @Test
-    fun `default policy serves latest model per family for unconfigured providers`() {
-        val policy = GatewayModelPolicy()
-        val candidates = listOf("claude-opus-5-5", "claude-opus-4-6", "claude-sonnet-5-5")
-        assertEquals(ModelServeMode.LATEST, policy.forProvider("claude").mode)
-        assertEquals(setOf("claude-opus-5-5", "claude-sonnet-5-5"), policy.servedIds("claude", candidates))
-    }
-
-    @Test
-    fun `all mode serves every model, overrides stay non-blocking for new API models, and latest restores default`() {
-        val candidates = listOf("gpt-6.2", "gpt-6.1", "gpt-6.2-codex", "gpt-5.3-codex")
-        val allPolicy = GatewayModelPolicy().withProvider("codex", ProviderModelPolicy(ModelServeMode.ALL))
-        assertEquals(candidates.toSet(), allPolicy.servedIds("codex", candidates))
-
-        // Hiding gpt-6.2-codex in LATEST + pinning gpt-6.1 still auto-admits newly released gpt-6.3-codex.
-        val overridden = allPolicy.withProvider(
-            "codex",
-            ProviderModelPolicy(
-                ModelServeMode.LATEST,
-                enabledIds = listOf("gpt-6.1"),
-                disabledIds = listOf("gpt-6.2-codex"),
-            ),
-        )
-        assertEquals(setOf("gpt-6.2", "gpt-6.1"), overridden.servedIds("codex", candidates))
-        assertEquals(
-            setOf("gpt-6.2", "gpt-6.1", "gpt-6.3-codex"),
-            overridden.servedIds("codex", candidates + "gpt-6.3-codex"),
-            "newly discovered latest model must appear automatically without editing policy",
-        )
-
-        // Legacy CUSTOM with non-empty enabled_ids never blocks newly discovered latest models.
-        val legacyCustom = GatewayModelPolicy(
-            providers = mapOf("codex" to ProviderModelPolicy(ModelServeMode.CUSTOM, listOf("gpt-6.1", "gpt-6.2"))),
-        )
-        assertEquals(
-            setOf("gpt-6.1", "gpt-6.2", "gpt-6.3-codex"),
-            legacyCustom.servedIds("codex", candidates + "gpt-6.3-codex"),
-        )
-
-        // Legacy CUSTOM with empty enabled_ids stays off (NONE).
-        val legacyOff = GatewayModelPolicy(
-            providers = mapOf("codex" to ProviderModelPolicy(ModelServeMode.CUSTOM, emptyList())),
-        )
-        assertEquals(emptySet<String>(), legacyOff.servedIds("codex", candidates))
-
-        val resetPolicy = overridden.withProvider("codex", ProviderModelPolicy(ModelServeMode.LATEST))
-        assertTrue(resetPolicy.providers.isEmpty(), "resetting to LATEST clears the provider override")
-        assertEquals(setOf("gpt-6.2", "gpt-6.2-codex"), resetPolicy.servedIds("codex", candidates))
-    }
 
     @Test
     fun `policy store persists owner-only JSON and reloads across instances`() {
@@ -93,7 +56,7 @@ internal class GatewayModelPolicyTest {
                 )
                 .withProvider("kimi", ProviderModelPolicy(ModelServeMode.NONE))
         }
-        val file = stateDir.resolve(GATEWAY_MODELS_FILE)
+        val file = stateDir.resolve("gateway-models.json")
         assertTrue(Files.isRegularFile(file))
         assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)))
 
@@ -124,7 +87,7 @@ internal class GatewayModelPolicyTest {
             models = doorModels,
             leftOut = emptyList(),
             aliases = SelectorAliases(listOf("realinfer")),
-            catalog = ProviderCatalog(models = facts, modelPolicy = GatewayModelPolicy()),
+            catalog = ProviderCatalog(models = facts),
         )
         val doorCatalog = DoorCatalog(lineup)
         val gatewayIds = doorCatalog.discovery(surface = ModelDiscovery.GATEWAY)["data"]
@@ -154,18 +117,11 @@ internal class GatewayModelPolicyTest {
             configuredPinnedModel = null,
         )
         assertEquals("claude-opus-4-5", subscription.pinnedModel, "fallback pinnedModel should be the first listed id")
-        val servedModels = ids.map { id ->
-            ServedModel(
-                fact = CatalogModel(provider = "claude", id = id, label = id, contextWindow = 200_000),
-                provider = subscription,
-                rows = listOf(DoorModel("claude--$id", id, "claude", id, discovered = true)),
-                claude = id,
-            )
-        }
+        val rows = ids.map { id -> DoorModel("claude--$id", id, "claude", id, discovered = true) }
         val policy = GatewayModelPolicy()
         assertEquals(
             setOf("claude-opus-4-6", "claude-opus-5-5", "claude-sonnet-5-5"),
-            policy.servedIds(subscription, servedModels),
+            advertised(subscription, rows, policy),
             "explicit slot is kept, fallback pinnedModel is not leaked, and unslotted older versions collapse",
         )
         val hidden = policy.withProvider(
@@ -177,7 +133,7 @@ internal class GatewayModelPolicyTest {
         )
         assertEquals(
             setOf("claude-opus-5-5"),
-            hidden.servedIds(subscription, servedModels),
+            advertised(subscription, rows, hidden),
             "explicit disabledIds hide even slotted or latest models",
         )
     }
@@ -186,25 +142,63 @@ internal class GatewayModelPolicyTest {
     fun `latest mode collapses auto-discovered non-login provider models unless explicitly declared`() {
         val ids = listOf("mock-chat", "mock-chat-2", "mock-chat-2-big")
         val discoveredProvider = policyProvider(key = "openrouter", ids = ids, usesLogin = false)
-        val discoveredModels = ids.map { id ->
-            ServedModel(
-                fact = CatalogModel(provider = "openrouter", id = id, label = id, contextWindow = 200_000),
-                provider = discoveredProvider,
-                rows = listOf(DoorModel("openrouter--$id", id, "openrouter", id, discovered = true)),
-                claude = null,
-            )
+        val rows = ids.map { id -> DoorModel("openrouter--$id", id, "openrouter", id, discovered = true) }
+        assertEquals(setOf("mock-chat-2", "mock-chat-2-big"), advertised(discoveredProvider, rows))
+        assertEquals(ids.toSet(), advertised(discoveredProvider, rows.map { it.copy(discovered = false) }))
+    }
+
+    @Test
+    fun `only a present explicit pin keeps an older version in latest and custom can hide the pin`() {
+        val ids = listOf("coder-1", "coder-2", "coder-3")
+        val provider = policyProvider(
+            key = "work",
+            ids = ids,
+            usesLogin = true,
+            configuredPinnedModel = "coder-2[1m]",
+            tiers = mapOf("opus" to "absent"),
+        )
+        val rows = ids.map { DoorModel("work--$it", it, "work", it, discovered = true) }
+        assertEquals(setOf("coder-2", "coder-3"), advertised(provider, rows))
+        val custom = GatewayModelPolicy().withProvider(
+            "work",
+            ProviderModelPolicy(
+                ModelServeMode.LATEST,
+                enabledIds = listOf("coder-1[500k]", "absent"),
+                disabledIds = listOf("coder-2", "coder-3"),
+            ),
+        )
+        assertEquals(setOf("coder-1"), advertised(provider, rows, custom))
+    }
+
+    /** xAI's 4.20 came out before its 4.7, which the numbers alone say the other way round. The picker puts the lab's
+     *  name another way (ClientModelNames), so grok-4.7 is listed as xai-4.7. */
+    @Test
+    fun `latest mode lists the version the provider dates newest, not the one with the larger number`() {
+        val released = mapOf("grok-4.20" to 1_774_979_019L, "grok-4.7" to 1_790_007_541L)
+        val provider = policyProvider(key = "openrouter", ids = released.keys.toList(), usesLogin = false)
+        val rows = released.keys.map { DoorModel("openrouter--$it", it, "openrouter", it, discovered = true) }
+        assertEquals(setOf("xai-4.7"), advertised(provider, rows, released = released))
+    }
+
+    private fun advertised(
+        provider: ServedProvider,
+        rows: List<DoorModel>,
+        policy: GatewayModelPolicy = GatewayModelPolicy(),
+        released: Map<String, Long> = emptyMap(),
+    ): Set<String> {
+        val facts = rows.map { row ->
+            val source = released[row.upstream]?.let { buildJsonObject { put("created", it) } }
+            CatalogModel(provider.key, row.upstream, row.label, source = source)
         }
-        val declaredModels = ids.map { id ->
-            ServedModel(
-                fact = CatalogModel(provider = "openrouter", id = id, label = id, contextWindow = 200_000),
-                provider = discoveredProvider,
-                rows = listOf(DoorModel("openrouter--$id", id, "openrouter", id, discovered = false)),
-                claude = null,
-            )
-        }
-        val policy = GatewayModelPolicy()
-        assertEquals(setOf("mock-chat-2", "mock-chat-2-big"), policy.servedIds(discoveredProvider, discoveredModels))
-        assertEquals(ids.toSet(), policy.servedIds(discoveredProvider, declaredModels))
+        val lineup = DesktopLineup(
+            providers = listOf(provider),
+            models = rows,
+            leftOut = emptyList(),
+            aliases = SelectorAliases(listOf(provider.key)),
+            catalog = ProviderCatalog(facts),
+            modelPolicy = policy,
+        )
+        return DoorCatalog(lineup).picker().mapTo(mutableSetOf()) { it.model.substringAfter("--") }
     }
 
     private fun policyProvider(

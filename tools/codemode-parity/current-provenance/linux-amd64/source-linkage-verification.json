@@ -1,8 +1,8 @@
 {
   "schema": 2,
-  "checkedAt": "2026-10-28T00:17:54.926Z",
+  "checkedAt": "2026-12-22T10:46:06.296Z",
   "verifier": "Pinned cosign v3.1.4 verify-blob with pinned trust root, exact GitHub workflow identity and source SHA",
-  "sourceRevision": "360319d8dee62d87e2d59fc0c21805d79519cfed",
-  "executableSha256": "522935d4392ec9674fab60b239b5495992c6a93e4deb65113a216b6f5451ccd4",
-  "bundleSha256": "39d7da4bf82b25577b745cee2947472b5215577038988cd47aaa2771bc4a043b"
+  "sourceRevision": "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
+  "executableSha256": "f7d8d2508f4c757b712ba736579b95d3249b602245136760cd95770cd21d9fec",
+  "bundleSha256": "fe66b5080a0643755ae4267d29cb7ab657237aa50948be8bf920b820950e0c82"
 }

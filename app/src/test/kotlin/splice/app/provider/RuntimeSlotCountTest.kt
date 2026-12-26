@@ -11,10 +11,10 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
-import splice.app.provider.local.RuntimeSlotCount
-import splice.app.provider.local.SlotTables
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
+import splice.diagnostics.probe.RuntimeSlotCount
+import splice.diagnostics.probe.SlotTables
 import splice.upstream.local.LlamaServerSlots
 import splice.upstream.transport.LocalHttp
 import splice.upstream.transport.LocalHttpReply
@@ -48,7 +48,7 @@ class RuntimeSlotCountTest {
             LogSink { logged += it },
             Dispatchers.IO,
         )
-        val count = RuntimeSlotCount("bonsai", LlamaServerSlots(URL, http), background)
+        val count = RuntimeSlotCount("boreal", LlamaServerSlots(URL, http), background)
         try {
             assertTimeoutPreemptively(Duration.ofSeconds(30)) { assertNull(count.read(), "not known yet: unpinned") }
         } finally {
@@ -73,7 +73,7 @@ class RuntimeSlotCountTest {
         )
         var now = 0L
         val http = LocalHttp { _, _, _ -> replies.removeFirst() }
-        val count = RuntimeSlotCount("bonsai", LlamaServerSlots(URL, http), inline, ElapsedClock { now })
+        val count = RuntimeSlotCount("boreal", LlamaServerSlots(URL, http), inline, ElapsedClock { now })
 
         assertEquals(4, count.read())
         assertEquals(4, count.read(), "fresh: no second read")
@@ -86,10 +86,10 @@ class RuntimeSlotCountTest {
 
         assertEquals(
             listOf(
-                "[bonsai] slot affinity: the runtime runs 4 slots; each conversation keeps its own\n",
-                "[bonsai] slot affinity paused: http://127.0.0.1:8099/props answered HTTP 401 without a slot " +
+                "[boreal] slot affinity: the runtime runs 4 slots; each conversation keeps its own\n",
+                "[boreal] slot affinity paused: http://127.0.0.1:8099/props answered HTTP 401 without a slot " +
                     "count; turns go out unpinned until it answers with a slot count\n",
-                "[bonsai] slot affinity: the runtime runs 2 slots; each conversation keeps its own\n",
+                "[boreal] slot affinity: the runtime runs 2 slots; each conversation keeps its own\n",
             ),
             logged,
         )
@@ -102,13 +102,13 @@ class RuntimeSlotCountTest {
     fun `every head on one runtime shares one table, and a reload finds it again`() {
         val tables = SlotTables(inline)
         val http = LocalHttp { _, _, _ -> LocalHttpReply(200, """{"total_slots":2}""") }
-        val headA = tables.forRuntime("bonsai", URL, null, http)
-        val headB = tables.forRuntime("bonsai-fast", "$URL/", null, http)
+        val headA = tables.forRuntime("boreal", URL, null, http)
+        val headB = tables.forRuntime("boreal-fast", "$URL/", null, http)
 
         assertSame(headA, headB)
         assertNotEquals(headA.lease("conv-a")!!.slot, headB.lease("conv-b")!!.slot)
         assertNotSame(headA, tables.forRuntime("other", "http://127.0.0.1:8100/v1", null, http))
-        assertNotSame(headA, tables.forRuntime("bonsai", URL, "rotated-key", http), "a new bearer, a new reader")
+        assertNotSame(headA, tables.forRuntime("boreal", URL, "rotated-key", http), "a new bearer, a new reader")
     }
 }
 

@@ -24,6 +24,8 @@ import splice.core.testing.TestPorts
 import splice.core.topology.ServerTeams
 import splice.core.topology.ServerTelemetry
 import splice.server.keys.KeyImport
+import splice.server.profile.ServerKeys
+import splice.server.profile.ServerPeople
 import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
 import java.net.URI
@@ -247,7 +249,7 @@ internal class ServerTelemetryRelayTest {
         val hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(key.encodeToByteArray()))
         val imported = KeyImport("docs-bot", prefix, hash)
         checkNotNull(ServerKeys(dir.resolve("keys.json"), Dispatchers.IO).importKey(imported))
-        ServerPeople(dir.resolve("people.json"), Dispatchers.IO).set("docs-bot", PersonSettings(team = "docs"))
+        ServerPeople(dir.resolve("people.json"), Dispatchers.IO).set("docs-bot") { it.copy(team = "docs") }
         open(lanes = laneConfig.replace("\"main\"", "\"$key\""), existingKey = key)
         val expected = mapOf("splice.person" to "docs-bot", "splice.team" to "docs")
         val headers = listOf("X-Splice-Lane-Branch" to key)

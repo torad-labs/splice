@@ -36,7 +36,7 @@
 package splice.client.transcript
 
 import splice.client.Keys
-import splice.core.util.PathProbe
+import splice.storage.io.PathProbe
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit

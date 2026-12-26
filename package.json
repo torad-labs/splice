@@ -1,7 +1,7 @@
 {
   "name": "splice",
   "private": true,
-  "version": "0.7.3",
+  "version": "0.8.0",
   "engines": {
     "node": ">=24"
   },
@@ -33,14 +33,15 @@
     "promote": "bun tools/release promote"
   },
   "devDependencies": {
-    "@ast-grep/cli": "0.51.3",
+    "@ast-grep/cli": "0.51.4",
     "@grpc/grpc-js": "1.14.7",
     "@grpc/proto-loader": "0.8.1",
-    "@playwright/test": "1.65.1",
+    "@playwright/test": "1.66.0",
     "@types/bun": "^1.4.5",
     "@typescript/native": "npm:typescript@^7.0.2",
     "@xterm/headless": "6.0.0",
-    "typescript": "^6.0.3"
+    "typescript": "^6.0.3",
+    "web-tree-sitter": "0.27.2"
   },
   "trustedDependencies": [
     "@ast-grep/cli"

@@ -13,7 +13,7 @@ import splice.http.JsonReply
 import splice.sessions.http.NO_TERMINAL_TO_DRIVE
 import splice.sessions.http.Refusal
 import splice.sessions.http.Refusals
-import splice.sessions.http.StartCommand
+import splice.sessions.http.teams.StartCommand
 import java.nio.file.Path
 import java.util.UUID
 

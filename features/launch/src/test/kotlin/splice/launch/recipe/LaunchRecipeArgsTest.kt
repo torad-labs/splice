@@ -151,6 +151,13 @@ class LaunchRecipeArgsTest {
     }
 
     @Test
+    fun `a relaunch drops the script mod's words, and keeps a plugin folder and allowed tools of the person's own`() {
+        val given = listOf("--allowedTools=Read", "--plugin-dir=/home/p/mod", "-n", "probe")
+        val started = ScriptModWords(state).words + listOf("--settings", MARK) + given
+        assertEquals(given, LaunchRecipeArgs.callerArgs(started, state, wrapped = true))
+    }
+
+    @Test
     fun `a file or an inline config of the person's own is never dropped, and keeps its flag`() {
         val own = state.resolve("own-mcp-door.json").toString()
         val mine = """{"mcpServers":{"splice-peers":{"type":"stdio","command":"/x"},"docs":{"type":"stdio"}}}"""
@@ -241,7 +248,6 @@ class LaunchRecipeArgsTest {
         claudeBinary = "claude",
         envReader = EnvReader { null },
         settingsDir = state.resolve(DOOR_SETTINGS_DIR),
-        ownMcp = OwnMcpNow { null },
     )
 
     private fun hookEntry(matcher: String, command: String): JsonObject = buildJsonObject {

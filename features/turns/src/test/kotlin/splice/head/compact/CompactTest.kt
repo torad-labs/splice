@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.parse.AnthropicParse
-import splice.core.util.AsyncFileIo
+import splice.storage.io.AsyncFileIo
 import java.nio.file.Path
 
 private fun body(json: String) = AnthropicParse.parseAnthropicBody(json).typed
@@ -120,9 +120,9 @@ class CompactTest {
     @Test
     fun `compact stats jsonl round-trip with outcome grouping`(@TempDir tmp: Path) {
         val stats = CompactStats(tmp.resolve("claudex-compact-stats.jsonl"), clock = { 7L })
-        stats.record(mapOf("outcome" to "model_text", "chars" to 120, "ms" to 900L))
-        stats.record(mapOf("outcome" to "model_text", "chars" to 80))
-        stats.record(mapOf("outcome" to "empty_model", "error" to "api_error"))
+        stats.record(CompactOutcome(outcome = "model_text", elapsedMs = 900L, chars = 120))
+        stats.record(CompactOutcome(outcome = "model_text", chars = 80))
+        stats.record(CompactOutcome(outcome = "empty_model", error = "api_error"))
         assertTrue(AsyncFileIo.drain())
         val summary = stats.read(tailN = 2)
         assertEquals(3, summary.total)
@@ -140,11 +140,11 @@ class CompactTest {
         val now = 100 * day
         var t = now - 10 * day
         val stats = CompactStats(tmp.resolve("claudex-compact-stats.jsonl"), clock = { t })
-        stats.record(mapOf("outcome" to "empty_model"))
+        stats.record(CompactOutcome(outcome = "empty_model"))
         t = now - 2 * day
-        stats.record(mapOf("outcome" to "model_text"))
+        stats.record(CompactOutcome(outcome = "model_text"))
         t = now - day
-        stats.record(mapOf("outcome" to "stream_error"))
+        stats.record(CompactOutcome(outcome = "stream_error"))
         t = now
 
         assertTrue(AsyncFileIo.drain())

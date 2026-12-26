@@ -14,6 +14,7 @@ import kotlinx.serialization.Serializable
 import splice.core.GATEWAY_VERSION
 import splice.core.capability.Capability
 import splice.core.client.LAUNCH_OWNER_HEADER
+import splice.core.client.LocalLaunchHeaders
 import splice.core.mode.ModeSetting
 import splice.core.model.ReadableIds
 import splice.core.prompt.SystemPromptMode
@@ -27,6 +28,8 @@ public data class TopologyExtensions(
     val modes: Map<String, ModeSetting> = emptyMap(),
     val mods: ModsConfig = ModsConfig(),
     val desktop: DesktopConfig = DesktopConfig(),
+    /** What this splice started without, in file order (integrations/topology, StartConfig). */
+    val off: List<SwitchedOff> = emptyList(),
 )
 
 /** V4-124: a `[projects."ROOT"]` table — standing instructions for every session whose working
@@ -60,7 +63,31 @@ public enum class Dialect {
 
     @SerialName("anthropic-passthrough")
     ANTHROPIC_PASSTHROUGH,
+    ;
+
+    /** Where a model list this dialect publishes at [url] is asked: an Anthropic list for its largest page. [url]
+     *  stays what a kept list is filed under (ProviderConfig.rosterUrl), and one that already names a limit keeps its
+     *  own. `splice models`, the daemon's discovery and `splice add` all ask by this one rule. */
+    public fun listPage(url: String): String = when {
+        this != ANTHROPIC_PASSTHROUGH || "limit=" in url -> url
+        '?' in url -> "$url&limit=$ANTHROPIC_PAGE_LIMIT"
+        else -> "$url?limit=$ANTHROPIC_PAGE_LIMIT"
+    }
+
+    /** The other name a model this dialect lists as [id] answers to, or null. Anthropic lists a model under its dated
+     *  snapshot ID (`claude-haiku-4-5-20251001`), which its undated ID (`claude-haiku-4-5`) names too, so a row
+     *  declared under the undated one is the listed model, to discovery and to `splice add` alike. */
+    public fun undated(id: String): String? =
+        id.replace(RELEASE_DATE, "").takeIf { this == ANTHROPIC_PASSTHROUGH && it != id }
 }
+
+// why: Anthropic's /v1/models answers 20 rows unless asked for more, so past 20 models the oldest fell off the list;
+// 1000 is the largest page it serves (docs: "Defaults to 20. Ranges from 1 to 1000"). Moved from ModelsProbe on
+// 2026-12-15 so `splice add`, in a module that cannot see the models feature, asks the same page.
+private const val ANTHROPIC_PAGE_LIMIT = 1_000
+
+// A release date at the end of an Anthropic model ID (`-20251001`).
+private val RELEASE_DATE = Regex("-\\d{8}$")
 
 /** Wire spelling of [Dialect]: the @SerialName on the enum, not a second table. */
 public object DialectWires {
@@ -85,6 +112,14 @@ public data class AuthConfig(
 
     /** True for the command scheme — [COMMAND_AUTH_WIRE]: a command the team ships prints the key. */
     public val isCommand: Boolean get() = kind == COMMAND_AUTH_WIRE
+
+    /** No interactive action for key-only or unconfigured external credentials. */
+    public val accountLogin: AccountLogin?
+        get() = if (isCommand && !loginCommand.isNullOrBlank()) {
+            AccountLogin.SINGLE
+        } else {
+            AuthKindRegistry.from(kind)?.accountLogin
+        }
 
     /** The api-key env var a head actually reads: the explicit [env], else the derived
      *  `<KEY>_API_KEY` default the daemon synthesizes. One source for daemon wiring AND the CLI so a
@@ -138,7 +173,7 @@ private val NEVER_FORWARDED: Set<String> = setOf(
     "authorization", "proxy-authorization", "x-api-key", "api-key", "x-goog-api-key", "cookie",
     "host", "content-length", "content-type", "content-encoding", "transfer-encoding", "accept-encoding",
     "connection", "keep-alive", "proxy-connection", "te", "trailer", "upgrade", "via",
-    LAUNCH_OWNER_HEADER,
+    LAUNCH_OWNER_HEADER, splice.core.client.MOD_PROOF_HEADER,
 )
 
 /** A provider's `forward_headers`: the caller's headers, by exact name, that ride on to this provider, on any head and
@@ -149,10 +184,13 @@ public class ForwardHeaders(configured: List<String>) {
         configured.map(String::trim).filter(String::isNotEmpty).distinctBy(String::lowercase)
 
     /** The names that can never ride on, as the table wrote them. A finding at boot, so none is dropped quietly. */
-    public val refused: List<String> get() = names.filter { it.lowercase() in NEVER_FORWARDED }
+    public val refused: List<String> get() = names.filter { forbidden(it) }
 
     /** The names that do ride on, lowercase. */
-    public val carried: List<String> get() = names.map(String::lowercase).filterNot { it in NEVER_FORWARDED }
+    public val carried: List<String> get() = names.map(String::lowercase).filterNot(::forbidden)
+
+    private fun forbidden(name: String): Boolean =
+        name.lowercase() in NEVER_FORWARDED || LocalLaunchHeaders.privateHeader(name)
 
     /** The boot finding for provider [key] when its table names a header that never rides on, so the name refuses boot
      *  with every other finding instead of being dropped while the file reads as if it forwarded it. */

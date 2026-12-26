@@ -1,28 +1,26 @@
 package splice.observability.export
 
 import kotlinx.serialization.json.JsonObject
-import splice.core.perf.export.PerfExportConfig
 import splice.core.perf.observation.PerfAggregatePoint
 import splice.core.perf.observation.PerfAggregateSnapshot
-import splice.core.perf.observation.PerfAggregateSource
 import splice.core.perf.observation.PerfIdentity
+import splice.core.perf.observation.PerfTotalsSource
 import splice.core.util.Cancellables
-import splice.core.util.PerfWorkBudget
-import splice.core.util.PerfWorkPhase
 import splice.core.util.WallClock
+import splice.observability.runtime.PerfWorkPhase
+import splice.storage.io.PerfWorkBudget
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal class ExportEngine(
     private val config: PerfExportConfig,
     private val identity: PerfIdentity,
-    private val source: PerfAggregateSource,
+    private val source: PerfTotalsSource,
     private val queue: ExportQueue,
     private val clock: WallClock,
     private val closed: AtomicBoolean = AtomicBoolean(),
 ) : AutoCloseable {
     private val transport = if (config.enabled) OtlpTransport(config) else null
     private val metricSamplingEnabled = config.prometheus || transport?.metrics != null
-    private val totals = ExportTotals()
     private val traces = ExportTraces()
     private val scrapes = PrometheusScrapes(config.prometheus, clock)
     private val coverage = ExportCoverage()
@@ -51,7 +49,19 @@ internal class ExportEngine(
 
     private fun drainBatch(): Boolean = queueDrainer.drain()
 
-    fun sample(): Boolean = exportWork { !metricSamplingEnabled || sampleEnabled() }
+    /**
+     * Waits for a checkpoint to finish instead of skipping. A skipped sample costs nothing, so the next one lands in
+     * the same spot of the five-second checkpoint cycle and is skipped again: on Dec 17, 2026 the live scrape went
+     * stale for good 25 minutes after start. A sample that runs takes time, which moves the next one past the window.
+     */
+    fun sample(): Boolean {
+        val phase = PerfWorkPhase.awaitExportWork(SAMPLE_PHASE_WAIT_MS)
+        if (phase == null) {
+            metricsStatus.dropped.incrementAndGet()
+            return false
+        }
+        return phase.use { if (closed.get()) false else !metricSamplingEnabled || sampleEnabled() }
+    }
 
     private fun exportWork(work: ExportPhaseWork): Boolean =
         PerfWorkPhase.tryExportWork()?.use { if (closed.get()) false else work.run() } ?: true
@@ -59,27 +69,27 @@ internal class ExportEngine(
     private fun sampleEnabled(): Boolean {
         val lease = PerfWorkBudget.acquire(CONVERSION_BYTES) ?: return sampleBusy()
         return lease.use {
-            val snapshot = snapshot()
+            val snapshot = totals()
             if (snapshot.identity != identity) {
                 metricsStatus.failed.incrementAndGet()
                 if (config.prometheus) scrapes.fail("source_failed")
                 return@use false
             }
-            totals.reconcile(snapshot)
-            val points = totals.points()
-            val scrapeOk = !config.prometheus || scrapes.publish(points, totals)
-            val coverageOk = coverage.update(snapshot.coverage, totals, clock())
+            val points = ExportPoints.of(snapshot.points)
+            val dropped = snapshot.coverage.issues.filter { it.code == SERIES_OVERFLOW }.sumOf { it.count }
+            val scrapeOk = !config.prometheus || scrapes.publish(points, dropped, snapshot.untilMs)
+            val coverageOk = coverage.update(snapshot.coverage, snapshot.untilMs, dropped, clock())
             if (!coverageOk) metricsStatus.dropped.incrementAndGet()
             exportMetrics(points) && scrapeOk && coverageOk
         }
     }
 
-    private fun snapshot(): PerfAggregateSnapshot {
+    private fun totals(): PerfAggregateSnapshot {
         var completed = false
         return Cancellables.withCleanup(
             cleanup = { if (!completed && config.prometheus) scrapes.fail("source_failed") },
         ) {
-            source.snapshot().also { completed = true }
+            source.totals().also { completed = true }
         }
     }
 
@@ -104,7 +114,6 @@ internal class ExportEngine(
         queue.close()
         logsStatus.dropped.addAndGet(logsStatus.pending.getAndSet(0))
         traces.close()
-        totals.close()
         coverage.close()
         scrapes.close()
     }
@@ -114,5 +123,12 @@ private fun interface ExportPhaseWork {
     fun run(): Boolean
 }
 
+// Wait at most four seconds for a checkpoint to release the phase, under the five-second sampling interval, so a
+// long checkpoint costs one sample and never queues the next behind it.
+private const val SAMPLE_PHASE_WAIT_MS = 4_000L
+
 // Reserve 2 MiB for snapshot-to-SDK conversion; contention skips the sample instead of borrowing unbounded memory.
 private const val CONVERSION_BYTES = 2L * 1_024 * 1_024
+
+// The source's count of values left out because its series cap was full; exported as splice_export_dropped_total.
+private const val SERIES_OVERFLOW = "series_overflow"

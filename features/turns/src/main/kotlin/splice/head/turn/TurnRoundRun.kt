@@ -31,7 +31,7 @@ internal class TurnRoundRun(
     private val turnFinish: TurnFinish,
     /** V4-173: the head's opt-in upstream wire tap, null on every head that did not turn it on. */
     private val wireTap: WireTap?,
-    usageStamp: TurnUsageStamp,
+    private val usageStamp: TurnUsageStamp,
     /** The head's client: the waiter and the wall clock its posts retry on, which the turn's rounds take their steps on
      *  too where a drive carries no ledger of its own. */
     private val upstream: UpstreamClient,
@@ -51,7 +51,7 @@ internal class TurnRoundRun(
         // drives this turn is [RoundStrategy]'s decision (HD-24).
         val fold = provider.foldPolicy(drive.meta)
         val reanchor = provider.reanchorPolicy(drive.meta)
-        return RoundStrategy(
+        val rounds = RoundStrategy(
             emitter = drive.emitter,
             runners = RoundRunners(
                 key = provider.key,
@@ -84,8 +84,19 @@ internal class TurnRoundRun(
                 interceptor = drive.roundInterceptor,
                 rawRoundObserved = drive::recordRawRound,
                 postingRow = drive.sourceRow,
+                policy = drive.toolRounds,
             ),
-        ).run(drive.requestBody, fold, reanchor, drive.perf)
+        )
+        var finished = false
+        try {
+            val ending = rounds.run(drive.requestBody, fold, reanchor, drive.perf)
+            finished = ending == null
+            return ending
+        } finally {
+            // Only a finished turn hands TurnFinish an outcome to stamp; the rounds already billed are stamped from
+            // the drive's raw-round total.
+            if (!finished) usageStamp.stampKnown(drive)
+        }
     }
 
     /** The turn's one ledger and waits, which its posts spend from too; a drive built without one keeps a ledger for

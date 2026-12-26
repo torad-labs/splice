@@ -19,6 +19,13 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.topology.ServerForwardAuth
 import splice.server.keys.KeyImport
+import splice.server.profile.BROWSER_SOURCE
+import splice.server.profile.KeyRequest
+import splice.server.profile.KeyVerdict
+import splice.server.profile.SIGNIN_SOURCE
+import splice.server.profile.ServerKeys
+import splice.server.profile.ServerMode
+import splice.server.routes.ServerAnswer
 import java.io.IOException
 import java.net.URI
 import java.net.http.HttpClient

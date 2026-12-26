@@ -7,7 +7,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.perf.HistoryWindow
 import splice.core.perf.KeptHistory
-import splice.core.util.AgedFiles
+import splice.core.topology.LaunchDoor
+import splice.storage.io.AgedFiles
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.ZoneOffset
@@ -44,6 +45,34 @@ class RecordedSessionsTest {
         assertEquals(now - 60_000, ended.process.updatedAt, "its last activity is when it was last heard")
         val kept = Files.readString(dir.resolve("aaaa-1.json"))
         assertEquals(setOf("session_id", "name", "cwd", "head", "last_activity_ms"), keysOf(kept))
+    }
+
+    // Dec 20, 2026: a door session kept only a head, which it has none of, so once gone it read "unknown head".
+    @Test
+    fun `a door session that ended is listed on its door, and survives a restart`() {
+        val door = LaunchDoor("claude", "http://127.0.0.1:3096/door", null)
+        listed = listOf(live("aaaa-1", at = now - 60_000, route = SessionRoute.Door(door)))
+        sessions.list()
+
+        listed = emptyList()
+        val ended = sessions.list().sessions.single()
+
+        assertEquals(SessionRoute.Door(door), ended.route)
+        assertEquals("door", ended.launchedOn)
+        assertEquals(SessionAvailability.GONE, ended.availability)
+    }
+
+    @Test
+    fun `a session resumed on the door, or back on a head, is listed where it last ran once it ends`() {
+        val door = LaunchDoor("claude", "http://127.0.0.1:3096/door", null)
+        val places = listOf(SessionRoute.Head("claude-splice"), SessionRoute.Door(door), SessionRoute.Head("codex"))
+        places.forEachIndexed { i, place ->
+            listed = listOf(live("aaaa-1", at = now - 60_000 + i, route = place))
+            sessions.list()
+            listed = emptyList()
+
+            assertEquals(place, sessions.list().sessions.single().route)
+        }
     }
 
     @Test

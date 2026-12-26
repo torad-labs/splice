@@ -20,10 +20,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.client.Keys
 import splice.core.config.UserHome
+import splice.core.process.LaunchMarker
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
-import splice.sessions.registry.LaunchMarker
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths

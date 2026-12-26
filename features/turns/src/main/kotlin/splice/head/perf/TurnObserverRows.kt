@@ -7,7 +7,10 @@ import splice.core.turn.ObservedUsage
 
 /** Publish only local rows, not the console replay of rows imported from a predecessor. */
 internal object TurnObserverRows {
+    private val lifecycleEnd = TurnLifecycleEnd()
+
     fun complete(perf: TurnPerf, outcome: String, snapshot: PerfSnapshot, stopReason: String? = null) {
+        perf.lifecycle?.let { lifecycleEnd.complete(it, outcome, snapshot.counters) }
         val observed = perf.observed ?: return
         val counts = snapshot.counters
         observed.completed(

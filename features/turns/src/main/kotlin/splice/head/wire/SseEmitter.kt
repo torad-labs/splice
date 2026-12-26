@@ -171,6 +171,15 @@ internal class SseEmitter(
         held = on
     }
 
+    override suspend fun toolInputProgress() {
+        if (!start.hasOpened || held) return
+        val notices = progress.toolInput ?: return
+        if (!notices.due()) return
+        progress.lock.withLock {
+            if (seal.get() == SealState.OPEN && !held) progress.toolInputLocked(voice.toolInput())
+        }
+    }
+
     override suspend fun progress(line: ProgressLine) {
         if (seal.get() != SealState.OPEN) return
         if (held) return
@@ -347,10 +356,12 @@ internal class SseEmitter(
             )
         }
 
-        /** True when the upstream itself ended this message on its output cap: its own message_delta said
-         *  max_tokens. A tool block that was open at that moment is cut, not a call, so the collect path drops
-         *  its unparsed arguments instead of failing the turn as a torn tool (a re-send meets the same cap). */
-        internal fun cutByUpstream(incomplete: Boolean): Boolean = incomplete && nativeReason() == CAP_ENDING
+        /** True when the output cap ended this message: the upstream's own message_delta said max_tokens, or a
+         *  translated dialect reported an incomplete answer that holds no call the client can run. A tool block that
+         *  was open at that moment is cut, not a call, so the collect path drops its unparsed arguments instead of
+         *  failing the turn as a torn tool (a re-send meets the same cap). */
+        internal fun cutAtCap(hasToolUse: Boolean, incomplete: Boolean): Boolean =
+            incomplete && (!hasToolUse || nativeReason() == CAP_ENDING)
 
         internal fun stopFrame(): JsonObject = fields.merge(nativeStop, buildJsonObject { put(TYPE, MESSAGE_STOP) })
 
@@ -401,9 +412,8 @@ internal class SseEmitter(
         // outranks, rides through with the sequence it matched instead of reading as an end_turn. A translated
         // dialect that cut the answer at a stop string itself says which one ([stopped]), and it ends the same way.
         private fun derive(hasToolUse: Boolean, incomplete: Boolean): Ending = when {
-            cutByUpstream(incomplete) -> Ending(CAP_ENDING)
+            cutAtCap(hasToolUse, incomplete) -> Ending(CAP_ENDING)
             hasToolUse -> Ending("tool_use")
-            incomplete -> Ending(CAP_ENDING)
             stopped != null -> Ending(ENDING_SEQUENCE, stopped)
             nativeReason() == ENDING_SEQUENCE ->
                 Ending(ENDING_SEQUENCE, JsonScalars.strIfString(nativeEnding()?.get(ENDING_SEQUENCE)).ifEmpty { null })

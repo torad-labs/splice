@@ -11,19 +11,29 @@ A peak here is the memory high-water mark of the run's own processes (cgroup `me
 
 ## Where gradle runs
 
-With `on-box` or `on-mac` on PATH, the Gradle slot sends runs off-host. Linux uses `on-box` and macOS uses
-`on-mac`; for platform-specific work the slot verifies both the remote OS and architecture. The runner copies the current
-tree, serializes runs in its remote checkout, and needs Bun and JDK 21 there. Pre-push sends the clean pushed
+These runner settings apply to builds, not ordinary feature-branch publication.
+
+A checkout can send its Gradle runs to another machine. Name a runner command in the checkout's git config:
+`git config splice.gradleRunnerLinux <command>` for Linux work, `git config splice.gradleRunnerMacos <command>` for macOS
+work, and optionally `git config splice.gradleRunnerPortable <command>` for platform-agnostic work (each value may
+carry leading arguments, such as `ssh build-host --` or `my-runner --platform linux --`). A runner runs
+its trailing arguments on that platform (`<command> sh -c …`); for platform-specific work the slot verifies both the
+remote OS and architecture. The runner copies the current
+tree, serializes runs in its remote checkout, and needs Bun, Node and JDK 21 there, with access to the package registry
+when the copied tree carries no `node_modules`. Pre-push sends the clean pushed
 commit, not the live checkout. Do not put credentials in the tree you send to a build runner.
 
-A standalone fat-jar build can use either platform (preferring the Mac). Unless you choose otherwise with
-`-Psplice.allPlatforms`, it packs every platform's code-mode engine. The slot streams
-`app/build/libs/app-all.jar` back before releasing the remote checkout and replaces the local jar only after
-the build and transfer succeed. CI and machines without either runner build in place. With a runner installed,
+A standalone fat-jar build can use either platform (using `splice.gradleRunnerPortable` when set, else preferring this
+machine's runner). Unless you choose otherwise with
+`-Psplice.allPlatforms`, it packs every platform's native code-mode host. The slot streams
+`app/build/libs/app-all.jar` back (base64-encoded on stdout so UTF-8 daemon transports preserve every byte) before
+releasing the remote checkout and replaces the local jar only after
+the build and transfer succeed. CI and checkouts that name no runner build in place. A named runner that is not on PATH is missing: nothing builds
+here in its place. With a runner named,
 tasks that need a local path or make an artifact the slot cannot return require an explicit `SPLICE_GRADLE_HERE=1`.
 
-If a tier requires the matching platform and only the other runner is installed, pre-push reports
-`PRE-PUSH: SENT, GRADLE NOT RUN` and leaves that tier to the pull request's checks. An installed runner's failed
+If a tier requires the matching platform and only the other runner is available, pre-push reports
+`PRE-PUSH: SENT, GRADLE NOT RUN` and leaves that tier to the pull request's checks. A named runner's failed
 connection, setup, or Gradle command fails the push; there is no local fallback. A busy runner waits for its
 checkout lock.
 
@@ -32,18 +42,35 @@ one runner. Either platform can judge this exact set. Install the locked Playwri
 (`bunx --no-install playwright install --only-shell chromium` after installing the locked Bun dependencies).
 A missing browser fails the push. In PR CI the browser worker installs Chromium and runs the same browser task.
 
-Pre-push runs commit-reading direct legs locally. It names any other direct checks it leaves to the PR
+Pre-push runs the direct legs that read the commit. On a checkout that names a runner, the ones that need nothing of
+this machine (the ast-grep walls, the no-Python scan, the secret-scan allowlist and the module-law read) go through the
+runner in one job; only a complete result from it is a verdict, so a runner that is missing, ends early or returns an
+unreadable result fails the push and is named as the cause. With no runner named they run here. Pre-push names any other
+direct checks it leaves to the PR
 (`PRE-PUSH: SENT, n CHECK(S) NOT RUN`); Chromium travels with Gradle rather than being deferred.
 
 ## The pre-push gate
 
-The pre-push hook judges the pushed sha in a build tree checked out clean from it (`bun tools/gate hook`). One push
-runs at a time; another seat's push waits for the one ahead of it.
+For a single new or fast-forward feature branch on the canonical Splice repository, Git checks
+the exact tip's subject, history attribution, and changes affecting the secret-scan allowlist.
+The hook checks that the ref still names that tip. It reports **SENT**, not a build pass.
+Open or update the PR: branch publication alone does not start required PR CI. The merge
+candidate gets the diff-selected source checks, compilers, tests and platform jobs there.
+
+Pre-commit keeps the staged Kotlin checks, rule cases, module boundaries and allowlist checks.
+TypeScript's whole-project census runs in CI, not on each edit. For local feedback against
+main, use `bun tools/gate run --since origin/main` on the committed change. The unqualified
+`bun tools/gate run` is the full clean gate and release rehearsal.
+
+Main, production and release refs, tags, other repositories, multiple updates, non-forward
+updates and ambiguous history keep the scoped build gate described below. Its checks run
+in a clean build tree of the pushed commit. Pushes for the same branch can queue behind
+each other; independent worktrees have separate build trees.
 
 | Leg | Unit | Peak | Why |
 |---|---|---|---|
-| Direct legs | Chosen by what changed: gateRules, noPython, prTitle and attribution always; ktlint for changed Kotlin; the gate's own tests, the TypeScript typecheck and the dependency audit for a change under `tools/` | 1.1 GB for the hook and the legs it runs in its own process, with 81 s of CPU across nine legs; at most 245 MB for each Bun check it hands to a process of its own | The typecheck (13 to 33 s, by load) and the gate's tests (17 to 21 s) are the long legs and hold most of it; gateRules takes about 10 s. |
-| Gradle tier | The modules the change reaches, and in `:app` only the test classes it reaches (`tools/gate/src/lib/test-impact.ts`), plus the law suites | 7,025 MB on a push that ran 309 `:app` test classes and the law suites (578 s); 8,973 MB for one pre-push daemon across the pushes it served on Nov 19 | Gradle runs the modules in parallel, so these JVMs overlap: the Gradle daemon (1.5 GB heap cap, about 1.4 GB resident while building), the Kotlin compile daemon (1.5 GB cap, about 1.9 GB resident), the `:app` tests in four JVMs of up to 2 GB each, and the architecture laws' JVM of up to 4 GB. |
+| Direct legs | Chosen by what changed: prTitle and attribution always; gateRules and noPython on matching changes; ktlint for changed Kotlin; the gate's own tests, the TypeScript typecheck and the dependency audit for a change under `tools/` | 1.1 GB for the hook and the legs it runs in its own process, with 81 s of CPU across nine legs; at most 245 MB for each Bun check it hands to a process of its own | The typecheck (13 to 33 s, by load) and the gate's tests (17 to 21 s) are the long legs and hold most of it; gateRules takes about 10 s. |
+| Gradle tier | The modules the change reaches, with unit tests selected as above (`tools/gate/src/lib/test-impact.ts`), plus the law suites | 7,025 MB on a push that ran 309 `:app` test classes and the law suites (578 s); 8,973 MB for one pre-push daemon across the pushes it served on Nov 19 | Gradle runs the modules in parallel, so these JVMs overlap: the Gradle daemon (1.5 GB heap cap, about 1.4 GB resident while building), the Kotlin compile daemon (1.5 GB cap, about 1.9 GB resident), the `:app` tests in four JVMs of up to 2 GB each, and the architecture laws' JVM of up to 4 GB. |
 
 Across 276 pushes, the Gradle tier took 514 s at the median and 1,290 s at the 90th percentile. `:app:test` ran on
 204 of them, for 403 s on average: it is most of the tier whenever it runs, which is why the test-impact selector
@@ -70,4 +97,4 @@ so the two don't stop each other), with Gradle's workers set to the idle cores, 
 
 | Run | Unit | Peak | Why |
 |---|---|---|---|
-| `:app:shadowJar` in a build tree | The app and every module it packs | 1.7 GB, 79 s of CPU, 1 min 54 s | Compiled outputs come from the build cache when the pushed sha was already built, so the run is mostly packing a 214 MB jar. A cold tree compiles every module and costs far more. |
+| `:app:shadowJar` in a build tree | The app and every module it packs | 1.7 GB, 79 s of CPU, 1 min 54 s | Compiled outputs come from the build cache when the pushed sha was already built, so the run is mostly packing a 205 MB jar. A cold tree compiles every module and costs far more. |

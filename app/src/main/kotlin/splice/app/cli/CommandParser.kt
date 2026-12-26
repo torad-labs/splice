@@ -3,8 +3,10 @@
 // sat beside Install because that verb owned the argv-shaped cases.
 package splice.app.cli
 
-import splice.app.cli.status.CONSOLE_NO_BROWSER
-import splice.app.cli.status.CONSOLE_PILOT_USAGE
+import splice.daemonclient.command.END_OF_FLAGS
+import splice.sessions.command.peer.PEER_USAGE
+import splice.setup.status.CONSOLE_NO_BROWSER
+import splice.setup.status.CONSOLE_PILOT_USAGE
 
 /**
  * Builds one [Command] from the full argv — the value half of the verb table.
@@ -30,11 +32,25 @@ internal fun interface CommandFactory {
         override fun invoke(args: Array<String>): Command? = command.takeIf { args.size == 1 }
     }
 
-    /** `install` and `uninstall` take no word. `--all`, the word earlier releases gave their whole run, still reads
-     *  as the bare verb, so an installer, a script or a printed fix that spells it keeps working. */
-    class AloneOrAll(private val command: Command) : CommandFactory {
-        override fun invoke(args: Array<String>): Command? =
-            command.takeIf { args.size == 1 || (args.size == 2 && args[1] == "--all") }
+    /** Only named replacements may move an existing command. */
+    object LinkCommands : CommandFactory {
+        override fun invoke(args: Array<String>): Command? {
+            val flags = args.drop(1)
+            val rest = flags.filterNot { it == "--all" }
+            if (flags.size - rest.size > 1) return null
+            return if (args.first() == "uninstall") {
+                Command.Uninstall(rest.isNotEmpty()).takeIf { rest.isEmpty() || rest == listOf("--keep-claude") }
+            } else {
+                val pairs = rest.chunked(2)
+                Command.Install(pairs.map { it.last() }.toSet()).takeIf { pairs.all(::replacement) }
+            }
+        }
+
+        private fun replacement(pair: List<String>): Boolean =
+            pair.size == 2 && pair.first() == "--replace" && bareName(pair.last())
+
+        private fun bareName(name: String): Boolean =
+            name.isNotBlank() && !name.startsWith("-") && '/' !in name
     }
 }
 
@@ -62,9 +78,6 @@ private val helpFlags = setOf("--help", "-h")
 /** `check-config --fix`: the fix session over every finding, then every warning, on a terminal. */
 internal const val CONFIG_FIX_FLAG = "--fix"
 
-/** Words after `--` are a verb's own text, never flags: `splice console fill e3 -- -h` types "-h" (Oct 16, 2026). */
-internal const val END_OF_FLAGS = "--"
-
 /** Each table entry owns its arguments and factory; help never reaches that factory. */
 private class CommandRegistration(val usage: String, private val factory: CommandFactory) : CommandFactory {
     override fun invoke(args: Array<String>): Command? =
@@ -79,6 +92,17 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
     "version" to CommandRegistration("", CommandFactory.Alone(Command.Version)),
     "--version" to CommandRegistration("", CommandFactory.Alone(Command.Version)),
     "-V" to CommandRegistration("", CommandFactory.Alone(Command.Version)),
+    "target" to CommandRegistration(
+        "--json",
+        CommandFactory { a ->
+            when (a.drop(1)) {
+                listOf("--json") -> TargetCommand()
+                listOf("--lines") -> TargetCommand(lines = true)
+                else -> null
+            }
+        },
+    ),
+    "ensure-launch" to CommandRegistration("", CommandFactory.Alone(EnsureLaunchCommand())),
     "record-launch" to CommandRegistration(
         "<pid> <head> <base-url> <session|login> <hook|other> [<tmux-pane> <tmux-socket>]",
         CommandFactory { a ->
@@ -99,20 +123,13 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
             }
         },
     ),
+    "check-code-mode" to CommandRegistration("", CommandFactory.Alone(Command.CheckCodeMode)),
+    "check-boot" to CommandRegistration("", CommandFactory.Alone(Command.CheckBoot)),
     "listeners" to CommandRegistration("", CommandFactory.Alone(Command.Listeners)),
     "capabilities" to CommandRegistration("", CommandFactory.Alone(Command.Capabilities)),
     "shim-version" to CommandRegistration("", CommandFactory.Alone(Command.ShimVersion)),
     "init" to CommandRegistration("", CommandFactory.Alone(Command.Init)),
-    "offer-seatd-pipe" to CommandRegistration(
-        "[--show]",
-        CommandFactory { a ->
-            when (a.drop(1)) {
-                emptyList<String>() -> Command.OfferSeatdPipe(showOnly = false)
-                listOf("--show") -> Command.OfferSeatdPipe(showOnly = true)
-                else -> null
-            }
-        },
-    ),
+    "install-seatd" to CommandRegistration("", CommandFactory.Alone(Command.InstallSeatd)),
     "offer-desktop" to CommandRegistration(
         "[--show]",
         CommandFactory { a ->
@@ -123,8 +140,8 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
             }
         },
     ),
-    "install" to CommandRegistration("", CommandFactory.AloneOrAll(Command.Install)),
-    "uninstall" to CommandRegistration("", CommandFactory.AloneOrAll(Command.Uninstall)),
+    "install" to CommandRegistration("[--replace <name>]...", CommandFactory.LinkCommands),
+    "uninstall" to CommandRegistration("[--keep-claude]", CommandFactory.LinkCommands),
     // `login [--no-browser | <head> [--label <name> [--discard]] | <server> [--key-stdin]]`: bare `splice login`
     // opens Splice Console's Accounts page (`--no-browser` prints the launch URL instead). `--label` / `--discard`
     // (V4-276) and `--key-stdin` (server mode, F7) apply to explicit head/server logins.
@@ -155,26 +172,22 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
         "<server>",
         CommandFactory { a -> a.getOrNull(1)?.takeIf { a.size == 2 }?.let(Command::Logout) },
     ),
-    // `setup --update` (Nov 23, 2026): the checkup of an install, asking only about what is new. No other word parses.
     "setup" to CommandRegistration(
-        "[--update]",
+        "[--update | --next]",
         CommandFactory { a ->
             when {
                 a.size == 1 -> Command.Setup()
+                a.size == 2 && a[1] == "--next" -> Command.SetupNext
                 a.size == 2 && a[1] == SETUP_UPDATE_FLAG -> Command.Setup(update = true)
                 else -> null
             }
         },
     ),
     "add" to CommandRegistration(
-        "<profile> [--name NAME] [--base-url URL] [--model ID[:WINDOW]]... [--command CMD] " +
-            "[--key provider|new] [--live] [--yes]",
+        "<profile> [--name NAME] [--base-url URL] [--model ID[:WINDOW]]... " +
+            "[--live] [--yes]",
         CommandFactory { a -> Command.Add(a.drop(1)) },
     ),
-    // V4-34 shipped AddModelVerb and Command.AddModel but never reached this table, so `splice
-    // add-model` did not parse and the feature was unreachable from argv — the tests construct the
-    // verb directly, which is exactly the gap a parse table can hide. Wired 2026-09-16.
-    "add-model" to CommandRegistration("", CommandFactory.Alone(Command.AddModel)),
     // 2026-09-22: `splice models [provider]` — the endpoint's own roster beside the declared one.
     "models" to CommandRegistration("[provider] [--all]", CommandFactory { a -> Command.Models(a.drop(1)) }),
     "accounts" to CommandRegistration(
@@ -189,23 +202,25 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
         },
     ),
     "upgrade" to CommandRegistration(
-        "[--to vX.Y.Z] [--wait] [--now] [--rollback]",
+        "[--to vX.Y.Z] [--wait] [--now] [--rollback] [--set-aside] [--unchecked] [--leave-out-broken]",
         CommandFactory { a -> Command.Upgrade(a.drop(1)) },
     ),
     "status" to CommandRegistration("", CommandFactory.Alone(Command.Status)),
     "console" to CommandRegistration(CONSOLE_PILOT_USAGE, CommandFactory { a -> Command.Console(a.drop(1)) }),
     // Kept for the machines that use it. Not in the usage text and not in the docs (Nov 13, 2026).
     "mcp" to CommandRegistration(
-        splice.app.cli.mcp.MCP_SERVICE_USAGE,
+        splice.setup.mcp.MCP_SERVICE_USAGE,
         CommandFactory { a -> Command.Mcp(a.drop(1)) },
     ),
     "restart" to CommandRegistration(
-        "[--wait] [--now]",
+        "[--wait|--now] [--leave-out-broken]",
         CommandFactory { a ->
-            when (a.drop(1)) {
-                emptyList<String>() -> Command.Restart()
-                listOf("--now") -> Command.Restart(now = true)
-                listOf("--wait") -> Command.Restart(wait = true)
+            val args = a.drop(1)
+            val leave = "--leave-out-broken" in args
+            when (args - "--leave-out-broken") {
+                emptyList<String>() -> Command.Restart(leaveOutBroken = leave)
+                listOf("--now") -> Command.Restart(now = true, leaveOutBroken = leave)
+                listOf("--wait") -> Command.Restart(wait = true, leaveOutBroken = leave)
                 else -> null
             }
         },
@@ -268,39 +283,39 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
         CommandFactory { a -> Command.Trace(a.drop(1)) },
     ),
     // Oct 19, 2026: named peers (docs/specs/peer-messaging.md 5); the verb's own words are PeerCommand's to parse.
-    "peer" to CommandRegistration(splice.app.cli.peer.PEER_USAGE, CommandFactory { a -> Command.Peer(a.drop(1)) }),
-    "mod" to CommandRegistration(splice.app.cli.mod.MOD_USAGE, CommandFactory { a -> Command.Mod(a.drop(1)) }),
+    "peer" to CommandRegistration(PEER_USAGE, CommandFactory { a -> Command.Peer(a.drop(1)) }),
+    "mod" to CommandRegistration(splice.mods.command.MOD_USAGE, CommandFactory { a -> Command.Mod(a.drop(1)) }),
     "plugin" to CommandRegistration(
-        splice.app.cli.plugin.PLUGIN_USAGE,
+        splice.launch.plugin.PLUGIN_USAGE,
         CommandFactory { a -> Command.Plugin(a.drop(1)) },
     ),
     // Nov 15, 2026: server mode (docs/specs/server-mode.md); its nouns and verbs are its command's to parse.
     "server" to CommandRegistration(
-        splice.app.cli.server.SERVER_USAGE,
+        splice.server.command.SERVER_USAGE,
         CommandFactory { a -> Command.Server(a.drop(1)) },
     ),
     // Oct 24, 2026: LAN share (docs/specs/lan-share.md); each verb's own words are its command's to parse.
-    "share" to CommandRegistration(splice.app.cli.share.SHARE_USAGE, CommandFactory { a -> Command.Share(a.drop(1)) }),
+    "share" to CommandRegistration(splice.share.command.SHARE_USAGE, CommandFactory { a -> Command.Share(a.drop(1)) }),
     // Nov 16, 2026: Claude Desktop's Code tab (docs/specs/desktop-door.md); its verbs are its command's to parse.
     "desktop" to CommandRegistration(
-        splice.app.cli.desktop.DESKTOP_USAGE,
+        splice.setup.desktop.DESKTOP_USAGE,
         CommandFactory { a -> Command.Desktop(a.drop(1)) },
     ),
     "launch" to CommandRegistration(
-        splice.app.cli.launch.LAUNCH_USAGE,
+        splice.sessions.command.launch.LAUNCH_USAGE,
         CommandFactory { a -> Command.Launch(a.drop(1)) },
     ),
     "session" to CommandRegistration(
-        splice.app.cli.session.SESSION_USAGE,
+        splice.sessions.command.seat.SESSION_USAGE,
         CommandFactory { a -> Command.Session(a.drop(1)) },
     ),
     // Nov 17, 2026: the lane the terminal's `claude` runs on (docs/specs/door-default.md).
     "claude" to CommandRegistration(
-        splice.app.cli.claude.CLAUDE_USAGE,
+        splice.setup.claude.CLAUDE_USAGE,
         CommandFactory { a -> Command.Claude(a.drop(1)) },
     ),
     "remote" to CommandRegistration(
-        splice.app.cli.share.REMOTE_USAGE,
+        splice.share.command.REMOTE_USAGE,
         CommandFactory { a -> Command.Remote(a.drop(1)) },
     ),
 )

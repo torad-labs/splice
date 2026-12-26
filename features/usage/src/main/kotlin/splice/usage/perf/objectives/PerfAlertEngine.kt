@@ -5,12 +5,12 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.perf.OutcomeTag
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.query.PerfQueryService
 import java.util.concurrent.locks.ReentrantLock
 
 /** Blocking local evaluation only; the host schedules it on a bounded I/O lane, never inference or Netty. */
-public class PerfAlertEngine(
+public class PerfAlertEngine internal constructor(
     private val query: PerfQueryService,
     private val store: PerfObjectiveStore,
     private val delivery: PerfAlertDelivery,

@@ -17,7 +17,9 @@
 
 ## The gates
 
-Run before opening a PR — these are the same checks CI runs:
+Push the feature branch and open a PR. The push checks publication policy, not build success.
+Required PR CI checks the merge candidate. For local feedback on your committed diff, run
+`bun tools/gate run --since origin/main`. The commands below are for focused diagnosis or a full rehearsal, not a checklist to repeat before pushing:
 
 ```bash
 bun install --frozen-lockfile
@@ -129,7 +131,12 @@ The `prod` branch is the release line, and **merging the `main -> prod` PR publi
    `release accept` also runs the end-to-end provider sign-in check (`bun tools/e2e signin`) over the
    accepted jar before installation rehearsal, so any broken sign-in fails both `release.yml` and
    `bun tools/release beta`. Run it alone with `bun tools/e2e signin [--kind <kind>] [--jar <path>]`,
-   or run a local install gated by the same check with `bun tools/release local [--jar <path>]`.
+   or run a local install gated by the same check with `bun tools/release local [--jar <path>]`. The check
+   starts a browser and a daemon per provider, several minutes of load, so on a machine someone is using run it
+   elsewhere with `--json <file>` and install with `--signin-report <file>`: the report has to be about that very
+   jar and show every provider passing. That machine needs Chromium (`bunx --bun --no-install playwright install
+   --only-shell chromium`, or a Chrome named in `SCREEN_REVIEW_BROWSER`) and cores to spare: each sign-in waits
+   seconds, not minutes, for its daemon and page.
 
 ### Betas
 

@@ -16,12 +16,11 @@
  *    iter(v)          for x in v       dict -> keys, str -> characters, else TypeError
  *    hashKey(v)       hash(v) for set/dict membership: 1 == 1.0 == True, unhashable -> TypeError
  *
- *  It also carries the Python exception hierarchy (by the NAMES receipts record), a unittest-shaped
- *  runner whose per-test lines match CPython's `unittest -v` runner, and an argparse subset.
+ *  It also carries the Python exception hierarchy (by the NAMES receipts record) and an argparse
+ *  subset. tools/e2e/test/python-compat-values.test.ts pins the semantics with golden cases.
  */
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { constants as osConstants } from "node:os";
-import { recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import { isPyNum, isPyObj, type PyObj, type PyValue } from "./python-json.ts";
 
 // ---------------------------------------------------------------------------------------------
@@ -31,8 +30,8 @@ import { isPyNum, isPyObj, type PyObj, type PyValue } from "./python-json.ts";
 // ---------------------------------------------------------------------------------------------
 
 export class PyException extends Error {
-  constructor(message = "") {
-    super(message);
+  constructor(message = "", options?: ErrorOptions) {
+    super(message, options);
     this.name = new.target.name;
   }
 }
@@ -42,10 +41,12 @@ export class AttributeError extends PyException {}
 export class IndexError extends PyException {}
 export class StopIteration extends PyException {}
 export class AssertionError extends PyException {}
+export class KeyboardInterrupt extends PyException {}
 export class OSError extends PyException {
   errno: number | null = null;
 }
 export class FileNotFoundError extends OSError {}
+export class ProcessLookupError extends OSError {}
 export class FileExistsError extends OSError {}
 export class PermissionError extends OSError {}
 export class IsADirectoryError extends OSError {}
@@ -392,80 +393,6 @@ export function popen(argv: string[], opts: { env: Record<string, string>; cwd: 
       });
     },
   };
-}
-
-// ---------------------------------------------------------------------------------------------
-// The TestCase assertions. unittest's own runner lived here until restructure PR 5 turned the
-// code-mode suites into `bun test` files: bun reports the results now, and only the ASSERTIONS
-// still have to be Python's, because what they compare is the tagged Python tree.
-// ---------------------------------------------------------------------------------------------
-
-/** The TestCase assertions these suites use. Equality is Python == over the tagged tree; plain JS
- *  values compare structurally. */
-export const check = {
-  equal(expected: unknown, actual: unknown, msg?: string): void {
-    if (!deepEq(expected, actual)) {
-      throw new AssertionError(msg ?? `${show(expected)} != ${show(actual)}`);
-    }
-  },
-  true(v: unknown, msg?: string): void {
-    if (!jsTruthy(v)) throw new AssertionError(msg ?? `${show(v)} is not true`);
-  },
-  false(v: unknown, msg?: string): void {
-    if (jsTruthy(v)) throw new AssertionError(msg ?? `${show(v)} is not false`);
-  },
-  in(needle: string, hay: string): void {
-    if (!hay.includes(needle)) throw new AssertionError(`${pyRepr(needle)} not found in ${pyRepr(hay)}`);
-  },
-  notIn(needle: string, hay: string): void {
-    if (hay.includes(needle)) throw new AssertionError(`${pyRepr(needle)} unexpectedly found in ${pyRepr(hay)}`);
-  },
-  isNone(v: unknown): void {
-    if (v !== null && v !== undefined) throw new AssertionError(`${show(v)} is not None`);
-  },
-  isNotNone(v: unknown): void {
-    if (v === null || v === undefined) throw new AssertionError("unexpectedly None");
-  },
-  async raises(cls: (e: unknown) => boolean, fn: () => unknown, pattern?: RegExp): Promise<void> {
-    try {
-      await fn();
-    } catch (e) {
-      if (!cls(e)) throw e;
-      if (pattern && !pattern.test((e as Error).message)) {
-        throw new AssertionError(`${pyRepr(String(pattern.source))} does not match ${pyRepr((e as Error).message)}`);
-      }
-      return;
-    }
-    throw new AssertionError("exception not raised");
-  },
-};
-function jsTruthy(v: unknown): boolean {
-  if (typeof v === "object" && v !== null && (isPyNum(v) || isPyObj(v) || Array.isArray(v))) return truthy(v as PyValue);
-  return Boolean(v);
-}
-function isTagged(v: unknown): boolean {
-  return v === null || typeof v === "string" || typeof v === "boolean" || isPyNum(v) || isPyObj(v) || Array.isArray(v);
-}
-function deepEq(a: unknown, b: unknown): boolean {
-  if (typeof a === "number" && isPyNum(b)) return Number((b as { __pyNum: string }).__pyNum) === a && !(b as { isFloat: boolean }).isFloat;
-  if (typeof b === "number" && isPyNum(a)) return deepEq(b, a);
-  if (isTagged(a) && isTagged(b) && (isPyNum(a) || isPyObj(a) || isPyNum(b) || isPyObj(b))) return pyEq(a as PyValue, b as PyValue);
-  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => deepEq(x, b[i]));
-  if (a instanceof Set && b instanceof Set) return a.size === b.size && [...a].every((x) => b.has(x));
-  if (typeof a === "object" && a !== null && typeof b === "object" && b !== null) {
-    const ka = Object.keys(a);
-    const kb = Object.keys(b);
-    return ka.length === kb.length && ka.every((k) => deepEq((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
-  }
-  return a === b;
-}
-function show(v: unknown): string {
-  try {
-    return JSON.stringify(v, (_k, x) => (typeof x === "bigint" ? x.toString() : x instanceof Set ? [...x] : x));
-  } catch (err) {
-    recordHandledError("e2e.python-values.show-stringify", err);
-    return String(v);
-  }
 }
 
 // ---------------------------------------------------------------------------------------------

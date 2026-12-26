@@ -1,25 +1,3 @@
-// The daemon-lifecycle ports of [ConsolePorts]: the upgrade status, its check and its run, whether systemd owns this
-// daemon, and the replacement of its management key. Moved out of ConsolePorts.kt (concentration, Oct 12): they are one
-// subject, the daemon's own version, restart and key, and they were the only reason ConsolePorts named
-// splice.lifecycle.
-//
-// Key rotation (Oct 26, 2026): [KeyRotation], the daemon's half of `splice rotate-key`, sits beside the port that holds
-// it (concentration, Oct 26: a file of its own lightened splice.app.control's median under its neighbours). A
-// management key that was shown somewhere it should not have been is replaced while the daemon runs, and no running
-// session is stranded by it:
-//
-//   1. The key is replaced in memory and on disk (MgmtKey.replace). Every holder reads it per request: the control
-//      guard, the console key, and each head's tokens (HeadDeps.HeadTokens). The old key, and the turn key made from
-//      it, open nothing from this moment.
-//   2. The turn-key header file is rewritten. A session splice launched reads its turn key from it through Claude
-//      Code's apiKeyHelper, which Claude Code runs again after a 401 before it sends the same request again, so the
-//      session's next turn goes through on its own head. Its status line and hooks read the same file.
-//   3. The MCP access key bound to the old key is revoked and a new one published (McpAccessKey). A session that holds
-//      the old one reaches its hosted MCP servers again once it is relaunched.
-//   4. The pages an older `splice console` and the removed `splice dashboard` left in the state folder are deleted:
-//      each sends a browser to an address that carries the old key.
-//
-// The answer is paths and words. No key is in it, and none is logged.
 package splice.app.control
 
 import kotlinx.serialization.json.JsonObject
@@ -28,11 +6,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.client.mcp.McpAccessKey
-import splice.core.config.CONSOLE_LAUNCH_PAGE
-import splice.core.config.DASHBOARD_PAGE
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
-import splice.core.config.TurnKey
 import splice.core.head.TurnRouteLifetime
 import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
@@ -43,46 +16,26 @@ import splice.lifecycle.restart.ShutdownDaemon
 import splice.lifecycle.upgrade.UpgradeChecks
 import splice.lifecycle.upgrade.UpgradeRuns
 import splice.lifecycle.upgrade.UpgradeStatus
+import splice.setup.auth.HEADER_WRITTEN
+import splice.setup.auth.MCP_REPLACED
+import splice.setup.auth.RETIRED_KEPT
+import splice.storage.config.CONSOLE_LAUNCH_PAGE
+import splice.storage.config.DASHBOARD_PAGE
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.config.TurnKey
 import java.io.IOException
 import java.nio.file.Files
 
-// The words of the rotation's answer that `splice rotate-key` reads (RotateKeyCommand).
-internal const val HEADER_WRITTEN = "written"
-internal const val MCP_REPLACED = "replaced"
-internal const val RETIRED_KEPT = "kept"
-
-/** The upgrade and restart ports, kept to [ConsolePorts]' discipline: each is assigned by ConsoleWiring after the
- *  server is constructed, read at CALL time through a lambda, and NULL MEANS UNWIRED, answered with a named 5xx. */
-internal class LifecyclePorts {
-    /** V4-127: the upgrade status GET /api/upgrade reports. Null answers a named 503, never "nothing to upgrade". */
-    var upgrade: UpgradeStatus? = null
-
-    /** The Version card's "Check": the snapshot GET /api/upgrade/check reports and the read POST makes. Null answers a named 503. */
-    var upgradeChecks: UpgradeChecks? = null
-
-    /** V4-220 item 4: `splice upgrade` as the console starts it, and the run it reports. Null answers
-     *  a named 503 on POST /api/upgrade and GET /api/upgrade/run, never a run that never started. */
-    var upgradeRuns: UpgradeRuns? = null
-
-    /** V4-137: whether systemd owns this daemon. A supervised daemon drains into its unit; an unsupervised one
-     *  arms a detached successor before draining.
-     *
-     *  NULL IS NOT "ASSUME SUPERVISED". The route refuses an unwired probe: choosing the unit for a
-     *  daemon started by hand would drain it without a successor. */
-    var supervised: DaemonSupervised? = null
-
-    /** Key rotation (Oct 26, 2026): `splice rotate-key`'s replacement of the management key. Null answers a named
-     *  503, and the key stays as it was. */
-    var keyRotation: KeyRotation? = null
-
-    /** #523: what this daemon can do when its launcher runs daemons side by side, assigned only there. Null answers
-     *  POST /api/daemon/retire with a named 503, so the daemon that asked starts the way a restart always has, and
-     *  leaves a restart this daemon takes on as the drain it always was. */
-    var handOver: HandOver? = null
-
-    /** The routes the gateway serves for each provider: a restart waits for their turns and compactions as for a
-     *  head's, and the heads route lists them beside the heads, so `splice upgrade` sees them. Null serves none. */
-    var gatewayRoutes: GatewayRoutes? = null
+internal interface LifecyclePorts {
+    val upgrade: UpgradeStatus?
+    val upgradeChecks: UpgradeChecks?
+    val upgradeRuns: UpgradeRuns?
+    val supervised: DaemonSupervised?
+    val keyRotation: KeyRotation?
+    val handOver: HandOver?
+    val gatewayRoutes: GatewayRoutes?
+    val successor: splice.lifecycle.restart.DaemonSuccessor?
 
     /** True when this daemon runs under systemd AND its launcher supervises side-by-side hand-overs. */
     fun handsOver(): Boolean = supervised?.invoke() == true && handOver != null
@@ -185,3 +138,14 @@ internal class KeyRotation(
         "MCP state requires owner-only filesystem permissions"
     }
 }
+
+internal data class LifecyclePortsWiring(
+    override val upgrade: UpgradeStatus,
+    override val upgradeChecks: UpgradeChecks,
+    override val upgradeRuns: UpgradeRuns,
+    override val supervised: DaemonSupervised,
+    override val keyRotation: KeyRotation,
+    override val handOver: HandOver? = null,
+    override val gatewayRoutes: GatewayRoutes?,
+    override val successor: splice.lifecycle.restart.DaemonSuccessor,
+) : LifecyclePorts

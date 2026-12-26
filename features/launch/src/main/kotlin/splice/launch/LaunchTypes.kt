@@ -13,12 +13,13 @@ import kotlinx.serialization.json.put
 import splice.client.ClaudePolicy
 import splice.client.SessionHelpers
 import splice.client.login.TokenCaptureSpec
-import splice.core.config.LAUNCH_PROOF_HEADER
-import splice.core.config.TurnKey
+import splice.core.client.LAUNCH_PROOF_HEADER
 import splice.core.model.CLAUDE_CODE_ONE_MILLION
 import splice.core.model.ClientSpelling
 import splice.core.model.ModelCatalog
 import splice.core.util.JsonScalars
+import splice.launch.recipe.LaunchChoices
+import splice.storage.config.TurnKey
 import java.nio.file.Path
 
 /** The key a /model picker row names its model under. */
@@ -271,7 +272,8 @@ public data class LaunchGateway(
      *  Claude Code's 600s default gave up — every compaction over ten minutes ended as client_abort
      *  with the summary still streaming, and the ones that survived had 20-100s to spare. */
     val apiTimeoutMs: Long,
-    val statuslineCommand: String, // per-head statusline command (…/statusline/<head>)
+    // per-head statusline command (…/statusline/<head>); empty for a command on a team's server, which serves none
+    val statuslineCommand: String,
     /**
      * TRUE for a client-auth head: the client keeps its OWN Anthropic credentials and its own
      * /login (campaign claude-head). Every other head serves a FOREIGN vendor, so the recipe must
@@ -324,5 +326,5 @@ public sealed class LaunchOutcome {
     public data class Ready(val recipe: LaunchRecipe) : LaunchOutcome()
 
     /** The launch must not run: [reason] says why, in words the operator can act on. */
-    public data class Refused(val reason: String) : LaunchOutcome()
+    public data class Refused(val reason: String, val choices: LaunchChoices? = null) : LaunchOutcome()
 }

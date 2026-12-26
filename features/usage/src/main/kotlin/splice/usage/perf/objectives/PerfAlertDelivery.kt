@@ -3,7 +3,7 @@ package splice.usage.perf.objectives
 import kotlinx.serialization.json.JsonObject
 
 /** Nonblocking bounded queue acceptance. True never implies the destination received the event. */
-public fun interface PerfAlertDelivery {
+internal fun interface PerfAlertDelivery {
     public fun enqueue(event: JsonObject): Boolean
 
     /** Actual completed attempt: delivered, failed, disabled; null means accepted but completion unknown. */

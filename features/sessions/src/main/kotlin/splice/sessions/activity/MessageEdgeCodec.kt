@@ -1,8 +1,8 @@
 // NEW: message-edge decoding shared by the retained reader and its parse-count controls.
 package splice.sessions.activity
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import splice.core.json.SpliceJson
 import splice.core.util.JsonScalars
 
 internal const val TO_SESSION_KEY: String = "to_session"
@@ -13,7 +13,7 @@ public fun interface MessageEdgeDecode {
 }
 
 internal class MessageEdgeCodec : MessageEdgeDecode {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     override fun parse(line: String): MessageEdge? {
         // A torn or foreign line is not a message edge.

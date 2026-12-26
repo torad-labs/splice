@@ -19,11 +19,11 @@ internal class RetryEndings {
     /** The failure a post leaves with: [last], the last answer a send failed with, read as [cause] where the engine
      *  named one (a login refused again after its renewal is the login itself, whatever status it wore). A limit
      *  marks its login limited (RateLimitCooldown.limitLeft); a long pushback on a failure waiting can heal marks it
-     *  too, so the turns after this one steer away. With no answer at all, the post was never sent. */
+     *  too. With no answer at all, the post was never sent. */
     fun ended(last: RetryOutcome.Failed?, cause: FailureCause?, state: RetryState, ctx: PostContext): UpstreamFailed {
         val failed = answered(last, cause, state, ctx, Leaving.ENDS)
         val outlasted = cause as? FailureCause.Splice.HoldOutlasted ?: return failed
-        return UpstreamFailed(failed.cause, failed.evidence, failed.layers, failed.planLimit, failed.native, outlasted)
+        return UpstreamFailed(failed.cause, failed.evidence, failed.layers, failed.planLimit, outlasted = outlasted)
     }
 
     /** The failure a post leaves with as the turn moves to another login. As [ended], but a bare limit leaves its
@@ -45,7 +45,7 @@ internal class RetryEndings {
         return UpstreamFailed(cause as? FailureCause.Provider ?: last.cause, last.evidence, layers)
     }
 
-    /** Native passthrough replies keep their wire; translated providers keep the plan's presentation. */
+    /** A limit marks the login it was met on, and the plan window it named rides the ending where the login is held. */
     private fun limitFailure(
         last: RetryOutcome.Failed,
         state: RetryState,
@@ -55,21 +55,21 @@ internal class RetryEndings {
         val limited = last.cause as? FailureCause.Provider.Limited
         val lift = limited?.lift ?: (last.cause as? FailureCause.Provider.NeedsPayment)?.lift ?: Lift.Unstated
         val met = last.planLimit?.metBy(ctx.limits.model)
-        val left = LimitLeft(lift, last.evidence.retryAfterMs, met, last.native, ctx.pooled, limited)
+        val left = LimitLeft(lift, last.evidence.retryAfterMs, met, ctx.pooled, limited)
         val held = when {
             limited?.isBare != true -> state.cooldown.limitLeft(left, ctx.onRetry)
             // The same bare limit on the login the turn moved to: it is neither login's, and neither is marked.
             state.ledger.bareMoves > 0 -> null
             leaving == Leaving.MOVES -> null.also {
                 state.ledger.leftBare {
-                    state.cooldown.observeLimit()
+                    state.cooldown.attributeLimit()
                     state.cooldown.limitLeft(left, ctx.onRetry)
                 }
             }
             else -> state.cooldown.limitLeft(left, ctx.onRetry)
         }
-        val limit = last.planLimit.takeIf { last.native != null || held != null }
-        return UpstreamFailed(last.cause, last.evidence, state.ledger.attempts, planLimit = limit, native = last.native)
+        val limit = last.planLimit.takeIf { held != null }
+        return UpstreamFailed(last.cause, last.evidence, state.ledger.attempts, planLimit = limit)
     }
 
     /** A long pushback on a failure that is not a limit marks the login only once this turn is done with it, and only

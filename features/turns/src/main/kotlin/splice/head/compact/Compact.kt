@@ -9,22 +9,22 @@
 // stat appends are asynchronous best-effort on the bounded process-wide file lane.
 package splice.head.compact
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
-import splice.core.util.AsyncFileIo
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
 import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
-import splice.core.util.JsonlSink
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
+import splice.storage.io.AsyncFileIo
+import splice.storage.io.JsonlSink
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -52,6 +52,42 @@ private const val READ_TAIL_BYTES = 256 * 1024
 // The span the console leads with: what the last week of compactions did, as opposed to the whole tail.
 private const val RECENT_SPAN_MS = 7L * 24 * 60 * 60 * 1000
 
+/** Typed compaction outcome recorded by [CompactStats] and projected by [CompactPayloads]. */
+public data class CompactOutcome(
+    val outcome: String,
+    val elapsedMs: Long? = null,
+    val chars: Int? = null,
+    val error: String? = null,
+    val instructionsSource: String? = null,
+)
+
+/** Single-sourced persisted wire keys shared by [CompactStats] and [CompactPayloads]. */
+internal object CompactWire {
+    const val COMPACT_TS = "ts"
+    const val COMPACT_OUTCOME = "outcome"
+    const val COMPACT_MS = "ms"
+    const val COMPACT_CHARS = "chars"
+    const val COMPACT_ERROR = "error"
+    const val COMPACT_INSTRUCTIONS_SOURCE = "instructions_source"
+    const val COMPACT_STATUS = "status"
+
+    val numericFields: Set<String> = setOf(COMPACT_TS, COMPACT_CHARS, COMPACT_MS, COMPACT_STATUS)
+
+    // CompactionInstructionsRoute permits metadata, never prompt text, including in historical rows.
+    val pollFields: Set<String> = numericFields + setOf(COMPACT_OUTCOME, COMPACT_ERROR, COMPACT_INSTRUCTIONS_SOURCE)
+
+    fun encode(ts: Long, record: CompactOutcome): String = JsonWire.string(
+        buildJsonObject {
+            put(COMPACT_TS, ts)
+            put(COMPACT_OUTCOME, record.outcome)
+            record.elapsedMs?.let { put(COMPACT_MS, it) }
+            record.chars?.let { put(COMPACT_CHARS, it) }
+            record.error?.let { put(COMPACT_ERROR, it) }
+            record.instructionsSource?.let { put(COMPACT_INSTRUCTIONS_SOURCE, it) }
+        },
+    )
+}
+
 public data class CompactStatsSummary(
     val total: Int,
     val byOutcome: Map<String, Int>,
@@ -73,7 +109,7 @@ public class CompactStats(
     // corruption, and the totals below are LOW by it.
     private val skippedLogged = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     // One line per append-failure STREAK (UsageRingFile's latch): a full disk must not firehose the log, and an
     // append that lands ends the streak so the next one is said again.
@@ -82,21 +118,8 @@ public class CompactStats(
     // append is best-effort by design: the turn builds an immutable row and the bounded file lane
     // owns filesystem latency. A row the saturated lane refuses is counted and logged by the lane itself
     // (AsyncFileIo's drop episode); a row whose append fails leaves its trace here.
-    public fun record(fields: Map<String, Any?>) {
-        val row = JsonWire.string(
-            buildJsonObject {
-                put("ts", clock())
-                fields.forEach { (k, v) ->
-                    when (v) {
-                        null -> Unit
-                        is Boolean -> put(k, v)
-                        is Int -> put(k, v)
-                        is Long -> put(k, v)
-                        else -> put(k, v.toString())
-                    }
-                }
-            },
-        )
+    public fun record(outcome: CompactOutcome) {
+        val row = CompactWire.encode(clock(), outcome)
         AsyncFileIo.submit(owner = file) {
             Cancellables.runCatchingCancellable {
                 Files.createDirectories(file.parent)
@@ -157,12 +180,15 @@ public class CompactStats(
     /** The time the counted rows cover and the last seven days among them ([CompactSpan]); null when no
      *  row carries a timestamp, since there is then no span to claim. */
     private fun span(rows: List<JsonObject>): CompactSpan? {
-        val stamped = rows.mapNotNull { row -> (row["ts"] as? JsonPrimitive)?.longOrNull?.let { it to row } }
+        val stamped = rows.mapNotNull { row ->
+            (row[CompactWire.COMPACT_TS] as? JsonPrimitive)?.longOrNull?.let { it to row }
+        }
         if (stamped.isEmpty()) return null
         val since = clock() - RECENT_SPAN_MS
         val recent = stamped.filter { (ts, _) -> ts >= since }.groupingBy { (_, row) -> outcomeOf(row) }.eachCount()
         return CompactSpan(stamped.minOf { it.first }, stamped.maxOf { it.first }, recent)
     }
 
-    private fun outcomeOf(row: JsonObject): String = (row["outcome"] as? JsonPrimitive)?.content ?: "unknown"
+    private fun outcomeOf(row: JsonObject): String =
+        (row[CompactWire.COMPACT_OUTCOME] as? JsonPrimitive)?.content ?: "unknown"
 }

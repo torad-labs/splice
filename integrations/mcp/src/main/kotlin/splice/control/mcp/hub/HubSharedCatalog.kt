@@ -1,7 +1,7 @@
 package splice.control.mcp.hub
 
 import kotlinx.serialization.json.JsonObject
-import splice.client.mcp.McpServerSpec
+import splice.core.mcp.McpServerSpec
 
 /** Reads the current shared declarations' exact retained tuples; it never starts or contacts a holder. */
 internal class HubSharedCatalog(private val listings: HubListings, private val tuple: HubTuple) {

@@ -32,6 +32,11 @@ internal class UserManagerStandIn(private val root: Path) {
         Files.writeString(active, "$name\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND)
     }
 
+    /** Unlike a stop, a failed service and its start-limited sockets are not reactivated by queued requests. */
+    fun fail(names: Set<String>) {
+        Files.write(active, running() - names)
+    }
+
     /** The units the manager reports as active now. */
     fun running(): Set<String> =
         if (Files.exists(active)) Files.readAllLines(active).filter { it.isNotBlank() }.toSet() else emptySet()

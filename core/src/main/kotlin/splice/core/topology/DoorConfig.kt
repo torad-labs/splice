@@ -26,9 +26,9 @@ public data class DoorConfig(
         }
 }
 
-/** One `[door.commands.<name>]`: the provider whose pinned model a session of the command starts on, and whose models
- *  its /model lists ([models] = "head", the default) or the door's whole picker ("door"). An older file names a `head`
- *  in place of the `provider`. */
+/** One `[door.commands.<name>]`: the provider whose pinned model a session of the command starts on. An older file names
+ *  a `head` in place of the `provider`, or says "head" or "door" in [models], which chose between two /model lists
+ *  that are one now: the word is still checked, and changes nothing. */
 @Serializable
 public data class DoorCommandConfig(
     val head: String = "",
@@ -39,9 +39,6 @@ public data class DoorCommandConfig(
      *  `head`, which is read and never rewritten. Null when it names neither. */
     public fun providerKey(heads: Map<String, HeadConfig>): String? =
         provider.ifBlank { heads[head]?.provider.orEmpty() }.ifBlank { null }
-
-    /** True when a session of this command lists the door's whole picker, false for its head's rows alone. */
-    public val listsDoor: Boolean get() = models == DOOR_MODELS_DOOR
 }
 
 /** The [DoorCommandConfig.models] word for the head's own rows, the default. */
@@ -51,7 +48,7 @@ internal const val DOOR_MODELS_HEAD: String = "head"
 internal const val DOOR_MODELS_DOOR: String = "door"
 
 /** Why a `[door.commands.*]` table cannot run: its provider, its word, its name. Each finding names its dotted path. */
-internal class DoorChecks(private val topology: Topology) {
+public class DoorChecks(private val topology: Topology) {
     public fun findings(): List<TopologyFinding> = commandFindings() + aliasFindings()
 
     private fun commandFindings(): List<TopologyFinding> = topology.door.commands.flatMap { (name, command) ->
@@ -65,7 +62,7 @@ internal class DoorChecks(private val topology: Topology) {
         val why = when {
             !prefix.endsWith(ALIAS_END) || prefix == ALIAS_END ->
                 "must end with \"$ALIAS_END\", where the model id starts, after something: claude-ollama-- or zeta--"
-            to !in topology.providers -> "names provider \"$to\", which splice.toml does not declare"
+            !topology.declaresProvider(to) -> "names provider \"$to\", which splice.toml does not declare"
             topology.providers.keys.any { it != to && prefix == GatewaySelectorPrefixes.canonical(it) } ->
                 "is the prefix of another provider's own models, so it cannot name \"$to\""
             else -> null
@@ -84,13 +81,18 @@ internal class DoorChecks(private val topology: Topology) {
 
     private fun providerProblem(provider: String): String? =
         "names a provider splice.toml does not declare; name one of its [providers.*] tables"
-            .takeIf { provider !in topology.providers }
+            .takeIf { !topology.declaresProvider(provider) }
 
-    private fun headProblem(command: DoorCommandConfig): String? = when {
-        command.head.isBlank() -> "names no provider; set provider to the key of a [providers.*] table"
-        topology.heads[command.head] == null ->
-            "names a head splice.toml does not declare; name a provider with provider = \"<provider key>\""
-        else -> null
+    /** A command an older file gives a head has no provider while that head is off, so it goes off with it. */
+    private fun headProblem(command: DoorCommandConfig): String? {
+        val off = topology.switchedOff("heads.${command.head}")
+        return when {
+            command.head.isBlank() -> "names no provider; set provider to the key of a [providers.*] table"
+            off != null -> "its head ${command.head} is off: ${off.reason}"
+            topology.heads[command.head] == null ->
+                "names a head splice.toml does not declare; name a provider with provider = \"<provider key>\""
+            else -> null
+        }
     }
 
     /** A provider that forwards the caller's own Claude login is never on a door command. */

@@ -35,6 +35,7 @@ import splice.core.capability.CapabilityWork
 import splice.core.capability.CapabilityWorker
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
+import splice.core.turn.ToolSurfacePolicyResolver
 import splice.core.turn.WatchdogBudget
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
@@ -43,11 +44,15 @@ import splice.dialect.anthropic.PassthroughProvider
 import splice.dialect.anthropic.PassthroughQuirks
 import splice.harness.agent.AgentToolPort
 import splice.harness.agent.NoAgentTools
+import splice.harness.capabilities.HarnessInputs
+import splice.harness.capabilities.HeadHarness
+import splice.harness.capabilities.WorkerKeys
+import splice.harness.capabilities.WorkerMcpServers
 import splice.harness.hook.ModeHookPort
 import splice.harness.hook.NoModeHooks
 import splice.head.HeadDeps
 import splice.head.HeadServer
-import splice.head.compaction.SessionProjectLookup
+import splice.head.compact.SessionProjectLookup
 import splice.head.headDeps
 import splice.head.port.TurnHarness
 import splice.upstream.Provider
@@ -95,6 +100,9 @@ public data class RigWorkers(
     public val mcpServers: WorkerMcpServers = WorkerMcpServers { _, _ -> emptyMap() },
     public val hooks: ModeHookPort = NoModeHooks,
     public val tools: AgentToolPort = NoAgentTools,
+    public val policyResolver: ToolSurfacePolicyResolver? = null,
+    /** The process the head's daemon is, where a test has a second one. */
+    public val daemon: ProcessHandle = ProcessHandle.current(),
 )
 
 public class CapabilityRig(private val tmp: Path) : AutoCloseable {
@@ -173,19 +181,23 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
             tools = workers.tools,
             hooks = workers.hooks,
         ).takeIf { capabilities.isNotEmpty() || workers.hooks !== NoModeHooks || workers.tools !== NoAgentTools }
-            ?.let { HeadHarness().of(HEAD, it, LogSink { }, ElapsedClock(MonoClock::nowMs)) }
+            ?.let { HeadHarness(daemon = workers.daemon).of(HEAD, it, LogSink { }, ElapsedClock(MonoClock::nowMs)) }
         val server = HeadServer(
             provider = dialect(tuning()),
             listenPort = 0,
-            deps = headDeps(tmp = dir, seams = HeadDeps.HeadSeams(session = sessions(folder, harness))),
+            deps = headDeps(tmp = dir, seams = HeadDeps.HeadSeams(session = sessions(folder, harness, workers))),
         )
         server.start()
         heads[server] = dir
         server
     }
 
-    private fun sessions(folder: Path?, harness: TurnHarness?) =
-        HeadDeps.SessionSeams(sessionProject = SessionProjectLookup { folder }, harness = harness)
+    private fun sessions(folder: Path?, harness: TurnHarness?, workers: RigWorkers) =
+        HeadDeps.SessionSeams(
+            sessionProject = SessionProjectLookup { folder },
+            harness = harness,
+            policyResolver = workers.policyResolver,
+        )
 
     /** The perf rows [head] wrote, oldest first. */
     public fun perfRows(head: HeadServer): List<JsonObject> {

@@ -32,17 +32,18 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.configuration.topology.TopologyStale
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.model.ModelEntry
 import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
-import splice.core.topology.TopologyParse
-import splice.core.topology.TopologyWriter
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.topology.TopologyLoader
+import splice.topology.TopologyParse
+import splice.topology.TopologyWriter
 import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
@@ -93,7 +94,7 @@ class TopologyRoutesTest {
         )
     }
 
-    private fun serve(wired: Boolean, test: suspend (Call) -> Unit) {
+    private fun serve(wired: Boolean, real: Boolean = false, test: suspend (Call) -> Unit) {
         val paths = StatePaths(baseOverride = tmp.resolve("state"))
         val mgmt = MgmtKey(paths)
         // The OS picks the port at start, and it is read back below: no lease-then-bind window.
@@ -104,11 +105,15 @@ class TopologyRoutesTest {
             auth = ControlAuth(mgmtKey = mgmt, log = { }),
         )
         if (wired) {
-            control.ports.topology = TopologyWriter(
+            control.fixture.topology = TopologyWriter(
                 file,
                 file.resolveSibling("backups"),
                 TopologyParse { text ->
-                    texts[text] ?: throw IllegalArgumentException("not a text this test predicted")
+                    if (real) {
+                        TopologyLoader.parse(text)
+                    } else {
+                        texts[text] ?: throw IllegalArgumentException("not a text this test predicted")
+                    }
                 },
             )
         }
@@ -131,6 +136,25 @@ class TopologyRoutesTest {
         } finally {
             client.close()
             control.stop()
+        }
+    }
+
+    @Test
+    fun `only the named unused line can be removed and its backup is identified`() {
+        val original = "[daemon]\ncontrol_port = 3096\nextra_word = true\n"
+        Files.writeString(file, original)
+        serve(wired = true, real = true) { call ->
+            val path = "$ROUTE/remove-lines"
+            val safe = """{"parts":["daemon.extra_word"]}"""
+            val known = """{"parts":["daemon.control_port"]}"""
+            assertEquals(401, call(HttpMethod.Post, safe, false, path).status.value)
+            assertEquals(409, call(HttpMethod.Post, known, true, path).status.value)
+            assertEquals(original, Files.readString(file))
+            val response = call(HttpMethod.Post, safe, true, path)
+            val body = json(response.bodyAsText())
+            assertEquals(200, response.status.value, body.toString())
+            assertEquals(original, Files.readString(Path.of(body.getValue("backup_path").jsonPrimitive.content)))
+            assertEquals("[daemon]\ncontrol_port = 3096\n", Files.readString(file))
         }
     }
 
@@ -163,6 +187,34 @@ class TopologyRoutesTest {
             assertEquals("********", headers.getValue("x-api-key").jsonPrimitive.content)
             assertFalse(reply.bodyAsText().contains(SECRET), "the secret never crosses the wire")
             assertEquals(401, call(HttpMethod.Get, null, false).status.value, "the read is guarded")
+        }
+    }
+
+    @Test
+    fun `the setup vocabulary excludes managed OAuth from API key Responses profiles`() {
+        serve(wired = true) { call ->
+            val body = json(call(HttpMethod.Get, null, true).bodyAsText())
+            val quirks = body.getValue("vocab").jsonObject.getValue("quirks").jsonArray
+            val profile = quirks.single {
+                it.jsonObject["name"]?.jsonPrimitive?.content == "responses_profile"
+            }.jsonObject
+            fun words(key: String) = profile.getValue(key).jsonArray.map { it.jsonPrimitive.content }
+            assertEquals(listOf("openai-responses"), words("dialects"))
+            assertEquals(listOf("openai", "xai"), words("words"))
+            val excluded = words("excluded_auth_kinds")
+            assertTrue(excluded.containsAll(listOf("chatgpt-oauth", "grok-oauth", "muse-oauth")))
+            assertFalse("api-key" in excluded || "command" in excluded)
+        }
+    }
+
+    @Test
+    fun `the setup vocabulary offers the sampling strip to chat and passthrough providers`() {
+        serve(wired = true) { call ->
+            val body = json(call(HttpMethod.Get, null, true).bodyAsText())
+            val strip = body.getValue("vocab").jsonObject.getValue("quirks").jsonArray
+                .single { it.jsonObject["name"]?.jsonPrimitive?.content == "strip_sampling_params" }.jsonObject
+            val dialects = strip.getValue("dialects").jsonArray.map { it.jsonPrimitive.content }
+            assertEquals(listOf("openai-chat", "anthropic-passthrough"), dialects)
         }
     }
 

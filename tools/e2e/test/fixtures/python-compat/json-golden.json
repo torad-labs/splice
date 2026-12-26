@@ -1,0 +1,150 @@
+{
+  "dumps": [
+    {
+      "name": "number_forms_and_big_int",
+      "input": "{\"a\":1,\"b\":1.0,\"c\":1e-5,\"d\":-0.0,\"e\":123456789012345678901234567890,\"f\":1e16,\"g\":1000000000000000.0,\"h\":0.0001,\"i\":1e15,\"j\":5e-324,\"k\":1.7976931348623157e+308}",
+      "expected": "{\"a\": 1, \"b\": 1.0, \"c\": 1e-05, \"d\": -0.0, \"e\": 123456789012345678901234567890, \"f\": 1e+16, \"g\": 1000000000000000.0, \"h\": 0.0001, \"i\": 1000000000000000.0, \"j\": 5e-324, \"k\": 1.7976931348623157e+308}"
+    },
+    {
+      "name": "ensure_ascii_escapes",
+      "input": "[\"é😀\\u0001\\\"\\\\\\b\\f\\n\\r\\t\\u007f\\u0080\"]",
+      "expected": "[\"\\u00e9\\ud83d\\ude00\\u0001\\\"\\\\\\b\\f\\n\\r\\t\\u007f\\u0080\"]"
+    },
+    {
+      "name": "insertion_order_not_js_key_order",
+      "input": "{\"b\":1,\"10\":2,\"2\":3,\"a\":4}",
+      "expected": "{\"b\": 1, \"10\": 2, \"2\": 3, \"a\": 4}"
+    },
+    {
+      "name": "duplicate_keys_last_value_first_position",
+      "input": "{\"a\":1,\"b\":2,\"a\":3}",
+      "expected": "{\"a\": 3, \"b\": 2}"
+    },
+    {
+      "name": "nan_and_infinity",
+      "input": "[NaN, Infinity, -Infinity]",
+      "expected": "[NaN, Infinity, -Infinity]"
+    },
+    {
+      "name": "negative_zero_int_normalizes",
+      "input": "[-0, 0]",
+      "expected": "[0, 0]"
+    },
+    {
+      "name": "lone_surrogate",
+      "input": "\"\\ud800\"",
+      "expected": "\"\\ud800\""
+    }
+  ],
+  "separators": [
+    {
+      "input": "{\"a\": [1, 2], \"b\": {\"c\": 3}}",
+      "itemSep": ",",
+      "keySep": ":",
+      "expected": "{\"a\":[1,2],\"b\":{\"c\":3}}"
+    }
+  ],
+  "indent": {
+    "input": "{\"a\":[1,{\"b\":null}],\"c\":[]}",
+    "expected": "{\n  \"a\": [\n    1,\n    {\n      \"b\": null\n    }\n  ],\n  \"c\": []\n}"
+  },
+  "errors": [
+    {
+      "input": "",
+      "message": "Expecting value: line 1 column 1 (char 0)",
+      "pos": 0
+    },
+    {
+      "input": "{",
+      "message": "Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
+      "pos": 1
+    },
+    {
+      "input": "{\"a\":1,}",
+      "message": "Illegal trailing comma before end of object: line 1 column 7 (char 6)",
+      "pos": 6
+    },
+    {
+      "input": "{\"a\": 01}",
+      "message": "Expecting ',' delimiter: line 1 column 8 (char 7)",
+      "pos": 7
+    },
+    {
+      "input": "\"\\x\"",
+      "message": "Invalid \\escape: line 1 column 2 (char 1)",
+      "pos": 1
+    },
+    {
+      "input": "[1,]",
+      "message": "Illegal trailing comma before end of array: line 1 column 3 (char 2)",
+      "pos": 2
+    },
+    {
+      "input": "{\"a\":1} extra",
+      "message": "Extra data: line 1 column 9 (char 8)",
+      "pos": 8
+    },
+    {
+      "input": "\"unterminated",
+      "message": "Unterminated string starting at: line 1 column 1 (char 0)",
+      "pos": 0
+    },
+    {
+      "input": "\"\\u12\"",
+      "message": "Invalid \\uXXXX escape: line 1 column 3 (char 2)",
+      "pos": 2
+    },
+    {
+      "input": "\"a\nb\"",
+      "message": "Invalid control character at: line 1 column 3 (char 2)",
+      "pos": 2
+    },
+    {
+      "input": "{a:1}",
+      "message": "Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
+      "pos": 1
+    },
+    {
+      "input": "[1 2]",
+      "message": "Expecting ',' delimiter: line 1 column 4 (char 3)",
+      "pos": 3
+    },
+    {
+      "input": "{\"a\" 1}",
+      "message": "Expecting ':' delimiter: line 1 column 6 (char 5)",
+      "pos": 5
+    },
+    {
+      "input": "[\n  1,\n  bad\n]",
+      "message": "Expecting value: line 3 column 3 (char 9)",
+      "pos": 9
+    },
+    {
+      "input": "\"😀\" x",
+      "message": "Extra data: line 1 column 5 (char 4)",
+      "pos": 4
+    },
+    {
+      "input": "﻿{}",
+      "message": "Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)",
+      "pos": 0
+    }
+  ],
+  "loadsBytes": [
+    {
+      "name": "utf8_bom",
+      "hex": "efbbbf7b2261223a20317d",
+      "expected": "{\"a\": 1}"
+    },
+    {
+      "name": "plain_utf8",
+      "hex": "7b2261223a2022c3a9227d",
+      "expected": "{\"a\": \"\\u00e9\"}"
+    },
+    {
+      "name": "invalid_utf8",
+      "hex": "22ff22",
+      "errorName": "UnicodeDecodeError"
+    }
+  ]
+}

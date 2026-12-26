@@ -1,8 +1,8 @@
 package splice.observability.export
 
-import splice.core.perf.export.PerfExportConfig
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import splice.observability.DaemonThreadFactory
 import java.util.concurrent.CancellationException
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -22,9 +22,7 @@ internal class ExportWorker(
     private val workerFailures = AtomicLong()
     private val finalizer = ExportFinalizer(engine, workerFailures)
     private val worker = if (config.enabled || config.prometheus) {
-        Executors.newSingleThreadScheduledExecutor { task ->
-            Executors.defaultThreadFactory().newThread(task).apply { name = "splice-telemetry-export"; isDaemon = true }
-        }
+        Executors.newSingleThreadScheduledExecutor(DaemonThreadFactory("splice-telemetry-export"))
     } else {
         null
     }
@@ -54,8 +52,8 @@ internal class ExportWorker(
         return try {
             Cancellables.runCatchingCancellable {
                 executor.submit<Boolean> {
-                    try { work(ExportWork.TICK, FLUSH_SECONDS) } finally { flushing.set(false) }
-                }.get(FLUSH_SECONDS, TimeUnit.SECONDS)
+                    try { work(ExportWork.TICK, FLUSH_MS) } finally { flushing.set(false) }
+                }.get(FLUSH_MS, TimeUnit.MILLISECONDS)
             }.getOrElse { failure ->
                 HandledFailures.record("observability.exportWorker.flush", failure)
                 workerFailures.incrementAndGet()
@@ -120,7 +118,7 @@ private const val SAMPLE_SECONDS = 5L
 private const val EVENT_BATCH_MS = 250L
 
 // Bound an explicit flush wait to ten seconds even if the collector or export worker stalls.
-private const val FLUSH_SECONDS = 10L
+private const val FLUSH_MS = 10_000L
 
 // Give the final drain and SDK shutdown twenty seconds before interrupting the dedicated export worker.
 private const val CLOSE_MS = 20_000L

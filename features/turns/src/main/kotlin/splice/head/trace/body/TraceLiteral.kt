@@ -1,190 +1,171 @@
-// NEW: exact streaming JSON body-literal encoding, independent of Gear chunk partitioning.
+// NEW: exact JSON body-literal encoding, independent of Gear chunk partitioning.
+// 2026-12-24: it encodes a block of the text at a time into its chunker's buffer, from whichever char a chunk starts
+// at. It streamed the whole literal through the chunker, which could then skip no text but the literal's opening.
 package splice.head.trace.body
 
-import splice.core.memory.HeapCapacityException
-import splice.core.memory.HeapReservations
-import splice.upstream.memory.JvmHeap
-import java.io.OutputStream
+/** The place of a literal's opening quote, one before char 0; the closing quote's is one past the text's last char. */
+internal const val TRACE_LITERAL_OPENS: Int = -1
 
-/** Stream one JSON string literal once; lone surrogate code units remain exact across a truncation boundary. */
-internal object TraceLiteral {
-    /** Encodes [text] from char [from]; from 0 the literal opens with its quote, past it the quote is already out.
-     *  A chunker's [cuts] hear the char each batch of bytes opens at. */
-    fun encode(
-        text: String,
-        sink: OutputStream,
-        heap: HeapReservations = JvmHeap.budget,
-        from: Int = 0,
-        cuts: TraceCuts? = null,
-    ) {
-        val peak = heap.reserve(TRACE_LITERAL_WRITER_BYTES) ?: throw HeapCapacityException()
-        peak.use { Writer(text, sink, cuts).write(from) }
+/** Where a chunk starts or ends in its literal: the [char] whose bytes come next, a quote's place included, and the
+ *  [skip] first bytes of it that the chunk before already holds. */
+internal data class TraceMark(val char: Int, val skip: Int)
+
+/** [text] as the JSON string literal a trace stores, encoded in UTF-8 into [bytes]. A lone surrogate is escaped, so it
+ *  stays exact across a truncation boundary. */
+internal class TraceLiteral(private val text: String, private val bytes: ByteArray) {
+    private val chars = CharArray(TRACE_LITERAL_BLOCK_CHARS)
+    private var count = 0
+
+    /** The place after the last block's text, where the next block starts. */
+    var next: Int = TRACE_LITERAL_OPENS
+        private set
+
+    /** Encodes the block of chars from place [from] on, each quote with the chars beside it, at byte [at], and returns
+     *  the byte after it. Each char gets exactly the bytes [width] counts for it. No block starts on a pair's second
+     *  half, which has no bytes of its own. */
+    fun block(from: Int, at: Int): Int {
+        count = at
+        if (from == TRACE_LITERAL_OPENS) bytes[count++] = '"'.code.toByte()
+        val first = maxOf(from, 0)
+        var end = minOf(text.length, first + chars.size)
+        // A block never ends between a pair's halves, so a half always meets its partner inside one block.
+        if (end < text.length && text[end - 1].isHighSurrogate()) end--
+        text.toCharArray(chars, 0, first, end)
+        encode(end - first)
+        next = end
+        if (end == text.length) {
+            bytes[count++] = '"'.code.toByte()
+            next++
+        }
+        return count
     }
 
-    /** How many bytes char [index] of [text] encodes to; a surrogate pair counts all four at its first half. */
-    fun width(text: String, index: Int): Int {
+    /** How many bytes the char at place [index] encodes to; a surrogate pair counts all four at its first half. */
+    fun width(index: Int): Int {
+        if (index == TRACE_LITERAL_OPENS || index == text.length) return 1
         val char = text[index]
         return when {
-            shortEscape(char) != null -> SHORT_ESCAPE_BYTES
-            needsUnicode(text, index) -> UNICODE_ESCAPE_BYTES
-            char.isLowSurrogate() -> 0
-            char.isHighSurrogate() -> UTF8_PAIR_BYTES
-            char.code < UTF8_ONE_BYTE_LIMIT -> 1
+            char.code < UTF8_ONE_BYTE_LIMIT -> asciiWidth(char.code)
             char.code < UTF8_TWO_BYTE_LIMIT -> 2
-            else -> UTF8_THREE_BYTES
+            !char.isSurrogate() -> UTF8_THREE_BYTES
+            !paired(index) -> UNICODE_ESCAPE_BYTES
+            else -> if (char.isHighSurrogate()) UTF8_PAIR_BYTES else 0
         }
     }
 
-    private fun shortEscape(char: Char): String? = when (char) {
-        '"' -> "\\\""
-        '\\' -> "\\\\"
-        '\n' -> "\\n"
-        '\r' -> "\\r"
-        '\t' -> "\\t"
-        '\b' -> "\\b"
-        '\u000c' -> "\\f"
-        else -> null
+    private fun asciiWidth(code: Int): Int = when (TRACE_ASCII_SPELLINGS[code]) {
+        SPELLED_AS_ITSELF -> 1
+        SPELLED_IN_HEX -> UNICODE_ESCAPE_BYTES
+        else -> 2
     }
 
-    private fun needsUnicode(text: String, index: Int): Boolean {
-        val char = text[index]
-        val orphan = char.isSurrogate() && !paired(text, index)
-        return char < ' ' || orphan
-    }
-
-    private fun paired(text: String, index: Int): Boolean = if (text[index].isHighSurrogate()) {
+    private fun paired(index: Int): Boolean = if (text[index].isHighSurrogate()) {
         index + 1 < text.length && text[index + 1].isLowSurrogate()
     } else {
         index > 0 && text[index - 1].isHighSurrogate()
     }
 
-    /** One pass over the text: chars are copied out a block at a time and encoded straight to UTF-8 bytes, which
-     *  reach the sink a batch at a time. Each char gets exactly the bytes [width] counts for it. */
-    private class Writer(private val text: String, private val sink: OutputStream, private val cuts: TraceCuts?) {
-        private val chars = CharArray(TRACE_LITERAL_BLOCK_CHARS)
-
-        // A batch fills to TRACE_LITERAL_BATCH_BYTES; one more char's escape and the closing quote fit past it.
-        private val batch = ByteArray(TRACE_LITERAL_BATCH_BYTES + UNICODE_ESCAPE_BYTES + 1)
-        private var count = 0
-        private var fed = 0L
-
-        fun write(start: Int) {
-            if (start == 0) batch[count++] = '"'.code.toByte()
-            cuts?.origin(start, count.toLong())
-            var at = start
-            // A start on a pair's second half has no bytes of its own (the first half carried the pair). A UTF-8
-            // encoder writes its replacement '?' for that half alone, and so does this. A resume never starts there.
-            val insidePair = at < text.length && text[at].isLowSurrogate() && paired(text, at)
-            if (insidePair) {
-                batch[count++] = '?'.code.toByte()
-                at++
-            }
-            while (at < text.length) at = block(at)
-            batch[count++] = '"'.code.toByte()
-            flush()
-            sink.flush()
+    /** Encodes the block's first [size] chars. */
+    private fun encode(size: Int) {
+        var k = 0
+        while (k < size) {
+            k = ascii(k, size)
+            if (k < size) k = wide(k, size)
         }
+    }
 
-        /** Encodes the block of chars from [from] and returns where the next block starts. */
-        private fun block(from: Int): Int {
-            var end = minOf(text.length, from + chars.size)
-            // A block never ends between a pair's halves, so a half always meets its partner inside one block.
-            if (end < text.length && text[end - 1].isHighSurrogate()) end--
-            text.toCharArray(chars, 0, from, end)
-            val size = end - from
-            var k = 0
-            while (k < size) {
-                if (count >= TRACE_LITERAL_BATCH_BYTES) next(from + k)
-                val stop = minOf(size, k + TRACE_LITERAL_BATCH_BYTES - count)
-                var n = count
-                while (k < stop && plain(chars[k])) batch[n++] = chars[k++].code.toByte()
+    /** Writes the block's ASCII chars from [k] on, each as itself or its escape, and returns the block index after
+     *  them. */
+    private fun ascii(k: Int, size: Int): Int {
+        var at = k
+        var n = count
+        while (at < size && chars[at].code < UTF8_ONE_BYTE_LIMIT) {
+            val code = chars[at++].code
+            val spelling = TRACE_ASCII_SPELLINGS[code]
+            if (spelling == SPELLED_AS_ITSELF) {
+                bytes[n++] = code.toByte()
+            } else if (spelling == SPELLED_IN_HEX) {
                 count = n
-                if (k < stop) k = special(k, size)
+                unicode(code)
+                n = count
+            } else {
+                bytes[n++] = '\\'.code.toByte()
+                bytes[n++] = spelling
             }
-            return end
         }
+        count = n
+        return at
+    }
 
-        /** One byte with no escape: printable ASCII other than the quote and the backslash. */
-        private fun plain(char: Char): Boolean = char >= ' ' && char < '\u0080' && char != '"' && char != '\\'
+    /** Writes block char [k], which is not ASCII, and returns the block index after it. */
+    private fun wide(k: Int, size: Int): Int {
+        val char = chars[k]
+        when {
+            char.code < UTF8_TWO_BYTE_LIMIT -> utf8(char.code, TRACE_UTF8_TWO_LEAD, 1)
+            !char.isSurrogate() -> utf8(char.code, TRACE_UTF8_THREE_LEAD, 2)
+            else -> return surrogate(k, size)
+        }
+        return k + 1
+    }
 
-        /** Writes block char [k], which is not [plain], and returns the block index after it. */
-        private fun special(k: Int, size: Int): Int {
-            val char = chars[k]
-            when {
-                char.code < UTF8_ONE_BYTE_LIMIT -> escape(char)
-                char.code < UTF8_TWO_BYTE_LIMIT -> utf8(char.code, TRACE_UTF8_TWO_LEAD, 1)
-                !char.isSurrogate() -> utf8(char.code, TRACE_UTF8_THREE_LEAD, 2)
-                else -> return surrogate(k, size)
-            }
+    /** A high half followed by a low half is one code point in four bytes; any other half is escaped alone. */
+    private fun surrogate(k: Int, size: Int): Int {
+        val char = chars[k]
+        val pair = char.isHighSurrogate() && k + 1 < size && chars[k + 1].isLowSurrogate()
+        if (!pair) {
+            unicode(char.code)
             return k + 1
         }
+        utf8(Character.toCodePoint(char, chars[k + 1]), TRACE_UTF8_FOUR_LEAD, TRACE_UTF8_FOUR_TAILS)
+        return k + 2
+    }
 
-        /** A high half followed by a low half is one code point in four bytes; any other half is escaped alone. */
-        private fun surrogate(k: Int, size: Int): Int {
-            val char = chars[k]
-            val pair = char.isHighSurrogate() && k + 1 < size && chars[k + 1].isLowSurrogate()
-            if (!pair) {
-                unicode(char.code)
-                return k + 1
-            }
-            utf8(Character.toCodePoint(char, chars[k + 1]), TRACE_UTF8_FOUR_LEAD, TRACE_UTF8_FOUR_TAILS)
-            return k + 2
+    /** A backslash, u, and the code unit's four lowercase hexadecimal digits. */
+    private fun unicode(code: Int) {
+        bytes[count++] = '\\'.code.toByte()
+        bytes[count++] = 'u'.code.toByte()
+        var shift = (TRACE_LITERAL_HEX_DIGITS - 1) * TRACE_LITERAL_HEX_BITS
+        while (shift >= 0) {
+            bytes[count++] = TRACE_LITERAL_HEX[(code shr shift) and TRACE_LITERAL_HEX_MASK]
+            shift -= TRACE_LITERAL_HEX_BITS
         }
+    }
 
-        /** An ASCII char JSON escapes: its short escape, or \u00XX for any other control char. */
-        private fun escape(char: Char) {
-            val short = shortEscape(char)
-            if (short == null) {
-                unicode(char.code)
-            } else {
-                batch[count++] = short[0].code.toByte()
-                batch[count++] = short[1].code.toByte()
-            }
-        }
-
-        /** A backslash, u, and the code unit's four lowercase hexadecimal digits. */
-        private fun unicode(code: Int) {
-            batch[count++] = '\\'.code.toByte()
-            batch[count++] = 'u'.code.toByte()
-            var shift = (TRACE_LITERAL_HEX_DIGITS - 1) * TRACE_LITERAL_HEX_BITS
-            while (shift >= 0) {
-                batch[count++] = TRACE_LITERAL_HEX[(code shr shift) and TRACE_LITERAL_HEX_MASK]
-                shift -= TRACE_LITERAL_HEX_BITS
-            }
-        }
-
-        /** [code] as one [lead] byte carrying its top bits, then [tails] continuation bytes of six bits each. */
-        private fun utf8(code: Int, lead: Int, tails: Int) {
-            var shift = tails * TRACE_UTF8_PAYLOAD_BITS
-            batch[count++] = (lead or (code shr shift)).toByte()
-            while (shift > 0) {
-                shift -= TRACE_UTF8_PAYLOAD_BITS
-                batch[count++] = (TRACE_UTF8_CONTINUATION or ((code shr shift) and TRACE_UTF8_PAYLOAD_MASK)).toByte()
-            }
-        }
-
-        /** Feeds the batch to the sink; the next batch opens at text char [char]. */
-        private fun next(char: Int) {
-            flush()
-            cuts?.origin(char, fed)
-        }
-
-        private fun flush() {
-            sink.write(batch, 0, count)
-            fed += count
-            count = 0
+    /** [code] as one [lead] byte carrying its top bits, then [tails] continuation bytes of six bits each. */
+    private fun utf8(code: Int, lead: Int, tails: Int) {
+        var shift = tails * TRACE_UTF8_PAYLOAD_BITS
+        bytes[count++] = (lead or (code shr shift)).toByte()
+        while (shift > 0) {
+            shift -= TRACE_UTF8_PAYLOAD_BITS
+            bytes[count++] = (TRACE_UTF8_CONTINUATION or ((code shr shift) and TRACE_UTF8_PAYLOAD_MASK)).toByte()
         }
     }
 }
 
-// why: the writer copies 1K chars at a time out of the text, never an array the size of a body literal.
-private const val TRACE_LITERAL_BLOCK_CHARS = 1024
+// why: 1K chars are copied out of the text at a time, never an array the size of a body literal, and a cut lies within
+// one block of the place its block started, so a chunk's end re-measures at most that much text.
+internal const val TRACE_LITERAL_BLOCK_CHARS: Int = 1024
 
-// why: a cut lies within one batch of the char its batch opened at, so a mark re-measures at most 1 KiB of text.
-private const val TRACE_LITERAL_BATCH_BYTES = 1024
+// why: what a char's spelling is when it is neither of the two below, the letter after a backslash, is never 0 or 'u'.
+private const val SPELLED_AS_ITSELF: Byte = 0
 
-// why: the 2 KiB char block, the 1 KiB byte batch and the writer's few fields, rounded up to 4 KiB.
-private const val TRACE_LITERAL_WRITER_BYTES = 4 * 1024L
+// why: a control char with no short escape is written \u00XX.
+private const val SPELLED_IN_HEX: Byte = 'u'.code.toByte()
+
+/** How JSON spells each ASCII char: as itself, in hex, or as a backslash and this letter. */
+private val TRACE_ASCII_SPELLINGS = ByteArray(UTF8_ONE_BYTE_LIMIT) { code ->
+    when (code.toChar()) {
+        '"' -> '"'.code.toByte()
+        '\\' -> '\\'.code.toByte()
+        '\n' -> 'n'.code.toByte()
+        '\r' -> 'r'.code.toByte()
+        '\t' -> 't'.code.toByte()
+        '\b' -> 'b'.code.toByte()
+        '\u000c' -> 'f'.code.toByte()
+        in '\u0000'..'\u001f' -> SPELLED_IN_HEX
+        else -> SPELLED_AS_ITSELF
+    }
+}
 
 // why: JSON writers here have always escaped with lowercase hexadecimal digits.
 private val TRACE_LITERAL_HEX = "0123456789abcdef".encodeToByteArray()
@@ -218,9 +199,6 @@ private const val TRACE_UTF8_FOUR_LEAD = 0xf0
 
 // why: a four-byte UTF-8 sequence has three continuation bytes after its lead.
 private const val TRACE_UTF8_FOUR_TAILS = 3
-
-// why: a short escape is a backslash and one letter.
-private const val SHORT_ESCAPE_BYTES = 2
 
 // why: a Unicode escape is a backslash, u, and four hexadecimal digits.
 internal const val UNICODE_ESCAPE_BYTES = 6

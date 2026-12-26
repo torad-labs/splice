@@ -1,34 +1,47 @@
 package splice.core.topology.gateway
 
-import splice.core.topology.HeadConfig
 import splice.core.topology.HeadModels
 import splice.core.topology.ProviderConfig
+import splice.core.topology.ServingSelection
+import splice.core.topology.TopologyFinding
+import splice.core.topology.catalog.DeclaredPoolRows
+import splice.core.topology.catalog.FirstModelSelection
 
-/** A provider's own serving selection, shared by boot validation and gateway assembly. It binds no port. */
+/** The same selection is used to validate a provider before discovery and to serve it afterward. */
 public class GatewayProviderRoute(
     key: String,
-    private val provider: ProviderConfig,
+    public val provider: ProviderConfig,
     publishedOnly: Boolean = false,
 ) {
     private val published = publishedOnly && !provider.discovery.disabledByExclude
 
-    public val assembly: HeadConfig = HeadConfig(
+    public val selection: ServingSelection.Gateway = ServingSelection.Gateway(
         provider = key,
-        port = 0,
+        config = provider,
         discoveryPrefix = GatewaySelectorPrefixes.canonical(key),
         pinnedModel = provider.pinnedModel ?: provider.models.firstOrNull()?.id.takeUnless { published }.orEmpty(),
-        modelSlots = provider.modelSlots,
-        contextWindow = provider.contextWindow,
-        systemPrompt = provider.systemPrompt,
-        systemPromptFile = provider.systemPromptFile,
-        systemPromptMode = provider.systemPromptMode,
-        servedByGateway = true,
     )
 
-    /** Only authored model rows are known before discovery. The runtime uses the same model selection. */
-    internal fun rosterRefusal(): String? = if (published) {
-        provider.catalogRefusal(assembly, publishedOnly = true)
+    public fun staticRefusal(): String? = FirstModelSelection(selection).refusal(provider, published)
+
+    /** A warning at each declared row this pooled provider never applies: it serves the ids its servers publish, and a
+     *  later row naming the same model, tier suffix set aside, decorates them instead ([DeclaredPoolRows]). */
+    public fun replacedRows(): List<TopologyFinding> = if (published) {
+        DeclaredPoolRows(provider).replaced.map { row ->
+            TopologyFinding("providers.${selection.provider}.models[${row.id}]", REPLACED_ROW)
+        }
     } else {
-        (HeadModels(provider).select(assembly, provider.models) as? HeadModels.Roster.Refused)?.detail
+        emptyList()
+    }
+
+    /** Only authored rows are available before discovery. An empty gateway roster is legal. */
+    public fun rosterRefusal(): String? = if (published) {
+        provider.catalogRefusal(selection, publishedOnly = true)
+    } else {
+        (HeadModels(provider).select(selection, provider.models) as? HeadModels.Roster.Refused)?.detail
     }
 }
+
+private const val REPLACED_ROW =
+    "a later row names the same model once a tier suffix is set aside; a pool serves the ids its servers publish, so " +
+        "only that row decorates them"

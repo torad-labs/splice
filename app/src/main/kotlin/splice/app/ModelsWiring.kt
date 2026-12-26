@@ -2,40 +2,77 @@
 // §9i: and each local runtime's own answers for GET /api/models/local.
 package splice.app
 
-import splice.app.auth.StoredModelCredentials
-import splice.app.provider.local.JdkLocalHttp
+import splice.auth.StoredModelCredentials
+import splice.auth.claude.AddedLoginHeaders
+import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.ApiKeyProviderRegistry
+import splice.core.topology.HeadModel
+import splice.core.topology.ProviderFamilyRule
+import splice.core.topology.Topology
+import splice.core.topology.gateway.BooksKeys
 import splice.core.util.EnvReader
+import splice.models.list.HeldLogin
 import splice.models.list.LocalListAuthority
 import splice.models.list.LocalRuntimeModel
 import splice.models.list.LocalRuntimeReading
 import splice.models.list.LocalRuntimes
 import splice.models.list.ModelConfiguration
 import splice.models.list.ModelConfigurationSource
+import splice.models.list.ModelCredentialSource
 import splice.models.list.ModelsCommand
+import splice.models.roster.DeclaredHead
+import splice.models.roster.DeclaredHeads
 import splice.topology.TopologyLoader
+import splice.topology.TopologySnapshot
+import splice.topology.TopologyStatePaths
 import splice.upstream.local.LocalRuntimeKind
 import splice.upstream.local.LocalRuntimeProbe
-import java.nio.file.Files
-import java.nio.file.Path
+import splice.upstream.transport.JdkLocalHttp
 
 internal object ModelsWiring {
-    fun run(args: List<String>): Boolean {
+    fun declaredHeads(topology: Topology): DeclaredHeads = DeclaredHeads {
+        topology.heads.mapValues { (_, head) ->
+            val family = topology.providers[head.provider]?.let { ProviderFamilyRule().of(head.provider, it) }
+            val tiers = head.tierModels()
+            // One row per declared tier: a model behind two tiers is two declared slots.
+            val declared = head.models?.flatMap { model ->
+                tiers.filterValues { it == model.id }.keys.map { model.copy(slot = it) }
+                    .ifEmpty { listOf(model.copy(slot = null)) }
+            } ?: tiers.map { (slot, id) -> HeadModel(id, slot) }
+            DeclaredHead(head.provider, declared, family)
+        }
+    }
+
+    fun run(
+        args: List<String>,
+        env: EnvReader = EnvReader(System::getenv),
+        output: TerminalOutput = TerminalOutput(::println),
+    ): Boolean {
+        val path = TopologyLoader.configPath(env)
+        val topology by lazy { TopologyLoader.loadOrMaterialize(path) }
+        val credentials = object : ModelCredentialSource by StoredModelCredentials() {
+            private val added by lazy {
+                AddedLoginHeaders(
+                    TopologyStatePaths(env).of(topology).stateDir,
+                    declaredHeads(topology),
+                    nativeConfigDir = UserHome.claudeDir(env),
+                )
+            }
+
+            override fun heldLogins(key: String): List<HeldLogin> = added.of(BooksKeys(topology).forProvider(key))
+        }
         val command = ModelsCommand(
-            configuration = ModelConfigurationSource {
-                val path = TopologyLoader.configPath()
-                ModelConfiguration(path.toString(), TopologyLoader.loadOrMaterialize(path).providers)
-            },
-            credentials = StoredModelCredentials(),
-            output = TerminalOutput(::println),
+            configuration = ModelConfigurationSource { ModelConfiguration(path.toString(), topology.providers) },
+            credentials = credentials,
+            output = output,
             listAuthority = AuthoritativeLocalList(),
         )
-        return command.models(args, EnvReader(System::getenv))
+        return command.models(args, env)
     }
 
     /** §9i: each local provider in the file the daemon booted from ([path]), re-read per call like [reporter]. */
-    fun localRuntimes(path: Path): LocalRuntimes = ProbedLocalRuntimes(path)
+    fun localRuntimes(snapshot: TopologySnapshot): LocalRuntimes = ProbedLocalRuntimes(snapshot)
 }
 
 /** Boot's rule for an unlisted local row, asked of the runtime itself (LocalRuntimeProbe.detect): Ollama, LM Studio and
@@ -48,12 +85,12 @@ internal class AuthoritativeLocalList : LocalListAuthority {
 
 /** What each local runtime says about itself, read from the runtime the way doctor reads it (LocalRuntimeProbe): its
  *  kind and version, and per listed model the window it serves now, its ceiling and its tool answer. Lists only. */
-internal class ProbedLocalRuntimes(private val path: Path) : LocalRuntimes {
+internal class ProbedLocalRuntimes(private val snapshot: TopologySnapshot) : LocalRuntimes {
     override fun invoke(): List<LocalRuntimeReading> =
         // a provider on loopback that the key registry names, by its key or the family it declares, is that vendor through
         // a proxy, never a runtime of this computer (ProviderFamilyRule, Oct 10): OpenRouter pointed at a stand-in has no
         // Runtime row
-        TopologyLoader.parse(Files.readString(path)).providers.filter { (key, provider) ->
+        snapshot.read().providers.filter { (key, provider) ->
             provider.isLocal && ApiKeyProviderRegistry.row(provider.family ?: key) == null
         }.map { (key, provider) ->
             val probe = LocalRuntimeProbe(provider.baseUrl, JdkLocalHttp())

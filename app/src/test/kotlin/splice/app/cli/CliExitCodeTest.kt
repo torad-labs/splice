@@ -155,7 +155,7 @@ class CliExitCodeTest {
         }
     }
 
-    // `java -jar app-all.jar setup` with no launch shim (the V4-212 real-rig run): the refusal reached the operator
+    // `java -jar app-all.jar setup` with no launch shim (the V4-212 real run): the refusal reached the operator
     // as a JVM trace. It is an answer of the install verb now, so the verb prints it and exits 1 without the boundary.
     @Test
     fun `an install refusal prints its sentence on one line, no stack trace, and exits 1`(@TempDir home: Path) {
@@ -172,9 +172,9 @@ class CliExitCodeTest {
  *  decode fails — so a renderer that quotes the offending line would leak it. */
 private const val CONFIG_SENTINEL = "sk-PROD-99-SENTINEL"
 
-/** `extra_headers` is `Map<String, String>`; a bare string is a decode-type failure, which is the
- *  malformed-config shape DR-99 was opened against (a raw TomlDecodingException stack trace). */
-private val MALFORMED_CONFIG_TOML = """
+/** A quote nothing closes on the line that holds a secret: the statements after it may be read as its value, so the
+ *  file cannot be read at all, and that is a refusal DR-99 keeps from ending in a raw stack trace. */
+private const val MALFORMED_CONFIG_TOML = """
 [daemon]
 control_port = 3096
 
@@ -182,7 +182,7 @@ control_port = 3096
 dialect = "openai-chat"
 base_url = "https://example.invalid"
 auth = { kind = "api-key" }
-extra_headers = "$CONFIG_SENTINEL"
+extra_headers = "$CONFIG_SENTINEL
 
 [heads.fast]
 provider = "openrouter"

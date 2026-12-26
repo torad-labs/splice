@@ -13,8 +13,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.Credentials
-import splice.core.auth.INVALID_GRANT_REASON
 import splice.core.auth.LoginAnswer
+import splice.core.auth.RefreshAttempt
 import splice.core.auth.RefreshOutcome
 import splice.core.util.LogSink
 import splice.core.util.WallClock
@@ -137,7 +137,7 @@ class TokenRenewalTest {
                     // endpoint refused a token the file no longer holds.
                     peerWrites = false
                     Files.writeString(authPath, "access-peer")
-                    RefreshOutcome.Rejected(INVALID_GRANT_REASON)
+                    RefreshAttempt.InvalidGrant().rejection
                 } else {
                     spent += onFile
                     Files.writeString(authPath, "access-renewed")
@@ -149,7 +149,7 @@ class TokenRenewalTest {
         val refusedForOld = renewal.exchange(Credentials.Bearer("access-old"))
         val next = renewal.exchange(Credentials.Bearer("access-peer"))
 
-        assertEquals(RefreshOutcome.Rejected(INVALID_GRANT_REASON), refusedForOld)
+        assertEquals(RefreshAttempt.InvalidGrant().rejection, refusedForOld)
         assertEquals(RefreshOutcome.Refreshed(Credentials.Bearer("access-renewed")), next)
         assertEquals(listOf("access-peer"), spent, "the peer's pair was not latched by a refusal of the old one")
     }
@@ -163,7 +163,7 @@ class TokenRenewalTest {
 
         val refused = renewal.exchange(Credentials.Bearer("access-dead"))
 
-        assertEquals(RefreshOutcome.Rejected(INVALID_GRANT_REASON), refused)
+        assertEquals(RefreshAttempt.InvalidGrant().rejection, refused)
         assertTrue(renewal.latch.isLatched(renewal.identity()), "the refused state is latched")
         Files.writeString(authPath, "access-relogin")
         assertFalse(renewal.latch.isLatched(renewal.identity()), "a re-login lifts it")
@@ -186,7 +186,7 @@ private class Endpoint(private val authPath: Path, private val grants: Int = Int
             val onFile = Files.readString(authPath)
             when {
                 prior != null && onFile != prior -> RefreshOutcome.Refreshed(Credentials.Bearer(onFile))
-                spent.size >= grants -> RefreshOutcome.Rejected(INVALID_GRANT_REASON).also { spent += onFile }
+                spent.size >= grants -> RefreshAttempt.InvalidGrant().rejection.also { spent += onFile }
                 else -> {
                     spent += "refresh-of-$onFile"
                     val granted = "access-${spent.size}"

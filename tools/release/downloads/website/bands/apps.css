@@ -1,0 +1,44 @@
+/* apps (prefix ap-): three places an app can run, chosen by three radios (no script). Each shows the sentence and a drawn
+   picture of what the app's settings hold there, with example values, ending on the plan that answers. */
+.ap-stage { margin-top: var(--pg-sp-5); }
+.ap-r { position: absolute; inline-size: 1px; block-size: 1px; margin: -1px; opacity: 0; pointer-events: none; }
+.ap-tabs { display: inline-flex; flex-wrap: wrap; gap: 0.1875rem; padding: 0.1875rem; background: var(--control-fill); border: 1px solid var(--rule); border-radius: var(--corner-control); }
+.ap-tab { display: inline-flex; align-items: center; min-block-size: var(--target); padding-inline: var(--pg-sp-3); font: var(--weight-medium) var(--pg-t-2)/1 var(--font-sans); color: var(--ink-quiet); border-radius: calc(var(--corner-control) - 0.0625rem); cursor: pointer; transition: background var(--time-answer) var(--ease-settle), color var(--time-answer) var(--ease-settle); }
+.ap-tab:hover { color: var(--ink-strong); }
+.ap-stage:has(.ap-r1:checked) label[for="ap-r1"], .ap-stage:has(.ap-r2:checked) label[for="ap-r2"], .ap-stage:has(.ap-r3:checked) label[for="ap-r3"] { color: var(--ink-strong); background: var(--selected-fill); font-weight: var(--weight-strong); }
+.ap-stage:has(.ap-r1:focus-visible) label[for="ap-r1"], .ap-stage:has(.ap-r2:focus-visible) label[for="ap-r2"], .ap-stage:has(.ap-r3:focus-visible) label[for="ap-r3"] { outline: var(--ring) solid var(--focus-ring); outline-offset: 2px; }
+.ap-panes { margin-top: var(--pg-sp-4); }
+.ap-pane { display: none; grid-template-columns: minmax(0, 1fr); gap: var(--pg-sp-5) var(--pg-cg); align-items: center; }
+.ap-stage:has(.ap-r1:checked) .ap-p1, .ap-stage:has(.ap-r2:checked) .ap-p2, .ap-stage:has(.ap-r3:checked) .ap-p3 { display: grid; }
+@container pg (min-width: 900px) { .ap-pane { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); } }
+.ap-text h3 { margin: 0; font: var(--weight-strong) var(--pg-t-4)/var(--leading-tight) var(--font-sans); color: var(--ink-strong); }
+.ap-text p { margin: var(--pg-sp-2) 0 0; max-inline-size: 34em; font: var(--weight-book) var(--pg-t-3)/var(--leading-copy) var(--font-sans); color: var(--ink-quiet); text-wrap: pretty; }
+.ap-text a { color: var(--ink-strong); text-underline-offset: 0.2em; }
+.ap-fig { margin: 0; padding: var(--pg-sp-4); color: var(--bench-light); background: var(--bench-screen); border: 1px solid var(--die-line); border-radius: var(--corner-panel); box-shadow: var(--shadow-lifted); }
+.ap-fig figcaption { margin-bottom: var(--pg-sp-3); font: var(--weight-medium) var(--pg-t-1)/1.3 var(--font-mono); color: var(--bench-copy); }
+.ap-form { display: grid; gap: 0; margin: 0; }
+.ap-form > div { display: grid; grid-template-columns: minmax(8rem, 12rem) minmax(0, 1fr); gap: var(--pg-sp-3); align-items: center; padding-block: 0.75rem; border-top: 1px solid var(--die-line); }
+.ap-form dt { font: var(--weight-medium) var(--pg-t-1)/1.3 var(--font-sans); color: var(--bench-copy); }
+.ap-form dd { margin: 0; min-width: 0; font: var(--weight-medium) var(--pg-t-2)/1.3 var(--font-sans); color: var(--bench-light); }
+.ap-mask { letter-spacing: 0.15em; }
+.ap-list { display: flex; flex-wrap: wrap; gap: var(--step-2); }
+.ap-pick { display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.35rem 0.75rem; background: var(--die-free); border-radius: var(--corner-round); }
+.ap-pick i, .ap-ans i { inline-size: 0.5rem; block-size: 0.5rem; border-radius: var(--corner-round); background: var(--c); }
+.ap-off { opacity: 0.5; text-decoration: line-through; }
+.ap-route { display: flex; flex-wrap: wrap; align-items: center; gap: var(--pg-sp-2); margin: var(--pg-sp-3) 0 0; padding-top: var(--pg-sp-3); border-top: 1px solid var(--die-line); font: var(--weight-medium) var(--pg-t-1)/1.2 var(--font-mono); color: var(--bench-copy); }
+.ap-route b { color: var(--die-face); font-weight: var(--weight-book); }
+.ap-ans { display: inline-flex; align-items: center; gap: 0.5rem; color: var(--bench-light); }
+.ap-chain { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; align-items: center; gap: var(--pg-sp-3); margin: 0; padding: var(--pg-sp-2) 0; list-style: none; }
+.ap-chain li { position: relative; padding: 0.6rem 0.9rem; font: var(--weight-medium) var(--pg-t-2)/1.2 var(--font-sans); color: var(--bench-light); border: 1px solid var(--die-edge); border-radius: var(--corner-control); }
+.ap-chain li + li::before { content: ""; position: absolute; inset-block-start: 50%; inset-inline-end: 100%; inline-size: var(--pg-sp-3); block-size: 2px; background: linear-gradient(90deg, var(--die-edge), var(--die-face)); }
+@container pg (max-width: 640px) {
+  .ap-form > div { grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
+  .ap-chain { grid-template-columns: minmax(0, 1fr); }
+  .ap-chain li + li::before { inset-block-start: auto; inset-block-end: 100%; inset-inline-end: auto; inset-inline-start: 1.25rem; inline-size: 2px; block-size: var(--pg-sp-3); background: linear-gradient(var(--die-edge), var(--die-face)); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ap-pane { animation: ap-in var(--time-attach) var(--ease-settle) backwards; }
+  .ap-ans i { animation: ap-ping 2.2s ease-in-out infinite; }
+}
+@keyframes ap-in { from { opacity: 0; translate: 0 0.5rem; } }
+@keyframes ap-ping { 50% { box-shadow: 0 0 0 0.3rem color-mix(in oklab, var(--c) 25%, transparent); } }

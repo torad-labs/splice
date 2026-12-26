@@ -10,7 +10,7 @@ import splice.core.terminal.TerminalOutput
  *  user overrides in their own folder is theirs: systemd runs their file, so it is left running and named. */
 public class UninstallUnits(private val units: SpliceUnits, private val output: TerminalOutput) {
     public fun retire() {
-        val laid = units.marked()
+        val laid = units.laid().filter { units.markedBytes(it) != null }
         if (laid.isEmpty()) return
         val (overridden, ours) = laid.partition { units.overriding(it) != null }
         // Sockets go before the units they start: a request on a socket still held would start the daemon again.

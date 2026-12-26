@@ -13,7 +13,7 @@
    /live feed). Writes go where the old console sent them. */
 (() => {
   'use strict';
-  const { $, h, iconBtn, ICON, ago } = Deck;
+  const { $, h, iconBtn, ICON, ago, why, askedOf, askOf, stateWord, lastSaid } = Deck;
   const MIN = 60000, WIN = 60, LOOK_MS = 14 * MIN;
   const READ_MS = 5000, PERF_MS = 30000;
   const RANK = { needs: 0, stalled: 1, working: 2, idle: 3 };
@@ -64,15 +64,14 @@
     if (n !== s.model) return n;
     return s.model.replace(/^claude-/, '').replace(/-(\d)-(\d)$/, ' $1.$2').replace(/-/g, ' ').replace(/^\w/, c => c.toUpperCase());
   }
-  const askKey = a => a.question + '|' + a.choices.join('|');
+  /** what tells one question from another: every word of its prompt, so the same question over another command is another */
+  const askKey = a => [a.question, a.what, ...a.choices].join('|');
   const isTyping = () => /INPUT|TEXTAREA/.test(document.activeElement && document.activeElement.tagName);
   const names = (() => { try { return new Map(Object.entries(JSON.parse(localStorage.getItem(NAMES_KEY) || '{}'))); } catch (err) { API.recordError('sessions.loadNames', err); return new Map(); } })();
   function keepName(id, name) {
     if (name) names.set(id, name); else names.delete(id);
     try { localStorage.setItem(NAMES_KEY, JSON.stringify(Object.fromEntries(names))); } catch (err) { API.recordError('sessions.saveNames', err); }
   }
-  /** what the daemon answered, in the kit's words: the refusal's own reason, or that splice did not answer */
-  const why = res => (res.status === 0 ? 'splice is not answering' : (res.body && (res.body.error || res.body.reason)) || 'splice answered ' + res.status);
 
   /* ---------- the live read: each session in the board's shape ---------- */
   const S = new Map(), GONE = new Map(), SCREEN = new Map(), seen = new Map();
@@ -103,21 +102,6 @@
     const limit = Math.min(STALL_SHOWN_MS, (head && head.gate ? (turn.seen_output ? head.gate.stream_idle_ms : head.gate.first_byte_timeout_ms) : null) || STALL_SHOWN_MS);
     return idle >= limit ? { kind: 'silent', word: 'Silent', detail: ago(idle) + ' without output' } : null;
   }
-  function askOf(row, screen) {
-    if (!row.waiting_for) return null;
-    const asked = row.last && Array.isArray(row.last.asks) ? row.last.asks[0] : null;
-    if (asked && Array.isArray(asked.options) && asked.options.length) {
-      return { kind: 'input', question: asked.question || row.waiting_for, choices: asked.options.slice(), picks: asked.options.map((_, i) => i + 1) };
-    }
-    const offered = screen && Array.isArray(screen.choices) ? screen.choices : [];
-    const call = row.last && row.last.tool ? row.last : null;
-    let what = '';
-    if (call) { try { const o = JSON.parse(call.text || ''); what = o.command || o.file_path || o.description || ''; } catch (err) { if (!(err instanceof SyntaxError)) throw err; what = call.text || ''; } }
-    return {
-      kind: 'dialog', tool: call ? call.tool : undefined, what: what || undefined,
-      question: (screen && screen.asked) || row.waiting_for, choices: offered.map(c => c.label), picks: offered.map(c => c.choice),
-    };
-  }
   function workSummaryOf(row) {
     if (!reading || !row.last || row.last.tool || !row.last.text) return null;
     const first = String(row.last.text).split(/\r?\n/).map(x => x.trim()).find(Boolean);
@@ -147,7 +131,7 @@
       version: row.version || '', last: row.last ? { tool: row.last.tool || null, text: row.last.text || '' } : null,
       request: turn ? { phase: turn.phase || (wait ? 'queued' : null), compact: !!turn.compact, retries: turn.retries || 0, model: turn.model, startAbs: Date.now() - (turn.age_ms || 0), turn: turn.id, via: turn.via }
         : wait ? { phase: 'queued', compact: false, retries: 0, model: null, startAbs: Date.now() - (wait.waited_ms || 0) } : null,
-      ask: state === 'needs' ? askOf(row, SCREEN.get(id)) : null,
+      ask: row.waiting_for ? askOf(row, SCREEN.get(id)) : null,
       window: row.client_context_window || null,
       seenAt: was.seenAt || Date.now() - LOOK_MS,
     });
@@ -163,15 +147,12 @@
   }
 
   async function read() {
-    const [sessions, hd, tm, st, ch] = await Promise.all([
-      API.get('/api/sessions'), API.get('/api/heads'), API.get('/api/teams'),
-      API.get('/api/suggested-tasks'), API.get('/api/chapters'),
-    ]);
+    // Only the Mod revision shares this beat. Neither a hook nor its listing holds up the teams.
+    readMods();
+    const [sessions, hd, tm] = await Promise.all([API.get('/api/sessions'), API.get('/api/heads'), API.get('/api/teams'), readTasks()]);
     readOk = sessions.ok; if (sessions.ok) readAt = Date.now();
     if (hd.ok) heads = (hd.body && hd.body.heads) || [];
     if (tm.ok) teamRows = ((tm.body && tm.body.teams) || []).filter(t => !t.archived);
-    if (st.ok) suggestedTasks = (st.body && st.body.tasks) || [];
-    if (ch.ok) sessionChapters = (ch.body && ch.body.chapters) || [];
     if (!sessions.ok) { paint(); return; }
     reading = !(sessions.body && sessions.body.reading === false);
     const lives = new Map(), waits = new Map();
@@ -202,15 +183,24 @@
     renderIfChanged();
     paint();
   }
+  /** the open session's suggested tasks and chapters: the only ones the page shows */
+  async function readTasks() {
+    const id = openId;
+    if (!id) return;
+    const [st, ch] = await Promise.all([API.get('/api/suggested-tasks?session=' + enc(id)), API.get('/api/chapters?session=' + enc(id))]);
+    if (openId !== id) return;
+    if (st.ok) suggestedTasks = (st.body && st.body.tasks) || [];
+    if (ch.ok) sessionChapters = (ch.body && ch.body.chapters) || [];
+  }
   /** the screens of the sessions that wait on him: what each offers to press */
   async function readScreens() {
-    const ids = [...S.values()].filter(s => s.state === 'needs' && !(s.row.last && s.row.last.asks && s.row.last.asks.length)).map(s => s.id);
+    const ids = [...S.values()].filter(s => s.state === 'needs' && !askedOf(s.row)).map(s => s.id);
     const wanted = new Set(ids);
     for (const id of [...SCREEN.keys()]) if (!wanted.has(id)) SCREEN.delete(id);
     const got = await Promise.all(ids.map(id => API.get('/api/sessions/' + enc(id) + '/screen')));
     ids.forEach((id, i) => {
       if (got[i].ok) SCREEN.set(id, got[i].body); else SCREEN.delete(id);
-      const s = S.get(id); if (s) s.ask = askOf(s.row, SCREEN.get(id));
+      const s = S.get(id); if (s && s.row.waiting_for) s.ask = askOf(s.row, SCREEN.get(id));
     });
   }
   /** each command's requests over the last hour, by session: the sparks, the strips and the band's ticks. They take the
@@ -293,8 +283,7 @@
   function wordOf(s) {
     if (s.state === 'stalled' && s.stall) return s.stall.word + ' · ' + s.stall.detail;
     if (s.state === 'working' && s.request && s.request.phase === 'queued') return 'In line · ' + ago(Date.now() - s.request.startAbs);
-    const base = { working: 'Working', needs: 'Needs you', idle: s.stale ? 'Silent' : 'Idle' }[s.state] || 'Idle';
-    return base + ' · ' + ago(Date.now() - s.since);
+    return stateWord(s.state, s.stale) + ' · ' + ago(Date.now() - s.since);
   }
   /** the row's corner holds one short figure, as the approved board does: its turns. What the live request is doing
    *  is the open session's (its rail's Live request), and the state line already says how long it has worked. */
@@ -303,9 +292,7 @@
   }
   function sayOf(s) {
     if (!reading) return 'Reading conversations is off.';
-    if (s.last && s.last.text) return s.last.text;
-    if (s.last && s.last.tool) return 'Running ' + s.last.tool;
-    return s.state === 'needs' && s.ask ? s.ask.question : 'No output recorded yet.';
+    return lastSaid(s.last) || (s.state === 'needs' && s.ask ? s.ask.question : 'No output recorded yet.');
   }
   function worstOf(ms) { let w = null; for (const s of ms) if (!w || RANK[s.state] < RANK[w]) w = s.state; return w || 'idle'; }
   function doingOf(ms, loose) {
@@ -314,8 +301,8 @@
     if (need) return 'Needs you: ' + need.ask.question;
     const stall = ms.find(s => s.state === 'stalled' && s.stall);
     if (stall) return stall.stall.word + ': ' + stall.name;
-    const w = ms.find(s => s.state === 'working' && s.last && s.last.text);
-    if (w) return w.last.text;
+    const w = ms.find(s => s.state === 'working' && lastSaid(s.last));
+    if (w) return lastSaid(w.last);
     if (ms.some(s => s.state === 'working')) return 'Working.';
     return 'Idle. Nothing running.';
   }
@@ -562,26 +549,28 @@
 
   /* ---------- an answer: Deck.answer, keyed by its question so it is built once ---------- */
   function waitText(s) { return 'waiting ' + ago(Date.now() - s.since); }
+  /** draws what [s] waits on in [box], built again only when it is another question; true when it was built */
   function syncAsk(box, s, compact) {
-    if (!s.ask || !s.ask.choices.length) { if (box._k) { box._k = ''; box.replaceChildren(); } return; }
-    const k = askKey(s.ask);
-    if (box._k !== k) {
+    if (!s.ask || !s.ask.choices.length) { if (box._k) { box._k = ''; box.replaceChildren(); } return false; }
+    const ask = s.ask, k = askKey(ask), built = box._k !== k;
+    if (built) {
       box._k = k;
-      const id = s.id;
-      box.replaceChildren(Deck.answer(s.ask, { compact: !!compact, waited: waitText(s), onAnswer: (i, label, typed) => answerSession(id, i, label, typed, k) }));
+      box.replaceChildren(Deck.answer(ask, { compact: !!compact, waited: waitText(s), onAnswer: (i, label, typed) => answerSession(box, s.id, ask, i, typed) }));
     }
     const w = box.querySelector('.ask-wait'); if (w) setTxt(w, waitText(s));
+    return built;
   }
-  /** presses the choice he picked, as the old console did (POST answer); words he typed go after it (POST say) */
-  async function answerSession(id, index, label, typed, key) {
-    const s = S.get(id);
-    if (!s || !s.ask || (key && askKey(s.ask) !== key)) return;
-    const choice = s.ask.picks[index] != null ? s.ask.picks[index] : index + 1;
-    const body = label ? { choice, label } : { choice };
-    let res = await API.post('/api/sessions/' + enc(id) + '/answer', body);
-    if (res.ok && typed) res = await API.post('/api/sessions/' + enc(id) + '/say', { text: typed });
-    said(res, 'Answered', 'Not answered');
+  /** Answers [ask], the question [box] draws, with the choice he picked and the words he typed for it. Words that did
+   *  not go are kept in the composer, and what the session waits on once this settles is drawn afresh. */
+  async function answerSession(box, id, ask, i, typed) {
+    const s = S.get(id); if (!s) return;
+    const got = s.ask && askKey(s.ask) === askKey(ask)
+      ? await Deck.sendAnswer('/api/sessions/' + enc(id) + '/answer', id, ask, i, typed)
+      : { ok: false, said: 'Not answered: it asks something else now' };
+    composer.note(got.ok ? 'idle' : 'stalled', got.said, got.ok ? 2500 : 5000);
+    if (typed && !got.ok) { if (openId !== id) mention(s); composer.insert(typed); }
     await read();
+    if (box._k === askKey(ask)) { box._k = 'answered'; paint(); }
   }
 
   /* ---------- the board: a column per team ---------- */
@@ -721,7 +710,7 @@
   function teamMenu(id, btn) {
     const t = teams.find(x => x.id === id); if (!t) return;
     Deck.openMenu(btn, [
-      { label: 'Message the team', sub: '@' + slug(t), run: () => composer.insert('@' + slug(t) + ' ') },
+      { label: 'Message the team', sub: '@' + slug(t), run: () => composer.insert('@' + slug(t) + ' ', { team: t.id }) },
       { label: 'Rename', run: () => nameInline(id) },
       '-',
       { label: 'Stop all', sub: 'Working and needs you', run: () => stopMany(t.members) },
@@ -775,7 +764,7 @@
     const actOpen = h('button', 'btn quiet press srow-act', 'Open chat'); actOpen.type = 'button'; actOpen.dataset.act = 'open';
     actOpen.addEventListener('click', e => { e.stopPropagation(); openSession(id); });
     const actMsg = h('button', 'btn quiet press srow-act', 'Message'); actMsg.type = 'button'; actMsg.dataset.act = 'msg';
-    actMsg.addEventListener('click', e => { e.stopPropagation(); const s = S.get(id); if (s) composer.insert('@' + s.name + ' '); });
+    actMsg.addEventListener('click', e => { e.stopPropagation(); const s = S.get(id); if (s) mention(s); });
     const actStop = h('button', 'btn quiet press srow-act', 'Stop'); actStop.type = 'button'; actStop.dataset.act = 'stop'; actStop.hidden = true;
     actStop.addEventListener('click', e => { e.stopPropagation(); stopSession(id); });
     acts.append(actOpen, actMsg, actStop);
@@ -895,7 +884,14 @@
       setTxt(sub, Deck.count(endedIn(openEnded).length, 'ended session'));
     } else {
       setTxt(kick, 'Sessions · Teams');
-      setTxt(title, c.needs ? (c.needs === 1 ? '1 session needs you' : c.needs + ' sessions need you') : 'Nothing needs you');
+      const waiting = SessionMods.waiting;
+      const totalNeed = c.needs + waiting;
+      const attention = c.needs && waiting
+        ? Deck.count(c.needs, 'session') + ' · ' + Deck.count(waiting, 'Mod item')
+        : c.needs ? Deck.count(c.needs, 'session')
+        : waiting ? Deck.count(waiting, 'Mod item')
+        : 'Nothing';
+      setTxt(title, attention + (totalNeed > 1 ? ' need you' : ' needs you'));
       const named = teams.filter(x => !inferred(x)).length, grouped = teams.length - named;
       setTxt(sub, c.working + ' working · ' + c.stalled + ' stalled · ' + c.idle + ' idle · ' + named + (named === 1 ? ' team' : ' teams') + (grouped ? ' · ' + grouped + (grouped === 1 ? ' group' : ' groups') : ''));
     }
@@ -1346,17 +1342,10 @@
 
   /* the question waiting on him: a Deck.answer just above the composer */
   function syncDock(s) {
-    if (!s || !s.ask || s.state !== 'needs' || !s.ask.choices.length) { if (dockEl._k) { dockEl._k = ''; dockEl.replaceChildren(); } return; }
-    const k = askKey(s.ask);
-    if (dockEl._k !== k) {
-      dockEl._k = k;
-      dockEl.replaceChildren(Deck.answer(s.ask, { waited: waitText(s), onAnswer: (i, label, typed) => answerSession(s.id, i, label, typed, k) }));
-      const box = dockEl.firstElementChild;
-      if (box && !isTyping()) box.focus({ preventScroll: true });
-      // a question that arrives while the newest line was in sight comes into sight itself
-      if (atEnd) scrollToEnd(true);
-    }
-    const w = dockEl.querySelector('.ask-wait'); if (w) setTxt(w, waitText(s));
+    if (!syncAsk(dockEl, s, false)) return;
+    if (!isTyping()) dockEl.firstElementChild.focus({ preventScroll: true });
+    // a question that arrives while the newest line was in sight comes into sight itself
+    if (atEnd) scrollToEnd(true);
   }
 
   /* the open session's facts and actions, as instruments on the right */
@@ -1364,7 +1353,7 @@
     const R = $('#railR'); R.replaceChildren(); F = {};
     const s = S.get(openId);
     const sec1 = h('section', 'sec');
-    F.lede = h('div', 'lede'); F.ledeLamp = h('span'); F.ledeT = h('span');
+    F.lede = h('div', 'lede'); F.ledeLamp = h('span', 'lede-lamp'); F.ledeT = h('span');
     F.lede.append(F.ledeLamp, F.ledeT);
     F.model = kvRow('Model'); F.provider = kvRow('Provider'); F.account = kvRow('Account');
     sec1.append(F.lede, F.model.el, F.provider.el, F.account.el);
@@ -1423,45 +1412,22 @@
     F.stripDone = false; F.lamp = null; F.provKey = null; F.tasksSig = ''; F.chapsSig = '';
     F.name.value = s.name;
   }
+  /** Do it here sends the task to its session, Dismiss drops it: claimed first, so no other page does it too, then
+   *  resolved as what came of it, or released when the session refused it */
   async function actSuggestedTask(task, mode) {
-    const claim = await API.post('/api/suggested-tasks/' + enc(task.task_id) + '/claim', { surface: 'console' });
+    const at = '/api/suggested-tasks/' + enc(task.task_id);
+    const claim = await API.post(at + '/claim', { surface: 'console' });
     if (!claim.ok) { composer.note('stalled', why(claim), 3000); await read(); return; }
-    if (mode === 'dismiss') {
-      await API.post('/api/suggested-tasks/' + enc(task.task_id) + '/resolve', { outcome: 'dismissed' });
-      composer.note('idle', 'Dismissed ' + task.title, 2500);
-      await read();
-      return;
-    }
-    if (mode === 'here') {
-      const sent = await API.post('/api/sessions/' + enc(task.session_id) + '/say', { text: task.prompt });
-      if (sent.ok) {
-        await API.post('/api/suggested-tasks/' + enc(task.task_id) + '/resolve', { outcome: 'here' });
-        composer.note('idle', 'Sent to this session', 2500);
-      } else {
-        await API.post('/api/suggested-tasks/' + enc(task.task_id) + '/resolve', { outcome: 'released' });
-        composer.note('stalled', why(sent), 3500);
-      }
-      await read();
-      return;
-    }
-    const s = S.get(task.session_id);
-    const cwd = task.cwd || (s && s.place) || '';
-    const started = await API.post('/api/sessions/start', { prompt: task.prompt, cwd, title: task.title });
-    if (started.ok && started.body && started.body.session_id) {
-      await API.post('/api/suggested-tasks/' + enc(task.task_id) + '/resolve', { outcome: 'started', session_id: started.body.session_id });
-      composer.note('idle', 'Started ' + task.title, 2500);
-    } else {
-      await API.post('/api/suggested-tasks/' + enc(task.task_id) + '/resolve', { outcome: 'released' });
-      const msg = started.status === 404 || started.status === 405
-        ? 'Starting a new session is not mounted on this daemon — use "Do it here"'
-        : why(started);
-      composer.note('stalled', msg, 4000);
-    }
+    const sent = mode === 'here' ? await API.post('/api/sessions/' + enc(task.session_id) + '/say', { text: task.prompt }) : claim;
+    const kept = await API.post(at + '/resolve', { outcome: sent.ok ? mode : 'released' });
+    if (!sent.ok) composer.note('stalled', 'Not sent: ' + why(sent), 3500);
+    else if (!kept.ok) composer.note('stalled', (mode === 'here' ? 'Sent to this session, but its card stays: ' : 'Not dismissed: ') + why(kept), 5000);
+    else composer.note('idle', mode === 'here' ? 'Sent to this session' : 'Dismissed ' + task.title, 2500);
     await read();
   }
   function paintTasksAndChapters(s) {
     if (!F.tasksSec || !F.chapsSec) return;
-    const tasks = suggestedTasks.filter(t => t.session_id === s.id && (t.state === 'pending' || t.state === 'in_flight'));
+    const tasks = suggestedTasks.filter(t => t.state === 'pending' || t.state === 'in_flight');
     const tSig = tasks.map(t => t.task_id + ':' + t.state).join('|');
     if (tSig !== F.tasksSig) {
       F.tasksSig = tSig;
@@ -1478,18 +1444,17 @@
           b.addEventListener('click', () => actSuggestedTask(task, mode));
           return b;
         };
-        btns.append(mk('Start', 'start', 'primary'), mk('Do it here', 'here', 'quiet'), mk('Dismiss', 'dismiss', 'quiet'));
+        btns.append(mk('Do it here', 'here', 'primary'), mk('Dismiss', 'dismissed', 'quiet'));
         card.append(btns);
         F.tasksList.append(card);
       }
     }
-    const chaps = sessionChapters.filter(c => c.session_id === s.id);
-    const cSig = chaps.map(c => c.created_at + ':' + c.title).join('|');
+    const cSig = sessionChapters.map(c => c.created_at + ':' + c.title).join('|');
     if (cSig !== F.chapsSig) {
       F.chapsSig = cSig;
       F.chapsList.replaceChildren();
-      setHidden(F.chapsSec, chaps.length === 0);
-      for (const ch of chaps) {
+      setHidden(F.chapsSec, sessionChapters.length === 0);
+      for (const ch of sessionChapters) {
         const row = h('div', 'rl-chap');
         row.append(h('span', 'rl-chap-title', ch.title));
         const ts = epoch(ch.created_at);
@@ -1605,7 +1570,7 @@
   /** a session's login by the name /api/accounts gives it, as Accounts names it; its label where splice names no login */
   function loginNameOf(s) {
     if (!s.account) return null;
-    const r = accountList(s).find(a => ((a.account_labels && a.account_labels[s.head]) || a.label) === s.account);
+    const r = accountList(s).find(a => ((a.account_labels && a.account_labels[s.head]) || (a.gateway_labels && a.gateway_labels[s.row.account_provider]) || a.label) === s.account);
     return r ? r.display_name || r.email || r.label : s.account;
   }
   // a session on the gateway's door names no head, so its provider's logins are the ones it can switch between
@@ -1659,7 +1624,6 @@
   async function setModelOf(id, p, m) {
     const r = await API.post('/api/sessions/' + enc(id) + '/continue', { head: p.launch, model: m[1] });
     said(r, 'Continued on ' + m[0], 'Not moved');
-    if (r.ok && openId === id) composer.setModel(p.id, m[0]);
     await read();
   }
   async function setAccountOf(id, label) {
@@ -1679,6 +1643,7 @@
   }
   function showView(mode) {
     board.hidden = mode !== 'board';
+    SessionMods.show(!board.hidden);
     convEl.hidden = mode !== 'conv';
     endEl.hidden = mode !== 'ended';
     document.body.classList.toggle('is-conv', mode === 'conv');
@@ -1707,12 +1672,13 @@
     doorDone = id;
     if (doorId() !== id) history.replaceState(history.state, '', '#' + enc(id));
     showView('conv');
-    const s = S.get(id), p = providerOf(s);
+    const s = S.get(id);
     dockEl._k = ''; dockEl.replaceChildren();
     openReader(id, !!held);
+    suggestedTasks = []; sessionChapters = [];
+    readTasks().then(paint);
     paintPeers(s);
     buildFacts();
-    if (p) composer.setModel(p.id, modelLabel(s) || (p.models[0] ? p.models[0][0] : ''));
     paint();
     requestAnimationFrame(revealNewest);
     if (!REDUCE_MOTION()) convEl.animate([{ opacity: 0, transform: 'translateY(' + Deck.px('--sp-4') + 'px)' }, { opacity: 1, transform: 'none' }], { duration: Deck.px('--dur') * 1.2, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
@@ -1745,49 +1711,81 @@
     const out = teams.filter(t => t.members.length).map(t => {
       const ms = t.members.map(i => S.get(i)).filter(Boolean);
       const st = ms.some(s => s.state === 'needs') ? 'needs' : ms.some(s => s.state === 'working') ? 'working' : 'idle';
-      return { label: '@' + slug(t), sub: 'Team · ' + ms.length + (ms.length === 1 ? ' session' : ' sessions'), state: st, insert: '@' + slug(t) + ' ' };
+      return { label: '@' + slug(t), sub: 'Team · ' + ms.length + (ms.length === 1 ? ' session' : ' sessions'), state: st, insert: '@' + slug(t) + ' ', target: { team: t.id } };
     });
-    for (const s of S.values()) if (!s.ended) out.push({ label: '@' + s.name, sub: (s.project || 'no project') + ' · ' + s.state, state: s.state, insert: '@' + s.name + ' ' });
+    for (const s of S.values()) if (!s.ended) out.push({ label: '@' + s.name, sub: (s.project || 'no project') + ' · ' + s.state, state: s.state, insert: '@' + s.name + ' ', target: { session: s.id } });
     return out;
   }
-  function targetsOf(text) {
-    const ids = new Set();
-    for (const m of text.matchAll(/@(\S+)/g)) {
-      const tok = m[1].toLowerCase();
-      const t = teams.find(x => slug(x) === tok);
-      if (t) { t.members.forEach(i => { if (S.has(i)) ids.add(i); }); continue; }
-      const s = liveList().find(x => x.name.toLowerCase() === tok);
-      if (s) ids.add(s.id);
+  const mention = s => composer.insert('@' + s.name + ' ', { session: s.id });
+  // what a mention may not run on into: @chart is no mention in @chart-lead, @chart/a.ts or @chart.ts
+  const RUNS_ON = /^(?:[\p{L}\p{N}_/-]|\.[\p{L}\p{N}])/u;
+  /** The sessions [text] goes to: at each @, the mention he picked there by its own id, else the longest name typed
+   *  there, spaces and all; and the open session where the text names none. refused says why it can go to nobody: a
+   *  picked mention that has ended since, a name several sessions share, or a message that opens on an unknown name. */
+  function targetsOf(text, picked) {
+    const ids = new Set(), longest = (a, b) => b.at.length - a.at.length;
+    const live = list => list.filter(id => S.has(id) && !S.get(id).ended);
+    const picks = picked.map(p => ({ at: p.text.toLowerCase(), to: p.target })).reverse().sort(longest);
+    const named = new Map();
+    for (const s of liveList()) { const at = '@' + s.name.toLowerCase(); named.set(at, [...(named.get(at) || []), s.id]); }
+    const typed = [...teams.map(t => ({ at: '@' + slug(t), to: live(t.members) })), ...[...named].map(([at, to]) => ({ at, to, shared: to.length > 1 }))]
+      .filter(x => x.to.length).sort(longest);
+    // past: where the last mention ended, since a name can hold an @ of its own, which addresses nobody
+    let refused = null, past = 0;
+    const nobody = at => 'no running session or team is ' + at;
+    for (const m of text.matchAll(/(^|\s)(?=@)/g)) {
+      const start = m.index + m[1].length, said = text.slice(start), low = said.toLowerCase();
+      if (start < past) continue;
+      const fits = x => low.startsWith(x.at) && !RUNS_ON.test(low.slice(x.at.length));
+      const i = picks.findIndex(fits);
+      if (i >= 0) {
+        const [{ at, to }] = picks.splice(i, 1), team = teams.find(t => t.id === to.team);
+        past = start + at.length;
+        const reached = live(team ? team.members : [to.session]);
+        if (reached.length) reached.forEach(id => ids.add(id)); else refused = nobody(said.slice(0, at.length));
+        continue;
+      }
+      const hit = typed.find(fits);
+      if (hit && hit.shared) refused = hit.to.length + ' sessions are named ' + said.slice(1, hit.at.length) + '. Pick one from the @ list';
+      else if (hit) hit.to.forEach(id => ids.add(id));
+      if (hit) { past = start + hit.at.length; continue; }
+      const word = /^@[\p{L}\p{N}_-]+/u.exec(said);
+      if (word && !m.index && !m[1] && !RUNS_ON.test(said.slice(word[0].length))) refused = nobody(word[0]);
     }
     if (!ids.size && openId && !S.get(openId).ended) ids.add(openId);
-    return [...ids];
+    return { ids: [...ids], refused };
   }
   function runCommand(text) {
     const cmd = text.slice(1).trim().split(/\s+/)[0].toLowerCase();
-    if (cmd === 'help') { composer.note('serving', 'Commands: /stop, /end, /continue, /switch, /rename, /team', 6000); return 0; }
-    if (!openId) { composer.note('stalled', 'Open a session first, then /' + cmd, 3000); return 0; }
+    const refused = said => ({ state: 'stalled', said });
+    if (cmd === 'help') { composer.note('serving', 'Commands: /stop, /end, /continue, /switch, /rename, /team', 6000); return null; }
+    if (!openId) return refused('Open a session first, then /' + cmd);
     if (cmd === 'stop') stopSession(openId);
     else if (cmd === 'end') endSession(openId);
-    else if (cmd === 'continue') { if (movable().length) $('#stModel').click(); else composer.note('stalled', 'No provider here can take a session yet', 3000); }
+    else if (cmd === 'continue') { if (!movable().length) return refused('No provider here can take a session yet'); $('#stModel').click(); }
     else if (cmd === 'switch') $('#stAcct').click();
     else if (cmd === 'rename') { const el = $('#rName'); if (el) el.focus(); }
     else if (cmd === 'team') pickTeam($('#stMsg'), openId);
-    else composer.note('stalled', 'No command /' + cmd, 3000);
-    return 0;
+    else return refused('No command /' + cmd);
+    return null;
   }
-  /** what he typed, whole, to each session it names (POST say), or to the manager's session with nothing open */
+  /** what he typed, whole, to each session it names (POST say), or to the manager's session with nothing open. Words
+   *  only some of them took are not handed back as refused: sent again, they would reach the others twice. */
   async function sendTo(ids, text) {
     if (!ids.length) return SPLICE.manager.say(text);
+    const to = ids.map(id => S.get(id).name);
     const got = await Promise.all(ids.map(id => API.post('/api/sessions/' + enc(id) + '/say', { text })));
-    const bad = got.find(r => !r.ok);
+    const bad = to.filter((_, i) => !got[i].ok);
     read();
-    if (!bad) return { state: 'idle', said: ids.length === 1 ? 'Sent' : 'Sent to ' + ids.length + ' sessions' };
-    return { state: 'stalled', said: 'Not sent: ' + why(bad) };
+    if (!bad.length) return { state: 'idle', said: ids.length === 1 ? 'Sent' : 'Sent to ' + ids.length + ' sessions' };
+    const reason = why(got.find(r => !r.ok));
+    if (bad.length === ids.length) return { state: 'stalled', said: 'Not sent: ' + reason };
+    return { state: 'needs', said: 'Sent to ' + (ids.length - bad.length) + ' of ' + ids.length + ' sessions. Not sent to ' + bad.join(', ') + ': ' + reason };
   }
-  function onSend(msg) {
-    const text = msg.text.trim();
+  function onSend({ text, picked }) {
     if (text.charAt(0) === '/') return runCommand(text);
-    return sendTo(targetsOf(text), text);
+    const { ids, refused } = targetsOf(text, picked);
+    return refused ? { state: 'stalled', said: 'Not sent: ' + refused } : sendTo(ids, text);
   }
   const compWrap = $('#compWrap');
   const compBar = h('div', 'cv-comp-bar');
@@ -1818,10 +1816,6 @@
     }
   }
   const composer = Deck.composer(compWrap, {
-    providers: SPLICE.providers,
-    selected: { provider: 'claude', model: '' },
-    effort: 'high',
-    modes: SPLICE.MODES,
     commands: [
       ['stop', 'Stop the open session'], ['end', 'End the open session'], ['continue', 'Continue it on another model'],
       ['switch', 'Switch its account'], ['rename', 'Rename it'], ['team', 'Move it to a team'], ['help', 'What these do'],
@@ -1833,7 +1827,6 @@
     onSend,
     onStop: () => { if (openId) stopSession(openId); },
   });
-  SPLICE.ready.then(() => { const p = SPLICE.providers[0]; if (p && !openId) composer.setModel(p.id, p.models[0] ? p.models[0][0] : p.name); });
 
   /* ---------- the steering row: message, redirect, continue on another model, switch account, stop ---------- */
   $('#stMsg').addEventListener('click', () => composer.focus());
@@ -1987,7 +1980,8 @@
   /* ---------- the clock, and the reads on their own clocks ---------- */
   function setClock() { setTxt($('#clock'), readOk === false && readAt ? 'last read ' + agoText(Date.now() - readAt) : Deck.clock()); }
   const once = (fn) => { let busy = false; return async () => { if (busy || document.hidden || document.body.classList.contains('locked')) return; busy = true; try { await fn(); } finally { busy = false; } }; };
-  const readNow = once(read), perfNow = once(async () => { await readPerf(); await readAccounts(); });
+  const readNow = once(read), readMods = once(SessionMods.read);
+  const perfNow = once(async () => { await readPerf(); await readAccounts(); });
   function tick() {
     tickN++;
     if (tickN % 60 === 0) events = events.filter(e => e.t > Date.now() - 130 * MIN);
@@ -2017,6 +2011,7 @@
   addEventListener('hashchange', () => { doorDone = ''; openDoor(); });
 
   /* ---------- start ---------- */
+  SessionMods.onChange(() => paintHead(counts()));
   buildFleet();
   renderBoard();
   paint();

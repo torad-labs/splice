@@ -14,29 +14,29 @@ import splice.app.provider.codex.HeadCodeModeControls
 import splice.codemode.DEFAULT_HEAP_MB
 import splice.codemode.DEFAULT_MAX_WORKERS
 import splice.codemode.DEFAULT_POOL_MEMORY_MB
+import splice.codemode.bridge.CodeModeBridgeConfig
+import splice.codemode.bridge.CodeModeJournaling
+import splice.codemode.bridge.CodeModeOnlyModels
+import splice.codemode.bridge.CodeModeOriginalImageModels
+import splice.codemode.bridge.CodeModeReplayReasoning
+import splice.codemode.bridge.CodeModeStateLocation
+import splice.codemode.bridge.CodexCodeModeBridge
+import splice.codemode.bridge.CodexCodeModeConfiguration
+import splice.codemode.bridge.CodexCodeModeWiring
+import splice.codemode.bridge.catalog.CodeModeModelCatalog
+import splice.codemode.bridge.catalog.CodeModeModelMetadata
+import splice.codemode.bridge.state.lease.CodeModeCellLease
+import splice.codemode.bridge.state.lease.CodeModeSessionAlive
+import splice.codemode.bridge.state.lease.CodeModeSessionIdle
 import splice.codemode.host.PoolLimits
-import splice.core.config.CODE_MODE_DIR
-import splice.core.config.CODE_MODE_STATE_SUFFIX
-import splice.core.config.StatePaths
-import splice.core.mcp.McpToolResultStore
 import splice.core.util.Cancellables
 import splice.core.util.HeadScopedLogs
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.provider.codex.CodeModeBridgeConfig
-import splice.provider.codex.CodeModeJournaling
-import splice.provider.codex.CodeModeOnlyModels
-import splice.provider.codex.CodeModeOriginalImageModels
-import splice.provider.codex.CodeModeReplayReasoning
-import splice.provider.codex.CodeModeStateLocation
-import splice.provider.codex.CodexCodeModeBridge
-import splice.provider.codex.CodexCodeModeConfiguration
-import splice.provider.codex.CodexCodeModeWiring
-import splice.provider.codex.catalog.CodeModeModelCatalog
-import splice.provider.codex.catalog.CodeModeModelMetadata
-import splice.provider.codex.state.lease.CodeModeCellLease
-import splice.provider.codex.state.lease.CodeModeSessionAlive
-import splice.provider.codex.state.lease.CodeModeSessionIdle
+import splice.storage.config.CODE_MODE_DIR
+import splice.storage.config.CODE_MODE_STATE_SUFFIX
+import splice.storage.config.StatePaths
+import splice.storage.mcp.McpToolResultStore
 import java.util.concurrent.ConcurrentHashMap
 
 internal class CodexCodeModeAssembly(
@@ -46,18 +46,20 @@ internal class CodexCodeModeAssembly(
     /** The heads that run code mode. The liveness poller is one per daemon, so each of its lines carries every
      *  such head's tag, and each head's log view keeps it (gap 480). */
     private val codeModeHeads: MutableSet<String> = ConcurrentHashMap.newKeySet(),
+    served: splice.sessions.registry.ServedLaunchRows? = null,
     private val sessionAlive: CodeModeSessionAlive = CodeModeSessionLiveness(
         probeScope,
+        served = served,
         log = LogSink { line ->
             codeModeHeads.fold(log) { sink, head -> HeadScopedLogs.headScopedLog(head, sink) }(line)
         },
     ),
     private val sessionIdle: CodeModeSessionIdle =
         (sessionAlive as? CodeModeSessionLiveness)?.idle ?: CodeModeSessionIdle { false },
+    private val performance: splice.usage.observability.PerfTelemetry? = null,
+    private val catalogs: CodeModeMcpCatalogs = CodeModeMcpCatalogs { null },
 ) {
     internal val controls: HeadCodeModeControls = HeadCodeModeControls()
-    internal var performance: splice.app.observability.PerfTelemetry? = null
-    internal val catalogs: CodeModeMcpCatalogs = CodeModeMcpCatalogs()
 
     private val owners = ConcurrentHashMap<String, CodeModeBridgeRoutes>()
 
@@ -120,7 +122,8 @@ internal class CodexCodeModeAssembly(
                         memoryBudgetMb = ctx.providerCfg.quirks.codeModeMemoryMb ?: DEFAULT_POOL_MEMORY_MB,
                     ),
                     cellHeapMb = ctx.providerCfg.quirks.codeModeHeapMb ?: DEFAULT_HEAP_MB,
-                ).also { it.performance = performance },
+                    performance = performance,
+                ),
                 state = CodeModeStateLocation(
                     dir = statePaths.headsDir.resolve(ctx.key).resolve(CODE_MODE_DIR),
                     legacyFile = statePaths.stateDir.resolve("${ctx.key}$CODE_MODE_STATE_SUFFIX"),

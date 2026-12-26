@@ -4,15 +4,15 @@
 // one line an UNREADABLE credential file raises (DR-70).
 package splice.accounts.status
 
-import splice.core.config.KeyStore
-import splice.core.config.KeyStorePath
+import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.AuthKindRegistry
 import splice.core.topology.ProviderConfig
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
-import splice.topology.TopologyLoader
+import splice.storage.config.KeyStore
+import splice.storage.config.KeyStorePath
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
@@ -31,7 +31,7 @@ public class CredentialPresence(private val output: TerminalOutput) {
 
     private fun stored(key: String, provider: ProviderConfig, envReader: EnvReader): Boolean {
         val file = provider.auth.file ?: AuthKindRegistry.defaultAuthFileFor(provider.auth.kind)
-        val filePresent = file?.let { fileConfigured(Paths.get(TopologyLoader.expandHome(it))) } == true
+        val filePresent = file?.let { fileConfigured(Paths.get(UserHome.expand(it))) } == true
         // OAuth heads authenticate by file only; api-key heads read the effective env var (the explicit
         // auth.env OR the derived <KEY>_API_KEY default the daemon wires) so the derived path matches.
         val oauth = AuthKindRegistry.isOAuth(provider.auth.kind)

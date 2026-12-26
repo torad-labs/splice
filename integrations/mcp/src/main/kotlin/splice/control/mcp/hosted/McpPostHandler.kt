@@ -3,24 +3,26 @@ package splice.control.mcp.hosted
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import splice.client.mcp.McpSharing
 import splice.control.mcp.GlobalMcpServers
 import splice.control.mcp.HostedServer
 import splice.control.mcp.HostedServers
 import splice.control.mcp.JsonRpcCodec
 import splice.control.mcp.McpAdmission
 import splice.control.mcp.McpClient
+import splice.control.mcp.McpEntryNames
 import splice.control.mcp.McpHostMessage
 import splice.control.mcp.McpReply
 import splice.control.mcp.McpResult
 import splice.control.mcp.McpSession
 import splice.control.mcp.McpSessions
+import splice.control.mcp.McpToolSurface
 import splice.control.mcp.RPC_SERVER_ERROR
 import splice.control.mcp.RPC_TIMED_OUT
 import splice.control.mcp.RpcKind
 import splice.control.mcp.SessionMinting
 import splice.control.mcp.observation.McpPerfObservations
 import splice.control.mcp.observation.McpPerfRecorders
+import splice.core.mcp.McpSharing
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.wire.HttpStatus
@@ -48,7 +50,7 @@ internal class McpPostHandler(
         sessionId: String?,
         body: String,
         protocolVersion: String?,
-        head: String?,
+        entry: McpEntryNames,
     ): McpReply {
         val msg = codec.parse(body)
             ?: return bad(HttpStatus.BAD_REQUEST, JsonPrimitive(0), RPC_INVALID, "not a JSON-RPC object")
@@ -56,15 +58,32 @@ internal class McpPostHandler(
         if (message.kind == RpcKind.INVALID) {
             return bad(HttpStatus.BAD_REQUEST, message.id, RPC_INVALID, "invalid JSON-RPC")
         }
-        val invocation = if (message.kind == RpcKind.REQUEST && codec.method(msg) == "tools/call") {
-            McpPerfObservations.start(runtime.observations, sessions.get(name, sessionId)?.head ?: head, sessionId)
+        val gate = entry.activeSurface?.let { McpToolSurface(name, it) }
+        return admitted(name, McpClient(sessionId, protocolVersion, entry.head), message, gate)
+    }
+
+    private suspend fun admitted(
+        name: String,
+        client: McpClient,
+        message: McpHostMessage,
+        gate: McpToolSurface?,
+    ): McpReply {
+        val call = codec.method(message.value) == "tools/call"
+        if (call && gate != null) {
+            val params = message.value["params"] as? JsonObject
+            gate.refusal(codec, message.id, params?.get("name"))?.let { return it }
+        }
+        val sessionId = client.sessionId
+        val invocation = if (message.kind == RpcKind.REQUEST && call) {
+            val head = sessions.get(name, sessionId)?.head ?: client.head
+            McpPerfObservations.start(runtime.observations, head, sessionId)
         } else {
             null
         }
         return McpPerfObservations.admitted(
             invocation,
             admission = { admission(name, sessionId, message) },
-            route = { admission -> route(name, McpClient(sessionId, protocolVersion, head), msg, message, admission) },
+            route = { admission -> route(name, client, message, admission, gate) },
         )
     }
 
@@ -74,10 +93,11 @@ internal class McpPostHandler(
     private suspend fun route(
         name: String,
         client: McpClient,
-        msg: JsonObject,
         message: McpHostMessage,
         admission: McpAdmission?,
+        gate: McpToolSurface?,
     ): McpReply {
+        val msg = message.value
         if (!accepts(name, msg, message, admission)) {
             return bad(
                 HttpStatus.SERVICE_UNAVAILABLE,
@@ -95,7 +115,7 @@ internal class McpPostHandler(
                     RPC_INVALID,
                     "unsupported MCP-Protocol-Version '${client.protocolVersion}'",
                 )
-                else -> forSession(name, client, msg, message.kind, admission)
+                else -> forSession(name, client, message, admission, gate)
             }
         } finally {
             admission?.leave()
@@ -127,11 +147,13 @@ internal class McpPostHandler(
     private suspend fun forSession(
         name: String,
         client: McpClient,
-        msg: JsonObject,
-        kind: RpcKind,
+        message: McpHostMessage,
         admission: McpAdmission?,
+        gate: McpToolSurface?,
     ): McpReply {
-        val id = msg["id"] ?: JsonPrimitive(0)
+        val msg = message.value
+        val kind = message.kind
+        val id = message.id
         val sessionId = client.sessionId
         val session = sessions.get(name, sessionId)
             ?: minting.adopt(name, client, kind, admission)
@@ -144,7 +166,7 @@ internal class McpPostHandler(
                 bad(HttpStatus.NOT_FOUND, id, RPC_UNKNOWN_SESSION, "session not found")
             } else {
                 when (kind) {
-                    RpcKind.REQUEST -> forward(server, session, msg)
+                    RpcKind.REQUEST -> forward(server, session, msg, gate)
                     RpcKind.NOTIFICATION -> notification(name, server, session, msg)
                     RpcKind.RESPONSE, RpcKind.INVALID -> McpReply(HttpStatus.ACCEPTED, null)
                 }
@@ -181,10 +203,17 @@ internal class McpPostHandler(
         }
     }
 
-    private suspend fun forward(server: HostedServer, session: McpSession, msg: JsonObject): McpReply {
+    private suspend fun forward(
+        server: HostedServer,
+        session: McpSession,
+        msg: JsonObject,
+        gate: McpToolSurface?,
+    ): McpReply {
         val id = msg.getValue("id")
-        val answer = server.call(session.id, id, msg)
+        // The child's ToolsListCache must only ever see the original, unrestricted response.
+        val raw = server.call(session.id, id, msg)
         sessions.touch(session)
+        val answer = if (gate != null && codec.method(msg) == "tools/list") gate.listing(raw) else raw
         return McpReply(HttpStatus.OK, codec.encode(answer), session.id)
     }
 

@@ -5,6 +5,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import splice.core.json.SpliceJson
 import splice.core.util.EnvReader
 import splice.core.util.FormEncoding
 import splice.core.util.HandledFailures
@@ -12,7 +13,7 @@ import splice.core.util.JsonScalars
 import splice.core.util.LoopbackOverride
 import java.net.URI
 
-public object MuseOAuthEndpoints {
+internal object MuseOAuthEndpoints {
     public const val CLIENT_ID: String = "1031625952748946"
     public const val DEVICE_CODE_GRANT_TYPE: String = "urn:ietf:params:oauth:grant-type:device_code"
     public const val DEVICE_AUTHORIZATION_URL: String = "https://auth.meta.com/oidc/device/authorization/"
@@ -33,7 +34,7 @@ public object MuseOAuthEndpoints {
 }
 
 /** Parsed Muse device-authorization response. */
-public data class MuseDeviceAuthorization(
+internal data class MuseDeviceAuthorization(
     public val userCode: String,
     public val deviceCode: String,
     public val verificationUri: String,
@@ -43,7 +44,7 @@ public data class MuseDeviceAuthorization(
 )
 
 /** Muse OAuth wire helpers and strict subscription-key response classification. */
-public class MuseOAuth {
+internal class MuseOAuth {
     private val trustedActionHosts = setOf(
         "meta.ai",
         "www.meta.ai",
@@ -151,4 +152,4 @@ public class MuseOAuth {
     }
 }
 
-internal val museJson: Json = Json { ignoreUnknownKeys = true }
+internal val museJson: Json = SpliceJson.ignoreUnknown

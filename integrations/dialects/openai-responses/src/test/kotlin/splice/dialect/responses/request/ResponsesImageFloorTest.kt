@@ -8,8 +8,6 @@
 // no probe at all. The other such pin — an unreadable tool_result image dropped in silence — was
 // written to red when someone repaired it, and DR-164 is that repair, so it now asserts the marker.
 //
-// The png builder below is duplicated from :core's ImageHeaderProbeTest on purpose — test source
-// sets are not visible across Gradle modules, and per-format layout coverage lives there.
 package splice.dialect.responses.request
 
 import kotlinx.serialization.json.JsonObject
@@ -27,11 +25,49 @@ import splice.core.turn.ReasoningDisplay
 import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.ResponsesRequestControlQuirks
+import splice.dialect.responses.media.ResponsesImages
 import splice.dialect.responses.reasoning.InjectPriorReasoning
 import splice.dialect.responses.reasoning.RequestEncryptedReasoning
 import java.util.Base64
 
 class ResponsesImageFloorTest {
+
+    @Test
+    fun `a JPEG frame after a long metadata segment still needs its closing marker`() {
+        val metadata = ByteArray(512)
+        val start = byteArrayOf(-1, -40, -1, -32, 2, 2) + metadata
+        val frame = byteArrayOf(-1, -64, 0, 11, 8, 0, 16, 0, 16, 1, 1, 17, 0)
+        fun url(bytes: ByteArray) = "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(bytes)
+        assertTrue(ResponsesImages.usable(url(start + frame + byteArrayOf(-1, -39))))
+        assertFalse(ResponsesImages.usable(url(start + frame)))
+    }
+
+    @Test
+    fun `incomplete images become notices in direct and structured tool input without losing other parts`() {
+        val good = testPng
+        val broken = TestResponsePhotos.partial
+        val parts = """{"type":"text","text":"before"},
+            {"type":"image","source":{"type":"base64","media_type":"image/png","data":"$broken"}},
+            {"type":"image","source":{"type":"base64","media_type":"image/png","data":"$good"}},
+            {"type":"text","text":"after"}"""
+        val rendered = items(
+            """{"model":"m","messages":[
+                {"role":"user","content":[$parts]},
+                {"role":"assistant","content":[{"type":"tool_use","id":"photo","name":"Read","input":{}}]},
+                {"role":"user","content":[{"type":"tool_result","tool_use_id":"photo","content":[$parts]}]}
+            ]}""",
+            CODEX,
+        )
+        val marker = "original file"
+        assertTrue(marker in rendered[1].toString(), "missing direct notice")
+        val intact = "data:image/png;base64,$good"
+        assertTrue(intact in rendered[2].toString())
+        val output = rendered.last().getValue("output").jsonArray.map { it.jsonObject }
+        assertEquals("before", output[0]["text"]?.jsonPrimitive?.content)
+        assertTrue(marker in output[1].toString() && "image_url" !in output[1])
+        assertEquals(intact, output[2]["image_url"]?.jsonPrimitive?.content)
+        assertEquals("after", output[3]["text"]?.jsonPrimitive?.content)
+    }
 
     // The honesty claim. Falling through to the existing marker would print "unsupported source",
     // which is false in a way an operator cannot debug: the source was read perfectly and the
@@ -114,7 +150,7 @@ class ResponsesImageFloorTest {
         val output = items.last().getValue("output").jsonArray.map { it.jsonObject }
         val texts = output.mapNotNull { it["text"]?.jsonPrimitive?.content }
         assertEquals(
-            listOf("out", "[1 image(s) from tool_result t7 omitted by claude-grok proxy: unsupported source]"),
+            listOf("out", "[Image omitted: incomplete or invalid image data. Read the original file.]"),
             texts,
         )
         assertFalse(output.any { it["type"]?.jsonPrimitive?.content == "input_image" })
@@ -137,10 +173,9 @@ class ResponsesImageFloorTest {
         )
         val output = items.last().getValue("output").jsonArray.map { it.jsonObject }
         val markers = output.mapNotNull { it["text"]?.jsonPrimitive?.content }
-            .filter { it.contains("omitted by") }
         assertEquals(
             listOf(
-                "[1 image(s) from tool_result t8 omitted by claude-grok proxy: unsupported source]",
+                "[Image omitted: incomplete or invalid image data. Read the original file.]",
                 "[1 image(s) from tool_result t8 omitted by claude-grok proxy: $FLOOR_REASON]",
             ),
             markers,
@@ -172,17 +207,15 @@ class ResponsesImageFloorTest {
         assertEquals(2, items.size, "tool-result images are not detached follow-up messages")
     }
 
-    // An image splice cannot read is not an image splice may delete. "aGk=" is base64 of the word
-    // "hi" — the fixture every other suite here uses — and it must still forward under a floor.
     @Test
-    fun `an image the probe cannot read forwards under the floor`() {
+    fun `an encoded word is not an image even without a measurable floor`() {
         val items = floored(
             """{"model":"m","messages":[{"role":"user","content":[
                 {"type":"image","source":{"type":"base64","media_type":"image/png","data":"aGk="}}
             ]}]}""",
         )
-        assertTrue(items.toString().contains("data:image/png;base64,aGk="), "unknown must forward")
-        assertFalse(items.toString().contains("omitted by"))
+        assertFalse("input_image" in items.toString())
+        assertTrue("original file" in items.toString())
     }
 
     // A compaction renders images exactly like the session turn (2026-09-05): a dropped item is a
@@ -239,21 +272,7 @@ private fun floored(json: String): List<JsonObject> = items(json, FLOORED)
 
 private fun JsonObject.textContent(): String = this["content"]?.jsonPrimitive?.content.orEmpty()
 
-private fun png(w: Int, h: Int): String {
-    val bytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A) +
-        be32(IHDR_LEN) + "IHDR".toByteArray(Charsets.US_ASCII) + be32(w) + be32(h) +
-        byteArrayOf(PNG_BIT_DEPTH, PNG_COLOR_RGBA, 0, 0, 0)
-    return Base64.getEncoder().encodeToString(bytes)
-}
-
-private fun be32(v: Int): ByteArray =
-    byteArrayOf((v ushr BITS_24).toByte(), (v ushr BITS_16).toByte(), (v ushr BITS_8).toByte(), v.toByte())
+private fun png(w: Int, h: Int): String = TestResponsePhotos.encode("png", w, h)
 
 private const val XAI_FLOOR = 8
 private const val FLOOR_REASON = "image edge below this backend's 8px minimum"
-private const val IHDR_LEN = 13
-private const val PNG_BIT_DEPTH: Byte = 8
-private const val PNG_COLOR_RGBA: Byte = 6
-private const val BITS_8 = 8
-private const val BITS_16 = 16
-private const val BITS_24 = 24

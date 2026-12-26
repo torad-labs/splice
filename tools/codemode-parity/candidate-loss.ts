@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import type { TraceEvent } from "./native-reference";
 
-/** A killed production child must produce its typed operation failure, rather than a hung adapter. */
+/** A killed production child must produce its typed operation failure, rather than a hung adapter. Since the move to Codex's
+ *  gRPC host the failure is Codex's own sentence, given to the model as the answer to its wait (rust-v0.179.0,
+ *  code-mode/src/grpc_session/deadline.rs request). */
 export function assertCandidateWorkerLoss(transcript: TraceEvent[]): void {
   const killed = transcript.findIndex(event => event.direction === "harness" && event.frame.type === "harness/native-host-kill");
   assert.ok(killed >= 0, "candidate worker-loss proof has no actual owned-child kill");
@@ -12,7 +14,7 @@ export function assertCandidateWorkerLoss(transcript: TraceEvent[]): void {
     event.frame.type === "operation/response" && event.frame.id === wait.frame.id)?.frame;
   assert.ok(reply, "candidate adapter did not serialize its worker-loss operation response");
   assert.equal(reply.result?.status, "error", "worker loss became successful model output");
-  assert.equal(reply.result?.errorType, "splice.upstream.failure.CodeModeWorkerLostException",
-    "worker loss lost its distinct infrastructure exception type");
-  assert.equal(reply.result?.message, "Code-mode worker was stopped; source was not rerun");
+  assert.equal(reply.result?.errorType, "splice.upstream.failure.CodeModeToolException",
+    "worker loss lost its distinct exception type");
+  assert.equal(reply.result?.message, "gRPC code-mode session closed");
 }

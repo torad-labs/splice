@@ -5,9 +5,10 @@ plugins {
 
 dependencies {
     api(project(":core"))
+    implementation(project(":integrations-storage"))
     implementation(project(":integrations-http"))
-    // CredentialPresence resolves a credential file's `~` the way splice.toml's loader does.
-    implementation(project(":integrations-topology"))
+    // `splice accounts` and the launch check read live availability from the running daemon.
+    implementation(project(":integrations-daemon-client"))
     api(libs.ktor.server.core)
     implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.kotlinx.coroutines.core)

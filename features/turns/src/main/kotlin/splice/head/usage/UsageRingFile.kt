@@ -3,15 +3,17 @@
 // 2026-08-17). readEntriesFromDisk and persistSnapshot touch no ring state — that half is UsageRing.
 package splice.head.usage
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.put
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.JsonWire
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -29,7 +31,8 @@ internal class UsageRingFile(
     private val log: LogSink,
     private val seedUsageFile: Path? = null,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
+    private val usageJson = UsageJson()
 
     @Volatile
     internal var persistedVersion: Long = -1L
@@ -45,18 +48,18 @@ internal class UsageRingFile(
     // symlink to an unreadable target, read false, and returned empty SILENTLY — skipping the very
     // log this contract promises. A present-but-inaccessible file now flows to the read, throws
     // AccessDenied, and is logged like any other unreadable file; a DANGLING symlink (NoSuch, but
-    // the entry exists) logs too. (This read is cold-start only — guarded by UsageRing.ringLoaded —
+    // the entry exists) logs too. (This read is cold-start only — loaded once when UsageRing is created —
     // so the line cannot firehose; the per-event WRITE side keeps its streak latch below.)
     // When [usageFile] is genuinely absent or holds an empty 0.6.4 shutdown array on an upgraded provider
     // whose legacy head owns the shared pool, [seedUsageFile] carries the pre-upgrade 5h ring read-only
     // without mutating the legacy file. Unreadable/corrupt/oversize files stay logged and empty.
-    internal fun readEntriesFromDisk(): List<JsonObject> = when (val primary = readEntries(usageFile)) {
+    internal fun readEntriesFromDisk(): List<UsageBucket> = when (val primary = readEntries(usageFile)) {
         is DiskRead.Loaded -> primary.entries.ifEmpty { seedEntries() }
         DiskRead.Absent -> seedEntries()
         DiskRead.Failed -> emptyList()
     }
 
-    private fun seedEntries(): List<JsonObject> =
+    private fun seedEntries(): List<UsageBucket> =
         (seedUsageFile?.let(::readEntries) as? DiskRead.Loaded)?.entries.orEmpty()
 
     private fun readEntries(file: Path): DiskRead = Cancellables.runCatchingCancellable {
@@ -68,7 +71,9 @@ internal class UsageRingFile(
             )
             DiskRead.Failed
         } else {
-            val entries = json.parseToJsonElement(Files.readString(file)).jsonArray.mapNotNull { it as? JsonObject }
+            val entries = json.parseToJsonElement(Files.readString(file)).jsonArray.mapNotNull { row ->
+                (row as? JsonObject)?.let(::decodeBucket)
+            }
             DiskRead.Loaded(entries)
         }
     }.getOrElse {
@@ -85,8 +90,13 @@ internal class UsageRingFile(
         }
     }
 
+    private fun decodeBucket(row: JsonObject): UsageBucket = UsageBucket(
+        timestampMs = usageJson.num(row["timestamp"]) ?: 0L,
+        outputTokens = usageJson.num(row[OUTPUT_TOKENS]) ?: 0L,
+    )
+
     private sealed class DiskRead {
-        data class Loaded(val entries: List<JsonObject>) : DiskRead()
+        data class Loaded(val entries: List<UsageBucket>) : DiskRead()
         data object Absent : DiskRead()
         data object Failed : DiskRead()
     }
@@ -97,10 +107,19 @@ internal class UsageRingFile(
     // runs per usage event and a full disk must not firehose the log.
     private var persistFailureLogged = false
 
-    internal fun persistSnapshot(snapshot: List<JsonObject>, version: Long) {
+    internal fun persistSnapshot(snapshot: List<UsageBucket>, version: Long) {
         synchronized(writeLock) {
             if (version <= persistedVersion) return
-            val encoded = JsonWire.string(buildJsonArray { snapshot.forEach { add(it) } }) + "\n"
+            val encoded = JsonWire.string(
+                buildJsonArray {
+                    snapshot.forEach { bucket ->
+                        addJsonObject {
+                            put("timestamp", bucket.timestampMs)
+                            put(OUTPUT_TOKENS, bucket.outputTokens)
+                        }
+                    }
+                },
+            ) + "\n"
             val failure = Cancellables
                 .runCatchingCancellable { SecureFile.writeAtomic0600(usageFile, encoded) }
                 .exceptionOrNull()

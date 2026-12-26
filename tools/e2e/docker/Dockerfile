@@ -1,10 +1,25 @@
 # tools/e2e/docker/Dockerfile — a NEW MACHINE for the fresh-install e2e.
 #
 # Nothing splice-specific is baked in: the image is the prerequisite set the README asks a new
-# operator to have (Java 21+, Node 24, curl, bash, Claude Code on PATH) and an unprivileged
+# operator to have (Java 21+, Node 24, curl, bash, Claude Code and standalone seatd) and an unprivileged
 # user with an empty HOME. The release artifacts and the checkout are mounted at run time, so the
 # same image proves any build. The container runs with --network none: every byte the daemon and
 # the wrapper move goes to the two in-container mock upstreams, or the run fails.
+# CI tests an unpublished jar with networking disabled. Install the real, pinned
+# standalone runtime before disconnecting. Do not bypass the installer's seatd check.
+FROM ubuntu:24.04 AS seatd
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl
+ARG SEATD_URL
+ARG SEATD_SHA256
+RUN curl -fsSL "$SEATD_URL" -o /tmp/seatd.tar.gz \
+ && echo "$SEATD_SHA256  /tmp/seatd.tar.gz" | sha256sum -c - \
+ && mkdir -p /runtime/opt/seatd /runtime/usr/local/bin \
+ && tar -xzf /tmp/seatd.tar.gz --strip-components=1 --no-same-owner -C /runtime/opt/seatd \
+ && test -x /runtime/opt/seatd/seatd && test -x /runtime/opt/seatd/seatd-pipe \
+ && ln -s /opt/seatd/seatd /runtime/usr/local/bin/seatd \
+ && ln -s /opt/seatd/seatd-pipe /runtime/usr/local/bin/seatd-pipe
+
 FROM eclipse-temurin:21-jre-noble AS fresh
 
 # What splice is tested against is pinned so two builds a month apart prove the same machine (review of #116):
@@ -43,6 +58,7 @@ RUN apt-get update \
 RUN (userdel -r ubuntu 2>/dev/null || true) && useradd -m -u "${UID}" -s /bin/bash tester \
  && mkdir -p /out && chown tester:tester /out
 
+COPY --from=seatd /runtime/ /
 USER tester
 WORKDIR /home/tester
 ENV HOME=/home/tester
@@ -77,6 +93,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 RUN (userdel -r ubuntu 2>/dev/null || true) && useradd -m -u "${UID}" -s /bin/bash tester \
  && mkdir -p /out && chown tester:tester /out
+COPY --from=seatd /runtime/ /
 USER tester
 WORKDIR /home/tester
 ENV HOME=/home/tester
@@ -93,6 +110,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl bash \
  && rm -rf /var/lib/apt/lists/*
 RUN (userdel -r ubuntu 2>/dev/null || true) && useradd -m -u "${UID}" -s /bin/bash tester
+COPY --from=seatd /runtime/ /
 USER tester
 WORKDIR /home/tester
 ENV HOME=/home/tester

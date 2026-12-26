@@ -11,10 +11,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.TokenUrlRefreshCall
 import splice.core.auth.RefreshAttempt
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.parse.AnthropicParse
 import splice.core.turn.WatchdogBudget
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds

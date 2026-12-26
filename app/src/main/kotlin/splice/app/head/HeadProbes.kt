@@ -9,18 +9,18 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import splice.app.DaemonBoundary
-import splice.app.auth.AuthProbeLoop
 import splice.app.control.ManagedHead
-import splice.app.probe.DaemonDraining
-import splice.app.probe.HeldLoginReads
-import splice.app.probe.LocalRuntimeWatch
-import splice.app.probe.LocalWindowRefresh
-import splice.app.probe.TurnPathProbe
-import splice.app.probe.TurnPathProbeLoop
+import splice.auth.AuthProbeLoop
 import splice.core.auth.AuthProvider
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.topology.Topology
 import splice.core.util.LogSink
+import splice.diagnostics.probe.DaemonDraining
+import splice.diagnostics.probe.HeldLoginReads
+import splice.diagnostics.probe.LocalRuntimeWatch
+import splice.diagnostics.probe.LocalWindowRefresh
+import splice.diagnostics.probe.TurnPathProbe
+import splice.diagnostics.probe.TurnPathProbeLoop
 import java.util.concurrent.ConcurrentHashMap
 
 /** What the control plane reads from the daemon's probes, per request: the heads whose turn path stalled, and the
@@ -96,8 +96,8 @@ internal class HeadProbes : HeadProbeReadings {
         startsOpen = false
     }
 
-    /** V4-417: starts the background probe of every local head's runtime. Off the request path: nothing
-     *  that reads the answer ever asks a runtime. */
+    /** V4-417: starts the background probe of every local runtime [topology] runs, a head's or the gateway's
+     *  provider's. Off the request path: nothing that reads the answer ever asks a runtime. */
     internal fun startRuntimeWatch(
         topology: Topology,
         probeScope: CoroutineScope,

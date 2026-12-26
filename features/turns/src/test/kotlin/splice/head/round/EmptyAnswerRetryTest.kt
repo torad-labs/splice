@@ -21,6 +21,8 @@ import splice.core.turn.Usage
 import splice.dialect.responses.responsesTestTranslator
 import splice.upstream.RoundResult
 import splice.upstream.sse.WireSink
+import splice.upstream.transport.StreamTornBeforeClient
+import java.io.IOException
 
 class EmptyAnswerRetryTest {
     private val empty = success(RoundText(), usage = Usage(200_000, 0, 0))
@@ -90,6 +92,30 @@ class EmptyAnswerRetryTest {
 
         assertSame(answered, run.finished.single())
         assertEquals(1, run.bodies.size)
+    }
+
+    /** The empty round cost its whole input, and the refusal after it has no usage to carry it on. */
+    @Test
+    fun `a turn refused after an empty round still observes the empty round's bill`() = runTest {
+        val observed = mutableListOf<TurnOutcome>()
+        val refusal = StreamTornBeforeClient(IOException("refused"))
+        var posts = 0
+        val ending = RoundStrategy(
+            emitter = QuietSink(),
+            runners = RoundRunners(
+                steps = testRoundSteps(),
+                key = "test",
+                log = {},
+                signals = RunnerSignals(),
+                finish = { error("a turn with no outcome is not finished here") },
+            ),
+            postRoundToSink = { _, _ -> error("single round must not buffer") },
+            postRound = { if (++posts == 1) RoundResult.Outcome(empty) else RoundResult.Ended(refusal) },
+            interception = RoundInterception(rawRoundObserved = { observed += it }),
+        ).run(JsonObject(emptyMap()), fold = null, reanchor = null, perf = TurnPerf())
+
+        assertSame(refusal, ending)
+        assertEquals(listOf<TurnOutcome>(empty), observed)
     }
 
     private data class Run(val finished: List<TurnOutcome>, val bodies: List<String>)

@@ -10,22 +10,23 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import splice.app.capability.WrapperSettings
 import splice.app.desktop.DaemonDesktop
-import splice.app.desktop.DesktopService
-import splice.app.desktop.GatewayModels
-import splice.app.desktop.catalog.DesktopLineup
-import splice.app.desktop.catalog.DoorCatalog
-import splice.app.desktop.setup.DesktopMode
-import splice.app.desktop.setup.DesktopPrograms
 import splice.client.ManagedFile
 import splice.client.ManagedSettings
-import splice.core.config.ConfigService
-import splice.core.config.InstallPaths
 import splice.core.config.Knob
 import splice.core.config.KnobWords
-import splice.core.install.SeatdOnMachine
 import splice.core.util.EnvReader
+import splice.desktop.DesktopService
+import splice.desktop.GatewayModels
+import splice.desktop.catalog.DesktopLineup
+import splice.desktop.catalog.DoorCatalog
+import splice.desktop.seatd.SeatdAdvice
+import splice.desktop.setup.DesktopMode
+import splice.desktop.setup.DesktopPrograms
+import splice.setup.capability.WrapperSettings
+import splice.storage.config.ConfigService
+import splice.storage.config.InstallPaths
+import splice.storage.install.SeatdOnMachine
 
 internal class GatewaySnapshot {
     private val gatewayModels = GatewayModels()
@@ -48,6 +49,7 @@ internal class GatewaySnapshot {
             put("control_port", effective.controlPort)
             put("total_discovered_models", totalDiscovered)
             put("total_served_models", totalServed)
+            put("switched_off", JsonArray(daemon.off().map { it.json() }))
             put("terminal", terminalJson(opened, lineup, catalog))
             put("desktop", desktopJson(daemon, opened, lineup, catalog))
             put("defaults", defaultsJson(config))
@@ -61,7 +63,7 @@ internal class GatewaySnapshot {
                     }
                 }
             }
-            put("door_models_preview", previewJson(lineup))
+            put("door_models_preview", previewJson(lineup, catalog))
         }
     }
 
@@ -108,6 +110,7 @@ internal class GatewaySnapshot {
             put("starting_model_selector", startingSelector)
             put("starting_model_label", startingLabel)
             put("seatd_installed", seatd.installed)
+            if (!seatd.installed) put("seatd_detail", SeatdAdvice.CODE_TAB)
             put("seatd_version", seatd.version)
             put("seatd_source", seatd.source)
             put("seatd_path", seatd.path)
@@ -175,8 +178,8 @@ internal class GatewaySnapshot {
         }
     }
 
-    private fun previewJson(lineup: DesktopLineup): JsonArray = buildJsonArray {
-        gatewayModels.of(lineup).forEach { model ->
+    private fun previewJson(lineup: DesktopLineup, catalog: DoorCatalog): JsonArray = buildJsonArray {
+        gatewayModels.of(lineup, catalog).forEach { model ->
             addJsonObject {
                 put("id", model.id)
                 put("display_name", model.displayName)
@@ -186,7 +189,7 @@ internal class GatewaySnapshot {
     }
 
     private fun labelFor(catalog: DoorCatalog, selector: String): String? =
-        (catalog.discovered + catalog.discoveredDesktopOnly)
+        (catalog.gateway.discovered + catalog.desktopOnly.discovered)
             .firstOrNull { model ->
                 model.gatewayId == selector || model.desktopId == selector || model.rows.any { it.model == selector }
             }

@@ -1,7 +1,7 @@
 {
-  "url": "https://api.github.com/repos/openai/codex/releases/assets/682735118",
-  "id": 682735118,
-  "node_id": "RA_kwDOOYsS4c4osbYO",
+  "url": "https://api.github.com/repos/openai/codex/releases/assets/898230657",
+  "id": 898230657,
+  "node_id": "RA_kwDOOYsS4c41iemB",
   "name": "codex-x86_64-unknown-linux-musl.sigstore",
   "label": "",
   "uploader": {
@@ -27,10 +27,10 @@
   },
   "content_type": "application/octet-stream",
   "state": "uploaded",
-  "size": 8509,
-  "digest": "sha256:253695d213b80de03ab2dc440a9eefd1ac35a40a9839dcf4e29f81161d35a289",
-  "download_count": 92,
-  "created_at": "2026-10-27T20:09:28Z",
-  "updated_at": "2026-10-27T20:09:28Z",
-  "browser_download_url": "https://github.com/openai/codex/releases/download/rust-v0.165.0/codex-x86_64-unknown-linux-musl.sigstore"
+  "size": 8489,
+  "digest": "sha256:9882162e51958c0256f4223b5353b410ec68e2822d916e802259a6043f9afd66",
+  "download_count": 1540,
+  "created_at": "2026-12-17T22:51:44Z",
+  "updated_at": "2026-12-17T22:51:45Z",
+  "browser_download_url": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-x86_64-unknown-linux-musl.sigstore"
 }

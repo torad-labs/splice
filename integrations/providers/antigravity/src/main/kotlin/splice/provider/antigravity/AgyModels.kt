@@ -13,14 +13,13 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.model.ModelCatalog
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
-import splice.core.util.SafeFailureText
 import java.io.IOException
 import java.nio.file.Path
 
 /** What asking agy came to. */
 public sealed class AgyRead {
     /** The models it offers, as a catalog. */
-    public data class Offered(val catalog: ModelCatalog) : AgyRead()
+    public data class Offered(val catalog: ModelCatalog, val roster: AgyRoster) : AgyRead()
 
     /** It is signed in to no account. */
     public data object SignedOut : AgyRead()
@@ -40,7 +39,6 @@ public class AgyModels(
     private val command: List<String> = agyCommand,
 ) {
     private val reader = AgyRosterReader()
-    private val catalogs = AntigravityCatalog()
     private val requests = AcpRequests()
 
     /** What agy offers now. */
@@ -56,18 +54,16 @@ public class AgyModels(
         }
     }
 
-    /** What agy started in [scratch] offers; a failure quotes the last thing agy wrote to its standard error. */
+    /** Diagnostic text is logged during refresh. Never forward arbitrary stdout, stderr or ACP error text. */
     private suspend fun readIn(scratch: Path): AgyRead {
         val errors = scratch.resolve("agy.err").toFile()
         val agy = try {
             AcpConnection(command, scratch, errors, scope, io)
         } catch (notStarted: IOException) {
-            return AgyRead.Absent("agy could not be started (${SafeFailureText.render(notStarted)})")
+            val reason = AgyStartFailure.reason(scratch, notStarted)
+            return AgyRead.Absent("agy could not be started ($reason)")
         }
-        val read = agy.use { ask(it, scratch.toString()) }
-        if (read !is AgyRead.Failed) return read
-        val wrote = agy.unreadable?.let { " (agy wrote, unreadable: $it)" }.orEmpty()
-        return AgyRead.Failed(read.reason + agy.lastWords() + wrote)
+        return agy.use { ask(it, scratch.toString()) }
     }
 
     private suspend fun ask(agy: AcpConnection, folder: String): AgyRead {
@@ -82,7 +78,7 @@ public class AgyModels(
             answer(agy, "session/close", requests.sessionOf(session), AGY_SHORT_MS)
         }
         val roster = reader.of(answered.result, window)
-        return catalogs.of(roster)?.let { AgyRead.Offered(it) }
+        return roster.catalog()?.let { AgyRead.Offered(it, roster) }
             ?: AgyRead.Failed("agy offers no listable model (${roster.models.size} listed; Claude ids are left out)")
     }
 
@@ -104,12 +100,18 @@ public class AgyModels(
     }
 
     /** What agy's answer, which gave no session, reads as here; a signed-out account is its own outcome. */
-    private fun refusal(answer: AcpAnswer): AgyRead =
-        answer.spoken("agy:")?.let { AgyRead.Failed(it) } ?: AgyRead.SignedOut
+    private fun refusal(answer: AcpAnswer): AgyRead = when (answer) {
+        is AcpAnswer.Refused -> when (answer.code) {
+            AUTH_REQUIRED -> AgyRead.SignedOut
+            else -> AgyRead.Failed("agy refused discovery (ACP code ${answer.code})")
+        }
+        AcpAnswer.Ended -> AgyRead.Failed("agy ended before it answered")
+        is AcpAnswer.Result -> AgyRead.Failed("agy answered out of turn")
+    }
 }
 
-/** agy as its installer puts it on PATH, run as an ACP server over stdio. */
-internal val agyCommand: List<String> = listOf("agy", "acp")
+/** Resolve the bare command in the environment of the process running it. */
+public val agyCommand: List<String> = listOf("agy", "acp")
 
 /** ACP's error code for "authentication required". */
 internal const val AUTH_REQUIRED: Int = -32000

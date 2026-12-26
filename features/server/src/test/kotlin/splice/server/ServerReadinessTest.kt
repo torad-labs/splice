@@ -3,7 +3,6 @@ package splice.server
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -18,6 +17,9 @@ import splice.core.util.LogSink
 import splice.server.pool.PoolMemberObservation
 import splice.server.pool.PoolModelRow
 import splice.server.pool.PoolObservation
+import splice.server.profile.ServerMode
+import splice.server.relay.HeadUpstreams
+import splice.server.routes.ServerAnswer
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -113,7 +115,7 @@ internal class ServerReadinessTest {
                 listOf(
                     PoolMemberObservation(
                         pool.probeStates.single(),
-                        listOf(PoolModelRow("https://private.invalid", JsonObject(emptyMap()))),
+                        listOf(PoolModelRow("https://private.invalid")),
                     ),
                 ),
             )

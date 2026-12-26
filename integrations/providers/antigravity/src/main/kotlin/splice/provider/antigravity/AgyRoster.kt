@@ -5,12 +5,15 @@
 // suffix (Orchestrator, GPT-OSS) takes none.
 package splice.provider.antigravity
 
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import splice.core.model.ModelCatalog
 import splice.core.util.JsonScalars
 
 /** One model agy offers: its id, its name, optional description, reasoning levels and starting level. */
-internal data class AgyModel(
+@Serializable
+public data class AgyModel(
     val id: String,
     val label: String,
     val efforts: List<String>,
@@ -20,7 +23,11 @@ internal data class AgyModel(
 
 /** What agy offers this account: its models, the context window it gives every one of them, and the model a new
  *  session starts on. */
-internal data class AgyRoster(val models: List<AgyModel>, val contextWindow: Long, val current: String?)
+@Serializable
+public data class AgyRoster(val models: List<AgyModel>, val contextWindow: Long, val current: String?) {
+    /** Apply the same selector and window rules to a live answer and a saved one. */
+    public fun catalog(): ModelCatalog? = if (contextWindow > 0) AntigravityCatalog().of(this) else null
+}
 
 /** Reads an [AgyRoster] out of agy's answer to `session/new`. */
 internal class AgyRosterReader {

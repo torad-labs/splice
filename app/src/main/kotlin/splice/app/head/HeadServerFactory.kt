@@ -7,40 +7,38 @@ package splice.app.head
 import splice.app.AdoptedServing
 import splice.app.ConsoleEventPublisher
 import splice.app.HeadSentCredentials
-import splice.app.auth.claude.AddedClaudeLogins
+import splice.app.head.route.RouteResources
+import splice.app.head.route.RouteScope
 import splice.app.provider.ProviderBuild
 import splice.core.budget.NoHeadBudget
-import splice.core.compaction.SessionProject
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.SpliceConfig
-import splice.core.config.TurnKey
-import splice.core.config.UserHome
+import splice.core.config.Knob
+import splice.core.config.KnobSource
+import splice.core.config.SettingPlace
+import splice.core.prompt.SystemPromptFileRead
 import splice.core.prompt.SystemPromptLayers
 import splice.core.server.ServedTurnBoard
-import splice.core.topology.ProjectConfig
+import splice.core.session.NoHeadEvents
 import splice.core.util.LogSink
 import splice.core.version.ClientVersionTracker
 import splice.head.HeadDeps
+import splice.head.HeadModels
 import splice.head.HeadServer
-import splice.head.NoHeadEvents
 import splice.head.OtherHeads
 import splice.head.ProviderRuntime
+import splice.head.admission.LeftOutFields
 import splice.head.admission.RequestMaterializationGate
-import splice.head.compact.ShadowClassifier
-import splice.head.compaction.CompactionRecordings
-import splice.head.compaction.CompactionTail
-import splice.head.compaction.SessionProjectLookup
+import splice.head.compact.CompactionRecordings
+import splice.head.compact.CompactionTail
+import splice.head.compact.SessionProjectLookup
 import splice.head.observe.NoTurnObservers
 import splice.head.observe.TurnObservers
-import splice.head.turn.LiveTurns
-import splice.head.wire.WireTap
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.TurnKey
 import splice.upstream.Provider
-import splice.upstream.retry.GateObservation
-import splice.upstream.retry.InflightGate
-import splice.upstream.retry.ObservedInflightGate
 import splice.usage.budgets.BudgetPlans
-import java.nio.file.Path
+import java.nio.file.Files
+import java.util.concurrent.ConcurrentHashMap
 
 internal class HeadServerFactory(
     private val config: ConfigService,
@@ -54,44 +52,31 @@ internal class HeadServerFactory(
      *  a factory built outside the daemon (tests); Daemon passes ControlPlane's, because a
      *  head built without it would serve turns the console never hears of. */
     private val console: ConsoleEventPublisher? = null,
+    performance: splice.usage.observability.PerfTelemetry? = null,
+    private val turnObservers: TurnObservers = NoTurnObservers,
+    private val policyResolver: splice.core.turn.ToolSurfacePolicyResolver? = null,
+    private val modePolicies: splice.modeshost.ModePolicyResolver? = null,
+    private val lifecycleSource: splice.core.turn.TurnLifecycleSource? = null,
+    private val credentialAccountNames: HeadDeps.CredentialAccountNames = HeadDeps.CredentialAccountNames { null },
+    private val sentCredentials: HeadSentCredentials = HeadSentCredentials { _, _, _ -> },
+    private val capabilities: HeadCapabilities = HeadCapabilities(),
+    private val adopted: AdoptedServing = AdoptedServing(),
+    private val others: HeadOthers = HeadOthers { OtherHeads { null } },
+    private val models: HeadModelLists = HeadModelLists { _, _ -> HeadModels { null } },
 ) {
     /** What splice ships beside Claude Code's prompt for a head that sets none. */
     private val shippedPrompts = ShippedStandingPrompts()
 
-    private val upstreamFactory = UpstreamFactory()
-    internal var performance: splice.app.observability.PerfTelemetry? = null
-        set(value) {
-            field = value
-            upstreamFactory.performance = value
-        }
+    private val resources = RouteResources(config, log, console, prompts, performance)
     private val voices = HeadVoiceFacts()
-
-    /** The daemon installs its offer-only observer before assembling provider runtimes or heads. */
-    internal var turnObservers: TurnObservers = NoTurnObservers
-
-    /** Assigned before any head is assembled; the callback reads the login owner at request time. */
-    internal var credentialAccountNames: HeadDeps.CredentialAccountNames = HeadDeps.CredentialAccountNames { null }
-
-    /** The sockets a manager handed the daemon, assigned by Daemon before it starts (see [AdoptedServing]). Like the
-     *  two below it is assigned rather than a constructor parameter, which is at its width ceiling, and nothing reads
-     *  it until [headServerFor] builds a head. The default binds every head port itself. */
-    internal var adopted: AdoptedServing = AdoptedServing()
-
-    /** Assigned beside [credentialAccountNames]: hears each head's sent credential digests under that head's key and
-     *  the session each request named. */
-    internal var sentCredentials: HeadSentCredentials = HeadSentCredentials { _, _, _ -> }
-
-    /** The harness (docs/specs/harness.md): the capabilities splice.toml declares, assigned by Daemon before any head
-     *  is built, like [adopted]. The default declares none. */
-    internal var capabilities: HeadCapabilities = HeadCapabilities()
-
-    /** door-default (docs/specs/door-default.md, decision 9): what each head hands to other heads, assigned by Daemon
-     *  before any head is built, like [adopted]. The default hands nothing on. */
-    internal var others: HeadOthers = HeadOthers { OtherHeads { null } }
 
     /** Server mode (F5): the one board every head tells how a turn the server listener relayed went, and the listener
      *  waits on. */
     internal val served: ServedTurnBoard = ServedTurnBoard()
+
+    /** What each provider's turns ran without, by provider and not by route: a head and the gateway on one provider
+     *  write one record, which GET /api/gateway, the console and `splice doctor` read. */
+    private val leftOut = ConcurrentHashMap<String, LeftOutFields>()
 
     // v0.4.0: what a launched session holds, derived from the management key (see [TurnKey]).
     private val turnKey = TurnKey(mgmtKey)
@@ -111,16 +96,18 @@ internal class HeadServerFactory(
         compactionRecordings: CompactionRecordings,
     ): HeadServer = HeadServer(
         provider = provider,
-        listenPort = ctx.head.port,
+        listenPort = ctx.listener.port,
+        others = others.forHead(ctx.key),
         inherited = adopted.head(ctx.key),
         voiceFacts = voices.of(ctx.head.provider, ctx.providerCfg),
         forwarded = ctx.providerCfg.forwarded,
         deps = depsFor(ctx, stores, compactionRecordings, RouteScope(ctx.key, forwardClientAuth)),
+        models = models.forHead(ctx.head.provider, provider.catalog),
     )
 
     /** gateway-no-heads: the provider's runtime for the gateway, over [stores] (the provider's books), built from the
      *  same deps a head's is. [scope] says which config layer it reads. It takes the console's registries for its key
-     *  (live turns, wire tap, inflight gate) over a head of the same key: the gateway carries the key's turns now. */
+     *  (live turns and inflight gate) over a head of the same key: the gateway carries the key's turns now. */
     internal fun runtimeFor(
         ctx: ProviderBuild,
         provider: Provider,
@@ -156,7 +143,7 @@ internal class HeadServerFactory(
             // feature — a head may legitimately run without economics or quota, and the tests
             // that decline them say so through ONE testFixtures builder — but a DEFAULT let a
             // caller that simply forgot get the same head as one that chose.
-            stores = headStores(key, stores, cfg, compactionRecordings),
+            stores = resources.headStores(ctx, stores, compactionRecordings, scope),
             quotaBundle = HeadDeps.HeadQuota(
                 quota = stores.quota,
                 accountPool = stores.accounts.pool,
@@ -170,7 +157,7 @@ internal class HeadServerFactory(
                 credentialAccountNames = HeadCredentialNames(key, credentialAccountNames, sentCredentials),
                 sessionFallbacks = stores.accounts.fallbacks,
             ),
-            seams = seams(key),
+            seams = seams(key, ctx.head.provider),
             policy = HeadDeps.HeadPolicy(
                 // Per HEAD, resolved once here: its own [heads.KEY] layer plus the V4-124
                 // project layers for this head. This constructor is where a missing
@@ -181,153 +168,67 @@ internal class HeadServerFactory(
                         key,
                         prompts.configDir,
                         shippedPrompts.forProvider(ctx.providerCfg),
+                        readFile = SystemPromptFileRead { Files.readString(it) },
                     ),
                     projects = prompts.projects,
                     headKey = key,
+                    readFile = SystemPromptFileRead { Files.readString(it) },
+                    strip = ctx.head.systemPromptStripFor(
+                        key,
+                        prompts.configDir,
+                        readFile = SystemPromptFileRead { Files.readString(it) },
+                    ),
                 ),
                 forwardClientAuth = scope.forwardClientAuth,
                 mirrorReasoning = cfg.mirrorReasoning,
                 progressLine = { config.getConfig(scope.configKey).progressLine },
-                // These three are re-read per head at EVERY request or heartbeat, the way the inflight ceiling is: these knobs belong to
+                unknownFieldsOff = { unknownFieldsOff(ctx, scope) },
+                // These are re-read per head at EVERY request or heartbeat, the way the inflight ceiling is: these knobs belong to
                 // the operator, who may widen one for a big or slow request mid-session without a restart.
                 maxRequestBytes = { config.getConfig(scope.configKey).maxRequestBytes },
                 requestReadTimeoutMs = { config.getConfig(scope.configKey).requestReadTimeoutMs },
             ),
-            traffic = traffic(ctx, stores, scope),
+            traffic = resources.traffic(ctx, stores, scope),
             log = log,
         )
     }
 
-    /** The head's traffic: its watchdog, its upstream, its inflight gate and its live turns. Its own function since
-     *  failure-handling slice 2 gave the head the facts its lines name, which took [headServerFor] past detekt's
-     *  method-length ceiling. */
-    private fun traffic(ctx: ProviderBuild, stores: HeadStores, scope: RouteScope): HeadDeps.HeadTraffic =
-        HeadDeps.HeadTraffic(
-            watchdog = ctx.faultPlan.liveWatchdog,
-            upstream = upstreamFactory.upstreamFor(ctx, ctx.cfg, log, stores, prompts.configDir),
-            // Re-read per head on EVERY admission (still hot-resizable): the ceiling belongs to
-            // the upstream ACCOUNT, not the gateway. One shared value meant a workflow fan-out
-            // admitted 100 concurrent streams into a single account, 429'd, and armed the shared
-            // cooldown — measured 67% turn failure at inflight=100 vs 0.3% at <=14 (perf jsonl,
-            // 2026-07-24). Per-head lets a slow upstream sit low while a fast one stays high.
-            gate = gateFor(ctx.key, scope),
-            liveTurns = liveTurnsFor(ctx.key),
-            // Fix 3 (Oct 27): a turn waits for this head's list to follow the credential it is sent with (ModelRosters).
-            models = HeadDeps.CurrentModels { ctx.roster.discovered.awaitCurrent(ctx.key) },
-            others = others.forHead(ctx.key),
-            // a turn through the door runs on the Claude accounts added to splice, never on the person's own login
-            held = AddedClaudeLogins(),
+    /** Where [scope]'s route has `leaveOutUnknownFields` off, null while it is on. A gateway value taken from the heads
+     *  on the provider (HeadFallbacks) reads as the provider's: the provider's own table is what overrules it. */
+    private fun unknownFieldsOff(ctx: ProviderBuild, scope: RouteScope): SettingPlace? {
+        val now = config.getConfig(scope.configKey)
+        if (now.leaveOutUnknownFields) return null
+        return SettingPlace(
+            when (now.source(Knob.LEAVE_OUT_UNKNOWN_FIELDS)) {
+                KnobSource.HEAD -> "heads.${scope.configKey}.overrides"
+                KnobSource.PROVIDER -> "providers.${ctx.head.provider}.overrides"
+                KnobSource.RUNTIME, KnobSource.ENV, KnobSource.FILE, KnobSource.TOML, KnobSource.DEFAULT -> null
+            },
         )
-
-    /** The head's stores. Its own function since V4-216 added the compaction recordings, which took
-     *  [headServerFor] past detekt's method-length ceiling. */
-    private fun headStores(
-        key: String,
-        stores: HeadStores,
-        cfg: SpliceConfig,
-        compactionRecordings: CompactionRecordings,
-    ): HeadDeps.HeadStores = HeadDeps.HeadStores(
-        usageStore = stores.usageStore,
-        perfStats = stores.telemetry.perfStats,
-        economicsStore = stores.telemetry.economics,
-        compaction = HeadDeps.HeadCompaction(
-            compactStats = stores.telemetry.compactStats,
-            compactionRecordings = compactionRecordings,
-        ),
-        shadow = ShadowClassifier(log = log),
-        clientWindows = stores.clientWindows,
-        captures = HeadDeps.HeadCaptures(
-            // V4-173: the tap exists only for a head whose operator named a count, read
-            // off THIS head's cfg (keyed, never the global view) so one head's opt-in keeps
-            // every other head's bodies unkept. V4-239: registered, or its old one taken out, in the
-            // console's registry, which GET /api/heads/{head}/wire reads.
-            wireTap = cfg.wireTap.takeIf { it > 0 }?.let { WireTap(it) }
-                .also { tap -> console?.wires?.put(key, tap) },
-            trace = stores.trace,
-            // reply-stream: the console's one hub, which this head's turns tap and the live route reads.
-            replies = console?.replies,
-        ).let { captures -> performance?.let { captures.copy(observations = it.recorder) } ?: captures },
-    )
-
-    /** V4-319: this head's live turns, registered in the console's registry as the head is built, the
-     *  way its wire tap is, so the console's live-turn routes read and stop this head's own turns. */
-    private fun liveTurnsFor(key: String): LiveTurns =
-        LiveTurns().also { live -> console?.liveTurns?.put(key, live) }
-
-    private fun gateFor(key: String, scope: RouteScope): InflightGate {
-        val telemetry = performance
-        val gate = if (telemetry == null) {
-            InflightGate(
-                { config.getConfig(scope.configKey).maxInflight },
-                { config.getConfig(scope.configKey).maxQueued },
-            )
-        } else {
-            ObservedInflightGate.create(
-                { config.getConfig(scope.configKey).maxInflight },
-                { config.getConfig(scope.configKey).maxQueued },
-                GateObservation(telemetry.recorder, key),
-            )
-        }
-        telemetry?.gate(key, gate)
-        return gate
     }
 
     /** The head's shared and per-head seams. Its own function since V4-134 added the console reporter,
      *  which took [headServerFor] past detekt's method-length ceiling. */
-    private fun seams(key: String): HeadDeps.HeadSeams = HeadDeps.HeadSeams(
-        requestMaterializationGate = requestMaterializationGate,
-        clientVersions = clientVersions,
-        session = HeadDeps.SessionSeams(
-            sessionProject = SessionProjectLookup { prompts.sessionProject.projectFor(it) },
-            slotInstructions = console?.slots,
-            compactionTail = compactionTail,
-            harness = capabilities.forHead(key, log),
-        ),
-        reports = HeadDeps.HeadReports(
-            events = console?.forHead(key) ?: NoHeadEvents,
-            served = served,
-            observers = turnObservers,
-        ),
-    )
+    private fun seams(key: String, provider: String): HeadDeps.HeadSeams {
+        val modeHead = key.removePrefix(splice.core.config.PROVIDER_LAYER_PREFIX)
+        return HeadDeps.HeadSeams(
+            requestMaterializationGate = requestMaterializationGate,
+            clientVersions = clientVersions,
+            session = HeadDeps.SessionSeams(
+                sessionProject = SessionProjectLookup { prompts.sessionProject.projectFor(it) },
+                slotInstructions = console?.slots,
+                compactionTail = compactionTail,
+                harness = capabilities.forHead(key, log),
+                policyResolver = modePolicies?.forHead(modeHead) ?: policyResolver,
+                lifecycleSource = lifecycleSource,
+                modeHead = modeHead,
+            ),
+            reports = HeadDeps.HeadReports(
+                events = console?.forHead(key) ?: NoHeadEvents,
+                served = served,
+                observers = turnObservers,
+                leftOut = leftOut.computeIfAbsent(provider) { LeftOutFields() },
+            ),
+        )
+    }
 }
-
-/** What a route over a provider's books differs in from another: [configKey] is the config layer it reads, a head's own
- *  `[heads.<key>.overrides]` for a head and the provider's own layer for the gateway, which holds no head block; and
- *  [forwardClientAuth] is whether it forwards its caller's own login rather than running on one splice holds. Both
- *  take the console's registries for their key (live turns, wire tap, inflight gate), one entry per key: the gateway's
- *  route is built after the heads, so where a head of the same key stands the gateway's, which carries the turns, holds
- *  them (usage-gateway-turns, Nov 30, 2026).
- */
-internal data class RouteScope(val configKey: String?, val forwardClientAuth: Boolean)
-
-/** The requests each head hands to other heads, by the head's key. */
-internal fun interface HeadOthers {
-    fun forHead(key: String): OtherHeads
-}
-
-/** One head's view of the daemon's credential resolver: it names through that resolver and reports each sent digest
- *  under its own head key, which the daemon-wide resolver cannot know. */
-internal class HeadCredentialNames(
-    private val head: String,
-    private val names: HeadDeps.CredentialAccountNames,
-    private val heard: HeadSentCredentials,
-) : HeadDeps.CredentialAccountNames {
-    override fun forCredential(key: String): String? = names.forCredential(key)
-
-    override fun sent(key: String, session: String?) = heard.sent(head, session, key)
-}
-
-/** What a head's system-prompt layers resolve from, one bundle because the three are read together
- *  and only for the layers. V4-160 took them out of [HeadServerFactory]'s constructor, which reached
- *  seven subsystems (constructor-width allows six); the defaults are the ones it had. */
-internal data class HeadPromptInputs(
-    /** The topology's directory: a relative `system_prompt_file` under [splice.core.topology.HeadConfig]
-     *  resolves against it, the same rule `[compaction] file =` follows (V4-36). */
-    val configDir: Path = UserHome.dir().resolve(".config/splice"),
-    /** V4-124: the topology's `[projects."ROOT"]` tables. Every head gets its own layers from them. */
-    val projects: Map<String, ProjectConfig> = emptyMap(),
-    /** One session-to-cwd resolver for every head's prompt layers. It is consulted only when a
-     *  project is configured, and it keeps its own cache. Daemon passes the one built over every
-     *  head's projects tree (V4-130); the default reads the vanilla tree only. */
-    val sessionProject: SessionProject = SessionProject(),
-)

@@ -1,0 +1,464 @@
+/* Sessions · Torad Worklist, Status, Meter and Dialog through the Deck's Day and Night roles. */
+:root {
+  --mod-target: max(44px, var(--hit));
+  --mod-gap: 0.5rem;
+  --mod-pill-y: 0.18rem;
+  --mod-meter-h: 0.42rem;
+  --mod-fold-pull: calc((1.5rem - var(--mod-target)) / 2);
+  --mod-branch-weight: 2.5;
+  --mod-beside: 40;
+  --mod-beside-col: 2;
+  --mod-beside-cols: minmax(0, 2.5fr) minmax(0, 1fr);
+  --mod-branch-min: 44rem;
+  --mod-branch-max: 68rem;
+  --mod-alone-min: 18rem;
+  --mod-alone-max: 36rem;
+  --mod-copy-min: 19rem;
+  --mod-measure: 46rem;
+  --mod-sheet: 48rem;
+  --mod-view-sheet: 68rem;
+  --mod-frame: 65vh;
+  --mod-draft: 8.5rem;
+  --mod-wait-bg: color-mix(in srgb, var(--ormolu) 16%, transparent);
+  --mod-wait-rim: color-mix(in srgb, var(--ormolu) 36%, var(--raised-rim));
+  --mod-work-bg: color-mix(in srgb, var(--verdigris) 14%, transparent);
+  --mod-fail-bg: color-mix(in srgb, var(--vermilion) 16%, transparent);
+  --mod-card-shadow: 0 0.35rem 1rem -0.5rem var(--glass-shadow);
+}
+:root[data-theme="day"] {
+  --mod-wait-bg: color-mix(in srgb, var(--ormolu) 13%, transparent);
+  --mod-wait-rim: color-mix(in srgb, var(--ormolu) 42%, var(--raised-rim));
+  --mod-work-bg: color-mix(in srgb, var(--verdigris) 12%, transparent);
+  --mod-fail-bg: color-mix(in srgb, var(--vermilion) 13%, transparent);
+}
+
+#modBoard { overflow-wrap: anywhere; }
+#modBoard .btn {
+  min-height: var(--mod-target);
+  max-width: 100%;
+  padding-inline: var(--sp-3);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#mods .btn { scroll-margin-block: var(--top-clear) var(--comp-clear); }
+
+/* ---------- top bar & open-field framing: aligned with .head and .board ---------- */
+#mods {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3) var(--sp-4);
+  padding: var(--sp-2) 0 var(--sp-4);
+  margin-bottom: var(--sp-3);
+  border-top: var(--hair) solid var(--hairline);
+  border-bottom: var(--hair) solid var(--hairline);
+}
+#modTools, .mod-tools, .mod-meta, .mod-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mod-gap);
+}
+#mods #modSummary {
+  padding-inline: var(--sp-1) var(--sp-2);
+  color: var(--ink);
+  font-size: var(--fs-name);
+}
+#modSummary .ico { transition: transform var(--dur-fast) var(--ease); }
+#modSummary[aria-expanded="false"] .ico { transform: rotate(var(--team-chev-fold)); }
+#modSummary[aria-expanded="false"] ~ :is(#modTools, #modRows, #modNotice) { display: none; }
+#modCount {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--mod-pill-y) var(--sp-2);
+  border-radius: var(--r-btn);
+  background: var(--mod-wait-bg);
+  color: var(--ormolu-text);
+  font-family: var(--font-data);
+  font-size: var(--fs-small);
+  font-weight: var(--w-med);
+}
+#modRefresh {
+  margin-inline-start: auto;
+  color: var(--ink-quiet);
+  border: var(--hair) solid var(--hairline);
+}
+#modRefresh:hover { color: var(--ink); background: var(--fill); }
+#modTools { column-gap: var(--team-gap); min-width: 0; }
+.mod-tools {
+  border-inline-start: var(--hair) solid var(--hairline);
+  padding-inline-start: var(--sp-4);
+}
+.mod-owner {
+  font-size: var(--fs-body);
+  font-weight: var(--w-med);
+  color: var(--ink-quiet);
+  margin-inline-end: var(--sp-1);
+}
+#modTools .mod-page {
+  background: var(--fill);
+  color: var(--ink);
+  border: var(--hair) solid var(--hairline);
+}
+#modTools .mod-page:hover { background: var(--fill-hover); }
+#modTools .mono {
+  background: var(--fill);
+  color: var(--prussian-text);
+  border: var(--hair) solid var(--hairline);
+  font-size: var(--fs-small);
+}
+#modTools .mono:hover { background: var(--fill-hover); }
+
+/* ---------- worklist tracks: Night Deck cards, each at its own height ---------- */
+#mods ul { margin: 0; padding: 0; list-style: none; }
+#mods #modRows {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--team-gap);
+}
+#modRows > li {
+  flex: 1 1 var(--mod-alone-min);
+  max-width: var(--mod-alone-max);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border: var(--hair) solid var(--hairline);
+  border-radius: var(--r-card);
+  background: var(--pt-rest);
+  min-width: 0;
+}
+#modRows > li:has(ul, .glass) {
+  flex: var(--mod-branch-weight) 1 var(--mod-branch-min);
+  max-width: var(--mod-branch-max);
+}
+#modRows > li:not(:has(ul)) .mod-entry {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-3);
+}
+#modRows > li:not(:has(ul)) .mod-copy { flex: none; }
+#modRows > li:not(:has(ul)) .mod-actions { justify-content: flex-end; }
+#modRows ul {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3);
+  min-width: 0;
+  margin-inline-start: var(--sp-2);
+  padding: 0 0 var(--sp-2) var(--sp-4);
+  border-inline-start: var(--hair) solid var(--hairline);
+}
+#modRows ul li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-2);
+  min-width: 0;
+}
+#modRows ul ul ul { margin: 0; padding: 0; border: 0; }
+
+/* ---------- row entries, metadata pills, progress and decision cards ---------- */
+.mod-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-3);
+  min-width: 0;
+}
+.mod-copy {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1 1 var(--mod-copy-min);
+  min-width: 0;
+  gap: var(--sp-1);
+}
+.mod-meta { gap: var(--mod-gap) var(--sp-2); }
+.mod-source {
+  font-size: var(--fs-small);
+  font-weight: var(--w-med);
+  color: var(--ink-quiet);
+}
+.mod-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--mod-pill-y) var(--sp-2);
+  border: var(--hair) solid var(--hairline);
+  border-radius: var(--r-item);
+  background: var(--fill);
+  font-size: var(--fs-small);
+  color: var(--ink);
+}
+.mod-name {
+  font-size: var(--fs-name);
+  font-weight: var(--w-med);
+  line-height: var(--lh-tight);
+  color: var(--ink);
+}
+.mod-state, .mod-symbol, .mod-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mod-gap);
+}
+.mod-state {
+  padding: var(--mod-pill-y) var(--sp-2);
+  border-radius: var(--r-btn);
+  background: var(--fill);
+  font-size: var(--fs-small);
+  font-weight: var(--w-med);
+  color: var(--ink-quiet);
+}
+.mod-state[data-status="working"] {
+  background: var(--mod-work-bg);
+  color: var(--verdigris-text);
+}
+.mod-state[data-status="waiting"] {
+  background: var(--mod-wait-bg);
+  color: var(--ormolu-text);
+}
+.mod-state[data-status="failed"] {
+  background: var(--mod-fail-bg);
+  color: var(--vermilion-text);
+}
+/* Done is over: no pigment and no fill, so it never reads as work still going. */
+.mod-state[data-status="done"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 var(--hair) var(--hairline);
+}
+#modRows li[data-status="done"] > .mod-entry .mod-name {
+  color: var(--ink-quiet);
+  font-weight: var(--w-reg);
+}
+.mod-due { color: var(--ormolu-text); font-weight: var(--w-med); }
+.mod-error, #modNotice { color: var(--vermilion-text); }
+
+/* A parent's fold: a full-size target that takes the height of the text line it sits on. */
+#modBoard .mod-fold {
+  justify-self: start;
+  gap: var(--sp-1);
+  margin-block: var(--mod-fold-pull);
+  padding-inline: var(--sp-1) var(--sp-2);
+  color: var(--ink-quiet);
+  font-size: var(--fs-small);
+}
+#modBoard .mod-fold:hover { background: transparent; color: var(--ink); }
+.mod-fold .ico { transition: transform var(--dur-fast) var(--ease); }
+.mod-fold[aria-expanded="false"] .ico { transform: rotate(var(--team-chev-fold)); }
+.mod-hidden { display: inline-flex; flex-wrap: wrap; gap: var(--mod-gap); }
+.mod-hidden:empty { display: none; }
+
+/* Compact ancestor lines keep parent → child context scannable without bloating height. */
+.mod-entry:not(.glass):has(+ ul) .mod-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+}
+.mod-entry:not(.glass):has(+ ul) .mod-meta { display: contents; }
+.mod-entry:not(.glass):has(+ ul) .mod-name { order: -1; font-size: var(--fs-nav); }
+.mod-entry:not(.glass):has(+ ul) .mod-source { order: -1; }
+.mod-entry:not(.glass):has(+ ul) .mod-progress { flex: 1 1 auto; max-width: var(--team-max); }
+
+.mod-progress {
+  max-width: var(--team-max);
+  gap: var(--sp-2);
+  font-size: var(--fs-small);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.mod-progress .meter { flex: 1 1 var(--meter-w); height: var(--mod-meter-h); }
+.mod-needs {
+  max-width: var(--mod-measure);
+  font-size: var(--fs-body);
+  color: var(--ink-quiet);
+  white-space: pre-wrap;
+}
+
+/* Detached/orphaned parent note: neutral dashed slot so amber stays exclusively for user-blocking items. */
+.mod-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: var(--hair) dashed var(--wire);
+  border-radius: var(--r-inner);
+  background: var(--fill);
+  color: var(--ink-quiet);
+  font-size: var(--fs-body);
+  line-height: var(--lh);
+  white-space: pre-wrap;
+}
+.mod-detach {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  margin-top: var(--mod-pill-y);
+  color: var(--ink-faint);
+}
+.mod-actions { flex: 0 1 auto; min-width: 0; gap: var(--sp-2); }
+.mod-actions .btn {
+  background: var(--fill);
+  color: var(--ink);
+  border: var(--hair) solid var(--raised-rim);
+}
+.mod-actions .btn:hover { background: var(--fill-hover); }
+.mod-actions .btn.mod-act-primary {
+  background: var(--ink);
+  color: var(--ground);
+  border-color: transparent;
+}
+.mod-actions .btn.mod-act-primary:hover {
+  background: var(--verdigris-text);
+  color: var(--ground);
+}
+.mod-actions .btn.quiet {
+  background: transparent;
+  border-color: transparent;
+  color: var(--prussian-text);
+}
+.mod-actions .btn.quiet:hover { background: var(--fill); }
+
+/* Waiting decision card: elevated glass surface with a warm ormolu perimeter rim. */
+.mod-entry.glass {
+  position: relative;
+  border-radius: var(--r-inner);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--raised-glass);
+  box-shadow: 0 0 0 var(--hair) var(--mod-wait-rim), var(--mod-card-shadow);
+  gap: var(--sp-3) var(--sp-4);
+}
+.mod-entry.glass .mod-name { font-size: var(--fs-figure); }
+.mod-entry.glass .mod-needs { font-size: var(--fs-nav); }
+.mod-entry.glass .btn { font-size: var(--fs-body); }
+
+#modNotice { flex: 1 1 100%; margin: 0; font-size: var(--fs-body); }
+#modTools:empty, #mods #modRows:empty, #modCount:empty, #modNotice:empty,
+#modSheet :is(#modBody, #modStatus, #modViews, #modContext):empty { display: none; }
+
+/* ---------- modal dialog: confirmation, input form, and sandboxed Mod views ---------- */
+#modSheet {
+  width: var(--mod-sheet);
+  max-width: calc(100% - var(--sp-5));
+  max-height: calc(var(--viewport-h) - var(--sp-5));
+  padding: 0 var(--sp-5) var(--sp-5);
+  border-radius: var(--r-card);
+  border: var(--hair) solid var(--raised-rim);
+  color: var(--ink);
+  background: var(--raised-glass);
+  box-shadow: 0 var(--glass-shadow-y) var(--glass-shadow-blur) var(--glass-shadow);
+}
+#modSheet::backdrop { background: var(--side-mask); }
+#modSheet:has(#modViews:not(:empty)) { width: var(--mod-view-sheet); }
+#modSheet header {
+  position: sticky;
+  top: 0;
+  display: flex;
+  gap: var(--sp-3);
+  align-items: center;
+  justify-content: space-between;
+  padding-block: var(--sp-4) var(--sp-3);
+  margin-bottom: var(--sp-5);
+  border-bottom: var(--hair) solid var(--hairline);
+  background: var(--raised-glass);
+  z-index: 1;
+}
+#modOwner {
+  font-size: var(--fs-body);
+  font-weight: var(--w-med);
+  color: var(--ink-quiet);
+  margin-bottom: var(--sp-1);
+}
+#modClose {
+  flex: none;
+  background: var(--fill);
+  border: var(--hair) solid var(--hairline);
+  color: var(--ink);
+}
+#modClose:hover { background: var(--fill-hover); }
+#modTitle { margin: 0; font-size: var(--fs-figure); font-weight: var(--w-med); line-height: var(--lh-tight); }
+#modContext { margin-bottom: var(--sp-3); font-size: var(--fs-nav); color: var(--ink-quiet); }
+#modSheet form, #modSheet label, #modViews { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
+#modSheet label { gap: var(--sp-2); font-size: var(--fs-body); font-weight: var(--w-med); color: var(--ink); }
+#modSheet :is(input, textarea) {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--mod-target);
+  padding: var(--sp-3);
+  border: var(--hair) solid var(--raised-rim);
+  border-radius: var(--r-inner);
+  color: var(--ink);
+  background: var(--fill);
+  font: inherit;
+  font-weight: var(--w-reg);
+  font-size: var(--fs-body);
+  line-height: var(--lh);
+}
+#modSheet :is(input, textarea):focus-visible {
+  border-color: var(--focus-ring);
+  background: var(--fill-hover);
+}
+#modSheet textarea { min-height: var(--mod-draft); resize: vertical; }
+.mod-commit {
+  justify-self: end;
+  padding-inline: var(--sp-5);
+  background: var(--ink);
+  color: var(--ground);
+}
+.mod-commit:hover { background: var(--verdigris-text); color: var(--ground); }
+.mod-commit:disabled { cursor: wait; color: var(--ink-quiet); background: var(--fill); }
+#modNotice, #modStatus { white-space: pre-wrap; }
+#modStatus { margin: var(--sp-3) 0 0; font-size: var(--fs-body); }
+#modViews { margin-top: 0; }
+#modBody:not(:empty) ~ #modViews, #modStatus:not(:empty) ~ #modViews { margin-top: var(--sp-3); }
+#modViews > div {
+  border: var(--hair) solid var(--hairline);
+  border-radius: var(--r-inner);
+  overflow: hidden;
+  background: var(--opaque-glass);
+}
+#modViews iframe { display: block; width: 100%; min-height: var(--mod-target); max-height: var(--mod-frame); border: 0; }
+
+/* Laptop height: trim vertical padding when Mods are present so Mods and the team board clear the composer together. */
+@media (max-width: 100rem) {
+  :root { --mod-alone-min: 15.5rem; --mod-branch-min: 46rem; }
+  #centre:has(#mods:not([hidden])) .head { padding-block: var(--sp-2) var(--sp-2); }
+  #centre:has(#mods:not([hidden])) .head-l { flex: none; }
+  #modBoard:has(#mods:not([hidden])) + #board { padding-top: var(--sp-1); }
+  #mods { gap: var(--sp-1) var(--sp-3); padding: var(--sp-1) 0 var(--sp-2); margin-bottom: var(--sp-1); }
+  #modRefresh { margin-inline-start: auto; }
+  #modRows { gap: var(--sp-3); }
+  #modRows > li { gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); }
+  #modRows ul { gap: var(--sp-2); margin-inline-start: var(--sp-1); padding-inline-start: var(--sp-3); }
+  #modRows ul li { gap: var(--sp-1); }
+  .mod-entry.glass { padding: var(--sp-2) var(--sp-3); gap: var(--sp-2) var(--sp-2); }
+  .mod-entry.glass .mod-meta { gap: var(--sp-1); }
+  .mod-entry.glass .mod-name { font-size: var(--fs-name); }
+  .mod-entry.glass .mod-needs { font-size: var(--fs-body); }
+  .mod-warning { font-size: var(--fs-small); padding: var(--sp-1) var(--sp-2); margin-top: var(--sp-1); }
+  .mod-actions { gap: var(--mod-gap); }
+  #modBoard .mod-actions .btn { padding-inline: var(--sp-2); }
+}
+/* One tree fits across: beside an open one, the cards that stand alone stack, not in rows that wait for its height. */
+@media (min-width: 48.01rem) and (max-width: 100rem) {
+  #modSummary[aria-expanded="true"] ~ #modRows:has(> li > ul :is(li + li, .glass):not([hidden] *), > li > .glass):has(> li > .mod-entry:only-child:not(.glass)) {
+    display: grid;
+    grid-template-columns: var(--mod-beside-cols);
+    grid-auto-flow: dense;
+    row-gap: 0;
+    margin-block-end: calc(-1 * var(--sp-3));
+  }
+  #modRows:has(> li > ul :is(li + li, .glass):not([hidden] *), > li > .glass):has(> li > .mod-entry:only-child:not(.glass)) > li { grid-column: var(--mod-beside-col); margin-block-end: var(--sp-3); }
+  #modRows:has(> li > ul :is(li + li, .glass):not([hidden] *), > li > .glass):has(> li > .mod-entry:only-child:not(.glass)) > li:has(ul, .glass) { grid-column: 1; grid-row: span var(--mod-beside); }
+}
+@media (max-width: 48rem) {
+  #mods { gap: var(--mod-gap); }
+  #modTools { flex-basis: 100%; }
+  .mod-tools { border: 0; padding: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(#modSummary, .mod-fold) .ico { transition: none; }
+}

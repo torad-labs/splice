@@ -6,9 +6,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.auth.HeadModelsSource
 import splice.app.provider.ModelRosters
-import splice.core.config.StatePaths
+import splice.auth.HeadModelsSource
 import splice.core.model.DiscoveredModel
 import splice.core.model.ModelRates
 import splice.core.topology.AuthConfig
@@ -17,6 +16,8 @@ import splice.core.topology.ProviderConfig
 import splice.models.discovery.Discovery
 import splice.models.discovery.KeptRoster
 import splice.models.discovery.RosterCache
+import splice.models.list.RosterMiss
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -40,7 +41,7 @@ class RefreshRosterFailureTest {
             rosters.resolve(mapOf("synthetic" to provider))
             Files.delete(paths.modelRosterFile("synthetic"))
             logs.clear()
-            answer = Discovery.Unavailable(URL, "synthetic HTTP 503")
+            answer = Discovery.Unavailable(URL, "synthetic HTTP 503", RosterMiss.ENDPOINT)
 
             rosters.resolve(mapOf("synthetic" to provider))
 

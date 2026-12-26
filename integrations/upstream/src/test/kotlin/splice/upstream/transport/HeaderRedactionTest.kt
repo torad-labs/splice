@@ -15,12 +15,26 @@ import org.junit.jupiter.api.Test
 
 /** How deep a member is quoted: 0 is the body itself, 1 a string in it, and so on. */
 private const val NESTINGS = 5
-private const val SECRET = "x-codex-turn-state"
+private const val TURN_STATE_HEADER = "x-codex-turn-state"
 private const val TOKEN = "a-routing-token-no-one-may-read"
 private const val KEPT = "x-request-id"
 private const val KEPT_VALUE = "req-01HQ"
 
 class HeaderRedactionTest {
+    @Test
+    fun `local correlation is private by prefix even for provider and credential headers`() {
+        val name = "X-SpLiCe-Private-Future"
+        val value = "private-sentinel"
+        val headers = mapOf(name to value, "x-splice-private-proof" to value)
+        val credentials = splice.core.auth.Credentials.ApiKey(value, "x-splice-private-api", "")
+        val sent = UpstreamHeaders.compose(credentials, headers)
+        assertFalse(sent.keys.any { it.startsWith("x-splice-private-", true) })
+        assertFalse(value in HeaderRedaction.redact(headers).toString())
+        assertFalse(value in HeaderRedaction.redactText("""{"$name":"$value"}"""))
+        val config = splice.core.topology.ForwardHeaders(headers.keys.toList())
+        assertTrue(config.carried.isEmpty())
+        assertEquals(headers.keys, config.refused.toSet())
+    }
 
     @Test
     fun `every credential-class name is redacted, whatever its casing or vendor prefix`() {
@@ -28,6 +42,7 @@ class HeaderRedactionTest {
             "Authorization", "authorization", "x-api-key", "X-Goog-Api-Key", "Cookie", "Set-Cookie",
             "X-Session-Token", "x-auth-token", "Proxy-Authorization", "x-client-secret", "X-Amz-Signature",
             "x-password", "x-credential",
+            "X-Splice-Mod-Proof",
         ).forEach { name -> assertTrue(HeaderRedaction.isSecret(name), name) }
     }
 
@@ -43,16 +58,63 @@ class HeaderRedactionTest {
     fun `at every nesting a secret member loses its value and a diagnostic member keeps it`() {
         repeat(NESTINGS) { nesting ->
             val quote = "\\".repeat((1 shl nesting) - 1) + "\""
-            val members = """{${quote}$SECRET$quote:${quote}$TOKEN$quote,""" +
+            val members = """{${quote}$TURN_STATE_HEADER$quote:${quote}$TOKEN$quote,""" +
                 """${quote}$KEPT$quote:${quote}$KEPT_VALUE$quote}"""
             val text = """{"error":{"type":"invalid_request_error","message":"the headers $members name no turn"}}"""
 
             val redacted = HeaderRedaction.redactText(text)
 
             assertFalse(TOKEN in redacted, "nesting $nesting keeps a turn state: $redacted")
-            assertTrue("$SECRET$quote:${quote}${HeaderRedaction.REDACTED}" in redacted, "nesting $nesting: $redacted")
+            assertTrue(
+                "$TURN_STATE_HEADER$quote:${quote}${HeaderRedaction.REDACTED}" in redacted,
+                "nesting $nesting: $redacted",
+            )
             assertTrue("$KEPT$quote:${quote}$KEPT_VALUE" in redacted, "nesting $nesting drops a kept value")
         }
+    }
+
+    @Test
+    fun `plain values preserve separators and redact arrays and cut strings`() {
+        val prefix = "\"Vendor_2.0-ToKeN\"\u000b:\t\n"
+        val kept = ""","bad--key":"a","prompt_cache_key":"b","$KEPT":"$KEPT_VALUE","""
+        val array = """"x-cookie" : [ "one", "two" ]"""
+        val cut = """"x-password":"part\"more"""
+        assertEquals(
+            """$prefix"[redacted]"$kept"x-cookie" : "[redacted]","x-password":"[redacted]"""",
+            HeaderRedaction.redactText("""$prefix"a\"b\\c"$kept$array,$cut"""),
+        )
+        assertEquals("""$prefix"[redacted]"""", HeaderRedaction.redactText("""$prefix["a", "b""""))
+        val danglingEscape = prefix + "\"cut\\"
+        assertEquals("""$prefix"[redacted]"""", HeaderRedaction.redactText(danglingEscape))
+        val diagnostic = "\"$KEPT\":\"cut\\"
+        assertEquals(diagnostic, HeaderRedaction.redactText(diagnostic))
+    }
+
+    @Test
+    fun `kept matches consume overlapping members but do not block the next pass`() {
+        val kept = """"$KEPT":["x-key":"inside"],"$KEPT":"x-key":"overlap""""
+        val quoted = """\"x-key\":\"inside\""""
+        val nestedOverlap = """\"$KEPT\":\"x-key\":\"overlap\""""
+        assertEquals(
+            """$kept,"$KEPT":"\"x-key\":\"[redacted]\"",$nestedOverlap,"x-key":"[redacted]"""",
+            HeaderRedaction.redactText("""$kept,"$KEPT":"$quoted",$nestedOverlap,"x-key":"after""""),
+        )
+    }
+
+    @Test
+    fun `quoted delimiters use a suffix of longer runs and skip shorter runs`() {
+        val short = "\\\""
+        val quote = "\\$short"
+        val longer = "\\$quote"
+        val prefix = "${longer}x-key$quote : $quote"
+        val masked = "$prefix[redacted]$quote"
+        assertEquals(
+            "$masked tail",
+            HeaderRedaction.redactText("$prefix$TOKEN$short\n$TOKEN$longer tail"),
+        )
+        assertEquals(masked, HeaderRedaction.redactText("$prefix$TOKEN\\"))
+        val mismatch = "${short}x-key$quote:$quote$TOKEN$quote,${quote}x-key$quote:$longer$TOKEN$quote"
+        assertEquals(mismatch, HeaderRedaction.redactText(mismatch))
     }
 
     @Test

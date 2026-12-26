@@ -1,0 +1,5 @@
+Torad — font asset notice
+
+Torad (`torad-variable.woff2`, `torad-variable-italic.woff2`) is the primary typeface used across Torad Labs projects and torad.ai, adopted from the original Temple Rounded variable font in the Temple design kit (upright and drawn italic, weight 450 to 700, both with optical size and the italic with grade). Version 1.001 refines Latin pair spacing without changing the drawings or their variable outlines. No public redistribution license has been selected for these originals; this notice does not grant a new public font license.
+
+JetBrains Mono (`jetbrains-mono-variable.woff2`) is a third-party typeface used for code, commands, and evidence under its included SIL Open Font License (`JetBrainsMono-LICENSE.txt`).

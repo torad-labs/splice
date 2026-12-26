@@ -9,7 +9,7 @@ import splice.core.failure.HeadVoice
 import splice.core.failure.VoiceFacts
 import splice.core.head.HeldTurnReading
 import splice.core.head.ProviderAnswer
-import splice.core.util.AsyncFileIo
+import splice.core.topology.ForwardHeaders
 import splice.core.util.WallClockTime
 import splice.head.admission.AdmissionGate
 import splice.head.admission.AdmissionResponses
@@ -17,21 +17,39 @@ import splice.head.admission.AdmissionTelemetry
 import splice.head.admission.AdmissionWindow
 import splice.head.admission.GateRefusals
 import splice.head.admission.HeadAdmission
-import splice.head.compaction.CompactionReplay
+import splice.head.compact.CompactionPreflight
+import splice.head.compact.CompactionReplay
 import splice.head.turn.TurnDriver
 import splice.head.turn.TurnPreparation
 import splice.head.turn.TurnState
+import splice.storage.io.AsyncFileIo
 import splice.upstream.Provider
 import java.util.concurrent.TimeUnit
+
+/** What both routes run on. Listening, admission at a legacy door and handing off to another
+ *  head belong to the listener, not to the provider's dependencies. */
+internal class TurnRuntimeInputs(
+    val provider: Provider,
+    val deps: HeadDeps,
+    val voiceFacts: VoiceFacts,
+    forwarded: ForwardHeaders,
+) {
+    private val callers = CallerHeaders(deps, forwarded)
+
+    fun forListener(others: OtherHeads?): TurnService = TurnService(provider, deps, voiceFacts, callers, others)
+
+    fun forGateway(): TurnService {
+        val headers = GatewayUpstreamHeaders(callers, deps.policy.forwardClientAuth)
+        return TurnService(provider, deps, voiceFacts, headers)
+    }
+}
 
 internal class TurnService(
     val provider: Provider,
     val deps: HeadDeps,
-    /** What this provider's lines name besides itself (failure-handling slice 2). The default names no provider. */
     voiceFacts: VoiceFacts,
-    /** What of a call rides upstream with its turn: the head's caller headers, or the gateway's (which carry none of the
-     *  call's own credential). */
     upstream: UpstreamHeaders,
+    others: OtherHeads? = null,
 ) {
     val compactionReplay = CompactionReplay(
         deps.stores.compaction.compactionRecordings,
@@ -89,11 +107,11 @@ internal class TurnService(
         deps,
         admissionGate,
         AdmissionTelemetry(deps.traffic.gate, deps.seams.clock),
-        TurnPreparation(provider, deps, bodyReader, bodyParse, upstream, compactionReplay),
+        TurnPreparation(provider, deps, bodyReader, bodyParse, upstream, compactionReplay, others),
         responses,
         driver,
     )
-    val countTokens = CountTokens(provider, deps, admissionGate, bodyReader, bodyParse, responses)
+    val countTokens = CountTokens(provider, deps, admissionGate, bodyReader, bodyParse, responses, others)
 
     fun open() {
         provider.onRouteStart()
@@ -122,9 +140,8 @@ internal class TurnService(
 
     /** The half of a drain that does not depend on how a request arrives. The caller has already refused new turns;
      *  this waits for running ones up to the stop-drain budget, then cuts whatever is still driving with the restart
-     *  line, and ends once no turn holds a gate slot and no call is still inside a handler ([activeCalls]), since a
-     *  turn's slot is released before its last chunk is written. Refusing new turns first is the caller's, so that a
-     *  listener can also stop accepting connections. */
+     *  line, and waits for the gate and the replies still being written ([activeCalls]) within the seal budget.
+     *  The listener closes admission first so it can also stop accepting connections. */
     suspend fun settle(activeCalls: ActiveCalls) {
         val gate = deps.traffic.gate
         val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(deps.policy.stopDrainMs)
@@ -157,9 +174,11 @@ internal class TurnService(
         return kept
     }
 
+    /** Waits, at most [withinMs], for the turns a retired head kept, then for the calls they left at work. */
     suspend fun awaitTurns(activeCalls: ActiveCalls, withinMs: Long) {
         val end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(withinMs)
         StopSeal(deps.traffic.gate, activeCalls, deps.seams.waiter).settle(end)
+        driver.finishCalls(TimeUnit.NANOSECONDS.toMillis(end - System.nanoTime()))
     }
 
     /** What closing a provider settles once nothing can reach it: its own stop hook, the rows held for a turn that has

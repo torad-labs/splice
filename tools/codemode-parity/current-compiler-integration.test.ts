@@ -100,7 +100,7 @@ test("a sealed current receipt cannot substitute or omit its inventory compiler 
     referenceRelease:"0.165.0",referenceCliSha256:digest,nativeHostSha256:digest,provenanceSha256:digest,requireInstalled:false,now,compilerBindings};
   const receipt={schema:2,claim:"current-complete-CodeMode",runId:"e".repeat(32),startedAt:new Date(now-1000).toISOString(),finishedAt:new Date(now).toISOString(),
     sourceRevision:expected.sourceRevision,inventorySha256:digest,dispositionsSha256:digest,referenceLockSha256:digest,harnessSha256:digest,
-    reference:{release:expected.referenceRelease,cli:{sha256:digest},nativeHost:{sha256:digest}},candidateNativeHost:{sha256:digest},nativeProvenance:{sha256:digest},
+    reference:{release:expected.referenceRelease,cli:{sha256:digest},nativeHost:{sha256:digest}},probeRunner:{path:"/test/probes.jar",sha256:digest},candidateNativeHost:{sha256:digest},nativeProvenance:{sha256:digest},
     candidateConformant:true,qualified:false,compilerBindings,seal:""} as unknown as CurrentReceipt;
   const key=Buffer.alloc(32);receipt.seal=sealCurrentReceipt(receipt,key);expect(currentReceiptFindings(receipt,expected,key)).toEqual([]);
   for(const replacement of[undefined,{...compilerBindings,proofSha256:"0".repeat(64)},{...compilerBindings,semanticDigest:"0".repeat(64)}]){

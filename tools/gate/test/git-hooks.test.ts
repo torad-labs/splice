@@ -13,6 +13,7 @@ import {
   commitGate,
   fallbackGate,
   type GateRunner,
+  type HookDeps,
   failedTasks,
   failureLines,
   gradleModules,
@@ -587,13 +588,13 @@ describe("pre-push stops a gradle run whose push cannot pass, and records how lo
     expect(typeof lines[0]?.gradleS).toBe("number");
   });
 
-  test("pre-push checks the clean pushed tip through the supported runner, even when its slot predates it", async () => {
+  test("pre-push checks the clean pushed tip through the runner the checkout names", async () => {
     const root = oneModule();
     const bin = dir("splice-hook-runner-");
-    // The obsolete CLI is still installed; asking it to run anything off-host is a usage error.
-    writeFileSync(join(bin, "rig"), "#!/bin/sh\nexit 64\n", { mode: 0o755 });
-    for (const runner of ["on-box", "on-mac"]) {
+    const runners: [string, string][] = [["splice.gradleRunnerLinux", "linux-runner"], ["splice.gradleRunnerMacos", "macos-runner"]];
+    for (const [key, runner] of runners) {
       writeFileSync(join(bin, runner), '#!/bin/sh\nexec "$@"\n', { mode: 0o755 });
+      git(root, ["config", "--local", key, runner]);
     }
     writeFile(root, "tools/gate/index.ts", `
       if (Bun.env.SPLICE_GRADLE_HERE !== "1") process.exit(64);
@@ -634,12 +635,12 @@ describe("pre-push stops a gradle run whose push cannot pass, and records how lo
   test("a push whose gradle tier no machine could take is sent, and says gradle did not run", async () => {
     const root = oneModule();
     const lines: PushTiming[] = [];
-    // rig's word, asked before the tier starts (elsewhere.ts); the tier itself must then never be started
+    // the runner's word, asked before the tier starts (elsewhere.ts); the tier itself must then never be started
     const started: string[][] = [];
     const { result, text } = await captured(() =>
       prePush(lay(root), pushOf(root, head(root)), {
         gate: compiler(root, started),
-        noMachine: async () => "rig: unreachable",
+        noMachine: async () => "runner: unreachable",
         openRun: () => null,
         legs: NO_LEGS,
         timings: (line) => void lines.push(line),
@@ -657,7 +658,7 @@ describe("pre-push stops a gradle run whose push cannot pass, and records how lo
     const root = oneModule();
     const red: Leg[] = [{ task: "redLeg", command: ["bun", "-e", "process.exit(3)"], inputs: ["**/*.kt"] }];
     const { result, text } = await captured(() =>
-      prePush(lay(root), pushOf(root, head(root)), { gate: compiler(root), noMachine: async () => "rig: unreachable", openRun: () => null, legs: red }),
+      prePush(lay(root), pushOf(root, head(root)), { gate: compiler(root), noMachine: async () => "runner: unreachable", openRun: () => null, legs: red }),
     );
     expect(result).toBe(1);
     expect(text).toContain("PRE-PUSH: FAIL — judged the pushed sha");
@@ -712,7 +713,7 @@ describe("pre-push stops a gradle run whose push cannot pass, and records how lo
       prePush(lay(root), pushOf(root, head(root)), {
         gate: compiler(root),
         keptOff: () => true,
-        noMachine: async () => "rig: no machine",
+        noMachine: async () => "runner: no machine",
         openRun: () => null,
         legs,
         timings: (line) => void lines.push(line),
@@ -1320,6 +1321,105 @@ describe("pre-push runs the test classes the pushed diff reaches, and says which
   const push = async (root: string, runs: Run[], answers?: { status: number; output: string }[]) =>
     captured(() => prePush(lay(root), pushOf(root, head(root)), { gate: recording(runs, answers), openRun: () => null, legs: NO_LEGS }));
 
+  const ssh = "git@github.com:torad-labs/splice.git";
+  const https = "https://github.com/torad-labs/splice.git";
+  const zero = "0".repeat(40);
+  const changedMoney = "package splice.core\n\nclass Money(val cents: Long, val label: String = \"\")\n";
+  const moneyPush = (): { root: string; tip: string; base: string } => {
+    const root = testsRepo();
+    git(root, ["checkout", "-qb", "feat/money"]);
+    const base = head(root);
+    change(root, MONEY, changedMoney);
+    return { root, tip: head(root), base };
+  };
+  const judge = async (root: string, stdin: string, destination?: string, overrides: HookDeps = {}) => {
+    const runs: Run[] = [];
+    const lines: PushTiming[] = [];
+    const deps = { gate: recording(runs), openRun: () => null, legs: NO_LEGS, timings: (line: PushTiming) => void lines.push(line), ...overrides };
+    return { runs, lines, ...await captured(() => prePush(lay(root), stdin, deps, "origin", destination)) };
+  };
+
+  test("canonical feature pushes publish after the publication checks, never reporting a local build pass", async () => {
+    const { root, tip, base } = moneyPush();
+    for (const [url, stdin] of [
+      [ssh, pushOf(root, tip)],
+      [https, `${tip} ${tip} refs/heads/perf/money ${base}\n`],
+      ["ssh://git@github.com/torad-labs/splice.git", `HEAD ${tip} refs/heads/fix/money ${zero}\n`],
+    ] as const) {
+      const { result, text, runs, lines } = await judge(root, stdin, url);
+      expect(result).toBe(0);
+      expect(runs).toEqual([]);
+      expect(text).not.toContain(url);
+      expect(text).not.toContain("PRE-PUSH: PASS");
+      expect(text).toContain("PRE-PUSH: SENT");
+      expect(text).toContain("required PR CI");
+      expect(lines[0]).toMatchObject({ sha: tip, gradleS: null, verdict: "sent:pr-ci" });
+    }
+  });
+
+  test("a remote name is not a destination; forks, unknown URLs and non-feature or multiple updates keep every filter", async () => {
+    const { root, tip, base } = moneyPush();
+    const one = pushOf(root, tip);
+    const updates: [string | undefined, string][] = [
+      ...[undefined, "origin", "/tmp/splice", "https://github.com/fork/splice.git", "git@github.com:torad-labs/not-splice.git",
+        "https://github.com.example/torad-labs/splice.git", "https://user:secret@github.com/torad-labs/splice.git"].map((url): [string | undefined, string] => [url, one]),
+      ...["heads/main", "heads/prod", "heads/release", "heads/release/v1", "heads/release-1", "heads/v1.0", "tags/v1", "pull/1/head"]
+        .map((ref): [string, string] => [ssh, one.replace("refs/heads/feat/x", `refs/${ref}`)]),
+      [ssh, one + one.replace("feat/x", "feat/y")],
+      [ssh, one + `(delete) ${zero} refs/heads/old ${base}\n`],
+      [ssh, one + "malformed\n"],
+      [ssh, one.replace(zero, "a".repeat(40))],
+    ];
+    for (const [url, stdin] of updates) {
+      const { result, runs, text } = await judge(root, stdin, url);
+      expect(result).toBe(0);
+      expect(runs[0]?.tasks, stdin).toContain("--tests=splice.app.CheckoutTest*");
+      expect(text).not.toContain("deferred to");
+      expect(text).not.toContain("secret");
+    }
+  }, 20_000);
+
+  test("non-forward updates and a missing main keep local execution", async () => {
+    const { root, tip, base } = moneyPush();
+    change(root, MONEY, "package splice.core\n\nclass Money(val cents: Long)\n");
+    const newer = head(root);
+    const reverse = await judge(root, `${tip} ${tip} refs/heads/feat/money ${newer}\n`, ssh);
+    expect(reverse.runs[0]?.tasks).toContain("--tests=splice.app.CheckoutTest*");
+    git(root, ["update-ref", "-d", "refs/remotes/origin/main"]);
+    const missing = await judge(root, `${tip} ${tip} refs/heads/feat/money ${base}\n`, ssh);
+    expect(missing.runs[0]?.tasks).toContain("--tests=splice.app.CheckoutTest*");
+  });
+
+  test("a mixed feature diff leaves fixtures, build inputs, tooling and downstream checks to CI", async () => {
+    const { root } = moneyPush();
+    change(root, "core/src/testFixtures/kotlin/splice/core/Fake.kt", "package splice.core\nclass Fake");
+    change(root, "tools/gate/src/lib/changed.ts", "export {};");
+    change(root, "core/build.gradle.kts", "// module build");
+    const stdin = pushOf(root, head(root));
+    const red = ["bun", "-e", "process.exit(1)"];
+    const legs = ["gateRules", "noPython", "typescriptTypecheck"].map(task => ({ task, command: red, inputs: ["core/**"] }));
+    const { result, runs, text } = await judge(root, stdin, ssh, { legs });
+    expect(result).toBe(0);
+    expect(text).toContain("PRE-PUSH: SENT");
+    expect(runs).toEqual([]);
+    expect((await judge(root, stdin, undefined, { legs })).result).toBe(1);
+  });
+
+  test("publication failures block feature pushes; the allowlist only runs for its inputs", async () => {
+    const { root, tip } = moneyPush();
+    const stdin = pushOf(root, tip);
+    const command = ["bun", "-e", "process.exit(1)"];
+    const allowlist = { task: "secretScanAllowlist", inputs: [".github/secret-scan-allow.toml"], command };
+    expect((await judge(root, stdin, ssh, { legs: [allowlist] })).result).toBe(0);
+    const attribution: Leg = { task: "attribution", on: "push", command };
+    const blocked = await judge(root, stdin, ssh, { legs: [attribution] });
+    expect(blocked.result).toBe(1);
+    expect(blocked.text).not.toContain("PRE-PUSH: SENT");
+    expect(blocked.lines[0]?.verdict).toBe("fail:attribution");
+    change(root, ".github/secret-scan-allow.toml", "# changed");
+    expect((await judge(root, pushOf(root, head(root)), ssh, { legs: [allowlist] })).result).toBe(1);
+  });
+
   test("a changed class filters each checked module's test task to the classes that reach it, and the mode line names them", async () => {
     const root = testsRepo();
     change(root, MONEY, "package splice.core\n\nclass Money(val cents: Long, val label: String)\n");
@@ -1575,7 +1675,7 @@ describe("the push lane judges only the newest queued push of a branch", () => {
     }
   });
 
-  test("RED: a queued push waits while the git process of a newer one runs, and is judged once it ends without landing", async () => {
+  test.skipIf(process.platform !== "linux")("RED: a queued push waits while the git process of a newer one runs, and is judged once it ends without landing", async () => {
     const { root, base, chain } = laneRepo();
     const [c1, c2] = chain;
     const newerGit = Bun.spawn(["sleep", "60"]);

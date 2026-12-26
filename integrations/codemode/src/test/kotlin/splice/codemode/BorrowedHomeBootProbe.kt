@@ -11,7 +11,7 @@ internal object BorrowedHomeBootProbe {
     @JvmStatic
     fun main(args: Array<String>) {
         val borrowed = Path.of(args.single())
-        UserHome.within(borrowed) { WorkerArtifacts.pinAtBoot() }
+        UserHome.within(borrowed) { referenceWorker.pinAtBoot() }
         // The test that lent the home ends, and JUnit deletes it; the process lives on and starts its next worker.
         check(borrowed.toFile().deleteRecursively()) { "the borrowed home was not deleted" }
         val said = try {

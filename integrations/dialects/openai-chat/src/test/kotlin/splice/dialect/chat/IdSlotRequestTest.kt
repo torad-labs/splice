@@ -14,9 +14,9 @@ private const val TURN = """{"model":"m","messages":[{"role":"user","content":"h
 class IdSlotRequestTest {
 
     private fun build(affinity: SlotAffinity?): BuiltChatRequest =
-        ChatRequestBuilder(ChatQuirks(providerTag = "bonsai"), affinity = affinity).build(
+        ChatRequestBuilder(ChatQuirks(providerTag = "boreal"), affinity = affinity).build(
             AnthropicParse.parseAnthropicBody(TURN).typed,
-            upstreamModel = "bonsai",
+            upstreamModel = "boreal",
             compact = false,
             sessionId = "s1",
         )

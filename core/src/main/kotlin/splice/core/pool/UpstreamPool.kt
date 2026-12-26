@@ -158,6 +158,12 @@ public class UpstreamPool(
         return UpstreamDiff(added = added, removed = removed, changed = true)
     }
 
+    /** Each server takes at most [most] turns at once from now; 0 takes any number. */
+    @Synchronized
+    public fun capEach(most: Int) {
+        each = most
+    }
+
     /** A place for the turn server mode names [turn], with each server taking at most [most] turns at once from now
      *  (`inflight_per_upstream`, #791): true when the healthy servers' room, less the places already reserved, has one
      *  left, which is then this turn's until its first lease ([lease]) or [unreserve]. False refuses the turn. With
@@ -323,3 +329,6 @@ private class UpstreamChoices(private val pool: UpstreamPool) {
 /** The header a turn handed to a head names its person's preferred upstream in. The listeners that relay other
  *  machines' turns set it themselves and never pass on one a caller sent. */
 public const val PREFERRED_UPSTREAM_HEADER: String = "x-splice-upstream"
+
+/** Whether a live pool has complete model coverage across all its members. */
+public enum class PoolModelCoverage { COMPLETE, INCOMPLETE }

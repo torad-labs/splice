@@ -21,9 +21,8 @@ import splice.core.model.ModelTierSuffix
 import splice.core.util.JsonWire
 import splice.core.util.WallClock
 import splice.head.admission.TurnQuota
-import splice.head.compaction.HeldReply
+import splice.head.compact.HeldReply
 import splice.head.hold.HandOverHeaders
-import splice.head.turn.delivery.CollectedReply
 import splice.head.turn.detached.DetachedCompaction
 import splice.head.turn.detached.HeldCollectAnswer
 import splice.head.wire.ClientAnswer
@@ -67,11 +66,12 @@ internal class CollectTurn(
         // Inert writer: collect never writes SSE frames. clientGone is flipped by Netty
         // closeFuture (HD-29), not by a failed write.
         val channel = ClientChannel(
-            coalesced = ImmediateSseWriter(writeRaw = {}, flushRaw = {}),
+            writer = ImmediateSseWriter(writeRaw = {}, flushRaw = {}),
             writeMutex = Mutex(),
             clientGone = AtomicBoolean(false),
             trace = inputs.trace,
-        ).also { it.live = inputs.live }
+            live = inputs.live,
+        )
         // V4-174: no frames cross this channel, so the trace reads the collected answer instead —
         // at the turn record, once the terminal has closed and the body exists.
         // collect never commits a 200 before its terminal respondText — a cancelled collect is a
@@ -100,6 +100,7 @@ internal class CollectTurn(
         channel: ClientChannel,
     ) {
         val built = inputs.built
+        detachOwner.turns.supersede(inputs, provider.key, detachOwner.log)
         inputs.trace?.collectedAnswer {
             ClientAnswer(
                 terminal.httpStatus(),
@@ -117,7 +118,12 @@ internal class CollectTurn(
         // takes none. A turn with no session cannot be tied to its re-send and runs attached as before.
         // reply-stream: no frames cross this channel either, so the live turn reads the same answer, once it is final.
         inputs.live?.answeredBy { terminal.responseBody() }
-        val heldKey = detachOwner.replay.key(built.meta, built.requestBody, inputs.slot.reply.usage)
+        val heldKey = detachOwner.replay.key(
+            built.meta,
+            built.requestBody,
+            inputs.slot.reply.usage,
+            inputs.policyDigest,
+        )
         val drive = driveFactory.assembleDrive(inputs, terminal, channel, stream = false)
         drive.collectPerf.defer()
         coroutineScope {

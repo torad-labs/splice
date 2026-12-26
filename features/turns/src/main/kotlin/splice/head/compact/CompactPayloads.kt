@@ -13,13 +13,6 @@ import splice.head.TurnsHeads
 
 private const val COMPACT_TAIL = 50
 
-// FILE SCOPE ON PURPOSE: one Set consulted per compact tail row — built once for the file, not
-// rebuilt per CompactPayloads instance.
-private val COMPACT_NUMERIC_FIELDS = setOf("ts", "chars", "ms", "status")
-
-// CompactionInstructionsRoute permits metadata, never prompt text, including in historical rows.
-private val COMPACT_POLL_FIELDS = COMPACT_NUMERIC_FIELDS + setOf("outcome", "error", "instructions_source")
-
 public class CompactPayloads(private val heads: TurnsHeads) {
 
     // Aggregate every head while retaining a head tag on each tail row. This is the dashboard's
@@ -30,7 +23,7 @@ public class CompactPayloads(private val heads: TurnsHeads) {
         val recent = sum(summaries.map { (_, summary) -> summary.span?.recent.orEmpty() })
         val tail = summaries.flatMap { (managed, summary) ->
             summary.tail.map { row -> managed.key to row }
-        }.sortedBy { (_, row) -> row["ts"]?.toLongOrNull() ?: 0L }
+        }.sortedBy { (_, row) -> row[CompactWire.COMPACT_TS]?.toLongOrNull() ?: 0L }
             .takeLast(COMPACT_TAIL)
         return JsonWire.string(
             buildJsonObject {
@@ -46,7 +39,7 @@ public class CompactPayloads(private val heads: TurnsHeads) {
                             addJsonObject {
                                 put("head", head)
                                 row.forEach { (key, value) ->
-                                    if (key in COMPACT_POLL_FIELDS) putCompactScalar(this, key, value)
+                                    if (key in CompactWire.pollFields) putCompactScalar(this, key, value)
                                 }
                             }
                         }
@@ -91,7 +84,7 @@ public class CompactPayloads(private val heads: TurnsHeads) {
         key: String,
         value: String,
     ) {
-        val numeric = if (key in COMPACT_NUMERIC_FIELDS) value.toLongOrNull() else null
+        val numeric = if (key in CompactWire.numericFields) value.toLongOrNull() else null
         if (numeric == null) sink.put(key, value) else sink.put(key, numeric)
     }
 }

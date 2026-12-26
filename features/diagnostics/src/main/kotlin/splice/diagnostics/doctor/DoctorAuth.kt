@@ -16,6 +16,9 @@ import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.topology.TopologyLoader
 
+/** What a person runs to use a provider no head runs. */
+private const val GATEWAY_LAUNCH = "splice launch claude"
+
 /** The doctor auth section as a constructed collaborator (Kotlin style law, 2026-08-15: main
  *  sources carry no top-level functions). Every member keeps the old function's name so the diff at
  *  each call site is a receiver insertion. */
@@ -95,7 +98,7 @@ internal class DoctorAuth(output: TerminalOutput) {
             headAuthOf(key, head.claude.command ?: key, provider, envReader)
         }
         val headless = topology.providers.filterKeys { key -> topology.heads.values.none { it.provider == key } }
-        return ofHeads + headless.map { (key, provider) -> headAuthOf(key, key, provider, envReader) }
+        return ofHeads + headless.map { (key, provider) -> headAuthOf(key, GATEWAY_LAUNCH, provider, envReader) }
     }
 
     // api-key heads read the EFFECTIVE env var (explicit auth.env OR the derived <KEY>_API_KEY default
@@ -103,7 +106,7 @@ internal class DoctorAuth(output: TerminalOutput) {
     // OAuth heads keep a null env var so they read as "signed in"/"login" and skip the split-brain probe.
     private fun headAuthOf(
         key: String,
-        command: String,
+        launch: String,
         provider: ProviderConfig,
         envReader: EnvReader,
     ): DoctorHeadAuth {
@@ -119,7 +122,7 @@ internal class DoctorAuth(output: TerminalOutput) {
         }
         return DoctorHeadAuth(
             key,
-            command,
+            launch,
             if (scheme == DoctorAuthScheme.API_KEY) provider.auth.effectiveApiKeyEnv(key) else provider.auth.env,
             scheme,
             scheme == DoctorAuthScheme.CLIENT || presence.configured(key, provider, envReader),

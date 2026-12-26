@@ -3,10 +3,10 @@ package splice.core.perf.observation
 import kotlin.math.ceil
 
 /** Quantiles merge bucket counts first. Overflow is unknown, never a fabricated maximum latency. */
-internal object PerfHistogram {
+public object PerfHistogram {
     private val bounds = PerfMetricRegistry.durationBoundsMs()
 
-    internal fun bucket(value: Double): Int {
+    public fun bucket(value: Double): Int {
         val index = bounds.binarySearch(value)
         return if (index >= 0) index else -index - 1
     }

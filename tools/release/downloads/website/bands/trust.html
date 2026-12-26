@@ -1,12 +1,22 @@
-<section class="pg-band" id="trust" aria-labelledby="tr-h">
-<div class="pg-in pg-split pg-words" data-reveal>
-<div class="pg-head"><h2 class="pg-h2" id="tr-h">You stay in control of your machine</h2></div>
-<dl class="pg-rows">
-<div><dt>Your prompts</dt><dd>They go to the plan you picked for that session, and to the fast model's plan if you turn that on.</dd></div>
-<div><dt>Your sign-ins</dt><dd>You sign in on each company's own page, and your logins and keys stay on your machine, readable only by you.</dd></div>
+<section class="pg-band tr-band" id="trust" aria-labelledby="tr-h" data-theme="temple">
+<div class="pg-in tr-in" data-reveal>
+<div class="tr-grid">
+<div class="tr-lead">
+<h2 class="pg-h2" id="tr-h" data-rise style="--i:1">Where your prompts and keys go</h2>
+<figure class="tr-fig" aria-label="What stays on your machine, drawn" data-rise style="--i:2">
+<div class="tr-box"><span class="tr-bl">Your machine</span>
+<ul><li><code>~/.config/splice/keys.toml</code><i>keys</i></li><li><code>~/.config/splice/auth</code><i>sign-ins</i></li><li><code>splice.toml</code><i>settings</i></li></ul></div>
+<span class="tr-wire" aria-hidden="true"><i></i></span>
+<div class="tr-out"><span>The plan you picked</span><small>for that session</small></div>
+</figure>
+</div>
+<dl class="tr-rows" data-stagger>
+<div><dt>Your prompts</dt><dd>Splice sends prompts to your chosen model and, if enabled, the fast model. With team access, your team’s server receives the prompts first.</dd></div>
+<div><dt>Your sign-ins</dt><dd>For personal use, sign in on the provider’s page. Splice stores your sign-ins and keys on your machine. For team access, you use a team key. The provider key stays on the server.</dd></div>
 <div><dt>Your Claude Code</dt><dd>It stays as you set it up. splice asks before it changes Claude Desktop or installs anything extra.</dd></div>
 <div><dt>When something breaks</dt><dd><code>splice doctor</code> tells you what's wrong and how to fix it.</dd></div>
 <div><dt>Taking it out</dt><dd>One command, <code>splice uninstall --all</code>, takes it all out.</dd></div>
 </dl>
+</div>
 </div>
 </section>

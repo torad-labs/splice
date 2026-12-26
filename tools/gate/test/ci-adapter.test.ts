@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runUnderSlot } from "../src/lib/slot.ts";
@@ -9,10 +9,17 @@ import { layout } from "../src/lib/repo.ts";
 // Opt-in for the CI integration job and the implementation's targeted TDD run.
 const integration = process.env.SPLICE_CI_ADAPTER_TEST === "1" ? test : test.skip;
 integration("real Gradle graph and two class workers preserve every test and producer", async () => {
-  const root = mkdtempSync(join(tmpdir(), "splice-ci-adapter-")), repo = layout();
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "splice-ci-adapter-"))), repo = layout();
   try {
     writeFileSync(join(root,"settings.gradle"),"rootProject.name='ci-fixture'\n");
-    writeFileSync(join(root,"build.gradle"),"plugins { id 'java' }\nrepositories { mavenCentral() }\ndependencies { testImplementation 'junit:junit:4.13.2' }\n");
+    writeFileSync(join(root,"build.gradle"),`plugins { id 'java' }
+repositories { mavenCentral() }
+dependencies { testImplementation 'junit:junit:4.13.2' }
+tasks.register('journey', Exec) {
+    outputs.file('result.txt')
+    commandLine 'sh', '-c', 'echo "$SPLICE_CI_JOURNEYS" > result.txt'
+}
+`);
     mkdirSync(join(root,"src/test/java/sample"),{recursive:true});
     for(let i=0;i<8;i++)writeFileSync(join(root,`src/test/java/sample/Case${i}Test.java`),`package sample; public class Case${i}Test { @org.junit.Test public void result() { org.junit.Assert.assertEquals(4,2+2); } }`);
     const weights: Record<string, number> = { "sample.Case0Test": 8 };
@@ -29,7 +36,9 @@ integration("real Gradle graph and two class workers preserve every test and pro
     for(let index=0;index<2;index++){
       const config=join(root,`shard-${index}.json`),output=join(root,`proof-${index}`);
       writeFileSync(config,JSON.stringify({tasks:[":test"],index,count:2,weights,output}));
-      expect(await run(["cleanTest","test"],{SPLICE_CI_SHARDS:config})).toBe(0);
+      const attempt = JSON.stringify({ plan: "attempt-" + index });
+      expect(await run(["cleanTest","test","journey"],{SPLICE_CI_SHARDS:config,SPLICE_CI_JOURNEYS:attempt})).toBe(0);
+      expect(readFileSync(join(root,"result.txt"),"utf8").trim()).toBe(attempt);
       const manifest=JSON.parse(readFileSync(join(output,"_test.json"),"utf8")) as {selected:string[]};
       // One indivisible cost-8 test and seven cost-1 tests fit in loads 8 and 7.
       // Zero-cost helpers must not distort that balance, but still have exactly one owner.

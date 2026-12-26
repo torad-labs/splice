@@ -8,12 +8,12 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
+import splice.http.HttpClients
 import splice.server.export.BucketPlace
 import splice.server.export.BucketReach
 import splice.server.export.SigV4
 import java.io.IOException
 import java.net.URI
-import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
@@ -23,9 +23,7 @@ internal class BucketSnapshotTarget(
     private val reach: BucketReach,
     private val io: CoroutineDispatcher,
 ) : SnapshotTarget {
-    private val http = HttpClient.newBuilder()
-        .connectTimeout(Duration.ofSeconds(BACKUP_CONNECT_SECONDS))
-        .build()
+    private val http = HttpClients().jdk(connectTimeout = Duration.ofSeconds(BACKUP_CONNECT_SECONDS))
 
     override suspend fun put(key: String, bytes: ByteArray): String? {
         val signer = signerOrNull() ?: return missingCredentialsMessage()

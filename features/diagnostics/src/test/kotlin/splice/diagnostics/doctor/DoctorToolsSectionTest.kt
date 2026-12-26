@@ -1,5 +1,4 @@
-// The doctor's "tools" section: the optional programs splice works beside, as the executable reads them. A machine that
-// uses none of them has no such section, and nothing a tool says can turn the report red: WARN is the most it earns.
+// Optional tools never turn an otherwise healthy report red.
 package splice.diagnostics.doctor
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -22,16 +21,16 @@ class DoctorToolsSectionTest {
                 ToolReading("claude-desktop", ToolLevel.WARN, "not installed", "install Claude Desktop"),
                 ToolReading("agy", ToolLevel.INFO, "found"),
                 ToolReading("systemd", ToolLevel.OK, "found"),
+                ToolReading("seatd", ToolLevel.WARN, "not installed", "install seatd"),
             )
         }
         val section = sections(tmp, tools).getValue(TOOLS_SECTION)
         assertEquals(
-            listOf(CheckStatus.WARN, CheckStatus.INFO, CheckStatus.OK),
+            listOf(CheckStatus.WARN, CheckStatus.INFO, CheckStatus.OK, CheckStatus.WARN),
             section.map { it.status },
             section.toString(),
         )
         assertEquals("install Claude Desktop", section.first().fix)
-        assertFalse(section.any { it.status == CheckStatus.FAIL }, "a tool never fails the report")
     }
 
     @Test
@@ -57,7 +56,8 @@ class DoctorToolsSectionTest {
             "SPLICE_CONTROL_PORT" to TestPorts.reserve().toString(),
         )
         val quiet = TerminalOutput { }
-        val doctor = DoctorCommand(quiet, quiet, DoctorTestPorts.noJar, DoctorTestPorts.silentLocal, tools = tools)
+        val reads = ExecutableReads(tools = tools)
+        val doctor = DoctorCommand(quiet, quiet, DoctorTestPorts.noJar, DoctorTestPorts.silentLocal, reads = reads)
         return doctor.collect(EnvReader { env[it] }).sections.toMap()
     }
 }

@@ -21,6 +21,7 @@
 package splice.head
 
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.session.HeadEvents
 import splice.core.wire.AnthropicRequest
 import splice.core.wire.ContentBlock.ToolResultBlock
 import splice.core.wire.ContentBlock.ToolUseBlock

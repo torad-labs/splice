@@ -21,16 +21,16 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
-import splice.app.desktop.setup.DesktopManagedPolicy
 import splice.core.auth.RefreshAttempt
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
-import splice.core.retired.CommandRetirement
-import splice.core.retired.CommandRetirements
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
+import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.retired.CommandRetirement
+import splice.storage.retired.CommandRetirements
 import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -90,7 +90,7 @@ class LegacyHeadLaunchTest {
         val home = Files.createDirectories(tmp.resolve("home"))
         val fixture = mapOf("XDG_CONFIG_HOME" to tmp.resolve("config").toString(), "E2E_LEGACY_KEY" to "test-key")
         UserHome.within(home) {
-            DesktopManagedPolicy.within(tmp.resolve("no-managed.json")) {
+            DesktopFixtures.within(tmp.resolve("no-managed.json")) {
                 runBlocking {
                     val statePaths = StatePaths(
                         baseOverride = tmp.resolve("state"),

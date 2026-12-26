@@ -19,22 +19,28 @@ internal class ServerSnapshotCodec {
             error("refusing to start empty over a corrupt backup snapshot: ${SafeFailureText.render(e)}")
         }
         val allowed = snapshotStateFiles.toSet()
-        val unknown = parsed.files.keys.filterNot { it in allowed }
+        val unknown = (parsed.files.keys + parsed.segments.keys).filterNot { it in allowed }
         if (unknown.isNotEmpty()) {
             error("refusing to restore backup snapshot containing unexpected file(s): ${unknown.joinToString(", ")}")
         }
         return parsed
     }
 
-    fun encode(takenAt: String, files: Map<String, String>): ByteArray = json.encodeToString(
+    fun encode(
+        takenAt: String,
+        files: Map<String, String>,
+        segments: Map<String, List<String>> = emptyMap(),
+    ): ByteArray = json.encodeToString(
         ServerSnapshot.serializer(),
-        ServerSnapshot(BACKUP_SNAPSHOT_VERSION, takenAt, files),
+        ServerSnapshot(BACKUP_SNAPSHOT_VERSION, takenAt, files, segments),
     ).toByteArray(Charsets.UTF_8)
 
-    fun readLocalFiles(folder: Path): Map<String, String> = buildMap {
+    /** The text of each state file in [folder], a growing one's from its last segment in [journals] on. */
+    fun readLocalFiles(folder: Path, journals: BackupJournals): Map<String, String> = buildMap {
         for (name in snapshotStateFiles) {
             val file = folder.resolve(name)
-            if (Files.isRegularFile(file)) put(name, Files.readString(file, Charsets.UTF_8))
+            if (!Files.isRegularFile(file)) continue
+            put(name, if (name in journalStateFiles) journals.tail(name) else Files.readString(file, Charsets.UTF_8))
         }
     }
 }

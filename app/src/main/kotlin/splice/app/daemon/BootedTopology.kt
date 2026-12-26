@@ -23,9 +23,13 @@
 // lambda over what was declared, which is the same contract the three fields had.
 package splice.app.daemon
 
+import splice.auth.claude.ClaudeLoginLocation
 import splice.core.harness.HarnessCatalog
 import splice.core.topology.RemoteConfig
+import splice.core.topology.ShareConfig
+import splice.core.topology.SwitchedOff
 import splice.models.roster.DeclaredHeads
+import splice.topology.TopologySnapshot
 import java.nio.file.Path
 
 /** The booted config's identity plus what it declared. Defaults are the same "not supplied" values
@@ -46,6 +50,13 @@ internal data class BootedTopology(
      *  ones. Empty when none is set. */
     val reservedPeerNames: Set<String> = emptySet(),
     val launches: LaunchTopology = LaunchTopology(),
+    val snapshot: TopologySnapshot? = path?.let { TopologySnapshot(it) },
+    /** `[share] port` as booted: where this machine's share listener answers, and where a send to `<peer>@<machine>`
+     *  reaches the other machine's (docs/peers.md, "Message a session on another machine"). */
+    val sharePort: Int = ShareConfig().port,
+    /** `[share] enabled` as booted: whether this daemon keeps stand-ins for the sessions on the owner's other machines
+     *  (docs/peers.md, "Sessions on your other machines"). */
+    val shareEnabled: Boolean = false,
 ) {
     val declaredHeads: DeclaredHeads get() = models.declaredHeads
 }
@@ -62,6 +73,9 @@ internal data class LaunchTopology(
      *  machine's door place a session launched on it (LaunchDoors, door-sessions). */
     val remote: Map<String, RemoteConfig> = emptyMap(),
     val harnesses: HarnessCatalog = HarnessCatalog(),
+    val logins: List<ClaudeLoginLocation> = emptyList(),
+    /** `[daemon] client_scripts` as booted: whether a terminal session on the door runs GPT's scripts itself. */
+    val clientScripts: Boolean = true,
 )
 
 /** V4-162: which splice.toml version the daemon runs, and whether the file has moved past it in a way
@@ -70,4 +84,6 @@ internal interface RunningTopology {
     fun digest(): String
 
     fun stale(): Boolean
+
+    fun off(): List<SwitchedOff> = emptyList()
 }

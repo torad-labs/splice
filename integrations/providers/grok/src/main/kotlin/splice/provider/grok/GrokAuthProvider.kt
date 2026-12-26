@@ -22,10 +22,8 @@
 package splice.provider.grok
 
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.serialization.json.Json
 import splice.core.auth.AuthDescription
 import splice.core.auth.CredentialExpiry
-import splice.core.auth.CredentialFileIdentity
 import splice.core.auth.CredentialKey
 import splice.core.auth.Credentials
 import splice.core.auth.LoginAnswer
@@ -33,10 +31,12 @@ import splice.core.auth.RefreshCall
 import splice.core.auth.RefreshOutcome
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.auth.SYNTHETIC_EXPIRY_TTL_MS
+import splice.core.json.SpliceJson
 import splice.core.util.DaemonLog
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.core.util.WallClockIso
+import splice.storage.auth.CredentialFileIdentity
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.credentials.AccountCredentialIdentitySource
@@ -44,7 +44,7 @@ import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialEvi
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialFileEvidenceReader
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialPresence
 import splice.upstream.credentials.HeldToken
-import splice.upstream.credentials.RenewalStage
+import splice.upstream.credentials.RefreshExchange
 import splice.upstream.credentials.RenewalWindows
 import splice.upstream.credentials.TokenRenewal
 import java.nio.file.Path
@@ -93,7 +93,7 @@ public class GrokAuthProvider(
     private val log: LogSink = LogSink(DaemonLog::write),
 ) : RefreshableAuthProvider, AccountCredentialIdentitySource {
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     // Audit, Nov 9, 2026: the ladder (serve, prefetch, wait near expiry, stat, latch, lock, persist) is the shared
     // TokenRenewal; what stays here is grok's own: auth.json's shape, its `expires`, the merge and the SH-02 backoff.
@@ -104,9 +104,7 @@ public class GrokAuthProvider(
         clock,
         log,
         prefetchScope,
-        RenewalStage { prior ->
-            authFile.refreshLocked(prior, PersistRotation { rt, tokens, access -> persistRotation(rt, tokens, access) })
-        },
+        RefreshExchange(refreshCall, { it.accessToken }) { authJson.renewalPair(::persistRotation) },
     )
 
     private val authJson = GrokAuthJson(
@@ -121,7 +119,7 @@ public class GrokAuthProvider(
 
     private fun synthesizeExpiry(mtimeMs: Long, nowMs: Long): Long =
         CredentialExpiry.synthesizedExpiryMs(mtimeMs, nowMs)
-    private val authFile = GrokAuthDescribe(authPath, authJson, renewal, refreshCall)
+    private val authFile = GrokAuthDescribe(authPath, authJson, renewal)
 
     private val forbidden = GrokForbidden(authJson, clock, log)
 

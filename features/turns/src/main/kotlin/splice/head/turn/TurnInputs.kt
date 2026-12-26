@@ -7,11 +7,13 @@ import splice.core.failure.TurnVoice
 import splice.core.memory.HeapLease
 import splice.core.model.UsageSizing
 import splice.core.perf.TurnPerf
+import splice.core.turn.ActiveToolSurface
 import splice.head.admission.KeyNaming
 import splice.head.live.LiveReply
 import splice.head.port.HarnessRequest
 import splice.head.usage.QuotaTracker
 import splice.head.wire.NATIVE_CLIENT_PING_MS
+import splice.head.wire.OpeningNotice
 import splice.head.wire.TurnTrace
 import splice.upstream.BuiltTurn
 import splice.upstream.credentials.AccountSelection
@@ -57,12 +59,19 @@ internal data class TurnInputs(
     val noHold: Boolean get() = slot.pace.noHold
     val heapLease: HeapLease? get() = slot.heapLease
     val harness: HarnessRequest? get() = slot.harness?.request
-    val rebuild: TurnRebuild? get() = slot.harness?.rebuild
+    val rebuild: ProviderTurnBuild.Turn? get() = slot.harness?.rebuild
     val live: LiveReply? get() = slot.reply.live
+    val surface: ActiveToolSurface? get() = slot.reply.surface
+    val policyDigest: String? get() = surface?.policyDigest
 }
 
-/** Usage units and the live view of the reply a client receives. */
-internal data class TurnReply(val usage: UsageSizing = UsageSizing(), val live: LiveReply? = null)
+/** Usage units, the live view of the reply a client receives, and the line that reply opens with, if any. */
+internal data class TurnReply(
+    val usage: UsageSizing = UsageSizing(),
+    val live: LiveReply? = null,
+    val surface: ActiveToolSurface? = null,
+    val opening: OpeningNotice? = null,
+)
 
 /** The admission slot a turn holds, the admission-time facts that travel with it, and the mark its drive calls when
  *  a detached compaction takes that slot with it. One value because the mark speaks only of this slot (grouped when slice 2's voice joined [TurnInputs]). */

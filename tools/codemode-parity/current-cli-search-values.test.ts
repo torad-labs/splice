@@ -60,7 +60,7 @@ describe("actual CLI search DTO members", () => {
   test("field names on another declaration and internal handler layouts cannot inherit a search DTO observation", () => {
     const current = inventory(), owner = current.units[0]!;
     for (const forged of [
-      { ...owner, id: owner.id.replace("struct_item@1310", "struct_item@1386") },
+      { ...owner, id: owner.id.replace("struct_item@1525", "struct_item@1386") },
       { ...current.units[1]!, file: "codex-rs/tools/src/tool_search.rs" },
       { ...current.units[1]!, kind: "function_item" },
       { ...current.units[1]!, id: review.root.path + "#field_declaration@1421" },

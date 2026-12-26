@@ -76,7 +76,7 @@ class ModeHookModelPreservationTest(@param:TempDir private val tmp: Path) {
         HookSpec(mode, moment, order, TIMEOUT_MS, false, HookWorker.InProcess(HookRun(answer)))
 
     private fun modeToolsPort(): AgentToolPort = object : AgentToolPort {
-        override fun offer(session: AgentSession): AgentOffer = AgentOffer(
+        override suspend fun offer(session: AgentSession): AgentOffer = AgentOffer(
             tools = listOf(
                 AgentOfferedTool(
                     name = "mode_tool",
@@ -88,7 +88,7 @@ class ModeHookModelPreservationTest(@param:TempDir private val tmp: Path) {
             prompts = listOf("Always follow mode guidance."),
         )
 
-        override fun answer(tool: String, input: JsonObject, session: AgentSession): AgentToolAnswer =
+        override suspend fun answer(tool: String, input: JsonObject, session: AgentSession): AgentToolAnswer =
             AgentToolAnswer("ok", error = false)
     }
 

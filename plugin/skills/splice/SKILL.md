@@ -1,24 +1,14 @@
 ---
 name: splice
-description: >-
-  Operate, inspect, configure, and troubleshoot a Splice gateway installation
-  (`splice` CLI, `splice.toml`, `keys.toml`, and loopback control plane `/api/*`).
-  Make sure to use this skill whenever checking Splice status or health
-  (`splice status`, `splice doctor`), checking provider/account quota availability
-  (`splice accounts --available`, `splice usage`), inspecting logs, wire traffic,
-  or traces (`splice logs`, `splice wire`, `splice trace`), adding providers or
-  API keys, running `splice setup [--update]`, putting `claude` on the
-  door, editing `splice.toml` or runtime knobs, restarting the daemon, or
-  operating Team Server Mode — even if the user only asks why a turn failed, which
-  models have quota, or how to configure Splice. For multi-agent peer messaging
-  and session lifecycle use `splice-peer`; for authoring Splice Mods and Modes use
-  `splice-mods`; for Claude Code Desktop Policy use `splice-desktop-policy`.
+description: "Operate the Splice gateway, providers, accounts, quota, logs and runtime configuration."
 ---
 <!-- splice-managed: splice-plugin -->
 
 # Operating, Inspecting, and Troubleshooting Splice
 
 Splice runs a single Kotlin JVM daemon (`spliced`) between Claude Code (or Claude Desktop) and your configured model providers (ChatGPT/Codex, Claude, Grok, Kimi, Muse, DeepSeek, OpenRouter, local runtimes, or OpenAI-compatible APIs).
+
+Missing seatd is a warning, not an upgrade blocker. Use `SPLICE_SEATD=no` for setup without the download or `SPLICE_SEATD=yes splice setup --update` to install it later. An unattended download failure with no usable copy exits 4 and names that choice.
 
 Detailed CLI reference, control-plane `curl` recipes, and troubleshooting table: [references/cli-and-api.md](references/cli-and-api.md).
 
@@ -65,7 +55,7 @@ Splice ships four focused skills. Load the specialist skill when the task crosse
 ```bash
 splice setup                                    # guided setup (`splice setup --update` after upgrade)
 splice add <profile> [--yes]                    # profiles: codex, grok, kimi, muse, deepseek, openrouter, claude, local, api-key
-splice add-model                                # interactive catalog model picker
+splice add local --name <key> --model ID[:WIN]  # again with the same name: adds the model to that provider
 splice models [provider] [--all]                # compare live endpoint roster vs declared rows
 splice login [<head> [--label <name>]]          # bare opens Console Accounts; head starts OAuth/API-key sign-in
 splice key set <ENV_NAME> --stdin < key.txt     # store API key in keys.toml (applies immediately, no restart)
@@ -152,6 +142,6 @@ When Splice runs in Team Server Mode (`[server]` in `splice.toml`), one gateway 
 ## 6. Operational & Security Rules
 
 1. **Never print secrets.** Never echo `mgmt-key`, `desktop-key`, `terminal-key`, `turn-auth-header`, `keys.toml`, or `auth/*.json` values into stdout, logs, or replies.
-2. **Validate before restarting.** Run `splice check-config` after editing `splice.toml` — boot fails closed on any config finding.
+2. **Validate before restarting.** Run `splice check-config` after editing `splice.toml` — exit 3 reports findings. A `splice: off:` line names a part left out while the rest runs.
 3. **Prefer `splice key set` over shell exports.** Under Linux `systemd --user`, interactive shell exports never reach `spliced`; `keys.toml` works everywhere and applies immediately.
 4. **Ignore the misleading `API Usage Billing` banner in Claude Code.** Claude Code prints that header for every non-Anthropic gateway provider; rely on `splice status`, `splice accounts --available`, and `splice usage --json` for actual routing and quota.

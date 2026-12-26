@@ -1,5 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
 import type { CurrentInventory, SourceUnit } from "./current-inventory";
@@ -11,7 +10,9 @@ import type { CliControlCase } from "./current-cli-proof";
 import { declarationContextReason } from "./current-declaration-context";
 import { effectiveLayoutContextReason } from "./current-effective-layout-context";
 import { reviewedCliResponseMember } from "./current-cli-response-values";
+import { currentRecordPath, readCurrentRecord, writeCurrentRecord } from "./current-records";
 import { reviewedCliSearchMember } from "./current-cli-search-values";
+import { ScopeReach, type ReachedThrough } from "./current-reached-through";
 import { isErrno, recordHandledError } from "../gate/src/lib/handled-error";
 
 export const currentVerifierIds = [
@@ -42,8 +43,11 @@ export type NativeProvenance = {
   }>;
 };
 /** These are implementation context, not supported Splice configuration or claimed Kotlin ports. */
-const contextReview: { schema: 1; sourceRevision: string; units: Array<{ id: string; sha256: string; reason: string; evidence: Array<{ path: string; sha256: string; line: number; predicate: string }> }> } = JSON.parse(readFileSync(resolve(import.meta.dir, "current-context.json"), "utf8"));
-export function contextReason(unit: SourceUnit, inventory?: CurrentInventory): string | undefined {
+type ContextReview = { id: string; sha256: string; reason: string; evidence: Array<{ path: string; sha256: string; line: number; predicate: string }>; through?: ReachedThrough[] };
+const contextReview: { schema: 1; sourceRevision: string; units: ContextReview[] } = readCurrentRecord("context");
+const contextReviews = new Map(contextReview.units.map(item => [item.id, item]));
+/** Pass one `reach` when checking many units of the same inventory; it is only read for a record that names entry functions. */
+export function contextReason(unit: SourceUnit, inventory?: CurrentInventory, reach?: ScopeReach): string | undefined {
   if (["source-file", "impl_item", "mod_item"].includes(unit.kind)) return "AST accounting container: its exact source hash guards scope and anonymous content. It receives no coverage PASS; behavioral declarations inside the container require their own execution witness or native ownership proof.";
   const declaration = inventory && declarationContextReason(unit, inventory);
   if (declaration) return declaration;
@@ -54,8 +58,8 @@ export function contextReason(unit: SourceUnit, inventory?: CurrentInventory): s
     inventory.units.some(owner => owner.id === representation.owner.id && owner.sha256 === representation.owner.sha256) &&
     representation.methods.every(method => inventory.units.some(unit => unit.kind === "function_item" && unit.id === method.id && unit.sha256 === method.sha256))) return `${representation.predicate} Owner: ${representation.owner.id}; exact selected methods: ${representation.methods.map(method => method.id).join(", ")}.`;
   if (unit.foreignScope?.state === "foreign-context" && unit.foreignScope.algorithm === "ast-import-member-closure-v1" && /^[a-f0-9]{64}$/.test(unit.foreignScope.selectorsSha256) && !unit.foreignScope.incoming.length) return `Foreign declaration outside the selected CodeMode AST import/member/helper closure. Importing a sibling declaration does not make this independent declaration a CodeMode API. Exact selector and complete file hashes remain drift guards: ${unit.foreignScope.selectorsSha256}. This context receives no coverage PASS.`;
-  const reviewed = contextReview.units.find(item => item.id === unit.id && item.sha256 === unit.sha256);
-  if (reviewed && inventory && contextReview.sourceRevision === inventory.sourceRevision && reviewed.evidence.length && reviewed.evidence.every(proof => inventory.files.some(file => file.path === proof.path && file.sha256 === proof.sha256) && proof.predicate.length > 20)) return reviewed.reason;
+  const reviewed = contextReviews.get(unit.id);
+  if (reviewed?.sha256 === unit.sha256 && inventory && (!reviewed.through || (reach ?? new ScopeReach(inventory)).onlyThrough(unit.id, reviewed.through)) && contextReview.sourceRevision === inventory.sourceRevision && reviewed.evidence.length && reviewed.evidence.every(proof => inventory.files.some(file => file.path === proof.path && file.sha256 === proof.sha256) && proof.predicate.length > 20)) return reviewed.reason;
   return undefined;
 }
 export function nativeOwnedClosure(unit: SourceUnit): boolean {
@@ -77,7 +81,7 @@ export function generateDispositions(inventory: CurrentInventory, reviewed?: Dis
 }
 export function dispositionFindings(inventory: CurrentInventory, dispositions: Dispositions): string[] {
   const findings: string[] = [];
-  const planned = plannedWitnessLookup();
+  const planned = plannedWitnessLookup(), reach = new ScopeReach(inventory);
   if (dispositions?.schema !== 3 || dispositions.sourceRevision !== inventory.sourceRevision || dispositions.denominatorSha256 !== inventory.denominatorSha256) findings.push("dispositions are not bound to the current generated reference denominator and explicit source witness schema");
   if (!Array.isArray(dispositions?.units)) return [...findings, "missing current reference dispositions"];
   const expected = new Map(inventory.units.map(unit => [unit.id, unit])), seen = new Set<string>();
@@ -90,7 +94,7 @@ export function dispositionFindings(inventory: CurrentInventory, dispositions: D
     if (typeof item.reason !== "string" || item.reason.trim().length < 20) findings.push(`missing disposition rationale: ${item.id}`);
     if (!Array.isArray(item.verifiers) || item.verifiers.some(id => !currentVerifierIds.includes(id))) findings.push(`unknown executable verifier: ${item.id}`);
     if (item.disposition === "native-reuse" && !nativeOwnedClosure(unit)) findings.push(`ported source cannot claim native binary reuse outside the actual host-owned closure: ${item.id}`);
-    if (item.disposition === "context" && (!contextReason(unit, inventory) || item.reason !== contextReason(unit, inventory))) findings.push(`in-scope behavior cannot be removed as implementation context: ${item.id}`);
+    if (item.disposition === "context" && (!item.reason || item.reason !== contextReason(unit, inventory, reach))) findings.push(`in-scope behavior cannot be removed as implementation context: ${item.id}`);
     if (!Array.isArray(item.witnesses)) findings.push(`missing explicit named source witnesses: ${item.id}`);
     if (item.disposition === "verify") {
       const observableMember = ["const_item", "struct_item", "enum_item", "enum_variant", "field_declaration", "ordered_field_declaration_list"].includes(unit.kind) || unit.kind.startsWith("typescript-");
@@ -99,9 +103,9 @@ export function dispositionFindings(inventory: CurrentInventory, dispositions: D
       if (item.verifiers.length !== 1 || !["current.tools-and-description", "current.rust-client", "current.core-gateway"].includes(item.verifiers[0]!) || !item.witnesses?.length ||
         unit.kind !== "function_item" && (!observableMember || !valueVerifier)) findings.push(`uncovered ported source unit; no supported per-unit invocation/value witness: ${item.id}`);
       for (const witness of item.witnesses ?? []) {
-        const source = /^core\/[a-z_]+\/[a-f0-9]{20}$/.test(witness.caseId) && /^(?:splice\.upstream\.codemode\.diagnostics\.CodeModeCoreProbe|splice\.provider\.codex\.diagnostics\.CodeMode(?:Arguments|Catalog)Probe|splice\.models\.discovery\.ModelMetadataProbe)\.evaluate$/.test(witness.productionEntrypoint) && item.verifiers[0] === "current.tools-and-description";
+        const source = /^core\/[a-z_]+\/[a-f0-9]{20}$/.test(witness.caseId) && /^(?:splice\.upstream\.codemode\.diagnostics\.CodeModeCoreProbe|splice\.codemode\.probes\.CodeMode(?:Arguments|Catalog|ToolList)Probe|splice\.models\.discovery\.ModelMetadataProbe)\.evaluate$/.test(witness.productionEntrypoint) && item.verifiers[0] === "current.tools-and-description";
         const client = /^rust-client(?:-fault)?\/(?:[a-z0-9-]+\/)?[a-z0-9-]+$/.test(witness.caseId) && /^(?:splice\.codemode\.nativehost\.NativeConnection\.operation|splice\.codemode\.NativeCodeModeRuntime\.(?:startNativeSession|controlNativeSession|openNativeSession))$/.test(witness.productionEntrypoint) && item.verifiers[0] === "current.rust-client";
-        const gateway = /^cli-source\/[a-z0-9-]+$/.test(witness.caseId) && witness.productionEntrypoint === "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run" && item.verifiers[0] === "current.core-gateway";
+        const gateway = /^cli-source\/[a-z0-9-]+$/.test(witness.caseId) && witness.productionEntrypoint === "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run" && item.verifiers[0] === "current.core-gateway";
         if (witness.referenceEntrypoint !== item.id || !/^[a-f0-9]{64}$/.test(witness.inputSha256) || (!source && !client && !gateway)) findings.push(`misassigned or unknown named source/case witness: ${item.id}`);
         if (!planned(witness)) findings.push(`named source witness has no matching mandatory executable case/input/entrypoint: ${item.id}: ${witness.caseId}`);
       }
@@ -116,7 +120,7 @@ export function dispositionFindings(inventory: CurrentInventory, dispositions: D
     // A proven excluded implementation and a reused host binary have their own
     // complete source predicates. An entered ported function cannot hide an
     // unresolved imported helper behind its own positive entry counter.
-    const excluded = from && reviewed?.disposition === "context" && reviewed.reason === contextReason(from, inventory);
+    const excluded = from && reviewed?.disposition === "context" && reviewed.reason === contextReason(from, inventory, reach);
     const reused = from && reviewed?.disposition === "native-reuse" && nativeOwnedClosure(from);
     if (!excluded && !reused) findings.push(`unresolved ported CodeMode project reference: ${issue.from}: ${issue.expression} -> ${issue.paths.join(", ")}`);
   }
@@ -217,11 +221,10 @@ export async function nativeProvenanceFindings(provenance: NativeProvenance | un
 }
 
 if (import.meta.main) {
-  const inventory: CurrentInventory = JSON.parse(await readFile(resolve(import.meta.dir, "current-inventory.json"), "utf8"));
-  const path = resolve(import.meta.dir, "current-dispositions.json");
+  const inventory: CurrentInventory = readCurrentRecord("inventory");
   let reviewed: Dispositions | undefined;
-  try { reviewed = JSON.parse(await readFile(path, "utf8")); } catch (err) { if (!isErrno(err, "ENOENT")) throw err; }
+  try { reviewed = readCurrentRecord("dispositions"); } catch (err) { if (!isErrno(err, "ENOENT")) throw err; }
   const dispositions = generateDispositions(inventory, reviewed);
-  await writeFile(resolve(import.meta.dir, "current-dispositions.json"), JSON.stringify(dispositions, null, 2) + "\n");
+  writeCurrentRecord(currentRecordPath("dispositions"), dispositions);
   console.log(`Generated ${dispositions.units.length} source dispositions; ${dispositions.units.filter(item => item.disposition === "unsupported").length} unsupported`);
 }

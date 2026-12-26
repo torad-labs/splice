@@ -6,12 +6,12 @@
 // misconfigured provider, a replayed code or a forged one looks like.
 package splice.server.signin
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.longOrNull
+import splice.core.json.SpliceJson
 import splice.core.topology.PersonEmails
 import splice.core.topology.ServerSignin
 import splice.core.util.HandledFailures
@@ -33,7 +33,7 @@ internal class IdTokens(
     private val issuer: SigninIssuer,
     private val clock: Clock = Clock.systemUTC(),
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val decoder = Base64.getUrlDecoder()
     private val configured = signin.issuer.trim().trimEnd('/')
 

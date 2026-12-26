@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.accounts.AccountHead
 import splice.accounts.pool.AccountsRoute
+import splice.accounts.pool.GatewayRoster
 import splice.accounts.pool.HeadAccountAuthSource
 import splice.accounts.pool.HeadAccountPoolSource
 import splice.accounts.pool.HeadAccountPoolView
@@ -95,6 +96,36 @@ class ClaudeAccountRowsTest {
             nowSeconds = 100,
         )
         assertClientPoolRows(body)
+    }
+
+    @Test
+    fun `with no head, a signed-out native login is one row under its provider`() = runBlocking {
+        val native = ClaudeLoginPlaceView(
+            ClaudeLoginPlaceId.NATIVE,
+            "claude",
+            ClaudeLoginCredential("/synthetic/native/.credentials.json", false),
+            ClaudeLoginIdentity(null),
+            null,
+            ClaudeLoginStanding(null, null),
+        )
+        val caller = GatewayRoster(
+            provider = "claude",
+            pool = HeadAccountPoolView(null, listOf(HeadAccountView("primary", true, false, true, null)), null),
+            descriptions = mapOf("primary" to AuthDescription(true, "client")),
+            singleLogin = true,
+        )
+        val body = AccountsRoute(emptyMap()).accountsJson(
+            emptyMap(),
+            listOf(native),
+            emptyMap(),
+            nowSeconds = 100,
+            gateway = listOf(caller),
+        )
+        val row = Json.parseToJsonElement(body).jsonObject.getValue("accounts").jsonArray.single().jsonObject
+        assertEquals("claude", row.getValue("provider").jsonPrimitive.content)
+        assertEquals("false", row.getValue("available").jsonPrimitive.content)
+        assertEquals("false", row.getValue("credential_present").jsonPrimitive.content)
+        assertTrue("sign in again" in row.getValue("refusal").jsonPrimitive.content, body)
     }
 
     private fun assertClientPoolRows(body: String) {

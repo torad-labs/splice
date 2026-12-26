@@ -149,7 +149,10 @@ export function assertClientCausality(raw:any,input:any,trace:TraceRow[]):void{
     assert.equal(trace[executed]!.value.session_id,bootstrap,"abandoned target executed instead of bootstrap");
     assert.ok(!trace.some(row=>row.direction==="received"&&row.method==="Execute"&&row.value.session_id===target),"abandoned opening issued an execution");
     const canceled=(session:string)=>trace.findIndex(row=>row.direction==="cancelled"&&row.method==="OpenSession"&&row.value.session_id===session);
-    assert.ok(canceled(target)>=0&&canceled(target)<executed,"abandoned target lease remained live before bootstrap reuse");
+    // Codex asks the host to close an abandoned session and drops its lease on the answer; Splice drops the lease at once.
+    const closed=trace.findIndex(row=>row.direction==="received"&&row.method==="CloseSession"&&row.value.session_id===target);
+    const released=closed>=0?Math.min(closed,canceled(target)):canceled(target);
+    assert.ok(canceled(target)>=0&&released<executed,"abandoned target lease remained live before bootstrap reuse");
     assert.ok(canceled(bootstrap)<0||canceled(bootstrap)>executed,"target cancellation closed the independent bootstrap lease");
   }
 }
@@ -160,8 +163,8 @@ export function compareClientObservations(reference:any,candidate:any,input:any,
   if(input.id==="rust-client/process-provider/accepted-initial-host-loss"){
     for(let index=0;index<expected.steps.length;index++)if(expected.steps[index].op==="initial"&&actual.steps[index].op==="initial"){
       const source=expected.steps[index].result.error,target=actual.steps[index].result.error;
-      if(source!==target&&typeof source==="string"&&/^gRPC code-mode session lease failed:/.test(source)&&source.includes("hyper::Error")&&target==="code mode session closed"){
-        soft.push("Accepted initial response lost with the host: both sides return a transport failure before the exact replacement warning/fresh-module/stale-cell outcomes. Rust reports Hyper lease internals; JVM reports code mode session closed. Raw per-side diagnostics and phase remain in the evidence; no universal transport-library error-text equality is claimed.");
+      if(source!==target&&typeof source==="string"&&/^gRPC code-mode session lease failed:/.test(source)&&source.includes("hyper::Error")&&target==="gRPC code-mode session closed"){
+        soft.push("Accepted initial response lost with the host: both sides return a transport failure before the exact replacement warning/fresh-module/stale-cell outcomes. Rust reports Hyper lease internals; JVM reports gRPC code-mode session closed. Raw per-side diagnostics and phase remain in the evidence; no universal transport-library error-text equality is claimed.");
         actual.steps[index].result={error:source};
       }
     }

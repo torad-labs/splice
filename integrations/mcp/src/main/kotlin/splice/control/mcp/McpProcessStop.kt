@@ -2,6 +2,7 @@
 package splice.control.mcp
 
 import splice.core.util.HandledFailures
+import splice.storage.process.UserManagerBus
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -127,7 +128,7 @@ internal fun interface McpScopeLookup {
 /** Asks the user's systemd manager, within [CONTAINMENT_LOOKUP_MS]. */
 internal class SystemdScopeLookup : McpScopeLookup {
     override fun controlGroup(unit: String): String? = try {
-        val lookup = ProcessBuilder(
+        val builder = ProcessBuilder(
             "systemctl",
             "--user",
             "show",
@@ -135,7 +136,8 @@ internal class SystemdScopeLookup : McpScopeLookup {
             "-p",
             "ControlGroup",
             "--value",
-        ).redirectErrorStream(true).start()
+        ).redirectErrorStream(true)
+        val lookup = UserManagerBus().supply(builder).start()
         if (!lookup.waitFor(CONTAINMENT_LOOKUP_MS, TimeUnit.MILLISECONDS)) {
             lookup.destroyForcibly()
             null

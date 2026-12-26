@@ -32,6 +32,9 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { isErrno } from "../../gate/src/lib/handled-error.ts";
+import { RIGS } from "../src/commands/conformance.ts";
+import { journey } from "../src/matrix/journey-results.ts";
+import { codexProfile, desktopProfiles } from "./profile-journeys.ts";
 import {
   createEnvSandbox,
   packagedArtifacts,
@@ -141,6 +144,24 @@ afterAll(() => {
 });
 
 describe("Fresh-user E2E journeys", () => {
+  test("H5a. publish, sync, relaunch and undo in the isolated Desktop profile", () =>
+    journey("H5a", "packaged", async () => {
+      const sb = newSandbox();
+      sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+      seedSeatd(sb);
+      await desktopProfiles(sb);
+    }), 120_000);
+
+  for (const selection of ["blank", "explicit"] as const) {
+    test(`H5a. Codex peer attaches under the ${selection} home selection`, () =>
+      journey(`H5a.codex-${selection}`, "packaged", async () => {
+        const sb = newSandbox();
+        sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+        sb.seedMinimalProviderTopology();
+        await codexProfile(sb, selection);
+      }), 60_000);
+  }
+
   test("1. clean install -> claude-splice reaches door with unshadowed launch args/overlay while user files and default claude stay untouched", async () => {
     const sb = newSandbox();
     const captureFile = join(sb.box.dir, "claude-capture.json");
@@ -216,7 +237,6 @@ describe("Fresh-user E2E journeys", () => {
     const setup = await runQuiet([join(sb.box.bin, "splice"), "setup"], {
       cwd: sb.box.work,
       env: sb.env({ E2E_OR_KEY: "test-key" }),
-      timeoutMs: 45_000,
     });
     expect(setup.code, setup.text).toBe(0);
     expect(setup.text).toContain("claude-splice");
@@ -307,12 +327,29 @@ describe("Fresh-user E2E journeys", () => {
     expect(readFileSync(join(sb.tools, "claude"), "utf8")).toBe(claudeStubBefore);
   }, 120_000);
 
-  test("2. stale Desktop artifacts -> offer-desktop offers when off, default desktop on sets up isolated gateway leaving primary untouched, and --replace-default + off restores primary _meta.json byte-for-byte", async () => {
+  test("2. H5a: migrate a stale Desktop, change models, undo --replace-default byte-for-byte and refuse managed profiles", async () => {
     const sb = newSandbox();
     sb.installStubDesktopBinary();
     sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
-    sb.seedMinimalProviderTopology();
     seedSeatd(sb);
+    const chat = RIGS["openai-chat"]!;
+    using upstream = Bun.serve({
+      hostname: "127.0.0.1", port: 0,
+      async fetch(req) {
+        if (req.method !== "POST" || !new URL(req.url).pathname.endsWith(chat.suffix) ||
+            (await req.json() as { model?: string }).model !== "second-chat") {
+          return new Response(null, { status: 404 });
+        }
+        return new Response(chat.stream, { headers: { "content-type": "text/event-stream" } });
+      },
+    });
+    const topology = sb.seedMinimalProviderTopology().replace("http://127.0.0.1:1", upstream.url.origin);
+    writeFileSync(sb.configFile, topology + `
+[[providers.mockchat.models]]
+id = "second-chat"
+label = "Second Chat"
+context_window = 128000
+`);
 
     const doorUrl = `http://127.0.0.1:${sb.controlPort}/door`;
 
@@ -336,12 +373,32 @@ describe("Fresh-user E2E journeys", () => {
       }) + "\n",
     );
 
-    mkdirSync(sb.desktopLibraryDir, { recursive: true });
+    // A real, applied 3P configuration next door is discoverable, but belongs to another gateway.
+    const sibling = join(dirname(dirname(sb.desktopLibraryDir)), "other-app", "Claude-3p", "configLibrary");
+    const otherId = crypto.randomUUID();
+    const otherConfig = '{"inferenceProvider":"gateway","inferenceGatewayBaseUrl":"http://127.0.0.1:1/door"}\n';
+    const personal = { id: otherId, name: "Personal" };
+    const siblingMeta = JSON.stringify({ appliedId: otherId, entries: [personal] }) + "\n";
+    for (const library of [sb.desktopLibraryDir, sibling]) {
+      mkdirSync(library, { recursive: true });
+      writeFileSync(join(library, otherId + ".json"), otherConfig);
+    }
+    writeFileSync(join(sibling, "_meta.json"), siblingMeta);
+    const terminalKey = crypto.randomUUID();
+    writeFileSync(join(sb.state, "terminal-key"), terminalKey, { mode: 0o600 });
+    function checkPersonalFiles() {
+      expect(readFileSync(join(sb.state, "terminal-key"), "utf8") === terminalKey).toBe(true);
+      expect(readFileSync(join(sibling, "_meta.json"), "utf8")).toBe(siblingMeta);
+      expect(readdirSync(sibling).sort()).toEqual(["_meta.json", otherId + ".json"].sort());
+      for (const library of [sb.desktopLibraryDir, sibling]) {
+        expect(readFileSync(join(library, otherId + ".json"), "utf8")).toBe(otherConfig);
+      }
+    }
     const primaryMetaBefore = JSON.stringify(
       {
         appliedId: null,
         hybridPointer: { mode: "legacy" },
-        entries: [],
+        entries: [personal],
       },
       null,
       2,
@@ -398,12 +455,12 @@ describe("Fresh-user E2E journeys", () => {
       deploymentMode?: string;
       disableDeploymentModeChooser?: boolean;
       inferenceCredentialHelper?: string;
-      inferenceModels?: unknown[];
+      inferenceModels?: Array<{ name: string }>;
     };
     expect(besideConfig.inferenceGatewayBaseUrl).toBe(doorUrl);
     expect(besideConfig.deploymentMode).toBe("3p");
     expect(besideConfig.disableDeploymentModeChooser).toBe(true);
-    expect(Array.isArray(besideConfig.inferenceModels)).toBe(true);
+    expect(besideConfig.inferenceModels?.[0]?.name).toBe("claude-mockchat--mock-chat");
 
     const credHelper = besideConfig.inferenceCredentialHelper ?? "";
     expect(credHelper.length).toBeGreaterThan(0);
@@ -418,11 +475,13 @@ describe("Fresh-user E2E journeys", () => {
     });
     expect(credRun.exitCode, credRun.stderr.toString()).toBe(0);
     const expectedKey = readFileSync(join(sb.state, "desktop-key"), "utf8").trim();
-    expect(credRun.stdout.toString().trim()).toBe(expectedKey);
+    const credential = credRun.stdout.toString().trim();
+    expect(credential.length > 0 && credential === expectedKey).toBe(true);
+    checkPersonalFiles();
 
     // Explicit opt-in `--replace-default` applies to primary `_meta.json`, and `splice desktop off` restores it byte-for-byte.
     const replaced = await runQuiet(
-      [join(sb.box.bin, "splice"), "desktop", "on", "--replace-default", "--yes"],
+      [join(sb.box.bin, "splice"), "desktop", "on", "--model", "claude-mockchat--second-chat", "--replace-default", "--yes"],
       { cwd: sb.box.work, env: runEnv },
     );
     expect(replaced.code, replaced.text).toBe(0);
@@ -434,6 +493,31 @@ describe("Fresh-user E2E journeys", () => {
     expect(desktopRecord.app_id).toMatch(UUID_RE);
     const appliedConfigPath = join(sb.desktopLibraryDir, `${desktopRecord.app_id}.json`);
     expect(existsSync(appliedConfigPath)).toBe(true);
+    const primaryMeta = JSON.parse(readFileSync(join(sb.desktopLibraryDir, "_meta.json"), "utf8"));
+    expect(primaryMeta.appliedId).toBe(desktopRecord.app_id);
+    expect(primaryMeta.entries).toContainEqual(personal);
+    const relaunch = await runQuiet([join(sb.box.bin, "splice"), "launch", "claude-desktop"], {
+      cwd: sb.box.work, env: runEnv,
+    });
+    expect(relaunch.code, relaunch.text).toBe(0);
+    expect(existsSync(sb.desktopLaunchLog)).toBe(true);
+    const applied = JSON.parse(readFileSync(appliedConfigPath, "utf8"));
+    for (const gateway of [applied, JSON.parse(readFileSync(besideConfigPath, "utf8"))]) {
+      expect(gateway.inferenceGatewayBaseUrl).toBe(doorUrl);
+      expect(gateway.inferenceCustomHeaders["x-splice-desktop"]).toBe("app");
+      expect(gateway.inferenceModels[0].name).toBe("claude-mockchat--second-chat");
+    }
+    const turn = await fetch(doorUrl + "/v1/messages", {
+      method: "POST", redirect: "error",
+      headers: { ...applied.inferenceCustomHeaders, authorization: `Bearer ${credential}`,
+        "anthropic-version": "2023-06-01", "content-type": "application/json" },
+      body: JSON.stringify({ model: applied.inferenceModels[0].name, max_tokens: 64, stream: false,
+        messages: [{ role: "user", content: "Use the changed Desktop model" }] }),
+    });
+    expect(turn.status).toBe(200);
+    const reply = await turn.json() as { content: { text?: string }[] };
+    expect(reply.content.some(block => block.text === "ok")).toBe(true);
+    checkPersonalFiles();
 
     const disabled = await runQuiet([join(sb.box.bin, "splice"), "desktop", "off"], {
       cwd: sb.box.work,
@@ -441,7 +525,30 @@ describe("Fresh-user E2E journeys", () => {
     });
     expect(disabled.code, disabled.text).toBe(0);
     assertAbsentNoFollow(appliedConfigPath);
+    assertAbsentNoFollow(besideConfigPath);
     expect(readFileSync(join(sb.desktopLibraryDir, "_meta.json"), "utf8")).toBe(primaryMetaBefore);
+    checkPersonalFiles();
+
+    // A policy introduced after setup must refuse both public enable modes, including a new takeover.
+    mkdirSync(dirname(sb.desktopManagedFile), { recursive: true });
+    const locked = '{"managed":true}\n';
+    writeFileSync(sb.desktopManagedFile, locked);
+    const management = readFileSync(join(sb.state, "mgmt-key"), "utf8").trim();
+    for (const replace_default of [false, true]) {
+      const blocked = await fetch(`http://127.0.0.1:${sb.controlPort}/api/desktop/on`, {
+        method: "POST", redirect: "error",
+        headers: { authorization: `Bearer ${management}`, "content-type": "application/json" },
+        body: JSON.stringify({ replace_default }),
+      });
+      expect(blocked.status).toBe(409);
+      expect(await blocked.text()).toContain("managed configuration");
+      expect(readFileSync(sb.desktopManagedFile, "utf8")).toBe(locked);
+      expect(readFileSync(join(sb.desktopLibraryDir, "_meta.json"), "utf8")).toBe(primaryMetaBefore);
+      expect(readdirSync(sb.desktopLibraryDir).sort()).toEqual(["_meta.json", otherId + ".json"].sort());
+      assertAbsentNoFollow(besideMetaPath);
+      assertAbsentNoFollow(besideConfigPath);
+      checkPersonalFiles();
+    }
   }, 120_000);
 
   test.skipIf(process.platform !== "darwin")(
@@ -502,7 +609,6 @@ describe("Fresh-user E2E journeys", () => {
       const launched = await runQuiet([launcherExe], {
         cwd: sb.box.work,
         env: minimalEnv,
-        timeoutMs: 45_000,
       });
       expect(launched.code, launched.text).toBe(0);
       expect(existsSync(sb.desktopLaunchLog), `stub Claude.app was not launched:\n${launched.text}`).toBe(true);

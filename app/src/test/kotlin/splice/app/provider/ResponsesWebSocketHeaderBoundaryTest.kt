@@ -18,12 +18,12 @@ import splice.dialect.responses.ReasoningSettings
 import splice.dialect.responses.ResponsesProvider
 import splice.provider.codex.CodexProvider
 import splice.provider.codex.CodexQuirks
-import splice.provider.openai.ApiKeyAuthProvider
 import splice.provider.openai.OpenAiQuirks
 import splice.provider.openai.OpenAiResponsesProvider
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
+import splice.upstream.credentials.ApiKeyAuthProvider
 import java.net.ServerSocket
 import java.util.Locale
 import java.util.concurrent.CompletableFuture

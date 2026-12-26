@@ -1,25 +1,33 @@
 # Writing a Splice mod
 
-A mod is a small folder of TypeScript that Splice runs beside your sessions and tells about them. This page has
-two parts. [What runs today](#what-runs-today) says what this version of Splice does with a mod: what it serves,
-what it refuses, how to install one and the limits it runs under. The rest of the page is the full contract, the
-shapes in [`contract/index.ts`](contract/index.ts), with worked JSON in
-[`contract/examples/`](contract/examples/) and an example mod in [`example/`](example/). Parts of that contract
-are not served yet, and each says so.
+A mod is a small folder of TypeScript that Splice runs beside your sessions and tells about them. It can also give
+sessions tools, views, rows and commands. This page has two parts. [What runs today](#what-runs-today) says what
+this version of Splice does with a mod: what it serves, what it refuses, who sees what it adds, how to install one
+and the limits it runs under. The rest of the page is the full contract, the shapes in
+[`contract/index.ts`](contract/index.ts), with worked JSON in [`contract/examples/`](contract/examples/) and an
+example mod in [`example/`](example/). The few parts of that contract that are not served say so.
 
 Where a mod's files live, what it is shown and what it can reach are on
 [Disk and privacy](../docs/wiki/disk-and-privacy.md#mods).
 
+### [Folder discovery, project extensions and hot replacement](../plugin/skills/splice-mods/SKILL.md)
+
 ### Bundled Splice plugin (`splice-mods`)
 
-Splice ships a bundled Claude Code plugin (`splice@skills-dir`) inside `splice.jar` containing the `splice-mods` skill (covering TypeScript Mods v2, External JAR Modes via `[[mods.jar]]`, and request-lifecycle-only modes, plus a bundled copy of `contract/index.ts`), alongside `splice`, `splice-peer`, and `splice-desktop-policy`. Run `splice plugin show splice-mods` to print it offline, or `splice plugin install` (also run automatically by `splice install --all` and refreshed on `splice upgrade`) to install the plugin into `~/.claude/skills/splice` and standalone skills into `~/.agents/skills/` without needing a Splice source checkout.
+Splice ships a bundled Claude Code plugin (`splice@skills-dir`) inside `splice.jar` containing the `splice-mods` skill (covering TypeScript Mods v2, External JAR Modes, and request-lifecycle-only modes, plus a bundled copy of `contract/index.ts`), alongside `splice`, `splice-peer`, and `splice-desktop-policy`. Run `splice plugin show splice-mods` to print it offline, or `splice plugin install` (also run automatically by `splice install --all` and refreshed on `splice upgrade`) to install the plugin into `~/.claude/skills/splice` and standalone skills into `~/.agents/skills/` without needing a Splice source checkout.
 
 ## What runs today
 
 ### In short
 
 - Only TypeScript mods run, each in its own [Bun](https://bun.sh) process that Splice starts, watches and stops.
-- A mod observes. Handlers are told about sessions and turns; they cannot change, answer or slow a turn.
+- A mod watches turns. Its turn handlers are told about sessions and turns; they cannot change, answer or slow a
+  turn, and they never see a request or response body or a model's tool arguments.
+- A mod also adds things people and models use: tools on its own MCP server at `/mcp/<name>`, `ui://` views, rows
+  under Console Sessions, pages and commands. Each is answered by the mod when someone asks for it. See
+  [What a mod adds, and who sees it](#what-a-mod-adds-and-who-sees-it).
+- Plain sessions are unchanged. A session with no mod involved looks the same in `GET /api/sessions` and in the
+  console as before.
 - Mods run as you, **not in a sandbox**. Splice stops the host and processes that stay in its group. A process that
   deliberately leaves the group, for example by starting a new session, is the mod's responsibility.
   If a guardian is killed above a stuck host or does not exit after its pipe closes, Splice reports the group and refuses
@@ -64,23 +72,20 @@ Declared capability: watch-sessions
 Declared capability: add-rows
 Declared capability: draw-ui
 Declared capability: answer-tools
+Declared capability: run-commands
 Copied into Splice state and recorded SHA-256 hashes.
 Mods run as you, not in a sandbox. Only TypeScript mods run for now.
-Mod reviews: handlers observe only in this version of Splice.
-Mod reviews: sessions.list is not served yet.
-Mod reviews: ui.render is not served yet.
-Mod reviews: $.ui is not served yet.
-Mod reviews: $.sessions.invalidate is not served yet.
-Mod reviews: $.ui.respond is not served yet.
-Mod reviews: pages: queue is declared but not served yet.
-Mod reviews: tools: resolve is declared but not served yet.
-Mod reviews: tools: board is declared but not served yet.
-Mod reviews: views: ui://reviews/board is declared but not served yet.
+Mod reviews: turn handlers observe only; Register<"full"> is not served.
 It will hear turns from now on, including in sessions already running. No session.start is replayed; new sessions announce their start.
 ```
 
-Its `session.start` handler runs. Its `tool.call` handlers load but never fire, because they filter for the mod's own
-tools, which no session is offered yet.
+All of the example's handlers and declarations are served, so the install prints no refusal for it. A mod that
+registers `launch.prepare` or `http.request` is told in words at install, and its other handlers still run; see
+[What is not served](#what-is-not-served).
+
+New sessions are offered the mod's model-visible tools (`mcp__reviews__board`), and the rows the mod adds show in
+Console Sessions. A session that is already running keeps the tool list it started with, because a tool list is
+fixed for a whole conversation; start a new session to get a mod's tools.
 
 With `--link`, the copy line reads `Linked to <path>; not hash-checked. It reads that folder at each start.` When
 the mod is still loading, the last line is `Still loading. See splice mod list for its state.`; when it could not
@@ -103,8 +108,9 @@ If a mod left a store or logs behind, `splice mod remove` also prints the retain
 
 ```
 reviews 0.1.0: enabled; running; dropped events: 0; Bun 1.3.1
-  Mod reviews: handlers observe only in this version of Splice.
 ```
+
+Load notices, when a mod has any, follow on indented lines.
 
 The state is one of `starting`, `running`, `restarting`, `stuck`, `failed` or `disabled`.
 
@@ -119,14 +125,45 @@ administrator's alone.
 
 - **Layout:** `.splice-mod/mod.json` and `hooks/hooks.json` as in [Layout](#layout); each module in `hooks.json`
   exports `register(on)`.
-- **Events:** `mod.start`, `mod.stop`, `session.start` (with `seenBefore`), `session.end`, `turn.start`,
-  `request.send`, `stream.event`, `tool.call` (with its `{ server?, tool? }` filter), `response.receive` and
-  `turn.complete`. A handler's `.catch` is served too.
-- **The handle `$`:** `$.store`, `$.clock`, `$.log` and `$.sessions.list()`.
+- **Turn and session events, observed:** `mod.start`, `mod.stop`, `session.start` (with `seenBefore`), `session.end`,
+  `turn.start`, `request.send`, `stream.event`, `tool.call` (with its `{ server?, tool? }` filter),
+  `response.receive` and `turn.complete`. The separate [`request.tagged`](requesttags/README.md) observer needs a
+  local owner's one-launch grant; installing, enabling or subscribing never grants it. A handler's `.catch` is
+  served too.
+- **Answered when asked:** `tool.call` for the mod's own tools, `sessions.list` (rows), `ui.render` (pages, rows' views
+  and dynamic views) and `command.run`.
+- **Declarations in `mod.json`:** `tools`, `views`, `pages` and `commands`.
+- **The handle `$`:** `$.store`, `$.clock`, `$.log`, `$.sessions.list()`, `$.sessions.invalidate()` and
+  `$.ui.respond()`.
+
+### What a mod adds, and who sees it
+
+A mod's tools are assembled from its `tools/` files into one MCP server per mod, at `/mcp/<name>`. It is standard
+MCP: `tools/list` and `tools/call` for tools, `resources/list` and `resources/read` for the mod's declared `ui://`
+views. A view is read as `text/html;profile=mcp-app` (the `mimeType` in `mod.json` defaults to it), from the
+manifest's static `file` or from the mod's `ui.render` handler when the view has no `file`. A tool's `_meta.ui` can
+mark it `visibility: ["app"]` (left out of `tools/list`; see [Tools](#tools)) and name the view its answers draw in
+with `resourceUri`. A handler builds an answer that carries both the model's words and a view with `$.ui.respond`.
+
+What a person or a client sees depends on what is reading:
+
+| Reader | What it gets |
+| --- | --- |
+| **A plain MCP client**, such as a Claude Code session | The mod's server at `/mcp/<name>`, offered as `mcp__<mod>__<tool>`. `tools/list` holds the model-visible tools only. A tool whose answer names a view returns the model's words, and the client may ignore the view; a plain client draws no UI. A new session gets the list; a running one keeps the list it started with. |
+| **Your own third-party MCP Apps host** | The same standard server. The host reads a view with `resources/read`, draws it sandboxed under its own rules, and decides what a view may call and whether to ask you first. Splice does not draw the view for it. Splice does not render mod views in Claude Desktop for you either; what a host does with a view is the host's own. |
+| **The console** | Console Sessions draws each mod row from `GET /api/sessions?kind=all` under its `parent` session, with its title, status, progress, what it needs from you and its labels, and draws its `actions` as buttons. A button calls the named tool on that mod's server; `confirm` asks you first, and an `input` collects text. |
+| **Everything else that lists sessions** | Plain `GET /api/sessions` and the sessions it lists are unchanged. Only `?kind=all` carries mod rows. |
+
+The Mods section in Console Sessions also offers the mod's pages and commands. Declare them in
+`mod.json` and answer them with `ui.render` and `command.run`. A row input can set `multiline: true`.
+
+None of this is a promise about the mod. Rows, `surfaces`, `capabilities`, `_meta.ui.visibility` and a view's MIME
+type describe what a mod says; Splice checks rows for display and compatibility and does not treat any of them as
+permission. A mod's views and answers are its own code's output, and a mod is not sandboxed.
 
 ### What a handler is told
 
-A handler for `Register` (the default) receives metadata, never a body. These are the shapes in
+A turn handler for `Register` (the default) receives metadata, never a body. These are the shapes in
 [`contract/index.ts`](contract/index.ts), each with a worked file in [`contract/examples/`](contract/examples/):
 
 | event | fields beyond the common ones |
@@ -141,51 +178,41 @@ A handler for `Register` (the default) receives metadata, never a body. These ar
 Every one of them also carries `session` (null when the turn is not attributed to one), `turn`, `labels` and
 `at` (Unix milliseconds). None carries a request or response body, stream data or a model's tool arguments.
 
+For a mod that answers its own tools, use `Register<"serve">` as in [the example](example/hooks/register.ts).
+This gives `tool.call` its request and result types without exposing turn bodies. A handler filtered to
+`{ tool: "<tool>" }` or `{ server: "<mod>", tool: "<tool>" }` (or `{ server: "<mod>" }` for every tool) receives that
+call's `arguments`, from a model or an authorized app action. A handler with no filter, or for another server's tool,
+only observes the model's tool blocks as metadata.
+
 `usage` is `{ input, output, cacheRead, cacheWrite }`. `input` includes `cacheRead` and `cacheWrite`: it is every
 token the request sent, so the uncached part is `input - cacheRead - cacheWrite`.
 
 `mod.start` carries `served` (the events the mod registered that this host serves, `mod.start` itself among them when
 it registered one) and `refused`, whose lines each begin with `Mod <name>: `. `mod.stop` carries `reason`.
 
-### Handlers observe only
+### Turn handlers observe only
 
-Splice hands each event to the mod and goes on; it never waits for a handler, and a turn never waits for a mod.
-A handler's return value, and a changed event passed to `next()`, have no effect on anything. Splice says so when
-the mod loads, in the install output, in `splice mod list` and in the mod's log:
-
-```
-Mod <name>: handlers observe only in this version of Splice.
-```
-
-and the first time a handler for an event returns a value or passes a changed event to `next()`, it writes this
-once per event to the mod's log:
-
-```
-A handler for <event> passed a changed event to next() or returned a value; in this version of Splice that has no effect on the turn.
-```
+Splice hands each turn event to the mod and goes on; it never waits for a handler, and a turn never waits for a mod.
+A turn handler's return value, and a changed event passed to `next()`, have no effect on anything: a mod cannot
+modify, answer, drop or delay an actual turn, request, stream or response. `Register<"full">`, the wider surface
+that would expose bodies, frames and turn-changing answers, is not served; use `Register` or `Register<"serve">`.
+Splice says so when the mod loads, in the install output, in `splice mod list` and in the mod's log, and the first
+time a turn handler for an event returns a
+value or passes a changed event to `next()`, it writes a line saying so, once per event, to the mod's log.
 
 Events reach a handler frozen; calling `next(e)` runs the mod's next handler for that event.
 
 ### What is not served
 
 Each of these is refused in words when the mod loads, and the mod's other handlers still run. The refusals appear
-in the install output, in `splice mod list` and in the mod's log, and they are passed to `mod.start` as `refused`,
-declarations included.
-The three handle refusals are listed for every mod, whether or not it uses them; an event or a declaration is listed
-only when the mod registers or declares it.
+in the install output, in `splice mod list` and in the mod's log, and they are passed to `mod.start` as `refused`.
+An event is listed only when the mod registers it.
 
 | not served | what the mod is told |
 | --- | --- |
-| `$.sessions.invalidate()` | `Mod <name>: $.sessions.invalidate is not served yet.` (also thrown if called) |
-| `$.ui`, `$.ui.respond()` | `Mod <name>: $.ui is not served yet.` and `Mod <name>: $.ui.respond is not served yet.` |
-| `on("sessions.list", …)` | `Mod <name>: sessions.list is not served yet.` |
-| `on("ui.render", …)` | `Mod <name>: ui.render is not served yet.` |
-| `on("command.run", …)` | `Mod <name>: command.run is not served yet.` |
-| `on("http.request", …)` | `Mod <name>: http.request is not served yet.` |
 | `on("launch.prepare", …)` | `Mod <name>: launch.prepare is not served yet; Splice does not run mod code while a session launches.` |
-| `pages`, `commands`, `tools`, `views` in `mod.json` | `Mod <name>: pages: <page> is declared but not served yet.`, and likewise `commands: <name>`, `tools: <name>` and `views: <uri>` |
-
-No mod's tools are offered to a session yet, and no app draws a mod's pages, rows or views.
+| `on("http.request", …)` | `Mod <name>: http.request is not served yet.` |
+| Changing a turn | A turn handler cannot change, answer or drop a request, stream event or response; `Register<"full">`, the wider body/frame/tool-argument surface, is not served (use `Register` or `Register<"serve">`). |
 
 ### Imports
 
@@ -229,18 +256,18 @@ another one. Mods are not sandboxed: a process that deliberately leaves the grou
 
 ## The contract
 
-The rest of this page is the whole contract. Where a part of it is not served yet, it says so; the list above is
-the full account.
+The rest of this page is the whole contract. Where a part of it is not served, it says so; the list above is the
+full account. The contract's `Register<"full">` turn shapes are wider than what this version serves.
 
 ## What a mod is
 
-A mod is a small folder you install into Splice, laid out the way a Claude Code mod is. Under the full contract it
-can:
+A mod is a small folder you install into Splice, laid out the way a Claude Code mod is. It can:
 
-- watch or change what passes through Splice: a session starting, a turn, a request on its way to a
-  model, a tool call;
-- add rows and pages to any app that shows Splice's sessions;
-- give the model tools whose answers draw UI in the conversation.
+- watch what passes through Splice: a session starting, a turn, a request on its way to a model, a tool call
+  (the contract also describes changing them; this version does not serve that);
+- add rows to Console Sessions and to `GET /api/sessions?kind=all`, with buttons that call its tools;
+- add pages and commands;
+- give the model and apps tools, whose answers can carry a `ui://` view.
 
 Splice's core holds no code for any one mod. Everything a mod does goes through one function, `on`.
 
@@ -297,9 +324,6 @@ The capabilities a mod may name, each shown to the person as one line:
 
 ### Declared, never registered
 
-> Not served yet: `pages`, `commands`, `tools` and `views` are each refused at load with "declared but not served
-> yet".
-
 There is no `$.tool.register`, no `$.command.register` and no `$.ui.register`. Each moved into
 `mod.json`:
 
@@ -328,11 +352,13 @@ files makes it the same for every session that runs the same version of the mod.
 
 ## Tools
 
-> Not served yet: no mod's tools are offered to a session, and a `tools` list in `mod.json` is refused at load.
-
 `tools/<name>.json` is the input schema, `tools/<name>.md` is the description and
 `tools/<name>.meta.json` is the `_meta`. Splice assembles them into one `tools/list` entry
-(`ToolDefinition`) on the mod's own server, named after the mod. A tool's name is
+(`ToolDefinition`) on the mod's own standard MCP server at `/mcp/<name>`, answered with `tools/call`. The mod answers
+a call with a `tool.call` handler filtered to its own tool (`{ tool: "board" }`) or, to answer all of them, to its
+own server (`{ server: "<mod>" }`). A `tool.call` handler with no filter, or one for another server's tool, only
+observes the model's tool blocks and never answers; the same mod can hold both. Splice offers a declared tool only when
+a handler answers it, so a tool nothing answers is not in `tools/list`. A tool's name is
 `[a-z][a-z0-9_]*` with no `__`, and the name the model is offered, `mcp__<mod>__<tool>`, is at
 most 64 characters. The schema's root `type` is `object`; other JSON
 Schema keywords such as `oneOf` are preserved.
@@ -345,17 +371,18 @@ manifest declares. A tool meant only for views and row buttons is marked:
 { "ui": { "visibility": ["app"] } }
 ```
 
-A tool not marked for the model is left out of the `tools/list` Splice writes for that session, so
-it is not in the list the model is offered. A call to it from a row's action or a view is still
-answered. That is all the mark does, and it has two limits:
+On `/mcp/<name>`, Splice lists and accepts only model-visible tools. A client cannot turn a tool
+call into an app action by adding a caller or session field. The tool's `session` identifies the
+MCP connection, not a session row. Treat it as opaque: never parse it or compare it with a session row's `id`. Console row buttons use the authenticated
+app action route, which accepts only app-visible tools. The sandboxed document receives no key.
 
-- **It walls only the path Splice serves**, the mod's server at `/mcp/<name>`. If the same action
-  can be reached another way, through a command on the PATH, a file or a route, the mark does
-  nothing about it. A session with a shell can still do whatever that shell can do. Do not treat an
-  app-only mark as keeping a destructive action away from a session; guard the action where it
-  actually lives.
-- **It is Splice's list, not the host's doing.** Do not count on the host to honor the mark: one
-  host was measured forwarding a view's call to a tool marked for the model alone.
+A third-party MCP Apps host can fetch and render a view over standard MCP; it does not acquire
+Console action privileges. Visibility does not protect actions reachable through other routes,
+files or shell commands. Authorize sensitive operations where they happen.
+
+A tool's answer that names a view is built with `$.ui.respond({ text, ui })`: the model reads `text`, and a host that
+draws MCP Apps reads the view named by `ui`. The view's address is `_meta.ui.resourceUri` on the tool, and it must
+be one the manifest declares. A client that draws no views still gets the words.
 
 ## `on`, the one primitive
 
@@ -371,11 +398,12 @@ export const register: Register = (on) => {
 };
 ```
 
-`Register` is what this host runs: its handlers receive the metadata in [What a handler is told](#what-a-handler-is-told).
-The full contract below, with its bodies, frames, tool arguments and answers that change a turn, is
-`Register<"full">`, and its shapes are named `FullTurnStart`, `FullRequestSend`, `FullStreamEvent`, `FullToolCall`,
-`FullResponseReceive` and `FullTurnComplete`. This host does not serve them: neither a handler's return nor a changed
-value passed to `next` changes a turn.
+`Register` is what this host runs for turns: its turn handlers receive the metadata in [What a handler is told](#what-a-handler-is-told).
+The wider contract, `Register<"full">`, with turn bodies, frames, tool arguments and answers that change a turn, is
+**not served** by this host; its shapes (`FullTurnStart`, `FullRequestSend`, `FullStreamEvent`, `FullToolCall`,
+`FullResponseReceive`, `FullTurnComplete`) are kept for contract reference only. Neither a handler's return nor a
+changed value passed to `next` changes a turn. Use `Register` (observe) or `Register<"serve">`. The answers this host
+does serve (rows, views, pages, commands and your own tools' results) are the ones in [What a mod adds, and who sees it](#what-a-mod-adds-and-who-sees-it).
 
 Use a literal event name, or narrow a dynamic name to one event first. That name determines which filter
 keys are valid and the types of `e`, `next(e)` and the handler's answer, including in `.catch`.
@@ -388,7 +416,7 @@ keys are valid and the types of `e`, `next(e)` and the handler's answer, includi
 | `mod.stop` | | The mod is about to unload: `mod`, `version`, `reason`. |
 | `session.start` | | A process began serving a session: `session` (the harness's own session id, the `session_id` of `GET /api/sessions`), `cwd`, `labels`, and `seenBefore`, true when that id was seen earlier. |
 | `session.end` | | The process serving that session is gone: `session`, `cwd` and `labels`. One id is one session, however many processes serve it. |
-| `launch.prepare` | | Per process, before it starts: `session` when known, `cwd`, `labels`, `env`, `args`, `mcp`. To change the launch, pass a changed `e` to `next`. |
+| `launch.prepare` | | **not served** (refused at load): the contract shape names `session`, `cwd`, `labels`, `env`, `args`, `mcp`. |
 | `sessions.list` | | Splice is assembling normalized rows: `surface`, `allRows`. Wrap `await next(e)` to add rows or change them; `allRows` says whether the reader asked for mod rows. The legacy HTTP response does not use this chain's output. |
 | `turn.start` | | A turn began: `session`, `turn`, `labels`, `model`. |
 | `request.send` | | A request is about to go to the model: `session`, `turn`, `model`, `body`. Change `body` and pass it on. |
@@ -398,12 +426,17 @@ keys are valid and the types of `e`, `next(e)` and the handler's answer, includi
 | `turn.complete` | | The turn ended: `session`, `turn`, `model`, `stopReason`, `usage` (`input`, `output`, `cacheRead`, `cacheWrite`; `input` includes the two cache counts). |
 | `ui.render` | `{ surface?, slot? }`; add `page` only with `slot: "page"` | An app asks the mod to draw a page, a row or a view. |
 | `command.run` | `{ command }` | A person ran one of the mod's commands: `command`, `args`, `session?`. Answer `{ text }`. |
-| `http.request` | `{ path?, method? }` | A request under the mod's own path, `/mods/<name>/…`: `method`, `path` (the part after it), `query`, `headers`, `body?`. Answer `{ status, headers?, body? }`. |
+| `http.request` | `{ path?, method? }` | **not served** (refused at load): the contract shape for a request under `/mods/<name>/…`. |
 
 For `tool.call`, the host binds the session from trusted launch or session provenance. A tool
 argument or untrusted request metadata cannot supply that identity. An app call tied to a session
-gets its identity from host context too. This host serves none of it: it tells a handler that a model
-opened a tool block, as in [What a handler is told](#what-a-handler-is-told).
+gets its identity from host context too. The calls a handler answers are calls to the mod's own tools, selected by a
+filter naming its own server or tool; a model's calls to any other server's tools, and every call an unfiltered
+handler hears, reach a handler only as the metadata in [What a handler is told](#what-a-handler-is-told).
+
+A mod handles at most 16 requests (`tool.call`, `sessions.list`, `ui.render`, `command.run`) at once. A request counts
+until its handlers have returned, so a caller that gave up, or a handler that never ends, still holds its place;
+a request over the limit is refused at once with an error. Keep handlers short and make a long one stop on its own.
 
 ### The handle `$`
 
@@ -411,15 +444,15 @@ opened a tool block, as in [What a handler is told](#what-a-handler-is-told).
   mod alone, of JSON values up to 64 KiB each and 16 MiB in all. It survives restarts and removal.
 - `$.clock`: `now()`, and `after(ms, fn)`, which returns a function that cancels it.
 - `$.log(msg)`: writes a line to the mod's own log, `<logs>/mods/<name>.log`.
-- `$.sessions`: `list()` returns every session's row; `invalidate()` tells readers the rows changed (not served
-  yet).
+- `$.sessions`: `list()` returns every session's row; `invalidate()` tells readers the rows changed, so they ask
+  again and `sessions.list` runs again. Call it after a change that moves a row, such as the example's `resolve`.
 - `$.ui.respond({ text, ui })`: the answer a `tool.call` handler returns when it carries both the
-  words the model reads and a declared `ui://` view. Not served yet.
+  words the model reads and a declared `ui://` view.
 
 ## App discovery and rows
 
-> `GET /api/mods` is served; see [above](#get-apimods). Mod rows are not: `sessions.list` is refused at load, and
-> `GET /api/sessions?kind=all` carries no mod rows yet.
+> `GET /api/mods` and mod rows are served; see [above](#get-apimods). Rows reach readers through
+> `GET /api/sessions?kind=all` and Console Sessions; plain `GET /api/sessions` carries none.
 
 On connect, an app reads **`GET /api/mods`** ([example](contract/examples/mod-catalog.json)) on the
 management API.
@@ -429,8 +462,11 @@ what they offer without running them. Each entry carries the manifest's identity
 flag and state. `runtime` is `ts`; `state` is one of `starting`, `running`, `restarting`, `stuck`,
 `failed` or `disabled`. An app chooses which surfaces and UI it supports.
 
-**`GET /api/sessions?kind=all`** returns **`{ rows }`** of normalized v2 rows
-([example](contract/examples/sessions-list-response.json)). Plain `GET /api/sessions` stays on
+**`GET /api/sessions?kind=all`** returns **`{ rows, revision }`** with normalized v2 rows
+([example](contract/examples/sessions-list-response.json)). Compare the revision with the number returned
+by `GET /api/mods/ui/revision` in its `revision` field. A different value means the serving mods changed
+or a mod invalidated its rows. This does not track ordinary host session updates.
+Plain `GET /api/sessions` stays on
 the existing SessionsRoutes wire: `sessions` with `session_id` and `waiting_for`, plus `reading`,
 `note_versions`, `gone_mark`, and, when present, `gone_held`, `gone_older` and `error`.
 Splice builds that answer from host sessions alone without invoking `sessions.list`. No mod output
@@ -473,7 +509,9 @@ See [`contract/examples/session-row.json`](contract/examples/session-row.json) a
 
 ## `ui.render`
 
-> Not served yet: registering for `ui.render` is refused at load.
+The mod answers it for a `page` declared in `mod.json`, for a `row`, and for a `view` declared without a `file`
+(a view with a `file` is served as that static HTML and needs no handler). The same HTML is what
+`resources/read` returns for a dynamic view on the mod's MCP server.
 
 The request carries the `surface`, a `slot` ([page](contract/examples/ui-render-request.json),
 [row](contract/examples/ui-render-row-request.json) or [view](contract/examples/ui-render-view-request.json)),
@@ -509,18 +547,17 @@ to carry documents.
 
 Read at launch. `1` turns off every mod; a comma-separated list of mod names turns off those mods.
 A session launched with it is reported to none of the named mods: they hear none of its session or turn events,
-and it is left out of their `$.sessions.list()`. Once mods offer servers, none of theirs will be offered to it. A
+and it is left out of their `$.sessions.list()`. None of their servers is offered to it. A
 name that is not an installed mod is still honoured, and the launch warns
 `SPLICE_MODS_OFF names a mod that is not installed: <name>`.
 
 ## The example
 
-[`example/`](example/) is a complete mod, `reviews`, written against the whole contract. Installed today it loads and
-its `session.start` handler runs. Its `tool.call` handlers load but never fire, since no session is offered the
-mod's own tools yet, and everything else it registers or declares is refused at load
-as listed [above](#what-is-not-served). A `session.start` hook opens a review for
-a session launched with `SPLICE_LABEL_REVIEW=<title>`. `sessions.list` adds a row for each open
-review, with Approve and Ask-for-changes buttons. The buttons call `resolve`, a tool marked for the
-app alone. A `queue` page and a `board` view list every open review. `bun test mods` checks the
+[`example/`](example/) is a complete mod, `reviews`, and everything it registers or declares is served. A
+`session.start` hook opens a review for a session launched with `SPLICE_LABEL_REVIEW=<title>`. `sessions.list` adds a
+row under that session for each open review, with Approve and Ask-for-changes buttons that show in Console Sessions.
+The buttons call `resolve`, a tool marked for the app alone, which closes the review and calls
+`$.sessions.invalidate()`. The model's `board` tool answers with words and the `ui://reviews/board` view, and a
+`queue` page lists every open review. `bun test mods` checks the
 JSON examples against their declarations, compiles the configured hook modules, and checks that
 buttons on a row the example produces target tools declared by the mod and marked app-only.

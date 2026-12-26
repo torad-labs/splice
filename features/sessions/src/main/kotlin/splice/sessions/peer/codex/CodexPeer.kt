@@ -19,22 +19,22 @@ public data class CodexBinding(val thread: String, val home: String, val owner: 
 public data class CodexRequest(val binding: CodexBinding, val cwd: String, val peerName: String? = null)
 
 /** How handing one message to the thread ended. */
-public sealed class TurnStart {
+internal sealed class TurnStart {
     /** Codex took the message, as a new turn or into the one running, which [turnId] names. */
-    public data class Started(val turnId: String) : TurnStart()
+    data class Started(val turnId: String) : TurnStart()
 
     /** Codex answered with an error, so the message is not in the thread. */
-    public data class Refused(val reason: String) : TurnStart()
+    data class Refused(val reason: String) : TurnStart()
 
     /** The request went out and no answer came back, so whether Codex took the message is not known. */
-    public data class Unknown(val reason: String) : TurnStart()
+    data class Unknown(val reason: String) : TurnStart()
 
     /** The request never went out, because the connection had already closed. */
-    public data class NotSent(val reason: String) : TurnStart()
+    data class NotSent(val reason: String) : TurnStart()
 }
 
 /** The thread, as a codex peer's helper reaches it through the app-server. */
-public interface CodexThread {
+internal interface CodexThread {
     /** Hands [text] to the thread as user input sent under [clientId]. */
     public suspend fun startTurn(clientId: String, text: String): TurnStart
 
@@ -43,7 +43,7 @@ public interface CodexThread {
 }
 
 /** The names of codex peers: `codex-` and the thread id, lowercase, which is how Codex spells a thread id. */
-public class CodexNames {
+internal class CodexNames {
     /** The canonical thread id in [text], or null when it is not a thread id. */
     public fun thread(text: String): String? = text.trim().lowercase().takeIf { THREAD_ID.matches(it) }
 

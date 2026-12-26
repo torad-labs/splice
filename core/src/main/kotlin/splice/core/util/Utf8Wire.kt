@@ -80,52 +80,75 @@ public class Utf8Wire(private val output: OutputStream) {
         var index = 0
         while (index < count) {
             if (bytes.size - filled < UTF8_SUPPLEMENTARY_WIDTH) drain()
+            index = encodeRun(chars, index, count, escapes)
+        }
+    }
+
+    /** Allow three bytes per input character for BMP text or a short escape. A pair consumes two characters;
+     *  reserve four bytes at the last index in case it starts a pair. Longer escapes check their own space. */
+    private fun encodeRun(chars: CharArray, start: Int, count: Int, escapes: Array<ByteArray?>?): Int {
+        var cursor = filled
+        var index = start
+        val limit = minOf(count, start + (bytes.size - cursor - UTF8_SUPPLEMENTARY_WIDTH) / UTF8_BMP_WIDTH + 1)
+        while (index < limit) {
             val code = chars[index].code
-            if (code < UTF8_ASCII_CEILING) {
-                val escape = escapes?.get(code)
-                if (escape == null) bytes[filled++] = code.toByte() else spelled(escape)
-                index++
-            } else {
-                index = wide(chars, index, count)
+            val escape = escapes?.getOrNull(code)
+            when {
+                code >= UTF8_ASCII_CEILING -> {
+                    val point = Character.codePointAt(chars, index, count)
+                    cursor = nonAscii(point, cursor)
+                    index += Character.charCount(point)
+                }
+                escape == null -> {
+                    bytes[cursor++] = code.toByte()
+                    index++
+                }
+                escape.size == 2 -> {
+                    bytes[cursor++] = escape[0]
+                    bytes[cursor++] = escape[1]
+                    index++
+                }
+                else -> {
+                    filled = cursor
+                    spelled(escape)
+                    return index + 1
+                }
             }
         }
+        filled = cursor
+        return index
+    }
+
+    private fun nonAscii(point: Int, start: Int): Int {
+        if (point in Character.MIN_SURROGATE.code..Character.MAX_SURROGATE.code) {
+            bytes[start] = UTF8_REPLACEMENT.code.toByte()
+            return start + 1
+        }
+        if (point <= Character.MAX_VALUE.code) return bmp(point, start)
+        var cursor = start
+        val high = point shr (2 * UTF8_PAYLOAD_BITS)
+        bytes[cursor++] = (UTF8_FOUR_BYTE_LEAD or (high shr UTF8_PAYLOAD_BITS)).toByte()
+        bytes[cursor++] = (UTF8_CONTINUATION or (high and UTF8_PAYLOAD_MASK)).toByte()
+        bytes[cursor++] = (UTF8_CONTINUATION or ((point shr UTF8_PAYLOAD_BITS) and UTF8_PAYLOAD_MASK)).toByte()
+        bytes[cursor++] = (UTF8_CONTINUATION or (point and UTF8_PAYLOAD_MASK)).toByte()
+        return cursor
+    }
+
+    private fun bmp(code: Int, start: Int): Int {
+        var cursor = start
+        if (code < UTF8_TWO_BYTE_CEILING) {
+            bytes[cursor++] = (UTF8_TWO_BYTE_LEAD or (code shr UTF8_PAYLOAD_BITS)).toByte()
+        } else {
+            bytes[cursor++] = (UTF8_THREE_BYTE_LEAD or (code shr (2 * UTF8_PAYLOAD_BITS))).toByte()
+            bytes[cursor++] = (UTF8_CONTINUATION or ((code shr UTF8_PAYLOAD_BITS) and UTF8_PAYLOAD_MASK)).toByte()
+        }
+        bytes[cursor++] = (UTF8_CONTINUATION or (code and UTF8_PAYLOAD_MASK)).toByte()
+        return cursor
     }
 
     private fun spelled(escape: ByteArray) {
         if (bytes.size - filled < escape.size) drain()
         System.arraycopy(escape, 0, bytes, filled, escape.size)
         filled += escape.size
-    }
-
-    /** One non-ASCII character, or the surrogate pair it starts, at [index]; returns the index after it. */
-    private fun wide(chars: CharArray, index: Int, count: Int): Int {
-        val code = chars[index].code
-        val paired = chars[index].isHighSurrogate() && lowFollows(chars, index, count)
-        when {
-            code < UTF8_TWO_BYTE_CEILING -> sequence(code, 2, UTF8_TWO_BYTE_LEAD)
-            paired -> sequence(
-                Character.toCodePoint(chars[index], chars[index + 1]),
-                UTF8_SUPPLEMENTARY_WIDTH,
-                UTF8_FOUR_BYTE_LEAD,
-            )
-            chars[index].isSurrogate() -> bytes[filled++] = UTF8_REPLACEMENT.code.toByte()
-            else -> sequence(code, UTF8_BMP_WIDTH, UTF8_THREE_BYTE_LEAD)
-        }
-        return if (paired) index + 2 else index + 1
-    }
-
-    /** Only the first [count] characters are this chunk's; the scratch past them is stale. */
-    private fun lowFollows(chars: CharArray, index: Int, count: Int): Boolean =
-        index + 1 < count && chars[index + 1].isLowSurrogate()
-
-    /** The lead byte carries the bits above the trailing bytes' six each, highest first. */
-    private fun sequence(point: Int, width: Int, lead: Int) {
-        var trailing = width - 1
-        bytes[filled++] = (lead or (point shr (trailing * UTF8_PAYLOAD_BITS))).toByte()
-        while (trailing > 0) {
-            trailing--
-            val payload = (point shr (trailing * UTF8_PAYLOAD_BITS)) and UTF8_PAYLOAD_MASK
-            bytes[filled++] = (UTF8_CONTINUATION or payload).toByte()
-        }
     }
 }

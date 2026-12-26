@@ -18,6 +18,9 @@ import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
+import splice.codemode.bridge.CodeModeBridgeConfig
+import splice.codemode.bridge.CodeModeStateLocation
+import splice.codemode.bridge.CodexCodeModeBridge
 import splice.core.failure.FailureCause
 import splice.core.failure.FailureEvidence
 import splice.core.failure.Moment
@@ -43,9 +46,6 @@ import splice.head.round.RunnerSignals
 import splice.head.round.testRoundSteps
 import splice.head.testVoice
 import splice.head.wire.SseEmitterFactory
-import splice.provider.codex.CodeModeBridgeConfig
-import splice.provider.codex.CodeModeStateLocation
-import splice.provider.codex.CodexCodeModeBridge
 import splice.upstream.ReanchorRound
 import splice.upstream.RoundBody
 import splice.upstream.RoundResult

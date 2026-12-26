@@ -2,10 +2,10 @@
 // heads it can run on, and the session machinery Teams starts members with and Continue on moves sessions with.
 package splice.sessions.manager
 
-import splice.sessions.http.SessionArrival
 import splice.sessions.http.SessionDrive
-import splice.sessions.http.StartCommands
 import splice.sessions.http.TranscriptRoots
+import splice.sessions.http.teams.SessionArrival
+import splice.sessions.http.teams.StartCommands
 import splice.sessions.registry.SessionSource
 import java.nio.file.Path
 

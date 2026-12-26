@@ -21,6 +21,7 @@ import splice.app.control.api.HeadResolver
 import splice.app.control.api.HeadSignals
 import splice.core.head.Head
 import splice.core.head.HeadHealth
+import splice.core.testing.TestPorts
 import splice.core.topology.AuthConfig
 import splice.core.topology.ClaudeWrapperConfig
 import splice.core.topology.Dialect
@@ -29,6 +30,8 @@ import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.LogSink
 import splice.diagnostics.logs.HeadLogSource
+import splice.diagnostics.probe.LocalRuntimeWatch
+import splice.diagnostics.testing.checkNow
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
 import splice.usage.quota.HeadUsageSource
@@ -36,7 +39,6 @@ import splice.usage.quota.RateLimitView
 import splice.usage.quota.UsageView
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.ServerSocket
 import java.time.Duration
 
 private const val FIELD = "runtimeNotAnswering"
@@ -91,25 +93,25 @@ class RuntimeNotAnsweringHealthTest {
     )
 
     private val heads = linkedMapOf(
-        "bonsai" to managed("bonsai"),
+        "boreal" to managed("boreal"),
         "glml53" to managed("glml53"),
         "claude" to managed("claude"),
     )
 
     @Test
     fun `the heads route marks the silent runtime's head and no other`() {
-        val silent = signals(heads, RuntimeNotAnswering { mapOf("bonsai" to ":8099") })
+        val silent = signals(heads, RuntimeNotAnswering { mapOf("boreal" to ":8099") })
         val statuses = HeadResolver(heads, silent).headStatuses()
             .associateBy { it.getValue("key").jsonPrimitive.content }
-        assertEquals(":8099", statuses.getValue("bonsai").getValue(FIELD).jsonPrimitive.content)
+        assertEquals(":8099", statuses.getValue("boreal").getValue(FIELD).jsonPrimitive.content)
         assertNull(statuses.getValue("glml53")[FIELD])
         assertNull(statuses.getValue("claude")[FIELD])
-        assertTrue(statuses.getValue("bonsai").getValue("running").jsonPrimitive.boolean, "the head itself still runs")
+        assertTrue(statuses.getValue("boreal").getValue("running").jsonPrimitive.boolean, "the head itself still runs")
     }
 
     @Test
     fun `a refused runtime and one that answers, probed for real, read back through the heads route`() {
-        val refused = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+        val refused = TestPorts.reserve()
         val answering = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
             createContext("/") { exchange ->
                 exchange.sendResponseHeaders(200, -1)
@@ -120,10 +122,10 @@ class RuntimeNotAnsweringHealthTest {
         try {
             val topology = Topology(
                 providers = mapOf("rt-down" to local(refused), "rt-up" to local(answering.address.port)),
-                heads = linkedMapOf("bonsai" to head("rt-down", 3108), "glml53" to head("rt-up", 3111)),
+                heads = linkedMapOf("boreal" to head("rt-down", 3108), "glml53" to head("rt-up", 3111)),
             )
             val watch = LocalRuntimeWatch(topology, LogSink {})
-            watch.tick()
+            watch.checkNow()
             val silent = RuntimeNotAnswering(watch::notAnswering)
             val bound = Duration.ofMillis(READ_BOUND_MS)
             val statuses = assertTimeoutPreemptively(
@@ -131,7 +133,7 @@ class RuntimeNotAnsweringHealthTest {
                 ThrowingSupplier { HeadResolver(heads, signals(heads, silent)).headStatuses() },
             )
             val marks = statuses.filter { it.containsKey(FIELD) }
-            assertEquals(listOf("bonsai"), marks.map { it.getValue("key").jsonPrimitive.content })
+            assertEquals(listOf("boreal"), marks.map { it.getValue("key").jsonPrimitive.content })
             assertEquals(":$refused", marks.single().getValue(FIELD).jsonPrimitive.content)
         } finally {
             answering.stop(0)

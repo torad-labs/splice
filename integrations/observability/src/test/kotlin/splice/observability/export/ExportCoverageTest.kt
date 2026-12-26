@@ -9,10 +9,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.perf.export.PerfExportConfig
-import splice.core.perf.observation.PerfAggregateSource
 import splice.core.perf.observation.PerfCoverage
 import splice.core.perf.observation.PerfIssue
+import splice.core.perf.observation.PerfTotalsSource
 import splice.core.util.WallClock
 import java.util.concurrent.atomic.AtomicLong
 
@@ -26,7 +25,7 @@ class ExportCoverageTest {
         PerfExports(
             PerfExportConfig(prometheus = true),
             ExportFixtures.identity,
-            PerfAggregateSource { snapshot },
+            PerfTotalsSource { snapshot },
             WallClock { now.get() },
         ).use { exports ->
             assertTrue(exports.flush())
@@ -65,7 +64,7 @@ class ExportCoverageTest {
         PerfExports(
             PerfExportConfig(prometheus = true),
             ExportFixtures.identity,
-            PerfAggregateSource { snapshot },
+            PerfTotalsSource { snapshot },
             WallClock { 60_000 },
         ).use { exports ->
             assertTrue(exports.flush())
@@ -91,7 +90,7 @@ class ExportCoverageTest {
         PerfExports(
             PerfExportConfig(),
             ExportFixtures.identity,
-            PerfAggregateSource { ExportFixtures.snapshot() },
+            PerfTotalsSource { ExportFixtures.snapshot() },
             WallClock { 1_000 },
         ).use { exports ->
             assertTrue(exports.flush())

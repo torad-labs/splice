@@ -10,13 +10,11 @@
 // rows it is told (RemoteDoor), which is no list of splice's own.
 package splice.client.desktop
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.client.Keys
@@ -101,7 +99,7 @@ public data class DoorSession(
         hooks: Map<String, List<JsonObject>> = emptyMap(),
     ): String = buildJsonObject {
         put(Keys.ENV, JsonObject(settingsEnv().mapValues { (_, value) -> JsonPrimitive(value) }))
-        DoorPicker(rows).json(replace = true)?.let { put(DESKTOP_PICKER, it) }
+        DoorPicker(rows).json()?.let { put(DESKTOP_PICKER, it) }
         if (marked) put(markKey, true)
         if (hooks.isNotEmpty()) put(Keys.HOOKS, JsonObject(hooks.mapValues { (_, entries) -> JsonArray(entries) }))
     }.toString()
@@ -110,10 +108,10 @@ public data class DoorSession(
 /** A session's picker as its `--settings` overlay carries it, one row per model of a signed-in account. */
 internal class DoorPicker(private val rows: List<DoorPickerRow>) {
     /** The `modelPicker` value; null with no rows, so Claude Code lists the gateway's models alone. */
-    public fun json(replace: Boolean): JsonObject? {
+    public fun json(): JsonObject? {
         if (rows.isEmpty()) return null
         return buildJsonObject {
-            put(REPLACE_BUILT_IN, replace)
+            put(REPLACE_BUILT_IN, true)
             putJsonArray(PICKER_OPTIONS) {
                 rows.forEach { row ->
                     addJsonObject {
@@ -124,14 +122,6 @@ internal class DoorPicker(private val rows: List<DoorPickerRow>) {
                 }
             }
         }
-    }
-
-    /** [overlay], a `--settings` JSON object, with these rows added after Claude Code's own models; [overlay] as it is
-     *  with no rows. */
-    public fun addedTo(overlay: String): String {
-        val picker = json(replace = false) ?: return overlay
-        val settings = Json.parseToJsonElement(overlay).jsonObject
-        return JsonObject(settings + (DESKTOP_PICKER to picker)).toString()
     }
 }
 

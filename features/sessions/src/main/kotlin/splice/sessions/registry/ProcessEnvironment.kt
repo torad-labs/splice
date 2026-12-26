@@ -17,18 +17,21 @@
 // record whose base URL is a door, this machine's or another machine's, places the session on that door (LaunchDoors,
 // the reader record-launch wrote the record with), before any head is asked. head-catalog (Nov 19, 2026) narrows it: a
 // head's command starts its session on this machine's Splice gateway, whose address is the door's, so a record naming a
-// head other than `claude` there is that head's session, not a door session.
+// head other than `claude` there is that head's session, not a door session. Dec 20, 2026: with no launch record, the
+// environment's base URL is read too (never a credential), and this machine's door there is a door session: Claude
+// Desktop's Code tab, which splice's process wrapper starts, records no launch.
 package splice.sessions.registry
 
-import splice.core.config.StatePaths
-import splice.core.process.LaunchOwner
-import splice.core.process.LaunchOwners
+import splice.core.process.LaunchMarker
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.LaunchDoors
 import splice.core.turn.GATEWAY_PATH
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
+import splice.storage.process.LaunchOwner
+import splice.storage.process.LaunchOwners
+import splice.topology.TopologyStatePaths
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -39,19 +42,21 @@ import java.nio.file.Paths
 import java.time.Instant
 
 private const val SPLICE_MARKER = "SPLICE"
+private const val BASE_URL_VARIABLE = "ANTHROPIC_BASE_URL"
+private const val MANTLE_URL_VARIABLE = "ANTHROPIC_BEDROCK_MANTLE_BASE_URL"
 private const val CONFIG_HOME_VARIABLE = "CLAUDE_CONFIG_DIR"
 private const val CHUNK = 8192
 private const val NUL: Byte = 0
 
 public class ProcessEnvironment(
     private val procRoot: Path = Paths.get("/proc"),
-    private val owners: LaunchOwners = LaunchOwners(StatePaths().stateDir),
+    private val owners: LaunchOwners = LaunchOwners(TopologyStatePaths().current().stateDir),
     /** The Mac's ps; a test of a Linux tree passes one that is not here, so its tree decides on a Mac too. */
     private val darwin: DarwinPs = DarwinPs(),
 ) {
     private val localHead = Regex("^https?://127\\.0\\.0\\.1:(\\d+)")
     private val onGateway = Regex("^https?://127\\.0\\.0\\.1:\\d+(?:/door|${Regex.escape(GATEWAY_PATH)})/?$")
-    private val wanted = listOf("$SPLICE_MARKER=").map { it.toByteArray() }
+    private val wanted = listOf(SPLICE_MARKER, BASE_URL_VARIABLE, MANTLE_URL_VARIABLE).map { "$it=".toByteArray() }
     private val configHome = listOf("$CONFIG_HOME_VARIABLE=").map { it.toByteArray() }
 
     /** The config home [pid] runs under: its CLAUDE_CONFIG_DIR, [vanilla] when that is unset, or null when its
@@ -101,7 +106,7 @@ public class ProcessEnvironment(
      *  port; DIRECT for a readable environment of a process splice never launched; else UNKNOWN. [doors] is null where
      *  the topology could not be read, and then no launch is placed on a door. */
     public fun route(pid: Long, doors: LaunchDoors?, headOf: HeadOfPort): SessionRoute {
-        val launch = owners.read(pid) ?: return unlaunched(pid)
+        val launch = owners.read(pid) ?: return unlaunched(pid, doors)
         if (launch.kind != "session") return SessionRoute.Unknown
         return gatewayHead(launch)
             ?: doors?.of(launch.head, launch.baseUrl)?.let(SessionRoute::Door)
@@ -125,17 +130,36 @@ public class ProcessEnvironment(
         return if (head == launch.head) SessionRoute.Head(head) else SessionRoute.Unknown
     }
 
-    /** No launch record: a session whose environment was read and carries no SPLICE=1 is Direct, and a splice
-     *  launch nothing recorded (or one whose environment could not be read) is Unknown. */
-    private fun unlaunched(pid: Long): SessionRoute {
+    /** No launch record: a session whose environment was read and carries no SPLICE=1 is Direct, unless its base URL is
+     *  this machine's door, and a splice launch nothing recorded (or one whose environment could not be read) is
+     *  Unknown. */
+    private fun unlaunched(pid: Long, doors: LaunchDoors?): SessionRoute {
         val read = entries(pid, wanted) ?: return unreadOnDarwin(pid)
-        return if (read[SPLICE_MARKER] == "1") SessionRoute.Unknown else SessionRoute.Direct
+        if (read[SPLICE_MARKER] == "1") return SessionRoute.Unknown
+        return onLocalDoor(read[BASE_URL_VARIABLE], doors) ?: onLocalDoor(read[MANTLE_URL_VARIABLE], doors)
+            ?: SessionRoute.Direct
+    }
+
+    /** Dec 20, 2026: Claude Desktop starts its Code tab's Claude Code through the process wrapper splice installs, with
+     *  this machine's door as its base URL, and nothing records that launch. Its turns go through the door, so it is a
+     *  door session, as `claude` on the door is; it read as Direct ("unknown head") while it wrote through the door.
+     *  Only this machine's door counts: another machine's needs the `[remote.<command>]` a launch record names. */
+    private fun onLocalDoor(baseUrl: String?, doors: LaunchDoors?): SessionRoute.Door? =
+        baseUrl?.let { doors?.of(CLAUDE_COMMAND, it) }?.takeIf { it.machine == null }?.let(SessionRoute::Door)
+
+    /** Whether [pid]'s arguments carry splice's launch mark in a --settings JSON, or null when they could not be read. */
+    private fun markedArguments(pid: Long): Boolean? {
+        val arguments = ProcessHandle.of(pid).flatMap { it.info().arguments() }.orElse(null) ?: return null
+        val marked = "\"${LaunchMarker.SPLICE_LAUNCH_KEY}\":true"
+        return arguments.toList().zipWithNext().any { (flag, value) ->
+            flag == LaunchMarker.SETTINGS_FLAG && marked in value
+        }
     }
 
     /** An environment not read: on macOS, which hides a hardened binary's, the arguments say it instead (LaunchMarker):
      *  read without splice's mark is Direct, and with it, or unread, Unknown. Elsewhere it is Unknown, as before. */
     private fun unreadOnDarwin(pid: Long): SessionRoute =
-        if (darwin.here && LaunchMarker.carriedBy(pid) == false) SessionRoute.Direct else SessionRoute.Unknown
+        if (darwin.here && markedArguments(pid) == false) SessionRoute.Direct else SessionRoute.Unknown
 
     /** The wanted entries, or null when the environment was not READ: the file could not be opened or
      *  failed mid-stream (the entries seen so far are not the environment), or it held no byte at all

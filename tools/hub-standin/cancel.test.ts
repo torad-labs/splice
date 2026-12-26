@@ -2,8 +2,9 @@
 //
 // Claude Code POSTs tools/call to the hub front, the person presses Esc or a client timeout fires, and the SDK client
 // POSTs notifications/cancelled for that id. A server that keeps MCP's cancellation rule never answers the cancelled
-// request, so only the cancel can release the front's record of the call. What the session must see (CHANGELOG.md): a
-// hub call keeps working however many calls were cancelled before it, and an update reloads a running front in place.
+// request, so only the cancel can release the front's record of the call and the holder's. What the session must see
+// (CHANGELOG.md): a hub call keeps working however many calls were cancelled before it, and an update reloads a running
+// front in place.
 //
 // This drives the real pair the way a session does: HTTP to the front binary, a holder binary in front of a stdio
 // server, and a stand-in daemon on the control port that says where the server runs, attests its generation and
@@ -25,8 +26,9 @@ const FRONT = join(BUILT, "frontReleaseExecutable/splice-mcp-front.kexe");
 const HOLDER = join(BUILT, "holderReleaseExecutable/splice-mcp-holder.kexe");
 const SERVER = "holding";
 const GENERATION = "g1";
-/** One more than the 256 calls the front retains, so a front that keeps cancelled calls refuses the last one. */
-const CANCELLED_CALLS = 257;
+/** One more than the 512 calls a holder retains, and past the front's 256, so a pair in which either keeps cancelled
+ *  calls refuses the last one. */
+const CANCELLED_CALLS = 513;
 
 const owned: { child: ChildProcess; signal: NodeJS.Signals }[] = [];
 let daemon: ReturnType<typeof Bun.serve> | undefined;
@@ -103,7 +105,7 @@ async function freePort(): Promise<number> {
 }
 
 test(
-  "after 257 cancelled calls a fresh hub call is answered, and the front upgrades in place",
+  "after 513 cancelled calls a fresh hub call is answered, and the front upgrades in place around a running call",
   async () => {
     if (!existsSync(FRONT) || !existsSync(HOLDER)) throw new Error(`link the hub pair first: ${FRONT} and ${HOLDER}`);
     home = await mkdtemp("/tmp/hub-cancel-");
@@ -157,7 +159,9 @@ test(
         "Host: 127.0.0.1",
         `Authorization: Bearer ${key}`,
         "Content-Type: application/json",
-        "Accept: application/json, text/event-stream",
+        // One JSON answer per call: a client that also takes text/event-stream gets its tools/call answered as a
+        // stream (HubCallStreamTest).
+        "Accept: application/json",
         `X-Splice-Launch: ${process.pid}`,
         ...(session === undefined ? [] : [`Mcp-Session-Id: ${session}`]),
         `Content-Length: ${Buffer.byteLength(payload)}`,
@@ -216,13 +220,23 @@ test(
     const unanswered = Bun.sleep(5_000).then(() => "still open after 5 s");
     expect(await Promise.race([kept.reply.then(answered), unanswered])).toBe("answered 202");
 
-    // An update reloads the front with SIGUSR2; it execs in place once nothing is in flight.
+    // An update reloads the front with SIGUSR2 while a call runs. Other calls are still answered, and the front execs in
+    // place once the running one ends.
+    const running = call(1002, "wait", session);
+    expect(await reaches(1002, running)).toBe("held by the server");
     front.kill("SIGUSR2");
-    const upgrade = await until(() => said.find((line) => /resumed in place|upgrade blocked/.test(line)), 20_000);
-    expect(upgrade).toContain("resumed in place");
-    const after = await call(1002, "count", session).reply;
+    expect(await until(() => said.find((line) => line.includes("upgrade asked")), 10_000)).toBeDefined();
+    const during = await call(1003, "count", session).reply;
+    expect(answered(during)).toBe("answered 200");
+    expect(JSON.parse(during?.body ?? "{}").result).toEqual({ content: [{ type: "text", text: "2" }] });
+    const resumed = (): string | undefined => said.find((line) => line.includes("resumed in place"));
+    expect(resumed()).toBeUndefined();
+    expect(answered(await cancel(1002, session))).toBe("answered 202");
+    expect(answered(await running.reply)).toBe("answered 202");
+    expect(await until(resumed, 20_000)).toBeDefined();
+    const after = await call(1004, "count", session).reply;
     expect(answered(after)).toBe("answered 200");
-    expect(JSON.parse(after?.body ?? "{}").result).toEqual({ content: [{ type: "text", text: "2" }] });
+    expect(JSON.parse(after?.body ?? "{}").result).toEqual({ content: [{ type: "text", text: "3" }] });
   },
-  120_000,
+  240_000,
 );

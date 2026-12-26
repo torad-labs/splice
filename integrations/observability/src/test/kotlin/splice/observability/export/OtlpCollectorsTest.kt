@@ -12,10 +12,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.perf.export.PerfExportConfig
-import splice.core.perf.observation.PerfAggregateSource
 import splice.core.perf.observation.PerfEventKind
 import splice.core.perf.observation.PerfRecorder
+import splice.core.perf.observation.PerfTotalsSource
 import splice.core.util.ElapsedClock
 import splice.core.util.WallClock
 import java.io.ByteArrayInputStream
@@ -100,7 +99,7 @@ class OtlpCollectorsTest {
                 PerfExports(
                     config,
                     ExportFixtures.identity,
-                    PerfAggregateSource { ExportFixtures.snapshot() },
+                    PerfTotalsSource { ExportFixtures.snapshot() },
                 ).use { exports ->
                     assertTrue(exports.record(ExportFixtures.event(PerfEventKind.REQUEST_FINISHED)))
                     assertTrue(exports.flush())
@@ -110,7 +109,7 @@ class OtlpCollectorsTest {
             PerfExports(
                 PerfExportConfig(endpoint = endpoint, signals = setOf("metrics")),
                 ExportFixtures.identity,
-                PerfAggregateSource { ExportFixtures.snapshot() },
+                PerfTotalsSource { ExportFixtures.snapshot() },
             ).use { exports ->
                 assertFalse(exports.flush())
                 ExportStatusRead(exports).use { status ->
@@ -134,7 +133,7 @@ class OtlpCollectorsTest {
         PerfExports(
             config,
             ExportFixtures.identity,
-            PerfAggregateSource {
+            PerfTotalsSource {
                 ExportFixtures.snapshot()
             },
             WallClock { 2_000 },

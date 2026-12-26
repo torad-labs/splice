@@ -10,9 +10,9 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.sessions.peer.DeliveryStatus
-import splice.sessions.peer.PeerSender
-import splice.sessions.peer.SendOutcome
+import splice.sessions.peer.store.DeliveryStatus
+import splice.sessions.peer.store.PeerSender
+import splice.sessions.peer.store.SendOutcome
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionClient
 import splice.sessions.registry.SessionProcess

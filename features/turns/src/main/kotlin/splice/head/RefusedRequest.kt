@@ -26,6 +26,7 @@ internal data class RefusedRequest(
     val stream: Boolean = false,
     val inbound: ClientInbound? = null,
     val detail: String? = null,
+    val launchOwner: String? = null,
 ) {
     /** The turn facts a refusal's perf row and trace are stamped with: a request that never became a turn has no
      *  route, reasoning or compaction of its own, so it names the model it asked for on both sides of the route. */

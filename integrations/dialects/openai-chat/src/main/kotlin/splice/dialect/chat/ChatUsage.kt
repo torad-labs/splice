@@ -66,11 +66,10 @@ internal class ChatUsage {
         val nestedCached = listOf("prompt_tokens_details", "input_tokens_details")
             .firstNotNullOfOrNull { JsonScalars.firstLong(u[it] as? JsonObject, "cached_tokens") }
         val flatCached = JsonScalars.firstLong(u, "cached_tokens", "prompt_cache_hit_tokens")
-        val cached = nestedCached?.takeIf { it > 0 } ?: flatCached ?: 0L
+        val cached = nestedCached?.takeIf { it > 0 } ?: flatCached ?: nestedCached ?: return
         if (cached > 0) cachedTokens = cached
-        if (nestedCached != null || flatCached != null) {
-            reported += UsageField.CACHED
-            measured += UsageMeasure.CACHE_READ
-        }
+        reported += UsageField.CACHED
+        // Billing keeps its fallback, but a negative count is not evidence of a zero cache read.
+        if (cached >= 0) measured += UsageMeasure.CACHE_READ else measured -= UsageMeasure.CACHE_READ
     }
 }

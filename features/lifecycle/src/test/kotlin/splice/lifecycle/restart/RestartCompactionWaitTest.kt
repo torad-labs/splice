@@ -13,12 +13,12 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import splice.core.config.Knob
-import splice.core.config.RunningJar
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.lifecycle.upgrade.CompactionSlot
 import splice.lifecycle.upgrade.CompactionWait
 import splice.lifecycle.upgrade.InflightRead
+import splice.storage.config.RunningJar
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path

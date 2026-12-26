@@ -7,7 +7,9 @@ import splice.codemode.nativehost.NativeSessionBinding
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
 import splice.upstream.codemode.NativeCodeModeCell
+import splice.upstream.codemode.NativeCodeModeTiming
 import java.math.BigInteger
+import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 
 /** A wait may replace a lost session; termination is cleanup of the existing one. */
@@ -32,7 +34,9 @@ internal class NativeLogicalControl(
         val observation = NativeLogicalControlObservation()
         observations.add(observation)
         return try {
-            val control = control(session.request(), observation.preemption)
+            val binding = session.request()
+            if (binding.namesNoCell(cellId)) return missing()
+            val control = control(binding, observation.preemption)
             observation.cell = control
             val step = control.observe(yieldTimeMs)
             if (step is CodeModeStep.Yielded) step.copy(cellId = cellId) else step
@@ -46,9 +50,19 @@ internal class NativeLogicalControl(
     }
 
     override suspend fun terminate(): CodeModeStep {
-        val step = control(session.current()).terminate()
+        val binding = session.current()
+        if (binding.namesNoCell(cellId)) return missing()
+        val step = control(binding).terminate()
         return if (step is CodeModeStep.Yielded) step.copy(cellId = cellId) else step
     }
+
+    /** The host's answer for a cell it does not have (code-mode-runtime service.rs missing_cell_response). It is given
+     *  here without asking the host, so the host spent no time on it; Codex shows that time beside the overhead. */
+    private fun missing(): CodeModeStep = CodeModeStep.Completed(
+        "",
+        error = "exec cell $cellId not found",
+        timing = NativeCodeModeTiming(hostDuration = Duration.ZERO, resultBufferedFor = Duration.ZERO),
+    )
 
     private fun control(binding: NativeSessionBinding, preemption: NativeControlPreemption? = null): NativeControlCell =
         NativeControlCell(cellId, binding.remoteCellId(cellId), binding.id, binding.host, preemption)

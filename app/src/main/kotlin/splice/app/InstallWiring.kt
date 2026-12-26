@@ -3,26 +3,25 @@
 // topology, which is app's wiring, so it stays here.
 package splice.app
 
-import splice.app.cli.AdminSupport
-import splice.app.desktop.setup.DesktopRetire
-import splice.app.desktop.setup.SideBySideLaunchers
-import splice.app.manager.ManagerHome
 import splice.client.login.DoorLogin
-import splice.core.config.InstallPaths
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.desktop.setup.SideBySideLaunchers
 import splice.launch.install.InstallCommand
 import splice.lifecycle.hub.HubUnits
+import splice.lifecycle.manager.ManagerHome
 import splice.lifecycle.units.DAEMON_UNIT_NAME
 import splice.lifecycle.units.DaemonUnit
 import splice.lifecycle.units.ListenerSockets
 import splice.lifecycle.units.SpliceUnits
 import splice.lifecycle.units.UninstallUnits
+import splice.setup.beside.DesktopRetire
+import splice.storage.config.InstallPaths
 import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths
 import java.nio.file.Files
@@ -61,7 +60,7 @@ internal object InstallWiring {
     /** After `splice uninstall`: splice's /login taken out of the person's Claude folder, and only splice's
      *  (docs/specs/door-default.md, decision 5). A /login they wrote stays. */
     fun retireLogin(env: EnvReader) {
-        val login = DoorLogin(UserHome.claudeDir(env), StatePaths(envReader = env).doorLoginDir)
+        val login = DoorLogin(UserHome.claudeDir(env), TopologyStatePaths(env).current().doorLoginDir)
         val output = TerminalOutput(::println)
         Cancellables.runCatchingCancellable { login.remove() }.fold(
             onSuccess = { if (it) output.line("splice: removed splice's /login from ${UserHome.claudeDir(env)}") },
@@ -100,10 +99,13 @@ internal object InstallWiring {
         // Read, never made: an upgrade writes no splice.toml, so a missing or broken one reads as none.
         val path = TopologyLoader.configPath(env)
         val topology = Cancellables.runCatchingBestEffort {
-            if (Files.isRegularFile(path)) TopologyLoader.parse(Files.readString(path)) else null
-        }.getOrNull()
+            if (Files.isRegularFile(path)) TopologyLoader.read(path) else null
+        }.onFailure { HandledFailures.record("install_wiring.read_topology", it) }.getOrNull()
         McpFrontEnv(path.resolveSibling("mcp-front.env"))
-            .write(StatePaths(envReader = env).stateDir.resolve("mcp-hub"), AdminSupport.controlPort(topology, env))
+            .write(
+                TopologyStatePaths(env).of(topology).stateDir.resolve("mcp-hub"),
+                TopologyStatePaths(env).controlPort(topology),
+            )
             ?.let { said += it.removePrefix("splice: ") }
         return said
     }
@@ -129,7 +131,7 @@ internal object InstallWiring {
             ?: home.resolve(".local").resolve("share")
         val config = env("XDG_CONFIG_HOME")?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
             ?: home.resolve(".config")
-        val record = StatePaths(envReader = env).stateDir.resolve("mcp-hub").resolve("units-written")
+        val record = TopologyStatePaths(env).current().stateDir.resolve("mcp-hub").resolve("units-written")
         val user = Path.of("systemd", "user")
         return SpliceUnits(data.resolve(user), config.resolve(user), record, output)
     }
@@ -153,9 +155,9 @@ internal object InstallWiring {
         ManagerHome(path, stateDir, LogSink { print(it) }).ensureBestEffort()
             ?.let { output.line("splice: the splice manager's folder is $it") }
         if (linux()) {
-            val hubDir = StatePaths(envReader = env).stateDir.resolve("mcp-hub")
+            val hubDir = stateDir.resolve("mcp-hub")
             McpFrontEnv(path.resolveSibling("mcp-front.env"))
-                .write(hubDir, AdminSupport.controlPort(topology, env))
+                .write(hubDir, TopologyStatePaths(env).controlPort(topology))
                 ?.let(output::line)
         }
     }

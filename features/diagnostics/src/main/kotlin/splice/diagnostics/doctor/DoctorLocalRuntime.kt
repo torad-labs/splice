@@ -1,16 +1,17 @@
 // NEW: v0.4.0 FEATURES.md §10 — the doctor rows for local providers — the runtime's own answers
-// (kind, version, listed models, context) against what each HEAD on the provider advertises (its
-// context_window override applied, picker suffixes stripped — the same rows boot validates),
+// (kind, version, listed models, context) against what the gateway and each HEAD on the provider
+// advertise (the context_window override applied, picker suffixes stripped — the same rows boot validates),
 // labelled "local" and never dressed as subscription or quota state. The probe carries the
 // provider's headers and bearer, like a turn. The live probe (one tiny streamed request with one
 // tool) runs only when the operator asks with --live.
 package splice.diagnostics.doctor
 
-import splice.core.config.ConfigService
+import splice.core.config.PROVIDER_LAYER_PREFIX
 import splice.core.model.UpstreamWindows
 import splice.core.topology.ProviderConfig
+import splice.core.topology.ServingSelection
 import splice.core.topology.Topology
-import splice.core.topology.TopologyKnobLayer
+import splice.core.topology.gateway.HeadFallbacks
 import splice.core.util.EnvReader
 import splice.topology.TopologyStatePaths
 import splice.upstream.local.LocalLiveProbe
@@ -24,23 +25,19 @@ import splice.upstream.local.ServedWindowProbe
 private const val FIX_START = "start it (Ollama / LM Studio / vLLM), then re-run"
 private const val FIX_TOOLS = "a model without tool calls cannot drive Claude Code's tools"
 
-/** The per-head context_window override the daemon applies at boot (runtime config / env layer),
- *  so doctor validates the SAME effective rows: HeadBuildInputs reads it through ConfigService.getConfig(key). */
+/** The context_window override the daemon applies at boot (runtime config / env layer) to one config layer, a head's
+ *  key or a provider's under PROVIDER_LAYER_PREFIX, so doctor validates the SAME effective rows: HeadBuildInputs reads
+ *  it through ConfigService.getConfig(layer). */
 internal fun interface HeadWindowOverride {
-    operator fun invoke(topology: Topology, headKey: String): Long?
+    operator fun invoke(topology: Topology, layer: String): Long?
 }
 
 /** The SAME ConfigService the daemon builds (Daemon.kt): the global [defaults]/[daemon] layer AND the
  *  per-head [heads.<key>.overrides] layer, so a window override tuned for one head reaches doctor
  *  exactly as it reaches boot. */
 internal class ConfigHeadWindowOverride(private val env: EnvReader) : HeadWindowOverride {
-    override fun invoke(topology: Topology, headKey: String): Long? = ConfigService(
-        TopologyStatePaths(env).of(topology),
-        headOverrides = TopologyKnobLayer(topology).configOverrides(),
-        perHeadOverrides = TopologyKnobLayer(topology).layers().own,
-        inheritedOverrides = TopologyKnobLayer(topology).layers().inherited,
-        envReader = env,
-    ).getConfig(headKey).contextWindowOverride
+    override fun invoke(topology: Topology, layer: String): Long? =
+        TopologyStatePaths(env).settings(topology).getConfig(layer).contextWindowOverride
 }
 
 internal class DoctorLocalRuntime(
@@ -75,19 +72,33 @@ internal class DoctorLocalRuntime(
             }
         }
 
-    /** Every head on the provider contributes its effective rows — the head's TOML window under the
-     *  daemon's own per-head override, exactly as boot builds the catalog; the widest window per id is checked. */
-    private fun effectiveRows(topology: Topology, key: String): Map<String, Long?> = topology.heads
-        .filterValues { it.provider == key }
-        .flatMap { (headKey, head) ->
-            val provider = topology.providers.getValue(key)
-            val catalog = provider.catalogFor(head, override(topology, headKey))
-            UpstreamWindows(catalog).byId().map { (id, window) ->
-                id to window.takeIf { provider.declaredWindowFor(id, catalog.windows.headWindow) != null }
-            }
+    /** Every head on the provider contributes its effective rows, and so does the gateway, which serves the provider
+     *  with or without a head: the TOML window under the daemon's own override, exactly as boot builds the catalog;
+     *  the widest window per id is checked. */
+    private fun effectiveRows(topology: Topology, key: String): Map<String, Long?> {
+        val ofHeads = topology.heads.filterValues { it.provider == key }.flatMap { (headKey, head) ->
+            rows(topology.providers.getValue(key), head, override(topology, headKey))
         }
-        .groupBy({ it.first }, { it.second })
-        .mapValues { (_, windows) -> windows.filterNotNull().maxOrNull() }
+        return (ofHeads + gatewayRows(topology, key))
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (_, windows) -> windows.filterNotNull().maxOrNull() }
+    }
+
+    /** None for a pool, which serves what its servers publish and has no one runtime (LocalRuntimeWatch), or for a
+     *  provider whose model settings the gateway refuses: it serves no row then, and the daemon section says why. */
+    private fun gatewayRows(topology: Topology, key: String): List<Pair<String, Long?>> {
+        val route = HeadFallbacks(topology).routes().getValue(key)
+        val refused = route.provider.catalogRefusal(route.selection) != null
+        if (refused || key in topology.server.upstreams) return emptyList()
+        return rows(route.provider, route.selection, override(topology, "$PROVIDER_LAYER_PREFIX$key"))
+    }
+
+    private fun rows(provider: ProviderConfig, served: ServingSelection, setWindow: Long?): List<Pair<String, Long?>> {
+        val catalog = provider.catalogFor(served, setWindow)
+        return UpstreamWindows(catalog).byId().map { (id, window) ->
+            id to window.takeIf { provider.declaredWindowFor(id, catalog.windows.headWindow) != null }
+        }
+    }
 
     private fun checks(
         key: String,
@@ -137,8 +148,8 @@ internal class DoctorLocalRuntime(
             val fix = if (rows[v.id] == null) {
                 "check the runtime's model and context window; the configured model is not listed"
             } else {
-                "fix [[providers.$key.models]] (or the head's context_window) to a model the runtime " +
-                    "lists, at or under its context"
+                "fix [[providers.$key.models]] (or the context_window of the provider or a head on " +
+                    "it) to a model the runtime lists, at or under its context"
             }
             DoctorCheck("$name/${v.id}", if (v.ok) CheckStatus.OK else CheckStatus.FAIL, v.reason, fix.takeIf { !v.ok })
         }

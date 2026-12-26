@@ -36,7 +36,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeoutOrNull
-import splice.server.TurnSlot
 import java.util.concurrent.ConcurrentLinkedDeque
 import java.util.concurrent.atomic.AtomicReference
 
@@ -74,11 +73,12 @@ internal class AnswersInFlight {
         }
     }
 
-    /** The write of [call]'s own answer. Its [slot] is returned as that write begins, before the client can ask again. */
-    fun delivery(call: ApplicationCall, slot: TurnSlot?): Answer? {
-        val answer = call.attributes.getOrNull(answerKey)
-        if (slot != null) answer?.frees(slot)
-        return answer
+    /** The write of [call]'s own answer. */
+    fun delivery(call: ApplicationCall): Answer? = call.attributes.getOrNull(answerKey)
+
+    /** Gives [places] back as the last write of [call]'s answer begins, before the client can ask again. */
+    fun frees(call: ApplicationCall, places: OccupiedPlaces) {
+        delivery(call)?.frees(places)
     }
 
     /** Waits up to [withinMs] for every answer begun to be written. Answers whether they all were. */
@@ -90,16 +90,16 @@ internal class AnswersInFlight {
     /** The final write's result is set before any of its listeners can close the connection. */
     internal class Answer {
         var bound = false
-        private val held = AtomicReference<TurnSlot?>()
+        private val held = AtomicReference<OccupiedPlaces?>()
 
         @Volatile
         private var lastWrite: ChannelFuture? = null
 
         val delivered: Boolean get() = lastWrite?.isSuccess == true
 
-        /** [slot] is given back as this answer's last part goes out, or now if it already has. */
-        fun frees(slot: TurnSlot) {
-            held.set(slot)
+        /** [places] are given back as this answer's last part goes out, or now if it already has. */
+        fun frees(places: OccupiedPlaces) {
+            held.set(places)
             if (lastWrite != null) held.getAndSet(null)?.release()
         }
 

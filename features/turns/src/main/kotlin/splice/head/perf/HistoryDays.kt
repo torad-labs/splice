@@ -29,6 +29,7 @@ package splice.head.perf
 
 import splice.core.perf.PerfFiles
 import splice.core.perf.PerfKeys
+import splice.core.perf.PerfRowWire
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
 import java.io.Closeable
@@ -45,7 +46,7 @@ import kotlin.time.Duration.Companion.minutes
 
 // why: the stamp every record carries, found without parsing the object around it. A 385 MB scan
 // that reads one number per line is a fraction of the same scan through a JSON parser.
-private const val STAMP_KEY = "\"ts\":"
+private const val STAMP_KEY = "\"${PerfRowWire.TS}\":"
 private const val LOCAL_STEP_KEY = "\"${PerfKeys.LOCAL_STEP}\":1"
 
 // why: a record is charged to the minute it was written in; the header says why not the day.

@@ -7,10 +7,10 @@
 package splice.sessions.peer.store
 
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 
@@ -43,7 +43,7 @@ public data class PeerLimit(val perMinute: Int = PEER_SENDS_PER_MINUTE, val burs
 
 /** Each peer's own send limit, read from its limit.json once and kept; the default for a peer that has none. */
 public class PeerLimits(private val store: PeerStore) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val held = ConcurrentHashMap<String, PeerLimit>()
 
     /** [name]'s limit: its own, or the default when it has none or its file cannot be read. */

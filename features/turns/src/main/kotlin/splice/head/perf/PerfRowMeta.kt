@@ -3,6 +3,9 @@ package splice.head.perf
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.put
 import splice.core.model.TurnPrice
+import splice.core.perf.PerfRowWire
+import splice.core.perf.PerfRowWire.Flag
+import splice.core.perf.PerfRowWire.Text
 import splice.core.perf.PerfTurnIds
 import splice.core.turn.TurnAgent
 import splice.core.turn.TurnRelay
@@ -26,15 +29,15 @@ public data class PerfRowMeta(
     /** What the turn's capabilities did (docs/specs/harness.md, decision 10), on every row: 0 and null for a turn they
      *  did not touch. */
     internal fun putHeldFacts(into: JsonObjectBuilder) {
-        into.put("capability_text_chars", transcript.held.textChars)
-        into.put("held_on", transcript.held.on)
-        into.put("held_ms", transcript.held.ms)
+        into.put(PerfRowWire.CAPABILITY_TEXT_CHARS, transcript.held.textChars)
+        Text.HELD_ON.put(into, transcript.held.on)
+        into.put(PerfRowWire.HELD_MS, transcript.held.ms)
         // Only where it happened: a dialect that could not place a text left the body as the client sent it.
-        if (transcript.held.unplaced) into.put("capability_unplaced", true)
+        if (transcript.held.unplaced) Flag.UNPLACED.put(into, true)
         // Only where it happened: a capability its rule named that was not called, and one whose work failed or was
         // stopped, each with its reason (decisions 6 and 9).
-        transcript.held.skipped?.let { into.put("capability_skipped", it) }
-        transcript.held.failed?.let { into.put("capability_failed", it) }
+        transcript.held.skipped?.let { Text.SKIPPED.put(into, it) }
+        transcript.held.failed?.let { Text.FAILED.put(into, it) }
     }
 
     /** Why the turn failed, beside its outcome tag: the cause, the retry loop's own attempt count (only when non-zero,
@@ -42,33 +45,33 @@ public data class PerfRowMeta(
      *  Those words lose the value of any header they quote (fix 4, Oct 27): the console reads this row, and a refusal
      *  that quotes the request's headers would otherwise show the turn state there. */
     internal fun putFailureFacts(into: JsonObjectBuilder) {
-        failure.cause?.let { into.put("cause", it) }
-        if (failure.layers > 0) into.put("layers", failure.layers)
-        failure.providerMessage?.let { into.put("provider_message", HeaderRedaction.redactText(it)) }
+        failure.cause?.let { Text.CAUSE.put(into, it) }
+        if (failure.layers > 0) into.put(PerfRowWire.LAYERS, failure.layers)
+        failure.providerMessage?.let { Text.PROVIDER_MESSAGE.put(into, HeaderRedaction.redactText(it)) }
     }
 
     /** The Claude Code subagent that sent the turn and the agent that started it, only where the request named them
      *  (desktop-full, df-turn-headers): a session's own turns carry neither. */
     private fun putAgent(into: JsonObjectBuilder, agent: TurnAgent) {
-        agent.id?.let { into.put("agent_id", it) }
-        agent.parent?.let { into.put("parent_agent_id", it) }
+        agent.id?.let { Text.AGENT_ID.put(into, it) }
+        agent.parent?.let { Text.PARENT_AGENT_ID.put(into, it) }
     }
 
     /** These optional string facts never enter the row's numeric snapshot. */
     internal fun putTranscriptFacts(into: JsonObjectBuilder) {
-        transcript.sessionId?.let { into.put("session_id", it) }
-        transcript.responseMessageId?.let { into.put("response_message_id", it) }
-        transcript.messagesHash?.let { into.put("messages_hash", it) }
+        transcript.sessionId?.let { Text.SESSION_ID.put(into, it) }
+        transcript.responseMessageId?.let { Text.RESPONSE_ID.put(into, it) }
+        transcript.messagesHash?.let { Text.MESSAGES_HASH.put(into, it) }
         putAgent(into, transcript.relay.agent)
-        transcript.relay.door?.let { into.put("door", it) }
+        transcript.relay.door?.let { Text.DOOR.put(into, it) }
         // A Context Getter's request names the session it worked for, so the two can be joined (decision 10).
-        transcript.relay.workedFor?.let { into.put("worked_for", it) }
-        transcript.turns.trace?.let { into.put("turn", it) }
-        transcript.turns.request?.let { into.put("turn_id", it) }
+        transcript.relay.workedFor?.let { Text.WORKED_FOR.put(into, it) }
+        transcript.turns.trace?.let { Text.TRACE.put(into, it) }
+        transcript.turns.request?.let { Text.REQUEST.put(into, it) }
         // V4-444: whether a capture was kept for this turn, said OUTRIGHT on every row. A null `turn` already
         // implied it, but a reader cannot tell "no capture was kept" from "the id is missing" out of an absence,
         // and the console has to choose between an open-the-request control and a reason there is none.
-        into.put("capture", transcript.turns.trace != null)
+        Flag.CAPTURE.put(into, transcript.turns.trace != null)
     }
 }
 

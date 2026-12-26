@@ -140,6 +140,10 @@ public interface Provider : ProviderIdentity, RequestPlacements {
      *  Null preserves normal admission. This is evaluated before building or sending an upstream turn. */
     public fun requestRefusal(body: AnthropicTurnBody): RequestRefusal? = null
 
+    /** The names of what [body] asks that splice does not know and this provider's turns run without. Empty on a
+     *  provider that forwards the request as it came. */
+    public fun leftOut(body: AnthropicTurnBody): List<String> = emptyList()
+
     public fun buildTurn(body: AnthropicTurnBody, compact: Boolean, sessionId: String?): BuiltTurn
 
     public fun streamTranslator(meta: TurnMeta, signals: TurnSignals): StreamTranslator

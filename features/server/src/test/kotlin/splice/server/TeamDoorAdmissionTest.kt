@@ -25,9 +25,15 @@ import splice.core.topology.ServerLimits
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
+import splice.http.RefusalVoice
 import splice.server.caller.ON_BEHALF_OF_HEADER
 import splice.server.ledger.LedgerRow
-import splice.share.RefusalVoice
+import splice.server.profile.ServerMode
+import splice.server.relay.ProviderFilter
+import splice.server.relay.RoutedTeamTurn
+import splice.server.relay.TeamGateway
+import splice.server.relay.TeamTurnMeta
+import splice.server.routes.ServerAnswer
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.URI
@@ -137,9 +143,9 @@ internal class TeamDoorAdmissionTest {
         assertEquals(0L, row.promptTokens + row.completionTokens)
         assertEquals(null, row.costUsd)
 
-        val audit = Files.readAllLines(state.resolve("server/audit.jsonl"))
-            .map { Json.parseToJsonElement(it).jsonObject }
-        val event = audit.single { it["action"]?.jsonPrimitive?.content == "turn.delegate" }
+        val delegated = Files.readAllLines(state.resolve("server/delegated-turns.jsonl"))
+        val event = Json.parseToJsonElement(delegated.single()).jsonObject
+        assertEquals("turn.delegate", event["action"]?.jsonPrimitive?.content)
         assertEquals("target", event["target"]?.jsonPrimitive?.content)
         assertEquals("door", event["details"]?.jsonObject?.get("command")?.jsonPrimitive?.content)
     }

@@ -19,13 +19,13 @@ import splice.core.head.ProviderAnswer
 import splice.core.usage.QuotaHeaderRead
 import splice.core.usage.RateLimitState
 import splice.core.util.Cancellables
-import splice.core.util.CoalescedFlush
 import splice.core.util.DaemonLog
 import splice.core.util.JsonWire
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
 import splice.core.wire.HttpStatus
+import splice.storage.io.CoalescedFlush
 import java.nio.file.Path
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap

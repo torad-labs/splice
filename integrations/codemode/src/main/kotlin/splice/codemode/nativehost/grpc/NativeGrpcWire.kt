@@ -1,5 +1,6 @@
 package splice.codemode.nativehost.grpc
 
+import com.google.protobuf.ByteString
 import com.google.protobuf.DescriptorProtos
 import com.google.protobuf.Descriptors
 import com.google.protobuf.DynamicMessage
@@ -10,9 +11,9 @@ import java.util.HexFormat
 import java.util.concurrent.ConcurrentHashMap
 
 private const val NATIVE_GRPC_DESCRIPTOR_SHA: String =
-    "9a139e1d6a48900cd117dc0510be96bc003f72fde29e7dff9ba1db8a92aaab09"
+    "a0c4d013c7d92a75c2bd74f9d5d754803896f1bfea6c24f4d47a30e2b5ca7557"
 
-/** Uses the exact official 0.164.0 schema, including proto3 optional-field presence. */
+/** Uses the exact official 0.179.0 schema, including proto3 optional-field presence. */
 internal object NativeGrpcWire {
     private val descriptor: Descriptors.FileDescriptor by lazy {
         val resource = "/splice/codemode/native/grpc/codex.code_mode.v1.desc"
@@ -79,4 +80,57 @@ internal object NativeGrpcWire {
             override fun stream(value: DynamicMessage): InputStream = value.toByteString().newInput()
             override fun parse(stream: InputStream): DynamicMessage = DynamicMessage.parseFrom(schema, stream)
         }
+}
+
+/** Convert reflection inputs without erasing unsigned integer bits or protobuf enum identities. */
+internal object NativeGrpcValues {
+    fun <T : Any> scalar(field: Descriptors.FieldDescriptor, value: T): Any = when (field.javaType) {
+        Descriptors.FieldDescriptor.JavaType.ENUM -> enumeration(field, value)
+        Descriptors.FieldDescriptor.JavaType.BYTE_STRING -> if (value is ByteArray) {
+            ByteString.copyFrom(
+                value,
+            )
+        } else {
+            value
+        }
+        Descriptors.FieldDescriptor.JavaType.LONG -> long(field, value)
+        Descriptors.FieldDescriptor.JavaType.INT, Descriptors.FieldDescriptor.JavaType.DOUBLE,
+        Descriptors.FieldDescriptor.JavaType.FLOAT,
+        -> number(field, value)
+        Descriptors.FieldDescriptor.JavaType.BOOLEAN, Descriptors.FieldDescriptor.JavaType.STRING,
+        Descriptors.FieldDescriptor.JavaType.MESSAGE,
+        -> value
+    }
+
+    private fun <T : Any> enumeration(field: Descriptors.FieldDescriptor, value: T): Descriptors.EnumValueDescriptor =
+        when (value) {
+            is Descriptors.EnumValueDescriptor -> value
+            is String -> requireNotNull(field.enumType.findValueByName(value)) {
+                "Unknown native gRPC enum value: $value"
+            }
+            is Number -> requireNotNull(field.enumType.findValueByNumber(value.toInt()))
+            else -> error("Invalid native gRPC enum value")
+        }
+
+    private fun <T : Any> long(field: Descriptors.FieldDescriptor, value: T): Long = when (value) {
+        is ULong -> value.toLong()
+        is Number -> value.toLong()
+        else -> error("Invalid native gRPC integer field: ${field.fullName}")
+    }
+
+    private fun <T : Any> number(field: Descriptors.FieldDescriptor, value: T): Number {
+        val number = value as? Number ?: error("Invalid native gRPC numeric field: ${field.fullName}")
+        return when (field.javaType) {
+            Descriptors.FieldDescriptor.JavaType.INT -> number.toInt()
+            Descriptors.FieldDescriptor.JavaType.DOUBLE -> number.toDouble()
+            Descriptors.FieldDescriptor.JavaType.FLOAT -> number.toFloat()
+            Descriptors.FieldDescriptor.JavaType.LONG,
+            Descriptors.FieldDescriptor.JavaType.BOOLEAN,
+            Descriptors.FieldDescriptor.JavaType.STRING,
+            Descriptors.FieldDescriptor.JavaType.BYTE_STRING,
+            Descriptors.FieldDescriptor.JavaType.ENUM,
+            Descriptors.FieldDescriptor.JavaType.MESSAGE,
+            -> error("Invalid native gRPC numeric field: ${field.fullName}")
+        }
+    }
 }

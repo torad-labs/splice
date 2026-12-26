@@ -30,6 +30,8 @@ public class RateTable internal constructor(private val text: String) {
     /** How many models the table prices. */
     public val rows: Int get() = cards.size
 
+    internal fun modelIds(): Set<String> = cards.keys.mapTo(mutableSetOf()) { it.second }
+
     /** The card [host] publishes for the bare id [model], or null when the table carries none. */
     internal fun cardOf(host: String, model: String): ModelRates? = cards[host to model]
 

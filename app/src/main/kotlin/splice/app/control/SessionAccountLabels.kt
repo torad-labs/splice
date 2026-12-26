@@ -1,16 +1,19 @@
 // NEW: Oct 12, 2026 — which login each session's requests carry, out of SessionsWiring for the concentration law.
 package splice.app.control
 
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.put
 import splice.accounts.pool.HeadAccountSessionChoice
 import splice.accounts.pool.HeadAccountSessionSource
 import splice.accounts.pool.HeadAccountSessions
-import splice.app.sources.PerfRowsFileSource
-import splice.app.sources.PerfSessionAccountIndex
 import splice.core.auth.CLIENT_AUTH_KIND
 import splice.core.topology.AuthKindRegistry
 import splice.sessions.http.SessionAccountOf
 import splice.sessions.http.SessionAccountSwitch
 import splice.sessions.registry.SessionRecord
+import splice.sessions.registry.SessionRoute
+import splice.usage.sources.PerfRowsFileSource
+import splice.usage.sources.PerfSessionAccountIndex
 
 /** The label a single-login head's one login is filed under: its requests' perf rows (TurnDriveFactory's fallback
  *  account label) and its quota (HeadQuotaPolling) both use it, and the Accounts roster shows that login as the head's
@@ -20,33 +23,51 @@ private const val SINGLE_LOGIN_LABEL = "primary"
 /** The stable label of the login a session's requests on its head carry, the one the Accounts roster and the perf
  *  rows use, so the console names it from the head plus this label. A client session reads the native place or
  *  added-account label proved by its own newest sent credential, or null when no login matches. Never another
- *  session's choice, the head's current selection, or a pool decision the request did not use. [ports] is read at
- *  CALL time, the SessionsWiring rule. */
+ *  session's choice, the head's current selection, or a pool decision the request did not use. A door session has no
+ *  head, so its login is read on the provider that ran its newest request, which `account_provider` names. [books] and
+ *  [ports] are read at CALL time, the SessionsWiring rule. */
 internal class SessionAccountLabels(
-    private val heads: Map<String, ManagedHead>,
-    private val ports: ConsolePorts,
+    private val books: LiveBooks,
+    private val ports: AccountPorts,
 ) : SessionAccountOf {
     override fun forRecords(records: List<SessionRecord>): SessionAccountOf {
-        val byHead = records.groupBy { it.head }
-        val saved = byHead.mapNotNull { (head, sessions) ->
-            // a record with no head names no login, and the live heads map answers a null key with an NPE (Nov 13)
-            val managed = head?.let(heads::get) ?: return@mapNotNull null
-            if (managed.authSurface.authKind != CLIENT_AUTH_KIND) return@mapNotNull null
-            val source = managed.sources.perfRows as? PerfRowsFileSource ?: return@mapNotNull null
-            val ids = sessions.mapNotNull { it.sessionId }
-                .filterNot { ports.claudeLogins?.hasCarryingProof(requireNotNull(head), it) == true }.toSet()
+        val served = records.mapNotNull { record ->
+            val id = record.sessionId ?: return@mapNotNull null
+            servedBy(record)?.let { id to it }
+        }.toMap()
+        // a record with no head and no provider that served it names no login
+        val byKey = records.mapNotNull { record ->
+            val id = record.sessionId ?: return@mapNotNull null
+            (record.head ?: served[id]?.key)?.let { it to id }
+        }.groupBy({ it.first }, { it.second }).mapValues { (_, ids) -> ids.distinct() }
+        val live = books.all()
+        val saved = byKey.mapNotNull { (key, sessions) ->
+            val book = live[key]?.takeIf { it.authKind == CLIENT_AUTH_KIND } ?: return@mapNotNull null
+            val source = book.sources.perfRows as? PerfRowsFileSource ?: return@mapNotNull null
+            val ids = sessions.filterNot { ports.claudeLogins?.hasCarryingProof(key, it) == true }.toSet()
             if (ids.isEmpty()) return@mapNotNull null
-            requireNotNull(head) to source.sessionAccounts(ids)
+            key to source.sessionAccounts(ids)
         }.toMap()
-        val ids = byHead.mapNotNull { (head, sessions) ->
-            head?.let { it to sessions.mapNotNull(SessionRecord::sessionId).distinct() }
-        }.toMap()
-        return ListingViews(saved, ids)
+        return ListingViews(saved, byKey, served)
+    }
+
+    /** The provider a door session's login is read on; null for every other session, which names its head. */
+    private fun servedBy(record: SessionRecord): LiveBook? =
+        record.sessionId?.takeIf { record.route is SessionRoute.Door }?.let(books::servedBy)
+
+    /** [record] as its logins are looked up: a door session on the provider [served] it. */
+    private fun placed(record: SessionRecord, served: LiveBook?): SessionRecord =
+        served?.let { record.copy(route = SessionRoute.Head(it.key)) } ?: record
+
+    override fun write(record: SessionRecord, target: JsonObjectBuilder) {
+        val served = servedBy(record)
+        super.write(placed(record, served), target)
+        served?.let { target.put("account_provider", it.provider) }
     }
 
     override fun label(head: String?, sessionId: String): String? = head?.let {
-        val surface = heads[it]?.authSurface?.takeUnless { auth -> auth.authKind == CLIENT_AUTH_KIND }
-        account(it, sessionId, null, surface?.accountPool?.view(sessionId)?.selectedLabel, HashMap())
+        val pool = books.all()[it]?.takeUnless { book -> book.authKind == CLIENT_AUTH_KIND }?.accounts
+        account(it, sessionId, null, pool?.view(sessionId)?.selectedLabel, HashMap())
     }
 
     override fun pin(head: String?, sessionId: String): String? = pinOf(head, sessionId)
@@ -56,13 +77,21 @@ internal class SessionAccountLabels(
     override fun switchOf(head: String?, sessionId: String): SessionAccountSwitch? = lastSwitch(head, sessionId)
 
     /** The labels as [forRecords] read them, with the accounts the perf rows saved for the sessions in view. One
-     *  listing reads each head's pool once for all its sessions ([ids]). A pool view re-reads every login's
-     *  credentials: asked per row, 590 rows took /api/sessions to 23.5 s on a cold daemon, and
-     *  one view per session still left 1.1 s of a 1.6 s warm listing there. */
+     *  listing reads each head's pool once for all its sessions ([ids]), with each door session under the provider
+     *  that served it as the listing began ([served]). A pool view re-reads every login's credentials: asked
+     *  per row, 590 rows took /api/sessions to 23.5 s on a cold daemon, and one view per session still left 1.1 s of a
+     *  1.6 s warm listing there. */
     private inner class ListingViews(
         private val saved: Map<String, PerfSessionAccountIndex.Snapshot>,
         private val ids: Map<String, List<String>>,
+        private val served: Map<String, LiveBook>,
     ) : SessionAccountOf {
+        override fun write(record: SessionRecord, target: JsonObjectBuilder) {
+            val on = record.sessionId?.let(served::get)
+            super.write(placed(record, on), target)
+            on?.let { target.put("account_provider", it.provider) }
+        }
+
         private val pools = HashMap<String, HeadAccountSessions?>()
 
         private fun poolOf(head: String?): HeadAccountSessions? = head?.let { key ->
@@ -72,7 +101,7 @@ internal class SessionAccountLabels(
 
         /** A pool that cannot read a listing at once (a test double) is asked per session, as before. */
         private fun read(head: String): HeadAccountSessions? {
-            val pool = heads[head]?.authSurface?.accountPool ?: return null
+            val pool = books.all()[head]?.accounts ?: return null
             val sessions = ids[head].orEmpty()
             return (pool as? HeadAccountSessionSource)?.sessions(sessions) ?: HeadAccountSessions(
                 headPinnedLabel = pool.view(null).pinnedLabel,
@@ -103,14 +132,14 @@ internal class SessionAccountLabels(
 
     /** The label this session is pinned to on its head's pool (its own pin, else the head's), or null. */
     private fun pinOf(head: String?, session: String): String? =
-        head?.let { heads[it]?.authSurface?.accountPool?.view(session)?.pinnedLabel }
+        head?.let { books.all()[it]?.accounts?.view(session)?.pinnedLabel }
 
     private fun headPinOf(head: String?): String? =
-        head?.let { heads[it]?.authSurface?.accountPool?.view(null)?.pinnedLabel }
+        head?.let { books.all()[it]?.accounts?.view(null)?.pinnedLabel }
 
     /** The session's own last switch on its head's pool (the pool's per-session record), or null. */
     private fun lastSwitch(head: String?, session: String): SessionAccountSwitch? =
-        head?.let { heads[it]?.authSurface?.accountPool?.view(session)?.lastSwitch }
+        head?.let { books.all()[it]?.accounts?.view(session)?.lastSwitch }
             ?.let { SessionAccountSwitch(it.from, it.to, it.reason, it.atEpochMillis) }
 
     private fun account(
@@ -120,12 +149,11 @@ internal class SessionAccountLabels(
         selected: String?,
         named: MutableMap<String, String>,
     ): String? {
-        val managed = heads[head] ?: return null
-        val pool = managed.authSurface.accountPool
+        val book = books.all()[head] ?: return null
         return when {
-            managed.authSurface.authKind == CLIENT_AUTH_KIND -> clientAccount(head, session, saved, named)
-            pool != null -> selected
-            AuthKindRegistry.isOAuth(managed.authSurface.authKind) -> SINGLE_LOGIN_LABEL
+            book.authKind == CLIENT_AUTH_KIND -> clientAccount(head, session, saved, named)
+            book.accounts != null -> selected
+            book.authKind?.let(AuthKindRegistry::isOAuth) == true -> SINGLE_LOGIN_LABEL
             else -> null
         }
     }

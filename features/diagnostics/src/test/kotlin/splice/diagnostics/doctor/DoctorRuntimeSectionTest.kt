@@ -20,7 +20,7 @@ import splice.core.topology.Dialect
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
-import splice.daemonclient.DaemonProbe.HeadRuntime
+import splice.daemonclient.HeadRuntime
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.daemonclient.gateway.GatewayRead
@@ -41,7 +41,7 @@ class DoctorRuntimeSectionTest {
         ).single()
         val row = DoctorRuntime().providerRuntimeRows(
             head,
-            splice.core.config.StatePaths(baseOverride = tmp),
+            splice.storage.config.StatePaths(baseOverride = tmp),
         ).single { it.name == "provider synthetic errors" }
         assertEquals(
             "synthetic: 10 turns hit the provider's rate limit after the restart; " +
@@ -145,7 +145,7 @@ class DoctorRuntimeSectionTest {
         ).single()
         val row = DoctorRuntime().providerRuntimeRows(
             head,
-            splice.core.config.StatePaths(baseOverride = tmp),
+            splice.storage.config.StatePaths(baseOverride = tmp),
         ).single { it.name == "provider synthetic errors" }
         assertEquals("synthetic: 2 errors at the provider and 3 inside splice since the restart", row.detail)
     }
@@ -160,12 +160,12 @@ class DoctorRuntimeSectionTest {
         )
         for ((provider, local, words) in cases) {
             val row = DoctorRuntime().providerRuntimeRows(
-                splice.daemonclient.DaemonProbe.HeadRuntime(
+                splice.daemonclient.HeadRuntime(
                     key = "synthetic",
                     localOriginErrors = local,
                     providerErrors = provider,
                 ),
-                splice.core.config.StatePaths(baseOverride = tmp),
+                splice.storage.config.StatePaths(baseOverride = tmp),
             ).first()
             assertEquals("synthetic: $words since the restart", row.detail)
             assertNull(row.notes.details)
@@ -175,13 +175,13 @@ class DoctorRuntimeSectionTest {
     @Test
     fun `one rate-limited turn does not add a sentence about zero cooldown holds`(@TempDir tmp: Path) {
         val row = DoctorRuntime().providerRuntimeRows(
-            splice.daemonclient.DaemonProbe.HeadRuntime(
+            splice.daemonclient.HeadRuntime(
                 key = "synthetic",
                 localOriginErrors = 0,
                 providerErrors = 9,
                 rateLimit = splice.core.head.RateLimitHealth(1, 0),
             ),
-            splice.core.config.StatePaths(baseOverride = tmp),
+            splice.storage.config.StatePaths(baseOverride = tmp),
             "Anthropic",
         ).first()
         assertEquals("synthetic: 1 turn hit Anthropic's rate limit after the restart.", row.detail)
@@ -190,9 +190,9 @@ class DoctorRuntimeSectionTest {
 
     @Test
     fun `rate headline and raw error counts are separate in the report`(@TempDir tmp: Path) {
-        val paths = splice.core.config.StatePaths(baseOverride = tmp)
+        val paths = splice.storage.config.StatePaths(baseOverride = tmp)
         val row = DoctorRuntime().providerRuntimeRows(
-            splice.daemonclient.DaemonProbe.HeadRuntime(
+            splice.daemonclient.HeadRuntime(
                 key = "synthetic",
                 localOriginErrors = 91,
                 providerErrors = 57,
@@ -240,9 +240,9 @@ class DoctorRuntimeSectionTest {
     // grades the row that names the errors, which is the one an operator acts on.
     @Test
     fun `the error-counter row carries its own fix, not one borrowed from a sibling row`(@TempDir tmp: Path) {
-        val statePaths = splice.core.config.StatePaths(baseOverride = tmp.resolve("state"))
+        val statePaths = splice.storage.config.StatePaths(baseOverride = tmp.resolve("state"))
         val rows = DoctorRuntime().providerRuntimeRows(
-            splice.daemonclient.DaemonProbe.HeadRuntime(key = "codex", localOriginErrors = 1, providerErrors = 7),
+            splice.daemonclient.HeadRuntime(key = "codex", localOriginErrors = 1, providerErrors = 7),
             statePaths,
         )
         val counters = rows.single { it.name == "provider codex errors" }
@@ -256,9 +256,9 @@ class DoctorRuntimeSectionTest {
 
     @Test
     fun `a clean head states it and offers no fix, so the WARN fix is not a constant`(@TempDir tmp: Path) {
-        val statePaths = splice.core.config.StatePaths(baseOverride = tmp.resolve("state"))
+        val statePaths = splice.storage.config.StatePaths(baseOverride = tmp.resolve("state"))
         val rows = DoctorRuntime().providerRuntimeRows(
-            splice.daemonclient.DaemonProbe.HeadRuntime(key = "codex", localOriginErrors = 0, providerErrors = 0),
+            splice.daemonclient.HeadRuntime(key = "codex", localOriginErrors = 0, providerErrors = 0),
             statePaths,
         )
         val counters = rows.single { it.name == "provider codex errors" }
@@ -438,7 +438,7 @@ class DoctorRuntimeSectionTest {
             assertTrue(out.contains("nothing to report"), "an empty section must say so:\n$out")
             // ...and the report must still COMPLETE, not stop at the section that was empty.
             assertTrue(
-                out.contains("Everything checks out.") || out.contains("issue(s)") || out.contains("No blockers"),
+                out.contains("warning(s) above") || out.contains("issue(s)") || out.contains("Everything checks out."),
                 "the summary line must still be reached:\n$out",
             )
         } finally {

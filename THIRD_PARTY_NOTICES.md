@@ -6,7 +6,7 @@ terms.
 
 ## seatd
 
-Splice redistributes the optional seatd runtime bundle under the MIT License.
+Splice redistributes the required seatd runtime bundle under the MIT License.
 [Source repository](tools/release/seatd.json) (see the release pin's `repository` field).
 The bundle's own `LICENSE` and `THIRD_PARTY_NOTICES.md` ship beside the installed program.
 
@@ -37,33 +37,23 @@ full license texts used by the shipped runtime and font). The same files are emb
 `META-INF/` in `splice.jar`, and release acceptance checks that sidecars and embedded bytes
 match.
 
-## Embedded JavaScript engine
+## Embedded code-mode host
 
-The Codex code-mode host is bundled from the official OpenAI Codex 0.159.1 release
+The Codex code-mode host is bundled from the official OpenAI Codex 0.179.0 release
 under the Apache License, Version 2.0. Splice verifies each executable's SHA-256
 when packaging and extracting it. Target-specific origin URLs, release tag commit,
 archive hashes and executable hashes are recorded in
 `integrations/codemode/native/*/host.properties` and in the shipped SBOM. The full
 upstream license is embedded at `META-INF/licenses/codex-code-mode-host/LICENSE`.
 Release-tag provenance does not assert a verified upstream build attestation.
-Source: https://github.com/openai/codex/tree/rust-v0.159.1
+Source: https://github.com/openai/codex/tree/rust-v0.179.0
 
-The code-mode worker bundles GraalJS community Java libraries; it does not require a GraalVM,
-Node.js, or Codex installation. Exact versions and transitive artifacts are enumerated in the
-release's `dependency-licenses.json` and SBOM, with SHA-256 pins in
-`gradle/verification-metadata.xml`.
-
-- GraalJS: Copyright (c) 2019, Oracle and/or its affiliates.
-- Licenses: Universal Permissive License, Version 1.0 (UPL-1.0), MIT, and Unicode/ICU as
-  declared by the selected Maven artifacts. This does not bundle the GraalVM JDK distribution.
-- Source and license: https://github.com/oracle/graaljs/blob/master/LICENSE
-- Full UPL and MIT license texts are included in `THIRD_PARTY_LICENSES.txt`.
-- The shadowed ICU4J dependency's copyright and third-party notices are preserved in
-  `checks/release/icu-LICENSE.txt` and appended verbatim to `THIRD_PARTY_LICENSES.txt`.
-  Source: its declared license URL, https://raw.githubusercontent.com/unicode-org/icu/main/LICENSE,
-  retrieved 2026-09-05; SHA-256 `e09827667e0bb3c808b2a463548ba814a5e6249b67353234d70c8dfc2bcc417d`.
-  The upstream notice includes sections marked ICU4C-only; retaining those notices does not
-  mean splice bundles ICU4C.
+The legacy GraalJS worker is retained only as a test and parity-qualification reference; it is not
+bundled in a release artifact. Its GraalJS community libraries (Copyright (c) 2019, Oracle and/or
+its affiliates; Universal Permissive License 1.0, MIT, and Unicode/ICU as declared by the selected
+Maven artifacts; https://github.com/oracle/graaljs/blob/master/LICENSE) are pinned by
+`gradle/verification-metadata.xml` for those development builds only. Production code mode runs on
+the bundled native host above and requires no GraalVM, Node.js, or Codex installation.
 
 ## Inherited upstream — codex-for-claude-code
 

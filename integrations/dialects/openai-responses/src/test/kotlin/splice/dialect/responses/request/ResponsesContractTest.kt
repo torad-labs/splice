@@ -1,15 +1,7 @@
-// NEW: request-byte CONTRACT fixture (#924 Phase 1). The golden is the EXACT upstream request the
-// ResponsesRequestBuilder emits for a canonical turn — this is the builder BOTH production incidents
-// (stream_options 400, request-body gzip 400) came through, so a whole-request golden that catches
-// drift in ANY field is the marquee offline defense. The planned live-receipt binding is DORMANT:
-// `e2e heads` receipts are contract_bound:false because no head-side upstream-byte tap exists yet.
-// .docs/architecture/request-byte-contracts.md names that missing tap and the hash check still required before a changed
-// golden can be bound to a live 200.
 package splice.dialect.responses.request
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import splice.core.parse.AnthropicParse
@@ -24,7 +16,7 @@ import splice.dialect.responses.ResponsesToolQuirks
 import splice.dialect.responses.reasoning.InjectPriorReasoning
 import splice.dialect.responses.reasoning.RequestEncryptedReasoning
 import splice.dialect.responses.tools.ToolDeferralPolicy
-import java.io.File
+import splice.upstream.RoundBody
 
 // The codex quirk profile, mirrored from CodexProvider.defaultQuirks() (:providers-codex DEPENDS ON
 // this module, never the reverse — the dialect can never import a concrete provider).
@@ -96,7 +88,7 @@ class ResponsesContractTest {
             .build(parsed.typed, parsed.raw, canonicalOpts())
             .req
         assertFalse("instructions" in req, "current codex-rs omits the empty field")
-        assertGoldenContract("responses-canonical", req) { ResponsesContractTest::class.java }
+        assertGoldenContract("responses-canonical", req)
     }
 
     @Test
@@ -116,7 +108,7 @@ class ResponsesContractTest {
             .req
         assertFalse("instructions" in req, "current codex-rs omits the empty field")
         assertFalse("max_output_tokens" in req, "the mirrored endpoint profile retains uncapped generation")
-        assertGoldenContract("responses-codex-profile", req) { ResponsesContractTest::class.java }
+        assertGoldenContract("responses-codex-profile", req)
     }
 
     @Test
@@ -134,30 +126,11 @@ class ResponsesContractTest {
             .build(parsed.typed, parsed.raw, canonicalOpts())
             .req
         assertFalse("max_output_tokens" in req, "tool search does not change the endpoint output-cap policy")
-        assertGoldenContract("responses-tool-search", req) { ResponsesContractTest::class.java }
+        assertGoldenContract("responses-tool-search", req)
     }
-}
 
-// Per-module inline (test scaffolding): a shared helper would need a cross-module testFixtures dep.
-// Record-on-missing: writes the golden to src/test/resources on first run and FAILS ("recorded"),
-// so a fixture is never silently green; the next run reads it from the classpath and enforces.
-private val CONTRACT_JSON = Json { prettyPrint = true }
-
-internal fun assertGoldenContract(name: String, actual: JsonObject, owner: () -> Class<*>) {
-    val pretty = CONTRACT_JSON.encodeToString(JsonObject.serializer(), actual)
-    val res = owner().getResource("/contract/$name.json")
-    if (res == null) {
-        File("src/test/resources/contract/$name.json").apply {
-            parentFile.mkdirs()
-            writeText(pretty + "\n")
-        }
-        throw AssertionError("RECORDED golden contract/$name.json — review the bytes, then re-run to enforce.")
+    private fun assertGoldenContract(name: String, req: JsonObject) {
+        val golden = requireNotNull(javaClass.getResource("/contract/$name.json")) { "Missing contract/$name.json" }
+        assertArrayEquals(golden.readBytes(), RoundBody.Tree(req).bytes(), name)
     }
-    assertEquals(
-        res.readText().trim(),
-        pretty.trim(),
-        "request-byte contract drift for '$name' — a builder change altered the upstream request. " +
-            "If intended, regenerate the golden and (Phase 1 live half) re-bind it to an `e2e heads` " +
-            "receipt. See .docs/architecture/request-byte-contracts.md.",
-    )
 }

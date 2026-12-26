@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.sessions.listing.GONE_ROWS_SENT
+import splice.sessions.list.GONE_ROWS_SENT
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
 import java.nio.file.Files

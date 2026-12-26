@@ -1,4 +1,4 @@
-// NEW: the seam between the control plane and the features/heads slice — adapts the control-plane
+// NEW: the seam between the control plane and the lifecycle heads slice — adapts the control-plane
 // resolver to the feature-owned resolver so the feature owns lifecycle and log-retrieval sequences
 // without importing ManagedHead or any other control-plane record.
 package splice.app.control.api.fleet
@@ -6,8 +6,8 @@ package splice.app.control.api.fleet
 import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.JsonObject
 import splice.app.control.api.HeadResolver
-import splice.heads.HeadTarget
-import splice.heads.HeadResolver as FeatureHeadResolver
+import splice.lifecycle.heads.HeadTarget
+import splice.lifecycle.heads.HeadResolver as FeatureHeadResolver
 
 /** Adapts the shared lookup without exposing control-plane records to the feature. */
 internal class HeadFeatureAdapter(

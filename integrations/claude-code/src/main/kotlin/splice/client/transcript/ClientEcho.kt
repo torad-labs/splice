@@ -5,11 +5,8 @@
 // never a message.
 package splice.client.transcript
 
-private val REMINDER = Regex(
-    "<system-reminder>.*?</system-reminder>|<local-command-caveat>.*?</local-command-caveat>" +
-        "|<task-notification>.*?</task-notification>",
-    RegexOption.DOT_MATCHES_ALL,
-)
+import splice.core.client.ClientNotes
+
 private val COMMAND_NAME = Regex("<command-name>\\s*(.*?)\\s*</command-name>", RegexOption.DOT_MATCHES_ALL)
 private val COMMAND_ARGS = Regex("<command-args>(.*?)</command-args>", RegexOption.DOT_MATCHES_ALL)
 private val COMMAND_STDOUT =
@@ -31,8 +28,10 @@ internal sealed class EchoReading {
 }
 
 internal class ClientEcho {
+    private val notes = ClientNotes()
+
     fun read(text: String): EchoReading {
-        val kept = REMINDER.replace(text, "").trim()
+        val kept = notes.without(text)
         val name = COMMAND_NAME.find(kept)?.groupValues?.get(1)
         val printed = COMMAND_STDOUT.find(kept)?.groupValues?.get(1)?.trim()
         return when {

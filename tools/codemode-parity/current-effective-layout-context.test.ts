@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { effectiveLayoutContextReason } from "./current-effective-layout-context";
 import type { CurrentInventory, SourceUnit } from "./current-inventory";
+import { readCurrentRecord } from "./current-records";
 
-const original: CurrentInventory = JSON.parse(readFileSync(new URL("./current-inventory.json", import.meta.url), "utf8"));
+const original: CurrentInventory = readCurrentRecord("inventory");
 const base = "codex-rs/core/src/";
-const invocationId = `${base}tools/context.rs#struct_item@3895`;
-const fieldId = `${base}tools/context.rs#field_declaration@3927`;
-const ownerIds = ["enum_item@2154", "struct_item@10227", "struct_item@12577", "struct_item@13534", "struct_item@3895", "struct_item@5900"]
+const invocationId = `${base}tools/context.rs#struct_item@4206`;
+const fieldId = `${base}tools/context.rs#field_declaration@4238`;
+const ownerIds = ["enum_item@2287", "struct_item@11216", "struct_item@13472", "struct_item@15055", "struct_item@4206", "struct_item@6321"]
   .map(suffix => `${base}tools/context.rs#${suffix}`);
 const pinnedFiles = ["lib.rs", "tools/mod.rs", "tools/context.rs", "tools/router.rs", "tools/lifecycle.rs", "tools/registry.rs", "session/step_context.rs"];
 const behaviorFiles = ["tools/context.rs", "tools/router.rs", "tools/lifecycle.rs", "tools/registry.rs"];
@@ -32,16 +32,16 @@ describe("exact effectively private Rust layout context", () => {
     expect(new Set(accepted.map(unit => unit.kind))).toEqual(new Set(["struct_item", "enum_item", "enum_variant", "field_declaration"]));
     for (const found of accepted) {
       expect(effectiveLayoutContextReason(found, original)).toContain("receives no execution PASS");
-      expect(effectiveLayoutContextReason(found, original)).toContain("All 47 exact selected executable declarations");
+      expect(effectiveLayoutContextReason(found, original)).toContain("All 62 exact selected executable declarations");
     }
   });
 
-  test("all 47 selected bodies remain independent mandatory behavior", () => {
-    expect(preserved).toHaveLength(47);
+  test("all 62 selected bodies remain independent mandatory behavior", () => {
+    expect(preserved).toHaveLength(62);
     for (const behavior of preserved) expect(effectiveLayoutContextReason(behavior, original)).toBeUndefined();
   });
 
-  test("removing any one of the 47 bodies refuses layout context", () => {
+  test("removing any one of the 62 bodies refuses layout context", () => {
     for (const behavior of preserved) {
       const inventory = { ...original, units: original.units.filter(found => found.id !== behavior.id) };
       expect(effectiveLayoutContextReason(unit(inventory), inventory)).toBeUndefined();
@@ -78,7 +78,7 @@ describe("exact effectively private Rust layout context", () => {
 
   test("unknown declarations and same-named serialized DTO fields never inherit layout context", () => {
     const wire = original.units.filter(found => found.file === base + "tools/context.rs" &&
-      found.start >= 15946 && found.end <= 16477);
+      found.start >= 17416 && found.end <= 17932);
     expect(wire.some(found => found.label === "UnifiedExecCodeModeResult")).toBe(true);
     expect(wire.some(found => found.label === "chunk_id")).toBe(true);
     for (const found of wire) expect(effectiveLayoutContextReason(found, original)).toBeUndefined();
@@ -91,7 +91,7 @@ describe("exact effectively private Rust layout context", () => {
     expect(effectiveLayoutContextReason({ ...found, kind: "function_item" }, original)).toBeUndefined();
     expect(effectiveLayoutContextReason({ ...found, kind: "function_signature_item" }, original)).toBeUndefined();
     const inventory = fixture();
-    const added = { ...preserved[0]!, id: `${base}tools/context.rs#function_item@4000`, start: 4000, end: 4050 };
+    const added = { ...preserved[0]!, id: `${base}tools/context.rs#function_item@4300`, start: 4300, end: 4350 };
     added.foreignScope = { ...added.foreignScope!, state: "foreign-context" };
     inventory.units.push(added);
     expect(effectiveLayoutContextReason(unit(inventory), inventory)).toBeUndefined();

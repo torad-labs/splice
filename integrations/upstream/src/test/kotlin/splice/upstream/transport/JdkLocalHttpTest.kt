@@ -1,0 +1,76 @@
+// The probe client's deadline covers the whole answer. Java 21's request timeout ends at the headers, so a runtime that
+// sent them and then stopped held whoever asked it, a head being built at daemon start included.
+package splice.upstream.transport
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import splice.core.util.HandledFailures
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
+
+private const val HEAD = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n"
+
+// why: far past the client's own deadline in this test, and far short of the hang it catches.
+private const val HANG_BACKSTOP_S = 30L
+
+class JdkLocalHttpTest {
+
+    @Test
+    @Timeout(HANG_BACKSTOP_S)
+    fun `a server that sends its headers and never its body reads as no answer`() {
+        OneAnswer(HEAD).use { server ->
+            val http = JdkLocalHttp(timeout = Duration.ofMillis(300))
+
+            assertNull(http("GET", server.url, null))
+        }
+    }
+
+    @Test
+    fun `an answer that comes whole is the reply`() {
+        OneAnswer("$HEAD{}").use { server ->
+            assertEquals(LocalHttpReply(200, "{}"), JdkLocalHttp()("GET", server.url, null))
+        }
+    }
+
+    @Test
+    fun `a server that is not there reads as no answer`() {
+        val url = OneAnswer(HEAD).use { it.url }
+
+        assertNull(JdkLocalHttp()("GET", url, null))
+    }
+
+    /** Writes [answer] to every connection as it is accepted and holds it open until closed. */
+    private class OneAnswer(private val answer: String) : AutoCloseable {
+        private val server = ServerSocket(0, 8, InetAddress.getLoopbackAddress())
+        private val connections = CopyOnWriteArrayList<Socket>()
+        val url = "http://127.0.0.1:${server.localPort}/v1/models"
+
+        init {
+            val _ = thread(isDaemon = true, name = "local-http-server") {
+                while (!server.isClosed) {
+                    val served = runCatching {
+                        val socket = server.accept()
+                        connections += socket
+                        val _ = socket.getInputStream().read()
+                        socket.getOutputStream().write(answer.toByteArray())
+                        socket.getOutputStream().flush()
+                    }
+                    HandledFailures.recordResult(served, "test.local_http.serve")
+                }
+            }
+        }
+
+        override fun close() {
+            server.close()
+            connections.forEach { socket ->
+                HandledFailures.recordResult(runCatching { socket.close() }, "test.local_http.close_socket")
+            }
+        }
+    }
+}

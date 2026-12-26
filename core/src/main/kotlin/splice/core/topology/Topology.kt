@@ -84,6 +84,34 @@ public data class Topology(
     /** `[desktop]`: the Code-tab windows splice scales Claude Desktop's app-mode counts to (DesktopConfig). */
     public val desktop: DesktopConfig get() = extensions.desktop
 
+    /** What this splice started without: the parts and settings of splice.toml it could not use, each with its
+     *  reason. */
+    public val off: List<SwitchedOff> get() = extensions.off
+
+    /** The part named [part] when it is off or left out. */
+    public fun switchedOff(part: String): SwitchedOff? = off.firstOrNull { it.part == part }
+
+    /** The heads that are off, each a whole table. */
+    public val offHeads: List<SwitchedOff> get() = off.filter { it.part.startsWith("heads.") && it.names.isNotEmpty() }
+
+    /** The providers that are off, by their key. */
+    public val offProviders: Map<String, SwitchedOff>
+        get() = off.filter { it.part.startsWith("providers.") && it.names.isNotEmpty() }
+            .associateBy { it.part.removePrefix("providers.") }
+
+    /** Whether splice.toml declares the provider [key], one that is off included: a reference to an off provider is no
+     *  mistake of whatever names it. */
+    public fun declaresProvider(key: String): Boolean = key in providers || key in offProviders
+
+    /** Why [name] cannot be used, when it is a provider, a head, a command or a part (`launch.profiles.<name>`) that is
+     *  off, or a door command on a provider that is; null for a name that serves and for one splice.toml never held. */
+    public fun offReason(name: String): String? {
+        val part = off.firstOrNull { !it.setting && (name in it.names || name == it.part) }
+        return part?.because() ?: door.commands[name]?.providerKey(heads)?.let { provider ->
+            switchedOff("providers.$provider")?.let { "its provider $provider is off: ${it.because()}" }
+        }
+    }
+
     /** Resolve a user-supplied head name — the topology key or the installed wrapper command
      *  (starter: head `openrouter`, command `claude-openrouter`) — to matching topology keys. A topology-KEY
      *  match is exact and wins as the sole result; otherwise ALL heads whose wrapper command equals
@@ -161,11 +189,13 @@ public data class Topology(
      *  [compaction] table (§7, the console edits it) and `[daemon] mcp_share` (MCP hub step 3: the sharing choice
      *  applies to new connections, never after a restart), and since Oct 13 `[daemon] update_channel` and `auto_update`,
      *  which the daemon's updater reads from the file at each check. Two files equal here differ only in what a running daemon
-     *  already applies, so the edit needs no restart and the daemon runs the newer one. */
+     *  already applies, so the edit needs no restart and the daemon runs the newer one. What is off is not compared:
+     *  its line numbers move with any edit above them. */
     public fun withoutLiveKeys(): Topology =
         withoutWindows().copy(
             compaction = CompactionConfig(),
             daemon = daemon.copy(mcpShare = null, updateChannel = null, autoUpdate = null),
+            extensions = extensions.copy(off = emptyList()),
         )
 }
 
@@ -212,6 +242,10 @@ public data class DaemonConfig(
     // that is not installed is simply not served; false never runs agy and leaves Antigravity out of Desktop's lists.
     // Read when the daemon boots.
     val antigravity: Boolean? = null,
+    // Whether Claude Code sessions on this daemon's door, in Desktop and in a terminal, run GPT's scripts themselves,
+    // through a mod splice loads into them. Absent reads as on; false, and in every other client, splice carries each
+    // script's calls across the session's requests. Read when the daemon boots, and as Desktop's launcher is laid.
+    @SerialName("client_scripts") val clientScripts: Boolean? = null,
 )
 
 @Serializable
@@ -286,6 +320,11 @@ public data class ProviderConfig(
     @SerialName("system_prompt") val systemPrompt: String? = null,
     @SerialName("system_prompt_file") val systemPromptFile: String? = null,
     @SerialName("system_prompt_mode") val systemPromptMode: SystemPromptMode? = null,
+    /** A strip pattern list (inline, or a file, never both) the gateway and every head on this provider apply BEFORE
+     *  the standing prompt above, so the provider can delete paragraphs from the client's field and still append its
+     *  own text or the shipped one (HeadConfig.systemPromptStripFor). A head that sets its own pair wins. */
+    @SerialName("system_prompt_strip") val systemPromptStrip: String? = null,
+    @SerialName("system_prompt_strip_file") val systemPromptStripFile: String? = null,
     /** gateway-no-heads: knobs the gateway reads for this provider, as a head's `[heads.KEY.overrides]` are read for its head
      *  (upstreamTimeoutMs and the like). A head on this provider takes them beneath its own, so one value written here
      *  serves every head on it. Each key is checked at `providers.KEY.overrides` by the knobs the daemon knows. */
@@ -325,21 +364,23 @@ public data class ProviderConfig(
      */
     init {
         if (auth.kind == AuthKind.Client.wire) {
-            require(
-                extraHeaders.keys.none { raw ->
-                    val header = raw.trim('"')
-                    header.equals("Authorization", ignoreCase = true) ||
-                        header.equals("x-api-key", ignoreCase = true)
-                },
-            ) { "client auth cannot configure Authorization or x-api-key in extra_headers" }
-        }
-        if (quirks.codeMode == true) {
-            require(codeModeShape) { codeModeRefusal() }
-        }
-        quirks.codeModeModels?.let { models ->
-            require(models.isNotEmpty() && models.none(String::isBlank)) {
-                "code_mode_models must list at least one non-blank model id"
+            val credential = extraHeaders.keys.any { raw ->
+                val header = raw.trim('"')
+                header.equals("Authorization", ignoreCase = true) || header.equals("x-api-key", ignoreCase = true)
             }
+            if (credential) {
+                throw TopologyRuleViolation(
+                    "extra_headers",
+                    "client auth cannot configure Authorization or x-api-key in extra_headers",
+                )
+            }
+        }
+        if (quirks.codeMode == true && !codeModeShape) throw TopologyRuleViolation("code_mode", codeModeRefusal())
+        if (quirks.codeModeModels?.let { it.isEmpty() || it.any(String::isBlank) } == true) {
+            throw TopologyRuleViolation(
+                "code_mode_models",
+                "code_mode_models must list at least one non-blank model id",
+            )
         }
         val slots = modelSlots.keys.map { it.trim('"', '\'').lowercase() }
         if (slots.any { it !in headModelSlots }) throw TopologySlotsFailure(TopologySlotsFailure.Problem.UNKNOWN)
@@ -421,7 +462,7 @@ public data class ProviderConfig(
      *  covers ([rosterWith]); an allowlist may name either kind. For an authoritative pool, [publishedOnly] makes
      *  the current publication the only source of membership, including when no model is ready. */
     public fun catalogFor(
-        head: HeadConfig,
+        head: ServingSelection,
         contextWindowOverride: Long? = null,
         discovered: List<DiscoveredModel> = emptyList(),
         liveDiscovered: List<DiscoveredModel> = discovered,
@@ -448,13 +489,13 @@ public data class ProviderConfig(
                 selectedModels.map { it.copy(contextWindow = headWindow(it, window, facts)) }
             },
             defaultContextWindow = catalogWindows.default(window, selectedModels),
-            windows = catalogWindows.at(window),
+            windows = catalogWindows.at(window, facts),
             client = ClientModelPolicy(
                 tierModels = selection.tiers,
                 open = clientPicksModels && !publishedOnly,
                 firstModel = selection.policy,
                 publishedOnly = publishedOnly,
-                dynamicRoster = head.servedByGateway,
+                dynamicRoster = head is ServingSelection.Gateway,
                 readable = head.claude.readable?.takeIf { it.prefix.isNotEmpty() },
             ),
             // A head whose client picks its own models takes a turn on an id no row names (this provider
@@ -468,20 +509,22 @@ public data class ProviderConfig(
      *  one. The same decisions [catalogFor] takes, asked as a value: a writer that validates a topology names the
      *  refusal itself and catches nothing. */
     public fun catalogRefusal(
-        head: HeadConfig,
+        head: ServingSelection,
         discovered: List<DiscoveredModel> = emptyList(),
         publishedOnly: Boolean = false,
     ): String? {
         val statics = HeadCatalogStatics.refusal(head)?.detail
         if (publishedOnly) return statics ?: HeadModels(this).publishedRefusal(head)
-        val roster = HeadModels(this).select(head, rosterWith(discovered, head))
-        val needsRows = !clientPicksModels && !head.servedByGateway && !head.selectsFirstModel
-        return (roster as? HeadModels.Roster.Refused)?.detail ?: statics
-            ?: "a catalog needs at least one picker model".takeIf { needsRows && rowsFor(head, discovered).isEmpty() }
+        val needsRows = head is HeadConfig && !clientPicksModels && !head.selectsFirstModel
+        return when (val roster = HeadModels(this).select(head, rosterWith(discovered, head))) {
+            is HeadModels.Roster.Refused -> roster.detail
+            is HeadModels.Roster.Rows ->
+                statics ?: "a catalog needs at least one picker model".takeIf { needsRows && roster.entries.isEmpty() }
+        }
     }
 
     /** The rows [modelsFor] selected, once [catalogRefusal] has found no reason against them. */
-    private fun rowsFor(head: HeadConfig, discovered: List<DiscoveredModel>): List<ModelEntry> =
+    private fun rowsFor(head: ServingSelection, discovered: List<DiscoveredModel>): List<ModelEntry> =
         when (val roster = HeadModels(this).select(head, rosterWith(discovered, head))) {
             is HeadModels.Roster.Rows -> roster.entries
             is HeadModels.Roster.Refused -> emptyList()
@@ -513,7 +556,7 @@ public data class ProviderConfig(
             val model = listed[ModelTierSuffix.strip(entry.id)]
             val ceiling = model?.maxContextWindow?.takeIf { it > 0 } ?: model?.contextWindow?.takeIf { it > 0 }
             val window = if (isLocal) {
-                declaredWindowFor(entry.id) ?: model?.contextWindow?.takeIf { it > 0 } ?: entry.contextWindow
+                ProviderWindowCaps(this).localListedWindow(entry, model)
             } else {
                 entry.contextWindow
             }
@@ -526,7 +569,7 @@ public data class ProviderConfig(
      *  spellings (a `[1m]` row covers its bare id, an alias row covers the model it aliases) and that
      *  [discovery] admits, in the endpoint's order. A declared row always wins its model: its window,
      *  label, rates and place carry decisions no endpoint can supply. */
-    private fun rosterWith(discovered: List<DiscoveredModel>, head: HeadConfig): List<ModelEntry> {
+    private fun rosterWith(discovered: List<DiscoveredModel>, head: ServingSelection): List<ModelEntry> {
         // Declared-only local providers still use their window metadata without adding new picker rows.
         if (!discovery.enabled(this, head)) return models
         val extra = undeclared(discovered)
@@ -568,7 +611,7 @@ public data class ProviderConfig(
     /** [roster] with a row for [pinned] when no row serves it under its own spelling. A provider that
      *  lists no models keeps the pre-discovery rule: its declared rows are the catalog, and only an
      *  empty one gains the pinned row. */
-    internal fun withPinned(roster: List<ModelEntry>, head: HeadConfig): List<ModelEntry> {
+    internal fun withPinned(roster: List<ModelEntry>, head: ServingSelection): List<ModelEntry> {
         val pinned = head.pinnedModel
         if (pinned.isBlank() || pinned == FIRST_PUBLISHED_MODEL) return roster
         val bare = ModelTierSuffix.strip(pinned)
@@ -581,12 +624,38 @@ public data class ProviderConfig(
      *  window may narrow it, never widen it. Translated providers still replace declared targets with
      *  the head's window. An undeclared model stays below its published backend ceiling; an unpublished
      *  window takes the head's. The client uses each resulting row window as its usage-scaling divisor. */
-    private fun headWindow(entry: ModelEntry, window: Long, discovered: List<DiscoveredModel>): Long {
-        if (clientPicksModels && entry.contextWindow > 0) return minOf(window, entry.contextWindow)
-        if (isLocal || models.any { it.id == entry.id }) return window
+    private fun headWindow(entry: ModelEntry, window: Long, discovered: List<DiscoveredModel>): Long =
+        ProviderWindowCaps(this).headWindow(entry, window, discovered)
+}
+
+private class ProviderWindowCaps(private val provider: ProviderConfig) {
+    fun localListedWindow(entry: ModelEntry, model: DiscoveredModel?): Long {
+        val declared = provider.declaredWindowFor(entry.id)
+        val served = model?.contextWindow?.takeIf { it > 0 }
+        return when {
+            declared != null && served != null -> minOf(declared, served)
+            else -> declared ?: served ?: entry.contextWindow
+        }
+    }
+
+    fun headWindow(entry: ModelEntry, window: Long, discovered: List<DiscoveredModel>): Long {
+        val ceiling = when {
+            provider.clientPicksModels -> entry.contextWindow.takeIf { it > 0 }
+            provider.isLocal -> localServedWindow(entry, discovered)
+            provider.models.any { it.id == entry.id } -> null
+            else -> publishedWindow(entry, discovered)
+        }
+        return if (ceiling != null) minOf(window, ceiling) else window
+    }
+
+    private fun localServedWindow(entry: ModelEntry, discovered: List<DiscoveredModel>): Long? {
+        val bare = ModelTierSuffix.strip(entry.id)
+        return discovered.firstOrNull { bare in it.spellings }?.contextWindow?.takeIf { it > 0 }
+    }
+
+    private fun publishedWindow(entry: ModelEntry, discovered: List<DiscoveredModel>): Long? {
         val model = discovered.firstOrNull { it.id == entry.id }
-        val published = model?.maxContextWindow?.takeIf { it > 0 } ?: model?.contextWindow?.takeIf { it > 0 }
-        return published?.let { minOf(window, it) } ?: window
+        return model?.maxContextWindow?.takeIf { it > 0 } ?: model?.contextWindow?.takeIf { it > 0 }
     }
 }
 
@@ -600,10 +669,10 @@ internal val headModelSlots = setOf("opus", "sonnet", "haiku", "fable")
 /** What a control-plane port collision names as its owner in [Topology.portCollisions] — the
  *  dotted form [DaemonConfig.controlPort]'s own TOML key, so the report points at where to look
  *  and cannot be confused with a head key. */
-private const val CONTROL_PLANE_OWNER: String = "daemon.controlPort"
+public const val CONTROL_PLANE_OWNER: String = "daemon.controlPort"
 
 /** What a LAN share port collision names as its owner in [Topology.portCollisions]: its own key path. */
-internal const val SHARE_PORT_OWNER: String = "share.port"
+public const val SHARE_PORT_OWNER: String = "share.port"
 
 /** The version the Codex model list is asked as. The version is a claim about the CLIENT; measured 2026-09-22 against
  *  chatgpt.com/backend-api/codex: no version is HTTP 400, `0.1.0` an empty list, `0.200.0` and above all nine models.

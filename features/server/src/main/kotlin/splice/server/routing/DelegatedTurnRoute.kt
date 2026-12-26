@@ -3,26 +3,25 @@ package splice.server.routing
 import io.ktor.http.HttpMethod
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.httpMethod
+import splice.core.server.HEAD_API_ROOT
 import splice.core.server.SERVER_ROOT
+import splice.core.server.SharedHead
 import splice.core.wire.HttpStatus
-import splice.server.ChatEndpoint
-import splice.server.HeadCommand
-import splice.server.HeadCommandRoute
-import splice.server.OpenAiRoute
-import splice.server.ServedCommand
-import splice.server.ServerKey
-import splice.server.ServerParts
-import splice.server.TeamDoorRoute
+import splice.http.RefusalVoice
 import splice.server.caller.DelegationDenial
 import splice.server.caller.DelegationVerdict
 import splice.server.caller.KeyAdmission
 import splice.server.caller.ON_BEHALF_OF_HEADER
 import splice.server.caller.TurnIdentity
 import splice.server.load.DrainGate
-import splice.share.HEAD_API_ROOT
-import splice.share.RefusalVoice
-import splice.share.SharedHead
-
+import splice.server.profile.ServerKey
+import splice.server.profile.ServerParts
+import splice.server.relay.ChatEndpoint
+import splice.server.relay.HeadCommand
+import splice.server.relay.ServedCommand
+import splice.server.routes.HeadCommandRoute
+import splice.server.routes.OpenAiRoute
+import splice.server.routes.TeamDoorRoute
 /** A delegation header never falls through to ordinary authentication, even on an open route. */
 internal class DelegatedTurnRoute(
     private val parts: ServerParts,
@@ -112,7 +111,7 @@ internal class DelegatedTurnRoute(
         command: ServedCommand,
         endpoint: ChatEndpoint,
     ): InferenceRelay = InferenceRelay { actor ->
-        openAi.answer(call, OpenAiRoute.Asked(actor, command, endpoint), api)
+        openAi.answer(call, OpenAiRoute.Asked(actor, command, endpoint, delegated = true), api)
     }
 }
 

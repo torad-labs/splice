@@ -5,7 +5,7 @@
 // reach that module. A wrongly skipped test reaches main, so where the
 // selection is unsure it selects more.
 import { describe, expect, test } from "bun:test";
-import { scanSource } from "../src/lib/kotlin-source.ts";
+import { outsideLawInputs, scanSource } from "../src/lib/kotlin-source.ts";
 import type { ModuleGraph } from "../src/lib/selector.ts";
 import {
   confineTo,
@@ -201,6 +201,19 @@ describe("the tests a change reaches", () => {
     expect(shape(view)).toEqual({ ":core": "none", ":app": ["splice.app.ShapeViewTest"], ":features-turns": "none" });
   });
 
+  test("a test using a production sealed type cannot change its family or its other users", () => {
+    const base = {
+      ...BASE,
+      [main("core", "splice.core", "Result.kt")]: kt("splice.core", "sealed interface Result"),
+      [unit("core", "splice.core", "OtherTest.kt")]: junit("splice.core", "OtherTest", "println(Result::class)"),
+      [unit("app", "splice.app", "ViewTest.kt")]: junit("splice.app", "ViewTest", "println(splice.core.Result::class)"),
+    };
+    const edit = junit("splice.core", "MoneyTest", "println(Result::class)");
+    expect(shape(testImpact(pushOf({ [MONEY_TEST]: edit }, base)))).toEqual({
+      ":core": ["splice.core.MoneyTest"], ":app": "none", ":features-turns": "none",
+    });
+  });
+
   test("a top-level operator selects the files of its package and the files that import its package whole, which use it unnamed", () => {
     const math = main("core", "splice.core.math", "MoneyMath.kt");
     const base = {
@@ -380,6 +393,53 @@ describe("what the reference analysis cannot see runs its module whole, and the 
     expect(shape(clock)).toEqual({ ":core": ["splice.core.ClockTest"], ":app": ["splice.app.LoaderTest"], ":features-turns": ["splice.turns.TurnClockTest"] });
   });
 
+  test("the mode reader follows registered providers, test providers and their dependencies, not unrelated edits", () => {
+    const pkg = "splice.modes.api";
+    const reader = main("core", pkg, "Reader.kt");
+    const provider = main("app", "splice.app", "Handler.kt");
+    const manifest = "app/mode.toml";
+    const descriptor = "app/src/test/resources/META-INF/services/splice.modes.api.Mode";
+    const load = "ServiceLoader.load(Mode::class.java, loader)";
+    const catalog = (call: string, ...extra: string[]) =>
+      kt(pkg, "import java.util.ServiceLoader", ...extra, "object Reader {", `    fun read(loader: ClassLoader) = ${call}`, "    fun provider(p: ServiceLoader.Provider<Mode>) = p.get()", "}");
+    const base = {
+      ...BASE,
+      [main("core", pkg, "Mode.kt")]: kt(pkg, "interface Mode"),
+      [reader]: catalog(load),
+      [unit("core", pkg, "ReaderTest.kt")]: junit(pkg, "ReaderTest", "Reader.read(javaClass.classLoader)"),
+      [main("app", "splice.app", "Parent.kt")]: kt("splice.app", `import ${pkg}.Mode`, "open class Parent : Mode"),
+      [provider]: kt("splice.app", "class Handler : Parent() { val start = Banner() }"),
+      [manifest]: 'handler = " splice.app.Handler " # plugin trims this',
+    };
+    // Judge a reader outside the registration module: a changed manifest already runs its own module whole.
+    const core = (edits: Record<string, string | null>, extra: Record<string, string> = {}) =>
+      shape(testImpact(pushOf(edits, { ...base, ...extra })))[":core"];
+    const testOnly = { [BANNER_TEST]: junit("splice.app", "BannerTest", "println(42)") };
+    const unrelated = { [TURN]: kt("splice.turns", "class Turn(val flag: Boolean)") };
+    expect(core(unrelated)).toBe("none");
+    expect(core(testOnly)).toBe("none");
+    const readerTest = `${pkg}.ReaderTest`;
+    expect(core({ [provider]: null })).toContain(readerTest);
+    expect(core({ [provider]: kt("splice.app", "class Handler : Parent()") })).toContain(readerTest);
+    expect(core({ [BANNER]: kt("splice.app", "class Banner(val title: String)") })).toContain(readerTest);
+    expect(core({ [manifest]: null })).toContain(readerTest);
+    expect(core({ [descriptor]: "splice.app.TestMode" })).toContain(readerTest);
+    expect(core({ [unit("app", "splice.app", "TestMode.kt")]: kt("splice.app", `class TestMode : ${pkg}.Mode`) })).toContain(readerTest);
+    const unresolved: Record<string, string>[] = [
+      { [reader]: catalog("ServiceLoader.load(type)") },
+      { [reader]: catalog(`other.${load}`) },
+      { [reader]: catalog(load, "val Mode = Any()") },
+      { [reader]: catalog(load, "import other.Type as Mode") },
+      { [reader]: catalog(load, "import other.Mode") },
+      { [reader]: catalog(load, "fun other(name: String) = Class.forName(name)") },
+      { [manifest]: 'handler = "unknown.Missing"' },
+      { [manifest]: "broken" },
+      { [provider]: kt("splice.app", "class Handler {") },
+      { [descriptor]: "splice.app.TestMode" },
+    ];
+    for (const extra of unresolved) expect(core(testOnly, extra)).toContain(readerTest);
+  });
+
   test("a source the build generates from a module's classes is reached by any change to those classes", () => {
     const base = {
       ...BASE,
@@ -392,6 +452,18 @@ describe("what the reference analysis cannot see runs its module whole, and the 
     };
     const impact = testImpact(pushOf({ [CLOCK]: kt("splice.core", "class Clock {", "    fun now(): Long = 6", "}") }, base));
     expect(shape(impact)).toEqual({ ":core": ["splice.core.ClockTest", "splice.core.StampTest"], ":app": "none", ":features-turns": ["splice.turns.TurnClockTest"] });
+  });
+
+  test("only a law task's direct doc inputs are exempt from build reach, not other uses of the same path", () => {
+    const doc = "docs/wiki/modes-and-extensions.md";
+    const law = 'tasks.named<Test>("lawTest") { inputs.files(rootProject.layout.projectDirectory.dir("docs/wiki").asFileTree.matching { include("*.md") }) }';
+    const impact = (script: string) => shape(testImpact(pushOf({ [doc]: "# modes" }, {
+      ...BASE, "core/build.gradle.kts": script, [unit("app", "splice.app", "WikiTest.kt")]: junit("splice.app", "WikiTest", `println("${doc}")`),
+    })));
+    expect(impact(law)).toEqual({ ":core": "none", ":app": ["splice.app.WikiTest"], ":features-turns": "none" });
+    for (const script of [law.replace("lawTest", "test"), law.replace("inputs.files", "other.files"), law.replace("inputs.files", "other.inputs.files"), law + '\nrootProject.file("docs/wiki")']) {
+      expect(impact(script)[":core"]).toBe("all");
+    }
   });
 
   test("a path outside every module selects nothing unless a module's build script names it", () => {
@@ -868,6 +940,13 @@ describe("the scan of one source", () => {
 
   test("loading a class by a computed name, a service loader or a classpath scan is discovery; a literal class name is not", () => {
     const loads = (line: string): boolean => scanSource(kt("splice.core", "fun f(name: String) {", `    ${line}`, "}"), "core/src/main/kotlin/splice/core/L.kt").loadsByName;
+    const charset = (...lines: string[]) => scanSource(kt("splice.core", ...lines, "val encoding = Charset.forName(name)"), "L.kt").loadsByName;
+    expect(charset("import java.nio.charset.Charset")).toBe(false);
+    expect(charset("import java.nio.charset.Charset as Encoding")).toBe(true);
+    expect(charset("import java.nio.charset.Charset", "val Charset = Class")).toBe(true);
+    expect(charset("import other.Charset")).toBe(true);
+    expect(loads("val encoding = java.nio.charset.Charset.forName(name)")).toBe(false);
+    expect(loads("val k = other.java.nio.charset.Charset.forName(name)")).toBe(true);
     expect(loads("val k = Class.forName(name)")).toBe(true);
     expect(loads('val k = Class.forName("splice.core.$name")')).toBe(true);
     expect(loads("val k = javaClass.classLoader.loadClass(name)")).toBe(true);
@@ -876,6 +955,152 @@ describe("the scan of one source", () => {
     expect(loads('val k = Class.forName("splice.core.Clock")')).toBe(false);
     expect(loads('// Class.forName(name) and ServiceLoader in a comment')).toBe(false);
     expect(loads('val s = "ServiceLoader"')).toBe(false);
+  });
+});
+
+describe("the AST scan reads tricky Kotlin and Java sources", () => {
+  test("strings: escaped quotes, dollars and backslashes, raw quote runs, multi-dollar strings and nested templates", () => {
+    const scan = scanSource(
+      kt(
+        "splice.core",
+        "fun f() {",
+        '    val escaped = "literal \\$NotDollar and ${Seen} and \\"quoted\\""',
+        '    val launcher = "\\`\\$\\\\" + "after"',
+        '    val raw = """raw " and "" and ${RawSeen} /* no */ // no"""',
+        '    val rawQuote = """ends in a quote""""',
+        '    val md = $"""literal NotAKeyword here"""',
+        '    val nested = "${mapOf("}" to \'{\').size} $After"',
+        '    val commentTpl = "${/* } ${ Fake } */ Real} tail"',
+        "    val ch = '\"' + '\\'' + '\\\\'",
+        "    // HiddenAfter",
+        "    /* outer /* HiddenNested */ still */",
+        "    val tail = TailName",
+        "}",
+      ),
+      "core/src/main/kotlin/splice/core/TrickyStrings.kt",
+    );
+    expect(scan.parsed).toBe(true);
+    expect(scan.strings).toEqual([
+      "literal $NotDollar and ",
+      ' and "quoted"',
+      "`$\\",
+      "after",
+      'raw " and "" and ',
+      " /* no */ // no",
+      'ends in a quote"',
+      "literal NotAKeyword here",
+      "}",
+      " ",
+      " tail",
+    ]);
+    for (const name of ["raw", "rawQuote", "escaped", "launcher", "md", "nested", "commentTpl", "ch", "Seen", "RawSeen", "After", "Real", "TailName", "mapOf", "size"]) {
+      expect({ name, seen: scan.code.has(name) }).toEqual({ name, seen: true });
+    }
+    for (const name of ["NotDollar", "NotAKeyword"]) expect({ name, seen: scan.code.has(name) }).toEqual({ name, seen: false });
+    for (const name of ["HiddenAfter", "HiddenNested", "Fake"]) expect({ name, seen: scan.tokens.has(name) }).toEqual({ name, seen: false });
+    expect(scan.tokens.has("NotAKeyword")).toBe(true);
+  });
+
+  test("multiline declarations, annotations, sealed families and delegated supertypes", () => {
+    const scan = scanSource(
+      [
+        "package splice.core",
+        "",
+        '@Suppress("UNUSED")',
+        "sealed interface Shape {",
+        "    data class Inner(val n: Int) : Shape",
+        "    object Only : Shape",
+        "}",
+        "",
+        "internal sealed class Carried(val n: Int) : Shape by Helper(n) {",
+        "    fun value() = n",
+        "}",
+        "",
+        '@Deprecated("x")',
+        "open class After<T : Comparable<T>>(",
+        "    val seed: T,",
+        ") : Shape by Other(seed) {",
+        '    override fun toString() = "x}"',
+        "}",
+        "",
+        "operator fun String.times(n: Int) = this.repeat(n)",
+        "fun <T : Comparable<T>> List<T>.secondOrNull(",
+        "    fallback: T? = null,",
+        "): T? = getOrNull(1) ?: fallback",
+        "private const val PRIVATE_DOLLAR = 0",
+        "val asCast = Any() as? String",
+        "fun label(): Int { return@label 1 }",
+        "val num = 1_000L + 0xFFuL + 1.5e2f",
+        "",
+      ].join("\n"),
+      "core/src/main/kotlin/splice/core/Decls.kt",
+    );
+    expect(scan.parsed).toBe(true);
+    expect([...scan.declared].sort()).toEqual(["After", "Carried", "DeclsKt", "Shape", "asCast", "label", "num", "secondOrNull", "times"].sort());
+    expect([...scan.sealed].sort()).toEqual(["Carried", "Shape"]);
+    expect([...scan.values].sort()).toEqual(["asCast", "label", "num", "secondOrNull", "times"]);
+    expect(scan.classes).toEqual([
+      { name: "Carried", law: false, runnable: false },
+      { name: "After", law: false, runnable: false },
+    ]);
+    expect(scan.code.has("as")).toBe(true);
+    expect(scan.code.has("operator")).toBe(true);
+  });
+
+  test("imports placed after declarations are still read as directives", () => {
+    const scan = scanSource(
+      ["package splice.core", "", "class First", "", "import java.nio.charset.Charset", "import java.util.*", "", "class Second", ""].join("\n"),
+      "core/src/main/kotlin/splice/core/Misplaced.kt",
+    );
+    expect(scan.imports).toEqual(["java.nio.charset.Charset"]);
+    expect(scan.wildcards).toEqual(["java.util"]);
+    expect([...scan.declared].sort()).toEqual(["First", "MisplacedKt", "Second"]);
+  });
+
+  test("Java text blocks, escaped strings and comments do not hide imports or declarations", () => {
+    const scan = scanSource(
+      [
+        "package splice.core;",
+        "import java.util.*;",
+        "import static java.nio.charset.Charset.forName;",
+        "import java.nio.charset.Charset;",
+        "// class Hidden {}",
+        "/* block class AlsoHidden {} */",
+        "public class JavaThing extends Base implements Runnable {",
+        '    String a = "escaped \\" and \\\\";',
+        '    String b = """',
+        '        text " block ${notTemplate} \\"" "',
+        '        """;',
+        "    char c = '\"';",
+        "    void run() { Class<?> k = Class.forName(name); }",
+        "}",
+        "",
+      ].join("\n"),
+      "core/src/main/java/splice/core/JavaThing.java",
+    );
+    expect(scan.parsed).toBe(true);
+    expect(scan.imports).toEqual(["java.nio.charset.Charset.forName", "java.nio.charset.Charset"]);
+    expect(scan.wildcards).toEqual(["java.util"]);
+    expect(scan.strings).toEqual(['escaped " and \\', '\n        text " block ${notTemplate} "" "\n        ']);
+    expect(scan.declared).toEqual(["JavaThing"]);
+    expect(scan.classes).toEqual([{ name: "JavaThing", law: false, runnable: false }]);
+    expect(scan.loadsByName).toBe(true);
+    expect(scan.code.has("notTemplate")).toBe(false);
+    expect(scan.tokens.has("notTemplate")).toBe(true);
+    for (const name of ["Hidden", "AlsoHidden"]) expect({ name, seen: scan.tokens.has(name) }).toEqual({ name, seen: false });
+  });
+
+  test("law task inputs: direct files are exempt, nested matching does not exempt, and nested templates keep source order", () => {
+    expect(outsideLawInputs('tasks.named<Test>("lawTest") { inputs.files(rootProject.file("docs/wiki/a.md")) }')).toEqual(["lawTest"]);
+    expect(outsideLawInputs('tasks.named<Test>("lawTest") { inputs.file(rootProject.layout.projectDirectory.dir("docs/wiki").asFileTree.matching { include("*.md") }) }')).toEqual([
+      "lawTest",
+      "*.md",
+    ]);
+    expect(outsideLawInputs('val outside = "other"; tasks.named<Test>("lawTest") { inputs.files(rootProject.file("docs/wiki/a.md")) }')).toEqual(["other", "lawTest"]);
+    expect(outsideLawInputs('val x = "${"${"inner"}"} outer"')).toEqual(["inner", " outer"]);
+    const readSet = 'splice.lawsuite.ReadSet.declare(project, tasks.named<Test>("lawTest"), listOf("app/src/main/dist", "tools"))';
+    expect(outsideLawInputs(readSet)).toEqual(["lawTest"]);
+    expect(outsideLawInputs(readSet.replace("lawTest", "test"))).toEqual(["test", "app/src/main/dist", "tools"]);
   });
 });
 

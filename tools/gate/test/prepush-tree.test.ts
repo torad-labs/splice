@@ -1,10 +1,10 @@
 // The build trees: the pushed commit (or the gated HEAD), clean, and gone with everything built in them once their gate ends.
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { GATE_TREE, PRE_PUSH_TREE, prePushHome, preparePrePushTree } from "../src/lib/prepush-tree.ts";
+import { GATE_TREE, PRE_PUSH_TREE, prePushHome, prePushTreesHome, preparePrePushTree } from "../src/lib/prepush-tree.ts";
 
 const sh = (root: string, ...args: string[]): string => {
   const proc = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: root });
@@ -12,7 +12,7 @@ const sh = (root: string, ...args: string[]): string => {
 };
 
 function repo(): string {
-  const root = mkdtempSync(join(tmpdir(), "splice-prepush-tree-test-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "splice-prepush-tree-test-")));
   sh(root, "init", "-q");
   writeFileSync(join(root, ".gitignore"), "build/\nnode_modules/\n");
   writeFileSync(join(root, "a.txt"), "first\n");
@@ -23,7 +23,7 @@ function repo(): string {
 
 /** The tree a gate that was killed left behind at [sha]: made as the gate makes it, and never released. */
 function leftBehind(root: string, sha: string): string {
-  const path = join(prePushHome(root), PRE_PUSH_TREE);
+  const path = join(prePushTreesHome(root), PRE_PUSH_TREE);
   sh(root, "worktree", "add", "--detach", "--force", path, sha);
   return path;
 }
@@ -111,7 +111,7 @@ describe("the pre-push build tree", () => {
   test("what is left of a tree whose removal was cut short is replaced by a whole one", () => {
     const root = repo();
     const sha = sh(root, "rev-parse", "HEAD");
-    const path = join(prePushHome(root), PRE_PUSH_TREE);
+    const path = join(prePushTreesHome(root), PRE_PUSH_TREE);
     mkdirSync(join(path, "build"), { recursive: true });
     writeFileSync(join(path, "build", "out.class"), "compiled\n");
     const tree = preparePrePushTree(root, sha);
@@ -128,6 +128,57 @@ describe("the pre-push build tree", () => {
     expect(() => preparePrePushTree(root, sha, 150)).toThrow(/stayed busy/);
     held.release();
     preparePrePushTree(root, sha, 150).release();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  test("linked worktrees build their pushes side by side while one worktree's own pushes still serialize", () => {
+    const root = repo();
+    const holder = mkdtempSync(join(tmpdir(), "splice-prepush-linked-"));
+    const linked = join(holder, "wt");
+    sh(root, "worktree", "add", "--detach", "--quiet", linked, "HEAD");
+    const sha = sh(root, "rev-parse", "HEAD");
+    const one = preparePrePushTree(root, sha, 150);
+    const two = preparePrePushTree(linked, sha, 150);
+    expect(two.path).not.toBe(one.path);
+    expect(readFileSync(join(two.path, "a.txt"), "utf8")).toBe("first\n");
+    expect(() => preparePrePushTree(linked, sha, 150)).toThrow(/stayed busy/);
+    expect(prePushHome(linked)).toBe(prePushHome(root));
+    expect(prePushTreesHome(linked)).not.toBe(prePushTreesHome(root));
+    two.release();
+    one.release();
+    rmSync(holder, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  test("two linked worktrees prepare and release their trees concurrently", async () => {
+    const root = repo();
+    const holder = mkdtempSync(join(tmpdir(), "splice-prepush-concurrent-"));
+    const first = join(holder, "a");
+    const second = join(holder, "b");
+    sh(root, "worktree", "add", "--detach", "--quiet", first, "HEAD");
+    sh(root, "worktree", "add", "--detach", "--quiet", second, "HEAD");
+    const sha = sh(root, "rev-parse", "HEAD");
+    const moduleUrl = new URL("../src/lib/prepush-tree.ts", import.meta.url).href;
+    const code = `const { preparePrePushTree } = await import(${JSON.stringify(moduleUrl)});
+const tree = preparePrePushTree(process.argv[1], process.argv[2], 10000);
+console.log(tree.path);
+tree.release();`;
+    const run = (worktree: string) => Bun.spawn([process.execPath, "-e", code, worktree, sha], { stdout: "pipe", stderr: "pipe" });
+    const a = run(first);
+    const b = run(second);
+    const [aOut, bOut, aErr, bErr] = await Promise.all([
+      new Response(a.stdout).text(),
+      new Response(b.stdout).text(),
+      new Response(a.stderr).text(),
+      new Response(b.stderr).text(),
+    ]);
+    const [aCode, bCode] = await Promise.all([a.exited, b.exited]);
+    expect(aCode, aErr).toBe(0);
+    expect(bCode, bErr).toBe(0);
+    expect(aOut.trim()).not.toBe(bOut.trim());
+    expect(existsSync(aOut.trim())).toBe(false);
+    expect(existsSync(bOut.trim())).toBe(false);
+    rmSync(holder, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
   });
 

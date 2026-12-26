@@ -2,6 +2,7 @@
 package splice.app.control.server
 
 import io.ktor.http.HttpStatusCode
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -15,6 +16,7 @@ import splice.core.server.UpstreamStateReading
 import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
 import splice.http.JsonReply
+import splice.topology.ServerCommandCatalog
 
 internal object ServerLifecycleBodies {
     fun status(
@@ -25,7 +27,7 @@ internal object ServerLifecycleBodies {
         configPath: String?,
     ): JsonReply {
         val server = topology.server
-        val catalog = ServerCommandClassifier.classify(topology)
+        val (eligible, ineligible) = ServerCommandCatalog(topology).candidates().partition { it.reason == null }
         val body = buildJsonObject {
             put("enabled", server.declared)
             put(KEY_RUNNING, running)
@@ -41,8 +43,8 @@ internal object ServerLifecycleBodies {
             put("key_prefix", server.keyPrefix)
             put("backup_configured", server.backup.to.isNotBlank())
             put(KEY_SHARE_CONFLICT, topology.share.enabled)
-            put("eligible_commands", catalog.eligibleJson())
-            put("ineligible_commands", catalog.ineligibleJson())
+            put("eligible_commands", commands(eligible))
+            put("ineligible_commands", commands(ineligible))
             put("state", reading?.let(::stateJson) ?: JsonNull)
             putJsonArray("dynamic_upstreams") {
                 server.upstreams.keys.sorted().forEach { add(JsonPrimitive(it)) }
@@ -51,6 +53,19 @@ internal object ServerLifecycleBodies {
         }
         return JsonReply(HttpStatusCode.OK, body.toString())
     }
+
+    private fun commands(rows: List<ServerCommandCatalog.Candidate>): JsonArray = JsonArray(
+        rows.map { entry ->
+            buildJsonObject {
+                put("name", entry.name)
+                put("provider", entry.provider)
+                put("dialect", entry.dialect)
+                put("kind", entry.kind)
+                put("auth_kind", entry.authKind)
+                entry.reason?.let { put(KEY_REASON, it) }
+            }
+        },
+    )
 
     fun configured(outcome: ServerLifecycleOutcome, listen: String): JsonReply {
         val body = buildJsonObject {

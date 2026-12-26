@@ -71,6 +71,23 @@ class NativeCodeModeOutputTest {
         assertEquals("[omitted 1 audio items ...]", JsonScalars.str(omitted, "text"))
     }
 
+    /** Each line is a name, the tokens codex-utils-audio 0.179.0 itself charges, and the recording's data URL. */
+    @Test
+    fun `every kind of recording costs what Codex charges for it`() {
+        val rows = requireNotNull(javaClass.getResourceAsStream("native-audio-costs-0.179.tsv"))
+            .bufferedReader().use { it.readLines() }.map { it.split('\t') }
+        val costs = rows.associate { (name, _, url) -> name to NativeCodeModeAudio.tokens(url).toString() }
+        assertEquals(rows.associate { (name, tokens, _) -> name to tokens }, costs)
+    }
+
+    @Test
+    fun `audio named by file id costs the longest recording accepted`() {
+        val audio = media("input_audio", "file_id", "file-1")
+        assertEquals(listOf(audio), NativeCodeModeTruncation.content(listOf(audio), 12_000))
+        val omitted = NativeCodeModeTruncation.content(listOf(audio), 11_999).single()
+        assertEquals("[omitted 1 audio items ...]", JsonScalars.str(omitted, "text"))
+    }
+
     private fun media(type: String, field: String, value: String): JsonObject = buildJsonObject {
         put("type", type)
         put(field, value)

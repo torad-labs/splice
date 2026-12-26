@@ -18,6 +18,7 @@ import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
 import splice.core.util.WallClockIso
 import splice.upstream.credentials.CredentialText
+import splice.upstream.credentials.RenewalPair
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -56,8 +57,6 @@ internal class GrokAuthJson(
         /** `access` is a live token; the expiry is not a secret and stays readable. */
         override fun toString(): String = "Snapshot(access=<redacted>, expiresAtMs=$expiresAtMs)"
     }
-
-    internal fun cachedAccess(): String? = cache?.snapshot?.access
 
     internal fun clearCache() {
         cache = null
@@ -151,17 +150,22 @@ internal class GrokAuthJson(
     internal fun tokensOf(): JsonObject? =
         json.parseToJsonElement(text.read()).jsonObject[FIELD_TOKENS] as? JsonObject
 
-    internal fun peerRotation(priorAccess: String?, snap: Snapshot?): RefreshOutcome? {
-        if (priorAccess == null || snap == null) return null
-        if (snap.access == priorAccess) return null
-        // The file is held under a cross-process CredentialLock precisely because peers (another
-        // splice, the official grok CLI) write it concurrently, so the window between the read that
-        // produced [snap] and this stat is the contended one. Every other failure in this ladder
-        // degrades to an outcome; an unguarded IOException here escaped refreshLocked() as a crash.
-        // DR-148: the size stat joins the mtime stat INSIDE the same guard, and the whole Cache is
-        // built in here — the codex twin's shape. Two stats in the contended window are two chances
-        // to throw, and DR-145 is the standing lesson that a second unguarded call in this exact
-        // ladder escapes refreshLocked() as a crash.
+    /** Read both tokens together: a CLI rotation between two reads would pair the wrong access and refresh tokens. */
+    internal fun renewalPair(
+        persist: RenewalPair.PersistGrant<GrokRefreshedTokens>,
+    ): RenewalPair<GrokRefreshedTokens>? {
+        val raw = json.parseToJsonElement(text.read()).jsonObject
+        val tokens = raw[FIELD_TOKENS] as? JsonObject ?: return null
+        return RenewalPair(
+            access = JsonScalars.str(tokens, FIELD_ACCESS_TOKEN),
+            refresh = JsonScalars.str(tokens, FIELD_REFRESH_TOKEN),
+            adopt = { access -> adopt(Snapshot(access, JsonScalars.long(raw, FIELD_EXPIRES))) },
+            persist = persist,
+        )
+    }
+
+    private fun adopt(snap: Snapshot): RefreshOutcome.Refreshed? {
+        // A peer can replace the file between the read and either stat. Cache only a complete snapshot.
         return Cancellables.runCatchingCancellable {
             val mtime = Files.getLastModifiedTime(authPath).toMillis()
             val size = Files.size(authPath)

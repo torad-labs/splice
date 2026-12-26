@@ -9,14 +9,25 @@ private const val CONFIG_CONTAINER_BYTES = 64L
 // why: budget two eight-byte words per reference or scalar slot, including allocation slack.
 private const val CONFIG_REFERENCE_BYTES = 16L
 
+/** The layers one observed config generation keeps, without construction charges or admission. */
+public data class ConfigSnapshotGeneration(
+    public val file: Map<String, Any?>,
+    public val environment: Map<String, String>,
+    public val environmentNames: Map<String, String>,
+    public val runtime: Map<String, Any?>,
+    public val heads: Map<String, Map<String, String>>,
+    public val rejected: Map<String, String>,
+)
+
 /** Construction-only, overlapping retained-graph estimates. No admission charge or content leaves the owner. */
-internal object ConfigSnapshotSizes {
-    fun normalized(values: Map<String, Any?>, chosen: Set<String>): Long = HeapJson.add(
+public object ConfigSnapshotSizes {
+    // One typed setting and its enum slot per scalar, shared by following() views.
+    public fun normalized(values: Map<String, Any?>): Long = HeapJson.add(
         map(values),
-        HeapJson.add(CONFIG_CONTAINER_BYTES, HeapWeights.multiply(chosen.size.toLong(), CONFIG_REFERENCE_BYTES)),
+        HeapJson.add(CONFIG_CONTAINER_BYTES, HeapWeights.multiply(values.size.toLong(), CONFIG_CONTAINER_BYTES)),
     )
 
-    fun layers(layers: ConfigLayers): Long = listOf(
+    public fun layers(layers: ConfigLayers): Long = listOf(
         layers.defaults,
         layers.headOverrides,
         layers.file,
@@ -25,13 +36,19 @@ internal object ConfigSnapshotSizes {
         layers.perHead,
     ).fold(CONFIG_CONTAINER_BYTES) { total, layer -> HeapJson.add(total, map(layer)) }
 
-    fun generation(inputs: ConfigSnapshotCache.Inputs, rejected: Map<String, String>, heads: Int): Long {
+    public fun generation(generation: ConfigSnapshotGeneration): Long {
         val metadata = HeapJson.add(
             CONFIG_CONTAINER_BYTES,
-            HeapWeights.multiply(heads.toLong(), CONFIG_REFERENCE_BYTES),
+            HeapWeights.multiply(generation.heads.size.toLong(), CONFIG_REFERENCE_BYTES),
         )
-        return listOf(inputs.file, inputs.env, inputs.runtime, inputs.heads, rejected)
-            .fold(metadata) { total, layer -> HeapJson.add(total, map(layer)) }
+        return listOf(
+            generation.file,
+            generation.environment,
+            generation.environmentNames,
+            generation.runtime,
+            generation.heads,
+            generation.rejected,
+        ).fold(metadata) { total, layer -> HeapJson.add(total, map(layer)) }
     }
 
     private fun map(values: Map<*, *>): Long = values.entries.fold(CONFIG_CONTAINER_BYTES) { total, entry ->

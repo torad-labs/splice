@@ -30,7 +30,6 @@ import splice.core.topology.ForwardHeaders
 import splice.core.usage.QuotaFull
 import splice.core.util.HeadScopedLogs
 import splice.head.admission.AdmissionErrorBody
-import splice.head.lifecycle.HeadLifecycle
 import splice.http.ingress.HeapIngress
 import splice.http.listen.AdoptedBootstrap
 import splice.upstream.Provider
@@ -48,12 +47,15 @@ public class HeadServer(
     voiceFacts: VoiceFacts = VoiceFacts(),
     /** The caller's headers its provider's forward_headers names, which ride upstream on every turn (Nov 14, 2026). */
     forwarded: ForwardHeaders = ForwardHeaders(emptyList()),
+    /** Only this listener may hand a request for a different model to another head. */
+    others: OtherHeads? = null,
+    models: HeadModels? = null,
 ) : Head {
 
     /** Everything a provider's turn needs, which a gateway's provider runtime builds too (TurnService). The turn path
      *  reads the call's headers through [CallerHeaders], the same forwarding the door below decides on, so what the door
      *  lets in and what rides upstream cannot disagree. */
-    private val turns = TurnService(provider, deps, voiceFacts, CallerHeaders(deps, forwarded))
+    private val turns = TurnRuntimeInputs(provider, deps, voiceFacts, forwarded).forListener(others)
 
     internal val compactionReplay get() = turns.compactionReplay
 
@@ -73,15 +75,19 @@ public class HeadServer(
     private val engine = HeadEngine(
         HeadListen(listenPort, inherited),
         { line -> deps.log("[${provider.key}] $line") },
-        turns.diagnostics,
+        HeadHandlers(
+            turns.diagnostics,
+            HeadModelListing(provider, models),
+            turns.admission,
+            turns.countTokens,
+        ),
         clientAuth,
-        turns.admission,
-        turns.countTokens,
         HeapIngress(
             deps.seams.requestMaterializationGate.heap,
             deps.policy.maxRequestBytes,
             AdmissionErrorBody(voice),
             deps.seams.requestMaterializationGate.limitBytes,
+            bodies = deps.seams.requestMaterializationGate.heap.requests,
         ),
     )
 

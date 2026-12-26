@@ -34,13 +34,13 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import splice.core.auth.AuthProvider
+import splice.core.json.SpliceJson
 import splice.core.usage.FIVE_HOURS_SECONDS
 import splice.core.usage.ModelQuota
 import splice.core.usage.QuotaReadReason
@@ -95,7 +95,7 @@ internal class ClaudeUsageProbe(
     private val parse: QuotaParse = ClaudeUsageParser(),
     private val url: String = CLAUDE_USAGE_URL,
 ) : QuotaProbe {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     override suspend fun probe(): QuotaSnapshot? {
         // A forwarded credential is the caller's own Claude Code sign-in: splice holds no token for it, so it asks

@@ -38,7 +38,7 @@ import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
-import splice.dialect.responses.failure.ResponsesReplies
+import splice.dialect.responses.ResponsesReplies
 import splice.dialect.responses.stream.FoldConfig
 import splice.provider.codex.failure.CodexReplies
 import splice.upstream.ProviderLocations

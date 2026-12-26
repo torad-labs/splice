@@ -11,11 +11,11 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.storage.DayBodyBudget
-import splice.core.storage.DayFiles
 import splice.core.util.WallClock
 import splice.head.trace.TraceAsk
 import splice.head.trace.TraceRows
+import splice.storage.DayBodyBudget
+import splice.storage.DayFiles
 import java.io.EOFException
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -60,7 +60,7 @@ class TraceSummaryValidationTest {
         val day = dir.resolve("synthetic-2026-10-06.jsonl")
         val pack = TracePackFormat.V2.pack(day)
         val parts = TraceBodyPack(pack, TracePackIndex(heap), budget = DayBodyBudget(minFreeBytes = 0)).use { writer ->
-            listOf(writer.put("\"synthetic".toByteArray()), writer.put(" body\"".toByteArray()))
+            listOf("\"synthetic", " body\"").map { writer.put(it.toByteArray()).json() }
         }
         val valid = referenced(JsonArray(parts))
         val invalid = referenced(JsonArray(parts.reversed()))
@@ -95,7 +95,7 @@ class TraceSummaryValidationTest {
         val decoder = CountingDecoder()
         val validation = TraceBodyValidation(heap, decoder)
         val parts = TraceBodyPack(pack, TracePackIndex(heap), budget = DayBodyBudget(minFreeBytes = 0)).use { writer ->
-            cases.map { chunks -> JsonArray(chunks.map { writer.put(it.toByteArray()) }) }
+            cases.map { chunks -> JsonArray(chunks.map { writer.put(it.toByteArray()).json() }) }
         }
         repeat(2) {
             TraceBodyReader(pack, TracePackFormat.V2, heap).use { reader ->

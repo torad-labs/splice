@@ -46,7 +46,7 @@ function importsOf(root: string, file: string): string[] {
  *  A leg that is not a single `bun test <dir>` run is returned as it is. */
 export function narrowBunTest(root: string, leg: Leg, changed: readonly string[]): Leg | undefined {
   const [bun, test, dir, ...rest] = leg.command;
-  if (bun !== "bun" || test !== "test" || dir === undefined || rest.length > 0) return leg;
+  if (bun !== "bun" || test !== "test" || dir === undefined || rest.length > 0 || !dir.startsWith("tools/")) return leg;
   const underDir = (path: string): boolean => path === dir || path.startsWith(`${dir}/`);
   const tracked = changed.filter((path) => (leg.inputs ?? []).length === 0 || underDir(path) || path.endsWith(".ts") || path.endsWith(".tsx"));
   // A path the import graph cannot speak for keeps the whole directory: one under it that is no TypeScript, and one
@@ -68,6 +68,8 @@ export function narrowBunTest(root: string, leg: Leg, changed: readonly string[]
     reached.add(next);
     queue.push(...(importedBy.get(next) ?? []));
   }
+  // The write-hook suite starts the CLI in a subprocess, so it has no import edge to the entry point.
+  if (reached.has("tools/gate/index.ts")) reached.add("tools/gate/test/hook.test.ts");
   const tests = [...reached].filter((file) => TEST_FILE.test(file) && underDir(file)).sort();
   if (tests.length === 0) return undefined;
   return { ...leg, command: ["bun", "test", ...tests.map((file) => relative(root, join(root, file)))] };

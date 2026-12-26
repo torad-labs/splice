@@ -1,19 +1,6 @@
 ---
 name: splice-desktop-policy
-description: >-
-  Configure, inspect, override, and troubleshoot Claude Code Desktop Policy
-  (Claude Desktop 3P managed policy, `/etc/claude-code/managed-settings.json`,
-  `processWrapper`, model picker, Code-tab context windows, and the `agy` ACP
-  bridge) on Splice. Make sure to use this skill whenever changing Console
-  Settings Claude Code Desktop Policy (`GET/PATCH /api/desktop/policy`,
-  `~/.splice/state/desktop-policy-overrides.json`), enabling 3P gateway mode
-  (`splice desktop on`) or side-by-side Desktop (`splice launch claude-desktop`),
-  installing or checking `processWrapper`
-  (`splice desktop wrapper --install|--check|--print`), fixing
-  `[custom-3p] configuration warning` or `parentSettingsBehavior: "merge"`,
-  debugging `code_window`/`code_window_1m` or `behavesAs`/`maxEffort`, running
-  `agy` in the Code tab via `seatd`, or troubleshooting why Claude Desktop did not
-  apply policy or mode changes.
+description: "Set up or diagnose Splice’s Claude Desktop policy and ACP bridge."
 ---
 <!-- splice-managed: splice-plugin -->
 
@@ -86,13 +73,16 @@ curl -fsS -X PATCH \
   http://127.0.0.1:3096/api/desktop/policy
 ```
 
-- **Fail-closed validation:** Any locked key, unknown key, wrong JSON type, out-of-range integer, or credentialed marketplace URL rejects the entire PATCH with `400` and `{ "error": "...", "keys": { ... } }`.
+- **Permission mode:** `codeDefaultPermissionMode: "default"` selects Ask first (`"manual"` in Desktop); `null` removes the override. Older builds require `"manual"`. If an old build rejected a batch, resend all intended keys.
+- **Per-key validation:** Check `applied` for accepted changes and resets, and `keys` for any rejections even on `200`. Locked, unknown and invalid keys keep their previous values. Malformed or entirely invalid requests return `400` and change nothing.
 - **Malformed overrides file:** If `desktop-policy-overrides.json` is invalid JSON on disk, `GET` reports `overrides_error` and `PATCH` returns `409 Conflict` until fixed or moved aside.
 - **Applied config location:** by default, the isolated profile's `~/.config/claude-splice/Claude-3p/configLibrary/<id>.json` (Linux) or `~/Library/Application Support/claude-splice/Claude-3p/configLibrary/<id>.json` (macOS); with `--replace-default`, `~/.config/Claude-3p/configLibrary/<id>.json` (Linux) or `~/Library/Application Support/Claude-3p/configLibrary/<id>.json` (macOS).
 
 ---
 
 ## 5. Managed `processWrapper`, `parentSettingsBehavior`, and `agy` ACP Bridge
+
+Desktop can open and run Claude Code directly without seatd. The managed launcher still supplies the key and model windows. Use `splice setup --update` to revisit a previous no. `splice desktop on --yes` confirms Desktop, not the separate seatd choice.
 
 Live model switching inside Desktop's Code tab and running Antigravity (`agy`) in Code both rely on **`seatd`** plus **Claude Code's** administrator-owned managed settings file (distinct from `/etc/claude-desktop/`):
 
@@ -115,7 +105,7 @@ Required keys:
   splice desktop wrapper --print      # print wanted JSON and exact admin instructions
   splice desktop wrapper --install    # atomically merge both keys (preserves other admin keys + writes timestamped backup)
   ```
-- **How `agy` ACP bridge works via `seatd`:** With `seatd` installed and `processWrapper` active, Desktop's Code tab routes `agy` models through `desktop-launch` -> `splice desktop acp` backed by `seatd` seats (so `agy` sessions also appear in `splice sessions` and `list_peers`). After installing `seatd` or running `splice desktop wrapper --install`, **fully quit and reopen Claude Desktop**.
+- **How Gemini runs through `seatd`:** With `seatd` installed and `processWrapper` active, Desktop's Code tab routes `agy` models through `desktop-launch` -> `seatd-pipe --program desktop` -> `seatd-pipe --agy` -> `agy`, backed by `seatd` seats (so `agy` sessions also appear in `splice sessions` and `list_peers`). After installing `seatd` or running `splice desktop wrapper --install`, **fully quit and reopen Claude Desktop**.
 
 ---
 
@@ -124,6 +114,8 @@ Required keys:
 - **Code-tab context windows:** Desktop's Code tab uses a **200,000-token** window by default, or **1,000,000 tokens** when picked as a 1M variant. Splice scales reported usage counts so Code compacts relative to each model's real window while discovery publishes the real ceiling in `max_input_tokens`.
   - Override defaults via `code_window` and `code_window_1m` in `splice.toml` (a model gets a 1M variant when its real window reaches `code_window_1m`). **Run `splice restart` AND fully quit/reopen Desktop** after changing them.
 - **Door sessions' Claude Code folder:** `[desktop] code_config_dir = "~/.claude-door"` in `splice.toml` makes `desktop-launch` export `CLAUDE_CONFIG_DIR` as that folder for Code launches on the door only (absolute path or `~/…`). Use it when Desktop inherits a `CLAUDE_CONFIG_DIR` meant for another provider, such as an organization's managed folder. Never edit `desktop-launch` by hand: splice rewrites it whole on every lay. **Run `splice restart`** (or `splice launch claude-desktop`) so the launcher is laid again, then reopen Desktop.
+- **Desktop seats' seatd group:** `[desktop] seat_group = "agents"` in `splice.toml` makes every `seatd-pipe` exec in `desktop-launch` carry `--group agents`, so new Code sessions' seats start in that seatd group and under its caps. Unset (the default) the launcher is unchanged. The name follows seatd's rule (lower-case letters, digits and `_` in runs joined by single dashes, at most 64 characters) or the daemon refuses to boot; a valid group seatd has no caps for is created without caps. `splice desktop on` lays the launcher again, with no Desktop restart: new sessions take the group, running ones stay where they started. `splice desktop wrapper --check` exits 1 while the laid launcher lacks the configured group.
+- **GPT scripts in Code sessions:** By default `desktop-launch` loads splice's `splice-scripts` mod into Code sessions on this machine's door and pre-approves its one tool, `mcp__splice-scripts__run`. A GPT script then runs as one tool call instead of being parked across requests; each call it makes still meets the session's own permissions. `[daemon] client_scripts = false` in `splice.toml` turns it off, for terminal sessions too, after `splice restart`; new sessions follow it, running ones stay as they started.
 - **Reasoning selector (`behavesAs` + `maxEffort`):** Desktop builds its reasoning picker from `inferenceModels` (`behavesAs` + `maxEffort`) rather than discovery's `thinking` field.
   - For non-Claude models with named effort levels, Splice sets `behavesAs` to the newest served Claude Opus model (falling back to built-in `claude-opus-4-8` when no Claude Opus is served) and `maxEffort` to the model's cap across `low`, `medium`, `high`, `xhigh`, `max`.
   - `maxEffort` is a ceiling over Desktop's ordered list and cannot represent gaps, `minimal`, or `ultra`; check `GET /door/v1/models` to verify exact provider levels.

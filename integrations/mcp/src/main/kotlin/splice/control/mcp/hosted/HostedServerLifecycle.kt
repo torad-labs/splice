@@ -1,7 +1,6 @@
 package splice.control.mcp.hosted
 
 import kotlinx.serialization.json.JsonObject
-import splice.client.mcp.McpServerSpec
 import splice.control.mcp.ChildReaped
 import splice.control.mcp.HostedServer
 import splice.control.mcp.McpChildWriter
@@ -12,6 +11,7 @@ import splice.control.mcp.McpProcessStop
 import splice.control.mcp.McpReplacementFence
 import splice.control.mcp.McpWriteFailureDrain
 import splice.control.mcp.McpWriteTarget
+import splice.core.mcp.McpServerSpec
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 
@@ -238,16 +238,13 @@ internal class HostedServerLifecycle(private val host: HostedServer) {
         }
     }
 
-    fun failPending(message: String, sessionId: String? = null) {
-        host.pending.entries
-            .filter { sessionId == null || it.value.sessionId == sessionId }
-            .map { it.key }
-            .forEach { id ->
-                host.pending.remove(id)?.let { slot ->
-                    host.reservations.remove(HostedClientCalls.RequestId(slot.sessionId, slot.clientId), slot)
-                    slot.fail(host.codec, message)
-                }
+    fun failPending(message: String) {
+        host.pending.keys.toList().forEach { id ->
+            host.pending.remove(id)?.let { slot ->
+                host.reservations.remove(HostedClientCalls.RequestId(slot.sessionId, slot.clientId), slot)
+                slot.fail(host.codec, message)
             }
+        }
     }
 
     fun enqueueIfOwned(child: Process, enqueue: NotificationEnqueue) = synchronized(host.stateLock) {

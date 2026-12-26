@@ -5,22 +5,19 @@
 package splice.provider.kimi
 
 import splice.core.auth.AuthDescription
-import splice.core.auth.CredentialFileIdentity
 import splice.core.auth.Credentials
 import splice.core.auth.INVALID_GRANT_REASON
-import splice.core.auth.InvalidGrantLatch
-import splice.core.auth.RefreshAttempt
-import splice.core.auth.RefreshCall
 import splice.core.auth.RefreshOutcome
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
+import splice.storage.auth.CredentialFileIdentity
+import splice.storage.auth.InvalidGrantLatch
 import splice.upstream.credentials.CredentialText
+import splice.upstream.credentials.RenewalPair
 import java.nio.file.Files
 import java.nio.file.Path
-
-private const val REFRESH_ERROR_SNIPPET = 160
 
 /** Parsed result of the kimi token-endpoint refresh POST; refresh_token rotation is mandatory. */
 public data class KimiRefreshedTokens(
@@ -42,8 +39,6 @@ internal class KimiAuthStore(
     private val clock: WallClock,
     private val synthesizeExpiry: SynthesizeExpiry,
     private val log: LogSink,
-    private val persist: PersistGranted,
-    private val refreshCall: RefreshCall<KimiRefreshedTokens>,
     // Audit, Nov 9, 2026: every read goes through the login's renewal (TokenRenewal.text).
     private val text: CredentialText,
 ) {
@@ -51,10 +46,6 @@ internal class KimiAuthStore(
 
     internal fun interface SynthesizeExpiry {
         operator fun invoke(mtimeMs: Long): Long
-    }
-
-    internal fun interface PersistGranted {
-        operator fun invoke(tokens: KimiRefreshedTokens): RefreshOutcome
     }
 
     @Volatile
@@ -79,8 +70,6 @@ internal class KimiAuthStore(
             "Snapshot(access=<redacted>, refresh=${if (refresh == null) "null" else "<redacted>"}, " +
                 "expiresAtS=$expiresAtS, expiresInS=$expiresInS)"
     }
-
-    internal fun cachedAccess(): String? = cache?.snapshot?.access
 
     internal fun clearCache() {
         cache = null
@@ -109,16 +98,15 @@ internal class KimiAuthStore(
         null
     }
 
-    internal fun peerRotation(priorAccess: String?, snap: Snapshot?): RefreshOutcome? {
-        if (priorAccess == null || snap == null) return null
-        if (snap.access == priorAccess) return null
-        // Contended-window stat, same as the grok/codex twins: a peer can replace the file between
-        // the read that produced [snap] and this one. Unguarded, an IOException escaped
-        // refreshLocked() as a crash while every other failure there degrades to an outcome.
-        // DR-148: the size stat joins the mtime stat INSIDE the same guard, and the whole Cache is
-        // built in here — the codex twin's shape. Two stats in the contended window are two chances
-        // to throw, and DR-145 is the standing lesson that a second unguarded call in this exact
-        // ladder escapes refreshLocked() as a crash.
+    internal fun renewalPair(
+        persist: RenewalPair.PersistGrant<KimiRefreshedTokens>,
+    ): RenewalPair<KimiRefreshedTokens>? {
+        val snap = oauth.parseSnapshot(authPath, synthesizeExpiry, text) ?: return null
+        return RenewalPair(snap.access, snap.refresh, adopt = { adopt(snap) }, persist = persist)
+    }
+
+    private fun adopt(snap: Snapshot): RefreshOutcome.Refreshed? {
+        // A peer can replace the file between the read and either stat. Cache only a complete snapshot.
         return Cancellables.runCatchingCancellable {
             val mtime = Files.getLastModifiedTime(authPath).toMillis()
             Cache(snap, mtime, clock(), Files.size(authPath))
@@ -136,52 +124,6 @@ internal class KimiAuthStore(
                     Credentials.ApiKey(key = fresh.snapshot.access, header = "x-api-key", prefix = ""),
                 )
             }
-    }
-
-    internal suspend fun refreshLocked(priorAccess: String?): RefreshOutcome {
-        val snap = Cancellables.runCatchingCancellable { oauth.parseSnapshot(authPath, synthesizeExpiry, text) }
-            .getOrElse { return RefreshOutcome.ReadFailed(it) }
-        peerRotation(priorAccess, snap)?.let { return it }
-        val refreshToken = snap?.refresh
-        return if (refreshToken == null) {
-            RefreshOutcome.NoRefreshToken
-        } else {
-            exchangeRefreshToken(refreshToken, snap.access)
-        }
-    }
-
-    private suspend fun exchangeRefreshToken(refreshToken: String, usedAccess: String?): RefreshOutcome {
-        val attempt = Cancellables.runCatchingCancellable { refreshCall(refreshToken) }
-            .getOrElse { return RefreshOutcome.TransportFailed(it) }
-        return when (attempt) {
-            is RefreshAttempt.Granted -> persist(attempt.tokens)
-            is RefreshAttempt.InvalidGrant -> rejectedOrAdopted(refreshToken, usedAccess, INVALID_GRANT_REASON)
-            is RefreshAttempt.Denied -> rejectedOrAdopted(refreshToken, usedAccess, attempt.detail)
-            // No verdict on the token, so no confirming re-read: the turn's engine asks again later.
-            is RefreshAttempt.Unavailable -> RefreshOutcome.Unavailable(attempt.detail)
-        }
-    }
-
-    // G1, the confirming re-read: an endpoint rejection MIGHT be a stale-token race. When the credential file now
-    // holds a DIFFERENT refresh token, a peer (the kimi CLI, which takes no splice lock) rotated it while our POST
-    // was in flight, and its pair is fresh: it is adopted as the current credential and nothing is posted. Posting
-    // the peer's refresh token once, as this did until Nov 10, 2026, spent the token the kimi CLI had just been
-    // issued and could sign the CLI out. The adopted access token is served as it is and renewed later by the usual
-    // rules (its proactive window, or a 401 naming that exact token). One POST per renewal, whatever the race.
-    private fun rejectedOrAdopted(usedRefreshToken: String, usedAccess: String?, reason: String): RefreshOutcome {
-        // When the reread FAILS, the rejection is unconfirmed: surface the read failure in the reason (codex
-        // twin parity) — the composite string also keeps the invalid_grant latch from arming on it.
-        val reread = Cancellables.runCatchingCancellable { oauth.parseSnapshot(authPath, synthesizeExpiry, text) }
-        val rereadFailure = reread.exceptionOrNull()
-        if (rereadFailure != null) {
-            val detail = SafeFailureText.render(rereadFailure).take(REFRESH_ERROR_SNIPPET)
-            return RefreshOutcome.Rejected("$reason; credential reread failed: $detail")
-        }
-        val snap = reread.getOrThrow()
-        val newToken = snap?.refresh
-        if (newToken == null || newToken == usedRefreshToken) return RefreshOutcome.Rejected(reason)
-        return peerRotation(usedAccess, snap)
-            ?: RefreshOutcome.Rejected("$reason; the credential file changed during the renewal")
     }
 
     internal fun describe(identity: CredentialFileIdentity?, latch: InvalidGrantLatch): AuthDescription {

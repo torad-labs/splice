@@ -1,9 +1,9 @@
 package splice.app.provider.codex
 
 import splice.codemode.NativeCodeModeRuntime
+import splice.codemode.bridge.CodeModeRuntimes
 import splice.codemode.host.PoolLimits
 import splice.codemode.nativehost.NativeHostArtifact
-import splice.provider.codex.CodeModeRuntimes
 import splice.upstream.codemode.CodeModeRuntime
 import splice.upstream.codemode.availability.CODE_MODE_HOST_DISABLED
 import splice.upstream.codemode.availability.CodeModeAvailability
@@ -14,9 +14,9 @@ internal class CodeModeNativeRuntimes(
     private val enabled: Boolean,
     private val limits: PoolLimits,
     private val cellHeapMb: Int,
+    private val performance: splice.usage.observability.PerfTelemetry? = null,
 ) : CodeModeRuntimes {
     private val artifact = NativeHostArtifact()
-    internal var performance: splice.app.observability.PerfTelemetry? = null
 
     override fun availability(): CodeModeAvailability = if (enabled) {
         artifact.availability()

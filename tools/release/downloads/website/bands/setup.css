@@ -163,21 +163,16 @@
    --t-snap (240 ms), 40 ms apart; each terminal line fades in over --t-hover (140 ms), 14 ms apart from 140 ms. The last line lands by 364 ms, inside the
    420 ms ceiling. A step opens the same way from 0 ms, over --t-snap (setup.js adds is-opening to the panel and is-fresh to the steps that changed),
    and its number turns to a tick and its rim eases over --t-snap. Only what enters moves, and the band keeps its height, so nothing below it shifts.
-   is-seen is added once and never removed, so scrolling back does not replay it. Until then the parts wait low and ghosted, under pg-js, so a visitor
-   without scripts or who asks for less motion sees everything at rest. */
-@keyframes su-rise { from { opacity: .28; transform: translateY(1.4rem); } }
-@keyframes su-open { from { opacity: .28; transform: translateY(.8rem); } }
+   is-seen is added once and never removed, so scrolling back does not replay it. Text stays legible before and during the entrance. */
+@keyframes su-rise { from { transform: translateY(1.4rem); } }
+@keyframes su-open { from { transform: translateY(.8rem); } }
 @keyframes su-fill { from { transform: scaleX(0); } }
-@keyframes su-line { from { opacity: 0; transform: translateY(.4rem); } }
+@keyframes su-line { from { transform: translateY(.4rem); } }
 @keyframes su-tick { from { opacity: 0; transform: scale(.6); } }
 @keyframes su-numout { from { opacity: 1; transform: none; } }
 @keyframes su-sel { from { background-color: transparent; color: var(--text-mute); box-shadow: inset 0 0 0 .1rem transparent; } }
 @keyframes su-selsock { from { background-color: var(--socket); color: var(--socket-ink); } }
 @media (prefers-reduced-motion: no-preference) {
-  .pg-js .su-hd:not(.is-seen) .su-p, .pg-js .su-win:not(.is-seen) .su-p { opacity: .28; transform: translateY(1.4rem); }
-  .pg-js .su-win:not(.is-seen) .su-q { opacity: .28; transform: translateY(.8rem); }
-  .pg-js .su-win:not(.is-seen) .su-tl { opacity: 0; }
-  .pg-js .su-win:not(.is-seen) .su-dl .bar > b { transform: scaleX(0); transform-origin: left center; }
   .su-hd.is-seen, .su-win.is-seen { --su-d: 100ms; }
   .su-panel.is-opening { --su-d: 0ms; }
   .su-hd.is-seen .su-p, .su-win.is-seen .su-p { animation: su-rise var(--t-pop) var(--e-out) calc(var(--i) * 40ms) backwards; }
@@ -215,6 +210,7 @@
 /* on a phone the three steps stand one under another, all open, each under its own numbered name, as More's tabs become a list there: a
    step taller than the screen would scroll its switch away, and a shorter one would stand in a frame cut for Sign in's five providers */
 @container pg (max-width: 640px) {
+  .su-win .su-r { display: none; }
   .switch.su-steps, .su-stage { display: contents; }
   .su-win .su-panel { visibility: visible; opacity: 1; pointer-events: auto; }
   .su-steps .su-st:nth-child(1) { order: 1; } .su-stage .su-panel:nth-child(1) { order: 2; }

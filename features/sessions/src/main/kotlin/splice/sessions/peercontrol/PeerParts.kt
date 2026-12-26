@@ -1,0 +1,156 @@
+package splice.sessions.peercontrol
+
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.response.header
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import splice.core.harness.HarnessCatalog
+import splice.core.util.LogSink
+import splice.http.JsonReply
+import splice.sessions.note.PeerTarget
+import splice.sessions.peer.store.PeerConfig
+import splice.sessions.peer.store.PeerOutbox
+import splice.sessions.peer.store.PeerSnapshot
+import splice.sessions.peer.store.PeerStore
+import splice.sessions.peer.store.PeerSubmission
+import splice.sessions.peer.store.SendOutcome
+import splice.sessions.registry.SessionRecord
+import splice.sessions.registry.SessionSource
+import splice.share.client.RemotePeer
+
+internal const val PEER_NAME_PARAM: String = "name"
+internal const val NO_PEER: String = "no peer has that name"
+internal const val PEER_MAIL_UNWIRED: String = "peer messaging is not available in this build"
+internal const val HELPER_NOT_RUNNING: String = "this peer's helper is not running"
+
+// why: the status a send that never reached its target answers with, here and from another machine, which a sender
+// reads to record the send as failed rather than refused.
+internal const val UNAVAILABLE_STATUS: String = "unavailable"
+
+// why: spec 1.1 and 3.4, the text cap after defusing; a route refuses a longer raw text with 413 before it is built.
+// The same for a send from here and one from another machine.
+private const val SEND_TEXT_MAX_BYTES: Int = 32_768
+
+/** Shared view of the peer store and the optional local services. */
+public data class PeerParts(
+    public val store: PeerStore,
+    public val registry: SessionSource,
+    public val outbox: PeerOutbox?,
+    public val services: PeerServiceSource,
+    public val log: LogSink,
+    private val catalog: HarnessCatalog? = null,
+    public val seatd: SeatdPeerBridge? = null,
+) {
+    internal fun registeredSeat(snapshot: PeerSnapshot, peer: PeerConfig, seats: List<SeatdSeat>): SeatdSeat? =
+        seatd?.matchSeat(
+            seats,
+            peer.name,
+            snapshot.nativeOwners[peer.name]?.pid,
+            peer.sessionId,
+            snapshot.labels[peer.name]?.seat,
+        )
+
+    internal val harnesses: HarnessCatalog get() = catalog ?: services.services().harnesses
+    internal val helpers: PeerHelpers? get() = services.services().helpers
+    internal val mail: PeerMail? get() = services.services().mail
+}
+
+/** One route's answer: its status, its JSON body, and the `Retry-After` seconds a 429 carries. */
+internal data class PeerAnswer(val status: HttpStatusCode, val body: JsonObject, val retryAfter: Long? = null) {
+    suspend fun send(call: ApplicationCall) {
+        retryAfter?.let { call.response.header(HttpHeaders.RetryAfter, it.toString()) }
+        JsonReply(status, body.toString()).send(call)
+    }
+}
+
+/** The answers both route families share. */
+internal object PeerReplies {
+    fun refuse(status: HttpStatusCode, reason: String, retryAfter: Long? = null): PeerAnswer =
+        PeerAnswer(status, buildJsonObject { put("error", reason) }, retryAfter)
+
+    fun unavailable(status: HttpStatusCode, reason: String): PeerAnswer =
+        PeerAnswer(
+            status,
+            buildJsonObject {
+                put("status", UNAVAILABLE_STATUS)
+                put("reason", reason)
+                put("error", reason)
+            },
+        )
+
+    fun ok(status: HttpStatusCode, body: JsonObject): PeerAnswer = PeerAnswer(status, body)
+
+    /** A plain name [to] that sessions on more than one of the owner's machines answer to: 409, with each one's
+     *  address to send to instead (for two plain sessions of one name on one machine, each one's session id there). */
+    fun choices(to: String, found: List<RemotePeer>): PeerAnswer {
+        val repeated = found.groupingBy { it.address }.eachCount()
+        val addresses = found.map { peer -> if ((repeated[peer.address] ?: 0) > 1) peer.idAddress else peer.address }
+            .distinct()
+            .sorted()
+        return PeerAnswer(
+            HttpStatusCode.Conflict,
+            buildJsonObject {
+                put(
+                    "error",
+                    "'$to' is the name of a session on more than one of your machines; send to one of " +
+                        addresses.joinToString(", "),
+                )
+                putJsonArray("choices") { addresses.forEach { add(JsonPrimitive(it)) } }
+            },
+        )
+    }
+
+    fun string(body: JsonObject?, key: String): String? =
+        (body?.get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    /** Why [text] may not be sent, or null when it may: never blank, at most [SEND_TEXT_MAX_BYTES] in UTF-8. */
+    fun textRefusal(text: String): PeerAnswer? = when {
+        text.isBlank() -> refuse(HttpStatusCode.BadRequest, "the text is empty")
+        text.toByteArray(Charsets.UTF_8).size > SEND_TEXT_MAX_BYTES ->
+            refuse(HttpStatusCode.PayloadTooLarge, "a text is at most $SEND_TEXT_MAX_BYTES bytes")
+        else -> null
+    }
+
+    /** A target that is not one running session alone on its socket, answered with the resolver's reason. The one
+     *  session a send may go to is delivered to, never answered here; it is said as a conflict should it come. */
+    fun unresolved(target: PeerTarget): PeerAnswer = when (target) {
+        is PeerTarget.One -> refuse(HttpStatusCode.Conflict, "the target is one session, to be delivered to")
+        is PeerTarget.None -> unavailable(HttpStatusCode.NotFound, target.reason)
+        is PeerTarget.Ambiguous -> refuse(HttpStatusCode.Conflict, target.reason)
+        is PeerTarget.NotRunning -> unavailable(HttpStatusCode.Conflict, target.reason)
+        is PeerTarget.NoSocket -> unavailable(HttpStatusCode.Conflict, target.reason)
+        is PeerTarget.SharedSocket -> unavailable(HttpStatusCode.Conflict, target.reason)
+    }
+
+    /** What a delivery to [target] came to, as a send answers it: 200 delivered, 202 accepted or queued, or why not. */
+    fun delivered(outcome: SendOutcome, target: SessionRecord): PeerAnswer = when (outcome) {
+        is SendOutcome.Submitted -> {
+            val status = if (outcome.submission == PeerSubmission.DELIVERED) {
+                HttpStatusCode.OK
+            } else {
+                HttpStatusCode.Accepted
+            }
+            ok(status, sent(outcome.msgId, target.name, target.sessionId, outcome.submission.wire))
+        }
+        is SendOutcome.Refused -> unavailable(HttpStatusCode.fromValue(outcome.httpStatus), outcome.reason)
+        is SendOutcome.Failed -> unavailable(HttpStatusCode.BadGateway, outcome.reason)
+    }
+
+    /** A send's answer: its id, how far it got, and the session it went to; [repeat] for an id's send answered again. */
+    fun sent(msgId: String, name: String?, sessionId: String?, status: String, repeat: Boolean = false): JsonObject =
+        buildJsonObject {
+            put("msgId", msgId)
+            put("status", status)
+            putJsonObject("to") {
+                put("name", name)
+                put("sessionId", sessionId)
+            }
+            if (repeat) put("repeat", true)
+        }
+}

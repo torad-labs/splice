@@ -5,7 +5,7 @@ package splice.head.pipeline
 
 import splice.core.turn.TurnMeta
 import splice.core.turn.TurnOutcome
-import splice.head.reasoning.Mirror
+import splice.head.Mirror
 import splice.upstream.sse.WireSink
 
 internal class StreamHonesty(private val mirrorReasoning: Boolean) {

@@ -6,7 +6,7 @@
 // accounts-restored and account-labels' Accounts case, which pinned the old page's cards.)
 import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
-import { launch, servedFamilies, stub, type Stub } from "./deck-stub.ts";
+import { launch, provider, served, servedFamilies, stub, type Stub } from "./deck-stub.ts";
 
 const HOUR = 3_600_000, NOW = Date.now(), sec = (ms: number) => Math.floor(ms / 1000);
 const login = (label: string, name: string, email: string, over: Record<string, unknown> = {}) => ({
@@ -19,13 +19,18 @@ const login = (label: string, name: string, email: string, over: Record<string, 
 });
 const ROWS = [
   login("harbor", "Harbor work", "harbor@made-up.invalid", { selected: true }),
-  login("dock", "Dock home", "dock@made-up.invalid", { ref: "d0c4" }),
+  login("dock", "Dock home", "dock@made-up.invalid", { ref: "d0c4fe01" }),
   login("pier", "Pier spare", "pier@made-up.invalid", { seven_day_used_percent: 100 }),
   login("quay", "Quay old", "quay@made-up.invalid", { credential_present: false, last_read_failure: { reason: "signed_out", at_epoch_seconds: sec(NOW - HOUR) } }),
 ];
 // this hour, which is today wherever the browser is (bun test runs in UTC, the browser in the machine's zone)
 const thisHour = Math.floor(NOW / HOUR) * HOUR;
-let torn = false, refuseOrder = false;
+// the provider's hourly totals under its own key; a daemon that has just started answers with none and read_pending
+const hourly = (turns: number, over: Record<string, unknown> = {}) => ({
+  key: "anthropic", buckets: [{ hour: thisHour, turns, cost_usd: 1.25, plan_value_usd: 3 }], not_read_hours: [], ...over,
+});
+let today = hourly(7);
+let refuseOrder = false;
 
 let s: Stub;
 let browser: Browser;
@@ -35,10 +40,7 @@ beforeAll(async () => {
     "/api/accounts": { accounts: ROWS },
     "/api/auth/claude/order": () => ({ order: ["harbor", "dock", "pier", "quay"], effective_order: ["harbor", "dock", "pier", "quay"], next_target: "dock", following_target: "pier" }),
     "PUT /api/auth/claude/order": () => (refuseOrder ? Response.json({ error: "order is locked" }, { status: 409 }) : { ok: true }),
-    // today's requests on the provider's own key; a read that did not reach back to midnight comes back truncated
-    "/api/perf/turns": (u: URL) => ({
-      heads: u.searchParams.get("head") === "anthropic" ? [{ key: "anthropic", truncated: torn, rows: Array.from({ length: 7 }, (_, i) => ({ ts: thisHour + i * 1000, cost_usd: i ? 0.2 : 0.05, plan_value_usd: i ? 0.5 : 0 })) }] : [],
-    }),
+    "/api/economics": () => ({ heads: [today] }),
     "/api/sessions": { sessions: [] },
     "/api/keys": { keys: [] },
   });
@@ -65,6 +67,8 @@ test("the lanes stand in splice's order, named as splice names them, each with w
     await expect(lane(page, "Harbor work")).toContainText("serving now");
     await expect(lane(page, "Dock home")).toContainText("next up");
     await expect(lane(page, "Pier spare")).toContainText(/back \w{3} /);
+    const meterFill = (name: string) => lane(page, name).locator(".fig .meter i").first().evaluate((el) => getComputedStyle(el).backgroundColor);
+    bunExpect(await meterFill("Pier spare")).toBe(await meterFill("Harbor work"));
     await expect(lane(page, "Quay old")).toContainText(/sign in/i);
     await expect(page.locator("#serving")).toContainText("harbor@made-up.invalid");
     await lane(page, "Dock home").locator(".mark .nm").click();
@@ -111,10 +115,38 @@ test("Rename names a login by its ref where it has one, and where it is kept whe
       await page.keyboard.type(to);
       await page.keyboard.press("Enter");
     }
-    await expect.poll(() => sent("PUT", "/api/accounts/names/d0c4").map((c) => c.body)).toEqual([{ name: "Dock away" }]);
+    await expect.poll(() => sent("PUT", "/api/accounts/names/d0c4fe01").map((c) => c.body)).toEqual([{ name: "Dock away" }]);
     await expect.poll(() => sent("PATCH", "/api/auth/claude/accounts/harbor").map((c) => [c.body, c.query.get("target_kind")]))
-      .toEqual([[{ label: "Harbor day" }, "pool"]]);
+      .toEqual([[{ name: "Harbor day" }, "pool"]]);
   } finally {
+    await page.close();
+  }
+}, 30_000);
+
+test("background roster reads do not submit or discard a draft; an intentional save survives reload", async () => {
+  const route = "PUT /api/accounts/names/d0c4fe01";
+  let name = "Dock home";
+  const original = s.answers["/api/accounts"];
+  s.answers["/api/accounts"] = () => ({ accounts: ROWS.map(r => r.ref ? { ...r, display_name: name } : r) });
+  s.answers[route] = (_: URL, body: { name: string }) => { name = body.name; return {}; };
+  const page = await at();
+  try {
+    await lane(page, name).locator('[data-act="menu"]').click();
+    await page.getByRole("menuitem", { name: "Rename" }).click();
+    await page.keyboard.type("Work");
+    const refresh = page.waitForResponse(r => r.url().endsWith("/api/accounts"));
+    await page.evaluate(() => dispatchEvent(new Event("splice:signed-in")));
+    await (await refresh).finished();
+    await page.keyboard.type(" Team");
+    await expect(page.locator('[contenteditable="true"]')).toHaveText("Work Team");
+    bunExpect(name).toBe("Dock home");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => name).toBe("Work Team");
+    await page.reload();
+    await expect(lane(page, "Work Team")).toBeVisible();
+  } finally {
+    s.answers["/api/accounts"] = original;
+    delete s.answers[route];
     await page.close();
   }
 }, 30_000);
@@ -134,20 +166,103 @@ test("Sign out signs the login out on its one press", async () => {
   }
 }, 30_000);
 
-// Nov 21, 2026: the page's words for a day splice read only in part are "Part of today's history could not be read";
-// this test still looked for "Not read", which the page stopped saying before the lane was merged. Nov 30, 2026: today
-// is read from the provider's requests (/api/perf/turns by its key), which /api/economics never kept.
-test("today on Claude counts the day's requests, and says part of the day could not be read when splice could not read an hour", async () => {
-  let page = await at();
+test("remove a saved Claude login without a head by its provider and stable label, or cancel", async () => {
+  const saved = login("work", "Work", "work@made-up.invalid", {
+    heads: [], account_labels: {}, gateway_labels: { anthropic: "work" }, kind: "claude-account",
+  });
+  const route = "/api/auth/anthropic/accounts/work";
+  let accounts = [saved];
+  const on = stub({
+    ...served(provider("anthropic", "Claude", "anthropic", [], { auth_kind: "client" })),
+    "/api/accounts": () => ({ accounts }),
+    ["DELETE " + route]: () => { accounts = []; return {}; },
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   try {
-    await expect(page.locator("#today .big")).toHaveText("7");
-    await page.close();
-    torn = true;
-    page = await at();
-    await expect(page.locator("#today .big")).toHaveText("—");
-    await expect(page.locator("#today")).toContainText("history could not be read");
+    await page.goto(on.url + "/accounts.html");
+    await lane(page, "Work").locator(".mark .nm").click();
+    const glass = page.locator(".lens:not([hidden])");
+    const start = glass.getByRole("button", { name: "Remove from Splice" });
+    await start.click();
+    await expect(glass).toContainText("copy of this login");
+    await glass.getByRole("button", { name: "Cancel" }).click();
+    bunExpect(on.calls.some(c => c.method === "DELETE")).toBe(false);
+    await start.click();
+    await glass.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(lane(page, "Work")).toHaveCount(0);
+    bunExpect(on.calls.filter(c => c.method === "DELETE").map(c => [c.path, c.query.toString()]))
+      .toEqual([[route, "target_kind=pool&target_id=work"]]);
   } finally {
-    torn = false;
     await page.close();
+    on.stop();
   }
 }, 30_000);
+
+// A door session is on no head, so splice names the provider its login is listed under beside the login (account_provider).
+test("a session on the door counts on the login that serves it, listed under its provider", async () => {
+  const on = stub({
+    ...s.answers,
+    ...servedFamilies([
+      { key: "claude", family: "anthropic", authKind: "client", models: [["made-up-1", "Made up 1"]] },
+      { key: "codex", family: "openai", provider: "codex", authKind: "codex-oauth", models: [["made-up-2", "Made up 2"]] },
+    ]),
+    "/api/accounts": { accounts: [...ROWS, {
+      provider: "codex", heads: [], gateway_labels: { codex: "primary" }, account_labels: {}, kind: "codex-oauth", label: null,
+      display_name: "Quill login", email: "quill@made-up.invalid", ref: null, credential_present: true, available: true, selected: true,
+    }] },
+    "/api/sessions": { sessions: [{ session_id: "s-door", name: "tide-reader", head: "door", route: "door", account: "primary", account_provider: "codex", availability: "live" }] },
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  try {
+    await page.goto(`${on.url}/accounts.html`);
+    await page.locator(".rail-r .acct", { hasText: "Quill login" }).click({ timeout: 10_000 });
+    const glass = page.locator(".lens:not([hidden])");
+    await expect(glass).toContainText("Sessions on it · 1");
+    await expect(glass).toContainText("tide-reader");
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 30_000);
+
+// Nov 21, 2026: the page's words for a day splice read only in part are "Part of today's history could not be read";
+// this test still looked for "Not read", which the page stopped saying before the lane was merged. Dec 24, 2026: today is
+// the daemon's hourly totals (/api/economics, which has kept them per provider since Nov 30). The page counted the rows of
+// /api/perf/turns, which answers 2,000 at most, so a busier day read as a day that could not be read.
+// Dec 25, 2026: the chart under the figure drew the hours splice had not read as hours without a request.
+test("today on Claude is the whole day however busy, and says when splice is still reading it or could not read an hour", async () => {
+  try {
+    for (const [answer, figure, words] of [
+      [hourly(7), "7", "$1.25 spent"],
+      [hourly(12_957), "12,957", "$1.25 spent"],
+      [hourly(7, { not_read_hours: [thisHour] }), "—", "history could not be read"],
+      [hourly(0, { buckets: [], read_pending: true, unavailable: "Reading saved request history." }), "—", "still loading"],
+    ] as const) {
+      today = answer;
+      const page = await at();
+      try {
+        await expect(page.locator("#today .big")).toHaveText(figure);
+        await expect(page.locator("#today")).toContainText(words);
+        const chart = page.locator("#today").getByRole("img", { name: "Requests by hour" }), counted = chart.locator("i:not(.is-unread)");
+        if (figure === "—") {
+          await expect(chart).toHaveAttribute("aria-label", /read/);
+          bunExpect(await counted.evaluateAll((bars) => bars.filter((b) => b.getBoundingClientRect().height > 2).length)).toBe(0);
+        } else {
+          await expect(chart).toHaveAttribute("aria-label", "Requests by hour");
+          await expect(counted.last()).toHaveAttribute("style", /--v: 1/);
+        }
+        if ("read_pending" in answer) {
+          // the page asks again by itself and draws the day once splice has read it
+          today = hourly(7);
+          await expect(page.locator("#today .big")).toHaveText("7", { timeout: 10_000 });
+          await expect(page.locator("#today")).toContainText("$1.25 spent");
+          await expect(counted.last()).toHaveAttribute("style", /--v: 1/);
+        }
+      } finally {
+        await page.close();
+      }
+    }
+  } finally {
+    today = hourly(7);
+  }
+}, 60_000);

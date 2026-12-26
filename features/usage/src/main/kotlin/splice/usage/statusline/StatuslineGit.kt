@@ -7,12 +7,13 @@ package splice.usage.statusline
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.storage.process.ProcessRequest
+import splice.storage.process.ProcessRunner
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.nio.file.Paths
-import java.util.concurrent.TimeUnit
 
 /**
  * Resolves the git branch for a client-supplied working directory, only where that directory is
@@ -100,15 +101,8 @@ internal class StatuslineGit(
     // segment, which is the designed empty-string fallback: a statusline must not fail because a
     // repository is odd. Only the I/O failure of starting or reading the process is that answer.
     private fun gitBranch(cwd: String): String = try {
-        val process = ProcessBuilder("git", "-C", cwd, "branch", "--show-current")
-            .redirectErrorStream(false)
-            .start()
-        if (process.waitFor(GIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
-            process.inputStream.readBytes().decodeToString().trim()
-        } else {
-            process.destroyForcibly()
-            ""
-        }
+        val request = ProcessRequest(listOf("git", "-C", cwd, "branch", "--show-current"), GIT_TIMEOUT_MS)
+        ProcessRunner().run(request).exitOrThrow()?.stdout.orEmpty().trim()
     } catch (failure: IOException) {
         HandledFailures.record("statusline_git.branch", failure, LogSink {})
         ""

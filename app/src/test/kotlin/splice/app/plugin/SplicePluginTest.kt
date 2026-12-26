@@ -12,8 +12,16 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
+import splice.launch.plugin.PluginLayResult
+import splice.launch.plugin.PluginRetireResult
+import splice.launch.plugin.PluginTargetState
+import splice.launch.plugin.SplicePlugin
 import java.nio.file.Files
 import java.nio.file.Path
+
+// The installed plugin must retain these wire markers even if implementation constants change.
+private const val SPLICE_PLUGIN_MARKER = ".splice-managed"
+internal const val SPLICE_PLUGIN_SENTINEL = "<!-- splice-managed: splice-plugin -->"
 
 class SplicePluginTest {
     private val plugin = SplicePlugin()
@@ -72,8 +80,8 @@ class SplicePluginTest {
         assertEquals(Files.readString(contractPath), bundledContract)
 
         val policyPath = listOf(
-            Path.of("src/main/resources/claude-code-desktop-policy/ccd-policy.json"),
-            Path.of("app/src/main/resources/claude-code-desktop-policy/ccd-policy.json"),
+            Path.of("../features/desktop/src/main/resources/claude-code-desktop-policy/ccd-policy.json"),
+            Path.of("features/desktop/src/main/resources/claude-code-desktop-policy/ccd-policy.json"),
         ).first { Files.isRegularFile(it) }
         val bundledPolicy = requireNotNull(
             loader.getResourceAsStream("splice/plugin/skills/splice-desktop-policy/references/ccd-policy.json"),

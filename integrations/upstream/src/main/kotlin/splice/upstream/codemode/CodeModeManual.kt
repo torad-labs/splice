@@ -13,7 +13,7 @@ public object CodeModeManual {
     /** codex-rs protocol DEFAULT_FUNCTION_NAMESPACE: a tool in it is a plain function, named without a prefix. */
     public const val DEFAULT_FUNCTION_NAMESPACE: String = "functions"
 
-    // why: Codex's configured foreground exec budget, codex-rs/core/src/config/mod.rs:1206 at rust-v0.164.0. A head's
+    // why: Codex's configured foreground exec budget, codex-rs/core/src/config/mod.rs:1314 at rust-v0.179.0. A head's
     // own value comes from its codeModeDefaultExecYieldTimeMs knob; this is the fallback where none is passed.
     public const val DEFAULT_EXEC_YIELD_TIME_MS: Long = 30_000L
 
@@ -113,7 +113,7 @@ public object CodeModeManual {
     )
 
     /** Runtime catalogs carry augmented descriptions, then drop schemas already rendered into them. */
-    public fun prepare(tools: List<NestedTool>, toolDescriptionFirst: Boolean = false): List<NestedTool> = tools
+    public fun prepare(tools: List<NestedTool>, toolDescriptionFirst: Boolean = true): List<NestedTool> = tools
         .filter { it.codeModeName != TOOL_NAME && it.codeModeName != "wait" }
         .map { tool ->
             val description = CodeModeSamples.withNamespace(tool, toolDescriptionFirst)

@@ -1,0 +1,36 @@
+/* desktop (prefix dk-): turning Claude Desktop onto your plans as four steps, beside a drawn model picker that moves through
+   the models a person connected. The picker is a picture of a list, with example models; its highlight walks the list while the
+   band is on screen, and rests on the first row under reduced motion. */
+.dk-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--pg-sp-6) var(--pg-cg); margin-top: var(--pg-sp-5); }
+@container pg (min-width: 1000px) { .dk-grid { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); align-items: start; } }
+.dk-steps { counter-reset: dk; display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--rule); }
+.dk-step { display: grid; grid-template-columns: 3rem minmax(0, 1fr); gap: var(--pg-sp-3); padding-block: var(--pg-sp-4); border-bottom: 1px solid var(--rule); }
+.dk-n { display: grid; place-items: center; inline-size: 2.25rem; block-size: 2.25rem; font: var(--weight-strong) var(--pg-t-2)/1 var(--font-mono); color: var(--ink-strong); background: var(--control-fill); border: 1px solid var(--boundary); border-radius: var(--corner-round); }
+.dk-body { min-width: 0; }
+.dk-body h3, .dk-note h3, .dk-give h3 { margin: 0; font: var(--weight-strong) var(--pg-t-4)/var(--leading-tight) var(--font-sans); letter-spacing: var(--track-title); color: var(--ink-strong); }
+.dk-body p, .dk-note p, .dk-give p { margin: var(--pg-sp-1) 0 0; font: var(--weight-book) var(--pg-t-3)/var(--leading-copy) var(--font-sans); color: var(--ink-quiet); text-wrap: pretty; }
+.dk-body p code { font-family: var(--font-mono); font-size: 0.86em; color: var(--ink-strong); padding: 0.1em 0.38em; background: var(--terminal-fill); border-radius: var(--corner-mark); }
+.dk-body .dk-cmd { display: flex; flex-wrap: wrap; align-items: center; gap: var(--pg-sp-2); margin-top: var(--pg-sp-3); }
+/* a command: the bench's screen, in mono, with its Copy beside it */
+.dk-cmd code { display: inline-flex; align-items: center; min-block-size: 2.75rem; padding: 0 var(--pg-sp-4); font: var(--weight-medium) var(--pg-t-2)/1 var(--font-mono); color: var(--bench-light); background: var(--bench-screen); border: 1px solid var(--die-line); border-radius: var(--corner-control); }
+.dk-cmd code::before { content: "$"; margin-right: 0.8em; color: var(--bench-copy); }
+.dk-copy { min-block-size: 2.75rem; padding-inline: var(--step-4); font: var(--weight-strong) var(--pg-t-1)/1 var(--font-sans); color: var(--ink-strong); background: none; border: 1px solid var(--boundary); border-radius: var(--corner-control); cursor: pointer; transition: background var(--time-answer) var(--ease-settle); }
+.dk-copy:hover { background: var(--selected-fill); }
+.dk-copy[hidden] { display: none; }
+.dk-side { display: grid; gap: var(--pg-sp-4); min-width: 0; }
+.dk-picker { margin: 0; padding: var(--pg-sp-3); color: var(--bench-light); background: var(--bench-screen); border: 1px solid var(--die-line); border-radius: var(--corner-panel); box-shadow: var(--shadow-lifted); }
+.dk-picker figcaption { margin-bottom: var(--pg-sp-2); font: var(--weight-medium) var(--pg-t-1)/1.3 var(--font-mono); color: var(--bench-copy); }
+.dk-models { display: grid; gap: 0.25rem; margin: 0; padding: 0; list-style: none; }
+.dk-models li { display: grid; grid-template-columns: 0.625rem minmax(0, 1fr) auto; align-items: center; gap: var(--pg-sp-2); padding: 0.7rem var(--pg-sp-3); font: var(--weight-medium) var(--pg-t-2)/1.2 var(--font-sans); border-radius: var(--corner-control); }
+.dk-models li i { inline-size: 0.5rem; block-size: 0.5rem; border-radius: var(--corner-round); background: var(--c); }
+.dk-models li em { font-style: normal; font-size: var(--pg-t-1); color: var(--bench-copy); }
+.dk-models li:first-child { background: color-mix(in oklab, var(--die-face) 14%, transparent); }
+.dk-note, .dk-give { padding: var(--pg-sp-3) var(--pg-sp-4); border-radius: var(--corner-surface); }
+.dk-note { background: var(--control-fill); border: 1px solid var(--rule); }
+/* what you give up is a Notice that waits for a decision: the ormolu edge and the words, not a blocking error */
+.dk-give { background: color-mix(in oklab, var(--pig-ormolu) 9%, var(--control-fill)); border: 1px solid color-mix(in oklab, var(--pig-ormolu) 40%, var(--rule)); border-inline-start: 4px solid var(--pig-ormolu); }
+@container pg (max-width: 640px) { .dk-step { grid-template-columns: 2.5rem minmax(0, 1fr); gap: var(--pg-sp-2); } }
+@media (prefers-reduced-motion: no-preference) {
+  .dk-models li { animation: dk-pick 10s steps(1) infinite; animation-delay: calc((5 - var(--k)) * -2s); }
+}
+@keyframes dk-pick { 0%, 20% { background: color-mix(in oklab, var(--die-face) 14%, transparent); } 20.01%, 100% { background: transparent; } }

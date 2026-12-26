@@ -1,10 +1,3 @@
-// NEW: the shared base for every openai-responses Provider (codex / grok / openai-platform),
-// extracted 2026-07-18 (craft review). buildTurn + streamTranslator were byte-identical across the
-// three providers — the exact "port the neighbor, copies drift (v29 lesson)" failure the codebase
-// legislates against, moved one layer up from the dialect. Subclasses now supply ONLY what genuinely
-// differs: their quirk profile, extraHeaders, and (grok) a per-turn header hook. The reasoning-policy
-// wiring — include-encrypted when shown, input-replay only on operator opt-in, emit redacted_thinking
-// on the stream — lives here ONCE.
 package splice.dialect.responses
 
 import splice.core.auth.Credentials
@@ -14,7 +7,9 @@ import splice.core.turn.ReasoningDisplay
 import splice.core.turn.TurnMeta
 import splice.core.util.DaemonLog
 import splice.core.util.LogSink
-import splice.dialect.responses.failure.ResponsesReplies
+import splice.dialect.responses.admission.ResponsesLeftOut
+import splice.dialect.responses.request.ResponsesDynamicToolChanges
+import splice.dialect.responses.request.ResponsesOutputSchema
 import splice.dialect.responses.request.ResponsesParts
 import splice.dialect.responses.stream.FoldConfig
 import splice.dialect.responses.usertext.ResponsesPlacements
@@ -23,11 +18,12 @@ import splice.dialect.responses.websocket.ResponsesWsSupport
 import splice.dialect.responses.websocket.WsExtraHeaders
 import splice.upstream.BuiltTurn
 import splice.upstream.FoldPolicy
-import splice.upstream.Provider
 import splice.upstream.ProviderIdentity
 import splice.upstream.ProviderTuning
 import splice.upstream.ReanchorPolicy
+import splice.upstream.RequestAdmission
 import splice.upstream.RequestPlacements
+import splice.upstream.RequestPlanner
 import splice.upstream.RequestRefusal
 import splice.upstream.StreamTranslator
 import splice.upstream.ToolNameShortener
@@ -55,7 +51,7 @@ public abstract class ResponsesProvider(
      *  here by every head: the base hands it to its parts while it is constructed, before a subclass's own property
      *  would be assigned, so an override read here was null and every such head failed to start. */
     final override val replies: Replies = Replies(ResponsesReplies),
-) : Provider,
+) : RequestPlanner,
     ProviderIdentity by tuning,
     // Where splice's own text goes in its requests: the compaction tail, the standing prompt, a capability's text.
     RequestPlacements by ResponsesPlacements() {
@@ -84,16 +80,44 @@ public abstract class ResponsesProvider(
      *  HERE, never on shared state. */
     protected open fun perTurnHeaders(meta: TurnMeta): Map<String, String> = emptyMap()
 
-    private val droppedFields = splice.dialect.responses.admission.ResponsesDroppedFields(log)
+    private val unknowns = ResponsesLeftOut(quirks)
 
-    override fun requestRefusal(body: AnthropicTurnBody): RequestRefusal? {
-        droppedFields.say(key, body.raw)
-        return splice.dialect.responses.request.ResponsesOutputSchema.refusal(body.typed, body.raw, quirks)
+    final override fun admitRequest(body: AnthropicTurnBody): RequestAdmission {
+        val source = body.typed
+        val availability = ResponsesDynamicToolChanges.availability(source)
+        return RequestAdmission(requestRefusal(body, availability)) { view, compact, sessionId ->
+            // Reference snapshots belong to the exact source blocks. An agent id or output cap can change
+            // without replacing either list; a rewritten history or catalog must be read on its own.
+            val same = view.typed.tools === source.tools && view.typed.messages === source.messages
+            buildResponsesTurn(view, compact, sessionId, availability.takeIf { same })
+        }
     }
 
-    override fun buildTurn(body: AnthropicTurnBody, compact: Boolean, sessionId: String?): BuiltTurn {
+    protected open fun requestRefusal(
+        body: AnthropicTurnBody,
+        availability: ResponsesDynamicToolChanges.Availability,
+    ): RequestRefusal? = ResponsesOutputSchema.refusal(body.typed, body.raw, quirks, availability)
+
+    final override fun leftOut(body: AnthropicTurnBody): List<String> = unknowns.of(body)
+
+    override fun buildTurn(body: AnthropicTurnBody, compact: Boolean, sessionId: String?): BuiltTurn =
+        buildResponsesTurn(body, compact, sessionId, availability = null)
+
+    /** Builds the base Responses turn, reusing a request-local [availability] snapshot when the caller already
+     *  computed it for the same source tools and messages. */
+    protected open fun buildResponsesTurn(
+        body: AnthropicTurnBody,
+        compact: Boolean,
+        sessionId: String?,
+        availability: ResponsesDynamicToolChanges.Availability?,
+    ): BuiltTurn {
         val capped = body.withOutputCap(OutputCap(catalog).of(catalog.stripSuffixes(body.typed.model)))
-        val built = parts.builder.build(capped.typed, capped.raw, parts.turnOptions.build(capped, compact, sessionId))
+        val built = parts.builder.build(
+            capped.typed,
+            capped.raw,
+            parts.turnOptions.build(capped, compact, sessionId),
+            availability,
+        )
         return BuiltTurn(
             built.req,
             built.meta,

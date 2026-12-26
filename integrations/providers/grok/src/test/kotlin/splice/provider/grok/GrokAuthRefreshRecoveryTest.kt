@@ -11,6 +11,7 @@
 // after, because a dropped case leaves detekt green and the suite green and shows up in nothing else.
 package splice.provider.grok
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshAttempt
+import splice.core.auth.RefreshOutcome
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -103,9 +105,55 @@ class GrokAuthRefreshRecoveryTest {
         assertNull(auth.describe().fields["refresh_latched"], "an adopted pair is not a dead login")
     }
 
-    // G1: a file whose refresh token changed but whose access token is still the one splice tried holds no
-    // fresh pair to adopt. The rejection stands, nothing more is posted, and the composite reason keeps the
-    // invalid_grant latch from arming on a rejection the race check could not confirm.
+    @Test
+    fun `only a confirmed invalid grant for the current pair stops renewal`(@TempDir dir: Path) = runTest {
+        val file = authFile(dir, access = "old", refresh = "R1")
+        var verdict: RefreshAttempt<GrokRefreshedTokens> = RefreshAttempt.Denied("invalid_grant")
+        val auth = GrokAuthProvider(authPath = file, authCacheMs = 30_000L, clock = { 1_000_000L }, refreshCall = {
+            if (it == "R1") {
+                authFile(dir, access = "peer", refresh = "R2")
+                RefreshAttempt.InvalidGrant("superseded")
+            } else {
+                verdict
+            }
+        })
+
+        assertEquals("peer", bearerToken(auth.refresh()))
+        assertNull(auth.describe().fields["refresh_latched"])
+        val denied = auth.exchange() as RefreshOutcome.Rejected
+        assertEquals(RefreshOutcome.Rejected.Kind.DENIED, denied.kind)
+        assertNull(auth.describe().fields["refresh_latched"], "a denial's wording is not proof of a dead token")
+
+        verdict = RefreshAttempt.InvalidGrant("revoked")
+        val refused = auth.exchange() as RefreshOutcome.Rejected
+        assertEquals(RefreshOutcome.Rejected.Kind.INVALID_GRANT, refused.kind)
+        assertEquals("invalid_grant", auth.describe().fields["refresh_latched"])
+        verdict = RefreshAttempt.Granted(GrokRefreshedTokens("unexpected", "R3", expiresIn = 21_600))
+        assertEquals(refused, auth.exchange(), "the rejected pair cannot be renewed until the file changes")
+    }
+
+    @Test
+    fun `a cancelled exchange leaves the current login available for renewal`(@TempDir dir: Path) = runTest {
+        val file = authFile(dir)
+        val original = Files.readString(file)
+        var cancelled = true
+        val auth = GrokAuthProvider(authPath = file, authCacheMs = 30_000L, clock = { 1_000_000L }, refreshCall = {
+            if (cancelled) throw CancellationException("exchange cancelled")
+            RefreshAttempt.Granted(GrokRefreshedTokens("renewed", "R2", expiresIn = 21_600))
+        })
+        try {
+            auth.exchange()
+            error("cancellation must reach the caller")
+        } catch (failure: CancellationException) {
+            assertEquals("exchange cancelled", failure.message)
+        }
+
+        assertEquals(original, Files.readString(file))
+        cancelled = false
+        assertEquals("renewed", bearerToken(auth.refresh()))
+    }
+
+    // A changed refresh token alone is not a fresh pair to adopt or a confirmed refusal of the new token.
     @Test
     fun `refresh rejected and the file changed only its refresh token - one POST, nothing adopted`(
         @TempDir dir: Path,
@@ -118,7 +166,8 @@ class GrokAuthRefreshRecoveryTest {
                 Files.writeString(file, """{"tokens":{"access_token":"acc","refresh_token":"R2"}}""")
                 RefreshAttempt.InvalidGrant("test-denied")
             })
-        assertNull(auth.refresh())
+        val unconfirmed = auth.exchange() as RefreshOutcome.Rejected
+        assertEquals(RefreshOutcome.Rejected.Kind.UNCONFIRMED, unconfirmed.kind)
         assertEquals(listOf("R1"), posted)
         assertNull(auth.describe().fields["refresh_latched"])
     }

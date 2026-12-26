@@ -2,8 +2,8 @@
 // version bump) is one command, `bun tools/release local [--jar PATH]`, that runs the sign-in check on the jar before it
 // installs it with install.sh, and a failing sign-in check refuses the install by name: nothing is installed. The jar
 // here is made up and `java` on PATH runs no daemon, so the sign-in check cannot pass on it; the install folders are
-// a throwaway HOME's. It drives the real sign-in check, so it runs on a Mac (`rig remote run --needs
-// system=Darwin/arm64 -- bun test <this file>`).
+// a throwaway HOME's. It drives the real sign-in check, so it runs on an Apple silicon Mac
+// (`bun test <this file>`).
 
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";

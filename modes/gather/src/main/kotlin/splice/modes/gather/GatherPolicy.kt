@@ -165,10 +165,10 @@ internal class GatherPolicy {
         }
     }
 
-    /** Resolves [candidate] and returns its canonical path ONLY when it lies strictly inside [root]. */
+    /** Resolves [candidate] and returns its canonical path ONLY when it lies strictly inside [root]. A link whose
+     *  target is missing is ordinary in a workspace: it is skipped. */
     fun confinedPath(root: Path, candidate: Path): Path? = try {
-        val real = candidate.toRealPath()
-        real.takeIf { it.startsWith(root) }
+        if (Files.notExists(candidate)) null else candidate.toRealPath().takeIf { it.startsWith(root) }
     } catch (failure: IOException) {
         HandledFailures.record("modes.gather.policy.confinedPathIo", failure)
         null

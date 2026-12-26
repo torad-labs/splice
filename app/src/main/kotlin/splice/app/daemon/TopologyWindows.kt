@@ -16,6 +16,13 @@
 // every other key equals boot's (Topology.withoutWindows). A window-only or comment-only edit leaves
 // nothing stale; any other edit reads stale until a restart, as before.
 //
+// THE GATEWAY'S PROVIDERS FOLLOW TOO (Dec 15, 2026). Only heads were attached, so the door, Claude Desktop's model
+// list and the published catalog (PublishedCatalog), which all read the providers the gateway serves, kept a provider's
+// boot windows until a restart, though `PUT /api/topology` answered a window-only edit with `restart_required: false`.
+// A served provider attaches under its config layer's key (`providers.<name>`). The published catalog follows through
+// its drift check (DesktopProviders.check, LineupDrift), which reads every served provider's catalog, and so this file,
+// on the credential beat and at each read, and publishes again when a window differs from the one it was built with.
+//
 // NEVER-BELOW-STATUS-QUO: a file that does not parse, a head whose new declaration fails catalogFor,
 // a head or provider no longer declared, and a local runtime that refuses a window all keep the
 // windows in force and say why in daemon.log, and that version does not become the running one. A
@@ -30,20 +37,23 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import splice.app.provider.LiveRosterCatalog
 import splice.app.provider.ProviderBuild
-import splice.app.provider.local.LocalProbeInputs
-import splice.app.provider.local.LocalRowsCheck
-import splice.core.compaction.CompactionInstructions
 import splice.core.model.LiveWindows
 import splice.core.model.ModelCatalog
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
+import splice.core.topology.SwitchedOff
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.diagnostics.probe.LocalProbeInputs
+import splice.diagnostics.probe.LocalRowsCheck
+import splice.storage.compaction.CompactionInstructions
+import splice.topology.HeldBack
 import splice.topology.TopologyLoader
+import splice.topology.TopologySnapshot
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
 import java.nio.file.Files
@@ -57,6 +67,10 @@ import java.util.concurrent.atomic.AtomicReference
  *  so a re-read resolves through exactly the knob remap and override boot applied. */
 internal fun interface HeadCatalogs {
     fun catalogFor(key: String, head: HeadConfig, provider: ProviderConfig, legacyKnobsGovern: Boolean): ModelCatalog
+
+    /** The catalog [build], the gateway's build of a provider, takes from [declared] (HeadBuildInputs.servedCatalog in
+     *  production); null once the file no longer declares the provider, and in a rig that serves none. */
+    fun servedCatalogFor(build: ProviderBuild, declared: Topology): ModelCatalog? = null
 }
 
 /** What a local runtime refuses in a head's new windows, one line per row; empty when it accepts them
@@ -85,10 +99,32 @@ internal class TopologyWindows(
     private val local: LocalWindowCheck = RuntimeWindowCheck(),
     /** Owned here, like AuthProbeLoop's: the local-runtime questions end with Daemon.stop ([close]). */
     private val scope: CoroutineScope = LifecycleScope(ProcessDispatchers().background()),
+    private val snapshot: TopologySnapshot? = path?.let { TopologySnapshot(it) },
+    private val compaction: CompactionInstructions? = null,
+    private val bootOff: List<SwitchedOff> = boot.off,
 ) : RunningTopology {
 
-    /** What one head booted with. */
-    private data class Head(val boot: ModelCatalog, val legacyKnobsGovern: Boolean, val local: Boolean)
+    /** What one head booted with, or with [served] set, the gateway's build of a provider. */
+    private data class Head(
+        val boot: ModelCatalog,
+        val legacyKnobsGovern: Boolean,
+        val local: Boolean,
+        val served: ProviderBuild? = null,
+    ) {
+        /** Its catalog as [declared] declares it, attached under [key]; null once the file no longer declares it. */
+        fun declaredIn(key: String, declared: Topology, catalogs: HeadCatalogs): ModelCatalog? {
+            if (served != null) return catalogs.servedCatalogFor(served, declared)
+            val headCfg = declared.heads[key] ?: return null
+            val provider = declared.providers[headCfg.provider]
+            return provider?.let { catalogs.catalogFor(key, headCfg, it, legacyKnobsGovern) }
+        }
+
+        /** The key a local runtime's key is read by and the provider it is asked on: a served provider's own, as its
+         *  build asked at boot, else the provider [declared] names for [key]'s head. */
+        fun runtimeIn(key: String, declared: Topology): Pair<String, ProviderConfig> =
+            served?.let { it.key to it.providerCfg }
+                ?: (key to declared.providers.getValue(declared.heads.getValue(key).provider))
+    }
 
     /** The file as last stat'ed; only a moved stamp re-reads the bytes. */
     private data class Stamp(val modified: FileTime, val size: Long)
@@ -109,14 +145,9 @@ internal class TopologyWindows(
         val candidate: Boolean = false,
     )
 
-    /** The daemon's one compaction resolver, handed each parsed [compaction] table so an edit serves the next
-     *  compaction (§7, Oct 12). Assigned by the daemon after construction; null in a rig. */
-    @Volatile
-    var compaction: CompactionInstructions? = null
-
     /** `[daemon] mcp_share` as the file says it now (MCP hub step 3); null while the file never said it. */
     @Volatile
-    private var share: Boolean? = boot.daemon.mcpShare
+    private var share: Boolean? = HeldBack(boot).daemon().mcpShare
 
     /** #525 (Nov 13, 2026): heads attach one by one, and the first serves while the last is still assembled.
      *  A re-read in between would publish to the heads attached so far and never reach the rest, so the daemon
@@ -132,10 +163,20 @@ internal class TopologyWindows(
     private val published = AtomicReference(Published(stamp = null, seen = bootDigest, running = bootDigest))
     private val refreshing = AtomicBoolean(false)
 
-    /** [ctx] with its catalog's windows following splice.toml from now on. */
-    fun attach(ctx: ProviderBuild, legacyKnobsGovern: Boolean): ProviderBuild {
-        heads[ctx.key] = Head(ctx.catalog, legacyKnobsGovern, ctx.providerCfg.isLocal)
-        return LiveRosterCatalog(ctx, LiveWindows { current(ctx.key) }).attached()
+    /** [ctx] with its catalog's windows following splice.toml from now on: its head's block, or for the gateway's build
+     *  of a provider, attached under [servedAs] (its config layer's key), that provider's table. */
+    fun attach(ctx: ProviderBuild, legacyKnobsGovern: Boolean, servedAs: String? = null): ProviderBuild {
+        val key = servedAs ?: ctx.key
+        heads[key] = Head(ctx.catalog, legacyKnobsGovern, ctx.providerCfg.isLocal, ctx.takeIf { servedAs != null })
+        return LiveRosterCatalog(ctx, LiveWindows { current(key) }).attached()
+    }
+
+    @Volatile
+    private var currentOff = bootOff
+
+    override fun off(): List<SwitchedOff> {
+        refresh()
+        return currentOff
     }
 
     override fun digest(): String {
@@ -194,7 +235,7 @@ internal class TopologyWindows(
             ?: return remember(stamp)
         val digest = TopologyLoader.sha256Hex(bytes)
         if (digest == published.get().seen) return remember(stamp)
-        val declared = Cancellables.runCatchingCancellable { TopologyLoader.parse(bytes.toString(Charsets.UTF_8)) }
+        val declared = Cancellables.runCatchingCancellable { checkNotNull(snapshot)(bytes.toString(Charsets.UTF_8)) }
             .onFailure {
                 log(
                     "[topology] splice.toml does not parse (${SafeFailureText.render(it)}); context windows " +
@@ -209,10 +250,13 @@ internal class TopologyWindows(
             }
             return
         }
-        share = declared.daemon.mcpShare
+        currentOff = bootOff.filterNot { it.inert } + declared.off.filter { it.inert }
+        share = HeldBack(declared).daemon().mcpShare
+        val broken = declared.switchedOff("compaction")
+        broken?.let { log("[topology] [compaction] unchanged: ${it.reason}\n") }
         // A table that breaks a rule leaves the rules in force and says why.
-        compaction?.let { rules ->
-            val reloaded = Cancellables.runCatchingCancellable { rules.reload(declared.compaction) }
+        compaction?.takeIf { broken == null }?.let { rules ->
+            val reloaded = Cancellables.runCatchingBestEffort { rules.reload(declared.compaction) }
             reloaded.exceptionOrNull()?.let { failure ->
                 HandledFailures.record("topology_windows.compaction_reload", failure, log)
                 log("[topology] [compaction] unchanged: ${SafeFailureText.render(failure)}\n")
@@ -271,26 +315,18 @@ internal class TopologyWindows(
         }
     }
 
-    private fun declaredCatalog(key: String, head: Head, declared: Topology): ModelCatalog? {
-        val headCfg = declared.heads[key]
-        val provider = headCfg?.let { declared.providers[it.provider] }
-        if (headCfg == null || provider == null) {
-            log("[$key] splice.toml no longer declares this head or its provider; context windows unchanged\n")
-            return null
-        }
-        return Cancellables.runCatchingCancellable {
-            catalogs.catalogFor(key, headCfg, provider, head.legacyKnobsGovern)
-        }
+    private fun declaredCatalog(key: String, head: Head, declared: Topology): ModelCatalog? =
+        Cancellables.runCatchingCancellable { head.declaredIn(key, declared, catalogs) }
+            .onSuccess { if (it == null) log("[$key] splice.toml no longer declares it; context windows unchanged\n") }
             .onFailure { log("[$key] context windows unchanged: ${SafeFailureText.render(it)}\n") }
             .getOrNull()
-    }
 
     /** Ask [key]'s local runtime about [merged] off the request path, then publish or refuse it —
      *  unless a newer read of the file superseded the question meanwhile. */
     private fun ask(key: String, merged: ModelCatalog, digest: String, declared: Topology) {
-        val provider = declared.providers.getValue(declared.heads.getValue(key).provider)
+        val (asks, provider) = heads.getValue(key).runtimeIn(key, declared)
         scope.launch {
-            val refused = withContext(ProcessDispatchers().io()) { local.refusals(key, provider, merged) }
+            val refused = withContext(ProcessDispatchers().io()) { local.refusals(asks, provider, merged) }
             val said = synchronized(lock) {
                 val now = published.get()
                 if (now.seen != digest || now.pending[key] != merged) return@launch
@@ -310,7 +346,7 @@ internal class TopologyWindows(
         }
     }
 
-    /** "bonsai-27b 131072 -> 245760, default 131072 -> 245760": what an edit moved, for the log. */
+    /** "local-27b 131072 -> 245760, default 131072 -> 245760": what an edit moved, for the log. */
     private fun changes(before: ModelCatalog, after: ModelCatalog): String {
         val rows = before.models.zip(after.models)
             .filter { (was, now) -> was.contextWindow != now.contextWindow }

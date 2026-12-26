@@ -3,62 +3,71 @@
 // SessionsMount so each capability's routes sit in their own mount and read the same instances.
 package splice.app.control.mount
 
-import splice.app.control.ConsolePorts
+import splice.app.control.LiveBooks
 import splice.app.control.ManagedHead
 import splice.app.control.SessionAccountLabels
 import splice.app.control.SessionHeadAdapter
 import splice.app.control.SessionHeadPooled
+import splice.app.control.SessionMountPorts
 import splice.app.control.SessionPerfFacts
 import splice.app.control.SessionWake
 import splice.app.control.SessionWakeObservers
+import splice.app.control.SessionWakeOut
+import splice.app.control.SessionWakeSetting
 import splice.app.control.TranscriptLimitEnding
+import splice.app.control.wake.HeadServes
+import splice.app.control.wake.LimitTail
+import splice.app.control.wake.SESSION_WAKES_FILE
+import splice.app.control.wake.SeatdWakeSender
+import splice.app.control.wake.SessionWakePolicy
+import splice.app.control.wake.StoppedSessions
+import splice.app.control.wake.WakeLedger
 import splice.client.resume.ModelMoves
 import splice.client.resume.MovingTrust
 import splice.client.transcript.MovedTranscripts
 import splice.client.transcript.TranscriptHistoryIndex
 import splice.client.transcript.TranscriptReader
 import splice.client.transcript.capture.CapturedTranscripts
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
-import splice.core.config.UserHome
 import splice.core.perf.KeptHistory
-import splice.core.process.LaunchOwners
+import splice.core.session.transcript.SessionTranscriptViewEnabled
 import splice.core.util.LogSink
-import splice.head.trace.TraceDirPort
 import splice.head.trace.TraceSessionSent
 import splice.sessions.http.ActivitySource
 import splice.sessions.http.ConfigSessionSettings
 import splice.sessions.http.LaunchedTerminal
 import splice.sessions.http.LaunchedTerminals
-import splice.sessions.http.MoveLedger
 import splice.sessions.http.ProjectSessions
 import splice.sessions.http.SessionActed
 import splice.sessions.http.SessionDrive
 import splice.sessions.http.SessionsRoutes
-import splice.sessions.http.TeamSource
-import splice.sessions.http.TerminalSource
 import splice.sessions.http.TranscriptRoots
+import splice.sessions.http.moves.MoveLedger
+import splice.sessions.http.teams.TeamSource
+import splice.sessions.http.teams.TerminalSource
 import splice.sessions.note.PeerNoteSocket
+import splice.sessions.peercontrol.ProcessSeatdCommandRunner
 import splice.sessions.registry.FeedbackDrafts
 import splice.sessions.registry.RecordedSessions
 import splice.sessions.registry.SEEN_SESSIONS_DIR
 import splice.sessions.registry.SeenSessions
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionSource
-import splice.sessions.transcript.SessionTranscriptViewEnabled
+import splice.storage.config.ConfigService
+import splice.storage.process.LaunchOwners
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.memory.JvmHeap
 
-/** [routes] is null when no session registry is wired, and every mount built over it then registers nothing.
- *  [ports] is read at CALL time: ControlPlane assigns the activity and team stores after construction. */
+/** [routes] is null when no session registry is wired, and every mount built over it then registers nothing. */
 internal class SessionsWiring(
     sessions: SessionSource?,
-    private val heads: Map<String, ManagedHead>,
+    heads: Map<String, ManagedHead>,
     config: ConfigService,
-    private val ports: ConsolePorts,
+    private val ports: SessionMountPorts,
     log: LogSink,
 ) {
+    val home = config.statePaths.homeDir
+    private val vanilla = config.statePaths.claudeDir
     val sessionHeads = SessionHeadAdapter.adapt(heads)
     val historyIndex = TranscriptHistoryIndex(heap = JvmHeap.budget)
     val historyRoots = SessionHeadAdapter.historyRoots(sessionHeads, config.statePaths.stateDir)
@@ -69,10 +78,11 @@ internal class SessionsWiring(
         return ProjectSessions(sessions, historyIndex, historyRoots, viewEnabled)
     }
 
-    private val perfFacts = SessionPerfFacts(heads, ports)
+    private val books = LiveBooks(heads, ports)
+    private val perfFacts = SessionPerfFacts(heads, books, ports)
 
     /** The launch records splice-launch writes: a session started from the person's own tmux names its pane there. */
-    private val launchOwners = LaunchOwners(StatePaths().stateDir)
+    private val launchOwners = LaunchOwners(config.statePaths.stateDir)
 
     /** One session's terminal, by its id: say, answer, stop and its screen (Sessions). Read per call, the [ports] rule.
      *  A session splice did not open is reached through the pane its own launch recorded, while its process runs. */
@@ -89,24 +99,34 @@ internal class SessionsWiring(
         },
         // the config folder its client runs in, read from its process as a relaunch reads the command it was started on
         feedback = FeedbackDrafts { record ->
-            record.process.pid?.let { pid -> ports.processes?.current()?.configHome(pid, UserHome.claudeDir()) }
+            record.process.pid?.let { pid -> ports.processes?.current()?.configHome(pid, vanilla) }
         },
     )
 
-    /** What a login added after a plan limit does for the sessions it stopped. Null with no session registry. */
+    /** Wakes the sessions a plan limit stopped once it is over. Null with no session registry. */
     val sessionWake = sessions?.let {
         val io = ProcessDispatchers().io()
-        val ended = TranscriptLimitEnding(config, TranscriptReader(), TranscriptRoots(sessionHeads))
+        val reader = TranscriptReader()
+        val roots = TranscriptRoots(sessionHeads)
         SessionWake(
-            it,
-            perfFacts.endingOf(includeExpired = true),
-            PeerNoteSocket(io),
+            StoppedSessions(
+                it,
+                perfFacts.endingOf(includeExpired = true),
+                LimitTail(config, reader, roots, log),
+                HeadServes(perfFacts::standing),
+            ),
+            SessionWakeOut(
+                SeatdWakeSender(ProcessSeatdCommandRunner(config.statePaths.envReader, io)),
+                PeerNoteSocket(io),
+                WakeLedger(config.statePaths.stateDir.resolve(SESSION_WAKES_FILE)),
+                SessionWakeSetting { config.getConfig().sessionWake },
+            ),
             LifecycleScope(io),
             log,
-            splice.app.control.wake.SessionWakePolicy(
-                ended,
+            SessionWakePolicy(
+                TranscriptLimitEnding(config, reader, roots),
                 pooled = SessionHeadPooled { head ->
-                    (heads[head]?.authSurface?.accountPool?.view(null)?.accounts?.size ?: 0) > 1
+                    (books.all()[head]?.accounts?.view(null)?.accounts?.size ?: 0) > 1
                 },
             ),
             observers = SessionWakeObservers(perfFacts::observe),
@@ -129,7 +149,7 @@ internal class SessionsWiring(
         val dir = config.statePaths.stateDir.resolve(SEEN_SESSIONS_DIR)
         RecordedSessions(it, SeenSessions(dir, KeptHistory { config.getConfig().historyWindow }, heap = JvmHeap.budget))
     }
-    private val traceSent = TraceSessionSent(TraceDirPort { ports.traceDir })
+    private val traceSent = TraceSessionSent(TraceFiles(ports))
     val routes: SessionsRoutes? = listed?.let {
         SessionsRoutes(
             perfFacts.listingSource(it),
@@ -139,7 +159,7 @@ internal class SessionsWiring(
             ConfigSessionSettings(config),
             ActivitySource { ports.activity },
             teams = TeamSource { ports.teams },
-            facts = perfFacts.rowFacts(SessionAccountLabels(heads, ports), moves),
+            facts = perfFacts.rowFacts(SessionAccountLabels(books, ports), moves),
         )
     }
 

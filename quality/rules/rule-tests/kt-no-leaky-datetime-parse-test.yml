@@ -1,0 +1,17 @@
+id: kt-no-leaky-datetime-parse
+valid:
+  - 'Cancellables.runCatchingBestEffort { Instant.parse(at) }'
+  - 'Cancellables.runCatchingBestEffort { OffsetDateTime.parse(expires).toInstant() }'
+  - |
+    try {
+        Instant.parse(at)
+    } catch (failure: DateTimeParseException) {
+        null
+    }
+  - 'Cancellables.runCatchingCancellable { Json.parseToJsonElement(body) }'
+invalid:
+  - 'Cancellables.runCatchingCancellable { Instant.parse(at) }'
+  - 'Cancellables.runCatchingCancellable { OffsetDateTime.parse(expires).toInstant() }'
+  - 'Cancellables.runCatchingCancellable { ZonedDateTime.parse(ts) }'
+  - 'Cancellables.runCatchingCancellable { LocalDate.parse(day) }'
+  - 'Cancellables.runCatchingCancellable { Duration.parse(raw) }'

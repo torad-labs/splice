@@ -14,6 +14,7 @@ package splice.upstream.sse
 
 import splice.core.util.ElapsedClock
 import splice.upstream.transport.HeaderRedaction
+import splice.upstream.transport.RequestBody
 
 /** One send, as it left and as it came back. [attempt] counts sends within one [UpstreamClient.post]
  *  (a round), from 1. Exactly one of the two endings is present in [response]: a status (with its headers, and
@@ -28,11 +29,13 @@ public data class WireAttempt(
 )
 
 /** One send as it left: the [url], the [headers] redacted, and the [body] EXACT, which is the JSON before any
- *  content-encoding. [encoding] names the content-encoding the body rode under, when any. */
+ *  content-encoding, with the SHA-256 of its UTF-8 bytes in hex. [encoding] names the content-encoding the body rode
+ *  under, when any. */
 public data class WireRequest(
     val url: String,
     val headers: Map<String, String>,
     val body: String,
+    val bodySha256: String,
     val encoding: String?,
 )
 
@@ -56,8 +59,7 @@ public fun interface WireObserver {
 internal class AttemptRecorder(
     private val attempt: Int,
     private val url: String,
-    private val requestBody: String,
-    private val requestEncoding: String?,
+    private val body: RequestBody,
     private val clock: ElapsedClock,
 ) {
     private val startedAt = clock()
@@ -86,8 +88,9 @@ internal class AttemptRecorder(
         request = WireRequest(
             url = url,
             headers = requestHeaders,
-            body = requestBody,
-            encoding = requestEncoding,
+            body = body.json,
+            bodySha256 = body.sha256,
+            encoding = body.encoding,
         ),
         response = WireResponse(status = status, headers = responseHeaders, errorText = errorText),
         failure = failure?.let { it::class.simpleName + (it.message?.let { m -> ": $m" } ?: "") },

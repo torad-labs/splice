@@ -14,18 +14,18 @@ class RefusalStreakTest {
     private val lines = mutableListOf<String>()
     private var now = 1_000L
     private val streak = RefusalStreak("claudex", LogSink { lines += it }, WallClock { now })
-    private val declined = "claudex cannot carry a request field it does not recognize, so the turn was not sent"
+    private val declined = "claudex cannot carry top_k sampling for this request, so the turn was not sent"
 
     @Test
     fun `five refusals in a row for one cause read degraded, said once, and an admitted turn clears it`() {
-        repeat(4) { streak.refused(declined, "the request carries `x`") }
+        repeat(4) { streak.refused(declined, "what splice saw") }
         assertNull(streak.reading())
         assertTrue(lines.isEmpty(), "$lines")
 
         now = 9_000L
-        repeat(3) { streak.refused(declined, "the request carries `x`") }
+        repeat(3) { streak.refused(declined, "what splice saw") }
 
-        assertEquals(RefusingReading("the request carries `x`: $declined", 7, 1_000L), streak.reading())
+        assertEquals(RefusingReading("what splice saw: $declined", 7, 1_000L), streak.reading())
         assertEquals(1, lines.size, "$lines")
         assertTrue(lines.single().startsWith("[claudex] HEAD DEGRADED: 5 requests in a row refused"), lines.single())
 

@@ -227,28 +227,38 @@ class DiscoveredCatalogTest {
     }
 
     @Test
-    fun `a local runtime never replaces an explicit window declaration`() {
+    fun `a local runtime caps declarations above served length and never widens smaller ones`() {
         val local = provider.copy(local = true, models = emptyList())
-        val facts = listOf(DiscoveredModel(head.pinnedModel, contextWindow = 8192))
+        val smallerFacts = listOf(DiscoveredModel(head.pinnedModel, contextWindow = 8192))
+        val largerFacts = listOf(DiscoveredModel(head.pinnedModel, contextWindow = 32768))
         val variants = listOf(
             local.copy(extraWindows = listOf(ExtraWindow(head.pinnedModel, 16384))),
             local.copy(windowRules = listOf(WindowRule("grok-", 16384))),
             local.copy(defaultContextWindow = 16384),
         )
         for (declared in variants) {
-            assertEquals(16384L, declared.catalogFor(head, discovered = facts).contextWindowFor(head.pinnedModel))
+            assertEquals(8192L, declared.catalogFor(head, discovered = smallerFacts).contextWindowFor(head.pinnedModel))
+            assertEquals(16384L, declared.catalogFor(head, discovered = largerFacts).contextWindowFor(head.pinnedModel))
         }
         assertEquals(
+            8192L,
+            local.catalogFor(head.copy(contextWindow = 16384), discovered = smallerFacts)
+                .contextWindowFor(head.pinnedModel),
+        )
+        assertEquals(
             16384L,
-            local.catalogFor(head.copy(contextWindow = 16384), discovered = facts).contextWindowFor(head.pinnedModel),
+            local.catalogFor(head.copy(contextWindow = 16384), discovered = largerFacts)
+                .contextWindowFor(head.pinnedModel),
         )
         val declaredRows = listOf(
             ModelEntry(head.pinnedModel, contextWindow = 8192),
             ModelEntry(head.pinnedModel + "[64k]", contextWindow = 65536),
             ModelEntry(head.pinnedModel + "[128k]", contextWindow = 131072),
         )
-        val picker = local.copy(models = declaredRows).catalogFor(head, discovered = facts)
-        assertEquals(declaredRows.map { it.contextWindow }, picker.models.map { it.contextWindow })
+        val capped = local.copy(models = declaredRows).catalogFor(head, discovered = smallerFacts)
+        assertEquals(listOf(8192L, 8192L, 8192L), capped.models.map { it.contextWindow })
+        val preserved = local.copy(models = declaredRows).catalogFor(head, discovered = largerFacts)
+        assertEquals(listOf(8192L, 32768L, 32768L), preserved.models.map { it.contextWindow })
     }
 
     @Test

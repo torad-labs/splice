@@ -10,10 +10,9 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.perf.export.PerfExportConfig
-import splice.core.perf.observation.PerfAggregateSource
 import splice.core.perf.observation.PerfEventKind
-import splice.core.util.PerfWorkBudget
+import splice.core.perf.observation.PerfTotalsSource
+import splice.storage.io.PerfWorkBudget
 import java.net.InetSocketAddress
 import java.time.Duration
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -35,7 +34,7 @@ class ExportDrainTest {
                     signals = setOf("metrics", "traces", "logs"),
                 ),
                 ExportFixtures.identity,
-                PerfAggregateSource { snapshot.get() },
+                PerfTotalsSource { snapshot.get() },
             ).use { exports ->
                 // The initial tick already passed its drain when its metric payload reaches the collector.
                 assertTrue(collector.metrics.await(3, TimeUnit.SECONDS))
@@ -74,7 +73,7 @@ class ExportDrainTest {
             val exports = PerfExports(
                 PerfExportConfig(endpoint = collector.endpoint, signals = setOf("logs")),
                 ExportFixtures.identity,
-                PerfAggregateSource { ExportFixtures.snapshot() },
+                PerfTotalsSource { ExportFixtures.snapshot() },
             )
             exports.use {
                 assertTimeoutPreemptively(Duration.ofSeconds(1)) {

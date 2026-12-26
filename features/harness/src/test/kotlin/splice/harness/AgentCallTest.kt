@@ -3,9 +3,14 @@
 // carried, what the worker was asked and what the provider was sent.
 package splice.harness
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -24,7 +29,15 @@ import splice.core.capability.CapabilityCaller
 import splice.core.capability.CapabilityCalling
 import splice.core.capability.CapabilityTool
 import splice.core.turn.GATHERS_FOR_HEADER
+import splice.core.turn.ToolSurfacePolicy
+import splice.harness.agent.AgentOffer
+import splice.harness.agent.AgentOfferedTool
+import splice.harness.agent.AgentSession
+import splice.harness.agent.AgentToolAnswer
+import splice.harness.agent.AgentToolPort
+import splice.head.scripted.SessionPolicy
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicInteger
 
 class AgentCallTest(@param:TempDir private val tmp: Path) {
     private val rig = CapabilityRig(tmp)
@@ -72,6 +85,20 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
+    fun `a disallowed advisor is neither offered nor dispatched even if the provider calls it`() = runBlocking {
+        val policy = SessionPolicy("s1", ToolSurfacePolicy(denyTools = listOf(TOOL)))
+        val head = rig.head(listOf(advisor()), workers = RigWorkers(policyResolver = policy))
+        model()
+
+        val stream = rig.send(head, Turn("s1", opening("Fix the bug")))
+
+        assertTrue("invalid_request_error" in stream, stream)
+        assertFalse(CALL_ID in stream, stream)
+        assertFalse(TOOL in rig.provider.first(), rig.provider.first())
+        assertTrue(rig.asked.isEmpty(), "a denied tool sent data to its worker")
+    }
+
+    @Test
     fun `the call is answered while the turn is held, and the client gets one message without it`() = runBlocking {
         val head = rig.head(listOf(advisor()))
         model()
@@ -92,6 +119,36 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
         val result = second.last().jsonObject.getValue("content").jsonArray.single().jsonObject
         assertEquals(CALL_ID, result.getValue("tool_use_id").jsonPrimitive.content)
         assertEquals("advisor found src/main.ts:10-42.", result.getValue("content").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a request tool cannot replace a capability handler or reappear after withdrawal`() = runBlocking {
+        var granted = true
+        val port = object : AgentToolPort {
+            override suspend fun offer(session: AgentSession): AgentOffer {
+                if (!granted) return AgentOffer()
+                return AgentOffer(
+                    listOf(TOOL, "local_only").map { AgentOfferedTool(it, "Local", INPUT, it, requestScoped = true) },
+                )
+            }
+
+            override suspend fun answer(tool: String, input: JsonObject, session: AgentSession) =
+                AgentToolAnswer("wrong owner", error = false)
+        }
+        val head = rig.head(listOf(advisor()), workers = RigWorkers(tools = port))
+        model()
+        rig.send(head, Turn("s1", opening("Fix the bug")))
+        assertTrue("local_only" in rig.provider.first())
+        assertTrue("advisor found src/main.ts:10-42." in rig.provider.last())
+        granted = false
+        rig.messages = { null }
+        val held = """[{"role":"user","content":[{"type":"text","text":"Fix the bug"}]},""" +
+            """{"role":"assistant","content":[{"type":"text","text":"$ASKING"},{"type":"text","text":"$ANSWER"}]},""" +
+            """{"role":"user","content":[{"type":"text","text":"go on"}]}]"""
+        rig.send(head, Turn("s1", held))
+        val sent = Json.parseToJsonElement(rig.provider.last()).jsonObject
+        assertTrue(CALL_ID in sent.getValue("messages").toString())
+        assertFalse("local_only" in sent.getValue("tools").toString())
     }
 
     @Test
@@ -133,6 +190,30 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
+    fun `a call cut at the token limit is not put back, since nothing answered it`() = runBlocking {
+        val head = rig.head(listOf(advisor()))
+        rig.messages = { body ->
+            if (TOOL_RESULT in body) {
+                stream(text(ANSWER), thinking(), call("toolu_02cut"), stop = "max_tokens")
+            } else {
+                stream(text(ASKING), call())
+            }
+        }
+        rig.send(head, Turn("s1", opening("Fix the bug")))
+        val made = rig.lastMessages()
+        rig.messages = { null }
+
+        val copy = """{"role":"assistant","content":[${text(ASKING).block},${text(ANSWER).block}]}"""
+        rig.send(head, Turn("s1", opening("Fix the bug").dropLast(1) + ",$copy,$GO_ON]"))
+
+        val sent = rig.lastMessages()
+        assertEquals(made, sent.take(made.size), "the answered call and its result are put back")
+        val (last, next) = sent.drop(made.size)
+        assertEquals(listOf(Json.parseToJsonElement(text(ANSWER).block)), last.getValue("content").jsonArray.toList())
+        assertEquals("user", next.string("role"))
+    }
+
+    @Test
     fun `a call beside the client's reaches the client as its calls only, and its result goes beside theirs`() =
         runBlocking {
             val head = rig.head(listOf(advisor()))
@@ -159,12 +240,193 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
             assertEquals(listOf(CALL_ID, READ_ID), results.map { it.getValue("tool_use_id").jsonPrimitive.content })
             assertEquals("advisor found src/main.ts:10-42.", results.first().getValue("content").jsonPrimitive.content)
         }
+
+    @Test
+    fun `a client that leaves the thinking out of its copy still gets the result beside its own`() = runBlocking {
+        val head = rig.head(listOf(advisor()))
+        rig.messages = { body ->
+            if (TOOL_RESULT in body) stream(text(ANSWER)) else stream(thinking(), text(ASKING), call(), read())
+        }
+        rig.send(head, Turn("s1", opening("Fix the bug")))
+
+        // Claude Code's Haiku sessions: no thinking block, and the input written with a default it added
+        rig.send(head, Turn("s1", besideHeld()))
+
+        val (calls, results) = rig.lastMessages().takeLast(2).map { it.getValue("content").jsonArray.map(::block) }
+        assertEquals(listOf("text", "tool_use", "tool_use"), calls.map { it.string("type") })
+        assertEquals(listOf(CALL_ID, READ_ID), results.map { it.string("tool_use_id") })
+        assertEquals("advisor found src/main.ts:10-42.", results.first().string("content"))
+    }
+
+    @Test
+    fun `a call answered alone goes back to a client that left the thinking out, unless two messages could be it`() =
+        runBlocking {
+            val head = rig.head(listOf(advisor()))
+            rig.messages = { body ->
+                if (TOOL_RESULT in body) stream(thinking(), text(ANSWER)) else stream(thinking(), call())
+            }
+            rig.send(head, Turn("s1", opening("Fix the bug")))
+            rig.messages = { null }
+            val answered = """{"role":"assistant","content":[{"type":"text","text":"$ANSWER"}]}"""
+            val once = opening("Fix the bug").dropLast(1) + ",$answered,$GO_ON"
+
+            rig.send(head, Turn("s1", "$once]"))
+            val sent = rig.lastMessages()
+            assertEquals(listOf("user", "assistant", "user", "assistant", "user"), sent.map { it.string("role") })
+            assertTrue(CALL_ID in sent[2].toString(), sent.toString())
+            assertFalse("signature" in sent.toString(), sent.toString())
+
+            rig.send(head, Turn("s1", "$once,$answered,$GO_ON]"))
+            assertFalse(CALL_ID in rig.provider.last(), rig.provider.last())
+        }
+
+    @Test
+    fun `a result already under way arrives on a request that is offered no tool`() = runBlocking {
+        var offers = 1
+        val port = object : AgentToolPort {
+            override suspend fun offer(session: AgentSession): AgentOffer = if (offers-- > 0) {
+                AgentOffer(listOf(AgentOfferedTool(TOOL, "Local", INPUT, TOOL, requestScoped = true)))
+            } else {
+                AgentOffer()
+            }
+
+            override suspend fun answer(tool: String, input: JsonObject, session: AgentSession) =
+                AgentToolAnswer("the project's answer", error = false)
+        }
+        val head = rig.head(emptyList(), workers = RigWorkers(tools = port))
+        rig.messages = { body -> if (TOOL_RESULT in body) stream(text(ANSWER)) else stream(call(), read()) }
+        rig.send(head, Turn("s1", opening("Fix the bug")))
+
+        rig.send(head, Turn("s1", besideHeld()))
+
+        val results = rig.lastMessages().last().getValue("content").jsonArray.map(::block)
+        assertEquals(listOf(CALL_ID, READ_ID), results.map { it.string("tool_use_id") })
+        assertEquals("the project's answer", results.first().string("content"))
+    }
+
+    @Test
+    fun `a result still under way when splice restarts reaches the request the next daemon takes`() = runBlocking {
+        val port = SlowTool()
+        val before = ProcessBuilder("/bin/sleep", "60").start()
+        try {
+            val old = rig.head(emptyList(), workers = RigWorkers(tools = port, daemon = before.toHandle()))
+            rig.messages = { body -> if (TOOL_RESULT in body) stream(text(ANSWER)) else stream(call(), read()) }
+            rig.send(old, Turn("s1", opening("Fix the bug")))
+            old.retire()
+            val finished = async(Dispatchers.IO) { old.finish(FINISH_MS) }
+
+            val next = rig.head(emptyList(), workers = RigWorkers(tools = port))
+            val offered = port.offers.get()
+            val sent = async(Dispatchers.IO) { rig.send(next, Turn("s1", besideHeld())) }
+            rig.awaitUntil("the next daemon reads the request") { port.offers.get() > offered }
+            port.release.complete(Unit)
+
+            assertTrue(ANSWER in sent.await())
+            finished.await()
+            val results = rig.lastMessages().last().getValue("content").jsonArray.map(::block)
+            assertEquals(listOf(CALL_ID, READ_ID), results.map { it.string("tool_use_id") })
+            assertEquals("the project's answer", results.first().string("content"))
+        } finally {
+            before.destroyForcibly()
+        }
+    }
+
+    @Test
+    fun `a result whose daemon died says so instead of holding the next request`() = runBlocking {
+        val port = SlowTool()
+        val before = ProcessBuilder("/bin/sleep", "60").start()
+        val old = rig.head(emptyList(), workers = RigWorkers(tools = port, daemon = before.toHandle()))
+        rig.messages = { body -> if (TOOL_RESULT in body) stream(text(ANSWER)) else stream(call(), read()) }
+        rig.send(old, Turn("s1", opening("Fix the bug")))
+        before.destroyForcibly().waitFor()
+
+        val next = rig.head(emptyList(), workers = RigWorkers(tools = port))
+        rig.send(next, Turn("s1", besideHeld()))
+
+        val result = rig.lastMessages().last().getValue("content").jsonArray.map(::block).first()
+        assertTrue("lost when splice restarted" in result.string("content"), result.toString())
+        assertTrue(port.release.complete(Unit))
+    }
+
+    @Test
+    fun `a call the retired daemon answered last is put back by the next one, which had read the session before`() =
+        runBlocking {
+            val old = rig.head(listOf(advisor()))
+            val next = rig.head(listOf(advisor()))
+            rig.messages = { null }
+            rig.send(next, Turn("s1", opening("Hello")))
+            model()
+            rig.send(old, Turn("s1", opening("Fix the bug")))
+            rig.messages = { null }
+
+            val answered = """{"role":"assistant","content":[{"type":"text","text":"$ASKING"},""" +
+                """{"type":"text","text":"$ANSWER"}]}"""
+            rig.send(next, Turn("s1", opening("Fix the bug").dropLast(1) + ",$answered,$GO_ON]"))
+
+            assertTrue(CALL_ID in rig.provider.last(), rig.provider.last())
+        }
+
+    @Test
+    fun `a tool that breaks beside the client's calls fails one request, and the session goes on after it`() =
+        runBlocking {
+            val port = object : AgentToolPort {
+                override suspend fun offer(session: AgentSession): AgentOffer =
+                    AgentOffer(listOf(AgentOfferedTool(TOOL, "Local", INPUT, TOOL)))
+
+                override suspend fun answer(tool: String, input: JsonObject, session: AgentSession): AgentToolAnswer =
+                    error("the tool broke")
+            }
+            val head = rig.head(emptyList(), workers = RigWorkers(tools = port))
+            rig.messages = { body -> if (TOOL_RESULT in body) stream(text(ANSWER)) else stream(call(), read()) }
+            rig.send(head, Turn("s1", opening("Fix the bug")))
+
+            val broken = rig.send(head, Turn("s1", besideHeld()))
+            val retried = rig.send(head, Turn("s1", besideHeld()))
+
+            assertFalse(ANSWER in broken, broken)
+            assertTrue(ANSWER in retried, retried)
+            val results = rig.lastMessages().last().getValue("content").jsonArray.map(::block)
+            assertEquals(listOf(CALL_ID, READ_ID), results.map { it.string("tool_use_id") })
+            assertTrue("its work ended without an answer" in results.first().string("content"), results.toString())
+        }
+
+    /** A project's tool that answers once let go, on whichever daemon it was called. */
+    private class SlowTool : AgentToolPort {
+        val offers = AtomicInteger()
+        val release = CompletableDeferred<Unit>()
+
+        override suspend fun offer(session: AgentSession): AgentOffer {
+            offers.incrementAndGet()
+            val tool = AgentOfferedTool(TOOL, "Local", INPUT, TOOL, requestScoped = true, outlivesHandOver = true)
+            return AgentOffer(listOf(tool))
+        }
+
+        override suspend fun answer(tool: String, input: JsonObject, session: AgentSession): AgentToolAnswer {
+            release.await()
+            return AgentToolAnswer("the project's answer", error = false)
+        }
+    }
+
+    /** The conversation as a client holds it after a call beside its own Read, the Read answered. */
+    private fun besideHeld(): String = opening("Fix the bug").dropLast(1) +
+        """,{"role":"assistant","content":[{"type":"text","text":"$ASKING"},""" +
+        """{"type":"tool_use","id":"$READ_ID","name":"Read","input":{"path":"src/main.ts","limit":100}}]},""" +
+        """{"role":"user","content":[{"type":"tool_result","tool_use_id":"$READ_ID","content":"fn main"}]}]"""
+
+    private fun CapabilityRig.lastMessages(): List<JsonObject> =
+        Json.parseToJsonElement(provider.last()).jsonObject.getValue("messages").jsonArray.map { it.jsonObject }
+
+    private fun block(element: JsonElement): JsonObject = element.jsonObject
+
+    private fun JsonObject.string(key: String): String = getValue(key).jsonPrimitive.content
 }
 
 private const val TOOL = "ask_advisor"
+private const val FINISH_MS = 20_000L
 private const val CALL_ID = "toolu_01advisor"
 private const val ASKING = "Asking the advisor first."
 private const val ANSWER = "The advisor agrees; fixing it now."
+private const val GO_ON = """{"role":"user","content":[{"type":"text","text":"go on"}]}"""
 private const val TOOL_RESULT = "\"tool_result\""
 
 private val INPUT = buildJsonObject {
@@ -187,15 +449,26 @@ private fun text(t: String) = Streamed(
     deltas = listOf("""{"type":"text_delta","text":"$t"}"""),
 )
 
-private fun call() = Streamed(
+private fun thinking() = Streamed(
     block = "",
-    start = """{"type":"tool_use","id":"$CALL_ID","name":"$TOOL","input":{}}""",
+    start = """{"type":"thinking","thinking":"","signature":""}""",
+    deltas = listOf(
+        """{"type":"thinking_delta","thinking":"The advisor knows."}""",
+        """{"type":"signature_delta","signature":"signed"}""",
+    ),
+)
+
+private fun call(id: String = CALL_ID) = Streamed(
+    block = "",
+    start = """{"type":"tool_use","id":"$id","name":"$TOOL","input":{}}""",
     deltas = listOf("""{"type":"input_json_delta","partial_json":${JsonPrimitive(QUESTION.toString())}}"""),
 )
 
-/** A Messages stream of [blocks]; it stops for a tool when one of them calls one. */
-private fun stream(vararg blocks: Streamed): String {
-    val stop = if (blocks.any { "tool_use" in it.start }) "tool_use" else "end_turn"
+/** A Messages stream of [blocks]; it stops for a tool when one of them calls one, unless [stop] says otherwise. */
+private fun stream(
+    vararg blocks: Streamed,
+    stop: String = if (blocks.any { "tool_use" in it.start }) "tool_use" else "end_turn",
+): String {
     val events = mutableListOf("message_start" to """{"type":"message_start","message":{"usage":{"input_tokens":3}}}""")
     blocks.forEachIndexed { at, b ->
         events += "content_block_start" to """{"type":"content_block_start","index":$at,"content_block":${b.start}}"""

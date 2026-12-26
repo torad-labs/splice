@@ -17,7 +17,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -28,12 +30,14 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
+import splice.app.DaemonStartup
 import splice.core.auth.RefreshAttempt
-import splice.core.config.FileHeldKey
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.testing.TestPorts
 import splice.head.awaitListening
+import splice.launch.recipe.LaunchRecipeArgs
+import splice.storage.config.FileHeldKey
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -115,6 +119,7 @@ class GatewayNoHeadsDaemonTest {
                 port = $headPort
                 discovery_prefix = "claude-gamma--"
                 pinned_model = "gamma-1"
+                system_prompt = "Legacy listener only."
                 claude = { command = "claude-gamma" }
             """.trimIndent()
             running("$config\n$legacy\n") {
@@ -123,7 +128,10 @@ class GatewayNoHeadsDaemonTest {
                 val body = response.bodyAsText()
                 assertEquals(200, response.status.value, body)
                 assertTrue("gamma-ok" in body, body)
-                assertCredentials(gamma, gamma.turns.last())
+                val sent = gamma.turns.last()
+                assertCredentials(gamma, sent)
+                assertTrue("Provider instructions." in sent.body, sent.body)
+                assertFalse("Legacy listener only." in sent.body, sent.body)
             }
         } finally {
             stop()
@@ -168,6 +176,30 @@ class GatewayNoHeadsDaemonTest {
             }
         }
 
+    @Test
+    fun `a terminal launch loads the script mod for a Code Mode provider, once, unless splice toml switches it off`() =
+        runBlocking {
+            try {
+                val config = responsesWithCodeMode()
+                val scripts = listOf(
+                    "--allowedTools=mcp__splice-scripts__run",
+                    "--plugin-dir=${statePaths.stateDir.resolve("splice-scripts")}",
+                )
+                running(config) {
+                    val first = launchArgv(listOf("-n", "probe"))
+                    assertEquals(scripts, first.subList(1, 3), "$first")
+                    assertEquals(listOf("-n", "probe"), first.takeLast(2))
+                    val given = LaunchRecipeArgs.callerArgs(first.drop(1), statePaths.stateDir, wrapped = true)
+                    assertEquals(first, launchArgv(given), "a relaunch names the mod once")
+                }
+                val off = config.replace("[providers.gamma]\n", "client_scripts = false\n[providers.gamma]\n")
+                assertFalse(running(off) { launchArgv(emptyList()) }.any { it in scripts })
+                assertFalse(running(toml(heads = false)) { launchArgv(emptyList()) }.any { it in scripts })
+            } finally {
+                stop()
+            }
+        }
+
     /** One turn of [case]: it reaches that provider alone, as its model, under its key and nobody's else. */
     @Test
     fun `a local laptop gateway follows the live roster for launches and the next tier turn`() = runBlocking {
@@ -187,6 +219,40 @@ class GatewayNoHeadsDaemonTest {
                 awaitRoster(emptyList())
                 assertEquals(400, post("anthropic.claude-opus-4-6", stream = false).status.value)
             }
+        } finally {
+            stop()
+        }
+    }
+
+    @Test
+    fun `a headless provider's trace opt-out leaves only the other provider's turns on disk`() = traceOptOut("")
+
+    @Test
+    fun `a same-key listener cannot turn capture back on for the gateway`() = traceOptOut(
+        """
+            [heads.xai]
+            provider = "xai"
+            port = $headPort
+            discovery_prefix = "claude-xai--"
+            pinned_model = "grok-fast"
+        """.trimIndent(),
+    )
+
+    private fun traceOptOut(listener: String) = runBlocking {
+        val config = toml(heads = false) + """
+            [providers.xai.overrides]
+            trace = "false"
+            traceRetentionDays = "2"
+        """.trimIndent() + "\n" + listener
+        try {
+            running(config) {
+                assertEquals(200, post("claude-xai--grok-fast", stream = false).status.value)
+                assertEquals(200, post("claude-alpha--alpha-1", stream = false).status.value)
+            }
+            val files = Files.list(statePaths.traceDir).use { paths ->
+                paths.map { it.fileName.toString() }.filter { it.endsWith(".jsonl") }.toList()
+            }
+            assertTrue(files.isNotEmpty() && files.all { it.startsWith("alpha-") }, files.toString())
         } finally {
             stop()
         }
@@ -217,6 +283,17 @@ class GatewayNoHeadsDaemonTest {
         withTimeout(20_000) {
             while (listed() != ids) delay(100.milliseconds)
         }
+    }
+
+    private suspend fun launchArgv(words: List<String>): List<String> {
+        val launch = client.post("http://127.0.0.1:$controlPort/launch/claude") {
+            header("Authorization", "Bearer ${MgmtKey(statePaths).get()}")
+            header("Content-Type", "application/json")
+            setBody("""{"args":${JsonArray(words.map(::JsonPrimitive))}}""")
+        }
+        val body = launch.bodyAsText()
+        assertEquals(200, launch.status.value, body)
+        return json.parseToJsonElement(body).jsonObject.getValue("argv").jsonArray.map { it.jsonPrimitive.content }
     }
 
     private suspend fun launchModel(): String {
@@ -313,6 +390,7 @@ class GatewayNoHeadsDaemonTest {
             statePaths = statePaths,
             log = { logged.add(it) },
             refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
+            startup = DaemonStartup(traceStores = gatewayTraceStores(statePaths)),
         )
         daemon.start()
         runCatching { awaitListening(controlPort) }
@@ -345,6 +423,7 @@ class GatewayNoHeadsDaemonTest {
             dialect = "openai-responses"
             base_url = "${gamma.baseUrl}"
             auth = { kind = "chatgpt-oauth", file = "${auth.toString().replace("\\", "/")}" }
+            system_prompt = "Provider instructions."
             quirks = { code_mode = true }
             [[providers.gamma.models]]
             id = "gamma-1"

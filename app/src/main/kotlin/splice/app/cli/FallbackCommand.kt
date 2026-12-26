@@ -16,7 +16,7 @@ import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.ControlReply
-import splice.daemonclient.MgmtKeyRead
+import splice.daemonclient.LocalDaemon
 import splice.daemonclient.PostReading
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -35,12 +35,13 @@ internal class FallbackCommand(private val output: TerminalOutput, private val e
 
     /** [args] is empty, or `<session> <model>`, or `<session> off`. True when the daemon listed or made the change. */
     fun run(args: List<String>, envReader: EnvReader): Boolean {
-        val key = (AdminSupport.readMgmtKey(envReader) as? MgmtKeyRead.Present)?.key
+        val daemon = LocalDaemon(envReader, errors)
+        val key = daemon.key()
         if (key == null) {
             errors.line("splice: no management key to ask the daemon with; `splice status` says whether it is running")
             return false
         }
-        val base = "http://127.0.0.1:${AdminSupport.controlPort(envReader)}/api/sessions"
+        val base = daemon.url("/api/sessions")
         val url = args.firstOrNull()?.let { "$base/${encoded(it)}/fallback" }
         return when {
             url == null -> list(base, key)

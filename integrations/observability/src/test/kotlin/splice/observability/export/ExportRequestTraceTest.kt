@@ -12,9 +12,9 @@ import splice.core.perf.observation.PerfObservation
 import splice.core.perf.observation.PerfObserver
 import splice.core.perf.observation.PerfRecorder
 import splice.core.util.ElapsedClock
-import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
 import splice.observability.OBSERVABILITY_NANOS_PER_MILLISECOND
+import splice.storage.io.PerfWorkBudget
 
 class ExportRequestTraceTest {
     @Test

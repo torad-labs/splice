@@ -1,0 +1,118 @@
+// NEW: V4-220 item 3 (2026-09-25) — the console add's wire shapes. Every /api/add/{id} answer is the
+// SAME session view, read at the moment it is written (the credential re-checked, the sign-in polled),
+// so the console holds one type and never infers a state the daemon did not report.
+package splice.onboarding
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import splice.accounts.signin.LoginStatus
+import splice.core.topology.AuthKind
+import splice.core.topology.AuthKindRegistry
+
+private const val SIGN_IN_LOGIN = "login"
+private const val SIGN_IN_KEY = "key"
+private const val SIGN_IN_NONE = "none"
+private const val MODELS = "models"
+
+internal class AddViews {
+
+    /** One catalogue profile, with what the operator must still supply ([asks]). */
+    fun profile(p: AddProfile): JsonObject = buildJsonObject {
+        put("name", p.name)
+        put("auth_kind", p.provider.authKind)
+        put("requires_key", p.provider.requiresKey)
+        put("base_url", p.baseUrl)
+        put("head_key", p.head.key)
+        putJsonArray("asks") {
+            if (p.head.key.isEmpty()) add("name")
+            if (p.baseUrl == null) add("base_url")
+            if (p.models.isEmpty() && !p.policy.discoverModels) add(MODELS)
+        }
+    }
+
+    /** The session as it stands now. */
+    fun session(console: AddConsole, s: AddSession): JsonObject = buildJsonObject {
+        val c = s.candidate
+        val kind = c.provider.auth.kind
+        put("id", s.id)
+        put("key", c.key)
+        val signInBy = signInBy(kind, c.resolved.provider.requiresKey)
+        put("sign_in_by", signInBy)
+        put("key_env", if (signInBy == SIGN_IN_KEY) console.keyEnv(s) else null)
+        put("sign_in", console.signInStatus(s)?.let(::login) ?: JsonNull)
+        val state = s.snapshot
+        put("checks", state.checks?.let(::checks) ?: JsonNull)
+        put("saved", state.saved?.let(::saved) ?: JsonNull)
+    }
+
+    fun checks(rows: List<AddCheck>): JsonArray = buildJsonArray {
+        rows.forEach { row ->
+            addJsonObject {
+                put("name", row.name)
+                put("ok", row.ok)
+                put("detail", row.detail)
+                // What the check found, by name, beside its sentence: the page words these and never reads the detail.
+                row.finding?.let { found ->
+                    put("cause", found.cause.wire)
+                    found.status?.let { put("http_status", it) }
+                    found.at?.let { put("at", it) }
+                }
+            }
+        }
+    }
+
+    /** A failed check as the one sentence a refusal carries. */
+    fun failure(rows: List<AddCheck>): String =
+        rows.firstOrNull { !it.ok }?.let { "The ${it.name} check failed: ${it.detail}." } ?: "A check failed."
+
+    private fun saved(saved: AddSaved): JsonObject = buildJsonObject {
+        put("restart", restart(saved.restart))
+    }
+
+    /** The restart a save took, as its wire status: the view's `restart.status` and the save's log line. */
+    fun restartStatus(taken: AddRestartTaken): String = when (taken) {
+        AddRestartTaken.Draining -> "draining"
+        is AddRestartTaken.Refused -> "refused"
+        is AddRestartTaken.Waiting -> "waiting"
+    }
+
+    private fun restart(taken: AddRestartTaken): JsonObject = buildJsonObject {
+        put("status", restartStatus(taken))
+        when (taken) {
+            AddRestartTaken.Draining -> Unit
+            is AddRestartTaken.Refused -> put("error", taken.reason)
+            is AddRestartTaken.Waiting -> {
+                putJsonArray("compactions") {
+                    taken.compactions.forEach { slot ->
+                        addJsonObject {
+                            put("head", slot.head)
+                            put("age_ms", slot.ageMs)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun login(status: LoginStatus): JsonObject = buildJsonObject {
+        put("state", status.state.wire)
+        put("user_code", status.prompt.userCode)
+        put("verification_uri", status.prompt.verificationUri)
+        put("browser_url", status.prompt.browserUrl)
+        put("failure_reason", status.failureReason)
+        put("failure_kind", status.failureKind?.wire)
+    }
+
+    private fun signInBy(kind: String, requiresKey: Boolean): String = when {
+        kind == AuthKind.Client.wire || kind == API_KEY && !requiresKey -> SIGN_IN_NONE
+        AuthKindRegistry.isOAuth(kind) -> SIGN_IN_LOGIN
+        else -> SIGN_IN_KEY
+    }
+}

@@ -20,11 +20,11 @@ package splice.app.control.mount
 
 import splice.client.resume.ModelMoves
 import splice.client.resume.MovingTrust
+import splice.core.session.transcript.ModelMove
 import splice.core.util.WallClock
-import splice.sessions.http.MoveLedger
-import splice.sessions.http.MovingSessionModel
+import splice.sessions.http.moves.MoveLedger
+import splice.sessions.http.moves.MovingSessionModel
 import splice.sessions.registry.SessionRecord
-import splice.sessions.transcript.ModelMove
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
@@ -55,11 +55,9 @@ internal class ContinueLedger(
         pending.remove(session)?.let { moves.moved(arrivedAs, it) }
     }
 
-    override fun failed(session: String): String? {
+    override fun failed(session: String) {
         moving.done(session)
-        return pending.remove(session)?.also { move ->
-            move.command?.let { moves.unmoved(session, it, move.movedAt) }
-        }?.fromModel
+        pending.remove(session)?.let { move -> move.command?.let { moves.unmoved(session, it, move.movedAt) } }
     }
 
     override fun dropped(session: String) {

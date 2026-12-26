@@ -4,7 +4,6 @@
 // onto the pinned model, without its thinking (see TranscriptModelRewrite's header). Nothing here touches a file.
 package splice.client.resume
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -15,6 +14,7 @@ import splice.client.transcript.ASSISTANT_TYPE
 import splice.client.transcript.CONTENT
 import splice.client.transcript.THINKING_STAND_IN
 import splice.client.transcript.TranscriptRow
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
@@ -64,7 +64,7 @@ internal data class RowMove(val assistant: LineShape.Assistant, val strips: Bool
 
 /** The per-line rule of the resume rewrite: what a line is, and how an assistant row is moved. */
 internal class AssistantRowMove {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** The blocks a signature rides on — the two Claude Code's own strip removes (aEt/Tcr). */
     private val thinkingTypes = setOf("thinking", "redacted_thinking")

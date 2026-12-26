@@ -23,6 +23,8 @@ public data class LaunchCaller(
     /** The command the person typed, which the launch's notice names (head-catalog); null where none is known. */
     val command: String? = null,
     val ambient: LaunchCallerAmbient = LaunchCallerAmbient(),
+    /** The key of the head this launch runs, through the wrapped `claude` too; empty for `claude` on the door. */
+    val head: String = "",
 ) {
     /** The cwd as an absolute path, or null when the shim sent none or a relative one. */
     internal fun absoluteCwd(): Path? = cwd?.let { Paths.get(it) }?.takeIf { it.isAbsolute }
@@ -34,4 +36,5 @@ public data class LaunchCallerAmbient(
     val labels: List<String> = emptyList(),
     val modsOff: String? = null,
     val noHold: Boolean? = null,
+    val choices: LaunchAnswers = LaunchAnswers(),
 )

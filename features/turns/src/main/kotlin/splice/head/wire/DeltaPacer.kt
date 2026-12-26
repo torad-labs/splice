@@ -31,8 +31,8 @@ package splice.head.wire
 import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import splice.core.json.SpliceJson
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
 import splice.core.util.HandledFailures
@@ -52,7 +52,7 @@ private const val DELTA_EVENT = "event: content_block_delta\n"
 
 private const val TEXT_DELTA = "text_delta"
 private const val THINKING_DELTA = "thinking_delta"
-private val VISIBLE_TYPES = setOf(TEXT_DELTA, THINKING_DELTA)
+private const val INPUT_JSON_DELTA = "input_json_delta"
 
 // The frames that release everything held: a tool call's block start and the message's end.
 private const val BLOCK_START_EVENT = "event: content_block_start\n"
@@ -74,6 +74,19 @@ internal enum class DeltaShape {
     ARRIVING,
 }
 
+/** Facts known by the frame writer or decoded once for an opaque delta frame, carried through pacing,
+ *  splitting and delivery observation so the wire text is never reparsed downstream. */
+internal data class DeltaFacts(
+    val shape: DeltaShape,
+    val contentKind: String? = null,
+    val blockIndex: Int? = null,
+    val deltaType: String? = null,
+    val field: String? = null,
+    val value: String? = null,
+) {
+    val knownDelta: Boolean get() = deltaType != null || contentKind != null
+}
+
 /** Holds the frames a burst queues and decides which leave each tick. Every member except
  *  [awaitSignal] and [finish] runs under the channel's writeMutex, which is what makes the queue safe. */
 internal class DeltaPacer(
@@ -88,6 +101,7 @@ internal class DeltaPacer(
         val visible: Boolean,
         val atMs: Long,
         val modelOutput: Boolean = true,
+        val facts: DeltaFacts? = null,
     )
 
     private class Queued(val held: Held, private val slices: VisibleDeltaSlices?) {
@@ -121,16 +135,16 @@ internal class DeltaPacer(
         perf: TurnPerf,
         modelOutput: Boolean,
         nowMs: Long,
-        shape: DeltaShape = shapeOf(frame, modelOutput),
+        facts: DeltaFacts = factsOf(frame, modelOutput),
     ): Boolean {
-        val visible = modelOutput && shape != DeltaShape.HIDDEN
-        val slices = if (active && visible) VisibleDeltaSplitter.split(frame) else null
+        val visible = modelOutput && facts.shape != DeltaShape.HIDDEN
+        val slices = if (active && visible) VisibleDeltaSplitter.split(frame, facts) else null
         if (slices == null && !mustWait(frame, visible, nowMs)) {
             if (visible) lastVisibleMs = nowMs
             return false
         }
         if (queue.isEmpty()) signal()
-        val queued = Queued(Held(frame, perf, visible, nowMs, modelOutput), slices)
+        val queued = Queued(Held(frame, perf, visible, nowMs, modelOutput, facts), slices)
         queue.addLast(queued)
         visibleHeld += queued.weight
         return true
@@ -207,48 +221,75 @@ internal class DeltaPacer(
         return maxOf(floorPerTick, spread)
     }
 
-    /** The frame's shape: [given] when its writer handed one over, else read from the frame's own `delta` object, so a
-     *  native source's key order and whatever else the frame carries cannot change the answer — one decode, none for
-     *  a frame that is not a content_block_delta, and none for a frame that is not the model's ([modelOutput] false),
-     *  which never paces. ARRIVING is a visible delta that carries characters: the client has nothing new to read
-     *  from an empty one. */
+    /** The frame's facts: [given] when its writer handed them over, else decoded once for an opaque
+     *  content_block_delta frame. Non-model frames never pace and never decode. */
+    fun factsOf(frame: String, modelOutput: Boolean = true, given: DeltaFacts? = null): DeltaFacts = when {
+        !modelOutput -> DeltaFacts(DeltaShape.HIDDEN)
+        given != null -> given
+        else -> DeltaFields.facts(frame)
+    }
+
+    /** Convenience view of [factsOf] returning only the pacing shape. */
     fun shapeOf(frame: String, modelOutput: Boolean = true, given: DeltaShape? = null): DeltaShape = when {
         !modelOutput -> DeltaShape.HIDDEN
         given != null -> given
-        else -> DeltaFields.shape(frame)
+        else -> DeltaFields.facts(frame).shape
     }
 }
 
-/** The three fields of a frame's `delta` the pacer reads. Decoded straight from the frame's text, every other key
- *  skipped, so a streamed delta builds no JsonObject: parsing each one into a tree was 345 of 632 MB/s sampled on the
- *  live daemon (Oct 20), its HashMap tables alone 333. Elements, read by JsonScalars.str as the tree was,
- *  so a number or null in any of them answers as before. */
+/** The fields of a frame's `delta` the pacer and delivery observer read. Decoded straight from the frame's text,
+ *  every other key skipped, so a streamed delta builds no JsonObject: parsing each one into a tree was 345 of
+ *  632 MB/s sampled on the live daemon (Oct 20), its HashMap tables alone 333. Elements, read by JsonScalars.str
+ *  as the tree was, so a number or null in any of them answers as before. */
 @Serializable
 private data class DeltaRead(
     val type: JsonElement? = null,
     val text: JsonElement? = null,
     val thinking: JsonElement? = null,
+    @SerialName("partial_json") val partialJson: JsonElement? = null,
 )
 
 @Serializable
 private data class DeltaFrame(val delta: DeltaRead? = null)
 
-private val DELTA_JSON = Json { ignoreUnknownKeys = true }
+private val DELTA_JSON = SpliceJson.ignoreUnknown
 
-/** Reads a frame's `delta` object. */
+/** Reads an opaque frame's `delta` object once for pacing, splitting and delivery observation. */
 private object DeltaFields {
-    /** The frame's `delta` when it is a text or thinking delta, read from the object itself. */
-    fun visible(frame: String): DeltaRead? {
+    fun facts(frame: String): DeltaFacts {
         val data = if (frame.startsWith(DELTA_EVENT)) frame.substringAfter("data:", "") else ""
-        if (data.isBlank()) return null
-        return parsed(data)?.takeIf { JsonScalars.str(it.type) in VISIBLE_TYPES }
+        val delta = if (data.isNotBlank()) parsed(data) else null
+        return delta?.let(::fromDelta) ?: DeltaFacts(DeltaShape.HIDDEN)
     }
 
-    /** The frame's shape, read from its `delta` object. */
-    fun shape(frame: String): DeltaShape {
-        val delta = visible(frame) ?: return DeltaShape.HIDDEN
-        val field = if (JsonScalars.str(delta.type) == TEXT_DELTA) delta.text else delta.thinking
-        return if (JsonScalars.str(field).isNullOrEmpty()) DeltaShape.EMPTY else DeltaShape.ARRIVING
+    private fun fromDelta(delta: DeltaRead): DeltaFacts {
+        val type = JsonScalars.str(delta.type)
+        return when (type) {
+            TEXT_DELTA -> visibleFacts(type, "text", "text", JsonScalars.str(delta.text))
+            THINKING_DELTA -> visibleFacts(type, "thinking", "reasoning", JsonScalars.str(delta.thinking))
+            INPUT_JSON_DELTA -> {
+                val partial = JsonScalars.str(delta.partialJson)
+                DeltaFacts(
+                    shape = DeltaShape.HIDDEN,
+                    contentKind = "tool".takeIf { !partial.isNullOrEmpty() },
+                    deltaType = type,
+                    field = "partial_json",
+                    value = partial,
+                )
+            }
+            else -> DeltaFacts(shape = DeltaShape.HIDDEN, deltaType = type)
+        }
+    }
+
+    private fun visibleFacts(type: String, field: String, kind: String, value: String?): DeltaFacts {
+        val empty = value.isNullOrEmpty()
+        return DeltaFacts(
+            shape = if (empty) DeltaShape.EMPTY else DeltaShape.ARRIVING,
+            contentKind = if (empty) null else kind,
+            deltaType = type,
+            field = field,
+            value = value,
+        )
     }
 
     // A frame whose data is not JSON, or whose delta is not an object, is not a delta; pacing never fails a turn

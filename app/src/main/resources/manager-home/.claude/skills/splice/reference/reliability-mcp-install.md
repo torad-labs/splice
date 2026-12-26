@@ -128,7 +128,7 @@ so the loop ends.
 | the model finished with nothing, or its tool call broke off | `overloaded_error`. A tool call that broke off: `api_error` after content | read off the tag (unverified) | `<head> finished without an answer.` or `<head> finished thinking without an answer.` splice asks again once first. A broken tool call reads `<head>'s answer broke off inside a tool call.` or `<head>'s answer grew larger than splice can hold.` Then `Claude Code sends this turn again.` |
 | over a daily budget set to block | HTTP 400 `invalid_request_error`, `x-should-retry: false` | Over budget | `<head> reached its daily budget of $2.00, which resets Oct 27, 12:00 AM CDT.` `Send the message again after that time.` Raise the budget or wait |
 | head queue full | HTTP 529 `overloaded_error`, reason phrase `Gateway At Capacity` | Too many at once | `<head> is already running 12 turns, its limit.` `Claude Code sends this turn again.` The figure is the head's `maxInflight` (12 by default). `maxQueued` (512) turns wait before this |
-| splice refuses the request before sending it | HTTP 400 `invalid_request_error`, `x-should-retry: false`. A body over the limit: HTTP 413 | Invalid request or Refused (unverified which) | `This request is 40 MB, more than the 32 MB splice accepts.` / `This request reached splice incomplete.` / `splice could not parse this request.` / `<head> does not serve <model>.` / `<head> cannot carry the output format this request asks for, so the turn was not sent.` The last has one wording for each control a head's provider cannot carry (structured output, tool choice, top_k, stop sequences, service tier, cache-control breakpoints, strict tool calling, a request field it does not recognize, and the rest). `This request needs more memory than splice can give one request.` is final. `splice is short of memory right now.` (HTTP 529) and `This request took too long to reach splice.` (HTTP 408) are re-sent |
+| splice refuses the request before sending it | HTTP 400 `invalid_request_error`, `x-should-retry: false`. A body over the limit: HTTP 413 | Invalid request or Refused (unverified which) | `This request is 40 MB, more than the 32 MB splice accepts.` / `This request reached splice incomplete.` / `splice could not parse this request.` / `<head> does not serve <model>.` / `<head> cannot carry the output format this request asks for, so the turn was not sent.` The last has one wording for each control a head's provider cannot carry (structured output, tool choice, top_k, stop sequences, service tier, strict tool calling, and the rest). A request field splice does not know is left out and the turn runs, unless `leaveOutUnknownFields` is `"false"`; then the line names the field and the setting. `This request needs more memory than splice can give one request.` is final. `splice is short of memory right now.` (HTTP 529) and `This request took too long to reach splice.` (HTTP 408) are re-sent |
 | daemon restarting | no answer: the request waits for the next daemon | none | the next daemon answers it (1.7) |
 | a turn running when the daemon restarts, or when its head stops | `overloaded_error` | splice restarted | `splice restarted during this turn.` or `<head> is shutting down.` Then `Claude Code sends this turn again.` Stopped from the console: `This turn was stopped from the splice console.`, `invalid_request_error`, not re-sent |
 | a compaction, or a held non-stream turn, whose answer never finished | `overloaded_error` | read off the tag (unverified) | `The summary this request was waiting on did not finish on <head>.` For a held turn that is no compaction, `The answer this request was waiting on did not finish on <head>.` Then `Claude Code sends this turn again.` |
@@ -138,7 +138,8 @@ so the loop ends.
 
 The Requests word is read off the outcome tag (`kit.js` `OUTCOME_WORD`), not off the line. `error:upstream-failed` (the
 retry loop gave up on an answer the provider sent) reads Provider error. `error:rate-limited` and `error:rate-limit-relayed`
-read Rate limited, `error:plan-limit` Plan limit, `error:conn-reset` Network error, `error:turn-cap` and a stalled
+read Rate limited (only rows from before Oct 27, 2026 carry `error:rate-limit-relayed`), `error:plan-limit` Plan limit,
+`error:conn-reset` Network error, `error:turn-cap` and a stalled
 stream Given up after no progress, a cut stream Cut off, `error:upstream-frame-too-large` Stream error,
 `error:at-capacity` Too many at once, `error:budget-blocked` Over budget, `error:auth-missing` Signed out,
 `error:restarted` splice restarted, `error:unexpected` Internal error and `empty_model` Empty answer. A turn that ended
@@ -175,12 +176,13 @@ belongs under that head's `[heads.<key>.overrides]`. The field syntax is in `tom
 | `upstreamTimeoutMs` | 1800000 | restart |
 | `maxInflight`, `maxQueued` | 12, 512 (0 = unlimited) | next admission (hot) |
 | `progressLine` | true | next heartbeat (hot) |
+| `leaveOutUnknownFields` | true | next request (hot) |
 | `maxRequestBytes`, `requestReadTimeoutMs`, `ingressReadIdleMs` | 33554432, 30000, 30000 | hot |
 
 `upstreamRetries`, `retryBackoffBaseMs`, `retryBackoffCapMs`, `retryBackoffJitterPct` and the four `fold*` knobs
-were retired in 0.4.0. splice refuses to start while splice.toml, an environment variable (`CLAUDEX_UPSTREAM_RETRIES`,
-`SPLICE_RETRY_BACKOFF_*`, `CLAUDEX_FOLD_*`) or a saved setting still sets one, lists every place at once, and
-`splice restart` on a terminal offers to remove the lines and clear the saved settings; a variable is unset where it is
+were retired in 0.4.0. splice warns when splice.toml, an environment variable (`CLAUDEX_UPSTREAM_RETRIES`,
+`SPLICE_RETRY_BACKOFF_*`, `CLAUDEX_FOLD_*`) or a saved setting still sets one. It lists every place at once, and
+`splice check-config --fix` on a terminal offers to remove the lines and clear the saved settings; a variable is unset where it is
 set.
 
 "Hot" means a `PATCH /api/config` (the console's Settings page) or the state `config.json` reaches the running
@@ -327,15 +329,15 @@ Keep one server per session:
 ### 3.1 What it is
 
 For a ChatGPT-shaped head, the model writes a short JavaScript program that batches Claude Code tool calls,
-instead of one call per round trip. The script runs inside splice, in a bundled GraalJS runner (no Node, no
-Codex install). Claude Code's permission-checked handlers still run every real operation. The session shows the
+instead of one call per round trip. The script runs inside splice, in a bundled native code-mode host (no
+Node, no Codex install). Claude Code's permission-checked handlers still run every real operation. The session shows the
 model's reasoning summaries and each tool call, never the program. An eligible turn declares one tool, `exec`.
 
 ### 3.2 How it is turned on
 
 On by default for providers with `auth.kind = "chatgpt-oauth"` and `dialect = "openai-responses"`, including
 custom head names. Nothing else can enable it: `code_mode = true` on any other shape is a config finding and
-boot refuses with `code_mode is only supported with ...`. Eligible models: every model the Codex backend marks
+the affected part is off with `code_mode is only supported with ...`. Eligible models: every model the Codex backend marks
 `tool_mode = "code_mode_only"`, plus the ids in `code_mode_models`.
 
 ```toml
@@ -351,8 +353,8 @@ The setting is read only at boot and is shared by every head on the provider. Fi
 
 | limit | value |
 |---|---|
-| host JVMs per head `code_mode_workers` | 6, four session engines per host |
-| host heap `code_mode_heap` | 512 MiB (a session's guest heap 384 MiB) |
+| worker slots per head `code_mode_workers` | 6, four concurrent session cells per slot |
+| cell heap `code_mode_heap` | 512 MiB reserved per cell (the bundled host owns its actual heap) |
 | head-wide admission reservation `code_mode_memory_mb` | 24576 MiB; not an OS memory limit. The default admits 21 sessions |
 | tool calls per script cell | at most 32, sent in batches of at most 8 |
 | one tool result | 64 KiB, cut with `[truncated N chars]` |
@@ -431,7 +433,7 @@ Source: `docs/wiki/architecture-and-troubleshooting.md#layout`; `gradle/module-l
 | bin dir | `~/.local/bin` (`SPLICE_BIN_DIR`): `splice` and one symlink per head command |
 | Claude Code config per head | `~/.claude-<head>/` |
 
-The manager reads nothing in the state dir by hand: it holds `mgmt-key` and `console-open.html`, which carries the management key. Use `splice logs`, `splice status` and `splice doctor` instead. The paths here are for explanation.
+The manager reads nothing in the state dir by hand: it holds `mgmt-key` and `console-open.html`, which carries a single-use sign-in code. Use `splice logs`, `splice status` and `splice doctor` instead. The paths here are for explanation.
 
 The example file's `state_dir` comment (lines 15-17) now says the same default, `~/.splice/state` (`StatePaths.kt` 202); logs sit in the folder beside it. `mcp_share`, `update_channel`, `auto_update` and the `[compaction]` tables are read live; see `docs/wiki/configuration-reference.md#which-changes-take-effect-live`.
 
@@ -480,15 +482,15 @@ Source: `app/.../cli/CommandParser.kt` 77-201; `app/.../InstallWiring.kt` 92-111
 
 | command | does |
 |---|---|
-| `splice upgrade` | fetch the latest release, check it against its sums, stage it under `releases/`, wait up to 30 min for in-flight turns, repoint the live jar, restart, run doctor |
+| `splice upgrade` | fetch the latest release, check it against its sums, stage it under `releases/`, with `--wait` wait up to 30 min for in-flight turns, repoint the live jar, restart, run doctor |
 | `splice upgrade --to vX.Y.Z` | one named version |
 | `splice upgrade --now` | skip the waits |
-| `splice upgrade --rollback` | put the previous release back. Refuses if that release would refuse your config |
+| `splice upgrade --rollback` | put the previous release back. Offers to set aside incompatible settings after backing up the file |
 | `splice upgrade --check` | read the newest release on your channel and say so (found in the code; the parser's help line omits it) |
 
-Before anything stops, the new release's own `doctor` must answer and its `check-config` must accept your
-config. A release that comes up unhealthy or red is put back and listed in `<state>/upgrade-rejected`. Config and
-credentials are never touched. An upgrade does not relaunch sessions.
+Before anything stops, the target checks the configuration. If the command exits 4, show the reason and ask
+before using the named option: `--set-aside`, `--unchecked` or `--leave-out-broken`. A release that does not serve is
+put back. A new red doctor row asks whether to go back; without a terminal a serving version stays.
 
 Auto-update is two keys under `[daemon]`, read live at each check:
 
@@ -568,7 +570,7 @@ their own terminal; you type nothing secret.
 
 | symptom | check | fix |
 |---|---|---|
-| A head will not boot, or the whole daemon refuses to start | `splice check-config`: exit 3 lists every finding. Then `splice status` for `not running: <reason>`, then `splice logs --tail 100` for `[<key>][boot] SKIPPED` | Whole-file findings refuse boot; a single head that fails to build is skipped with its reason. Ask, back up, edit `splice.toml`, rerun `splice check-config` until exit 0, then the person restarts. In a terminal, a `splice` verb that hits a refusal offers an interactive fix session. Outside a terminal it only prints the list |
+| A part is off, or the whole daemon refuses to start | `splice check-config`: exit 3 lists every finding. Then `splice status` for `not running: <reason>`, then `splice logs --tail 100` for `[<key>][boot] SKIPPED` | Whole-file findings refuse boot; a single head that fails to build is skipped with its reason. Ask, back up, edit `splice.toml`, rerun `splice check-config` until exit 0, then the person restarts. In a terminal, a `splice` verb that hits a refusal offers an interactive fix session. Outside a terminal it only prints the list |
 | Port in use | `splice status` reasons: `port N is claimed by A and B; give each head its own port`, or `head 'k' has an invalid port N`. Another program: `ss -ltnp` (Linux) or `lsof -iTCP:<port> -sTCP:LISTEN` shows the holder. `splice listeners` prints the ports splice wants | Give each head a unique `port` in `[heads.<key>]`. For the control port set `[daemon] control_port` (or `SPLICE_CONTROL_PORT`). Port 3095 is the hub's and is fixed. Ask, edit, `splice check-config`, restart |
 | 401 from a provider | Requests word: Signed out (splice holds nothing) or Credentials refused (provider rejected it). `splice doctor` auth section | OAuth head: person types `splice login <head>` (add `--label <name>` for another account). API-key head: person types `splice key set <ENV_NAME>` or `<command> login`; a saved key applies on the next request, no restart. `splice key list` shows names only. If the line is `This session's splice key is not valid.`, relaunch that Claude Code session (1.5) |
 | Quota exhausted on an account | Status row `out of quota until <time>`; Requests shows the window's lock and reset; Sessions card says At limit; `splice doctor` accounts section | It clears at the reset by itself. A head with an account pool moves to a free login. Options for the person: add an account (`splice login <head> --label <name>`), use Continue on to move the session to another head on the Sessions page, or wait |

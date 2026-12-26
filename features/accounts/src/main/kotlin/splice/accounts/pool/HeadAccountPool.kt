@@ -47,6 +47,12 @@ public fun interface HeadAccountAskSource {
     public fun askAgain(label: String): Boolean
 }
 
+/** Re-reads a provider's logins from disk now and publishes any change into its live pool. A SIBLING of
+ *  [HeadAccountPoolSource] for the reason [HeadAccountPinSource] is one, and found by the same checked cast. */
+public fun interface HeadAccountLoginSource {
+    public fun rereadLogins()
+}
+
 /** The login a pool would send its next turn to, by the real selector order, and the model that answer is for: the
  *  one most of the command's recent turns asked for, null until a turn has asked for one. [asked] is every model the
  *  command's turns asked for in the last hour, the latest first: [model] is one answer, and what is said about the
@@ -144,6 +150,8 @@ public data class HeadAccountCredential(
     val ownerBlock: AccountBlock? = null,
     /** An expired token its own client renews the next time it runs: it cannot send, and nobody signs in again. */
     val renewable: Boolean = false,
+    /** Refused at its last sign-in, its hold run out, and not served since: selectable, and nothing says it works. */
+    val unproven: Boolean = false,
 )
 
 /** A head account's quota: its two windows and when they were observed, epoch SECONDS (the reset fields' unit), or

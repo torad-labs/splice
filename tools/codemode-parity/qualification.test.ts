@@ -1,7 +1,7 @@
 import { describe, test, expect } from "bun:test";
 import { requiredCaseIds, contractFindings, structuralFindings, sealReceipt, artifact, rawArtifactFindings, type Receipt } from "./qualification";
 import { verifiers } from "./verifiers";
-import { assertNativeTypedMedia, assertAcceptedCallbackText, assertInterruptedCallbackText } from "./interactive-output";
+import { originalPhoto, generatedPhoto, assertNativeTypedMedia, assertAcceptedCallbackText, assertInterruptedCallbackText } from "./interactive-output";
 import { assertNativeBatch, assertNativeRestartBatch, assertNativeOutOfOrderBatch } from "./interactive-batch";
 import { assertCandidateWorkerLoss } from "./candidate-loss";
 import { resolveEvidenceDirectory } from "./evidence-location";
@@ -10,7 +10,7 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-const digest = "a".repeat(64), candidate = "b".repeat(64), native = "c".repeat(64);
+const digest = "a".repeat(64), candidate = "b".repeat(64), native = "c".repeat(64), runner = "d".repeat(64);
 const key = Buffer.alloc(32, 4);
 const now = Date.now();
 const expected = { contractSha256: digest, harnessSha256: digest, referenceSha256: digest,
@@ -19,7 +19,7 @@ function receipt(): Receipt {
   const runId = "f".repeat(32);
   const value: Receipt = { schema: 1, runId, startedAt: new Date(now - 1000).toISOString(), finishedAt: new Date(now).toISOString(),
     contractSha256: digest, harnessSha256: digest, reference: { path: "/test/reference", sha256: digest },
-    candidateJar: { path: "/test/candidate.jar", sha256: candidate }, candidateNativeHost: { path: "/test/native", sha256: native },
+    candidateJar: { path: "/test/candidate.jar", sha256: candidate }, probeRunner: { path: "/test/codemode-probes.jar", sha256: runner }, candidateNativeHost: { path: "/test/native", sha256: native },
     referenceSourceLinkage: "unproven", qualified: true, seal: "",
     cases: requiredCaseIds.map(id => ({ id, runId, state: "executed", verifier: verifiers[id] ?? "unavailable",
       findings: [], artifacts: [{ path: `/test/raw/${id}`, bytes: 5, sha256: digest }] })),
@@ -58,6 +58,13 @@ describe("qualification guard negative probes (not product parity)", () => {
   test("swap candidate jar/nativehost and reference identities", () => {
     const value = receipt(); value.candidateJar.sha256 = digest; value.candidateNativeHost.sha256 = digest; value.reference.sha256 = candidate;
     expect(findings(value)).toEqual(expect.arrayContaining(["candidate jar hash mismatch", "candidate native host hash mismatch", "reference executable hash mismatch"]));
+  });
+  test("probe runner identity is required and pinned when expected", () => {
+    const value = receipt(); delete (value as any).probeRunner;
+    expect(findings(value)).toContain("probe runner identity is missing or malformed");
+    const pinned = receipt(); pinned.probeRunner.sha256 = digest;
+    pinned.seal = sealReceipt(pinned, key);
+    expect(structuralFindings(pinned, { ...expected, probeRunnerSha256: runner }, key)).toContain("probe runner hash mismatch");
   });
   test("stale contract, harness, run and time are rejected", () => {
     const value = receipt(); value.contractSha256 = candidate; value.harnessSha256 = candidate;
@@ -103,9 +110,9 @@ describe("qualification guard negative probes (not product parity)", () => {
 
 
 const nativeMedia = [
-  { type: "input_image", image_url: "data:image/png;base64,aGVsbG8=", detail: "original" },
+  { type: "input_image", image_url: originalPhoto, detail: "original" },
   { type: "input_audio", audio_url: "data:audio/wav;base64,aGVsbG8=" },
-  { type: "input_image", image_url: "data:image/png;base64,d29ybGQ=", detail: "high" },
+  { type: "input_image", image_url: generatedPhoto, detail: "high" },
   { type: "input_text", text: "native-generated" },
 ];
 const mediaRequests = (output: unknown) => [{ nativeInput: [{ type: "function_call_output", call_id: "wait_call_1", output }] }];
@@ -218,7 +225,7 @@ function workerLossTrace(): TraceEvent[] {
     { at: 1, direction: "harness", frame: { type: "harness/native-host-kill", pid: 123, signal: "SIGKILL" } },
     { at: 2, direction: "sent", frame: { type: "operation/request", id: 7, request: { method: "session/wait" } } },
     { at: 3, direction: "received", frame: { type: "operation/response", id: 7, result: { status: "error",
-      errorType: "splice.upstream.failure.CodeModeWorkerLostException", message: "Code-mode worker was stopped; source was not rerun" } } },
+      errorType: "splice.upstream.failure.CodeModeToolException", message: "gRPC code-mode session closed" } } },
   ];
 }
 describe("qualification worker-loss guard (not product parity)", () => {
@@ -230,6 +237,8 @@ describe("qualification worker-loss guard (not product parity)", () => {
     expect(() => assertCandidateWorkerLoss(missing)).toThrow();
     const untyped = workerLossTrace(); delete untyped[2]!.frame.result.errorType;
     expect(() => assertCandidateWorkerLoss(untyped)).toThrow();
+    const other = workerLossTrace(); other[2]!.frame.result.message = "code mode session is shutting down";
+    expect(() => assertCandidateWorkerLoss(other)).toThrow();
   });
   test("rejects success and unmatched operation replies", () => {
     const success = workerLossTrace(); success[2]!.frame.result.status = "ok";

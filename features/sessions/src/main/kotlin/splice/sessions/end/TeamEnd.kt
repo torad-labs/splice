@@ -23,12 +23,11 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.core.util.JsonScalars
 import splice.http.JsonReply
-import splice.sessions.http.NO_SUCH_TEAM
 import splice.sessions.http.Refusal
 import splice.sessions.http.Refusals
-import splice.sessions.http.TEAMS_UNWIRED
-import splice.sessions.http.TeamSource
-
+import splice.sessions.http.teams.NO_SUCH_TEAM
+import splice.sessions.http.teams.TEAMS_UNWIRED
+import splice.sessions.http.teams.TeamSource
 private const val COSTS = "costs"
 private const val REASON = "reason"
 

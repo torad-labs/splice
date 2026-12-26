@@ -34,9 +34,9 @@ class NoBrowserOnTurnFailureTest {
             listOf(
                 "integrations/oauth/src/main/kotlin/splice/oauth/OAuthLoginFlow.kt",
                 "integrations/oauth/src/main/kotlin/splice/oauth/DeviceLoginFlow.kt",
-                "app/src/main/kotlin/splice/app/cli/auth/ClaudeCliSignIn.kt",
-                "app/src/main/kotlin/splice/app/cli/status/ConsoleCommand.kt",
-                "app/src/main/kotlin/splice/app/cli/server/ServerLogin.kt",
+                "features/setup/src/main/kotlin/splice/setup/auth/ClaudeCliSignIn.kt",
+                "features/setup/src/main/kotlin/splice/setup/status/ConsoleCommand.kt",
+                "features/share/src/main/kotlin/splice/share/command/ServerLogin.kt",
             ).sorted(),
             browserPrimitive().filterNot { it.endsWith("splice/oauth/LoginIo.kt") }.sorted(),
             "a new browser call site is a new way to open the operator's browser — sanction it here " +

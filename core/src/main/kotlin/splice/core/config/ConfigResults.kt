@@ -15,10 +15,30 @@ public data class ConfigLayers(
     val file: Map<String, Any?>,
     val env: Map<String, Any?>,
     val runtime: Map<String, Any?>,
-    /** JW-06: headKey -> its [heads.<key>.overrides] knobs, precedence position directly above
-     *  the global TOML layer (layeredRaw's real order). Empty when no head overrides anything. */
+    /** Above runtime: provider overrides, then a command's own accepted overrides. */
     val perHead: Map<String, Map<String, Any?>> = emptyMap(),
 )
+
+/** Effective values and their layer provenance from the same authoritative observation. */
+public data class ConfigSnapshot(
+    val effective: SpliceConfig,
+    val layers: ConfigLayers,
+)
+
+/** Immutable effective values observed at publication. The listener must only enqueue bounded memory work. */
+public data class EffectiveConfigObservation(
+    val sequence: Long,
+    val atMs: Long,
+    val global: Map<String, Any?>,
+    val heads: Map<String, Map<String, Any?>>,
+    /** A collapsed or failed publication cannot certify the intervening interval. */
+    val unknownFromMs: Long? = null,
+    val headsComplete: Boolean = true,
+)
+
+public fun interface EffectiveConfigObserver {
+    public fun changed(observation: EffectiveConfigObservation)
+}
 
 public data class PatchResult(
     val applied: Map<String, Any?>,

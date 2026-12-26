@@ -2,13 +2,13 @@ package splice.server.keys
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
-import splice.server.ServerKey
-import splice.share.StateFile
+import splice.server.profile.ServerKey
+import splice.storage.io.FileStateFile
 import java.nio.file.Path
 
 /** Each mutation is one non-suspending action on one IO lane. Disk and publication cannot interleave. */
 internal class KeyWriter(file: Path, io: CoroutineDispatcher) {
-    private val state = StateFile(file, KeyFile.serializer())
+    private val state = FileStateFile(file, KeyFile.serializer())
     private val lane = io.limitedParallelism(1)
 
     @Volatile

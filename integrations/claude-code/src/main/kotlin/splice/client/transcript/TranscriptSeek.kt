@@ -7,10 +7,9 @@
 // last-prompt and the other bookkeeping kinds) is passed over; one too long to read is treated as no timestamp.
 package splice.client.transcript
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import splice.core.util.HandledFailures
+import splice.core.json.SpliceJson
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -38,7 +37,7 @@ private fun interface RecordStamp {
 }
 
 internal class TranscriptSeek(private val opener: TranscriptOpener) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** The byte offset of the first record in [file] written after [atMs], or the file's end when none was. It is
      *  always a line start, so it is a cursor the page before it reads exactly up to. */
@@ -100,16 +99,25 @@ internal class TranscriptSeek(private val opener: TranscriptOpener) {
 
     private fun stamp(bytes: ByteArray?): Long? {
         val text = bytes?.toString(Charsets.UTF_8) ?: return null
-        return try {
-            val value = json.parseToJsonElement(text).jsonObject["timestamp"]?.jsonPrimitive?.content
-            value?.let { Instant.parse(it).toEpochMilli() }
-        } catch (failure: IllegalArgumentException) {
-            HandledFailures.record("transcript_seek.parse_json", failure)
-            null
-        } catch (failure: DateTimeParseException) {
-            HandledFailures.record("transcript_seek.parse_timestamp", failure)
-            null
+        return when (val read = parseStamp(text)) {
+            is StampRead.Dated -> read.atMs
+            is StampRead.Undated -> null
         }
+    }
+
+    private fun parseStamp(text: String): StampRead = try {
+        val value = json.parseToJsonElement(text).jsonObject["timestamp"]?.jsonPrimitive?.content
+        StampRead.Dated(value?.let { Instant.parse(it).toEpochMilli() })
+    } catch (failure: IllegalArgumentException) {
+        StampRead.Undated(failure)
+    } catch (failure: DateTimeParseException) {
+        StampRead.Undated(failure)
+    }
+
+    private sealed class StampRead {
+        data class Dated(val atMs: Long?) : StampRead()
+
+        data class Undated(val failure: RuntimeException) : StampRead()
     }
 
     private data class Dated(val start: Long, val end: Long, val atMs: Long)

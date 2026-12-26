@@ -10,11 +10,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.client.mcp.DirectoryProbe
-import splice.client.mcp.McpServerSpec
-import splice.client.mcp.McpSharing
 import splice.control.mcp.hub.McpHubCalls
 import splice.control.mcp.hub.McpHubOff
+import splice.core.mcp.DirectoryProbe
+import splice.core.mcp.McpServerSpec
+import splice.core.mcp.McpSharing
 import splice.core.util.LogSink
 
 class McpSharedToolsTest : McpHostFixture() {

@@ -51,26 +51,26 @@ test("an unrelated local dependency or duplicated package cannot enter the overl
 
 test("mandatory source cases retain exact action bytes and typed MCP routes", () => {
   const plans = sourceCliPlans();
-  for (const id of ["control", "terminate", "notify", "outer-batch", "empty-yield", "silent", "mcp", "mcp-search", "mcp-rpc-error", "freeform-patch", "user-interrupt"]) expect(plans.some(plan => plan.caseId === `cli-source/${id}`)).toBe(true);
+  for (const id of ["control", "terminate", "notify", "history-limit", "outer-batch", "call-members", "empty-yield", "silent", "mcp", "mcp-search", "mcp-rpc-error", "freeform-patch", "user-interrupt"]) expect(plans.some(plan => plan.caseId === `cli-source/${id}`)).toBe(true);
   expect(plans.filter(plan => plan.scenario.availability).map(plan => plan.scenario.availability)).toEqual([
     { host: "disabled", toolMode: "direct" }, { host: "disabled", toolMode: "code_mode" }, { host: "disabled", toolMode: "code_mode_only" },
   ]);
-  expect(plans.filter(plan => !plan.scenario.availability && !plan.scenario.review).length).toBe(11);
+  expect(plans.filter(plan => !plan.scenario.availability && !plan.scenario.review).length).toBe(13);
   expect(plans.filter(plan => plan.scenario.review).map(plan => plan.caseId)).toEqual(["cli-source/review-inherited-provider"]);
   expect(new Set(plans.map(plan => plan.caseId)).size).toBe(plans.length);
   for (const plan of plans) {
     expect(plan.inputSha256).toBe(sha256(JSON.stringify(plan.scenario)));
-    expect(plan.productionEntrypoint).toBe("splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run");
+    expect(plan.productionEntrypoint).toBe("splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run");
   }
   expect(plans.filter(plan => plan.scenario.mcp).every(plan => plan.scenario.actions.some(action => action.kind === "exec" && action.source.includes("tools.")))).toBe(true);
 });
 
 test("omitted or suite-name-only source evidence cannot satisfy any mandatory source case", async () => {
   const empty = {} as CurrentInventory, lock = {} as CurrentReference;
-  const findings = await sourceCliWitnessFindings([], empty, "run", { path: "jar", sha256: "hash" }, lock);
+  const findings = await sourceCliWitnessFindings([], empty, "run", { path: "jar", sha256: "hash" }, lock, { path: "probes.jar", sha256: "hash" });
   expect(findings.length).toBe(sourceCliPlans().length);
   const forged = { producer: "core-cli-llvm", caseId: "current.gateway-history" } as any;
-  const rejected = await sourceCliWitnessFindings([forged], empty, "run", { path: "jar", sha256: "hash" }, lock);
+  const rejected = await sourceCliWitnessFindings([forged], empty, "run", { path: "jar", sha256: "hash" }, lock, { path: "probes.jar", sha256: "hash" });
   expect(rejected.some(finding => finding.includes("unrecognized actual-source CLI case"))).toBe(true);
   expect(rejected.filter(finding => finding.startsWith("mandatory actual-source CLI case was omitted:")).length).toBe(sourceCliPlans().length);
 });

@@ -1,4 +1,4 @@
-// PORT-OF: bm25 2.3.2 embedder.rs/scorer.rs and fxhash 0.2.1, used by Codex rust-v0.164.0.
+// PORT-OF: bm25 2.3.2 embedder.rs/scorer.rs and fxhash 0.2.1, used by Codex rust-v0.179.0.
 package splice.upstream.codemode.search
 
 import splice.upstream.codemode.CodeModeSearchTokenizer
@@ -68,8 +68,8 @@ internal object CodeModeTokenHash {
     private fun mix(hash: Int, word: Int): Int = (Integer.rotateLeft(hash, FXHASH_ROTATE) xor word) * FXHASH_SEED
 }
 
-// why: bm25 2.3.2's corpus-fitted builder defaults k1 to 1.2 (src/embedder.rs:231), and Codex rust-v0.164.0
-// core/src/tools/handlers/tool_search.rs:172 builds with it unchanged.
+// why: bm25 2.3.2's corpus-fitted builder defaults k1 to 1.2 (src/embedder.rs:231), and Codex rust-v0.179.0
+// core/src/tools/handlers/tool_search.rs:197 builds with it unchanged.
 private const val BM25_K1 = 1.2f
 
 // why: the same builder defaults b to 0.75 (bm25 2.3.2 src/embedder.rs:232).

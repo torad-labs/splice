@@ -6,11 +6,12 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.perf.TurnPerf
-import splice.core.util.AsyncFileIo
+import splice.head.compact.CompactOutcome
 import splice.head.compact.CompactStats
 import splice.head.perf.PerfRowMeta
 import splice.head.perf.PerfStats
 import splice.head.usage.UsageStore
+import splice.storage.io.AsyncFileIo
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
@@ -24,10 +25,10 @@ class PolledStoreReadTest {
     @Test
     fun `compaction polls return committed rows without waiting for queued writes`() {
         val stats = CompactStats(tmp.resolve("compact.jsonl"), clock = { 1L })
-        stats.record(mapOf("outcome" to "model_text"))
+        stats.record(CompactOutcome("model_text"))
         assertTrue(AsyncFileIo.drain())
         val summary = whileLaneHeld {
-            stats.record(mapOf("outcome" to "empty_model"))
+            stats.record(CompactOutcome("empty_model"))
             stats.read()
         }
         assertEquals(1, summary.total)

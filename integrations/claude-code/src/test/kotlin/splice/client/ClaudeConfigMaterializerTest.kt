@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.client.login.TokenCaptureSpec
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import java.io.IOException
 import java.nio.file.Files
@@ -68,6 +69,17 @@ class ClaudeConfigMaterializerTest {
         val perms = { p: Path -> PosixFilePermissions.toString(Files.getPosixFilePermissions(p)) }
         assertEquals("rw-------", perms(configDir.resolve("settings.json")))
         assertEquals("rw-------", perms(configDir.resolve(".claude.json")))
+    }
+
+    @Test
+    fun `materializing a fresh head folder leaves no absent-path handled failure`(@TempDir home: Path) {
+        seedGlobal(home)
+        val configDir = home.resolve(".claude-head")
+        val before = HandledFailures.totalCount()
+
+        materializer(home).materialize(configDir, allPolicy)
+
+        assertEquals(before, HandledFailures.totalCount())
     }
 
     private val allPolicy = ClaudePolicy(

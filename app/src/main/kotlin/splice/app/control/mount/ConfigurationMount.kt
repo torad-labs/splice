@@ -7,24 +7,24 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
+import io.ktor.server.routing.post
 import io.ktor.server.routing.put
-import splice.app.control.ConsolePorts
+import splice.app.control.SetupPorts
 import splice.app.head.HeadRemoval
 import splice.configuration.knobs.ConfigRoutes
 import splice.configuration.topology.TopologyRoutes
 import splice.configuration.topology.TopologyStale
-import splice.core.config.ConfigService
-import splice.core.topology.TopologyWriterSource
 import splice.http.JsonBody
+import splice.storage.config.ConfigService
+import splice.topology.TopologyWriterSource
 
 internal class ConfigurationMount(
     config: ConfigService,
     topologyStale: TopologyStale,
-    ports: ConsolePorts,
+    ports: SetupPorts,
     private val guard: ControlGuard,
     private val removal: HeadRemoval,
 ) {
-    // Read at CALL time: ControlPlane assigns [ConsolePorts.topology] after the server is constructed.
     private val writer = TopologyWriterSource { ports.topology }
     private val configRoutes = ConfigRoutes(config, JsonBody(), writer)
     private val topologyRoutes = TopologyRoutes(writer, topologyStale)
@@ -47,6 +47,9 @@ internal class ConfigurationMount(
             guard.guarded(call) { removal.remove(call.parameters["key"].orEmpty()).send(call) }
         }
         route.get("/api/topology") { guard.guarded(call) { topologyRoutes.read().send(call) } }
+        route.post("/api/topology/remove-lines") {
+            guard.guarded(call) { topologyRoutes.removeLines(call.receiveText()).send(call) }
+        }
         route.put("/api/topology") { guard.guarded(call) { topologyRoutes.write(call.receiveText()).send(call) } }
     }
 }

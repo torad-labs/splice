@@ -16,10 +16,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.perf.observation.PerfIdentity
 import splice.core.perf.observation.PerfRecorders
-import splice.core.perf.runtime.PerfRuntimeSource
 import splice.core.util.ElapsedClock
-import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
+import splice.storage.io.PerfWorkBudget
 
 class RuntimeSamplerTest {
     @Test

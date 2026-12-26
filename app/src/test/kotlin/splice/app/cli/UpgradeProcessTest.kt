@@ -61,17 +61,23 @@ class UpgradeProcessTest {
 
     /** Fake systemctl (a unit running this install's jar) and java (the candidate reports [reports]) in one dir. */
     private fun fakeBin(tmp: Path, home: Path, reports: String, doctorExit: Int, unit: Boolean): Path {
+        val check = if (doctorExit == 0) "" else """{"id":"installation/PATH","status":"fail"}"""
         val bin = Files.createDirectories(tmp.resolve("fake-bin"))
         script(
             bin.resolve("systemctl"),
-            "case \"\$3\" in show) echo \"java -jar ${home.resolve("share/splice.jar")} daemon\";; " +
-                "is-active) ${if (unit) "echo active" else "echo inactive; exit 3"};; esac",
+            // An absent unit fails cat as well as is-active; a successful cat describes an installed unit.
+            if (unit) {
+                "case \"\$3\" in show) echo \"java -jar ${home.resolve("share/splice.jar")} daemon\";; " +
+                    "is-active) echo active;; esac"
+            } else {
+                "exit 4"
+            },
         )
         script(
             bin.resolve("java"),
             "echo \"\$*\" >> \"${tmp.resolve("java-argv.log")}\"\nfor a; do last=\$a; done\n" +
-                "case \"\$last\" in version) echo \"splice $reports\";; --json) echo '{}';; " +
-                "doctor) exit $doctorExit;; esac",
+                "case \"\$last\" in version) echo \"splice $reports\";; " +
+                "--json) echo '{\"checks\":[$check]}'; exit $doctorExit;; esac",
         )
         return bin
     }
@@ -162,14 +168,14 @@ class UpgradeProcessTest {
         assertEquals("old-jar", Files.readString(share(tmp, "releases/$GATEWAY_VERSION/splice.jar")))
     }
 
-    // Pre-merge review, Oct 13: the doctor's verdict counts. This test pinned the opposite until then.
     @Test
-    fun `a red doctor after the upgrade puts the previous release back and fails`(@TempDir tmp: Path) {
+    fun `a row already red keeps an upgrade that serves`(@TempDir tmp: Path) {
         val ran = upgrade(tmp, NEW_VERSION, 1, true, "--to", "v$NEW_VERSION", "--now")
 
-        assertEquals(1, ran.exit, ran.stdout)
-        assertTrue(Files.readString(share(tmp, "splice.jar")) != "new-jar", ran.stdout)
-        assertTrue(Files.readSymbolicLink(share(tmp, "releases/current")).toString() != NEW_VERSION, ran.stdout)
+        assertEquals(0, ran.exit, ran.stdout)
+        assertTrue("Already red" in ran.stdout, ran.stdout)
+        assertEquals("new-jar", Files.readString(share(tmp, "splice.jar")))
+        assertEquals(NEW_VERSION, Files.readSymbolicLink(share(tmp, "releases/current")).toString())
     }
 
     @Test

@@ -4,13 +4,13 @@
 // A hook Codex runs has that process above it; a shell outside Codex has none, and its attach binds no owner.
 package splice.sessions.peer.codex
 
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.registry.PidIdentity
 import splice.sessions.registry.ProcPidIdentity
 import java.nio.file.Path
 
 /** Finds the Codex process above this one. */
-public class CodexOwners(
+internal class CodexOwners(
     identity: PidIdentity = ProcPidIdentity(),
     proc: Path = Path.of("/proc"),
 ) {

@@ -22,6 +22,7 @@ import splice.core.auth.ACCOUNT_REF_FIELD
 import splice.core.auth.AuthDescription
 import splice.core.auth.REFUSAL_FIELD
 import splice.core.topology.API_KEY_WIRE
+import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
 import splice.core.usage.QuotaReadFailureSource
 import splice.core.usage.QuotaView
@@ -61,11 +62,13 @@ public class AccountsRoute(
         gateway: List<GatewayRoster> = emptyList(),
     ): String {
         val joined = LinkedHashMap<String, JoinedAccount>()
-        gateway.forEach { foldGateway(it, joined) }
+        val placed = native.map { it.head }.toSet()
+        gateway.forEach { foldGateway(it, placed, joined) }
         heads.values.forEach { head -> fold(head, joined) }
         val naming = AccountNaming(names)
         val poolRows = joined.values.map { row -> buildJsonObject { write(this, row, nowSeconds, providers, naming) } }
-        val nativeRows = ClaudeLoginRows(naming, readFailures).list(native, providers, carrying, heads, nowSeconds)
+        val nativeRows = ClaudeLoginRows(naming, readFailures)
+            .list(native, providers, carrying, heads, nowSeconds, gateway)
         // every row is named before any is settled: whether a ref shows depends on the whole roster
         val rows = naming.settle(poolRows + nativeRows)
         nameSnapshots.publish(rows)
@@ -93,9 +96,16 @@ public class AccountsRoute(
         foldPooled(head.key, description.kind, pool.view(null), head.accountAuth?.descriptions().orEmpty(), joined)
     }
 
-    private fun foldGateway(source: GatewayRoster, joined: MutableMap<String, JoinedAccount>) {
+    /** A login with a native place, and the caller a provider in [placed] forwards, are shown by their place rows. */
+    private fun foldGateway(
+        source: GatewayRoster,
+        placed: Set<String>,
+        joined: MutableMap<String, JoinedAccount>,
+    ) {
         source.pool.accounts.forEach { account ->
             val auth = source.descriptions[account.label] ?: return@forEach
+            if (auth.fields["native_place"] != null) return@forEach
+            if (source.provider in placed && AuthKindRegistry.from(auth.kind) == AuthKind.Client) return@forEach
             val key = credentialPath(auth) ?: "gateway:${source.provider}:${account.label}"
             val row = joined.getOrPut(key) {
                 val login = pooledAccount(auth.kind, account, auth.fields)
@@ -253,11 +263,7 @@ public class AccountsRoute(
         extras.write(into, row, providers)
         val first = first(row)
         // a login with a ref can always be named: the name lives in splice's own state, never in its credential file
-        val target = if (row.heads.isEmpty()) {
-            RowEdit(false, false, null)
-        } else {
-            management.edit(row.label, row.primary, first)
-        }
+        val target = management.edit(row, first)
         val edit = if (row.authExclusion.ref != null) target.copy(canRename = true) else target
         management.write(into, name(row, first, naming), row.authExclusion.ref != null, edit)
         into.put("email", naming.email(row.authExclusion.email))
@@ -277,12 +283,22 @@ public class AccountsRoute(
 
     /** A login is named by a chosen label, its proved email, or its plan fallback. A key row keeps its own label. */
     private fun name(row: JoinedAccount, first: FirstAccountEdit?, naming: AccountNaming): AccountName {
-        val given = row.authExclusion.displayName ?: first?.name
+        val given = row.authExclusion.displayName ?: first?.name ?: addedName(row)
         val ref = row.authExclusion.ref
         if (row.credential.kind == API_KEY_WIRE) {
             return AccountName(given ?: row.label ?: "Primary", ref, isDefault = false)
         }
         return naming.name(AccountNameFacts(given, row.label, ref, row.quota.plan, row.authExclusion.email))
+    }
+
+    private fun addedName(row: JoinedAccount): String? {
+        val label = row.label ?: return null
+        val path = row.credential.path ?: return null
+        return if (row.primary || row.authExclusion.ref != null) {
+            null
+        } else {
+            firsts?.addedName(row.credential.kind, path, label)
+        }
     }
 
     /** A first OAuth account's name and whether it may be removed; null for every other row. */

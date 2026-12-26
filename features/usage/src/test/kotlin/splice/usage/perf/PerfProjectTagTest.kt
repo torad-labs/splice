@@ -68,8 +68,11 @@ class PerfProjectTagTest {
         warn = UsageHeadWarn(warnPct = 80, warnTokens5h = 0),
         sinks = UsageHeadSinks(perfRows = PerfRowsSource { since -> PerfRowsWindow(rows.filter { it.ts >= since }) }),
     )
-    private val routes = PerfRoutes(UsageHeadLookup { listOf(head) }, WallClock { 20_000 })
-        .also { it.projects = RequestProjects { tags } }
+    private val routes = PerfRoutes(
+        UsageHeadLookup { listOf(head) },
+        WallClock { 20_000 },
+        projects = RequestProjects { tags },
+    )
 
     private suspend fun io.ktor.client.HttpClient.rows(query: String): List<JsonObject> {
         val body = Json.parseToJsonElement(get("/api/perf/turns?head=kimi&since=0&$query").bodyAsText()).jsonObject

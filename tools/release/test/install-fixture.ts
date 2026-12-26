@@ -63,12 +63,26 @@ case "$*" in
   -version) echo 'openjdk version "21.0.4" 2024-07-16' >&2 ;;
   *" shim-version") echo shim-test ;;
   *" version") sed -n '1s/^jar \\([^ ]*\\).*$/splice \\1/p' "$2" ;;
+  *" check-config --fix")
+    echo "opened the fix session"
+    if [ "$FAKE_BOOT_REPAIR" = 1 ]; then : > "$HOME/repaired"; fi ;;
+  *" check-boot")
+    if [ -f "$HOME/repaired" ]; then exit 0; fi
+    if [ -n "\${FAKE_ARCHIVE:-}" ] && [ -n "\${SPLICE_BOOT_ARCHIVE:-}" ]; then
+      # Java 21 refuses an archive once the jar it was recorded from has left its path: only a release folder's stays.
+      case "$3" in
+        */releases/*/splice.jar) printf '%s' "$FAKE_ARCHIVE" > "$SPLICE_BOOT_ARCHIVE" ;;
+        *) printf 'recorded from %s' "$3" > "$SPLICE_BOOT_ARCHIVE" ;;
+      esac
+    fi
+    if [ -n "\${FAKE_BOOT_SAID:-}" ]; then printf '%s\\n' "\$FAKE_BOOT_SAID"; fi
+    exit "\${FAKE_BOOT_EXIT:-0}" ;;
   *" init")
     if [ -n "\${FAKE_INIT_GATE:-}" ]; then
       : > "$FAKE_INIT_STARTED"
       while [ ! -e "$FAKE_INIT_GATE" ]; do sleep 0.05; done
     fi ;;
-  *" offer-seatd-pipe"*)
+  *" install-seatd")
     if [ -n "\${FAKE_SEATD_GATE:-}" ]; then
       : > "$FAKE_SEATD_STARTED"
       while [ ! -e "$FAKE_SEATD_GATE" ]; do sleep 0.05; done
@@ -77,6 +91,7 @@ case "$*" in
     mkdir -p "$SPLICE_BIN_DIR"
     ln -sfn "$SPLICE_SHARE_DIR/splice-launch" "$SPLICE_BIN_DIR/splice"
     ln -sfn "$SPLICE_SHARE_DIR/splice-launch" "$SPLICE_BIN_DIR/claude-splice"
+    exit "\${FAKE_INSTALL_EXIT:-0}"
     ;;
   *) : ;;
 esac

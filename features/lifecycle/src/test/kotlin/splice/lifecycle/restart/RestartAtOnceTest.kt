@@ -92,9 +92,14 @@ internal class RestartAtOnceTest {
                 override fun invoke(): List<CompactionSlot> = slots
                 override fun stopWholeHeads(): Set<String> = emptySet()
             }
-            val restarts = DaemonRestarts(RestartAfterCompactions(compactions, scope, LogSink {}, pollMs = 5))
             var configErr: String? = "unknown provider nobody for head ghost"
-            val routes = DaemonRoutes(restarts, drainMs = 0L, configCheck = RestartConfigCheck { configErr })
+            val restarts = DaemonRestarts(
+                RestartAfterCompactions(compactions, scope, LogSink {}, pollMs = 5),
+                configCheck = RestartConfigCheck {
+                    configErr?.let { RestartTaken.Refused(it, RestartRefusal.NEXT_WOULD_NOT_BOOT) }
+                },
+            )
+            val routes = DaemonRoutes(restarts, drainMs = 0L)
             val shutdowns = AtomicInteger()
             routing {
                 post("/api/daemon/restart") {

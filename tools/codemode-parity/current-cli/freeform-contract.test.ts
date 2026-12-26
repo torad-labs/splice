@@ -8,7 +8,7 @@ import type { CliRun, ObjectValue } from "./types";
 import type { CurrentInventory } from "../current-inventory";
 
 const sha = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
-const revision = "360319d8dee62d87e2d59fc0c21805d79519cfed";
+const revision = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b";
 const description = "### `apply_patch`\nThis is a FREEFORM tool\napply_patch(input: string): Promise<unknown>\n### `next`\n";
 function artifact(path: string) { const bytes = readFileSync(path); return { path, sha256: sha(bytes), bytes: bytes.length }; }
 

@@ -3,7 +3,6 @@
 // (concentration HIGH, 2026-08-19). persistRotation and writeSecure stay put.
 package splice.provider.codex.auth
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -11,6 +10,7 @@ import kotlinx.serialization.json.jsonObject
 import splice.core.auth.CredentialExpiry
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshOutcome
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
@@ -19,6 +19,7 @@ import splice.core.util.WallClock
 import splice.core.util.WallClockIso
 import splice.provider.codex.RefreshedTokens
 import splice.upstream.credentials.CredentialText
+import splice.upstream.credentials.RenewalPair
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -34,6 +35,15 @@ internal fun interface SynthesizeExpiry {
     operator fun invoke(mtimeMs: Long): Long
 }
 
+internal fun interface PersistRotation {
+    operator fun invoke(
+        raw: JsonObject,
+        tokens: JsonObject,
+        fresh: RefreshedTokens,
+        access: String,
+    ): RefreshOutcome
+}
+
 internal class CodexAuthJson(
     private val nowIso: WallClockIso,
     private val authPath: Path,
@@ -44,7 +54,7 @@ internal class CodexAuthJson(
     // document whose write failed in the file's place until it is written.
     private val text: CredentialText,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val oauth = CodexOAuth()
 
     @Volatile
@@ -122,21 +132,24 @@ internal class CodexAuthJson(
         }
     }
 
-    internal fun cachedAccess(): String? = cache?.snapshot?.access
-
     internal fun clearCache() {
         cache = null
     }
 
     internal fun parseObject(): JsonObject = json.parseToJsonElement(text.read()).jsonObject
 
-    // A peer (another process, or the official codex CLI) may have rotated the token while we waited
-    // on the lock: if the freshly-read access token differs from what THIS process last served, adopt
-    // it and skip the POST. Token identity — not the `exp` claim — is the unambiguous signal.
-    internal fun peerRotation(priorAccess: String?, tokens: JsonObject?): RefreshOutcome? {
-        val freshAccess = JsonScalars.str(tokens, FIELD_ACCESS_TOKEN)
-        if (priorAccess == null || freshAccess == null) return null
-        if (freshAccess == priorAccess) return null
+    internal fun renewalPair(persist: PersistRotation): RenewalPair<RefreshedTokens>? {
+        val raw = parseObject()
+        val tokens = raw[FIELD_TOKENS] as? JsonObject ?: return null
+        return RenewalPair(
+            access = JsonScalars.str(tokens, FIELD_ACCESS_TOKEN),
+            refresh = JsonScalars.str(tokens, FIELD_REFRESH_TOKEN),
+            adopt = { access -> adopt(access, tokens) },
+            persist = { _, fresh, access -> persist(raw, tokens, fresh, access) },
+        )
+    }
+
+    private fun adopt(freshAccess: String, tokens: JsonObject): RefreshOutcome.Refreshed? {
         val accountId = JsonScalars.str(tokens, FIELD_ACCOUNT_ID)
         // Two unguarded stats in the contended window: a peer (another splice, the official codex
         // CLI) can replace the file between the read that produced [tokens] and these calls. Both

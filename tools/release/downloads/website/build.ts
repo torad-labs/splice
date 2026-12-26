@@ -10,6 +10,9 @@
 // way. README.md says how a band is written. Every path the page names on this host comes from one place:
 //   /console/...                          the console's own files (app/src/main/resources/console), copied as they are,
 //                                         so the page always wears the console's current look
+//   /torad/...                            Torad's own design files, kept beside this one in torad/: tokens.css, the Torad and
+//                                         JetBrains Mono fonts with their notices, and the Vermilion Fold (copies of design/torad in
+//                                         the torad repository, which is their source)
 //   /landing/products/splice/assets/...   the film and its captions, from --media; they are too large for the
 //                                         repository and live in the torad repository's held assets
 //                                         (apps/website/build/held/products/splice/assets), at the paths the page before
@@ -35,6 +38,9 @@ const CONSOLE = join(REPO, "app/src/main/resources/console");
 // the console itself moved to the Night Deck kit (Nov 2026), whose markup these bands do not use. Served at /console/,
 // where the bands name them; the brand images still come from the console's own brand/ folder.
 const SHEETS = join(HERE, "console");
+// Torad's design files, copied from the torad repository's design/torad: its tokens and fonts, the notices that go with the fonts
+// and the Vermilion Fold. Served at /torad/.
+const TORAD = join(HERE, "torad");
 const MEDIA_PATH = "/landing/products/splice/assets/";
 const HOST = "https://splice.torad.ai";
 // <out> carries this file, so a rebuild replaces only a folder a build wrote. Wrangler reads it as the list of files not
@@ -179,6 +185,7 @@ function source(path: string, media: string): string | null {
     const name = path.slice("/console/".length);
     return name.startsWith("brand/") ? file(join(CONSOLE, name)) : file(join(SHEETS, name));
   }
+  if (path.startsWith("/torad/")) return file(join(TORAD, path.slice("/torad/".length)));
   if (path.startsWith(MEDIA_PATH)) {
     const name = path.slice(MEDIA_PATH.length);
     return MEDIA.includes(name) ? file(join(media, name)) : null;

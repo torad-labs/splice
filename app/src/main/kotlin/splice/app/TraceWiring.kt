@@ -10,10 +10,10 @@ import splice.head.trace.TraceCommand
 import splice.head.trace.TraceDirSource
 import splice.head.trace.TraceHeadSource
 import splice.head.trace.TraceHeads
+import splice.storage.DayFileStores
 import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths
 import java.io.IOException
-import java.nio.file.Files
 
 internal object TraceWiring {
     fun run(args: List<String>): Boolean = TraceCommand(
@@ -31,10 +31,23 @@ internal class TopologyTraceHeads : TraceHeadSource {
     override fun load(env: EnvReader): TraceHeads {
         val path = TopologyLoader.configPath(env)
         return try {
-            val topology = TopologyLoader.parse(Files.readString(path))
+            val topology = TopologyLoader.read(path)
             val keys = BooksKeys(topology)
-            val providers = topology.providers.keys.associateBy(keys::forProvider).filterKeys { it !in topology.heads }
-            TraceHeads.Configured(path.toString(), topology.heads.keys, providers)
+            val retained = DayFileStores(TopologyStatePaths(env).of(topology).traceDir).owners(keys.traceKeys())
+            val providers = topology.providers.keys.associateBy(keys::forProvider) +
+                topology.providers.keys.associateBy { keys.traceForProvider(it, retained) }
+            val redirects = topology.providers.keys.mapNotNull { provider ->
+                val books = keys.forProvider(provider)
+                val active = keys.traceForProvider(provider, retained)
+                if (books !in topology.heads && active != books) books to active else null
+            }.toMap()
+            val detached = redirects.keys.associateBy { "heads.$it" }
+            TraceHeads.Configured(
+                path.toString(),
+                topology.heads.keys + detached.keys,
+                providers - topology.heads.keys,
+                redirects + detached,
+            )
         } catch (unreadable: IOException) {
             TraceHeads.Unreadable(path.toString(), unreadable)
         }

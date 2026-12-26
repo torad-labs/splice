@@ -69,7 +69,7 @@ class ResponsesToolResultContentTest {
                             url = "https://media.example/report.pdf",
                         ),
                     ),
-                    ImageBlock(MediaSource(type = "base64", mediaType = "image/png", data = "aW1hZ2U=")),
+                    ImageBlock(MediaSource(type = "base64", mediaType = "image/png", data = testPng)),
                     TextBlock("after"),
                 ),
                 isError = false,
@@ -90,7 +90,7 @@ class ResponsesToolResultContentTest {
         assertEquals("https://media.example/first.png", parts[2].getValue("image_url").jsonPrimitive.content)
         assertEquals("between", parts[3].getValue("text").jsonPrimitive.content)
         assertEquals("https://media.example/report.pdf", parts[4].getValue("file_url").jsonPrimitive.content)
-        assertEquals("data:image/png;base64,aW1hZ2U=", parts[5].getValue("image_url").jsonPrimitive.content)
+        assertEquals("data:image/png;base64,$testPng", parts[5].getValue("image_url").jsonPrimitive.content)
         assertEquals("after", parts[6].getValue("text").jsonPrimitive.content)
     }
 
@@ -100,8 +100,8 @@ class ResponsesToolResultContentTest {
             ToolResultBlock(
                 toolUseId = "call-sources",
                 content = listOf(
-                    ImageBlock(MediaSource(type = "base64", mediaType = "image/jpeg", data = "aW1hZ2U=")),
-                    ImageBlock(MediaSource(type = "base64", data = "ZGVmYXVsdC1pbWFnZQ==")),
+                    ImageBlock(MediaSource(type = "base64", mediaType = "image/jpeg", data = testJpeg)),
+                    ImageBlock(MediaSource(type = "base64", data = testPng)),
                     ImageBlock(MediaSource(type = "base64", mediaType = "image/png", data = "")),
                     ImageBlock(MediaSource(type = "url", url = "https://media.example/second.png")),
                     ImageBlock(MediaSource(type = "binary", data = "opaque")),
@@ -126,10 +126,10 @@ class ResponsesToolResultContentTest {
             ),
             parts.map { it.getValue("type").jsonPrimitive.content },
         )
-        assertEquals("data:image/jpeg;base64,aW1hZ2U=", parts[0].getValue("image_url").jsonPrimitive.content)
-        assertEquals("data:image/png;base64,ZGVmYXVsdC1pbWFnZQ==", parts[1].getValue("image_url").jsonPrimitive.content)
+        assertEquals("data:image/jpeg;base64,$testJpeg", parts[0].getValue("image_url").jsonPrimitive.content)
+        assertEquals("data:image/png;base64,$testPng", parts[1].getValue("image_url").jsonPrimitive.content)
         assertEquals(
-            "[1 image(s) from tool_result call-sources omitted by openai proxy: unsupported source]",
+            "[Image omitted: incomplete or invalid image data. Read the original file.]",
             parts[2].getValue("text").jsonPrimitive.content,
         )
         assertEquals("https://media.example/second.png", parts[3].getValue("image_url").jsonPrimitive.content)

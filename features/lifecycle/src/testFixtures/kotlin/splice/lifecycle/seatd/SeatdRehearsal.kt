@@ -7,6 +7,7 @@ import org.apache.commons.compress.archivers.tar.TarConstants
 import splice.core.util.EnvReader
 import splice.lifecycle.upgrade.UpgradeFetch
 import java.io.ByteArrayOutputStream
+import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.zip.GZIPOutputStream
@@ -19,6 +20,7 @@ private val REHEARSAL_SYMLINKS = listOf(
     "seatd-attach",
     "seatd-send",
     "seatd-web",
+    "seatd-workflows",
 )
 
 private val REHEARSAL_LINUX_FILES = listOf(
@@ -27,6 +29,7 @@ private val REHEARSAL_LINUX_FILES = listOf(
     "seatd-holder.service",
     "seatd-web.service",
     "seatd-agy-mirror.service",
+    "seatd-workflows.service",
 )
 
 private val REHEARSAL_DARWIN_FILES = listOf(
@@ -34,6 +37,7 @@ private val REHEARSAL_DARWIN_FILES = listOf(
     "ai.torad.seatd.plist",
     "ai.torad.seatd-holder.plist",
     "ai.torad.seatd-web.plist",
+    "ai.torad.seatd-workflows.plist",
 )
 
 /** Offline scratch release: synthetic full-bundle archive bytes and matching pin, not a production download. */
@@ -41,6 +45,16 @@ public class SeatdRehearsal(private val env: EnvReader) {
     public fun installer(version: String = "0.1.0"): SeatdCompanion = fixture(version) { bytes -> { bytes } }
     public fun mismatched(): SeatdCompanion = fixture("0.1.0") { _ -> { "altered archive".toByteArray() } }
     public fun missingAsset(): SeatdCompanion = fixture("0.1.0") { _ -> { null } }
+
+    /** Use the real pin, download and exchange with a process inventory owned by the rehearsal. */
+    public fun pinnedInstaller(procRoot: Path): SeatdCompanion {
+        val installer = SeatdInstaller(env)
+        val platform = SeatdPlatform(procRoot = procRoot)
+        return object : SeatdCompanion by installer {
+            override fun install(): SeatdInstaller.Result =
+                installer.install(SeatdPins.current(), platform)
+        }
+    }
 
     public data class Release(val archive: ByteArray, val pin: String)
 
@@ -73,8 +87,8 @@ public class SeatdRehearsal(private val env: EnvReader) {
 
             override fun current(): Boolean = installer.current(pin, platform)
 
-            override fun install(retryCommand: String): SeatdInstaller.Result =
-                installer.install(pin, platform, retryCommand, fetch)
+            override fun install(): SeatdInstaller.Result =
+                installer.install(pin, platform, fetch)
         }
     }
 }

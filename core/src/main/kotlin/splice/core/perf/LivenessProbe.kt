@@ -6,9 +6,9 @@ import kotlinx.serialization.json.JsonPrimitive
 
 private val LEGACY_REQUEST_BYTES = JsonPrimitive(LivenessProbe.PROBE_REQUEST_JSON.toByteArray(Charsets.UTF_8).size)
 private val WORK_FACTS: Set<String> = setOf(
-    "session",
-    "session_id",
-    "account",
+    PerfRowWire.Text.SESSION.key,
+    PerfRowWire.Text.SESSION_ID.key,
+    PerfRowWire.Text.ACCOUNT.key,
     PerfKeys.LOCAL_STEP,
     PerfKeys.IN_TOKENS,
     PerfKeys.OUT_TOKENS,
@@ -28,9 +28,9 @@ public object LivenessProbe {
      * This is a legacy fingerprint, not a claim that every row retains its original request body.
      */
     public fun legacyRow(row: JsonObject): Boolean =
-        row["model"] == JsonPrimitive("") &&
-            row["outcome"] == JsonPrimitive(OutcomeTag.UPSTREAM_FAILED.wire) &&
+        row[PerfRowWire.Text.MODEL.key] == JsonPrimitive("") &&
+            row[PerfRowWire.Text.OUTCOME.key] == JsonPrimitive(OutcomeTag.UPSTREAM_FAILED.wire) &&
             row[PerfKeys.REQ_BYTES] == LEGACY_REQUEST_BYTES &&
             WORK_FACTS.none(row::containsKey) &&
-            (row["compact"] == null || row["compact"] == JsonPrimitive(false))
+            (row[PerfRowWire.Flag.COMPACT.key] == null || row[PerfRowWire.Flag.COMPACT.key] == JsonPrimitive(false))
 }

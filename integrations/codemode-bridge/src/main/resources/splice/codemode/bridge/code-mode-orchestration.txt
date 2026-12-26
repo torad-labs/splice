@@ -1,0 +1,8 @@
+<code_mode_orchestration>
+- The tools the instructions above name (Read, Bash, Edit, Write, Agent and the rest) are nested tools of `exec`: call them inside one functions.exec as `await tools.Read({...})`, and return what you need with `text(...)`. If you have functions.Skill, it is the exception: scripts do not have it, so call it yourself and follow the instructions that come with its result.
+- Batch independent searches and reads in one functions.exec using await Promise.allSettled([...]); inspect every result. Keep dependencies, edits, approvals, waits, and adaptive follow-ups sequential. Avoid unnecessary output.
+- When calling `functions.exec`, parallelize independent tool calls by awaiting Promises. Dependent operations, approvals, mutations, or operations that may not parallelize cleanly, can be sequential.
+- For long builds, use background execution when available (Bash: run_in_background: true). Do independent work, then let the completion notification resume you. A background task ID is not a cell ID. Never start a timer or an unresolved Promise to wait for a notification.
+- Use functions.wait only to resume work still running in a cell after functions.exec returned "Script running with cell ID". Never use it for a background task.
+- When using Write for a large literal file, start the cell with `text(await tools.Write({file_path: "...", content: "..."}))` using the actual path and content. A direct call can stream as you write; computed calls and batches cannot.
+</code_mode_orchestration>

@@ -452,9 +452,10 @@ class UnclassifiedTransportFailureTest {
 
     @Test
     fun `the previously-named types keep their exact phase and the retryable set is not widened`() {
-        // V4-66 narrowed WHAT DECIDES, not what classifies: the retryable set still answers the
-        // G5 stream-reissue question, so widening it there would re-issue a stream on a failure
-        // nobody characterised. FOUR distinct JVM classes, not six names: ktor's
+        // V4-66 narrowed WHAT DECIDES, not what classifies: the retryable set still answers whether an error
+        // the handler THREW after the handoff is a tear, so widening it there would re-issue a stream on a
+        // failure nobody characterised. (A tear the handler REPORTS is one by its own word, whatever its
+        // class: RetrySteps.torn.) FOUR distinct JVM classes, not six names: ktor's
         // ConnectTimeoutException EXTENDS java.net.ConnectException, and its
         // io.ktor.client.network.sockets.SocketTimeoutException is a typealias for the java.net
         // one, so each pair is one class (the ConnectTimeoutException branch is therefore

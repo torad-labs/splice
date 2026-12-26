@@ -12,9 +12,10 @@ import { executePreDispatchCandidate, type PreDispatchCandidate, type PreDispatc
 import { executePreDispatchProfile } from "./current-pre-dispatch-profile";
 import { preDispatchArtifact, preDispatchChecked, preDispatchDriver, preDispatchVerify, preDispatchWrite } from "./current-pre-dispatch-io";
 import { isErrno } from "../gate/src/lib/handled-error";
+import { hostCellIds } from "./current-cli/compare";
 
 export type PreDispatchOptions = {
-  sourceBuild: Artifact; inventory: CurrentInventory; candidateJar: Identity; nativeHost: Identity;
+  sourceBuild: Artifact; inventory: CurrentInventory; candidateJar: Identity; probeRunner: Identity; nativeHost: Identity;
   java: Identity; kotlinCompiler: PreDispatchKotlinCompiler; gdb: Identity; bun: Identity; evidence: string; runId: string;
 };
 export type PreDispatchWitness = {
@@ -52,7 +53,7 @@ export async function executePreDispatchWitness(options: PreDispatchOptions): Pr
   const sourceReceipt = await json(source.receipt);
   const profile = await executePreDispatchProfile({ build: options.sourceBuild, inventory, raw: source.profileRaw, pid: sourceReceipt.pid,
     directory: resolve(directory, "profile"), bun: options.bun, runId: options.runId });
-  const candidate = await executePreDispatchCandidate({ jar: options.candidateJar, java: options.java, compiler: options.kotlinCompiler,
+  const candidate = await executePreDispatchCandidate({ jar: options.candidateJar, runner: options.probeRunner, java: options.java, compiler: options.kotlinCompiler,
     directory: resolve(directory, "candidate"), runId: options.runId, bun: options.bun });
   for (const helper of helpers) await preDispatchVerify(helper);
   const witness: PreDispatchWitness = { schema: 1, producer: "linux-pre-dispatch", caseId: preDispatchControl.id, runId: options.runId,
@@ -64,10 +65,13 @@ async function nativeCandidateFacts(candidate: PreDispatchCandidate, runId: stri
   const events = rows(await preDispatchChecked(candidate.events)), pending = events.find(event => event.kind === "actual_notification_pending")!.value;
   const decoded = await json(candidate.nativeDecoded), protobuf = decoded.filter((frame: any) => frame.kind === "protobuf");
   const notices = protobuf.filter((frame: any) => frame.direction === "host-to-client" && frame.value.includes("notification {"));
-  assert.equal(notices.length, 1); assert.ok(notices[0].value.includes(`cell_id: "${pending.cellId}"`));
+  // The client and the model hold Splice's handle; the host and its packets hold the cell's own number at its end.
+  const hostCellId = String(hostCellIds([{ cellId: pending.cellId }])[0]!.cellId);
+  assert.match(hostCellId, /^[1-9][0-9]*$/, "pending notification does not name a cell by Splice's handle"); assert.notEqual(hostCellId, pending.cellId);
+  assert.equal(notices.length, 1); assert.ok(notices[0].value.includes(`cell_id: "${hostCellId}"`));
   assert.ok(notices[0].value.includes(`call_id: "${pending.callId}"`)); assert.ok(notices[0].value.includes(preDispatchScenario(runId).notice));
   const termination = protobuf.filter((frame: any) => frame.method === "Terminate" && frame.direction === "host-to-client");
-  assert.equal(termination.length, 1); assert.ok(termination[0].value.includes(`cell_id: "${pending.cellId}"`)); assert.ok(termination[0].value.includes("terminated {"));
+  assert.equal(termination.length, 1); assert.ok(termination[0].value.includes(`cell_id: "${hostCellId}"`)); assert.ok(termination[0].value.includes("terminated {"));
   assert.equal(protobuf.filter((frame: any) => frame.direction === "client-to-host" && frame.method === "Execute").length, 3);
   let durableNoticeCount = 0;
   for (const pin of candidate.files.filter(pin => pin.path.startsWith(resolve(candidate.directory, "records") + "/") && pin.path.endsWith(".jsonl"))) {
@@ -85,7 +89,7 @@ async function nativeCandidateFacts(candidate: PreDispatchCandidate, runId: stri
   return { durableNoticeCount };
 }
 export async function preDispatchFacts(witness: PreDispatchWitness, expected: PreDispatchOptions): Promise<PreDispatchFacts> {
-  const source = await json(witness.source.receipt), candidate = await json(witness.candidate.result);
+  const source = await json(witness.source.receipt), candidate = await json(witness.candidate.result), candidateReceipt = await json(witness.candidate.receipt);
   const sourceEvents = rows(await preDispatchChecked(witness.source.controls)), candidateEvents = rows(await preDispatchChecked(witness.candidate.events));
   assertPreDispatchSourceControls(source, sourceEvents, (await preDispatchChecked(witness.source.mi)).toString());
   const profile: ClientProfileProof = await json(witness.profile.proof), mappings = await json(profile.mappings);
@@ -100,6 +104,7 @@ export async function preDispatchFacts(witness: PreDispatchWitness, expected: Pr
   const facts = await nativeCandidateFacts(witness.candidate, witness.runId);
   return { runId: witness.runId, inputSha256: witness.inputSha256, sourcePid: source.pid, profilePid: Number(basename(profile.profraw.path, ".profraw")), sourceStartTicks: source.startTicks,
     sourceCliSha256: source.before.cli.sha256, candidateJarSha256: candidate.candidateJar.sha256, expectedCandidateJarSha256: expected.candidateJar.sha256,
+    probeRunnerSha256: candidateReceipt.probeRunner?.sha256, expectedProbeRunnerSha256: expected.probeRunner.sha256,
     sourceUnit: { id: exact[0].id, sha256: exact[0].sha256 }, sourceCount: exact[0].count, sourceEvents, candidateEvents,
     sourceTaskRequests: requests.length, candidateTaskRequests: posted.length,
     sourceResumedValue: output(requests.at(-1).body.input, "probe-pre-ready-2"),
@@ -120,7 +125,7 @@ export async function preDispatchWitnessFindings(witness: PreDispatchWitness, ex
     for (const artifact of preDispatchWitnessArtifacts(witness)) await preDispatchVerify(artifact);
     assert.deepEqual(witness.helpers, await helperArtifacts());
     const build = await json(expected.sourceBuild) as CliSourceBuildProof; await assertSourceCliBuild(build, expected.inventory);
-    for (const tool of [expected.candidateJar, expected.gdb, expected.bun, expected.java, expected.kotlinCompiler.compiler, ...expected.kotlinCompiler.dependencies]) await preDispatchVerify(tool);
+    for (const tool of [expected.candidateJar, expected.probeRunner, expected.gdb, expected.bun, expected.java, expected.kotlinCompiler.compiler, ...expected.kotlinCompiler.dependencies]) await preDispatchVerify(tool);
     const sourceRecipe = await json(witness.source.recipe); assert.equal(sourceRecipe.nonce, expected.runId); assert.equal(sourceRecipe.inputSha256, preDispatchInputSha256);
     assert.deepEqual(sourceRecipe.scripts, preDispatchScenario(expected.runId).scripts); assert.deepEqual(sourceRecipe.control, preDispatchControl);
     const sourceConfig = await json(witness.source.config); assert.deepEqual(sourceConfig.gdb, expected.gdb); assert.deepEqual(sourceConfig.cli, build.binary); assert.deepEqual(sourceConfig.host, expected.nativeHost);
@@ -128,24 +133,36 @@ export async function preDispatchWitnessFindings(witness: PreDispatchWitness, ex
     assert.equal(debuggerEvent.value.identity.sha256, expected.gdb.sha256);
     const candidateRecipe = await json(witness.candidate.recipe); assert.deepEqual(candidateRecipe.scripts, preDispatchScenario(expected.runId).scripts);
     assert.equal(candidateRecipe.nonce, expected.runId); assert.equal(candidateRecipe.inputSha256, preDispatchInputSha256);
-    const candidate = await json(witness.candidate.result), process = await json(candidateFile(witness.candidate, "process.json"));
+    assert.equal(candidateRecipe.candidateJar.sha256, expected.candidateJar.sha256); assert.equal(candidateRecipe.candidateJar.path, expected.candidateJar.path);
+    assert.equal(candidateRecipe.probeRunner.sha256, expected.probeRunner.sha256); assert.equal(candidateRecipe.probeRunner.path, expected.probeRunner.path);
+    const candidate = await json(witness.candidate.result), receipt = await json(witness.candidate.receipt), process = await json(candidateFile(witness.candidate, "process.json"));
     assert.equal(process.exitCode, 0); assert.equal(candidate.pid, process.pid);
-    assert.deepEqual(Object.keys(candidate.classOrigins).sort(), ["splice.app.diagnostics.CodeModeHttpInterruptProbe", "splice.codemode.NativeCodeModeRuntime", "splice.provider.codex.CodexCodeModeBridge"]);
-    for (const origin of Object.values(candidate.classOrigins)) assert.equal(origin, expected.candidateJar.path);
+    assert.equal(candidate.candidateJar.sha256, expected.candidateJar.sha256); assert.equal(candidate.probeRunner.sha256, expected.probeRunner.sha256);
+    assert.equal(receipt.jar.sha256, expected.candidateJar.sha256); assert.equal(receipt.probeRunner.sha256, expected.probeRunner.sha256);
+    const probeType = "splice.codemode.probes.CodeModeHttpInterruptProbe";
+    assert.deepEqual(Object.keys(candidate.classOrigins).sort(), [probeType, "splice.codemode.NativeCodeModeRuntime", "splice.codemode.bridge.CodexCodeModeBridge"].sort());
+    for (const [type, origin] of Object.entries(candidate.classOrigins)) {
+      assert.equal(origin, type.startsWith("splice.codemode.probes.") ? expected.probeRunner.path : expected.candidateJar.path, `${type} origin`);
+    }
+    const runnerEntries: string[] = await json(candidateFile(witness.candidate, "runner-entries.json"));
+    assert.ok(runnerEntries.length > 0 && runnerEntries.every(name => name.startsWith("splice/codemode/probes/") || name.startsWith("META-INF/") || name === "splice/" || name === "splice/codemode/"), "probe runner shadows production classes");
+    assert.ok(runnerEntries.includes("splice/codemode/probes/CodeModeHttpInterruptProbe.class"), "probe runner lacks probe class");
+    const candidateEntries: string[] = await json(candidateFile(witness.candidate, "candidate-entries.json"));
+    assert.ok(candidateEntries.length > 0 && !candidateEntries.some(name => name.startsWith("splice/codemode/probes/") || name.startsWith("splice/dispatchprototype/")), "candidate jar shadows probe or fixture classes");
     const compile = await json(witness.candidate.compile); assert.equal(compile.command.exitCode, 0); assert.deepEqual(compile.compiler, expected.kotlinCompiler);
-    assert.deepEqual(compile.java, expected.java); assert.match(compile.version.stdout + compile.version.stderr, /kotlinc-jvm 2\.3\.21\b/);
-    assert.equal(compile.candidate.sha256, expected.candidateJar.sha256); assert.equal(compile.gradle, false);
+    assert.deepEqual(compile.java, expected.java); assert.match(compile.version.stdout + compile.version.stderr, /kotlinc-jvm 2\.4\.21\b/);
+    assert.equal(compile.candidate.sha256, expected.candidateJar.sha256); assert.equal(compile.probeRunner.sha256, expected.probeRunner.sha256); assert.equal(compile.gradle, false);
     for (const pair of compile.sourceFiles) { await preDispatchVerify(pair.fixture); await preDispatchVerify(pair.source); assert.equal(pair.fixture.sha256, pair.source.sha256); }
     const fixtureNames = ["PendingDeliveryPrototype", "NativeStreamDecoder"];
     assert.deepEqual(compile.sourceFiles.map((pair: any) => pair.fixture.path), fixtureNames.map(name => preDispatchDriver(`${name}.kt.fixture`)));
     assert.deepEqual(compile.sourceFiles.map((pair: any) => pair.source.path), fixtureNames.map(name => resolve(witness.candidate.directory, `${name}.kt`)));
     await preDispatchVerify(compile.output);
     assert.equal(compile.output.path, candidateFile(witness.candidate, "pending-delivery.jar").path);
-    const classpath = [expected.kotlinCompiler.compiler.path, expected.candidateJar.path, ...expected.kotlinCompiler.dependencies.map(pin => pin.path)].join(":");
+    const classpath = [expected.kotlinCompiler.compiler.path, expected.candidateJar.path, expected.probeRunner.path, ...expected.kotlinCompiler.dependencies.map(pin => pin.path)].join(":");
     assert.deepEqual(compile.command.argv, [expected.java.path, "-Xmx1g", "-cp", classpath, "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-no-stdlib", "-no-reflect",
-      "-classpath", expected.candidateJar.path, `-Xfriend-paths=${expected.candidateJar.path}`, "-jvm-target", "21", "-d", compile.output.path, ...compile.sourceFiles.map((pair: any) => pair.source.path)]);
+      "-classpath", `${expected.probeRunner.path}:${expected.candidateJar.path}`, `-Xfriend-paths=${expected.candidateJar.path},${expected.probeRunner.path}`, "-jvm-target", "21", "-d", compile.output.path, ...compile.sourceFiles.map((pair: any) => pair.source.path)]);
     assert.deepEqual(process.argv, [expected.java.path, "-Xmx1g", `-Djava.io.tmpdir=${resolve(witness.candidate.directory, "native-tmp")}`,
-      `-Duser.home=${resolve(witness.candidate.directory, "private-home")}`, "-cp", `${compile.output.path}:${expected.candidateJar.path}`,
+      `-Duser.home=${resolve(witness.candidate.directory, "private-home")}`, "-cp", `${compile.output.path}:${expected.candidateJar.path}:${expected.probeRunner.path}`,
       "splice.dispatchprototype.PendingDeliveryPrototype", witness.candidate.directory]);
     const limits = await json(candidateFile(witness.candidate, "limits.json"));
     assert.equal(limits["memory.max"].trim(), "4294967296"); assert.equal(limits["memory.swap.max"].trim(), "0"); assert.match(limits["memory.events"], /oom_kill 0\n/);

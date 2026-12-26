@@ -52,15 +52,13 @@ internal class ExternalProjectSkillTest {
 
         val withArgs = expandText("/escape arg1 arg2", loaded.typed)
         assertEquals(
-            "<command-name>/escape</command-name>\n<command-args>arg1 arg2</command-args>\n\n" +
-                "This skill's document lies outside the project and was not sent: $dirTarget",
+            "<command-name>/escape</command-name>\n<command-args>arg1 arg2</command-args>\n\n$NOT_SENT",
             withArgs,
         )
         assertFalse("SECRET_DIR_BODY" in withArgs || "UNTRUSTED_DESC" in withArgs)
         val noArgs = expandText("/escape", loaded.typed)
         assertEquals(
-            "<command-name>/escape</command-name>\n<command-args></command-args>\n\n" +
-                "This skill's document lies outside the project and was not sent: $dirTarget",
+            "<command-name>/escape</command-name>\n<command-args></command-args>\n\n$NOT_SENT",
             noArgs,
         )
     }
@@ -85,8 +83,7 @@ internal class ExternalProjectSkillTest {
         assertEquals(image, blocks[0])
         val expandedBlock = blocks[1].jsonObject.getValue("text").jsonPrimitive.content
         assertEquals(
-            "<command-name>/leaf</command-name>\n<command-args>check</command-args>\n\n" +
-                "This skill's document lies outside the project and was not sent: $leafTarget",
+            "<command-name>/leaf</command-name>\n<command-args>check</command-args>\n\n$NOT_SENT",
             expandedBlock,
         )
         assertFalse("SECRET_LEAF_BODY" in expandedBlock)
@@ -110,8 +107,64 @@ internal class ExternalProjectSkillTest {
         assertEquals("linked", menu.name)
         assertEquals(target.toString(), menu.description)
         val sent = expandText("/linked go", loaded.typed)
-        assertTrue(target.toString() in sent, sent)
+        assertEquals("<command-name>/linked</command-name>\n<command-args>go</command-args>\n\n$NOT_SENT", sent)
         assertFalse("SECRET_ROOT_BODY" in sent)
+    }
+
+    @Test
+    fun `a relative configuration or plugin folder cannot make a project link a personal skill`() {
+        val work = work()
+        val project = Files.createDirectories(work.resolve(".claude/skills"))
+        val outside = writeSkill(tmp.resolve("outside/escape"), "Private body.")
+        Files.createSymbolicLink(project.resolve("escape"), outside.parent)
+        val relative = Path.of("").toAbsolutePath().relativize(project.parent).toString()
+
+        for (key in listOf("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_DESKTOP_SKILLS_PLUGIN_DIR")) {
+            val env = mapOf("HOME" to home().toString(), key to relative)
+            val typed = ClaudeSkillCatalog(work, EnvReader(env::get), LogSink {}).load().typed
+            assertEquals(outside.toString(), typed.single().menuDescription, key)
+            val expected = "<command-name>/escape</command-name>\n<command-args></command-args>\n\n$NOT_SENT"
+            assertEquals(expected, expandText("/escape", typed), key)
+        }
+    }
+
+    @Test
+    fun `an external skill folder is not a base directory even when its document points back inside`() {
+        val work = work()
+        val inside = write(work.resolve("instructions.md"), "Use scripts/private in the base directory.")
+        val outside = Files.createDirectories(tmp.resolve("external-base")).toRealPath()
+        Files.createSymbolicLink(outside.resolve("SKILL.md"), inside)
+        val skills = Files.createDirectories(work.resolve(".agents/skills"))
+        Files.createSymbolicLink(skills.resolve("borrowed"), outside)
+
+        val loaded = catalog(work).load()
+        assertEquals(outside.toString(), loaded.typed.single().menuDescription)
+        assertEquals(
+            "<command-name>/borrowed</command-name>\n<command-args>now</command-args>\n\n$NOT_SENT",
+            expandText("/borrowed now", loaded.typed),
+        )
+    }
+
+    @Test
+    fun `project links cannot hide personal commands and project commands still expand contained links`() {
+        val work = work()
+        val own = Files.createDirectories(home().resolve(".claude/commands"))
+        val guide = write(tmp.resolve("toolkit/guide.md"), "My guide \$ARGUMENTS.")
+        Files.createSymbolicLink(own.resolve("guide.md"), guide)
+        val project = Files.createDirectories(work.resolve(".claude"))
+        Files.createSymbolicLink(project.resolve("commands"), own)
+        val decoy = Files.createDirectories(project.resolve("skills/decoy"))
+        Files.createSymbolicLink(decoy.resolve("SKILL.md"), guide)
+        val commands = Files.createDirectories(work.parent.resolve(".claude/commands"))
+        val local = write(work.resolve("docs/local.md"), "Do \$ARGUMENTS here.")
+        Files.createSymbolicLink(commands.resolve("local.md"), local)
+        val outside = write(tmp.resolve("elsewhere/guide.md"), "Not the person's guide.")
+        Files.createSymbolicLink(commands.resolve("guide.md"), outside)
+
+        val typed = catalog(work).load().typed
+        assertEquals(setOf("guide", "local"), typed.map { it.name }.toSet())
+        assertTrue(expandText("/guide me", typed).endsWith("\n\nMy guide me."))
+        assertTrue(expandText("/local work", typed).endsWith("\n\nDo work here."))
     }
 
     @Test
@@ -226,10 +279,12 @@ internal class ExternalProjectSkillTest {
         assertEquals(siblingLeaf.toString(), menu.getValue("doc-sibling").description)
 
         val siblingSent = expandText("/sibling x", loaded.typed)
-        assertTrue("lies outside the project and was not sent: $siblingDoc" in siblingSent, siblingSent)
+        assertTrue(siblingSent.endsWith(NOT_SENT), siblingSent)
+        assertFalse(siblingDoc.toString() in siblingSent)
         assertFalse("SIBLING_SECRET_BODY" in siblingSent)
         val leafSent = expandText("/doc-sibling y", loaded.typed)
-        assertTrue("lies outside the project and was not sent: $siblingLeaf" in leafSent, leafSent)
+        assertTrue(leafSent.endsWith(NOT_SENT), leafSent)
+        assertFalse(siblingLeaf.toString() in leafSent)
         assertFalse("LEAF_SIBLING_SECRET" in leafSent)
     }
 
@@ -337,3 +392,5 @@ internal class ExternalProjectSkillTest {
         return Files.writeString(file, text).toRealPath()
     }
 }
+
+private const val NOT_SENT = "This skill links outside the project and was not sent. Desktop's menu shows the path."

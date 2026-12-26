@@ -4,6 +4,7 @@
 package splice.harness
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -18,6 +19,7 @@ import splice.core.capability.CapabilityFailure
 import splice.core.capability.CapabilityField
 import splice.core.capability.CapabilityWork
 import splice.core.capability.CapabilityWorker
+import splice.harness.capabilities.WorkerMcpServers
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -154,6 +156,44 @@ class CapabilityMcpTest(@param:TempDir private val tmp: Path) {
         rig.awaitUntil("the server is stopped") { ProcessHandle.of(pid).map { !it.isAlive }.orElse(true) }
     }
 
+    @Test
+    fun `a server that stops reading its input is stopped at the time limit, and the turn goes on`() =
+        stoppedAtItsLimit(stdio(Does.DEAF))
+
+    @Test
+    fun `a server that stops reading under a launcher is stopped with it, and the turn goes on`() =
+        stoppedAtItsLimit(StdioMcp(tmp.resolve("server-launched"), Does.DEAF, launched = true))
+
+    /** A turn whose capability calls [server], which stops reading before the call is written, goes on without it, and
+     *  the server is gone. */
+    private fun stoppedAtItsLimit(server: StdioMcp) = runBlocking {
+        val head = rig.head(
+            listOf(capability(timeoutS = 1)),
+            folder = work,
+            workers = RigWorkers(mcpServers = loading(server.entry())),
+        )
+
+        val stream = withTimeout(PROMPT_MS) { rig.send(head, Turn("deaf", opening("x".repeat(PAST_A_PIPE)))) }
+
+        assertTrue(stream.contains("ok from the provider"), stream)
+        val pid = requireNotNull(server.pid())
+        rig.awaitUntil("the server is stopped") { ProcessHandle.of(pid).map { !it.isAlive }.orElse(true) }
+    }
+
+    @Test
+    fun `a server that never ends its reply to a notification does not hold the call`() = runBlocking {
+        val server = HttpMcp(holdsNotices = true).also(https::add)
+        val head = rig.head(
+            listOf(capability()),
+            folder = work,
+            workers = RigWorkers(mcpServers = loading(server.entry())),
+        )
+
+        withTimeout(PROMPT_MS) { rig.send(head, Turn("s1", opening("Add a flag"))) }
+
+        assertEquals(listOf("Add a flag", FOUND), firstUserTexts(rig.provider.single()))
+    }
+
     /** One way a call fails, the server that made it (none when there is none to call), the entry the session loads,
      *  and the folder the session works in. */
     private data class Failing(val what: String, val server: StdioMcp?, val entry: JsonObject?, val folder: Path?)
@@ -170,3 +210,9 @@ class CapabilityMcpTest(@param:TempDir private val tmp: Path) {
         )
     }
 }
+
+/** Well under how long a stuck server stays stuck. */
+private const val PROMPT_MS = 20_000L
+
+/** More characters than a pipe holds (64 KiB on Linux) while nothing reads it. */
+private const val PAST_A_PIPE = 200_000

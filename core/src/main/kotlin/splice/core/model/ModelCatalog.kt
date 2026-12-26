@@ -143,9 +143,19 @@ public data class ModelCatalog(
         require(discoveryPrefix.isNotEmpty()) { "discovery prefix is the picker namespace and is never empty" }
     }
 
+    private val initialNames by lazy { ReadableNames(this) }
+
+    @Volatile
+    private var inheritedNames: ReadableNames? = null
+
+    /** Admission, windows, and discovery all see the names published with this roster. */
+    public val names: ReadableNames get() = live().let { it.inheritedNames ?: it.initialNames }
+
+    private val publications = windows.liveWindows?.let(::LivePublications)
+
     /** V4-232: the rows the client resolves as a Claude model it knows, and the overrides that make it. */
-    private val bootPresented = PresentedRows(models, discoveryPrefix)
-    public val presented: PresentedRows get() = windows.liveWindows?.current()?.presented ?: bootPresented
+    private val bootPresented = PresentedRows(this)
+    public val presented: PresentedRows get() = live().bootPresented
 
     public val defaultModel: String get() = live().models.firstOrNull()?.id.orEmpty()
 
@@ -179,22 +189,17 @@ public data class ModelCatalog(
             return current.client.tierModels.filterValues { it !in offered }
         }
 
-    public fun wrap(id: String): String = discoveryPrefix + id
+    public fun wrap(id: String): String = names.selectorFor(id)
 
     /** The upstream id [id] names: a selector without this head's prefix, or the model a readable name stands for
      *  ([ReadableNames]), its window hint kept. A readable name, like a selector, has `--` after its head's name. */
     public fun unwrap(id: String): String =
-        id.takeIf { "--" in it }?.let { live().names.upstreamOf(it) } ?: id.removePrefix(discoveryPrefix)
-
-    private val readableNames: ReadableNames by lazy { ReadableNames(this) }
-
-    /** This head's readable model names, delegated to the live catalog when updated after boot. */
-    public val names: ReadableNames get() = windows.liveWindows?.current()?.names ?: readableNames
+        id.takeIf { "--" in it }?.let { names.upstreamOf(it) } ?: id.removePrefix(discoveryPrefix)
 
     /** True for a picker model owned by this head (wrapped or upstream id), and for any id on an
      *  [ClientModelPolicy.open] one. */
     public fun contains(id: String): Boolean =
-        client.open || (windows.liveWindows?.current()?.contains(id) ?: (stripSuffixes(id) in modelIds))
+        client.open || live().let { it.client.open || it.stripSuffixes(id) in it.modelIds }
 
     /** Discovery wrapper + any valid trailing numeric tier ("[1m]", "[500k]") stripped — what the
      *  upstream actually sees. Only the [<digits><k|m>] grammar strips (DR-27): a non-numeric
@@ -210,7 +215,8 @@ public data class ModelCatalog(
         // V4-162: a running head answers from the windows splice.toml declares NOW. The live catalog
         // carries no live source of its own ([withWindowsOf]), so this delegates exactly once, and
         // the launch window and [WindowUsage] both follow it.
-        windows.liveWindows?.current()?.let { return it.contextWindowFor(model, defaultOverride) }
+        val current = live()
+        if (current !== this) return current.contextWindowFor(model, defaultOverride)
         val fallback = defaultOverride?.takeIf { it > 0 } ?: defaultContextWindow
         if (model.isNullOrEmpty()) return fallback
         val id = stripSuffixes(model)
@@ -257,7 +263,53 @@ public data class ModelCatalog(
 
     /** The immutable catalog snapshot in force now: live windows and refreshed discovery (V4-440).
      *  Field readers resolve this once per operation; roster and window methods already delegate. */
-    public fun live(): ModelCatalog = windows.liveWindows?.current() ?: this
+    public fun live(): ModelCatalog = publications?.current() ?: this
+
+    /** Resume the last publication's names before serving this provider. Only the current rows grant admission. */
+    public fun resumeSelectors(ids: Collection<String>, overrides: Map<String, String>) {
+        if (publications == null) {
+            inheritedNames = ReadableNames(this, published = ids, overrides = overrides)
+        } else {
+            publications.resume(this, ids, overrides)
+        }
+    }
+
+    /** Pair each refresh with the assignments already sent to clients. A cached read is lock-free.
+     *  A source snapshot may also be used by another reader, so only this publication binds prior names. */
+    private class LivePublications(private val windows: LiveWindows) {
+        private data class Publication(val source: ModelCatalog?, val catalog: ModelCatalog)
+
+        @Volatile
+        private var published: Publication? = null
+
+        /** A live source may be shared. Bind restored names to our own snapshot, not the source's. */
+        @Synchronized
+        fun resume(boot: ModelCatalog, ids: Collection<String>, overrides: Map<String, String>) {
+            val source = windows.current()
+            val next = source?.copy() ?: boot.copy(windows = boot.windows.copy(liveWindows = null))
+            next.inheritedNames = ReadableNames(next, published = ids, overrides = overrides)
+            published = Publication(source, next)
+        }
+
+        private fun continuing(source: ModelCatalog, previous: ReadableNames): ModelCatalog =
+            source.copy().apply { inheritedNames = ReadableNames(this, previous) }
+
+        fun current(): ModelCatalog? {
+            val source = windows.current()
+            published?.takeIf { it.source === source }?.let { return it.catalog }
+            if (source == null) return null
+            return synchronized(this) {
+                val previous = published
+                if (previous != null && previous.source === source) {
+                    previous.catalog
+                } else {
+                    val next = previous?.let { continuing(source, it.catalog.names) } ?: source
+                    published = Publication(source, next)
+                    next
+                }
+            }
+        }
+    }
 
     /** V4-162: this roster with [declared]'s windows, which is everything a context_window edit
      *  changes. Every picker row keeps its id, label, description, rates and place, and takes the
@@ -280,11 +332,13 @@ public data class ModelCatalog(
         )
     }
 
-    public fun labelFor(id: String): String = live().models.firstOrNull { it.id == id }?.shownName() ?: id
-
-    /** /v1/models rows: every catalog model, wrapped, with display_name for the picker. */
-    public fun discoveryRows(): List<DiscoveryRow> =
-        live().models.map { DiscoveryRow(id = wrap(it.id), displayName = it.shownName()) }
+    public fun labelFor(id: String): String {
+        val current = live()
+        val raw = current.unwrap(id)
+        val bare = ModelTierSuffix.strip(raw)
+        val entry = current.models.firstOrNull { it.id == raw } ?: current.models.firstOrNull { it.id == bare }
+        return entry?.shownName() ?: id
+    }
 
     /** settings.json availableModels allowlist — UNWRAPPED ids. */
     public fun availableModelIds(): List<String> = live().models.map { it.id }
@@ -354,7 +408,9 @@ internal class SelectorWindow(private val catalog: ModelCatalog) {
 /** A catalog's rows carrying legacy `client_model` declarations ([ModelEntry.clientModel]).
  *  Parsed and kept for backwards compatibility with existing splice.toml files; never guesses or overrides
  *  context windows. */
-public class PresentedRows internal constructor(models: List<ModelEntry>, private val discoveryPrefix: String) {
+public class PresentedRows internal constructor(private val catalog: ModelCatalog) {
+    private val models = catalog.models
+
     /** settings.json `modelOverrides`: each presented Claude model -> the row id the client then sends. */
     public val overrides: Map<String, String> = models.mapNotNull { e -> e.clientModel?.let { it to e.id } }.toMap()
 
@@ -362,13 +418,8 @@ public class PresentedRows internal constructor(models: List<ModelEntry>, privat
         models.associateBy { upstream(it.id) } + models.associateBy { raw(it.id) }
 
     init {
-        val named = models.mapNotNull { it.clientModel }
-        require(named.all { it.startsWith(CLIENT_OWN_ID_PREFIX) }) {
-            "client_model names a Claude model the client knows (claude-...), got $named"
-        }
-        require(overrides.size == named.size) {
-            "two rows name one client_model, and modelOverrides maps each Claude model to one row: $named"
-        }
+        val why = ClientModelRows(models).refusal()
+        require(why == null) { "$why: ${models.mapNotNull { it.clientModel }}" }
     }
 
     /** Whether the client resolves [id] as the Claude model its row names. */
@@ -379,18 +430,26 @@ public class PresentedRows internal constructor(models: List<ModelEntry>, privat
     /** Selector-owned `[1m]` rows cannot teach a session's otherwise unknown process divisor. */
     public fun selectorSized(id: String): Boolean = ModelTierSuffix.isOneMillion(raw(id))
 
-    private fun raw(id: String): String = id.removePrefix(discoveryPrefix)
+    private fun raw(id: String): String = catalog.unwrap(id)
 
     private fun upstream(id: String): String = ModelTierSuffix.strip(raw(id))
 }
 
-@Serializable
-public data class DiscoveryRow(
-    val id: String,
-    @SerialName("display_name") val displayName: String,
-    val type: String = "model",
-    val created: Long = 0,
-)
+/** The one rule [PresentedRows] holds a catalog's rows to, asked as a value so a check of splice.toml (TopologyChecks)
+ *  names it before the daemon builds the catalog. The words name no model, as a finding never repeats a value. */
+public class ClientModelRows(private val rows: List<ModelEntry>) {
+    /** Why [rows] cannot be presented to the client, or null. */
+    public fun refusal(): String? {
+        val named = rows.mapNotNull { it.clientModel }
+        return when {
+            !named.all { it.startsWith(CLIENT_OWN_ID_PREFIX) } ->
+                "client_model names a Claude model the client knows (claude-...)"
+            named.distinct().size != named.size ->
+                "two rows name one client_model, and modelOverrides maps each Claude model to one row"
+            else -> null
+        }
+    }
+}
 
 /** The readable names splice.toml gives a head's models in place of the ones ClientModelNames makes: [prefix] and the
  *  model without [strip] (`readable = { prefix = "claude-xai--", strip = "grok-" }` names grok-4.7 `claude-xai--4.7`).

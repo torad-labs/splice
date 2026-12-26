@@ -17,7 +17,7 @@ import splice.core.perf.observation.PerfIssue
 import splice.core.perf.observation.PerfScope
 import splice.core.perf.observation.PerfSinkStatus
 import splice.core.util.JsonScalars
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.PerfRowsSource
 
 class PerfQueryAggregateTest {
@@ -192,6 +192,46 @@ class PerfQueryAggregateTest {
         assertEquals("partial", JsonScalars.str(overlapping, "status"))
         assertTrue(overlapping.toString().contains("retention_expired"))
         PerfWorkBudget.release(overlapping)
+    }
+
+    @Test
+    fun `minutes the live recorder let go of are no gap when the files answer for them`() {
+        val released = PerfIssue("retention_expired", "accumulator", fromMs = Long.MIN_VALUE, untilMs = 60_000)
+        assertEquals("true", completeBesideFiles(released, PerfQuery(0, 120_000, source = "auto")))
+    }
+
+    @Test
+    fun `what the live recorder lost from a minute it let go of marks that minute and none after it`() {
+        val lost = PerfIssue("late_observation_expired", "accumulator", fromMs = 0, untilMs = 60_000)
+        assertEquals("false", completeBesideFiles(lost, PerfQuery(0, 120_000, source = "auto")))
+        assertEquals("true", completeBesideFiles(lost, PerfQuery(60_000, 120_000, source = "auto")))
+    }
+
+    /** Whether [query] is complete when the files hold the first minute whole and the live recorder, which reports
+     *  [issue], holds the second. */
+    private fun completeBesideFiles(issue: PerfIssue, query: PerfQuery): String? {
+        val live = snapshot(3, fromMs = 60_000, issue = issue)
+        val service = PerfQueryService(object : PerfQuerySources {
+            override fun heads(): Set<String> = setOf("h")
+            override fun rows(head: String): PerfRowsSource? = null
+            override fun live(): PerfAggregateSnapshot = live
+            override fun history(): PerfHistory = object : PerfHistory {
+                override fun append(snapshot: PerfAggregateSnapshot): Boolean = false
+                override fun read(fromMs: Long, untilMs: Long): PerfHistoryRead = PerfHistoryRead(
+                    listOf(snapshot(2)).filter { it.fromMs in fromMs until untilMs },
+                    PerfCoverage(fromMs, untilMs, untilMs - fromMs),
+                    60_000,
+                )
+                override fun status(): PerfSinkStatus = PerfSinkStatus("test", 0, 0, 0, 0, 0, 0, null, null)
+            }
+        })
+        val result = service.summary(query)
+        try {
+            val populations = result.getValue("population_coverage").jsonObject
+            return JsonScalars.str(populations.getValue("aggregate_event_time_scope").jsonObject, "complete")
+        } finally {
+            PerfWorkBudget.release(result)
+        }
     }
 
     private fun snapshot(

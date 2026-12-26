@@ -7,19 +7,13 @@
 package splice.app.cli
 
 import splice.core.topology.GatewayMove
+import splice.topology.toml.TomlMove
 
 internal class MoveFix(private val check: ConfigFindingsOf, private val checked: String) {
     /** The lines of the file with [move] made, taking the value from [line] where the move names none, or null. */
     fun candidate(move: GatewayMove, line: Int?): List<String>? {
         val whole = checked.lines().let { if (checked.endsWith("\n")) it.dropLast(1) else it }
-        val mover = TomlMove(whole)
-        val beside = move.companions.map { key -> line?.let { mover.lineOf(key, it) } }
-        val named = move.value?.let { TomlStatements.Written(it, "") } ?: mover.valueAt(line)
-        val values = listOf(named) + beside.map { at -> at?.let(mover::valueAt) }
-        if (values.any { it == null }) return null
-        val entries = move.keys.zip(values) { key, said -> TomlMove.Entry(key, requireNotNull(said)) }
-        val removed = if (move.keepsSource) emptySet() else setOfNotNull(line) + beside.filterNotNull()
-        return mover.of(move.table, entries, removed)?.takeIf(::readable)
+        return TomlMove(whole).candidate(move, line)?.takeIf(::readable)
     }
 
     /** Whether [candidate] reads as splice.toml and says nothing the file did not already say. */

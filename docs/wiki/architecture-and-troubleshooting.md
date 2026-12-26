@@ -6,7 +6,7 @@ How Splice sits between Claude Code and your model backends, what it does to kee
 
 ## How it works
 
-One Kotlin daemon, **spliced**, runs in one JVM on your machine between Claude Code (and Claude Desktop) and the model backends you configure. It translates Anthropic's Messages API into each provider's wire dialect and back; Claude Code remains the tool executor. Every provider in `splice.toml` is served at one **door** with one model list, and the model you pick with `/model` selects the provider. Adding a backend that uses an existing dialect and auth kind is a TOML edit, not code; see [`app/src/main/resources/splice.example.toml`](../../app/src/main/resources/splice.example.toml) for the sample topology.
+One Kotlin daemon, **spliced**, runs in one JVM on your machine between Claude Code (and Claude Desktop) and the model backends you configure. It translates Anthropic's Messages API into each provider's wire dialect and back; Claude Code remains the tool executor. The **door** lists models from configured providers with usable credentials. Your `/model` selection routes turns to a provider without requiring a legacy `[heads.<key>]` entry. Adding a backend that uses an existing dialect and auth kind is a TOML edit, not code; see [`app/src/main/resources/splice.example.toml`](../../app/src/main/resources/splice.example.toml) for the sample topology.
 
 ```mermaid
 flowchart LR
@@ -50,9 +50,9 @@ flowchart LR
 | Gateway and turns | Builds each provider's request, runs the turn with its retries, holds and recoveries, and writes the Anthropic stream back. Per-head traces, perf rows and the optional wire tap are recorded here ([Interpretability](interpretability-and-observability.md#traces-and-transcripts)). |
 | Control plane | The `/api/…` routes the CLI and the console use: configuration, accounts, sessions, usage, budgets, diagnostics, restart. |
 | Modes | Built-in and installed modes run in the daemon: door hooks that see a request or a response, MCP-kind modes, and external JAR modes. See [Modes and extensions](modes-and-extensions.md). |
-| Mods host | Each TypeScript mod runs in its own Bun process that the daemon starts, watches and stops; a mod observes sessions and turns and cannot change them. |
+| Mods host | Each TypeScript mod runs in its own Bun process that the daemon starts, watches and stops; a mod observes sessions and turns and cannot change them, and serves its own tools, `ui://` views and Sessions rows. |
 | MCP hub | Two native Linux x86-64 binaries, `splice-mcp-front` (on 127.0.0.1:3095, socket-activated by systemd) and `splice-mcp-holder`, run the sessions' MCP servers and share them between sessions. See [MCP hub and sync](mcp-hub-and-sync.md). |
-| seatd | An optional open-source runtime, installed with your consent, that powers Claude Code in Claude Desktop's gateway mode, live model switching across providers, Gemini through Antigravity, and the named seats `splice launch claude` starts. `splice session` reads and controls those seats. See [The seatd runtime](getting-started.md#the-seatd-runtime). |
+| seatd | An optional open-source runtime for live model switching across providers, Gemini through Antigravity, and the named seats `splice launch claude` starts. `splice session` reads and controls those seats. See [The seatd runtime](getting-started.md#the-seatd-runtime). |
 | Peers | A peer host serves each named peer's inbox socket, record and webhook pusher, so any session or program can send and receive messages. See [Peers and harnesses](peers-and-harnesses.md). |
 | Team server | Admits teammates by key or sign-in, applies budgets and limits per person, and keeps the usage ledger. |
 
@@ -131,49 +131,35 @@ Replaying reasoning (`replay_reasoning`) ships on: every earlier turn's reasonin
 
 Reasoning effort is part of the prompt-cache key, so Splice never varies it by turn type, compaction included. Display settings, the mirror's wire format, what is replayed to which backend and how effort shows are on [Reasoning display and replay](interpretability-and-observability.md#reasoning-display-and-replay).
 
-## The cache-replay experiment
-
-An A/B run in July 2026 asked one question: **does replaying opaque encrypted reasoning items back into a request bust the prompt cache?** Two isolated real Claude Code sessions ran the same fixed multi-turn workload on a side port, only the replay toggled, and a captured, sanitized transcript replayed it without live credentials. Its harness was retired with the Node proxy it drove; the result is what matters.
-
-The cache effect remains workload-dependent. The reasoning-depth result made replay default-off in July: replay caused the model to reuse prior thinking, reducing output and making reasoning thin. Since Oct 23, 2026 replay ships on again. With it off, only 26% of claudex's earlier tool steps reached the model with their reasoning, against about 90% in Codex's own requests, and a session driven by peer messages lost its reasoning at every message.
-
 ## Layout
 
-```
-core/          :core: the shared kernel: config, topology, auth, turn, model, usage, and the
-               persistence primitives state lives in (framework-free by module law)
-integrations/  reusable adapters: claude-code/ (login, mcp, wrap, resume, transcript), upstream/
-               (transport, retry, credentials), http/, mcp/ (the MCP host), mcp-hub/ (the hub's two
-               native binaries, splice-mcp-holder and splice-mcp-front), topology/ (the loader),
-               oauth/ (sign-in flows and account files), codemode/ (the GraalJS worker pool),
-               observability/ (performance export and profiles), daemon-client/ (the CLI's calls
-               to a running daemon), terminal/ (prompts), tmux/ (terminal panes), dialects/ (wire
-               contracts) and providers/ (vendor adapters)
-features/      capability projects: turns, sessions, models, heads, accounts, usage, lifecycle,
-               diagnostics, launch, configuration, harness, server, share, with use-case slices as
-               packages; one slice reaches another only through its public read models, ports and commands
-modes/         the Modes: one folder per mode with its manifest, prompt, tools and code (modes/README.md)
-mods/          the TypeScript mod contract, its Bun host and an example mod (mods/README.md)
-plugin/        the bundled Splice skills shipped in the jar
-app/           :app: composition: the daemon, the control plane (app/control), the `splice` CLI, the
-               fat jar, the launch shim and the sample topology
-               (src/main/dist/bin/splice-launch: every launcher is an argv[0] symlink to it;
-               src/main/resources/splice.example.toml: the sample multi-provider topology, shipped in the jar)
-quality/       enforcement: architecture/ (the Kotlin laws), compiler-plugin/, rules/ (the ast-grep
-               walls, write-time AND at the gate), detekt/
-build-logic/   Gradle convention plugins; the build itself is rooted at the repository root
-fixtures/      conformance fixtures of Claude Code's request shapes
-tools/         engineering tools: gate/ (the ladder and its selftests), e2e/ (fixtures, probes and Docker),
-               release/ (release validation and licenses), codemods/ (source migrations), console tests
-install.sh     fetch/build the jar, install the shim, link wrapper commands, keep the release copy
-.claude/       the write-time hook wiring (settings.json); its tests live in tools/gate/test/
-.dev/          research notes, the restructure move records, release runbooks
-docs/          architecture and design docs (PROVENANCE.md, the request-byte contract), product specs (specs/),
-               the performance operator guide (observability/), this wiki (wiki/), README assets
-.github/       workflows, the community health files, issue and PR templates
-```
+[app](../../app/) wires the daemon and CLI together. [features](../../features/) implements operations such as serving a turn. [core](../../core/) defines shared types and policy; [integrations](../../integrations/) talks to clients and providers.
 
-The daemon is Kotlin; the launch shim is POSIX `sh` and `curl`. The legacy `server/` Node proxy and its `bin/claudex-next` shim were deleted on 2026-08-10, after the Kotlin daemon had owned the production ports. The wire behaviour it established survives as 11 byte-exact fixtures in the migration oracle (`npm run oracle:replay`), whose mock upstream is vendored so it no longer depends on the deleted tree. Contracts and invariants live in [`AGENTS.md`](../../AGENTS.md); contributing and the gate in [`.github/CONTRIBUTING.md`](../../.github/CONTRIBUTING.md).
+| What are you tracing? | Start here |
+| --- | --- |
+| A request | [DesktopRoutes](../../app/src/main/kotlin/splice/app/control/DesktopRoutes.kt) registers both `/door/v1/messages` and `/desktop/v1/messages`. [DesktopDoor](../../features/desktop/src/main/kotlin/splice/desktop/DesktopDoor.kt) checks the caller and selects a route. [DoorRelay](../../features/desktop/src/main/kotlin/splice/desktop/DoorRelay.kt) sends the turn to the selected provider. |
+| Model selection | [CatalogBuild](../../features/models/src/main/kotlin/splice/models/catalog/CatalogBuild.kt) collects provider listings. [GatewayModelPolicy](../../features/models/src/main/kotlin/splice/models/catalog/GatewayModelPolicy.kt) specifies which models to advertise. [GatewayModels](../../features/desktop/src/main/kotlin/splice/desktop/GatewayModels.kt) builds discovery rows; [DoorRouting](../../features/desktop/src/main/kotlin/splice/desktop/DoorRouting.kt) resolves the model named on a turn. |
+| Turn admission | [ProviderRuntime](../../features/turns/src/main/kotlin/splice/head/ProviderRuntime.kt) passes the gateway turn directly to [HeadAdmission](../../features/turns/src/main/kotlin/splice/head/admission/HeadAdmission.kt). A legacy [HeadEngine](../../features/turns/src/main/kotlin/splice/head/HeadEngine.kt) enters the same admission code through its own listener. |
+| Upstream credentials | [KeyAuth](../../app/src/main/kotlin/splice/app/provider/KeyAuth.kt) handles API keys and credential commands. For pooled logins, [AccountPool](../../integrations/upstream/src/main/kotlin/splice/upstream/credentials/AccountPool.kt) selects an account. [TokenRenewal](../../integrations/upstream/src/main/kotlin/splice/upstream/credentials/TokenRenewal.kt) coordinates refreshing file-backed logins. |
+| Configuration | [TopologyKnobLayer](../../core/src/main/kotlin/splice/core/topology/TopologyKnobLayer.kt) separates shared settings, provider overrides and legacy head overrides. [ConfigService](../../integrations/storage/src/main/kotlin/splice/storage/config/ConfigService.kt) resolves the effective value for the requested route. |
+| How an answer ends | [TurnPipeline](../../features/turns/src/main/kotlin/splice/head/pipeline/TurnPipeline.kt) separates success, failure and disconnect. [SseEmitter](../../features/turns/src/main/kotlin/splice/head/wire/SseEmitter.kt) writes a stop on success, an error on failure or nothing for a departed client. [CollectingTerminal](../../features/turns/src/main/kotlin/splice/head/wire/CollectingTerminal.kt) uses the same terminal envelope for non-streaming JSON. |
+| Tests | [GatewayNoHeadsDaemonTest](../../app/src/test/kotlin/splice/app/desktop/GatewayNoHeadsDaemonTest.kt) exercises discovery and turns without a head. [DoorPickerRowsTest](../../features/desktop/src/test/kotlin/splice/desktop/DoorPickerRowsTest.kt) checks that advertised selectors route correctly. [SseEmitterTest](../../features/turns/src/test/kotlin/splice/head/wire/SseEmitterTest.kt) and [CollectingTerminalTest](../../features/turns/src/test/kotlin/splice/head/wire/CollectingTerminalTest.kt) cover the two response formats. |
+
+### Where to change behavior
+
+- **Provider.** For an endpoint with a supported dialect and auth kind, use [provider TOML](configuration-reference.md#providers-models-and-prices). For a built-in `splice add` profile, start at [AddProfileCatalog](../../features/onboarding/src/main/kotlin/splice/onboarding/AddProfileCatalog.kt) and check that the generated topology loads, as in [OpenRouterProfileTest](../../features/onboarding/src/test/kotlin/splice/onboarding/OpenRouterProfileTest.kt). [ProviderAssembly](../../app/src/main/kotlin/splice/app/provider/ProviderAssembly.kt) connects dialects and credentials to [vendor adapters](../../integrations/providers/).
+- **Setting.** [Knob](../../core/src/main/kotlin/splice/core/config/Knob.kt) defines the key, default and restart behavior. Follow its scope in [KnobKind](../../core/src/main/kotlin/splice/core/config/KnobKind.kt) and its [effective value](../../core/src/main/kotlin/splice/core/config/SpliceConfig.kt) to the consumer. For example, `[providers.<id>.overrides]` can set `upstreamTimeoutMs`, `firstByteTimeoutMs`, `streamIdleMs` and `stallReanchorMs` for the gateway and every head on that provider. A head's own `[heads.<key>.overrides]` rejects all four. See [ProviderOverrideLayerTest](../../integrations/storage/src/test/kotlin/splice/storage/config/ProviderOverrideLayerTest.kt) and [configuration precedence](configuration-reference.md#locations-and-precedence).
+- **Protocol.** Shared wire formats live in [integrations/dialects](../../integrations/dialects/). For [Responses](../architecture/responses-conversion.md), change outgoing bytes in [ResponsesRequestBuilder](../../integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/request/ResponsesRequestBuilder.kt) and interpret incoming events in [ResponsesStreamTranslator](../../integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/stream/ResponsesStreamTranslator.kt). Check the [canonical request](../../integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/request/ResponsesContractTest.kt) and [truncated stream](../../integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/ResponsesTruncatedEndingTest.kt). A new dialect also needs a [topology spelling](../../core/src/main/kotlin/splice/core/topology/TopologySchema.kt) and a [request-byte contract](../architecture/request-byte-contracts.md).
+
+See [AGENTS.md](../../AGENTS.md) for wire invariants and [CONTRIBUTING.md](../../.github/CONTRIBUTING.md) for the gate.
+
+## Historical notes
+
+The [original Node proxy](../PROVENANCE.md) and its `bin/claudex-next` shim were removed in August 2026. Paths under `server/` in port notes refer to that implementation. The migration oracle (`npm run oracle:replay`) still checks its wire fixtures against the Kotlin gateway.
+
+### The cache-replay experiment
+
+A July 2026 A/B run on the Node proxy compared two Claude Code sessions with only replay toggled. Cache effects depended on the workload. Thinner reasoning summaries led to a temporary default of off. An October comparison found that with replay off, only 26% of earlier tool steps reached the model with their reasoning, versus about 90% in Codex. Replay has defaulted to **on** since October 23; see [Reasoning](#reasoning) for current behavior.
 
 ## Why you might not want splice
 
@@ -181,7 +167,7 @@ Reasons to walk away:
 
 - **One tested Claude Code version per release.** The launch handshake checks the daemon's version. Doctor and the status line report when Claude Code is newer than the version tested with that release.
 - **No shared subscription logins.** Team server mode serves API-key or self-hosted providers, not a person's plan login. See [Team server mode](team-server-mode.md) to enable sign-in, budgets, the usage ledger and per-person metrics.
-- **A JVM daemon.** Java 21 is a hard dependency. The daemon's heap may grow to 75% of the memory it may use (the machine's RAM, or a lower container or unit limit), capped at 16 GiB, and G1 is tuned to keep committed memory close to the live data. The JVM options live in one place, `SPLICE_JVM_OPTS` in the `splice-launch` launcher, which every daemon start runs through; set that variable to override them. Other `splice` commands run with at most a 4 GiB heap (`SPLICE_CLI_JVM_OPTS`).
+- **A JVM daemon.** Java 21 is a hard dependency. The daemon's heap may grow to 75% of the memory it may use (the machine's RAM, or a lower container or unit limit), capped at 16 GiB, and G1 is tuned to keep committed memory close to the live data. It never shrinks below 1.5 GiB on a machine with about 22 GiB of memory or more (512 MiB on a smaller one), because G1 has to collect a smaller heap every few seconds. The JVM options live in one place, `SPLICE_JVM_OPTS` in the `splice-launch` launcher, which every daemon start runs through; set that variable to override them. Other `splice` commands run with at most a 4 GiB heap (`SPLICE_CLI_JVM_OPTS`).
 - **A one-person project.** The release gates are strict: every release is checksummed, provenance-attested, and installed hermetically in CI before it ships. One person maintains the project.
 
 ## Troubleshooting
@@ -212,7 +198,8 @@ When a session's Claude Code is newer than the version this Splice release was t
 | --- | --- | --- |
 | Launch warns about a missing key; requests fail upstream though `echo $OPENROUTER_API_KEY` shows it | the daemon reads API-key env vars from **its own** environment; you exported the key after it started | store the key with `splice key set NAME` or `<command> login` (re-read per request, no restart), or `splice restart` from a shell that has it |
 | `splice restart` still does not see an exported key | a systemd user unit runs the daemon, so the unit's environment applies, not your shell's | use `~/.config/splice/keys.toml` (`splice key set`); `splice doctor` names this state |
-| Daemon refuses to boot | a config finding; boot fails closed and lists every finding at once | `splice check-config`, then `splice check-config --fix` |
+| Daemon refuses to boot | Unreadable file, unconfined syntax error, invalid control port, state folder or socket handoff | `splice check-config`, then `splice check-config --fix` |
+| A part is off | The daemon started without a broken provider, listener, mod or setting | Read `splice status` for the key and reason. Repair it and run `splice restart`. |
 | A `splice.toml` edit seems ignored | only the context windows, `[compaction]` and a few `[daemon]` keys are re-read live; every other key is read at boot | finish pending work, then `splice restart`; `splice doctor` reports the file stale until then |
 | A session stops working after `splice rotate-key` | sessions launched before the key helper hold the old turn key | `splice sessions relaunch`, repeated until it reports none left |
 | The header says `API Usage Billing` | Claude Code names only Anthropic's plans | nothing to fix: see [the billing word](getting-started.md#the-billing-word-in-claude-codes-header) |

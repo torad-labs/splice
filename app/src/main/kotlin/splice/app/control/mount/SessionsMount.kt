@@ -2,6 +2,7 @@
 // transcripts (features/sessions). V4-444: the team and project routes moved to TeamsMount and ProjectsMount.
 package splice.app.control.mount
 
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receiveText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
@@ -9,28 +10,28 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import kotlinx.coroutines.withContext
-import splice.app.control.ConsolePorts
 import splice.app.control.ManagedHead
 import splice.app.control.ProcessReads
 import splice.app.control.RelaunchCommands
+import splice.app.control.SessionMountPorts
 import splice.app.control.mount.fallback.SessionFallbackRoute
-import splice.core.config.ConfigService
-import splice.core.config.UserHome
+import splice.app.mods.ui.ModSessionRows
+import splice.core.session.transcript.SessionTranscriptViewEnabled
 import splice.head.live.LiveRepliesSource
 import splice.head.live.LiveRoute
 import splice.launch.recipe.LaunchService
 import splice.launch.wrap.WrappedClaudeLaunch
 import splice.sessions.end.SessionEnd
 import splice.sessions.http.KeptActivity
-import splice.sessions.http.MovingSessionModel
-import splice.sessions.http.SessionContinue
 import splice.sessions.http.SessionHistoryRoute
 import splice.sessions.http.SessionRepoNameOf
 import splice.sessions.http.SessionsRoutes
+import splice.sessions.http.moves.MovingSessionModel
+import splice.sessions.http.moves.SessionContinue
 import splice.sessions.note.PeerNoteSocket
 import splice.sessions.note.SessionNoteRoute
 import splice.sessions.registry.SessionSource
-import splice.sessions.transcript.SessionTranscriptViewEnabled
+import splice.storage.config.ConfigService
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessWaiter
 
@@ -42,7 +43,7 @@ internal class SessionsMount(
     heads: Map<String, ManagedHead>,
     config: ConfigService,
     private val guard: ControlGuard,
-    private val ports: ConsolePorts,
+    private val ports: SessionMountPorts,
     /** Where the wrapped `claude` is, which a session started through it is relaunched on. */
     launch: LaunchService?,
 ) {
@@ -66,7 +67,7 @@ internal class SessionsMount(
         handover = RegistryHandover(sessions, ProcessWaiter()),
         // the listing Sessions draws, so a session Claude Code forgot on a clean exit still moves from its Ended card
         registry = wiring.listed,
-        home = UserHome.dir(),
+        home = wiring.home,
         ledger = wiring.moveLedger,
         // what a relaunch starts a session on: the command it was started with, and the model its row reports
         relaunches = RelaunchCommands(
@@ -101,11 +102,7 @@ internal class SessionsMount(
 
     /** v0.4.0 /api/sessions and V4-130's three session reads beside it. */
     private fun sessionRoutes(route: Route, routes: SessionsRoutes) {
-        route.get("/api/sessions") {
-            // ?gone= is the mark of the gone sessions' rows the reader holds; with it they are sent only when changed.
-            val held = call.request.queryParameters["gone"]
-            guard.guarded(call) { ControlReplies.respond(call, withContext(fileIo) { routes.sessionsJson(held) }) }
-        }
+        route.get("/api/sessions") { guard.guarded(call) { list(call, routes) } }
         historyRoutes?.let { history ->
             route.get("/api/sessions/history") {
                 guard.guarded(call) {
@@ -143,6 +140,15 @@ internal class SessionsMount(
                     routes.transcript(id, query["cursor"], query["limit"]?.toIntOrNull(), query["before"])
                 }.send(call)
             }
+        }
+    }
+
+    private suspend fun list(call: ApplicationCall, routes: SessionsRoutes) {
+        val query = call.request.queryParameters
+        if (query["kind"] == "all") {
+            withContext(fileIo) { ModSessionRows(ports).answer(call, guard.managementOwner(call)) }
+        } else {
+            ControlReplies.respond(call, withContext(fileIo) { routes.sessionsJson(query["gone"]) })
         }
     }
 

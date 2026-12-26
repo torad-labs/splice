@@ -6,30 +6,28 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.job
 import splice.app.TokenUrlRefreshCall
-import splice.app.auth.HeadModelsSource
-import splice.app.auth.SignInPlanner
 import splice.app.control.ControlAuth
 import splice.app.control.ControlRuntime
 import splice.app.control.ControlServer
 import splice.app.control.ManagedHead
 import splice.app.control.controlServerFor
+import splice.app.control.fixture
 import splice.app.daemon.HeadCatalogs
 import splice.app.daemon.TopologyWindows
 import splice.app.head.HeadServerFactory
 import splice.app.head.HeadServing
 import splice.app.head.LaunchSpecFactory
 import splice.app.head.ManagedHeadFactory
-import splice.app.head.QuotaPollSeams
-import splice.app.head.StartQuotaPoller
+import splice.app.head.books.QuotaPollSeams
+import splice.app.head.books.StartQuotaPoller
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ModelRosters
 import splice.app.provider.ProviderAssembly
 import splice.app.provider.ProviderBuild
 import splice.app.provider.PublishedRoster
 import splice.app.provider.UpstreamFaultPlan
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
+import splice.auth.HeadModelsSource
+import splice.auth.SignInPlanner
 import splice.core.model.DiscoveredModel
 import splice.core.model.ModelEntry
 import splice.core.topology.AuthConfig
@@ -38,7 +36,6 @@ import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.turn.WatchdogBudget
-import splice.core.util.SecureFile
 import splice.core.util.WallClock
 import splice.models.discovery.Discovery
 import splice.models.roster.DeclaredHead
@@ -49,6 +46,10 @@ import splice.sessions.registry.SessionSource
 import splice.sessions.teams.Team
 import splice.sessions.teams.TeamSlot
 import splice.sessions.teams.TeamStore
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.io.SecureFile
 import splice.upstream.LifecycleScope
 import splice.upstream.Ticker
 import java.net.URI
@@ -135,8 +136,8 @@ internal class RunningRosterFixture(tmp: Path, parent: CoroutineScope) {
             ),
             "synthetic-team-key",
         ).first.id
-        control.ports.teams = teams
-        control.ports.declaredHeads = DeclaredHeads { mapOf("synthetic" to DeclaredHead("synthetic", null)) }
+        control.fixture.teams = teams
+        control.fixture.declaredHeads = DeclaredHeads { mapOf("synthetic" to DeclaredHead("synthetic", null)) }
         control.start()
         rosters.start(scope, mapOf("synthetic" to provider))
         check(awaiting.receive() == 900_000L)

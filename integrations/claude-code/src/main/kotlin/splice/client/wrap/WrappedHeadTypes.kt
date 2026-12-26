@@ -11,7 +11,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import splice.client.Keys
 import splice.client.SessionHelpers
-import splice.sessions.registry.LaunchMarker
+import splice.core.process.LaunchMarker
 import java.nio.file.Path
 import java.nio.file.Paths
 
@@ -22,17 +22,19 @@ public sealed class ClaudeToRun {
     public data object ThroughPath : ClaudeToRun()
 
     /** Wrapped: the real absolute binary, because bare `claude` on PATH IS the shim and would exec itself. */
-    public data class Wrapped(val path: String) : ClaudeToRun()
+    public data class Wrapped(val path: String, val said: String? = null) : ClaudeToRun()
 
     /** `claude` is the shim and the record cannot name the real binary: running bare `claude` would run the shim
      *  again. [reason] names the file and what is wrong with it. */
-    public data class Refused(val reason: String) : ClaudeToRun()
+    public data class Lost(val reason: String, val found: List<Path>) : ClaudeToRun()
 }
 
 /** [splice.launch.recipe.LaunchService]'s read seam, read once per launch (never cached: wrap and unwrap can flip
  *  between two requests) and acted on where argv[0] is chosen. */
 public fun interface WrapStateRead {
-    public fun claude(): ClaudeToRun
+    public fun claude(caller: CallerPath?): ClaudeToRun
+
+    public fun claude(): ClaudeToRun = claude(null)
 }
 
 /** What the wrap state file holds. Absent is a wrap never made (or already undone); [Unreadable] is a file that
@@ -89,7 +91,8 @@ public class WrappedLaunch internal constructor(public val configDir: Path) {
     }
 
     /** The `--settings` JSON a wrapped launch hands Claude Code in place of a materialized settings.json: the head's
-     *  status line, and no model list (head-catalog, Nov 19, 2026: the one list is the Splice gateway's). The client
+     *  status line, and no model list (head-catalog, Nov 19, 2026: the one list is the Splice gateway's). An empty
+     *  [statuslineCommand], a command on a team's server, leaves the person's own status line. The client
      *  merges it over the operator's own settings for this run only, so nothing is written to
      *  ~/.claude/settings.json and a plain `claude` afterwards reads the file it always read. [marked] adds
      *  splice's launch mark (LaunchMarker), which a launch on macOS carries. [helpers] are the `apiKeyHelper` of a
@@ -105,11 +108,13 @@ public class WrappedLaunch internal constructor(public val configDir: Path) {
     ): String =
         buildJsonObject {
             helpers.writeInto(this)
-            putJsonObject(Keys.STATUS_LINE) {
-                put("type", "command")
-                put("command", statuslineCommand)
-                put("padding", 0)
-                put(Keys.STATUS_LINE_REFRESH, Keys.STATUS_LINE_REFRESH_S)
+            if (statuslineCommand.isNotEmpty()) {
+                putJsonObject(Keys.STATUS_LINE) {
+                    put("type", "command")
+                    put("command", statuslineCommand)
+                    put("padding", 0)
+                    put(Keys.STATUS_LINE_REFRESH, Keys.STATUS_LINE_REFRESH_S)
+                }
             }
             if (marked) put(LaunchMarker.SPLICE_LAUNCH_KEY, true)
             if (hooks.isNotEmpty()) put(Keys.HOOKS, JsonObject(hooks.mapValues { (_, entries) -> JsonArray(entries) }))
@@ -132,12 +137,8 @@ public sealed class WrapResult {
     public data class Refused(val reason: String) : WrapResult()
 }
 
-public sealed class UnwrapResult {
-    public data class Ok(val status: ClaudeHeadStatus) : UnwrapResult()
-    public data class Refused(val reason: String) : UnwrapResult()
-}
+public data class Unwrapped(val status: ClaudeHeadStatus, val said: String)
 
-/** What [WrappedHead.reconcile] found. */
 public sealed class ReconcileResult {
     /** Nothing is wrapped, so there is nothing to keep wrapped. */
     public data object NotWrapped : ReconcileResult()

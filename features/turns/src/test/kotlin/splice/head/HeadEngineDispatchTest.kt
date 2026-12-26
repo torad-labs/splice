@@ -26,7 +26,6 @@ import splice.core.parse.AnthropicTurnBody
 import splice.core.perf.PerfKeys
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
-import splice.core.util.AsyncFileIo
 import splice.dialect.responses.ReasoningSettings
 import splice.head.admission.AdmissionErrorBody
 import splice.head.admission.AdmissionGate
@@ -34,10 +33,12 @@ import splice.head.admission.AdmissionResponses
 import splice.head.admission.AdmissionTelemetry
 import splice.head.admission.AdmissionWindow
 import splice.head.admission.HeadAdmission
-import splice.head.compaction.CompactionReplay
+import splice.head.compact.CompactionPreflight
+import splice.head.compact.CompactionReplay
 import splice.head.turn.TurnDriver
 import splice.head.turn.TurnPreparation
 import splice.http.ingress.HeapIngress
+import splice.storage.io.AsyncFileIo
 import splice.upstream.BuiltTurn
 import splice.upstream.Provider
 import splice.upstream.ProviderLocations
@@ -375,10 +376,8 @@ internal fun dispatchEngine(provider: Provider, deps: HeadDeps): HeadEngine {
     return HeadEngine(
         HeadListen(0),
         { line -> deps.log("[${provider.key}] $line") },
-        diagnostics,
+        HeadHandlers(diagnostics, HeadModelListing(provider, null), admission, count),
         auth,
-        admission,
-        count,
         HeapIngress(
             deps.seams.requestMaterializationGate.heap,
             deps.policy.maxRequestBytes,

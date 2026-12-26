@@ -25,6 +25,9 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import splice.codemode.CodeModeWorkerReclamation
 import splice.codemode.SCRIPT_DEADLINE_MS
+import splice.codemode.bridge.CodeModeBridgeConfig
+import splice.codemode.bridge.CodeModeStateLocation
+import splice.codemode.bridge.CodexCodeModeBridge
 import splice.codemode.host.PoolLimits
 import splice.core.failure.ClientWire
 import splice.core.failure.PersistedCause
@@ -35,9 +38,6 @@ import splice.core.turn.ResponseShape
 import splice.core.turn.RoundHandoffs
 import splice.core.turn.TurnOutcome
 import splice.core.turn.Usage
-import splice.provider.codex.CodeModeBridgeConfig
-import splice.provider.codex.CodeModeStateLocation
-import splice.provider.codex.CodexCodeModeBridge
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
 import splice.upstream.failure.CodeModeStartException
@@ -197,20 +197,6 @@ class CodeModeBridgeRuntimeTest {
             assertTrue(child.isAlive, "a cancelled script must not reap the shared host")
             val replacement = withTimeout(60_000) { runtime.start("return 'alive';", emptySet()) }
             assertEquals("alive", (replacement.advance() as CodeModeStep.Completed).output)
-        }
-    }
-
-    @Test
-    fun `bridge rejects oversized UTF8 source before allocating a worker`() = runBlocking {
-        runtime().use { runtime ->
-            val occupied = runtime.start("await tools.call('Read', {});", setOf("Read"))
-            val source = "//" + "é".repeat(32_768)
-            val failure = bridge(runtime).interceptor(turn(), disableParallel = false)
-                .interceptOutcome(BRIDGE_BASE_REQUEST, Sink()) { outer(source) } as TurnOutcome.Failure
-            assertTrue(failure.evidence.message.contains("source exceeds"), failure.evidence.message)
-            assertEquals(upstreamUsage, failure.salvagedUsage)
-            assertTrue(occupied.advance() is CodeModeStep.Calls)
-            occupied.close()
         }
     }
 

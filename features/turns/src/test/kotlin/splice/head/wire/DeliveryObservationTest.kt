@@ -13,10 +13,10 @@ import splice.core.perf.TurnPerf
 import splice.core.perf.observation.PerfIdentity
 import splice.core.perf.observation.PerfRecorder
 import splice.core.perf.observation.PerfScope
-import splice.core.perf.observation.aggregate.PerfAccumulator
 import splice.core.util.ElapsedClock
 import splice.core.util.WallClock
-import splice.head.turn.delivery.CollectedReply
+import splice.head.turn.CollectedReply
+import splice.observability.aggregate.PerfAccumulator
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 

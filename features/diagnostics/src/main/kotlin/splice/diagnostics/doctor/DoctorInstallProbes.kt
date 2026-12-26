@@ -6,13 +6,16 @@
 // the 14-function ceiling — hence a collaborator of its own.
 package splice.diagnostics.doctor
 
-import splice.core.config.InstallPaths
-import splice.core.config.RunningJar
 import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
 import splice.launch.install.InstallShim
+import splice.storage.config.InstallPaths
+import splice.storage.config.RunningJar
+import splice.storage.process.ProcessRequest
+import splice.storage.process.ProcessRunner
+import splice.storage.process.ProcessStderr
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -55,9 +58,13 @@ internal class DoctorInstallProbes(private val probes: DoctorProbes, private val
         // `claude-splice` is the side-by-side launcher `splice setup` links onto the shim; no head names it.
         val claimed = heads.toSet() + extraTopologyCommands + commands + CLAUDE_SPLICE_COMMAND +
             listOfNotNull(probes.wrappedCommand())
-        val orphans = if (topology == null) emptyList() else path.orphanWrappers(paths.binDir, shim, claimed)
+        val orphans = if (topology == null || topology.off.isNotEmpty()) {
+            emptyList()
+        } else {
+            path.orphanWrappers(paths.binDir, shim, claimed)
+        }
         return listOf(jarCheck(), shimCheck(shim, envReader)) +
-            commands.map { path.wrapperCheck(paths.binDir.resolve(it), it) } +
+            commands.map { path.wrapperCheck(paths.binDir.resolve(it), it, shim) } +
             orphans +
             path.check(paths.binDir, envReader)
     }
@@ -143,20 +150,19 @@ internal class DoctorInstallProbes(private val probes: DoctorProbes, private val
         }
     }
 
-    // waitFor() runs BEFORE any read: a probed binary that blocks on its inherited stdin (or just
-    // hangs) must not deadlock doctor waiting on output that will never come. Only after a clean or
-    // forced exit do we read — the output is tiny --version text, far below the pipe buffer, so a
-    // post-exit read cannot deadlock.
     internal fun capturedVersion(command: List<String>): String = Cancellables.runCatchingCancellable {
-        val process = ProcessBuilder(command).redirectErrorStream(true).start()
-        if (!process.waitFor(PROBE_SECONDS, TimeUnit.SECONDS)) {
-            process.destroyForcibly()
+        val request = ProcessRequest(
+            command,
+            TimeUnit.SECONDS.toMillis(PROBE_SECONDS),
+            stderr = ProcessStderr.MERGE_INTO_STDOUT,
+            killProcessTree = true,
+        )
+        val exit = ProcessRunner().run(request).exitOrThrow()
+        if (exit == null) {
             "probe timed out"
         } else {
-            val line = process.inputStream.bufferedReader().use { it.readLine() ?: "" }
-            // First line only, capped — `curl --version` alone would flood the row with its feature list.
-            line.trim().let { if (it.length > VERSION_MAX_CHARS) it.take(VERSION_MAX_CHARS) + "…" else it }
-                .ifEmpty { "present" }
+            val line = exit.stdout.lineSequence().first().trim()
+            if (line.length > VERSION_MAX_CHARS) line.take(VERSION_MAX_CHARS) + "…" else line.ifEmpty { "present" }
         }
     }.getOrElse { "present (version probe failed: ${SafeFailureText.render(it)})" }
 }

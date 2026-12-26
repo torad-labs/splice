@@ -21,14 +21,14 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
-import splice.client.mcp.DirectoryProbe
 import splice.client.mcp.McpAccessKey
-import splice.client.mcp.McpSharing
 import splice.control.mcp.McpHost
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
-import splice.core.config.TurnKey
+import splice.core.mcp.DirectoryProbe
+import splice.core.mcp.McpSharing
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.config.TurnKey
 import java.net.Socket
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
@@ -41,6 +41,8 @@ private val SESSION_ROWS = setOf(
     "POST /hooks/resume/{head}",
     "POST /hooks/foreground/{head}",
     "POST /hooks/speed/{head}",
+    "POST /hooks/scripts/{run}",
+    "POST /hooks/desktop-mcp",
 )
 
 /** The rows that answer with no key at all: the liveness probe, and the console's pages (back Oct 10, 2026), which

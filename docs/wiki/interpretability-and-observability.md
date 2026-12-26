@@ -39,7 +39,7 @@ the provider sends them. Where a provider sends none, splice invents none.
 
 | Dialect | What is shown as thinking |
 | --- | --- |
-| `openai-responses` (ChatGPT, Grok, Muse, an OpenAI API key) | The reasoning summary. Summary parts of one reasoning item join with a blank line into one thinking block, which closes when the item does. |
+| `openai-responses` (ChatGPT, Grok, Muse, an OpenAI API key) | Summary paragraphs join with a blank line. A confirmed standalone status heading closes immediately so the client can show it while the item continues. Later text gets a new block. |
 | `openai-chat` (OpenRouter, local runtimes, other API-key providers) | Any of `reasoning_content`, `reasoning`, `thinking` or `reasoning_text` on the stream. |
 | `anthropic-passthrough` (Claude, Kimi, DeepSeek) | The backend's own thinking blocks, passed through verbatim with their signatures. |
 
@@ -60,7 +60,9 @@ summary = "detailed"
 
 When splice writes its own wait notice into a quiet turn (see [Idle is a probe](#idle-is-a-probe)), that notice is also
 a thinking block, but it is signed `splice-wait-notice-v1` and every upstream path that can replay thinking drops it, so
-it never reaches a model as reasoning.
+it never reaches a model as reasoning. The line that names what a turn was sent without (see
+[Request fields splice does not know](configuration-reference.md#request-fields-splice-does-not-know)) is the same kind
+of block.
 
 ### Summary mirroring (`mirror_reasoning`)
 
@@ -211,6 +213,15 @@ found dead:
 - With `progressLine` on (the default), a quiet turn also shows a notice such as `[splice] No answer from <head> yet, <time>
   into the turn` in a signed thinking block. It describes the wait, never the model's thinking. Turn it off with
   `progressLine = "false"` in `[defaults]`.
+- With the same setting on, if Code Mode is still receiving a script after 8 s without a client frame, a fresh input
+  fragment can trigger a signed “Receiving tool input” notice. It can repeat at most once per 24 s. It exposes no
+  script text and does not mean the tool has started. A Write that is already streaming needs no notice.
+- When a request carries a field splice does not know, the turn runs without it and its answer opens with
+  ``[splice] This turn went to <head> without `<field>`, because splice does not know the field or its value.`` A
+  session reads that once per field. Side queries, subagents, compactions, auto-mode reviews and callers that do not
+  stream or name no session are not told in their answer; `splice doctor`, `daemon.log` and the provider's glass on the
+  console's Providers page name the field for all of them, on the gateway and on a
+  `[heads.<key>]` listener alike. `progressLine` does not turn this line off.
 
 ## Wire capture
 
@@ -387,7 +398,7 @@ such as a liveness probe. Everything else is a failure: `empty_model`, `empty_co
 `error:rate-limit-relayed`, `error:plan-limit`, `error:all-accounts-exhausted`, `error:budget-blocked`,
 `error:auth-missing`, `error:upstream-failed`, `error:upstream-frame-too-large`, `error:conn-reset`, the three
 `error:compaction-preflight-*` tags (see [Compaction statistics](#compaction-statistics)), and `failure:<wire type>` for
-a provider error by its Anthropic type.
+a provider error by its Anthropic type. Only rows from before October 27, 2026 carry `error:rate-limit-relayed`.
 
 ### `splice perf`
 
@@ -517,25 +528,46 @@ Off by default. Turn it on and restart:
 prometheus_enabled = true
 ```
 
-The route is on the control port (loopback only) and needs the management key or the console key as a bearer:
+The route is on the control port (loopback only). Its bearer is the metrics key, which opens this route and no
+other; the management key and the console key also work. With the export on, the daemon writes the metrics key to
+`metrics-key` beside `mgmt-key` (0600) at start:
 
 ```bash
-curl -s -H "Authorization: Bearer $(cat ~/.splice/state/mgmt-key)" http://127.0.0.1:3096/api/perf/metrics
+curl -s -H "Authorization: Bearer $(cat ~/.splice/state/metrics-key)" http://127.0.0.1:3096/api/perf/metrics
 ```
+
+For a Prometheus that runs as its own user, copy the file where that user can read it and point the job at it:
+
+```bash
+sudo install -o root -g prometheus -m 0640 ~/.splice/state/metrics-key /etc/prometheus/splice-metrics.key
+```
+
+```yaml
+- job_name: splice
+  metrics_path: /api/perf/metrics
+  authorization:
+    credentials_file: /etc/prometheus/splice-metrics.key
+  static_configs:
+    - targets: ["127.0.0.1:3096"]
+```
+
+The key is derived from the management key, so rotating that key changes it: copy the new file, or the scrape
+answers 401.
 
 It answers `text/plain; version=0.0.4` with `# TYPE` lines and samples. It answers 404 while disabled, and 503 with
 `# splice Prometheus scrape unavailable: <state>` while the sample is not ready (`unsampled`, `busy`, `oversize`,
 `stale`, `closed`, `source_failed`). The text is rendered every 5 s by the export worker, never by a scrape, is stale
-after 15 s, and is capped at 256 KiB (an oversize render is refused whole). Only series that have observations appear;
-gauges always do.
+after 15 s, and is capped at 256 KiB: when everything does not fit, gauges and counters come first, then the
+histograms with the most observations, and a series that does not fit is left out whole. Only series that have
+observations appear; gauges always do.
 
 Names are `splice_<id>`; counters add `_total`; an id ending in `_ms` becomes `_seconds` and its values are seconds.
 Histograms have the usual `_bucket{le=…}`, `_sum` and `_count`, with buckets from 0 to 600 s. Labels: `head`,
 `work` (`client`, `compact`, `tool`, `compare`, `local`, `runtime`, `instrumentation`, `upstream`), and where known
 `model`, `transport` (`sse`, `ws`, `websocket`, `http`, `local`, `mcp`), `outcome` (`good`, `bad`, `cancelled`,
 `refused`, `unknown`), `streaming`, `local` and `compact`. No request, session, project, account or trace id is ever
-a label. A family is capped at 256 series and the whole scrape at 512; series dropped by the caps count in
-`splice_export_dropped_total`.
+a label. A family is capped at 256 series at the source and a run keeps at most 1,536 series; values beyond that
+count in `splice_export_dropped_total`, and series a render left out for size in `splice_export_omitted_series`.
 
 | Family | Type | Meaning |
 | --- | --- | --- |
@@ -555,11 +587,12 @@ a label. A family is capped at 256 series and the whole scrape at 512; series dr
 | `splice_usage_cache_write_tokens_total`, `splice_usage_cache_write_1h_tokens_total`, `splice_usage_absorbed_rounds_total`, `splice_usage_cut_rounds_total`, `splice_usage_no_request_total`, `splice_usage_observed_{input,output,cache_read,cache_write,cache_write_1h}_total` | counter | Usage accounting detail |
 | `splice_tool_calls_per_turn_total`, `splice_tool_timeouts_total`, `splice_tool_cancelled_total` | counter | Tool outcomes |
 | `splice_self_record_ns_total`, `splice_self_dropped_total`, `splice_self_failures_total`, `splice_self_bytes_written_total` | counter | Instrumentation cost and loss |
-| `splice_export_dropped_total`, `splice_export_missing_seconds_total` | counter | Series dropped by the caps; time no sample covered |
+| `splice_export_dropped_total` | counter | Values dropped because the run reached its series cap |
+| `splice_export_omitted_series` | gauge | Series the latest render left out to stay under 256 KiB |
 | `splice_requests_live`, `splice_attempts_live`, `splice_tools_live` | gauge | In flight now |
 | `splice_gate_permits`, `splice_gate_queued`, `splice_gate_limit`, `splice_gate_oldest_wait_seconds`, `splice_gate_refused`, `splice_gate_queued_cancelled`, `splice_gate_saturated` | gauge | Admission gate state |
 | `splice_tool_buffered_bytes`, `splice_tool_admission_depth`, `splice_tool_admission_capacity`, `splice_tool_occupied_cells`, `splice_tool_native_span`, `splice_self_queue_depth` | gauge | Tool pool and instrumentation queue |
-| `splice_runtime_heap_used_bytes`, `…_heap_committed_bytes`, `…_heap_max_bytes`, `…_nonheap_used_bytes`, `…_nonheap_committed_bytes`, `…_rss_bytes`, `…_pss_bytes`, `…_direct_bytes`, `…_mapped_bytes` | gauge | JVM and process memory |
+| `splice_runtime_heap_used_bytes`, `…_heap_committed_bytes`, `…_heap_max_bytes`, `…_nonheap_used_bytes`, `…_nonheap_committed_bytes`, `…_rss_bytes`, `…_pss_bytes`, `…_direct_bytes`, `…_mapped_bytes` | gauge | JVM and process memory; `…_pss_bytes` is read again once a minute |
 | `splice_runtime_cpu_ratio`, `splice_runtime_cpu_ns`, `splice_runtime_system_load`, `splice_runtime_gc_count`, `splice_runtime_gc_pause_seconds`, `splice_runtime_allocation_bytes`, `splice_runtime_allocation_bytes_per_second` | gauge | CPU, load, GC and allocation |
 | `splice_runtime_threads`, `…_platform_threads`, `…_virtual_threads`, `…_fd_count`, `…_fd_limit`, `…_dispatcher_lag_seconds`, `…_executor_queued`, `…_executor_active`, `…_tools_active`, `…_processes_active` | gauge | Threads, descriptors and executors |
 | `splice_runtime_http_connections`, `…_http_connections_idle`, `…_http_calls_queued`, `…_http_calls_running`, `…_connections`, `…_connections_idle`, `…_connections_reused`, `…_connect_wait_seconds` | gauge | Upstream HTTP client pool |
@@ -602,7 +635,7 @@ The daemon can push the same operator observations to an OpenTelemetry collector
 | `otlp_headers` | `{}` | A JSON object of string values, as a TOML string: at most 16 headers; `host`, `content-length`, `content-type`, `connection` and `transfer-encoding` are refused |
 | `prometheus_enabled` | `false` | See [Prometheus metrics](#prometheus-metrics) |
 
-Export runs only when both the endpoint and at least one signal are set. A bad value refuses boot with a finding at
+Export runs only when both the endpoint and at least one signal are set. A bad value disables operator export with a finding at
 `telemetry.operator.<key>` that never repeats the value. No `OTEL_*` environment variable is read.
 
 ```toml
@@ -662,12 +695,12 @@ the run.
 
 | Section | Checks, and what a failure or warning means |
 | --- | --- |
-| **prerequisites** | `java`; `claude` (FAIL: Claude Code is not on PATH); `curl` and `bash` (FAIL: the launcher and installer need them); `gh` (note only: release provenance checks are skipped without a signed-in `gh`); `claude on PATH` (whether splice's launcher wraps it, and what it resolves to). |
-| **installation** | `jar` (FAIL: unreadable); `shim` (FAIL: the launcher is missing, dangling or unreadable, every command needs it; WARN: stale, fix `reinstall splice's launcher`); a `wrapper` row per command (FAIL: not linked, fix `splice install --all`; WARN: a foreign file is in the way, or a link names no head); `PATH` (FAIL: `~/.local/bin` is not on PATH, with the line to add). |
-| **tools** | `seatd`, `claude-desktop`, managed settings, `agy`, the Antigravity shim, `codex` and its peer hooks, `systemd` for the MCP hub. Never FAIL; WARN when Desktop is set up but missing, a shim or hook is stale (fix `splice setup --update`), or `seatd` is missing while Desktop is on. |
-| **configuration** | `topology` (FAIL: `splice.toml` does not parse, a head names a missing provider, two heads claim one port, or an auth kind cannot ride its dialect; WARN: an ignored setting, an unusable `state_dir`, a value to move to its provider, fix `splice check-config --fix`); `model-slot:<head>:<slot>` (a tier maps to a model the provider does not serve); `system-prompt:*` and `project-prompt:*`; `wire-tap:<head>` while a tap is on; `trace:<head>` while a trace is off or waits for a restart; `local:<provider>` per local runtime (not answering, model missing, context window over what it serves); `window:<provider>`; the `claude` and `desktop` lanes (WARN: quit and reopen Claude Desktop to apply splice's configuration). |
-| **daemon** | `daemon` (stopped is a note; WARN: slow to answer `/health`, fix `splice logs`; WARN: something else answers on the control port, fix `lsof -iTCP:<port> -sTCP:LISTEN`; WARN: running a different version than this CLI, fix `splice restart`); `head <key>` port listening; `heads` (FAIL: some failed to start, fix `splice restart` then `splice logs --provider <key> --tail 50`); `turn path` (FAIL `WEDGED`: requests are accepted and never answered, fix `splice restart`); `Claude Code` version drift; `MCP hub` (WARN: its front is not answering on 127.0.0.1:3095); `topology` (WARN: `splice.toml` changed since boot, fix `splice restart`); `mgmt-key` (FAIL: missing or unreadable while the daemon runs, so admin routes answer 401); `state dir` and `logs dir` (FAIL: not writable, or out of space). |
-| **auth** | One row per head: an API key not set (fix `splice key set <ENV>`), not signed in (fix `<command> login`), a forwarded Claude login the provider rejected, the newest retained 401, 403 or 429 from the provider; a key set in your shell that the daemon started without (fix `splice restart`); a credential file shared with another app, so each refresh signs the other out. Missing credentials FAIL only when no head has one. |
+| **prerequisites** | `claude settings` and `claude state` (WARN for an unreadable shared settings file or `~/.claude.json`); `java`; `claude` (FAIL: Claude Code is not on PATH); `curl` and `bash` (FAIL: the launcher and installer need them); `gh` (note only: release provenance checks are skipped without a signed-in `gh`); `claude on PATH` (whether splice's launcher wraps it and what it resolves to; WARN when the program is lost, fix `splice claude use`). |
+| **installation** | `jar` (FAIL: unreadable); `shim` (FAIL: the launcher is missing, dangling or unreadable, every command needs it; WARN: stale, fix `reinstall splice's launcher`); a `wrapper` row per command (FAIL: not linked, fix `splice install --all`; WARN: a different file or link owns `splice`, fix `replace_splice` saves it before replacing it, or a link names no head); `PATH` (FAIL: `~/.local/bin` is not on PATH, with the line to add); `code mode`, while a provider has it on (FAIL: this build holds no code-mode host for this machine, as a jar built on another one without `-Psplice.allPlatforms=true` does, so models that run tools only through code mode fail every tool call; fix: install this machine's release build, or build with that flag; WARN: no build holds a host for this machine, an Intel Mac). |
+| **tools** | `seatd`, `claude-desktop`, managed settings, `agy`, the Antigravity shim, `codex` and its peer hooks, `systemd` for the MCP hub. FAIL only when `seatd` is missing (fix `splice setup --update`). WARN when Splice's copy of `seatd` is older than this release needs, Desktop is set up but missing, or a shim or hook is stale (fix `splice setup --update`). Also WARN when the running `seatd` daemon is an older build than the program: back up its database and restart it yourself ([Moving to seatd 0.3.0](getting-started.md#moving-to-seatd-030)). |
+| **configuration** | `topology` (FAIL: `splice.toml` does not parse, a head names a missing provider, two heads claim one port, or an auth kind cannot ride its dialect; WARN: an ignored setting, an unusable `state_dir`, a value to move to its provider, fix `splice check-config --fix`); `model-slot:<head>:<slot>` (a tier maps to a model the provider does not serve); `system-prompt:*` and `project-prompt:*`; `wire-tap:<head>` while a tap is on; `trace:<key>`, per head and per provider no head runs, while its trace is off (the row names the table that turns it off) or waits for a restart; `local:<provider>` per local runtime, for the rows the gateway and every head on it serve (not answering, model missing, context window over what it serves); `window:<provider>`; the `claude` and `desktop` lanes (WARN: quit and reopen Claude Desktop to apply splice's configuration). |
+| **daemon** | `daemon` (stopped is a note; WARN: slow to answer `/health`, fix `splice logs`; WARN: something else answers on the control port, fix `lsof -iTCP:<port> -sTCP:LISTEN`; WARN: running a different version than this CLI, fix `splice restart`); `head <key>` port listening; `heads` (FAIL: some failed to start, fix `splice restart` then `splice logs --provider <key> --tail 50`); `turn path` (FAIL `WEDGED`: requests are accepted and never answered, fix `splice restart`); `Claude Code` version drift; `MCP hub` (WARN: its front is not answering on 127.0.0.1:3095); `provider <key>` (WARN: turns ran without a request field splice does not know, with the count, fix `splice upgrade`; or the gateway could not start it); `topology` (WARN: `splice.toml` changed since boot, fix `splice restart`); `mgmt-key` (FAIL: missing or unreadable while the daemon runs, so admin routes answer 401); `state dir` and `logs dir` (FAIL: not writable, or out of space). |
+| **auth** | One row per head, and per provider no head runs: an API key not set (fix `splice key set <ENV>`), not signed in (fix `splice login <key>`), a forwarded Claude login the provider rejected, the newest retained 401, 403 or 429 from the provider; a key set in your shell that the daemon started without (fix `splice restart`); a credential file shared with another app, so each refresh signs the other out. Missing credentials FAIL only when no head has one. |
 | **accounts** | Each pooled command: which login is selected and pinned, plan windows, the last switch and why; WARN when every account is out (with the earliest reset), when the primary credential is missing, or when a native login has expired. |
 | **runtime** | One pair of rows per provider. `provider <key> errors` since the restart (provider errors, errors inside splice, rate-limited turns splice held), from the gateway's counters for it (`GET /api/gateway`) plus those of any head `splice.toml` still runs on it, and `provider <key> turns`: the last 20 outcomes from its perf files, WARN when some failed recently. Both fix with `splice logs --provider <key> --tail 50`. |
 
@@ -684,7 +717,9 @@ masked; with `--out` it first prints those lines so you see what leaves the mach
 
 | Command | What it tells you |
 | --- | --- |
-| `splice check-config` | The boot findings, without starting anything. Exit 0 when the file boots (warnings print as `splice: warning: …`), 3 when it is refused, with every finding as `  - <key path> (line N): <reason>`. `--fix` opens an interactive fix session on a terminal, backing up `splice.toml` first. |
+| `splice check-config` | Exit 0 for clean, absent or warnings only. Exit 3 for any finding: `splice: off: <part> (line N): <reason>` means the rest can run. A bullet names a startup blocker. `--fix` opens an interactive fix session with a backup. |
+| `splice check-code-mode` | The `code mode` row alone, for an installer to ask a jar before it goes live. Exit 3, with the reason and the fix, when `splice.toml` turns code mode on and this build lacks the host a build for this machine holds; exit 0 otherwise, with a line when the build lacks it and `splice.toml` gives no provider with code mode on, or when no build holds one for this machine. `install.sh` refuses a jar that answers 3 and leaves the installed one as it was. |
+| `splice check-boot` | The installer's isolated boot check. Boots this jar in a scratch home, state and config on free loopback ports from a sanitized copy of the topology (no credentials, headers, prompts, telemetry or live listeners), and exits 0 only after its own `/health` is ready. Exit 3 when `splice.toml` refuses boot; exit 1 when the candidate exits or never becomes healthy, with a bounded redacted tail of the test daemon's output. `install.sh` and `release local` run it before anything live is replaced and refuse to install on a failed check. |
 | `splice status` | No flags. The daemon's version and port, then a row per provider the gateway knows (`provider models upstream`) whose last column is the one thing to do: `left out: <reason>`, `not running: <reason>`, `runtime not answering on …`, `refusing every turn: …`, `out of quota until …`, held turns, or `ready`. See [the CLI reference](cli-reference.md). |
 | `splice logs` | `[--provider <key>] [--tail N] [--follow\|-f]`. Reads `~/.splice/logs/daemon.log` directly (no daemon or key needed); `--provider` keeps lines tagged `[<key>]`; `--tail` defaults to 50; `--follow` polls every 500 ms and survives rotation. |
 | `splice listeners` | One JSON object, `{"listeners":[…]}`: the control port, each head's port and the team server's address, as the daemon would bind them. Exit 3 when boot would be refused. |
@@ -778,8 +813,8 @@ Fix: quit Claude Desktop completely and reopen it; it reads its configuration on
 
 ### The daemon will not boot
 
-1. `splice check-config`: exit 3 lists every finding as `<key path> (line N): <reason>`; boot fails closed and never
-   boots past one.
+1. `splice check-config`: exit 3 lists findings. A `splice: off:` line names what is left out;
+   the rest can still run. A bullet names a problem Splice cannot isolate.
 2. `splice check-config --fix` to repair them interactively (the file is backed up first).
 3. If the findings are clean, `~/.splice/logs/daemon-boot.log` and `splice logs --tail 100`.
 
@@ -799,7 +834,8 @@ by itself.
 
 1. `splice sessions`: only a LIVE session can be messaged; copy its `SendMessage(to="…")` line.
 2. `splice peer status <msgId>` for the outcome and receipt; `splice peer list` for each peer's state, transport and
-   unread count; `splice peer inbox --as <name>` for receipts and webhook results.
+   unread count; `splice peer inbox --as <name>` for receipts and webhook results. `held` (status `queued`) is not a
+   failure: the message waits until the session's current answer ends.
 3. `splice peer webhook test <name>` for a peer delivered by webhook.
 
 `splice peer` exits 3 when the daemon was unreachable (a retried send can arrive twice), 4 when rate limited and 5 on a

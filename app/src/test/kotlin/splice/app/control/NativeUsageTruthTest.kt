@@ -28,18 +28,15 @@ import splice.accounts.claude.ClaudeLoginPlaceId
 import splice.accounts.claude.ClaudeLoginPlaceView
 import splice.accounts.claude.ClaudeLoginPlaces
 import splice.accounts.signin.LoginStatus
-import splice.app.auth.claude.ClaudeCarryingPlaces
-import splice.app.auth.claude.ClaudeCredentialProfiles
-import splice.app.auth.claude.ClaudeLoginLocation
-import splice.app.auth.claude.ClaudeLoginRead
+import splice.auth.claude.ClaudeCarryingPlaces
+import splice.auth.claude.ClaudeCredentialProfiles
+import splice.auth.claude.ClaudeLoginLocation
+import splice.auth.claude.ClaudeLoginRead
 import splice.client.ClaudeHead
 import splice.client.ClaudeLoginTarget
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.auth.CredentialKey
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.head.Head
 import splice.core.head.HeadHealth
 import splice.core.topology.API_KEY_WIRE
@@ -63,6 +60,9 @@ import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRoute
 import splice.sessions.registry.SessionSource
 import splice.sessions.registry.SessionStatus
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.usage.perf.PerfProjectionRead
 import splice.usage.perf.PerfRow
 import splice.usage.perf.PerfRowsProjection
@@ -269,8 +269,8 @@ class NativeUsageTruthTest {
                 auth = ControlAuth(mgmtKey = key, log = {}),
             )
             // Late binding is intentional: UsageMount must not capture the construction-time null.
-            server.ports.claudeLogins = port
-            server.ports.declaredHeads = DeclaredHeads { mapOf(HEAD to head.declared()) }
+            server.fixture.claudeLogins = port
+            server.fixture.declaredHeads = DeclaredHeads { mapOf(HEAD to head.declared()) }
             HttpClient(CIO).use { client ->
                 try {
                     server.start()

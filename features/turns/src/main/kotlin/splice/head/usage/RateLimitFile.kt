@@ -3,14 +3,14 @@
 // [UsageRingFile] — the same in-memory-latest-wins-vs-file seam, applied to the same lane.
 package splice.head.usage
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -21,7 +21,7 @@ internal class RateLimitFile(
     val ratelimitFile: Path,
     private val log: LogSink = LogSink(DaemonLog::write),
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val unreadableLogged = java.util.concurrent.atomic.AtomicBoolean(false)
 
     // DR-60 (DR-58's ratelimit sibling, class law): only PROVEN absence — NoSuchFileException

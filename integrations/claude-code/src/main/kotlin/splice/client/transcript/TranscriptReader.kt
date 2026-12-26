@@ -67,22 +67,22 @@
 // TranscriptRedaction.kt. LAYOUT-01 later moved the public response vocabulary to :features-sessions.
 package splice.client.transcript
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import splice.client.Keys
-import splice.core.util.FileStat
+import splice.core.json.SpliceJson
+import splice.core.session.transcript.MAX_TRANSCRIPT_PAGE
+import splice.core.session.transcript.SentTexts
+import splice.core.session.transcript.SessionTail
+import splice.core.session.transcript.SessionTranscripts
+import splice.core.session.transcript.TranscriptLookup
+import splice.core.session.transcript.TranscriptMessage
+import splice.core.session.transcript.TranscriptPage
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
-import splice.sessions.transcript.MAX_TRANSCRIPT_PAGE
-import splice.sessions.transcript.SentTexts
-import splice.sessions.transcript.SessionTail
-import splice.sessions.transcript.SessionTranscripts
-import splice.sessions.transcript.TranscriptLookup
-import splice.sessions.transcript.TranscriptMessage
-import splice.sessions.transcript.TranscriptPage
+import splice.storage.io.FileStat
 import java.io.IOException
 import java.nio.channels.Channels
 import java.nio.file.Files
@@ -108,7 +108,7 @@ public class TranscriptReader(
 
     private val sent = SentTextLedger(opener, SentTextCollector(::collect))
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val validSessionId = Regex("[A-Za-z0-9_-]{1,128}")
     private val redaction = TranscriptRedaction()
     private val tail = TranscriptTail(opener, TranscriptTailAssembly(TranscriptLineParser(::parse), redaction))
@@ -293,15 +293,25 @@ public class TranscriptReader(
         )
     }
 
-    private fun parse(bytes: ByteArray): JsonObject? =
+    private fun parse(bytes: ByteArray): JsonObject? {
         // An unparseable line is COUNTED by PageAssembly (skipped["unparseable"]), never fatal: one bad line must not
-        // lose the session.
-        try {
-            json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject
+        // lose the session. It is an expected miss, not a handled failure.
+        val read = try {
+            LineRead.Record(json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject)
         } catch (failure: IllegalArgumentException) {
-            HandledFailures.record("transcript_reader.parse_line", failure)
-            null
+            LineRead.Unparseable(failure)
         }
+        return when (read) {
+            is LineRead.Record -> read.record
+            is LineRead.Unparseable -> null
+        }
+    }
+
+    private sealed class LineRead {
+        data class Record(val record: JsonObject) : LineRead()
+
+        data class Unparseable(val failure: IllegalArgumentException) : LineRead()
+    }
 }
 
 /** The forward page's cursor, `<byte offset>.<next message index>`. */

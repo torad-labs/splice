@@ -2,11 +2,7 @@
 // TurnDriver.launchClientPinger, the DELTA/START/PING frame prefixes, SSE_KEEPALIVE_COMMENT,
 // CLIENT_PING_INTERVAL_MS) @ 86f1411 — invariants unchanged: the per-turn client write surface,
 // moved to splice.head.wire (HD-24) — the package that already owns ImmediateSseWriter,
-// SseEmitter, TurnTerminal, CollectingTerminal. timedClientWrite and launchClientPinger are one
-// responsibility, not two: timedClientWrite flips clientGone on a failed frame write and the
-// pinger flips it on a failed keepalive write — the same mechanism on the same three fields this
-// data class holds, so both became member functions instead of free functions taking the fields as
-// separate arguments.
+// SseEmitter, TurnTerminal, CollectingTerminal.
 //
 // DETACHABLE (2026-09-05): a channel built with a [FrameRecording] belongs to a turn that must
 // OUTLIVE its client — a compaction, which Claude Code aborts at 600 s of wall clock and retries
@@ -17,22 +13,19 @@
 // channel with no recording behaves exactly as before — ordinary turns still cancel on a lost client.
 //
 // PACED (V4-456, 2026-10-01): a provider that sends a whole thinking summary in one read used to reach
-// Claude Code in one frame. While a streaming turn's release loop runs ([launchPacer]), a visible delta
-// arriving within a tick of the last one is held by [DeltaPacer], every later frame queues behind it,
-// and the loop writes them out spread over a bounded window. A frame that starts a tool call or ends the
-// message releases everything held at once (fix 2, 2026-10-26), so the tool starts and the turn ends the
-// moment splice has that frame. Recording and trace still see every frame at the moment it is written
-// here; only the socket write waits.
+// Claude Code in one frame. While a streaming turn's release loop runs ([launchPacer], in
+// DeltaPacerLoop), a visible delta arriving within a tick of the last one is held by [DeltaPacer],
+// every later frame queues behind it, and the loop writes them out spread over a bounded window. A
+// frame that starts a tool call or ends the message releases everything held at once (fix 2,
+// 2026-10-26), so the tool starts and the turn ends the moment splice has that frame. Recording and
+// trace still see every frame at the moment it is written here; only the socket write waits.
 package splice.head.wire
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import splice.core.perf.OutcomeTag
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
@@ -43,19 +36,17 @@ import splice.core.util.LogSink
 import splice.head.live.LiveReply
 import splice.head.observe.TurnObserverFrames
 import splice.head.wire.observation.ClientDeliveryObservation
+import splice.head.wire.observation.DeliveredFrame
 import splice.upstream.Ticker
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 // first_delta detection reads the frame prefix — the emitter's event name, not a literal
 // stop-reason (L3 walls stay intact; this only OBSERVES the already-built frame).
 private const val DELTA_FRAME_PREFIX = "event: content_block_delta"
 private const val START_FRAME_PREFIX = "event: message_start"
 private const val PING_FRAME_PREFIX = "event: ping"
-
-// SSE comment keepalive: pure transport, invisible to SSE parsers (spec: lines starting
-// with ':' are comments) — exists ONLY so a dead client fails a write promptly.
-private const val SSE_KEEPALIVE_COMMENT = ": ping\n\n"
 
 // The heartbeat: a REAL `ping` event on a wire that has been silent this many ticks (30 s at the
 // 2 s tick). The comment above never reaches Claude Code's parser; a ping event does, and its
@@ -66,7 +57,7 @@ private const val SSE_KEEPALIVE_COMMENT = ": ping\n\n"
 // at exactly 600 s after it. The Anthropic API sends ping events on its own streams; the client
 // counts up to 30 in a row as progress and, with its stream watchdog on (the default), all of
 // them. Only ever written after message_start (SseEmitter.heartbeat), so the wire stays legal.
-private const val HEARTBEAT_EVERY_TICKS = 15
+internal const val HEARTBEAT_EVERY_TICKS = 15
 
 /** The one frame the pinger may write for the turn: a `ping` event, after message_start only. */
 internal fun interface Heartbeat {
@@ -85,9 +76,9 @@ internal const val NATIVE_CLIENT_PING_MS = 2_000L
 
 // "the turn", not "compaction": since Nov 9, 2026 an ordinary non-stream turn detaches the same way, and its line in
 // the log read "compaction continues detached" for a turn that compacted nothing.
-private const val DETACHED_NOTE = "the turn continues detached; its answer is held for a retry"
-private const val KEEPALIVE_FAILURE = "client connection closed while writing a keepalive"
-private const val PACED_FAILURE = "client connection closed while writing a paced delta"
+internal const val DETACHED_NOTE = "the turn continues detached; its answer is held for a retry"
+internal const val CLIENT_CHANNEL_KEEPALIVE_FAILURE = "client connection closed while writing a keepalive"
+internal const val CLIENT_CHANNEL_PACED_FAILURE = "client connection closed while writing a paced delta"
 
 /** Who a background write names when it finds the client gone: the head, its log, the session if known; and how often
  *  the pinger that writes it ticks. */
@@ -117,12 +108,12 @@ private object ModelAccounting {
         !frame.startsWith(START_FRAME_PREFIX) && !frame.startsWith(PING_FRAME_PREFIX)
 }
 
-/** Per-turn client write surface: the coalesced writer, a mutex serializing the emitter vs the
- *  keepalive pinger, and the clientGone flag a failed write flips. A class, not a `data class`:
+/** Per-turn client write surface: the immediate flush-per-frame writer, a mutex serializing the emitter
+ *  vs the keepalive pinger, and the clientGone flag a failed write flips. A class, not a `data class`:
  *  it owns mutable atomic handoff state (clientGone/detached/socketFrames), which a value bundle's
  *  equals/hashCode/copy would compare by reference or silently share. */
 internal class ClientChannel(
-    val coalesced: ImmediateSseWriter,
+    val writer: ImmediateSseWriter,
     val writeMutex: Mutex,
     val clientGone: AtomicBoolean,
     /** Set for a turn that must outlive its client (a compaction): every frame is appended here as
@@ -136,12 +127,10 @@ internal class ClientChannel(
     val detached: AtomicBoolean = AtomicBoolean(false),
     /** The HTTP status gate this channel sits behind; null for a channel whose status is already committed. */
     val statusGate: StatusGate? = null,
-) {
     /** reply-stream (2026-11-19): the turn as its session's followers see it, when the head has the daemon's hub and
-     *  the turn names a session; null taps nothing. Set once, before the first frame, by the one that builds the
-     *  channel for its turn. Every frame bound for the client is handed to it beside [trace], detached or not. */
-    var live: LiveReply? = null
-
+     *  the turn names a session; null taps nothing. Chosen when the channel is built for its turn. */
+    val live: LiveReply? = null,
+) {
     /** Frames that reached the socket: the pinger's silence gauge (unchanged tick after tick =
      *  a silent wire, time for a heartbeat). */
     val socketFrames = AtomicLong(0)
@@ -150,20 +139,25 @@ internal class ClientChannel(
      *  waits for its answer (failure-handling slice 5). An ordinary turn's lost client cancels the turn instead. */
     val lost: CompletableDeferred<Unit> = CompletableDeferred()
 
-    /** V4-456: holds a burst's deltas for [launchPacer]'s loop; inert until that loop runs. */
-    private val pacer = DeltaPacer()
+    /** V4-456: holds a burst's deltas for the release loop; inert until that loop runs. */
+    internal val pacer = DeltaPacer()
     private val bursts = ArrivalBursts()
-    private val delivery = ClientDeliveryObservation()
-    private var lastWriteMs: Long? = null
-    private var pacingJob: Job? = null
+    internal val delivery = ClientDeliveryObservation()
+    private val lastWriteMs = AtomicReference<Long?>(null)
+
+    /** Only actual frames reset this; SSE keepalive comments do not end a visible gap. */
+    fun lastFrameOr(startedAt: Long): Long = lastWriteMs.get() ?: startedAt
+
+    private val pacerLoop = DeltaPacerLoop(this)
+    private val pinger = ClientPinger(this)
 
     /** Client-side write instrumented: frame counts/bytes, first-frame/first-delta marks, and the
      *  summed write+flush time (a slow reader shows up as write_ms, not as fake stream time).
      *  A failed write flips [clientGone] BEFORE rethrowing — the translator's terminal decision
      *  reads it to classify the ending as ClientAbandoned instead of upstream truncation. The
      *  caller holds [writeMutex] around this call; it does not lock itself. */
-    fun timedClientWrite(frame: String, perf: TurnPerf, clock: ElapsedClock, shape: DeltaShape? = null) {
-        write(frame, perf, clock, modelOutput = true, shape)
+    fun timedClientWrite(frame: String, perf: TurnPerf, clock: ElapsedClock, facts: DeltaFacts? = null) {
+        write(frame, perf, clock, modelOutput = true, facts)
     }
 
     /** The KEEPALIVE PINGER's write: the heartbeat ping and splice's status line on a quiet wire.
@@ -188,17 +182,17 @@ internal class ClientChannel(
         perf: TurnPerf,
         clock: ElapsedClock,
         modelOutput: Boolean,
-        shape: DeltaShape? = null,
+        facts: DeltaFacts? = null,
     ) {
         recording?.append(frame)
         trace?.clientFrame(frame)
         live?.frame(frame)
         perf.observed?.let { TurnObserverFrames.frame(it, frame) }
         if (detached.get()) return
-        // Read once, from the writer's own [shape] when it handed one over: burst accounting and the pacer's hold
-        // used to decode the same frame twice, under the write mutex, for every delta.
-        val read = pacer.shapeOf(frame, modelOutput, shape)
-        if (read == DeltaShape.ARRIVING) bursts.arrived(perf, clock())
+        // Read once, from the writer's own [facts] when it handed them over: burst accounting, pacing,
+        // splitting and delivery observation share the same facts without decoding the frame again.
+        val read = pacer.factsOf(frame, modelOutput, facts)
+        if (read.shape == DeltaShape.ARRIVING) bursts.arrived(perf, clock())
         if (pacer.hold(frame, perf, modelOutput, clock(), read)) {
             if (modelOutput) ModelAccounting.count(frame, perf)
             return
@@ -206,8 +200,8 @@ internal class ClientChannel(
         // Frames still held go first, so the wire order stays the order they were written in: everything a
         // burst held when this frame starts a tool call or ends the message, or what a release loop that
         // stopped (a cancelled turn, a ticker that ended) left behind.
-        pacer.takeAll(clock()).forEach { socketWrite(it.frame, it.perf, clock, it.modelOutput) }
-        if (socketWrite(frame, perf, clock, modelOutput)) {
+        pacer.takeAll(clock()).forEach { socketWrite(it.frame, it.perf, clock, it.modelOutput, it.facts) }
+        if (socketWrite(frame, perf, clock, modelOutput, read)) {
             perf.maxCount(PerfKeys.OUT_HOLD_MAX_MS, 0)
             if (modelOutput) ModelAccounting.count(frame, perf)
         }
@@ -215,7 +209,13 @@ internal class ClientChannel(
 
     /** One frame onto the socket, counted as transport: true when it got there, false when the channel
      *  is (or just became) detached. An ordinary turn's lost client throws, after clientGone is set. */
-    private fun socketWrite(frame: String, perf: TurnPerf, clock: ElapsedClock, modelOutput: Boolean): Boolean {
+    internal fun socketWrite(
+        frame: String,
+        perf: TurnPerf,
+        clock: ElapsedClock,
+        modelOutput: Boolean,
+        facts: DeltaFacts? = null,
+    ): Boolean {
         if (detached.get()) return false
         val t = clock()
         // A dead client fails the write in three shapes, and none escapes as an unclassified fault:
@@ -227,7 +227,7 @@ internal class ClientChannel(
         // the write never suspends, and a compaction whose drive wrote a frame in that moment used to
         // end there with nothing held for its retry (PR 468's loaded CI). Anything else escapes.
         val failure = try {
-            Cancellables.runCatchingCleanup { coalesced.write(frame) }.exceptionOrNull()
+            Cancellables.runCatchingCleanup { writer.write(frame) }.exceptionOrNull()
         } catch (responseCancelled: CancellationException) {
             responseCancelled
         }
@@ -238,93 +238,39 @@ internal class ClientChannel(
             return false
         }
         val wroteAtMs = clock()
-        lastWriteMs?.let { perf.maxCount(PerfKeys.OUT_GAP_MAX_MS, wroteAtMs - it) }
-        lastWriteMs = wroteAtMs
+        val bytes = Utf8Length.of(frame) // bytes on the wire, not UTF-16 chars
+        lastWriteMs.getAndSet(wroteAtMs)?.let { perf.maxCount(PerfKeys.OUT_GAP_MAX_MS, wroteAtMs - it) }
         socketFrames.incrementAndGet()
         perf.add(PerfKeys.WRITE_MS, wroteAtMs - t)
         perf.add(PerfKeys.FRAMES_OUT, 1)
-        perf.add(PerfKeys.BYTES_OUT, Utf8Length.of(frame)) // bytes on the wire, not UTF-16 chars
+        perf.add(PerfKeys.BYTES_OUT, bytes)
         perf.markOnce(PerfKeys.FIRST_FRAME)
-        delivery.frame(perf.observations, frame, wroteAtMs - t, modelOutput)
+        delivery.frame(
+            perf.observations,
+            DeliveredFrame(
+                frame = frame,
+                bytes = bytes,
+                writeMs = wroteAtMs - t,
+                model = modelOutput,
+                knownDelta = facts?.knownDelta == true,
+                contentKind = facts?.contentKind,
+            ),
+        )
         return true
     }
 
-    /** V4-456: the turn's release loop. Wakes when the [pacer] first holds a frame, then releases what
-     *  is due once a tick until nothing waits. Launched beside the pinger for a streaming turn only; a
-     *  channel with no loop never holds a frame, so every other caller writes exactly as before. A
-     *  release that fails on a lost client is the pinger's case: clientGone, then cancel the turn. */
+    /** V4-456: launches the turn's release loop (DeltaPacerLoop). */
     fun launchPacer(
         scope: CoroutineScope,
         turnJob: Job,
         ticker: Ticker,
         clock: ElapsedClock,
         lost: LostClient,
-    ): Job {
-        pacer.active = true
-        return scope.launch {
-            try {
-                while (pacer.active) {
-                    pacer.awaitSignal()
-                    if (!releaseUntilEmpty(turnJob, ticker, clock, lost)) return@launch
-                }
-            } finally {
-                pacer.active = false
-            }
-        }.also { pacingJob = it }
-    }
+    ): Job = pacerLoop.launch(scope, turnJob, ticker, clock, lost)
 
-    /** One wake's work: a release each tick until nothing waits. False when the loop has to stop — the
-     *  ticker ended, or a release found the client gone (handled here, like a failed keepalive). */
-    private suspend fun releaseUntilEmpty(
-        turnJob: Job,
-        ticker: Ticker,
-        clock: ElapsedClock,
-        lost: LostClient,
-    ): Boolean {
-        do {
-            val waitedFrom = clock()
-            if (!ticker.awaitTick(PACE_TICK_MS)) return false
-            val late = (clock() - waitedFrom - PACE_TICK_MS).coerceAtLeast(0)
-            val release = Cancellables.runCatchingCleanup { releaseDue(clock, late) }
-            if (release.isFailure) {
-                clientLost(turnJob, lost, PACED_FAILURE)
-                return false
-            }
-        } while (release.getOrThrow())
-        return true
-    }
-
-    /** Writes this tick's due frames under writeMutex; true while frames still wait. [lateMs] is how far the tick
-     *  ran past its schedule, charged to each turn it released frames for: a daemon starved of CPU delays
-     *  every tick, a provider burst does not. */
-    private suspend fun releaseDue(clock: ElapsedClock, lateMs: Long): Boolean = writeMutex.withLock {
-        pacer.due(clock()).forEach {
-            socketWrite(it.frame, it.perf, clock, it.modelOutput)
-            it.perf.maxCount(PerfKeys.OUT_TICK_LATE_MAX_MS, lateMs)
-        }
-        pacer.stillHeld()
-    }
-
-    /** The turn's last frame is written: let the loop release what it holds, at its pace (bounded by the
-     *  pacing window), then stop it — at once when nothing is held, so an ordinary turn's response closes
-     *  without waiting a tick. Whatever a loop that ended early left behind goes out now, in order; a
-     *  failure here is the lost client the turn's own writes already reported, so it is discarded. */
-    suspend fun finishPacing(pacing: Job? = pacingJob, clock: ElapsedClock) {
-        if (pacing == null) return
-        pacer.finish()
-        if (writeMutex.withLock { pacer.stillHeld() }) pacing.join() else pacing.cancel()
-        HandledFailures.recordResult(
-            Cancellables.runCatchingCleanup {
-                writeMutex.withLock {
-                    pacer.takeAll(
-                        clock(),
-                    ).forEach { socketWrite(it.frame, it.perf, clock, it.modelOutput) }
-                }
-            },
-            "client_channel.finish_pacing",
-        )
-        if (pacingJob === pacing) pacingJob = null
-    }
+    /** The turn's last frame is written: release what the pacer holds, then stop the loop. */
+    suspend fun finishPacing(pacing: Job? = pacerLoop.job, clock: ElapsedClock) =
+        pacerLoop.finish(pacing, clock)
 
     /** Stop writing to the socket for good; the turn runs on and the recording stands in for the
      *  client. False — and nothing changes — for a channel without a recording, so every caller
@@ -353,20 +299,10 @@ internal class ClientChannel(
      *  contract). The kt-turn-finally-flush-quietly wall keeps head/ off the raw flush. */
     fun flushQuietly() {
         HandledFailures.recordResult(
-            Cancellables.runCatchingCleanup { coalesced.flush() },
+            Cancellables.runCatchingCleanup { writer.flush() },
             "client_channel.flush_quietly",
         )
     }
-
-    // Client-liveness pinger: an SSE COMMENT (spec-legal, ignored by every parser) every interval.
-    // With NO downstream writes flowing (headers-wait on a long prefill, retry backoff, thinking
-    // pause) a dead client is otherwise invisible — the disconnect load test measured slots pinned
-    // for the whole watchdog budget, and the 2026-07-19 429 storm stacked ~650 zombie turns whose
-    // clients had re-sent minutes earlier. Whole-turn scope (driveOneTurn), NOT per-attempt.
-    // A failed ping flips clientGone and cancels just the turn.
-    // HD-20: the CoroutineScope receiver became [scope], the first parameter. The scope passed at
-    // the call site is still driveOneTurn's withContext(turnJob) scope — the pinger's whole-turn
-    // lifetime and cancellation parentage are unchanged.
 
     /** Collect-path liveness sink (HD-29): flip [clientGone] and cancel the turn. No bytes
      *  written — the stream path's failed write/ping is the sibling; this is what a
@@ -376,68 +312,19 @@ internal class ClientChannel(
         turnJob.cancel()
     }
 
+    /** Launches the client-liveness pinger (ClientPinger). */
     fun launchClientPinger(
         scope: CoroutineScope,
         turnJob: Job,
         ticker: Ticker,
         lost: LostClient,
         heartbeat: Heartbeat = Heartbeat {},
-    ): Job =
-        scope.launch {
-            val pingMs = lost.pingMs
-            val heartbeatEvery = (HEARTBEAT_EVERY_TICKS * NATIVE_CLIENT_PING_MS + pingMs - 1) / pingMs
-            var seenFrames = socketFrames.get()
-            var silentTicks = 0
-            while (isActive) {
-                // HD-19: the ping cadence is a named Ticker, not a bare delay. ProcessTicker always
-                // returns true, so this loop is exactly as unbounded as before; a test can wire a
-                // ticker that paces N pings instantly and then stops the loop.
-                if (!ticker.awaitTick(pingMs)) return@launch
-                if (detached.get()) {
-                    // A frame write detached the channel before this tick: the one log line for it.
-                    val note = "client gone (${who(lost.session)}a frame write failed); $DETACHED_NOTE"
-                    lost.log("[${lost.headKey}] $note\n")
-                    return@launch
-                }
-                val frames = socketFrames.get()
-                if (frames != seenFrames) {
-                    seenFrames = frames
-                    silentTicks = 0
-                } else {
-                    silentTicks += 1
-                }
-                // A dead client fails the keepalive in the same two shapes as the frame write; the
-                // heartbeat rides timedClientWrite, so its failure surfaces here too.
-                // runCatchingCleanup rethrows cancellation by contract, so a cancelled pinger is
-                // never misread as a dead client.
-                val pingFailure = Cancellables.runCatchingCleanup {
-                    if (silentTicks >= heartbeatEvery) {
-                        // Outside writeMutex: the heartbeat is an emitter frame and takes the lock
-                        // itself on the way through timedClientWrite (a non-reentrant Mutex).
-                        silentTicks = 0
-                        heartbeat()
-                        // The heartbeat is itself a socket frame: consume it, or the next tick
-                        // reads it as client traffic and the cadence drifts to 16 ticks.
-                        seenFrames = socketFrames.get()
-                    } else {
-                        writeMutex.withLock {
-                            val started = delivery.elapsedMs()
-                            coalesced.write(SSE_KEEPALIVE_COMMENT)
-                            delivery.keepalive(SSE_KEEPALIVE_COMMENT, started)
-                        }
-                    }
-                }.exceptionOrNull()
-                if (pingFailure != null) {
-                    clientLost(turnJob, lost, KEEPALIVE_FAILURE)
-                    return@launch
-                }
-            }
-        }
+    ): Job = pinger.launch(scope, turnJob, ticker, lost, heartbeat)
 
     /** A background write (a keepalive, a paced release) found the client gone: the pinger's and the
      *  pacer's one handler. [cause] names the write that failed, never Ktor's message-free exception
      *  class or its unsafe text. */
-    private fun clientLost(turnJob: Job, lost: LostClient, cause: String) {
+    internal fun clientLost(turnJob: Job, lost: LostClient, cause: String) {
         clientGone.set(true)
         delivery.abandoned()
         if (detachIfRecording()) {
@@ -448,5 +335,5 @@ internal class ClientChannel(
         }
     }
 
-    private fun who(session: String?): String = session?.let { "session $it, " } ?: ""
+    internal fun who(session: String?): String = session?.let { "session $it, " } ?: ""
 }

@@ -15,7 +15,7 @@ import splice.core.failure.LoginOwner
 import splice.core.failure.ServerFault
 import splice.dialect.anthropic.failure.AnthropicReplies
 import splice.dialect.chat.failure.ChatReplies
-import splice.dialect.responses.failure.ResponsesReplies
+import splice.dialect.responses.ResponsesReplies
 import splice.upstream.failure.ErrorMessage
 import splice.upstream.failure.FailedReply
 import splice.upstream.failure.Replies

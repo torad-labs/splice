@@ -11,10 +11,11 @@ import org.junit.jupiter.api.io.TempDir
 import splice.accounts.order.AccountOrderStore
 import splice.accounts.order.HeadAccountOrderSource
 import splice.accounts.pool.AccountPoolJson
-import splice.app.provider.Wired
-import splice.app.provider.WiredAccount
-import splice.app.provider.WiredAccountCredential
-import splice.app.provider.WiredAccountQuota
+import splice.auth.HeadAccountPools
+import splice.auth.Wired
+import splice.auth.WiredAccount
+import splice.auth.WiredAccountCredential
+import splice.auth.WiredAccountQuota
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
@@ -30,8 +31,8 @@ import splice.core.util.ElapsedClock
 import splice.core.util.JsonScalars
 import splice.core.util.WallClock
 import splice.dialect.chat.ChatQuirks
+import splice.dialect.chat.OpenAiChatProvider
 import splice.head.usage.QuotaTracker
-import splice.provider.openai.OpenAiChatProvider
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning

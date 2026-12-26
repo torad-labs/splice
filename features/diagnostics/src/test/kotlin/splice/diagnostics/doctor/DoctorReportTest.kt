@@ -17,11 +17,11 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.accounts.pool.HeadAccountPoolView
 import splice.accounts.pool.HeadAccountView
-import splice.core.config.StatePaths
 import splice.core.terminal.TerminalOutput
 import splice.diagnostics.doctor.report.DoctorJsonReport
 import splice.diagnostics.doctor.report.DoctorReportOptions
 import splice.diagnostics.doctor.report.DoctorRun
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
@@ -301,7 +301,8 @@ class DoctorReportTest {
         val out = report(env, withLogs = false, run = DoctorRun(evil, sections, pools))
         assertScrubbed(out)
         val text = out.toString()
-        assertEquals(setOf("<head-1>"), out.getValue("perf").jsonObject.keys, "the perf tail follows the alias")
+        val perf = out.getValue("perf").jsonObject
+        assertEquals(setOf("<head-1>", "<provider-1>"), perf.keys, "the perf tail follows the aliases")
         val topology = out.getValue("topology").jsonObject
         val exclude = topology.getValue("daemon").jsonObject.getValue("mcp_hosting_exclude").jsonArray
         assertEquals(listOf("safe-server"), exclude.map { it.jsonPrimitive.content }, "prose has no shape here")

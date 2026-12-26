@@ -23,7 +23,59 @@ window.SPLICE = (() => {
    *  leaves out. models are the ones it serves, [[name, model id, selector, gateway id, context window], ...]. status is how its account
    *  reads (ready, quota_full, needs_signin) and detail says it in words. heads are the legacy heads linked to it, which the daemon still files some rows under, route is the key its acts go to (null where none can), unbuilt why the gateway could not start it, and launch the
    *  legacy head a Claude Code start takes, or null: routing only, never shown. */
-  const providers = [];
+  const providers = [], off = [];
+  function offRow(part) {
+    const { h } = Deck;
+    const row = h('div', 'config-off-row');
+    const where = part.line ? ' (line ' + part.line + ')' : '';
+    const text = h('span');
+    text.append(h('b', '', part.part + (part.setting ? ' left out' : ' off')), where + ': ' + part.reason);
+    row.append(text);
+    if (part.inert) {
+      const remove = h('button', 'btn quiet press', 'Remove unused line');
+      remove.type = 'button';
+      remove.addEventListener('click', async () => {
+        remove.disabled = true;
+        const res = await API.post('/api/topology/remove-lines', { parts: [part.part] });
+        if (!res.ok) {
+          text.textContent = Deck.why(res);
+          remove.disabled = false;
+          return;
+        }
+        row.replaceChildren(h('span', '', 'Removed ' + part.part + '. Backup: ' + res.body.backup_path));
+      });
+      row.append(remove);
+    }
+    return row;
+  }
+
+  function showOff(parts) {
+    if (JSON.stringify(parts) === JSON.stringify(off)) return;
+    off.splice(0, off.length, ...parts);
+    document.querySelector('#configOff')?.remove();
+    if (!off.length) return;
+    const { h } = Deck;
+    const notice = h('section', 'config-off');
+    notice.id = 'configOff';
+    notice.setAttribute('aria-label', 'Configuration problems');
+    const tools = h('div', 'config-off-tools');
+    const copy = h('button', 'btn quiet press', 'Copy fix command');
+    copy.type = 'button';
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText('splice check-config --fix');
+        copy.textContent = 'Copied';
+      } catch (error) {
+        API.recordError('configOff.copy', error);
+        copy.textContent = 'splice check-config --fix';
+      }
+    });
+    const go = h('a', 'btn press', 'Restart options');
+    go.href = 'settings.html#splice';
+    tools.append(h('b', '', 'Check splice.toml'), copy, go);
+    notice.append(tools, ...off.map(offRow));
+    document.querySelector('main.field > .centre').prepend(notice);
+  }
   const rows = res => (res && res.ok && Array.isArray(res.body && res.body.providers) ? res.body.providers : []);
   function fill(list, topology, unbuilt) {
     const linked = Object.entries((topology && topology.heads) || {});
@@ -40,18 +92,24 @@ window.SPLICE = (() => {
       taken.add(id);
       const heads = linked.filter(([, h]) => h && h.provider === g.key).map(([k]) => k);
       providers.push({
-        id, key: g.key, name: g.label || g.key, family: g.family || null, auth: g.auth_kind || null, color: 'var(--p-' + base + ')',
+        id, key: g.key, name: g.label || g.key, family: g.family || null, auth: g.auth_kind || null, accountLogin: g.account_login || null, color: 'var(--p-' + base + ')',
         status: g.account_status || null, detail: g.account_detail || why.get(g.key) || null, unbuilt: why.get(g.key) || null, served: g.served_count || 0, total: g.total_count || 0,
+        off: off.some(p => p.part === 'providers.' + g.key),
         desktopOnly: g.desktop_only === true, mode: g.mode || null,
         heads, route: g.desktop_only === true || why.has(g.key) ? null : g.books_key || g.key, launch: heads[0] || null,
         models: (Array.isArray(g.models) ? g.models : []).filter(m => m && m.id && m.served !== false)
           .map(m => [m.label || m.id, m.id, m.selector || null, m.gateway_id || null, m.context_window || null]),
+        // the request fields its turns ran without because splice does not know them, [{field, turns}]
+        leftOut: g.left_out_fields || [],
       });
     }
   }
   /** reads /api/gateway (and the head keys) again and refills SPLICE.providers in place; answers whether it was read */
   const read = () => Promise.all([API.get('/api/gateway'), API.get('/api/topology')]).then(([res, tp]) => {
-    if (res.ok) fill(rows(res), tp.ok && tp.body ? tp.body.topology : null, res.body.unbuilt_providers);
+    if (res.ok) {
+      showOff(res.body.switched_off || []);
+      fill(rows(res), tp.ok && tp.body ? tp.body.topology : null, res.body.unbuilt_providers);
+    }
     return res.ok;
   });
   const ready = read();
@@ -93,7 +151,6 @@ window.SPLICE = (() => {
     }
     return 'var(--proj-' + ((hash >>> 0) % PROJ_SLOTS) + ')';
   }
-  const MODES = [['ask', 'Ask first', 'default'], ['act', 'Act on its own', '']];
   const why = res => (res.status === 0 ? 'splice is not answering' : (res.body && (res.body.error || res.body.reason)) || 'splice answered ' + res.status);
   /* The manager, the one session that runs splice for him: its state (GET /api/manager), and a message to it, typed into
      its session (POST /api/sessions/{id}/say), started first when it is not running (POST /api/manager/start), as the
@@ -125,5 +182,5 @@ window.SPLICE = (() => {
     });
     return f;
   };
-  return { providers, refresh: read, sentence, modelName, providerOf, providerOfModel, label, projectKey, projectAccent, MODES, ready, manager };
+  return { providers, off, offRow, refresh: read, sentence, modelName, providerOf, providerOfModel, label, projectKey, projectAccent, ready, manager };
 })();

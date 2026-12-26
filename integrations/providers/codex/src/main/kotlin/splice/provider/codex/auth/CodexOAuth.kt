@@ -8,17 +8,17 @@
 // material (masked account id). SEAM: the HTTP client + env reader + clock are injected.
 package splice.provider.codex.auth
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import splice.core.auth.Pkce
+import splice.core.auth.PkceGenerator
+import splice.core.json.SpliceJson
 import splice.core.util.EnvReader
 import splice.core.util.FormEncoding
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
-import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 
@@ -30,20 +30,14 @@ private const val BASE64_QUANTUM = 4
 
 // FILE SCOPE ON PURPOSE: one configured Json parser shared by every claim decode. As a member it
 // would be rebuilt per CodexOAuth construction, and decodeJwtClaims runs on the auth-read path.
-private val jwtJson = Json { ignoreUnknownKeys = true }
+private val jwtJson = SpliceJson.ignoreUnknown
 
 /** The codex OAuth wire builders, JWT claim reader and auth.json shaper. Stateless — collaborators
  *  construct one. */
-public class CodexOAuth {
+internal class CodexOAuth {
 
-    private fun base64url(bytes: ByteArray): String =
-        Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
-
-    public fun makePkce(random: SecureRandom = SecureRandom()): Pkce {
-        val verifier = base64url(ByteArray(PKCE_VERIFIER_BYTES).also { random.nextBytes(it) })
-        val challenge = base64url(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray()))
-        return Pkce(verifier, challenge)
-    }
+    public fun makePkce(random: SecureRandom = SecureRandom()): Pkce =
+        PkceGenerator.s256(PKCE_VERIFIER_BYTES, random)
 
     /** Authorize URL with the codex-CLI param set, ORDER, and %20 (not +) encoding. */
     public fun buildAuthorizeUrl(
@@ -53,7 +47,7 @@ public class CodexOAuth {
         env: EnvReader,
         redirectUri: String = CodexOAuthEndpoints.REDIRECT_URI,
     ): String {
-        val params = listOf(
+        val query = FormEncoding.formEncode(
             "response_type" to "code",
             "client_id" to clientId,
             "redirect_uri" to redirectUri,
@@ -65,7 +59,6 @@ public class CodexOAuth {
             "state" to state,
             "originator" to CodexOAuthEndpoints.originator(env),
         )
-        val query = params.joinToString("&") { (k, v) -> "$k=${FormEncoding.percentEncode(v)}" }
         return "${CodexOAuthEndpoints.authorizeUrl(env)}?$query"
     }
 
@@ -109,6 +102,11 @@ public class CodexOAuth {
     public fun accountIdFromIdToken(idToken: String?): String? = accountIdFromToken(idToken)
 
     public fun accountIdFromToken(token: String?): String? = authClaim(token, "chatgpt_account_id")
+
+    /** The person who signed in. [accountIdFromToken] names the workspace, which its members share. The Codex CLI reads
+     *  the same two claims in this order. */
+    public fun userIdFromToken(token: String?): String? =
+        authClaim(token, "chatgpt_user_id") ?: authClaim(token, "user_id")
 
     /** Stable non-PII plan claim used only to build a default pool label. */
     public fun planTypeFromToken(token: String?): String? = authClaim(token, "chatgpt_plan_type")

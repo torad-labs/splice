@@ -273,7 +273,7 @@ class HeadServerReviewTest {
             setBody("""{"model":"claude-codex--gpt-5.6-sol","messages":[{"role":"user","content":"estimate"}]}""")
         }
 
-    // Decided change, Oct 28 (Eli: restart drains moved Haiku and Sonnet sessions onto Opus fallbacks): a stopping head
+    // Decided change, Oct 28 (restart drains moved Haiku and Sonnet sessions onto Opus fallbacks): a stopping head
     // answered a promoted waiter 529, and Claude Code moves a session with a fallback model after three of those. It now
     // meets a closed connection, which Claude Code retries on the same model; it is still bounced, never run.
     @Test
@@ -422,11 +422,10 @@ class HeadServerReviewTest {
                     startAt == -1 || startAt < body.indexOf("event: error"),
                     "message_start must never follow the error frame on the torn path: $body",
                 )
-                // Upstream was hit (the request handed off before tearing). NB: this premature-EOF
-                // tear is not classed as a retryable transport reset, so it does not consume the
-                // stream-reissue budget — a real connection RST (which the in-process mock cannot
-                // force) would reissue up to MAX_STREAM_REISSUES; the honest-terminal mapping under
-                // test here is identical either way.
+                // Upstream was hit (the request handed off before tearing). NB: this premature EOF
+                // tears the stream before the client saw content, so it is sent fresh as a connection
+                // reset is, up to MAX_FRESH_REISSUES; the honest terminal under test here is what
+                // the turn ends in once those re-sends tear too.
                 assertTrue(mock.upstreamBodies.count { it.first == "tear" } > before, "upstream was attempted")
             } finally {
                 head.stop()

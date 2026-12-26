@@ -25,17 +25,18 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.cli.auth.RotateKeyCommand
 import splice.client.mcp.McpAccessKey
 import splice.core.auth.RefreshAttempt
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
-import splice.core.config.TurnKey
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.HandledFailures
 import splice.head.awaitListening
+import splice.setup.DaemonUp
+import splice.setup.MachineVerbs
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.config.TurnKey
 import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -372,11 +373,9 @@ private class Rig(private val tmp: Path, private val forwarding: Boolean = false
             "SPLICE_CONTROL_PORT" to controlPort.toString(),
             "HOME" to tmp.toString(),
         )
-        return RotateKeyCommand(
-            env = { name -> env[name] },
-            out = TerminalOutput { said.add(it) },
-            daemon = RotateKeyCommand.DaemonUp { port -> port == controlPort },
-        ).run()
+        val print = TerminalOutput { said.add(it) }
+        val host = SetupWiring(print, print).host().copy(daemon = DaemonUp { port -> port == controlPort })
+        return MachineVerbs(host) { name -> env[name] }.rotateKey()
     }
 }
 

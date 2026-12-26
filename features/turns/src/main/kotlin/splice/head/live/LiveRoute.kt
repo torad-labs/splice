@@ -22,6 +22,7 @@ import kotlinx.serialization.json.put
 import splice.core.util.JsonWire
 import splice.http.JsonReply
 import splice.http.SseChannelResponse
+import splice.http.SseFraming
 
 private const val LIVE_REPLIES_UNWIRED = "live replies are not wired on this daemon"
 
@@ -66,7 +67,7 @@ public class LiveRoute(private val replies: LiveRepliesSource) {
         while (true) {
             val next = select<String?> {
                 events.onReceiveCatching { it.getOrNull() }
-                onTimeout(LIVE_PING_AFTER_MS) { LIVE_PING }
+                onTimeout(LIVE_PING_AFTER_MS) { SseFraming.PING_COMMENT }
             } ?: return
             write(out, next)
         }

@@ -6,7 +6,8 @@ plugins {
 
 dependencies {
     implementation(project(":core"))
-    api(project(":features-sessions"))
+    implementation(project(":integrations-storage"))
+    implementation(project(":integrations-topology"))
     implementation(project(":integrations-upstream"))
     implementation(project(":integrations-http"))
     implementation(libs.ktor.server.core)
@@ -14,6 +15,7 @@ dependencies {
     implementation(libs.ktor.server.sse)
     implementation(libs.ktor.client.core)
     implementation(libs.zstd.jni) // The v2 trace body pack frames each chunk with zstd
+    testImplementation(project(":integrations-observability"))
     testImplementation(libs.ktor.server.test.host) {
         // The test host drags in ktor-client-apache5 (httpclient5 5.5.1 / httpcore5 5.3.6 — dependabot
         // alerts #19, #21, #22), an engine no test here uses: testApplication's client is the
@@ -31,12 +33,14 @@ dependencies {
     // pending-tool flush is that writer (RoundEndTornGateTest).
     testImplementation(project(":integrations-dialects-openai-chat"))
     testImplementation(project(":integrations-providers-codex"))
+    testImplementation(project(":integrations-codemode-bridge"))
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.junit.platform.launcher)
     testFixturesApi(platform(libs.junit.bom))
     testFixturesApi(libs.junit.jupiter)
     testFixturesImplementation(libs.junit.platform.launcher)
     testFixturesImplementation(libs.kotlinx.serialization.json)
+    testFixturesImplementation(project(":integrations-storage"))
     testFixturesImplementation(libs.zstd.jni) // CX-03: the mock decodes zstd like the real upstream
     testFixturesApi(project(":core")) // Public budget and logging types in the shared head builder
     testFixturesApi(project(":integrations-upstream")) // Public admission and transport types in that builder

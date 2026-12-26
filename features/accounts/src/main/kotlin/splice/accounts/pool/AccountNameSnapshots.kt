@@ -3,8 +3,8 @@ package splice.accounts.pool
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.JsonScalars
-import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
+import splice.storage.io.PerfWorkBudget
 
 /** Bounded names projected only when the existing Accounts operation already has its authoritative settled rows. */
 public class AccountNameSnapshots(private val clock: WallClock = WallClock(System::currentTimeMillis)) {
@@ -42,34 +42,51 @@ public class AccountNameSnapshot internal constructor(
 
 public data class AccountNameAlias(public val ref: String, public val label: String)
 
+/** Requests and the bounded performance snapshot must group a login under the same key. A slot
+ *  name without a ref changes only the text shown for its recorded selector, never the grouping key. */
+public class AccountNameKeys {
+    public fun group(row: JsonObject, head: String): String? {
+        JsonScalars.str(row, "ref")?.let { return it }
+        val target = row["edit_target"] as? JsonObject
+        if (JsonScalars.str(target, "kind") != "pool" || JsonScalars.str(row, "label_default") != "false") return null
+        return selector(row, head)
+    }
+
+    public fun recordedAs(row: JsonObject, head: String): List<String> {
+        val place = JsonScalars.str(row["login_place"] as? JsonObject, "id")
+        return listOfNotNull(JsonScalars.str(row, "ref"), selector(row, head), place, place?.let { "native:$it" })
+    }
+
+    private fun selector(row: JsonObject, head: String): String? =
+        JsonScalars.str(row["account_labels"] as? JsonObject, head)
+            ?: PRIMARY_ID.takeIf { JsonScalars.str(row, "single_login") == "true" && "login_place" !in row }
+}
+
 private class NameProjection {
+    private val keys = AccountNameKeys()
     val values = LinkedHashMap<String, MutableMap<String, AccountNameAlias>>()
     var bytes = SNAPSHOT_OVERHEAD
 
     fun add(rows: List<JsonObject>): Boolean = rows.size <= MAX_ROWS && rows.all(::row)
 
     private fun row(row: JsonObject): Boolean {
-        val ref = JsonScalars.str(row, "ref") ?: return true
         val label = JsonScalars.str(row, "display_name")
         val heads = row["heads"] as? JsonArray
         if (label == null || heads == null) return false
         val valid = listOf(
             heads.size <= MAX_ACCOUNT_NAME_HEADS,
-            ref.length <= MAX_TEXT,
             label.length <= MAX_TEXT,
         ).all { it }
         return valid && heads.all { headValue ->
             val head = JsonScalars.str(headValue)
-            head != null && head.length <= MAX_TEXT && aliases(row, head, ref, label)
+            head != null && head.length <= MAX_TEXT && aliases(row, head, label)
         }
     }
 
-    private fun aliases(row: JsonObject, head: String, ref: String, label: String): Boolean {
-        val pool = JsonScalars.str(row["account_labels"] as? JsonObject, head)
-        val place = JsonScalars.str(row["login_place"] as? JsonObject, "id")
-        val single = "primary".takeIf { JsonScalars.str(row, "single_login") == "true" && pool == null }
-        if (listOfNotNull(pool, place).any { it.length > MAX_TEXT }) return false
-        val aliases = listOfNotNull(ref, pool, single, place, place?.let { "native:$it" })
+    private fun aliases(row: JsonObject, head: String, label: String): Boolean {
+        val ref = keys.group(row, head) ?: return true
+        val aliases = keys.recordedAs(row, head)
+        if (aliases.any { it.length > MAX_TEXT }) return false
         return aliases.all { key ->
             val size = ENTRY_BYTES + ACCOUNT_ALIAS_CHAR_BYTES * (head.length + key.length + ref.length + label.length)
             if (bytes + size > RETAINED_BYTES) {

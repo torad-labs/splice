@@ -14,7 +14,7 @@ import splice.core.turn.UsageServing
 import splice.dialect.responses.ResponsesTurnState
 import splice.dialect.responses.StreamTurnContext
 
-internal class ResponsesOutcomePayload(private val ctx: StreamTurnContext) {
+internal class ResponsesOutcomePayload(ctx: StreamTurnContext) {
 
     private val harvest = ResponsesHarvest()
     private val customCalls = ResponsesCustomCallParse(ctx.codeMode)
@@ -35,7 +35,8 @@ internal class ResponsesOutcomePayload(private val ctx: StreamTurnContext) {
     }
 
     private fun success(state: ResponsesTurnState, body: String, stop: String?) = TurnOutcome.Success(
-        hasToolUse = state.hasToolUse,
+        // A call the output cap cut is nothing the client can run: the turn ends on the cap, not at tool_use.
+        hasToolUse = state.hasToolUse && !state.callCut,
         // An answer cut at a stop string ended there, whatever cap the upstream reached after it.
         incomplete = state.incomplete && stop == null,
         usage = Usage(
@@ -56,37 +57,44 @@ internal class ResponsesOutcomePayload(private val ctx: StreamTurnContext) {
             messageClosed = state.messageClosed,
             endedInReasoning = state.endedInReasoning,
             outputShape = harvest.describeOutput(state.finalResponse, state.streamedItemTypes),
+            callCut = state.callCut,
         ),
-        handoffs = RoundHandoffs(
-            reasoningEnvelopes = state.reasoningEnvelopes.toList(),
-            // The harvest fallback runs ONLY when the streamed list is empty (needs no dedup): a round
-            // that emitted only a search call and was missed by the live capture would otherwise
-            // produce a client-visible empty turn through the honesty gate — the worst available failure.
-            toolSearches = state.toolSearches.ifEmpty { harvest.harvestToolSearchCalls(state.finalResponse) },
-            customCalls = customCalls.merge(state.customCalls, state.finalResponse),
-            nativePrefix = state.nativePrefix?.takeIf {
-                state.customCalls.isNotEmpty() || customCalls.merge(emptyList(), state.finalResponse).isNotEmpty()
-            }?.snapshot(),
-            nativeAfterExec = state.nativePrefix?.delivered?.afterExec(),
-            nativeOutput = state.nativePrefix?.let { state.nativeOutput.snapshot(state.finalResponse) },
-            nativeDelivery = state.nativePrefix?.let {
-                NativeDeliverySnapshot(deliveredPrefix = it.delivered.recovery())
-            },
-        ),
+        handoffs = if (state.callCut) cutHandoffs(state) else handoffs(state),
         stopSequence = stop,
     )
 
-    /** The salvage payload for mid-stream re-anchoring — the wire is at a block boundary
-     *  (driveTurn closeAll precedes the terminal decision); watchdog failures never carry one
-     *  (their turn coroutine is being cancelled — nothing may re-POST). Compact turns never
-     *  re-anchor, so they skip the full-buffer copies — but they keep the BURN (DR-130): the
-     *  usage [ResponsesEventReducer] harvests from `response.failed` (its own words: "so the
-     *  salvage is not permanently zero") reaches the usage store and the perf counts only
-     *  through this payload, and a compaction is the most expensive turn class there is. A
-     *  usage-only partial cannot cause a re-POST: a compact turn has no re-anchor controller at
-     *  all, which is exactly why it took the un-salvaged path. */
-    fun partialOrNull(state: ResponsesTurnState): TurnOutcome.PartialRound? =
-        if (ctx.compact) TurnOutcome.PartialRound(usage = usageOf(state)) else partialRound(state)
+    private fun handoffs(state: ResponsesTurnState) = RoundHandoffs(
+        reasoningEnvelopes = state.reasoningEnvelopes.toList(),
+        // The harvest fallback runs ONLY when the streamed list is empty (needs no dedup): a round
+        // that emitted only a search call and was missed by the live capture would otherwise
+        // produce a client-visible empty turn through the honesty gate — the worst available failure.
+        toolSearches = state.toolSearches.ifEmpty { harvest.harvestToolSearchCalls(state.finalResponse) },
+        customCalls = customCalls.merge(state.customCalls, state.finalResponse),
+        nativePrefix = state.nativePrefix?.takeIf {
+            state.customCalls.isNotEmpty() || customCalls.merge(emptyList(), state.finalResponse).isNotEmpty()
+        }?.snapshot(),
+        nativeAfterExec = state.nativePrefix?.delivered?.afterExec(),
+        nativeOutput = state.nativePrefix?.let { state.nativeOutput.snapshot(state.finalResponse) },
+        nativeDelivery = state.nativePrefix?.let {
+            NativeDeliverySnapshot(deliveredPrefix = it.delivered.recovery())
+        },
+    )
+
+    /** A round the output cap cut inside a call hands on no search and no script: nothing may follow the half call the
+     *  client holds. Its output is no finished history either, since nobody answers that call. Only a script the
+     *  stream already delivered may be running, and its owner checks that the items it was sealed with are still
+     *  here, so that round keeps what it streamed and nothing its terminal added. */
+    private fun cutHandoffs(state: ResponsesTurnState) = handoffs(state).copy(
+        toolSearches = emptyList(),
+        customCalls = emptyList(),
+        nativeOutput = if (state.customCalls.isEmpty()) null else state.nativeOutput.snapshot(terminal = null),
+    )
+
+    /** The salvage payload for mid-stream re-anchoring and failure billing — the wire is at a block
+     *  boundary (driveTurn closeAll precedes the terminal decision), and compact turns share the same
+     *  re-anchor policy as ordinary turns (ResponsesProvider.reanchorPolicy), so their streamed summary
+     *  text and reasoning envelopes must survive for continuation instead of restarting from scratch. */
+    fun partialOrNull(state: ResponsesTurnState): TurnOutcome.PartialRound = partialRound(state)
 
     private fun partialRound(state: ResponsesTurnState): TurnOutcome.PartialRound = TurnOutcome.PartialRound(
         text = RoundText(

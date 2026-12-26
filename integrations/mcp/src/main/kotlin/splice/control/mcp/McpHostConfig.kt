@@ -14,7 +14,7 @@ package splice.control.mcp
 import kotlinx.coroutines.CoroutineDispatcher
 import splice.control.mcp.observation.McpPerfRecorders
 import splice.core.config.Knob
-import splice.core.mcp.McpToolResultStore
+import splice.storage.mcp.McpToolResultStore
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -78,6 +78,7 @@ public data class McpHostConfig(
         val slice: String = APP_MCP_SLICE,
         val capture: Capture? = null,
         val observations: McpPerfRecorders? = null,
+        val policyResolver: McpPolicyLookup? = null,
     )
 
     public data class Capture(val store: McpToolResultStore, val io: CoroutineDispatcher)

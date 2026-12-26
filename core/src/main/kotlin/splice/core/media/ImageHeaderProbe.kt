@@ -59,15 +59,28 @@ public class ImageHeaderProbe {
     private val magics = ImageMagics()
     private val webp = WebpChunks(at, magics)
 
+    /** Signature only: JPEG dimensions may be arbitrarily far beyond the start of a valid file. */
+    public fun recognizes(bytes: ByteArray): Boolean = family(bytes) != null
+
     /** Dimensions from [bytes], or null when they cannot be read with certainty. */
-    public fun probe(bytes: ByteArray): ImagePx? {
+    public fun probe(bytes: ByteArray): ImagePx? = when (family(bytes)) {
+        Family.PNG -> png(bytes)
+        Family.GIF -> gif(bytes)
+        Family.JPEG -> jpeg(bytes)
+        Family.WEBP -> webp.read(bytes)
+        null -> null
+    }
+
+    private enum class Family { PNG, GIF, JPEG, WEBP }
+
+    private fun family(bytes: ByteArray): Family? {
         val isGif = at.startsWith(bytes, 0, magics.gif87a) || at.startsWith(bytes, 0, magics.gif89a)
         val isRiff = at.startsWith(bytes, 0, magics.riff)
         return when {
-            at.startsWith(bytes, 0, magics.png) -> png(bytes)
-            isGif -> gif(bytes)
-            at.startsWith(bytes, 0, magics.jpegSoi) -> jpeg(bytes)
-            isRiff && at.ascii(bytes, RIFF_FORM, TAG_LEN) == "WEBP" -> webp.read(bytes)
+            at.startsWith(bytes, 0, magics.png) -> Family.PNG
+            isGif -> Family.GIF
+            at.startsWith(bytes, 0, magics.jpegSoi) -> Family.JPEG
+            isRiff && at.ascii(bytes, RIFF_FORM, TAG_LEN) == "WEBP" -> Family.WEBP
             else -> null
         }
     }

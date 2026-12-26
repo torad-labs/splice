@@ -48,7 +48,7 @@ export function coreValueWitnesses(input: any, result: any, functions: FunctionW
   const descriptionUnits = units.filter(unit => unit.file === descriptionFile);
   const constant = (name: string) => descriptionUnits.find(unit => unit.kind === "const_item" && unit.label === name);
   const rawConstant = (name: string) => { const unit = constant(name); return unit ? literal(text(unit)) : undefined; };
-  const described = input.operation === "describe" && descriptionUnits.some(unit => unit.label === "build_exec_tool_description" && entered.has(unit.id)) && typeof result.description === "string";
+  const described = input.operation === "describe" && descriptionUnits.some(unit => unit.label === "build_exec_tool_description_and_definitions" && entered.has(unit.id)) && typeof result.description === "string";
   if (described) {
     const options = input.options ?? {}, messages = options.messages ?? {}, path = ["description"];
     if (options.code_mode_only !== false && Array.isArray(input.tools)) {
@@ -74,11 +74,16 @@ export function coreValueWitnesses(input: any, result: any, functions: FunctionW
         for (const member of descriptionUnits.filter(member => member.kind.startsWith("typescript-") && unit.start <= member.start && member.end <= unit.end)) add(member, "rendered-source-value-v1", path, text(member));
       }
     }
-    const template = constant("EXEC_DESCRIPTION_TEMPLATE"), helper = rawConstant(options.image_detail_visible === false ? "UNIFIED_IMAGE_HELPER_DESCRIPTION" : "LEGACY_IMAGE_HELPER_DESCRIPTION");
-    if (template && helper && messages.exec_description == null) {
+    const helper = rawConstant(options.image_detail_visible === false ? "UNIFIED_IMAGE_HELPER_DESCRIPTION" : "LEGACY_IMAGE_HELPER_DESCRIPTION");
+    const omitted = constant("OMITTED_EXEC_TOOLS_GUIDANCE"), omittedText = rawConstant("OMITTED_EXEC_TOOLS_GUIDANCE");
+    if (omitted && omittedText && options.code_mode_only === false) add(omitted, "rendered-source-value-v1", path, omittedText);
+    if (helper && messages.exec_description == null) {
       const delay = options.default_yield_time_ms ?? 30000;
-      const rendered = rawConstant("EXEC_DESCRIPTION_TEMPLATE")!.replaceAll("{{ default_exec_yield_time_ms }}", typeof delay === "object" && delay !== null && "rawJSON" in delay ? delay.rawJSON : String(delay)).replaceAll("{{ image_helper }}", helper);
-      add(template, "rendered-source-value-v1", path, rendered);
+      const render = (source: string) => source.replaceAll("{{ default_exec_yield_time_ms }}", typeof delay === "object" && delay !== null && "rawJSON" in delay ? delay.rawJSON : String(delay)).replaceAll("{{ image_helper }}", helper);
+      for (const name of ["EXEC_DESCRIPTION_INTRO", "LEGACY_NESTED_TOOL_TYPES", "EXEC_DESCRIPTION_BODY_TEMPLATE", "EXEC_HELPERS_TEMPLATE", "LEGACY_ALL_TOOLS", "EXEC_YIELD_CONTROL_GUIDANCE"]) {
+        const unit = constant(name), source = rawConstant(name);
+        if (unit && source) add(unit, "rendered-source-value-v1", path, render(source));
+      }
       for (const [owner, selected] of [["ImageDetailVisibility", options.image_detail_visible === false ? "Hidden" : "Visible"], ["DeferredToolDiscovery", options.discovery === "ranked_search" ? "RankedSearch" : "Catalog"]]) {
         const declaration = descriptionUnits.find(unit => unit.kind === "enum_item" && unit.label === owner);
         const variant = descriptionUnits.find(unit => unit.kind === "enum_variant" && unit.label === selected && declaration && declaration.start <= unit.start && unit.end <= declaration.end);

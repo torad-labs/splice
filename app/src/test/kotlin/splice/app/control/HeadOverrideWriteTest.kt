@@ -14,6 +14,8 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpMethod
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -28,12 +30,12 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.configuration.topology.TopologyStale
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
-import splice.core.topology.TopologyParse
-import splice.core.topology.TopologyWriter
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
+import splice.topology.TopologyParse
+import splice.topology.TopologyWriter
 import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
@@ -85,7 +87,7 @@ class HeadOverrideWriteTest {
             health = topologyHealthFor(emptyMap(), topologyStale = TopologyStale { true }),
             auth = ControlAuth(mgmtKey = mgmt, log = { }),
         )
-        control.ports.topology = TopologyWriter(file, tmp.resolve("backups"), TopologyParse(TopologyLoader::parse))
+        control.fixture.topology = TopologyWriter(file, tmp.resolve("backups"), TopologyParse(TopologyLoader::parse))
         runBlocking { control.start() }
         val port = control.listeningPort
         val client = HttpClient(CIO) { expectSuccess = false }
@@ -141,6 +143,23 @@ class HeadOverrideWriteTest {
             assertEquals(null, provider()["maxInflight"])
             assertEquals(config.getConfig().maxInflight, config.getConfig("local").maxInflight, "falls back to global")
             assertEquals(config.getConfig().maxInflight, config.getConfig("second").maxInflight)
+        }
+    }
+
+    @Test
+    fun `concurrent sibling saves both survive on disk and in the running configuration`() {
+        serve { patch, config ->
+            coroutineScope {
+                val first = async { patch(ROUTE, """{"projectsFolders":"/tmp/one"}""") }
+                val second = patch("/api/config?head=second", """{"statuslineGitRoots":"/tmp/two"}""")
+                assertEquals(200, first.await().status.value)
+                assertEquals(200, second.status.value)
+            }
+            val saved = TopologyLoader.parse(Files.readString(file))
+            assertEquals("/tmp/one", saved.heads.getValue("local").overrides["projectsFolders"])
+            assertEquals("/tmp/two", saved.heads.getValue("second").overrides["statuslineGitRoots"])
+            assertEquals(listOf("/tmp/one"), config.getConfig("local").projectsFolders)
+            assertEquals(listOf("/tmp/two"), config.getConfig("second").statuslineGitRoots)
         }
     }
 

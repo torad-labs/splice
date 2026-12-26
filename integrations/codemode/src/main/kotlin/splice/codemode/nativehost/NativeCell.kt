@@ -1,11 +1,11 @@
 package splice.codemode.nativehost
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.ChannelResult
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
@@ -15,10 +15,15 @@ import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import splice.upstream.codemode.CodeModeCall
 import splice.upstream.codemode.CodeModeInvocationAction
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
+import splice.upstream.codemode.NATIVE_POST_CALLBACK_MIN_OBSERVE_MS
 import splice.upstream.codemode.NativeCodeModeCell
+import splice.upstream.codemode.NativeYieldBuffer
+import splice.upstream.failure.CODE_MODE_SESSION_CLOSED_ERROR
+import splice.upstream.failure.CodeModeToolException
 import java.math.BigInteger
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -35,6 +40,7 @@ internal class NativeCell(
     override val cellId: String = "${connection.generation}:$wireCellId"
     private val closed = AtomicBoolean()
     private val advancing = Mutex()
+    private val bufferedYield = NativeYieldBuffer()
     private val readySteps = ArrayDeque<CodeModeStep>()
     private val observations = NativeObservations(connection, scope, sessionId, wireCellId, initial)
     private val delegates = NativeDelegatePump(connection, scope, sessionId, wireCellId, callbacks)
@@ -44,7 +50,11 @@ internal class NativeCell(
         return observe(DEFAULT_NATIVE_OBSERVE_MS)
     }
 
-    override suspend fun submitResults(results: List<CodeModeResult>): Unit = callbacks.submit(results)
+    override suspend fun submitResults(results: List<CodeModeResult>) {
+        if (results.isEmpty()) return
+        observations.beforeReply()
+        callbacks.submit(results).joinAll()
+    }
 
     override suspend fun <T> withInvocationContext(id: String, action: CodeModeInvocationAction<T>): T =
         callbacks.withInvocationContext(id, action)
@@ -66,56 +76,76 @@ internal class NativeCell(
     }
 
     private suspend fun observeLocked(yieldTimeMs: BigInteger): CodeModeStep {
-        if (readySteps.isEmpty()) {
-            val response = observations.response(yieldTimeMs)
-            while (readySteps.isEmpty()) {
-                val queued = delegates.poll()
-                if (queued != null) {
-                    callbacks.consume(queued)?.let(readySteps::addLast)
-                } else {
-                    select<Unit> {
-                        delegates.ready.onReceiveCatching { received -> consumeDelegate(received, response) }
-                        response.onAwait { frame -> acceptObservation(frame) }
-                    }
+        while (true) {
+            if (readySteps.isEmpty()) awaitStep(yieldTimeMs)
+            if (readySteps.first() !is CodeModeStep.Calls) return bufferedYield.drainInto(readySteps.removeFirst())
+            if (readySteps.all { it is CodeModeStep.Calls }) collectCallbackBurst()
+
+            // A delegate/cancel in this burst can withdraw even the first buffered call.
+            // If none survive, keep observing the same operation instead of issuing an empty batch.
+            val calls = mutableListOf<CodeModeCall>()
+            while (true) {
+                val next = readySteps.firstOrNull() as? CodeModeStep.Calls ?: break
+                readySteps.removeFirst()
+                next.calls.filterTo(calls, callbacks::isPending)
+            }
+            if (calls.isNotEmpty()) return CodeModeStep.Calls(calls)
+        }
+    }
+
+    private suspend fun awaitStep(yieldTimeMs: BigInteger) {
+        var discardedStaleYield = false
+        while (readySteps.isEmpty()) {
+            val budget = observeBudget(yieldTimeMs, discardedStaleYield)
+            val observation = observations.response(budget)
+            val queued = delegates.poll()
+            if (queued != null) {
+                callbacks.consume(queued)?.let(readySteps::addLast)
+            } else {
+                val discarded = select<Boolean> {
+                    delegates.ready.onReceiveCatching { received -> consumeDelegate(received, observation) }
+                    observation.response.onAwait { frame -> acceptObservation(frame, observation) }
                 }
+                discardedStaleYield = discarded || discardedStaleYield
             }
         }
-        val first = readySteps.first() as? CodeModeStep.Calls ?: return readySteps.removeFirst()
-        if (readySteps.all { it is CodeModeStep.Calls }) collectCallbackBurst()
-        readySteps.removeFirst()
-        val calls = first.calls.toMutableList()
-        while (true) {
-            val next = readySteps.firstOrNull() as? CodeModeStep.Calls ?: break
-            readySteps.removeFirst()
-            calls.addAll(next.calls)
-        }
-        return CodeModeStep.Calls(calls)
     }
 
     private suspend fun consumeDelegate(
         received: ChannelResult<Unit>,
-        response: CompletableDeferred<JsonObject>,
-    ) {
+        observation: NativeObservation,
+    ): Boolean {
         val frame = delegates.poll()
         if (frame != null) {
             callbacks.consume(frame)?.let(readySteps::addLast)
-            return
+            return false
         }
-        if (received.isSuccess) return
+        if (received.isSuccess) return false
         // A session failure can close callbacks after this request's specific error was already delivered.
-        if (response.isCompleted) {
-            acceptObservation(response.await())
-            return
-        }
-        throw checkNotNull(received.exceptionOrNull())
+        val lost = received.exceptionOrNull()
+        if (lost != null && !observation.response.isCompleted) throw lost
+        // [terminate] ends the callbacks before the host has answered this observation, which it still does.
+        return acceptObservation(observation.response.await(), observation)
     }
 
-    private fun acceptObservation(frame: JsonObject) {
+    private fun acceptObservation(frame: JsonObject, observation: NativeObservation): Boolean {
         observations.consumed()
-        val result = decode(frame)
-        readySteps.addLast(result)
-        if (result is CodeModeStep.Completed) release()
+        val step = NativeOutput.decode(NativeFrames.value(frame))
+        if (step is CodeModeStep.Yielded && observation.staleAfter(callbacks)) {
+            bufferedYield.append(step.copy(cellId = cellId))
+            return true
+        }
+        readySteps.addLast(if (step is CodeModeStep.Yielded) step.copy(cellId = cellId) else step)
+        if (step is CodeModeStep.Completed) release()
+        return false
     }
+
+    private fun observeBudget(yieldTimeMs: BigInteger, discardedStaleYield: Boolean): BigInteger =
+        if (discardedStaleYield) {
+            yieldTimeMs.max(BigInteger.valueOf(NATIVE_POST_CALLBACK_MIN_OBSERVE_MS))
+        } else {
+            yieldTimeMs
+        }
 
     override suspend fun yieldObservation(): Unit = observations.yieldObservation()
 
@@ -148,27 +178,15 @@ internal class NativeCell(
         }
     }
 
-    private fun decode(frame: JsonObject): CodeModeStep = when (
-        val step = NativeOutput.decode(NativeFrames.value(frame))
-    ) {
-        is CodeModeStep.Yielded -> step.copy(cellId = cellId)
-        is CodeModeStep.Completed, is CodeModeStep.Calls, is CodeModeStep.Notified,
-        is CodeModeStep.WaitingForResults,
-        -> step
-    }
-
     override suspend fun terminate(): CodeModeStep {
         check(!closed.get()) { "Native cell is closed" }
         val response = NativeUnaryOperations.response(connection, NativeRequests.terminate(sessionId, wireCellId))
-        return NativeOutput.decode(NativeFrames.value(response)).also { step ->
-            if (step !is CodeModeStep.Yielded) {
-                closed.set(true)
-                callbacks.close()
-                delegates.close()
-                lease.close()
-                if (!advancing.isLocked) connection.events.release(sessionId, wireCellId)
-            }
+        val decoded = NativeOutput.decode(NativeFrames.value(response))
+        val step = bufferedYield.drainInto(decoded)
+        if (step !is CodeModeStep.Yielded) {
+            release()
         }
+        return step
     }
 
     private fun release() {
@@ -182,7 +200,8 @@ internal class NativeCell(
     override fun close() {
         if (closed.compareAndSet(false, true)) {
             callbacks.close()
-            delegates.close()
+            delegates.fail(CodeModeToolException(CODE_MODE_SESSION_CLOSED_ERROR))
+            lease.retiring = true
             scope.launch {
                 HandledFailures.recordResult(
                     Cancellables.runCatchingBestEffort {
@@ -191,7 +210,7 @@ internal class NativeCell(
                     "codemode.nativeCell.abandonObservations",
                 )
                 lease.close()
-                if (!advancing.isLocked) connection.events.release(sessionId, wireCellId)
+                connection.events.release(sessionId, wireCellId)
             }
         }
     }

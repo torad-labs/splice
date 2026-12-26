@@ -36,6 +36,7 @@ const SYSTEM_PATH = ((): string => {
 })();
 
 const GIB = 2 ** 30;
+const FLOCK = Bun.which("flock");
 
 /** A build root whose `gradlew` records how it was called — and what the holder file said. `$DIR` is this
  *  root, spelled out: a fake build that computes it with `$(dirname "$0")` INSIDE a trap body makes bash
@@ -58,9 +59,11 @@ describe("the gradle slot", () => {
   // The shared checkout is the git common dir's parent. Read from there, not from where this suite runs: the gate and
   // pre-push run it inside their own build trees, which take their own locks (the next tests).
   test("the lock is the project directory's own: beside the checkout's build root", () => {
-    const common = git(real.repoRoot, "rev-parse", "--path-format=absolute", "--git-common-dir").trim();
-    const checkout = { repoRoot: dirname(common), buildRoot: dirname(common) };
-    expect(lockPath(checkout, {})).toBe(join(dirname(common), ".gradle-slot.lock"));
+    const checkoutRoot = existsSync(join(real.repoRoot, ".git"))
+      ? dirname(git(real.repoRoot, "rev-parse", "--path-format=absolute", "--git-common-dir").trim())
+      : real.repoRoot;
+    const checkout = { repoRoot: checkoutRoot, buildRoot: checkoutRoot };
+    expect(lockPath(checkout, {})).toBe(join(checkoutRoot, ".gradle-slot.lock"));
   });
 
   test("the lock sits at the path .gitignore keeps out of the tree", () => {
@@ -76,10 +79,12 @@ describe("the gradle slot", () => {
   });
 
   test("each build tree takes its own lock, so neither a push nor a local gate blocks the checkout's builders", () => {
-    const common = git(real.repoRoot, "rev-parse", "--path-format=absolute", "--git-common-dir").trim();
-    const checkout = { repoRoot: dirname(common), buildRoot: dirname(common) };
+    const gitDir = existsSync(join(real.repoRoot, ".git"))
+      ? git(real.repoRoot, "rev-parse", "--path-format=absolute", "--git-dir").trim()
+      : join(real.repoRoot, ".git");
+    const checkout = { repoRoot: dirname(gitDir), buildRoot: dirname(gitDir) };
     for (const name of ["tree", "gate"]) {
-      const tree = join(common, "splice-prepush", name);
+      const tree = join(gitDir, "splice-prepush", name);
       const layout = { repoRoot: tree, buildRoot: tree };
       expect(lockPath(layout, {})).toBe(join(tree, ".gradle-slot.lock"));
       expect(lockPath(layout, {})).not.toBe(lockPath(checkout, {}));
@@ -219,11 +224,11 @@ describe("the gradle slot", () => {
     expect(await kotlinArgs(91_571_093_504)).toStartWith("-Xmx10752m ");
   });
 
-  test("the shell script's flock and this CLI's cannot both hold the slot", async () => {
+  test.skipIf(FLOCK === null)("the shell script's flock and this CLI's cannot both hold the slot", async () => {
     const fake = fakeBuildRoot();
     const lock = join(fake.dir, ".gradle-slot.lock");
-    // held exactly the way checks/gradle-slot.sh holds it: util-linux flock(1) on fd 9
-    const holder = Bun.spawn(["bash", "-c", `exec 9>"${lock}"; flock 9; sleep 30`]);
+    // held the way checks/gradle-slot.sh holds it: flock(1) on the lock path
+    const holder = Bun.spawn([FLOCK!, lock, "/bin/sleep", "30"]);
     // a record is believed while the process it names lives, so it names the one that holds the lock
     writeFileSync(`${lock}.holder`, `another-holder pid=${holder.pid} since=2026-09-20T00:00:00-05:00\n`);
     try {
@@ -252,15 +257,16 @@ describe("the gradle slot", () => {
     }
   });
 
-  test("...and the other direction: while this CLI holds it, the shell's flock cannot", async () => {
+  test.skipIf(FLOCK === null)("...and the other direction: while this CLI holds it, the shell's flock cannot", async () => {
     const fake = fakeBuildRoot();
     const lock = join(fake.dir, ".gradle-slot.lock");
     // The probes run from inside gradlew, i.e. while the slot is genuinely held, and use `flock -n`
     // rather than `-w`: a WAITING probe reports success the moment the holder exits, which is how a
     // first attempt at this proof came back green against a lock that was working correctly.
+    const probe = `${JSON.stringify(FLOCK)} -n ${JSON.stringify(lock)} /bin/sleep 0 && echo GOT || echo BUSY`;
     writeFileSync(
       join(fake.dir, "gradlew"),
-      `#!/usr/bin/env bash\nexec 9>"${lock}"\nflock -n 9 && echo GOT >"${fake.receipt}" || echo BUSY >"${fake.receipt}"\nbash -c 'exec 9>"${lock}"; flock -n 9 && echo GOT || echo BUSY' >>"${fake.receipt}"\nexit 0\n`,
+      `#!/usr/bin/env bash\n${probe} >"${fake.receipt}"\nbash -c ${JSON.stringify(probe)} >>"${fake.receipt}"\nexit 0\n`,
     );
     chmodSync(join(fake.dir, "gradlew"), 0o755);
     await runUnderSlot({ layout: fake.layout, label: "holding", args: ["help"], env: { CI: "1", PATH: fake.path } });
@@ -268,13 +274,13 @@ describe("the gradle slot", () => {
     expect(readFileSync(fake.receipt, "utf8").trim().split("\n")).toEqual(["BUSY", "BUSY"]);
   });
 
-  test("the holder timestamp is `date -Is`, to the byte", () => {
+  const gnuDate = process.platform === "darwin" ? "gdate" : "date";
+  test.skipIf(process.platform === "darwin" && Bun.which(gnuDate) === null)("the holder timestamp is `date -Is`, to the byte", () => {
     const now = new Date();
     // bun test pins the runtime to UTC; `date` must be asked in the same zone or the two spellings
     // of the same instant differ by an offset and the comparison says nothing about the format.
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     // GNU date is the oracle: macOS's own date is BSD's, and Homebrew's coreutils names GNU's `gdate`.
-    const gnuDate = process.platform === "darwin" ? "gdate" : "date";
     const shell = Bun.spawnSync([gnuDate, "-Is", "-d", `@${Math.floor(now.getTime() / 1000)}`], {
       env: { ...process.env, TZ: zone },
     })
@@ -440,7 +446,7 @@ try {
     });
   }
 
-  test("a holder record whose process is gone reads as free, and a live one is still believed", async () => {
+  test.skipIf(FLOCK === null)("a holder record whose process is gone reads as free, and a live one is still believed", async () => {
     const fake = fakeBuildRoot();
     const holder = join(fake.dir, "holder");
     const gone = Bun.spawnSync(["true"]).pid;
@@ -453,7 +459,7 @@ try {
     // and a contender that has to wait does not blame the dead one
     const lock = join(fake.dir, ".gradle-slot.lock");
     writeFileSync(`${lock}.holder`, `dead-holder pid=${gone} since=2026-10-10T10:35:03-05:00\n`);
-    const held = Bun.spawn(["bash", "-c", `exec 9>"${lock}"; flock 9; sleep 30`]);
+    const held = Bun.spawn([FLOCK!, lock, "/bin/sleep", "30"]);
     try {
       Bun.sleepSync(300);
       const stderr: string[] = [];

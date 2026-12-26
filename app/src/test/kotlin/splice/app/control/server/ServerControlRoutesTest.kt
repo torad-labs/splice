@@ -32,18 +32,19 @@ import splice.app.control.ControlServer
 import splice.app.control.ServerLifecycleOutcome
 import splice.app.control.ServerModeSource
 import splice.app.control.controlServerFor
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
+import splice.app.control.fixture
 import splice.core.server.UpstreamSignal
 import splice.core.server.UpstreamState
 import splice.core.server.UpstreamStateReading
 import splice.core.topology.Topology
-import splice.core.topology.TopologyParse
-import splice.core.topology.TopologyWriter
 import splice.core.util.LogSink
-import splice.server.ServerMode
+import splice.server.profile.ServerMode
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
+import splice.topology.TopologyParse
+import splice.topology.TopologyWriter
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -69,6 +70,23 @@ class ServerControlRoutesTest {
                 .get("reason")?.jsonPrimitive?.content.orEmpty()
             assertTrue(codexReason.contains("personal plan", ignoreCase = true), codexReason)
         }
+
+    @Test
+    fun `a head key beats an earlier wrapper alias in both status and configure`(@TempDir tempDir: Path) {
+        val clash = BASE_TOML + "\n[heads.claude-team.claude]\ncommand = \"codex\"\n"
+        withRig(tempDir, clash) { rig ->
+            val body = rig.get("/api/server/status").json()
+            val denied = body.getValue("ineligible_commands").jsonArray.single {
+                it.jsonObject["name"]?.jsonPrimitive?.content == "codex"
+            }
+            assertEquals("codex", denied.jsonObject.getValue("provider").jsonPrimitive.content)
+            assertTrue(denied.jsonObject.getValue("reason").jsonPrimitive.content.contains("personal plan"))
+            val reply = rig.post("/api/server/configure", """{"listen":"127.0.0.1:3443","commands":["codex"]}""")
+            assertEquals(HttpStatusCode.BadRequest, reply.status)
+            assertTrue(reply.text.contains("personal plan"))
+            assertEquals(clash, Files.readString(rig.configPath))
+        }
+    }
 
     @Test
     fun `configure validates fail-closed and leaves splice toml unchanged on errors`(@TempDir tempDir: Path) =
@@ -209,12 +227,12 @@ class ServerControlRoutesTest {
             auth = ControlAuth(mgmtKey = mgmt, log = {}),
         )
         val fakeSource = FakeServerSource(tempDir.resolve("state/server"), TopologyLoader.parse(toml))
-        server.ports.topology = TopologyWriter(
+        server.fixture.topology = TopologyWriter(
             configPath,
             paths.configBackupsDir,
             TopologyParse(TopologyLoader::parse),
         )
-        server.ports.serverMode = fakeSource
+        server.fixture.serverMode = fakeSource
         val client = HttpClient(CIO) { expectSuccess = false }
         server.start()
         try {

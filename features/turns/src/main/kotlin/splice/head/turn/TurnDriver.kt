@@ -27,7 +27,8 @@ import splice.head.HeadHealthCounters
 import splice.head.HeadHealthCounts
 import splice.head.admission.LocalRefusal
 import splice.head.admission.LocalResponses
-import splice.head.compaction.CompactionReplay
+import splice.head.compact.CompactionReplay
+import splice.head.hold.HeadOwnLogin
 import splice.head.transport.CredentialHolds
 import splice.head.transport.SseRoundConsume
 import splice.head.transport.SseRoundDriver
@@ -143,7 +144,13 @@ internal class TurnDriver(
     // `internal`, not `private`: a test that builds a TurnStreamer to exercise the detached
     // stop order needs the contract the entry now takes, and it cannot reach the four
     // collaborators this is assembled from (V4-99 item 5).
-    internal val sealedDrive = SealedDrive(failures, oneDrive, ending, cancellationSeal)
+    internal val sealedDrive = SealedDrive(
+        failures,
+        oneDrive,
+        ending,
+        cancellationSeal,
+        HeadOwnLogin(provider.auth, deps.traffic.upstream.ownLogin),
+    )
     private val streamer = TurnStreamer(provider, deps, driveFactory, sealedDrive, compactionReplay)
 
     /** The detachment seams both transport shapes share; built once, handed down whole. */
@@ -238,6 +245,9 @@ internal class TurnDriver(
      *  rest of what is cut, and the retry its client sends reaches the next daemon. #525: one that is answering a
      *  client still connected is kept like any other turn; until Nov 12, 2026 every one of them ended here. */
     internal fun retireActive(): Int = (oneDrive.retireActive() - streamer.retireDetached()).coerceAtLeast(0)
+
+    /** Waits, at most [withinMs], for the calls the kept turns left at work ([TurnOneDrive.finishCalls]). */
+    internal suspend fun finishCalls(withinMs: Long): Unit = oneDrive.finishCalls(withinMs)
 
     /** A restarted head reuses this driver. */
     internal fun headStarted() = oneDrive.headStarted()

@@ -11,9 +11,9 @@
 // off for good with nothing in the log.
 package splice.upstream.local
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import splice.core.json.SpliceJson
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.upstream.transport.LocalHttp
@@ -29,7 +29,7 @@ public sealed class SlotsReading {
 /** [baseUrl] is the provider's OpenAI base (…/v1); /props lives at the server root beside it. */
 public class LlamaServerSlots(baseUrl: String, private val http: LocalHttp) {
     private val props = baseUrl.trimEnd('/').removeSuffix("/v1") + "/props"
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** The server's slot count, or why there is none. */
     public fun read(): SlotsReading {

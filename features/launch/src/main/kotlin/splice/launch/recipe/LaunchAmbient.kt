@@ -5,15 +5,30 @@
 // itself, so a header that holds a secret of theirs never reaches the daemon.
 package splice.launch.recipe
 
+import io.ktor.server.application.ApplicationCall
 import splice.client.desktop.GATEWAY_HEADERS
 import splice.core.client.CLIENT_WALL_HEADER
+import splice.core.client.CLIENT_WINDOW_HEADER
 import splice.core.client.LAUNCH_OWNER_HEADER
+import splice.core.client.LAUNCH_PROOF_HEADER
+import splice.core.client.LocalLaunchHeaders
+import splice.core.client.MOD_PROOF_HEADER
 import splice.core.client.NO_HOLD_HEADER
 import splice.core.client.SPLICE_CLIENT_HEADER
-import splice.core.config.LAUNCH_PROOF_HEADER
-import splice.core.model.CLIENT_WINDOW_HEADER
 import splice.core.util.EnvReader
+import splice.launch.LaunchRecipe
 import java.net.URI
+
+/** An optional proof for this reply only. The launch notice and settings file never carry it. */
+public fun interface LaunchProof {
+    public fun token(call: ApplicationCall, recipe: LaunchRecipe): String?
+
+    public fun attach(call: ApplicationCall, recipe: LaunchRecipe): LaunchRecipe {
+        val token = token(call, recipe) ?: return recipe
+        val headers = listOfNotNull(recipe.env[GATEWAY_HEADERS], "$MOD_PROOF_HEADER: $token")
+        return recipe.copy(env = recipe.env + (GATEWAY_HEADERS to headers.joinToString("\n")))
+    }
+}
 
 internal class LaunchAmbient(private val envReader: EnvReader) {
     /** NO_PROXY and no_proxy, both: the caller's lists ([caller], LaunchCallerAmbient.noProxy) and the daemon's, with loopback
@@ -52,7 +67,7 @@ internal class LaunchAmbient(private val envReader: EnvReader) {
         val drop = if (stripNoHold) planted + NO_HOLD_HEADER else planted
         val theirs = given.orEmpty().lines().filter { line ->
             val name = line.substringBefore(':').trim().lowercase()
-            line.isNotBlank() && name !in drop && name !in ownNames
+            line.isNotBlank() && name !in drop && name !in ownNames && !LocalLaunchHeaders.privateHeader(name)
         }
         val wall = listOfNotNull(wallMs?.let { "$CLIENT_WALL_HEADER: $it" })
         return mapOf(GATEWAY_HEADERS to (theirs + wall + own).joinToString("\n"))
@@ -64,4 +79,11 @@ private const val LOOPBACK_HOSTS = "127.0.0.1,localhost"
 
 /** A launch's own headers, also dropped from the caller's headers by the shim (caller_headers). */
 private val planted: Set<String> =
-    setOf(CLIENT_WALL_HEADER, CLIENT_WINDOW_HEADER, LAUNCH_PROOF_HEADER, SPLICE_CLIENT_HEADER, LAUNCH_OWNER_HEADER)
+    setOf(
+        CLIENT_WALL_HEADER,
+        CLIENT_WINDOW_HEADER,
+        LAUNCH_PROOF_HEADER,
+        SPLICE_CLIENT_HEADER,
+        LAUNCH_OWNER_HEADER,
+        MOD_PROOF_HEADER,
+    )

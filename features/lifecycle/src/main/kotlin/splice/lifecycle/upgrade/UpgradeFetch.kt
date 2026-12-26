@@ -7,6 +7,7 @@ package splice.lifecycle.upgrade
 
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import splice.http.HttpClients
 import java.io.IOException
 import java.net.URI
 import java.net.http.HttpClient
@@ -66,10 +67,10 @@ internal class JdkUpgradeFetch(
     private val pacing: DownloadPacing = DownloadPacing(),
     // NORMAL, not ALWAYS: a release redirect that stepped down from HTTPS to HTTP would carry the
     // jar AND the sums it is checked against over the same downgraded hop (review 2026-09-14).
-    private val client: HttpClient = HttpClient.newBuilder()
-        .followRedirects(HttpClient.Redirect.NORMAL)
-        .connectTimeout(pacing.connect)
-        .build(),
+    private val client: HttpClient = HttpClients().jdk(
+        connectTimeout = pacing.connect,
+        redirects = HttpClient.Redirect.NORMAL,
+    ),
 ) : UpgradeFetch {
     override fun invoke(url: String): ByteArray? {
         if (url.startsWith("file:")) return local(url)
@@ -88,7 +89,7 @@ internal class JdkUpgradeFetch(
         }
 
     private fun local(url: String): ByteArray? =
-        Cancellables.runCatchingCancellable { Files.readAllBytes(Paths.get(URI(url))) }.getOrElse { e ->
+        Cancellables.runCatchingBestEffort { Files.readAllBytes(Paths.get(URI(url))) }.getOrElse { e ->
             if (e is NoSuchFileException) {
                 HandledFailures.record("upgrade_fetch.read_local_absent", e)
                 null

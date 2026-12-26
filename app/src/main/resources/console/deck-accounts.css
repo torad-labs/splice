@@ -83,7 +83,6 @@
 .fig .row { display: flex; align-items: center; gap: var(--sp-2); }
 .fig .pct { font-family: var(--font-data); font-size: var(--fs-small); min-width: var(--pct-w); }
 .fig.full .pct { color: var(--vermilion); }
-.fig.full .meter i { background: var(--vermilion); }
 
 /* inline limit-reset badge on the main timeline lane and left rail */
 .reset-badge { position: relative; display: inline-flex; align-items: center; gap: var(--sp-1); min-height: var(--ac-rs-h); padding: 0 var(--sp-2); border: var(--hair) solid color-mix(in srgb, var(--ormolu) var(--ac-rs-quiet-edge), transparent); border-radius: var(--r-btn); background: color-mix(in srgb, var(--ormolu) var(--ac-rs-quiet-tint), transparent); color: var(--ormolu-text); font-family: var(--font-data); font-size: var(--fs-micro); white-space: nowrap; cursor: pointer; overflow: hidden; transition: background var(--dur-fast), border-color var(--dur-fast); }

@@ -1,22 +1,12 @@
-// The launch shim's rehearsal: green against the SHIPPED shim, and red against three fixtures.
-//
-// checks/release/launcher-test.sh had no mutants — its arms ARE the assertions, and the shim is
-// the only positive control there can be. What needed proving on the port is that the harness can
-// still fail: a shim with no markers, a shim that does nothing, and a shim that behaves exactly
-// like the real one except for the unit-first law (the arm that costs the most to get wrong —
-// three stray daemons squatted :3096 on 2026-09-21).
-//
-// The mock daemon is a real loopback server, NOT a fake `curl`: the shim speaks node:http as of
-// PR 6, so a curl stub is never called and every arm after the first would be dead while the
-// harness still said OK (astra's review of fc67eb5c — checks/release/launcher-test.sh is red at
-// that commit for exactly that reason).
+// Run the shipped shim against loopback listeners. The JVM fixture speaks the two-line target protocol;
+// the packaged CLI and private systemd suites exercise the actual resolver and supervisor.
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, totalmem } from "node:os";
 import { join } from "node:path";
 import { isErrno, recordHandledError } from "../../gate/src/lib/handled-error.ts";
 import { layout } from "../../gate/src/lib/repo.ts";
-import { ARM_NAMES, HEAP_CEILING_ARM, SELECTORS, launcherRehearsal } from "../src/lib/launcher.ts";
+import { ARM_NAMES, HEAP_BOUNDS_ARM, SELECTORS, launcherRehearsal } from "../src/lib/launcher.ts";
 import { shimMarkers, shimPath } from "../src/lib/shim.ts";
 
 const { repoRoot } = layout();
@@ -56,17 +46,8 @@ describe("the launch shim", () => {
     expect(shimMarkers(shipped)).not.toBeInstanceOf(Error);
   });
 
-  // The inventory, so an arm cannot be dropped in a refactor without this number moving: the six
-  // behavioural arms of launcher-test.sh (port, port precedence, stale replace, env-key injection,
-  // JW-01, JW-04), UF-01 and UF-02, one UF-03 arm per selector the shim's unitDefaults() names, and
-  // UF-04 and UF-05, V4-258's boot-log flag, V4-457's OOM flags, the heap ceiling, V4-218's three HOME arms, the
-  // wrapped-HOME arms, the CLI console arm, and the two launch-busy arms (six concurrent launches, and a 529 tried
-  // again), the earlier-daemon arm, the LAN node's inherited token arm, the retired key's arm, the arm of a plain
-  // `claude` that gets no launch, a command's heap ceiling, the arm of a stale daemon the unit runs, and the arm of
-  // `splice launch claude` routing to the CLI while `claude-splice` keeps the direct fast path.
-  test("the rehearsal is the script's arms, all of them", () => {
-    expect(ARM_NAMES.length).toBe(6 + 2 + SELECTORS.length + 2 + 1 + 1 + 1 + 3 + 5 + 1 + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1);
-    expect(ARM_NAMES.length).toBe(45);
+  test("the rehearsal covers every selector and launch path", () => {
+    expect(ARM_NAMES.length).toBe(48);
     expect(ARM_NAMES.filter((name) => name.startsWith("UF-03")).length).toBe(SELECTORS.length);
     expect(ARM_NAMES.filter((name) => name.startsWith("V4-218")).length).toBe(3);
     for (const marker of ["JW-01", "JW-04", "UF-01", "UF-02", "UF-04", "UF-05", "V4-258", "V4-457", "V4-218"]) {
@@ -74,17 +55,23 @@ describe("the launch shim", () => {
     }
   });
 
-  // The four whole rehearsals run side by side. Each has its own sandbox and its own mock daemon on OS-assigned ports, and
-  // the arms inside one rehearsal still run in order. One after another they took 69.5 s of the release suite's 74.6 s.
   test.concurrent("every arm passes against the shipped shim", async () => {
     expect(await launcherRehearsal(shipped)).toBeNull();
   }, 180_000);
 
   // A container, or a unit with MemoryMax, holds less memory than the machine, and the JVM takes its 75% from that
   // limit. Inside an 8 GiB limit, where 75% is 6 GiB, the 16 GiB ceiling would let the heap outgrow the memory it may
-  // use. The limit is a real systemd scope, so the test needs systemd's user manager.
-  test.skipIf(!userScopes()).concurrent("inside an 8 GiB memory limit the daemon's heap ceiling is 75% of the limit", async () => {
-    expect(await launcherRehearsal(shipped, { arms: [HEAP_CEILING_ARM], memoryMax: "8G" })).toBeNull();
+  // use, and the 1.5 GiB minimum would hold a fifth of it. The limit is a real systemd scope, so the test needs systemd's
+  // user manager.
+  test.skipIf(!userScopes()).concurrent("inside an 8 GiB memory limit the daemon's heap is 512 MiB to 75% of the limit", async () => {
+    expect(await launcherRehearsal(shipped, { arms: [HEAP_BOUNDS_ARM], memoryMax: "8G" })).toBeNull();
+  }, 60_000);
+
+  // The rehearsal above reads the limit it runs under itself, often one too small for the 1.5 to 16 GiB heap. A scope of
+  // its own reaches that heap. The machine needs the 32 GiB too: Java sizes a heap from its limit even where the limit
+  // is more than the machine has, and the shim takes the lower of the two.
+  test.skipIf(!userScopes() || totalmem() < 32 * 1024 ** 3).concurrent("inside a 32 GiB memory limit the daemon's heap is 1.5 to 16 GiB", async () => {
+    expect(await launcherRehearsal(shipped, { arms: [HEAP_BOUNDS_ARM], memoryMax: "32G" })).toBeNull();
   }, 60_000);
 
   test("a rehearsal of an arm that does not exist is a refusal, not a pass", async () => {
@@ -120,32 +107,31 @@ describe("the launch shim", () => {
   });
 
   test("a shim that does nothing fails the first arm", async () => {
-    expect(await launcherRehearsal(fixture(MARKERS))).toContain("expected the TOML control port");
+    expect(await launcherRehearsal(fixture(MARKERS))).toContain("expected the resolved control port");
   });
 
-  // The unit-first law, mutated: the same shim, with the mock supervisor told there is no unit.
-  // Every earlier arm sets a selector and takes the raw-spawn path, so the rehearsal reaches UF-01
-  // and reds there — the arm is not carried by the arms before it.
-  test.concurrent("a shim that never starts the unit reds on UF-01", async () => {
-    // The wrapper carries the SHIPPED markers, not the placeholder ones: the mock daemon's version
-    // is derived from the shim under test, so a fixture that lies about its version is a stale
-    // daemon to the shim it delegates to, and the rehearsal reds on the handshake instead.
+  // A selector may repeat the default path. Dropping it in shell still changes the intent the JVM sees.
+  test.concurrent("dropping an explicit selector fails its own handoff proof", async () => {
     const real = shimMarkers(shipped) as Exclude<ReturnType<typeof shimMarkers>, Error>;
     const wrapper = fixture(
       `SPLICE_GATEWAY_VERSION="${real.gateway}"\nSPLICE_SHIM_VERSION="${real.shim}"\n` +
-        `LAUNCHER_UNIT_PRESENT=0 exec ${JSON.stringify(shipped)} "$@"\n`,
+        `unset SPLICE_CONFIG\nexec ${JSON.stringify(shipped)} "$@"\n`,
     );
-    expect(await launcherRehearsal(wrapper)).toContain("UF-01");
-  }, 180_000);
+    const arm = ARM_NAMES.find((name) => name.startsWith("UF-03 SPLICE_CONFIG "));
+    expect(arm).toBeDefined();
+    expect(await launcherRehearsal(wrapper, { arms: [arm!] })).toContain("changed selector: SPLICE_CONFIG");
+  });
 
-  test.concurrent("dropping owner selectors exposes the selected-port collision before health", async () => {
+  test.concurrent("discarding the recorded owner's selectors exposes its port to another HOME", async () => {
     const source = readFileSync(shipped, "utf8");
-    const selectors = [...source.matchAll(/^ {2}OWNER_(?:SPLICE_CONFIG|XDG_CONFIG_HOME|SPLICE_CONTROL_PORT|CONTROL_PROXY_PORT)=.*$/gm)];
-    expect(selectors.length).toBe(4);
     const mutant = fixture("");
-    writeFileSync(mutant, selectors.reduce((text, line) => text.replace(line[0], "  true"), source));
-    expect(await launcherRehearsal(mutant)).toContain("the owner's selected topology port must refuse");
-  }, 180_000);
+    const changed = source.replace(/^  OWNER_SPLICE_CONFIG=.*$/m, '  OWNER_SPLICE_CONFIG=""');
+    expect(changed).not.toBe(source);
+    writeFileSync(mutant, changed);
+    const arms = ARM_NAMES.filter((name) => name.startsWith("wrapped Claude keeps its owner"));
+    expect(arms).toHaveLength(1);
+    expect(await launcherRehearsal(mutant, { arms })).toContain("the owner's selected topology port must refuse");
+  });
 
   test("the shim needs no Node: POSIX sh and the real curl, so PATH mocks are java and systemctl only", () => {
     const source = readFileSync(join(repoRoot, "tools/release/src/lib/launcher.ts"), "utf8");
@@ -159,16 +145,64 @@ describe("the launch shim", () => {
     expect(code.some((line) => /\bcurl\b/.test(line))).toBe(true);
   });
 
-  // a host memory-containment wrapper's scheduled verify runs its cold-start classifier on the installed
-  // launcher, and a shape it does not recognise is drift. These are its unit-first patterns, copied; the shipped shim
-  // must match one on a line of real code, not in a comment.
-  test("the shipped shim carries the unit-first cold start a host wrapper's classifier recognises", () => {
-    const BASH_UNIT_START = /^[ \t\n\v\f\r]*(if ! )?systemctl --user start (splice\.service|"\$SUPERVISOR_UNIT")([ \t\n\v\f\r]|$)/m;
-    const text = readFileSync(shipped, "utf8");
-    expect(BASH_UNIT_START.test(text)).toBe(true);
-    const line = text.split("\n").find((l) => /^\s*systemctl --user start "\$SUPERVISOR_UNIT"/.test(l));
-    expect(line, "an executable unit-first line").toBeDefined();
-    expect(text).toContain("SUPERVISOR_UNIT=$1");
+  test("the shell no longer owns supervisor mutations or service-wide replacement", () => {
+    const code = readFileSync(shipped, "utf8").split("\n").filter((line) => !line.trimStart().startsWith("#"));
+    expect(code.filter((line) => /\bsystemctl\s+--user\s+(?:start|restart|stop)\b|\/api\/daemon\/shutdown/.test(line))).toEqual([]);
+  });
+
+  test("a launch choice preserves arguments, lets the editor repair settings and never waits unattended", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "splice-choices-"));
+    workspaces.push(dir);
+    const edited = join(dir, "file to edit");
+    const editor = join(dir, "editor");
+    writeFileSync(editor, '#!/bin/sh\n[ -t 0 ] && touch "$1"\n', { mode: 0o755 });
+    const script = [
+      'SPLICE_LAUNCH_FUNCTIONS_ONLY=1',
+      '. "$SHIM"',
+      'read_key() { echo test; }',
+      'auth_config() { :; }',
+      'daemon_curl() {',
+      '  printf "%s\\n" "$@" >> "$CAPTURE"',
+      '  case "$*" in',
+      '    *claudeSettings=last*) echo "splice-launch 1"; echo end ;;',
+      '    *) if [ -e "$EDITED" ]; then echo "splice-launch 1"; echo end; else',
+      '       printf "splice-launch-error 1\\nE bad settings\\nF claudeSettings\\nO last\\tUse last\\nX %s\\tEdit\\nend\\n" "$EDITED"',
+      '       fi ;;',
+      '  esac',
+      '  echo SPLICE_HTTP_STATUS=200',
+      '}',
+      'request_launch "a b"',
+      'echo "$LAUNCH_RECIPE"',
+    ].join("\n");
+    async function ask(reply: string, quiet = false) {
+      const capture = join(dir, "args-" + reply + quiet);
+      let text = "", sent = false;
+      const proc = Bun.spawn(["sh", "-c", script], {
+        cwd: dir,
+        env: {
+          HOME: dir, SHIM: shipped, PATH: "/bin:/usr/bin", EDITOR: editor, EDITED: edited, CAPTURE: capture,
+          SPLICE_NONINTERACTIVE: quiet ? "1" : "0",
+        },
+        terminal: { data(terminal, bytes) {
+          text += Buffer.from(bytes).toString();
+          if (!sent && text.includes("q = cancel")) { sent = true; terminal.write(reply + "\n"); }
+        } },
+      });
+      const code = await proc.exited;
+      proc.terminal?.close();
+      return { code, sent, args: readFileSync(capture, "utf8") };
+    }
+    const skipped = await ask("1", true);
+    expect(skipped.code).toBe(4);
+    expect(skipped.sent).toBe(false);
+    const cancelled = await ask("q");
+    expect(cancelled.code).toBe(1);
+    const last = await ask("1");
+    expect(last.code).toBe(0);
+    expect(last.args).toContain("claudeSettings=last");
+    expect(last.args.match(/arg=a b/g)).toHaveLength(2);
+    expect((await ask("2")).code).toBe(0);
+    expect(existsSync(edited)).toBe(true);
   });
 
   test("the shipped shim decodes splice-launch-error 1, escaped JSON errors, and blocks self-exec PATH loops", async () => {
@@ -223,7 +257,15 @@ describe("the launch shim", () => {
       // Stray `claude` symlink on PATH pointing at the same splice-launch shim.
       symlinkSync(shipped, join(bin, "claude"));
 
+      const jar = join(dir, "splice.jar");
+      writeFileSync(jar, "");
+      const java = join(bin, "java");
+      writeFileSync(java, '#!/bin/sh\nprintf "%s\\n%s\\n" "$SPLICE_CONTROL_PORT" "$SPLICE_STATE_DIR"\n');
+      chmodSync(java, 0o755);
       const baseEnv = {
+        SPLICE_JAVA: java,
+        SPLICE_JAR: jar,
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/synthetic-dead-bus",
         HOME: dir,
         PATH: `${bin}:/usr/bin:/bin`,
         SPLICE_STATE_DIR: state,
@@ -262,6 +304,163 @@ describe("the launch shim", () => {
       const loopRes = await runShim();
       expect(loopRes.exitCode).toBe(1);
       expect(loopRes.stderr).toContain("resolved to this launcher");
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test.skipIf(process.platform !== "linux")("handover uses the new manager PATH without changing the install", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "release-shim-handover-"));
+    workspaces.push(dir);
+    const bin = join(dir, "jdk", "bin");
+    const fresh = join(dir, "after login");
+    for (const path of [bin, fresh]) mkdirSync(path, { recursive: true });
+    const executable = (path: string, body: string) => {
+      writeFileSync(path, "#!/bin/sh\n" + body + "\n", { mode: 0o755 });
+    };
+    writeFileSync(join(dir, "splice.jar"), "jar");
+    const splice = join(bin, "splice");
+    symlinkSync(shipped, splice);
+    executable(join(fresh, "agy"), 'printf "%s\\n" "found:$1"');
+    executable(join(bin, "systemctl"), [
+      '[ "$*" = "--user show-environment" ] || exit 2',
+      `echo "PATH=\\$'${fresh}:/usr/bin:/bin'"`,
+      "echo DBUS_SESSION_BUS_ADDRESS=session",
+      "echo SPLICE_STATE_DIR=wrong",
+      "echo HOME=wrong",
+      "echo UNRELATED=wrong",
+    ].join("\n"));
+    executable(join(bin, "java"), [
+      '[ "$LISTEN_PID" = "$$" ] && [ "$LISTEN_FDS" = 1 ] || exit 3',
+      'if [ -z "$SPLICE_SUCCEEDS" ]; then',
+      '  mkfifo "$HOME/hold" || exit 4',
+      '  kill -HUP "$PPID"',
+      '  read -r done < "$HOME/hold"',
+      '  exit 0',
+      "fi",
+      '[ "$HOME" = "$SPLICE_STATE_DIR" ] && [ -z "$UNRELATED" ] || exit 5',
+      '[ "$DBUS_SESSION_BUS_ADDRESS" = session ] || exit 6',
+      '[ "$(command -v java)" = "$JAVA_HOME/bin/java" ] || exit 7',
+      'echo stop > "$HOME/hold"',
+      "exec agy acp",
+    ].join("\n"));
+    const proc = Bun.spawn(["sh", "-c", 'export LISTEN_PID=$$; exec "$1" daemon', "sh", splice], {
+      cwd: dir,
+      env: {
+        HOME: dir, PATH: `${bin}:/usr/bin:/bin`, SPLICE_SHARE_DIR: dir, SPLICE_STATE_DIR: dir,
+        JAVA_HOME: join(dir, "jdk"), LISTEN_FDS: "1", INVOCATION_ID: "fixture",
+      },
+      stdout: "pipe", stderr: "pipe",
+    });
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited,
+    ]);
+    expect(code, stderr).toBe(0);
+    expect(stdout.trim()).toBe("found:acp");
+  });
+
+  test("the shipped shim resolves a symlinked splice.jar for CLI verbs while keeping the live symlink for daemon supervision", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "release-shim-jarlink-"));
+    workspaces.push(dir);
+    const share = join(dir, "share");
+    const releaseDir = join(share, "releases", "0.7.3");
+    const bin = join(dir, "bin");
+    const state = join(dir, "state");
+    mkdirSync(releaseDir, { recursive: true });
+    mkdirSync(bin, { recursive: true });
+    mkdirSync(state, { recursive: true });
+    const releaseJar = join(releaseDir, "splice.jar");
+    const liveJar = join(share, "splice.jar");
+    writeFileSync(releaseJar, "jar");
+    symlinkSync("releases/0.7.3/splice.jar", liveJar);
+    const spliceLink = join(bin, "splice");
+    symlinkSync(shipped, spliceLink);
+    const javaStub = join(bin, "java");
+    writeFileSync(javaStub, '#!/bin/sh\ncase " $* " in *" target --lines "*) printf "12345\\n%s\\n" "$SPLICE_STATE_DIR";; *) printf "%s\\n" "$@";; esac\n');
+    chmodSync(javaStub, 0o755);
+
+    const env = {
+      HOME: dir,
+      PATH: `${bin}:/usr/bin:/bin`,
+      SPLICE_SHARE_DIR: share,
+      SPLICE_STATE_DIR: state,
+      SPLICE_JAVA: javaStub,
+      SPLICE_HANDOVER: "off",
+    };
+
+    const run = async (verb: string) => {
+      const proc = Bun.spawn([spliceLink, verb], { cwd: dir, env, stdout: "pipe", stderr: "pipe" });
+      const [stdout, stderr, exitCode] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+        proc.exited,
+      ]);
+      expect(exitCode, stderr).toBe(0);
+      const lines = stdout.trim().split("\n");
+      const jarIdx = lines.indexOf("-jar");
+      expect(jarIdx).toBeGreaterThanOrEqual(0);
+      return lines[jarIdx + 1] ?? "";
+    };
+
+    const cliJar = await run("upgrade");
+    expect(cliJar).not.toBe(liveJar);
+    expect(cliJar.endsWith("/releases/0.7.3/splice.jar")).toBe(true);
+
+    const daemonJar = await run("daemon");
+    expect(daemonJar).toBe(liveJar);
+  });
+
+  test("a failed or malformed JVM target never falls back to probing the apparent TOML port", async () => {
+    const home = mkdtempSync(join(tmpdir(), "release-shim-target-"));
+    workspaces.push(home);
+    const state = join(home, "state");
+    mkdirSync(state);
+    writeFileSync(join(state, "mgmt-key"), "fixture-key\n");
+    const jar = join(home, "splice.jar");
+    writeFileSync(jar, "");
+    const config = join(home, "splice.toml");
+    const java = join(home, "java");
+    writeFileSync(java, '#!/bin/sh\nprintf "%s\\n" "$REPLY"\nexit "$STATUS"\n');
+    chmodSync(java, 0o755);
+    const paths: string[] = [];
+    const server = Bun.serve({
+      hostname: "127.0.0.1", port: 0,
+      fetch(req) {
+        paths.push(new URL(req.url).pathname);
+        return new Response("unexpected request", { status: 409 });
+      },
+    });
+    try {
+      writeFileSync(config, `[daemon]\ncontrol_port = ${server.port}\n`);
+      const valid = `${server.port}\n${state}`;
+      // An external shim verifies ownership via target first. An installed shim goes to ensure-launch.
+      const share = join(home, ".local", "share", "splice");
+      mkdirSync(share, { recursive: true });
+      const installed = join(share, "splice-launch");
+      writeFileSync(installed, readFileSync(shipped), { mode: 0o755 });
+      for (const [command, verb, reply, status] of [
+        [installed, "ensure-launch", valid, "3"],
+        [installed, "ensure-launch", String(server.port), "0"],
+        [installed, "ensure-launch", `${server.port}\nrelative`, "0"],
+        [installed, "ensure-launch", `${valid}\nextra`, "0"],
+        [installed, "ensure-launch", `bad-port\n${state}`, "0"],
+        [shipped, "target", valid, "3"],
+        [shipped, "target", `65536\n${state}`, "0"],
+      ] as const) {
+        const proc = Bun.spawn([command], {
+          cwd: home,
+          env: {
+            PATH: "/usr/bin:/bin", HOME: home, SPLICE_HEAD: "test", SPLICE_JAR: jar, SPLICE_JAVA: java,
+            SPLICE_STATE_DIR: state, SPLICE_CONFIG: config, REPLY: reply, STATUS: status,
+            DBUS_SESSION_BUS_ADDRESS: "unix:path=/synthetic-dead-bus",
+          },
+          stdout: "pipe", stderr: "pipe",
+        });
+        const [code, err] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
+        expect(code, err).toBe(1);
+        expect(err).toContain(status === "0" ? `invalid target from ${verb}` : `${verb} failed`);
+        expect(paths, err).toEqual([]);
+      }
     } finally {
       server.stop(true);
     }

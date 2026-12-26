@@ -38,7 +38,7 @@ class ReasoningCacheTest {
     fun `lookups are conversation-scoped - another conversation's identical id never resolves`() {
         val c = ReasoningCache(clock = { 0L })
         c.put("conv-a", listOf("call_1"), listOf("plan-of-a"))
-        assertNull(c.lookup("conv-b", "call_1"), "eli risk 8: cross-conversation bleed")
+        assertNull(c.lookup("conv-b", "call_1"), "review risk 8: cross-conversation bleed")
         assertNull(c.lookup(null, "call_1"), "the null scope is its own namespace")
         assertEquals(listOf("plan-of-a"), c.lookup("conv-a", "call_1"))
     }

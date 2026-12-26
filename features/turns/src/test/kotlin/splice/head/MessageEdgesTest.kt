@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.parse.AnthropicParse
 import splice.core.session.ActivityAction
+import splice.core.session.HeadEvents
 import splice.core.wire.AnthropicRequest
 
 private class Edges : HeadEvents {

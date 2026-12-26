@@ -17,7 +17,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
-import splice.core.config.REASONING_DIR
 import splice.core.index.WireBlockIndex
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
@@ -43,6 +42,8 @@ import splice.dialect.responses.ResponsesProvider
 import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.ResponsesRoundTripQuirks
 import splice.dialect.responses.request.ResponsesStableIds
+import splice.dialect.responses.request.TestResponsePhotos
+import splice.storage.config.REASONING_DIR
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
@@ -327,7 +328,9 @@ class ReasoningReplayRequestRegressionTest(@param:TempDir private val state: Pat
 
     @Test
     fun `changed pixels under the same tool call id and caption do not replay later reasoning`() = runTest {
-        changedResultDropsReasoning(imageResult("AA=="), imageResult("BB=="), "image")
+        val first = imageResult(TestResponsePhotos.encode("png", 4, 4))
+        val changed = imageResult(TestResponsePhotos.encode("png", 8, 8))
+        changedResultDropsReasoning(first, changed, "image")
     }
 
     @Test

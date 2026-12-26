@@ -54,6 +54,9 @@ import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import splice.codemode.bridge.CodeModeBridgeConfig
+import splice.codemode.bridge.CodeModeStateLocation
+import splice.codemode.bridge.CodexCodeModeBridge
 import splice.core.auth.AuthDescription
 import splice.core.auth.CredentialKey
 import splice.core.auth.Credentials
@@ -78,14 +81,13 @@ import splice.core.turn.TurnRoute
 import splice.core.turn.Usage
 import splice.core.turn.WatchdogBudget
 import splice.core.usage.PlanLimit
-import splice.core.util.AsyncFileIo
 import splice.core.util.ElapsedClock
 import splice.core.util.JsonScalars
 import splice.core.util.WallClock
 import splice.core.wire.TextBlock
 import splice.core.wire.ToolResultBlock
 import splice.dialect.responses.ReasoningSettings
-import splice.dialect.responses.failure.ResponsesReplies
+import splice.dialect.responses.ResponsesReplies
 import splice.head.HeadDeps
 import splice.head.HeadServer
 import splice.head.MockChatGptUpstream
@@ -108,10 +110,8 @@ import splice.head.wire.BufferingWireSink
 import splice.head.wire.ClientChannel
 import splice.head.wire.ImmediateSseWriter
 import splice.head.wire.TurnTerminal
-import splice.provider.codex.CodeModeBridgeConfig
-import splice.provider.codex.CodeModeStateLocation
-import splice.provider.codex.CodexCodeModeBridge
 import splice.provider.codex.failure.CodexReplies
+import splice.storage.io.AsyncFileIo
 import splice.upstream.BuiltTurn
 import splice.upstream.ClientFrameEmitted
 import splice.upstream.NEVER_PINGED_MS
@@ -166,7 +166,8 @@ private fun selectedAnswers(inputs: WsRoundInputs, answers: MutableList<Pair<Boo
         AccountQuotaSource { null },
         RateLimitCooldown(ElapsedClock { 0L }),
     )
-    inputs.drive.account = (AccountPool(listOf(account), WallClock { 999L }).select(null) as Selection.Chosen).account
+    val selected = (AccountPool(listOf(account), WallClock { 999L }).select(null) as Selection.Chosen).account
+    inputs.drive.adopt(selected, inputs.drive.quota)
     return StreamAnswerObserver { accepted, at, owner, key ->
         assertSame(sender, owner, "the selected pool sender, not the head login, owns this reply")
         assertEquals(CredentialKey.fromHeaders(inputs.drive.turnHeaders), key, "effective headers win")
@@ -2222,8 +2223,8 @@ class WsPlanHoldTest(@param:TempDir private val tmp: Path) {
             AccountQuotaSource { null },
             RateLimitCooldown(ElapsedClock { 0L }),
         )
-        inputs.drive.account =
-            (AccountPool(listOf(account), WallClock { 999L }).select(null) as Selection.Chosen).account
+        val chosen = AccountPool(listOf(account), WallClock { 999L }).select(null) as Selection.Chosen
+        inputs.drive.adopt(chosen.account, inputs.drive.quota)
         account.cooldown.planHold.hold(spentWeek(), RetryNotice { })
         assertTrue(account.cooldown.providerUnavailableForMs() > 0L, "the premise: the week's reset is named")
         return inputs to account

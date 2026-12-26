@@ -5,9 +5,8 @@ package splice.sessions.peer.journal
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import splice.sessions.peer.DeliveryStatus
-import splice.sessions.peer.SenderCheck
-
+import splice.sessions.peer.store.DeliveryStatus
+import splice.sessions.peer.store.SenderCheck
 // why: the layout number each journal record carries as "v", so a reader can tell a newer layout from this one.
 private const val PEER_JOURNAL_LAYOUT = 1
 

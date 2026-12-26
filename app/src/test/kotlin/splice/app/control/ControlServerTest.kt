@@ -33,9 +33,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.SHIM_VERSION
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.head.Head
 import splice.core.head.HeadHealth
 import splice.diagnostics.logs.HeadLogSource
@@ -48,6 +45,9 @@ import splice.launch.LaunchModels
 import splice.launch.LaunchSignIn
 import splice.launch.LaunchSpec
 import splice.launch.recipe.LaunchService
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.usage.perf.HeadPerfSource
 import splice.usage.perf.PerfRow
 import splice.usage.perf.PerfRowsSource
@@ -603,6 +603,42 @@ class ControlServerTest {
 // NettyApplicationEngine's bind(...).sync(); V4-139).
 private const val HOUR_MS = 3_600_000L
 private const val DAY_MS = 24 * HOUR_MS
+
+class StandaloneShutdownTest {
+    @Test
+    fun `standalone shutdown only stops the intended unmanaged generation`(@TempDir tmp: Path) = runTest {
+        val paths = StatePaths(baseOverride = tmp.resolve("state"))
+        val mgmt = MgmtKey(paths)
+        val stopped = CountDownLatch(1)
+        val server = controlServerFor(
+            port = 0,
+            heads = emptyMap(),
+            config = ConfigService(paths),
+            auth = ControlAuth(mgmtKey = mgmt, log = {}),
+            runtime = ControlRuntime(shutdownDaemon = { stopped.countDown() }),
+        )
+        server.start()
+        try {
+            HttpClient(CIO).use { client ->
+                val endpoint = "http://127.0.0.1:${server.listeningPort}/api/daemon/shutdown?standalone="
+                suspend fun stop(pid: String) = client.post(endpoint + pid) {
+                    header("Authorization", "Bearer ${mgmt.get()}")
+                }.status
+
+                val current = ProcessHandle.current().pid()
+                assertEquals(HttpStatusCode.Conflict, stop((current + 1).toString()))
+                server.fixture.lifecycle.handOver = HandOver(retire = {}, next = { true })
+                assertEquals(HttpStatusCode.Conflict, stop(""))
+                server.fixture.lifecycle.handOver = null
+                assertEquals(1L, stopped.count)
+                assertEquals(HttpStatusCode.Accepted, stop(current.toString()))
+                assertTrue(stopped.await(10, TimeUnit.SECONDS))
+            }
+        } finally {
+            server.stop()
+        }
+    }
+}
 
 // JW-06 lives in its own class: ControlServerTest sits at detekt's LargeClass ceiling.
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)

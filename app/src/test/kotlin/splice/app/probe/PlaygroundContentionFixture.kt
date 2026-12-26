@@ -32,23 +32,26 @@ import splice.app.control.ManagedHead
 import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
 import splice.app.control.controlServerFor
-import splice.app.sources.PerfRowsFileSource
-import splice.app.sources.SyntheticPerfHistory
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
+import splice.app.control.fixture
 import splice.core.head.Head
 import splice.core.head.HeadHealth
 import splice.core.parse.AnthropicTurnBody
 import splice.diagnostics.logs.HeadLogSource
 import splice.diagnostics.playground.PlaygroundProbe
+import splice.diagnostics.probe.PlaygroundProviders
+import splice.diagnostics.probe.UpstreamPlaygroundProbe
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.upstream.BuiltTurn
 import splice.upstream.Provider
 import splice.usage.perf.PerfRowsSource
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
+import splice.usage.sources.SyntheticPerfHistory
+import splice.usage.testing.PerfRowsFixture
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -93,7 +96,7 @@ internal class PlaygroundContentionFixture(
 
     private val history = SyntheticPerfHistory(root).apply { create(requests = historyRequests) }
 
-    @Volatile private var source = PerfRowsFileSource(history.file)
+    @Volatile private var source = PerfRowsFixture.open(history.file)
 
     private val paths = StatePaths(baseOverride = root.resolve("state"))
     private val mgmt = MgmtKey(paths)
@@ -131,7 +134,7 @@ internal class PlaygroundContentionFixture(
         }
         val registry = PlaygroundProviders().apply { register(CONTENTION_HEAD, measured) }
         val probe = UpstreamPlaygroundProbe(registry, upstream)
-        control.ports.playground = PlaygroundProbe { head, prompt, model ->
+        control.fixture.playground = PlaygroundProbe { head, prompt, model ->
             samples.routed = System.nanoTime()
             probe.run(head, prompt, model).also { samples.completed = System.nanoTime() }
         }
@@ -139,7 +142,7 @@ internal class PlaygroundContentionFixture(
     }
 
     fun coldReads() {
-        source = PerfRowsFileSource(history.file)
+        source = PerfRowsFixture.open(history.file)
     }
 
     fun beginReads() {

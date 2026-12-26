@@ -6,7 +6,10 @@
 package splice.launch.install
 
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.util.EnvReader
+import splice.terminal.ConfirmPrompt
+import splice.terminal.ConsoleConfirm
 
 // The targets that name the whole install: none, or `--all`.
 private val WHOLE_INSTALL = setOf(null, "--all")
@@ -18,13 +21,19 @@ public class InstallCommand(private val output: TerminalOutput, errors: Terminal
 
     private val heads = InstallHeads(output)
     private val linker = InstallLinker(output, heads = heads)
-    private val sideBySide = SideBySideCliLink()
     private val uninstaller = UninstallCommand(output, errors, heads = heads)
+
+    /** Refuse a broken installation before fetching any companion runtime. */
+    public fun missingShim(env: EnvReader): String? = linker.missingShim(env)
 
     /** The wrappers [headArg] names; for the whole install (`--all` or none) also the Antigravity shim install.sh lays
      *  (GeminiShim), so an install from before it, or one whose bin folder moved, gets it. A shim that cannot be laid
      *  is said, as install.sh says it, and fails nothing. */
-    public fun install(headArg: String?, env: EnvReader): InstallResult = linker.install(headArg, env).also {
+    public fun install(
+        headArg: String?,
+        env: EnvReader,
+        replace: Set<String> = emptySet(),
+    ): InstallResult = linker.install(headArg, env, replace).also {
         if (it is InstallResult.Linked && headArg in WHOLE_INSTALL) {
             (GeminiShim(env).lay() as? GeminiShimLaid.Failed)?.let { failed ->
                 output.line(
@@ -35,19 +44,23 @@ public class InstallCommand(private val output: TerminalOutput, errors: Terminal
         }
     }
 
-    public fun installSelf(env: EnvReader): InstallResult = linker.installShortcut(SELF_COMMAND, env)
+    public fun settle(
+        result: InstallResult.Linked,
+        env: EnvReader,
+        ask: ConfirmPrompt = ConsoleConfirm(),
+    ): Boolean = linker.settle(result, env, if (env("SPLICE_NONINTERACTIVE") == "1") neverAsk else ask)
 
-    /** Links a standalone side-by-side command (such as `claude-splice`) directly to the launch shim. */
-    public fun installShortcut(command: String, env: EnvReader): InstallResult = linker.installShortcut(command, env)
+    private val neverAsk = ConfirmPrompt { _, default -> default }
 
-    /** Ensures `claude-splice -> splice-launch` without overwriting any foreign file or symlink. */
-    public fun ensureSideBySideCli(env: EnvReader): SideBySideCliResult = sideBySide.ensureFor(env, output)
+    public fun linkShortcut(env: EnvReader): CommandLink =
+        missingShim(env)?.let { CommandLink.Failed(it) } ?: linker.link(CLAUDE_SPLICE_COMMAND, env)
 
     /** Whether [command] was explicitly retired via `splice claude retire`. */
     public fun isCommandRetired(command: String, env: EnvReader): Boolean =
         InstallRetired(output).isCommandRetired(command, env)
 
-    public fun uninstall(headArg: String?, env: EnvReader): Boolean = uninstaller.uninstall(headArg, env)
+    public fun uninstall(headArg: String?, env: EnvReader, keepClaude: Boolean = false): Boolean =
+        uninstaller.uninstall(headArg, env, keepClaude)
 
     /** TRUE when [command]'s link here runs splice's launch shim, so the command asks splice where to run. */
     public fun runsShim(command: String, env: EnvReader): Boolean = linker.runsShim(command, env)

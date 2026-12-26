@@ -3,6 +3,7 @@ package splice.observability.profile
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.WallClock
+import splice.observability.DaemonThreadFactory
 import java.io.IOException
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -18,8 +19,8 @@ internal class ProfileCaptureExecution(
 ) : AutoCloseable {
     private val artifacts = archive.artifacts
     private val worker =
-        ThreadPoolExecutor(1, 1, 0L, TimeUnit.SECONDS, ArrayBlockingQueue(1), ProfileThreads.factory("splice-profile"))
-    private val supervisor = ScheduledThreadPoolExecutor(1, ProfileThreads.factory("splice-profile-deadline")).apply {
+        ThreadPoolExecutor(1, 1, 0L, TimeUnit.SECONDS, ArrayBlockingQueue(1), DaemonThreadFactory("splice-profile"))
+    private val supervisor = ScheduledThreadPoolExecutor(1, DaemonThreadFactory("splice-profile-deadline")).apply {
         removeOnCancelPolicy = true
         setExecuteExistingDelayedTasksAfterShutdownPolicy(false)
     }

@@ -19,6 +19,8 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.topology.ServerClient
 import splice.core.topology.ServerForwardAuth
 import splice.core.util.LogSink
+import splice.server.profile.ServerMode
+import splice.server.routes.ServerAnswer
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -72,6 +74,15 @@ internal class ServerP3AuthDistAuditTest {
     }
 
     @Test
+    fun `a plaintext mirror cannot provide the executable installer`() = runBlocking {
+        val config = rig.config.copy(client = ServerClient(downloadUrl = "http://mirror.example/splice"))
+        rig.open(state, listOf(StandInHead(1)), config)
+        val response = send("GET", "/server/install")
+        assertEquals(409, response.statusCode())
+        assertTrue(response.body().contains("HTTPS client download_url"))
+    }
+
+    @Test
     fun `client distribution advertises download_url in profile and serves one-command install script`() = runBlocking {
         val config = rig.config.copy(
             client = ServerClient(minimum = "0.10.0", downloadUrl = "https://releases.team.example/splice"),
@@ -89,9 +100,60 @@ internal class ServerP3AuthDistAuditTest {
         val scriptRes = send("GET", "/server/install")
         assertEquals(200, scriptRes.statusCode())
         val script = scriptRes.body()
-        assertTrue("SPLICE_RELEASE_BASE_URL='https://releases.team.example/splice'" in script, script)
-        assertTrue("SPLICE_VERSION='0.10.0'" in script, script)
-        assertTrue("splice remote add 'http://127.0.0.1:${rig.port}'" in script, script)
+        val host = "http://127.0.0.1:${rig.port}"
+        val bin = Files.createDirectories(state.resolve("tools"))
+        val destination = state.resolve("new bin")
+        val log = state.resolve("joined")
+        executable(bin.resolve("splice"), "exit 99")
+        executable(
+            bin.resolve("curl"),
+            $$"""
+            cat <<'INSTALL'
+            set -euo pipefail
+            [[ "$SPLICE_RELEASE_BASE_URL" == https://releases.team.example/splice ]]
+            mkdir -p "$SPLICE_BIN_DIR"
+            cat > "$SPLICE_BIN_DIR/splice" <<'CLI'
+            #!/bin/sh
+            if [ "$1" = version ]; then echo "splice $VERSION"; exit 0; fi
+            echo "$*" >> "$JOIN_LOG"
+            CLI
+            chmod +x "$SPLICE_BIN_DIR/splice"
+            INSTALL
+            exit "$FETCH_STATUS"
+            """.trimIndent(),
+        )
+
+        fun bootstrap(version: String, fetch: Int, unattended: String = "0"): Int {
+            val child = ProcessBuilder("sh", "-c", script).apply {
+                environment().putAll(
+                    mapOf(
+                        "PATH" to "$bin:/usr/bin:/bin",
+                        "SPLICE_BIN_DIR" to destination.toString(),
+                        "VERSION" to version,
+                        "FETCH_STATUS" to fetch.toString(),
+                        "JOIN_LOG" to log.toString(),
+                        "SPLICE_NONINTERACTIVE" to unattended,
+                    ),
+                )
+                redirectErrorStream(true)
+            }.start()
+            val output = child.inputStream.bufferedReader().use { it.readText() }
+            val code = child.waitFor()
+            assertTrue(code != 99, "used stale CLI: $output")
+            return code
+        }
+        assertTrue(bootstrap("0.9.9", 0) != 0)
+        assertTrue(bootstrap("0.11.0", 22) != 0)
+        assertEquals(0, bootstrap("0.11.0", 0, "1"))
+        assertEquals(0, bootstrap("0.11.0", 0, ""))
+        assertTrue(Files.notExists(log))
+        assertEquals(0, bootstrap("0.11.0", 0))
+        assertEquals(listOf("login $host", "remote add $host"), Files.readAllLines(log))
+    }
+
+    private fun executable(path: Path, script: String) {
+        Files.writeString(path, "#!/bin/sh\n$script\n")
+        assertTrue(path.toFile().setExecutable(true))
     }
 
     @Test

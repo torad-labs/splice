@@ -26,13 +26,13 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.ACCOUNT_REF_FIELD
 import splice.core.auth.AccountRef
 import splice.core.auth.Credentials
-import splice.core.auth.InvalidGrantLatch
 import splice.core.auth.RefreshAttempt
 import splice.core.auth.RefreshOutcome
 import splice.core.auth.SYNTHETIC_EXPIRY_TTL_MS
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.provider.codex.RefreshedTokens
+import splice.storage.auth.InvalidGrantLatch
 import splice.upstream.credentials.RenewalStage
 import splice.upstream.credentials.TokenRenewal
 import java.nio.file.Files

@@ -20,10 +20,10 @@ import splice.core.topology.ServerConfig
 import splice.core.topology.ServerLimits
 import splice.core.topology.ServerTeams
 import splice.core.turn.SERVED_TURN_HEADER
-import splice.server.ServerMode
 import splice.server.ServerRig
 import splice.server.SetClock
 import splice.server.StandInHead
+import splice.server.profile.ServerMode
 import java.net.InetSocketAddress
 import java.net.URI
 import java.net.http.HttpClient

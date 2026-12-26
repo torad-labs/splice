@@ -7,12 +7,14 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.core.config.StatePaths
 import splice.core.util.Cancellables
-import splice.core.util.FileTightening
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
-import splice.core.util.SecureFile
+import splice.storage.config.InstallPaths
+import splice.storage.config.StatePaths
+import splice.storage.io.FileTightening
+import splice.storage.io.SecureFile
+import splice.storage.io.TopologyFileLock
 import java.io.IOException
 import java.nio.charset.CharacterCodingException
 import java.nio.file.AccessDeniedException
@@ -27,10 +29,17 @@ private const val WRAP_STATE_FILE = "claude-head-wrap.json"
 /** In the state directory, the wrapped command's native target for launchers that do not read JSON. */
 public const val UNWRAPPED_CLAUDE: String = "claude-unwrapped"
 
-/** The one fact [splice.launch.recipe.LaunchService] must read on every launch (see file header). A file,
- *  not in-memory state: the daemon's LaunchService is constructed once at boot while wrap/unwrap are
- *  per-request actions, possibly from a different process (`splice` CLI) — only a file both can
- *  reach keeps them from disagreeing. */
+/** One change to the wrap and its command, while the installer and guard are excluded. */
+internal fun interface WrapAction<T> {
+    operator fun invoke(): T
+}
+
+/** Bind the command and its lock to the same resolved profile, including a declared daemon.state_dir. */
+public class WrapProfile(private val paths: StatePaths) {
+    public fun head(install: InstallPaths = InstallPaths(envReader = paths.envReader)): WrappedHead =
+        WrappedHead(paths.homeDir, install, WrapStateStore(paths.stateDir.resolve(WRAP_STATE_FILE)))
+}
+
 public class WrapStateStore(
     private val file: Path = StatePaths().stateDir.resolve(WRAP_STATE_FILE),
 ) {
@@ -40,7 +49,12 @@ public class WrapStateStore(
         prettyPrint = true
     }
 
-    /** Absent only when the file is not there; a file that is there and cannot be used is [StoredWrap.Unreadable]. */
+    internal fun <T> locked(action: WrapAction<T>): T {
+        Files.createDirectories(file.parent)
+        return TopologyFileLock.held(file) { action() }
+    }
+
+    /** A file that exists but cannot be read is [StoredWrap.Unreadable], never absent. */
     public fun read(): StoredWrap = try {
         parse(Files.readString(file))
     } catch (failure: NoSuchFileException) {

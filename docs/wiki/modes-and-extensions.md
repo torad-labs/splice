@@ -2,21 +2,38 @@
 
 # Splice Modes & Extensions
 
-Extend what every session can do without touching the client: **modes** give the model tools splice answers, serve MCP App pages and act at the door's moments; **TypeScript mods** watch sessions and turns from a process of their own; **capabilities** run your own work before a turn goes upstream; and **code mode** lets a ChatGPT model run a script of tool calls inside splice. Most of it is off until you switch it on; `ccd_session`, `visual` in Claude Desktop, and code mode are the exceptions.
+Extend what every session can do without touching the client: **modes** give the model tools splice answers, serve MCP App pages and act at the door's moments; **TypeScript mods** watch sessions and turns, and add tools, views and rows to sessions, from a process of their own; **capabilities** run your own work before a turn goes upstream; and **code mode** lets a ChatGPT model run a script of tool calls inside splice. Most of it is off until you switch it on; `ccd_session`, `visual` in Claude Desktop, and code mode are the exceptions.
 
 [What is what](#what-is-what) · [Modes](#modes) · [Install an external mode](#install-an-external-mode) · [Turning a mode on and off](#turning-a-mode-on-and-off) · [Door hooks](#door-hooks) · [Modes that ship](#modes-that-ship) · [TypeScript mods](#typescript-mods) · [Capabilities](#capabilities) · [Code mode for ChatGPT](#code-mode-for-chatgpt) · [Logs and failures](#logs-storage-and-how-failures-are-reported)
 
+**Adding a local extension?** See [folder discovery, project extensions and rollback](../../plugin/skills/splice-mods/SKILL.md)
+or run `splice plugin show splice-mods`. The table and installation commands below describe built-ins and
+managed installations; a folder package does not require an install record or a TOML pin.
+
+**A project's own extensions.** A folder you trust in Claude Code can carry `.splice/mods/` and
+`.splice/mcp-services/` with the same layout and the same powers as `~/.splice/`: TypeScript mods and mode archives
+with tools, `ui://` views, rows, hooks and routes, and MCP server records. They run as you, unsandboxed, under the
+same grant that lets Claude Code run the folder's `.mcp.json` servers and hooks. The folder's sessions get the tools
+at their door as `mcp__project_<server>__<tool>`; while the folder is served, its mods and `kind = "mcp"` archives
+are also listed as MCP servers under their clean `<name>` (or a readable `<name>-<repo-slug>` when another global mod,
+mode, person's MCP server or repository holds that name) in the MCP list of a launch in that repository and in
+Desktop's `claude_desktop_config.json` (its connectors). Linked git worktrees share their main checkout's
+project, so one repository is one connector. An untrusted folder gets nothing. Splice checks which folder a session is
+in when it offers the tools; a call then runs, and is refused only if you withdraw the folder's trust. Linux
+and macOS. See the [skill](../../plugin/skills/splice-mods/SKILL.md) for naming and verification, and
+[a project's own servers](mcp-hub-and-sync.md#a-projects-own-servers) for the records.
+
 ## What is what
 
-Splice uses two words. A **mode** is Kotlin code on the JVM, inside the daemon: the ones that ship are built into `splice.jar`, and you can add more as a JAR. A **mod** is a folder of TypeScript that `splice mod` installs and runs in its own Bun process. Three names cross over, and all three are modes: the `splice.toml` table that loads an external mode JAR is `[[mods.jar]]`, a team server serves a mode's routes under `/server/mod/<name>/`, and the console's Settings part that lists and switches modes is called **Splice Mods**, where each mode is shown by a display name (`visual` is "Visual Stage"). The console does not show TypeScript mods.
+Splice uses two words. A **mode** is Kotlin code on the JVM, inside the daemon: the ones that ship are built into `splice.jar`, and you can add more as a JAR. A **mod** is a folder of TypeScript that `splice mod` installs and runs in its own Bun process. Three names cross over, and all three are modes: the `splice.toml` table that loads an external mode JAR is `[[mods.jar]]`, a team server serves a mode's routes under `/server/mod/<name>/`, and the console's Settings part that lists and switches modes is called **Splice Mods**, where each mode is shown by a display name (`visual` is "Visual Stage"). The console's Splice Mods window does not list TypeScript mods, but Console Sessions draws the rows a mod adds.
 
 | What you are looking at | Where it lives | How you turn it on | What it can do |
 | --- | --- | --- | --- |
 | **Built-in modes with tools**: `ccdsession`, `tableapp`, `visual` | `modes/<name>/`, built into `splice.jar` | Each manifest's default; [`[modes.<name>]`](#turning-a-mode-on-and-off) in `splice.toml`, the console or `splice setup` | Tools the model calls, `ui://` pages, `/api/` routes, door hooks |
 | **Request-lifecycle extensions with no tools and no UI**: [request-lifecycle-only modes](#a-request-lifecycle-only-mode) such as the built-in [`gather`](#gather) (off), any mode's [door hooks](#door-hooks), and [capabilities](#capabilities), among them the built-in [Context Getter](#the-context-getter) (off) | A mode manifest's `[hooks]`, or a `[capabilities.<name>]` table in `splice.toml` | A mode's switches (`[modes.gather] on = true` for `gather`); a capability's `heads` list | Add context to a session's first message, choose its model, rewrite or refuse requests, responses and tool calls, gather context before the first turn |
 | **Starter templates**: `template`, `templateapp` | `modes/template/`, `modes/templateapp/`, built in and off | Built to be copied into a new mode; `splice setup` never offers them, and the console lists them apart under **Starter Templates** | One tool each, to show the shape of a door mode and of an mcp mode with an MCP App |
-| **TypeScript mods** (Mods v2) | A folder with `.splice-mod/mod.json`, installed into `~/.splice/state/mods/` | `splice mod install`, `enable`, `disable`, `remove` | Observe sessions and turns, keep a store, write a log. In this version a mod cannot change, answer or slow a turn |
-| **External JAR modes** | A JAR you build, named in `[[mods.jar]]` | `splice check-config`, then `splice restart` | Everything a built-in mode can do, from code splice did not ship |
+| **TypeScript mods** (Mods v2) | A folder with `.splice-mod/mod.json`, installed into `~/.splice/state/mods/` | `splice mod install`, `enable`, `disable`, `remove` | Observe sessions and turns, keep a store, write a log; serve its own tools at `/mcp/<name>`, `ui://` views, rows with buttons in Console Sessions, pages and commands. A mod cannot change, answer or slow a turn |
+| **Pinned external JAR modes** | A JAR you build, named in `[[mods.jar]]` | `splice check-config`, then `splice restart` | Everything a built-in mode can do, from code splice did not ship |
 
 ## Which extension do I want?
 
@@ -29,6 +46,7 @@ Splice uses two words. A **mode** is Kotlin code on the JVM, inside the daemon: 
 | Give every session a quick orientation to its folder (layout, git branch and state, build manifests, doc headings, file paths that match the first message), with no model call and in at most 5 s | The [`gather`](#gather) mode, which ships off |
 | Hand the model a summary of the project that a model explored for it: the files that matter with line ranges, entry points, how it builds and tests | The [Context Getter](#the-context-getter), a capability that ships off |
 | Watch sessions and turns, count tokens, record what happened, without a JVM build | A [TypeScript mod](#typescript-mods) |
+| Give sessions tools and MCP App views, or put rows with buttons in Console Sessions, from TypeScript with no JVM build | A [TypeScript mod](#typescript-mods) (tools, views and rows) |
 | Let a ChatGPT model batch tool calls in a script | [Code mode](#code-mode-for-chatgpt) (on by default) |
 
 ## Modes
@@ -119,7 +137,7 @@ worker = { kind = "http", url = "http://127.0.0.1:9100/hook", auth_env = "POLICY
 - **How a client finds it:** every launch on a head where the mode is on for its caller gets one more `--mcp-config` file (for `claude` on the door, which runs no head, where the mode is on for every head for `door`), `~/.splice/state/own-mcp-<command>-<caller>.json`, or `own-mcp-door.json` for `claude` on the door (owner-only, with an MCP-scoped key). A caller on `[callers] off` gets none, nor does a caller the mode is not on for (a terminal's launch of `visual` while `splice.toml` says nothing), nor a launch that passes `--strict-mcp-config`, which asked for its own servers alone.
 - **Timing:** a session already running when the mode is turned on sees it only on its next launch; turned off, the server stops answering at once.
 - **Claude Desktop:** with Desktop on the gateway, a mode on for every head for `desktop` (by `splice.toml`'s `on`, else the manifest's `on` or `on_for`; no `[heads] only`, and no `"desktop"` on `[callers] off`) is listed in Desktop's `claude_desktop_config.json` as an entry naming splice's `desktop-mcp` bridge and the server, with no address or key; the bridge reaches the daemon with the MCP access key from the state folder. Splice updates that file at daemon start, at `splice desktop on` and when the mode is switched in the console or with `PUT /api/modes/<name>`, with no daemon restart, but Desktop reads it only when it starts: quit the whole app and reopen it.
-- **Same name as one of yours:** a server of yours (imported, in `~/.claude.json`, the Temple's, in your usual Desktop's `claude_desktop_config.json`, or one you added to a gateway profile's, where every entry but splice's `desktop-mcp` bridge entry is yours) with the mode's server name keeps it everywhere: splice's `/mcp/<server>` answers yours, and no launch or Desktop configuration lists the mode. `splice status` and `GET /api/modes` (`server_taken`) say so. Rename yours to have the mode.
+- **Same name as one of yours:** a server of yours (imported, in `~/.claude.json`, installed with `splice mcp install NAME`, in your usual Desktop's `claude_desktop_config.json`, or one you added to a gateway profile's, where every entry but splice's `desktop-mcp` bridge entry is yours) with the mode's server name keeps it everywhere: splice's `/mcp/<server>` answers yours, and no launch or Desktop configuration lists the mode. `splice status` and `GET /api/modes` (`server_taken`) say so. Rename yours to have the mode.
 - **Who calls:** the mode is told the caller a request names: `door` for `claude` (on the door, or wrapped on the Claude head, whose entry also names that head), `head` for a head's own command, `desktop` for Claude Desktop, and a named caller is answered where the mode is on for it (`[callers] off` and `on_for` included). A request that names none, such as a host reading a page with the management key, is answered while the mode is on for any caller, and the mode is told no caller. The caller is the `X-Splice-Caller` header the client sends: any holder of the MCP access key can write any caller in it, so it grants nothing, and a mode must not decide anything that matters on it. `[callers] off` only chooses where the mode is offered.
 - **Pages:** a tool whose `tools/<tool>.meta.json` says `{ "ui": { "resourceUri": "ui://<server>/<page>" } }` shows that page in clients that draw MCP Apps. Others show the tool's answer as any tool's result.
 - **The session it is told:** an mcp mode's call carries the client's MCP session id, not the id `/api/sessions` gives the session, and no folder or model: the MCP transport does not carry them.
@@ -146,11 +164,15 @@ A mode can answer HTTP requests in two places. Neither exists until a mode decla
 | What the mode is handed | `ModeRequest`: method, the request's path, its query (first value of each), its JSON body (or null), and the mode's store. A body that is not JSON is refused with 400 `{"error":"the body is not JSON"}` before the mode sees it | `ModRequest`: method, the path after `/server/mod/<name>` as decoded segments, the caller (`person`, `team`, `admin`, never their key), the headers `accept`, `content-type` and `user-agent` only, the query (minus any value that looks like a credential) and a body of at most 1 MiB read within 30 s |
 | What it answers | `ModeResponse(status, body)`: a status and a JSON body | `ModResponse(status, contentType, body)`, or null for a path it does not have (404 `mode <name> has no such path`) |
 | When the handler throws | 500 `{"error":"mode <name> failed: <exception class>"}` | 500 with the same words |
-| A clash | Two modes, or a mode and splice, claiming one method and path refuse boot, each finding naming the mode and the path (`GET /api/modes is splice's own`, `… is also mode <name>'s`) | A mode served here may not be named `server`, `door`, `health` or a name in `[server] commands`; such a `server_routes = true` is a finding |
+| A clash | Two modes, or a mode and splice, claiming one method and path leave the conflicting mode off, each finding naming the mode and the path (`GET /api/modes is splice's own`, `… is also mode <name>'s`) | A mode served here may not be named `server`, `door`, `health` or a name in `[server] commands`; such a `server_routes = true` is a finding |
 
 The team listener's own refusals (401 without a live key, 404 `no mode named '<name>' serves this server`, 403 for an admins-only mode) are on [Team server mode](team-server-mode.md#mode-routes). The full shapes are in [`docs/specs/server-mode.md`](../specs/server-mode.md#mode-routes).
 
 ## Install an external mode
+
+For automatic discovery and replacement, follow the [folder workflow](../../plugin/skills/splice-mods/SKILL.md).
+
+### Pin a release instead
 
 Add a `[[mods.jar]]` entry in `splice.toml` with a unique archive name, exactly one of `path` or `url`, and the trusted SHA-256 of the exact JAR. Replace the example hash with the publisher's trusted 64-digit hex digest. Relative paths start in `[mods].dir`, which defaults to `mods/` beside the configuration.
 
@@ -343,12 +365,14 @@ On by default for door and head sessions, not for Claude Desktop's own sessions.
 - withdraw one that is no longer relevant (`dismiss_task`),
 - mark a chapter boundary when the session shifts into a new phase (`mark_chapter`).
 
-The console's Sessions page shows suggested tasks as chips you can start in a new session, run in this session, or dismiss, and shows chapters in its rail. See [Suggested tasks and chapters](console-and-sessions.md#suggested-tasks-and-chapters).
+The console's Sessions page shows the open session's suggested tasks as cards you can run in that session or dismiss, and shows its chapters in its rail. See [Suggested tasks and chapters](console-and-sessions.md#suggested-tasks-and-chapters).
+
+The store keeps the last 100 finished tasks and 100 chapters of a session, and the 1,000 sessions written to last.
 
 | Route (management key) | What it does |
 | --- | --- |
 | `GET /api/suggested-tasks` | `{tasks}`; `?session=<id>` narrows to one session |
-| `POST /api/suggested-tasks/{task_id}/claim` | Claim one (body such as `{"surface": "console"}`; `unknown` when absent). Answers `{task}`; 409 `in_flight` or `not_pending`, 404 `not_found`, 400 `invalid_task_id` |
+| `POST /api/suggested-tasks/{task_id}/claim` | Claim one (body such as `{"surface": "console"}`; `unknown` when absent). Answers `{task}`; 409 `in_flight` or `not_pending`, 404 `not_found`, 400 `invalid_task_id`. A claim nothing resolves within 60 seconds lapses, and the task is pending again |
 | `POST /api/suggested-tasks/{task_id}/resolve` | Record its `outcome`: `started` (with `session_id`), `here`, `dismissed` or `released`. Answers `{task}`; 400 `body_required` without a body |
 | `GET /api/chapters` | `{chapters}`; `?session=<id>` narrows to one session |
 
@@ -397,7 +421,7 @@ on = true
 | What | How much |
 | --- | --- |
 | Top-level layout | The names of up to 30 entries in the folder itself, directories first (with a trailing `/`), then by name |
-| Git | When `.git` is a directory in the folder, or a `.git` file whose `gitdir:` line names a directory (a worktree, whose git directory may lie outside the folder): `HEAD`, the ref it names (directly, through `commondir`, or in `packed-refs`), each read at most 8 KiB, for the branch and the commit's first 12 hex digits. Then `git -C <folder> status --porcelain=v1 --untracked-files=normal` with `GIT_OPTIONAL_LOCKS=0` and `GIT_TERMINAL_PROMPT=0`, at most 64 lines and 800 ms, for `clean` or `dirty (<n> changed, <m> untracked)` (`+` when 64 lines came back); a line naming a file that looks secret is not counted. The mode never reads `.git/config` itself, but the `git` it runs is yours and honours the repository's configuration as any `git status` does |
+| Git | When `.git` is a directory in the folder, or a `.git` file whose `gitdir:` line names a directory (a worktree, whose git directory may lie outside the folder): `HEAD`, the ref it names (directly, through `commondir`, or in `packed-refs`), each read at most 8 KiB, for the branch and the commit's first 12 hex digits. Then `git -C <folder> status --porcelain=v1 --untracked-files=normal` with `GIT_OPTIONAL_LOCKS=0` and `GIT_TERMINAL_PROMPT=0`, for `clean` or `dirty (<n> changed, <m> untracked)`; a status that takes longer than 800 ms is stopped and left out; a line naming a file that looks secret is not counted. The mode never reads `.git/config` itself, but the `git` it runs is yours and honours the repository's configuration as any `git status` does |
 | Build manifests, top level only | `package.json` (its `name` and up to 8 script names), `settings.gradle.kts` / `settings.gradle` (how many modules it includes), `build.gradle.kts`, `build.gradle`, `Cargo.toml` and `pyproject.toml` (the first `name = "…"`), `go.mod` (its `module`), `pom.xml`, `Makefile` (up to 8 target names); one it cannot summarize is listed as `present` |
 | Docs, top level only | Up to 8 `# ` and `## ` headings each from `AGENTS.md`, `CLAUDE.md`, `README.md` and `CONTRIBUTING.md` |
 | File paths | A walk of the folder to three directories below it, by name, that stops at 1,500 files or 1.5 s, keeping relative paths, never contents. Up to 12 paths whose names contain a word of the first user message are kept (words of 3 or more characters, common words such as `the`, `file` or `code` dropped, the first 24 distinct); a word in the file's own name counts three times one in a directory name |
@@ -467,13 +491,14 @@ Each route takes the operator's bearer, as every `/api/` route does: the managem
 
 ## TypeScript mods
 
-A TypeScript mod (Mods v2) is a folder you install with `splice mod install`. Splice runs each enabled mod in its own [Bun](https://bun.sh) process, starts it, watches it, restarts it when it exits, and tells it about sessions and turns. In this version a mod **observes only**: splice hands it each event and goes on, a turn never waits for a mod, and a handler's return value or a changed event passed to `next()` changes nothing. The whole contract, with every event's fields and worked JSON, is in [`mods/README.md`](../../mods/README.md); its types are [`mods/contract/index.ts`](../../mods/contract/index.ts), and [`mods/example/`](../../mods/example/) is a complete mod, `reviews`.
+A TypeScript mod (Mods v2) is a folder you install with `splice mod install`. Splice runs each enabled mod in its own [Bun](https://bun.sh) process, starts it, watches it, restarts it when it exits, and tells it about sessions and turns. A mod **observes turns only**: splice hands it each turn event and goes on, a turn never waits for a mod, and a turn handler's return value or a changed event passed to `next()` changes nothing. A mod can also answer for what it adds: its own tools, views, rows, pages and commands. The whole contract, with every event's fields and worked JSON, is in [`mods/README.md`](../../mods/README.md); its types are [`mods/contract/index.ts`](../../mods/contract/index.ts), and [`mods/example/`](../../mods/example/) is a complete mod, `reviews`.
 
 ```text
 <mod>/
-  .splice-mod/mod.json      the manifest: name, version, description, and optional author, surfaces, capabilities
+  .splice-mod/mod.json      the manifest: name, version, description, and optional author, surfaces, capabilities, tools, views, pages, commands
   hooks/hooks.json          { "modules": ["./register.ts"] }
   hooks/register.ts         export const register: Register = on => { ... }
+  tools/<name>.json, .md    optional: a tool's input schema and description (and <name>.meta.json for its _meta)
 ```
 
 `name` is `[a-z][a-z0-9]*`, at most 40 characters; `version` is a semantic version. `capabilities` (`watch-sessions`, `watch-turns`, `change-launch`, `change-requests`, `answer-tools`, `add-rows`, `draw-ui`, `run-commands`, `serve-http`) is shown to you at install as a description of what the mod says it does; it is not a wall, and splice serves a mod every event it registers for.
@@ -494,12 +519,13 @@ Bun is required and does not ship with splice; mods run on Linux and macOS. `spl
 
 At install splice looks for Bun in `SPLICE_BUN`, then on `PATH`, and records the path it found. At each start it uses the recorded path if it is still an executable, then `SPLICE_BUN`, then `PATH`, then `~/.bun/bin/bun`. To point splice at one Bun: `SPLICE_BUN=/path/to/bun splice mod install <folder-or-tarball>`.
 
-`install` prints what it did, the capabilities the mod declares, `Mods run as you, not in a sandbox. Only TypeScript mods run for now.`, every part of the mod this version does not serve, and then one of: `It will hear turns from now on, including in sessions already running. No session.start is replayed; new sessions announce their start.`, `Still loading. See splice mod list for its state.`, or `It is not running: <why>`. A `splice mod list` line reads:
+`install` prints what it did, the capabilities the mod declares, `Mods run as you, not in a sandbox. Only TypeScript mods run for now.`, every part of the mod this version does not serve (a `launch.prepare` or `http.request` handler), and then one of: `It will hear turns from now on, including in sessions already running. No session.start is replayed; new sessions announce their start.`, `Still loading. See splice mod list for its state.`, or `It is not running: <why>`. A `splice mod list` line reads:
 
 ```text
 reviews 0.1.0: enabled; running; dropped events: 0; Bun 1.3.1
-  Mod reviews: handlers observe only in this version of Splice.
 ```
+
+Load notices, when a mod has any, follow on indented lines.
 
 The state is `starting`, `running`, `restarting`, `stuck` (events are waiting and the mod has taken none in 30 s; it is left running), `failed` or `disabled`.
 
@@ -511,11 +537,24 @@ The state is `starting`, `running`, `restarting`, `stuck` (events are waiting an
 | 3 | No daemon answered: `splice mod: the daemon is not answering on :<port>. Is it running? (splice status)` |
 | 5 | The daemon answered 502 or 503, such as `this daemon has not loaded its mods` |
 
-The same catalog is `GET /api/mods` (and `GET /api/mods/<name>`) on the management API, readable with the management key or the console key; it lists every installed mod, disabled and failed ones included, without running mod code. `POST /api/mods`, `PUT /api/mods/<name>` and `DELETE /api/mods/<name>`, which `splice mod` uses, take the management key alone and refuse with 400 for a bad folder or manifest, 404 for a mod that is not installed and 409 for files that changed since install. On a team server, only the machine's operator can install or switch a mod; a personal team key reaches none of these routes. The console does not show mods.
+The same catalog is `GET /api/mods` (and `GET /api/mods/<name>`) on the management API, readable with the management key or the console key; it lists every installed mod, disabled and failed ones included, without running mod code. `POST /api/mods`, `PUT /api/mods/<name>` and `DELETE /api/mods/<name>`, which `splice mod` uses, take the management key alone and refuse with 400 for a bad folder or manifest, 404 for a mod that is not installed and 409 for files that changed since install. On a team server, only the machine's operator can install or switch a mod; a personal team key reaches none of these routes. The Splice Mods window does not show mods; Console Sessions shows the rows they add.
 
 ### What a mod is told
 
-Served events: `mod.start`, `mod.stop`, `session.start` (with `seenBefore`), `session.end`, `turn.start`, `request.send`, `stream.event`, `tool.call` (with its `{ server?, tool? }` filter), `response.receive` and `turn.complete`. The handle `$` serves `$.store`, `$.clock`, `$.log` and `$.sessions.list()`. A handler is told metadata only: ids, the folder, model names, counts, sizes, timings, token totals, outcomes, tool names and the session's labels, never a request or response body, stream text, a tool's arguments or a credential. A mod installed while sessions run hears their turns from then on; no `session.start` is replayed for a session that began before it.
+Served events: `mod.start`, `mod.stop`, `session.start` (with `seenBefore`), `session.end`, `turn.start`, `request.send`, `stream.event`, `tool.call` (with its `{ server?, tool? }` filter), `response.receive` and `turn.complete`. The handle `$` serves `$.store`, `$.clock`, `$.log`, `$.sessions.list()`, `$.sessions.invalidate()` and `$.ui.respond()`. A turn handler is told metadata only: ids, the folder, model names, counts, sizes, timings, token totals, outcomes, tool names and the session's labels, never a request or response body, stream text, a model's tool arguments or a credential. The one exception is a call to the mod's own tools: its handler receives that call's arguments. A mod installed while sessions run hears their turns from then on; no `session.start` is replayed for a session that began before it.
+
+### What a mod adds, and who sees it
+
+A mod's `tools/` files become one standard MCP server per mod at `/mcp/<name>`: `tools/list` and `tools/call` for tools, `resources/list` and `resources/read` for its declared `ui://` views, served as `text/html;profile=mcp-app`. A view is static HTML from the manifest or answered by the mod's `ui.render` handler. A tool marked `_meta.ui.visibility: ["app"]` is available to Console row buttons but not to the model's `tools/list` or `tools/call`. A sandboxed view gets no Console credentials. A mod's rows come from its `sessions.list` handler; `$.sessions.invalidate()` tells readers to ask again.
+
+| Reader | What it gets |
+| --- | --- |
+| A plain MCP client, such as a Claude Code session | The mod's tools as `mcp__<mod>__<tool>`, for sessions started after the mod's tools exist (a running session keeps the list it started with). A tool that names a view returns the model's words; the client draws no UI |
+| A third-party MCP Apps host you connect yourself | The same server. The host reads a view with `resources/read`, draws it sandboxed, and its own consent flow decides what the view may call. Splice does not render mod views in Claude Desktop for you |
+| The console | Console Sessions draws each mod row from `GET /api/sessions?kind=all` under its parent session, with status, progress, what it needs from you, labels and up to four buttons. The button on a parent row folds its children away; a folded parent says how many of them wait for you or failed, and stays folded until you open it or reload the page. A button calls the named tool on that mod's server, after asking you when the row says `confirm` and with the entered text when it has an `input` |
+| Anything using plain `GET /api/sessions` | Nothing changes. Plain sessions look as they did, and only `?kind=all` carries mod rows |
+
+Nothing a mod declares (rows, `surfaces`, `capabilities`, visibility or a mime type) makes the mod trustworthy; the mod's code runs as you.
 
 Two environment variables, read where you start a session:
 
@@ -525,7 +564,7 @@ Two environment variables, read where you start a session:
 ### When a mod is refused or fails
 
 - **At install.** A folder that is not a mod, a manifest that breaks a rule, a module listed in `hooks/hooks.json` that is missing or outside `hooks/`, a link, or more than 20,000 files or 200 MiB is refused; `splice mod` prints every fault and exits 1.
-- **What this version does not serve.** Registering `sessions.list`, `ui.render`, `command.run`, `http.request` or `launch.prepare`, using `$.ui`, `$.ui.respond()` or `$.sessions.invalidate()`, and declaring `pages`, `commands`, `tools` or `views` in `mod.json` are each refused in words when the mod loads (`Mod <name>: ui.render is not served yet.`, `Mod <name>: tools: <name> is declared but not served yet.`), while the mod's other handlers run. The refusals appear in the install output, in `splice mod list`, in the mod's log and in `mod.start`'s `refused`.
+- **What this version does not serve.** Registering `http.request` or `launch.prepare` is refused in words when the mod loads (`Mod <name>: http.request is not served yet.`), while the mod's other handlers run; so is changing a turn, which a turn handler cannot do, and `Register<"full">` is not served (use `Register` or `Register<"serve">`). The refusals appear in the install output, in `splice mod list`, in the mod's log and in `mod.start`'s `refused`.
 - **Imports.** A module that imports a file outside the mod's own folder (an absolute or `../` path, a link, a `tsconfig.json` alias, a `node_modules` above the mod, a `file:` URL) fails the load: `Mod <name>: <file> imports <specifier>, which is outside the mod's folder.`
 - **At start.** No Bun: the mod is `failed` with `Bun not found`, and the install output says to install Bun and run `splice mod enable <name>`. A Bun launcher that adds environment variables back fails it with `This Bun launcher adds environment variables. Set SPLICE_BUN to the Bun binary.` Modules that have not finished `register` in 30 s fail it with `did not finish loading in 30 s`.
 - **While running.** A handler still running after 5 s is abandoned for that event (`mod.stop` gets 2 s). Events wait in a queue of 2,048, where stream, request and response events may take 1,536 places; past that the newest is dropped and counted under `dropped events`. A mod that exits is restarted after 1 s, 5 s, then 25 s, and a fourth exit within 10 minutes marks it `failed` (`exited 4 times in 10 minutes`) until you enable it again.
@@ -610,7 +649,7 @@ The session's status line leads with what the capability is doing, in its `color
 - `splice status` lists each declared capability on its own line, `capability  <name>  on <heads>` (or `off` when none), and its worker: `http <url>`, `mcp <server>/<tool>` or `builtin <name>`.
 - With none declared, splice says nothing of capabilities and sends every request as it does today.
 - Switching a capability off stops new calls; a session that already carries its text keeps it.
-- What each thread's capabilities placed is kept under `~/.splice/state/heads/<head>/capabilities/`, so a restart places the same bytes again.
+- What each thread's capabilities placed is kept under `~/.splice/state/heads/<head>/capabilities/`, so a restart places the same bytes again. A thread no request has used for thirty days loses what was placed, and is not called for again.
 
 ### The model can call a capability
 
@@ -662,7 +701,7 @@ Every head using that provider shares the setting, and it is read only when the 
 
 The script runs inside splice and never reaches Claude Code. The session shows the model's reasoning summaries and each tool call the script makes, never the program. Every real operation runs through Claude Code's permission-checked client handlers.
 
-When on, an eligible turn declares `exec`, with hosted tools other than tool search beside it, the way Codex does for a model its catalog runs code-mode-only. `exec` is splice's bundled JavaScript runner: its description lists every fully declared tool as a TypeScript declaration, with deferred tools named in `ALL_TOOLS`, called in a script as `await tools.Read({...})`. Orchestration guidance is appended to the caller's instructions.
+When on, an eligible turn declares `exec`, with Claude Code's `Skill` and hosted tools other than tool search beside it, the way Codex does for a model its catalog runs code-mode-only. Scripts do not have `Skill`: Claude Code gives a skill's instructions to the model and not to a script, so the model calls it itself. `exec` is splice's bundled JavaScript runner: its description lists every fully declared tool as a TypeScript declaration, with deferred tools named in `ALL_TOOLS`, called in a script as `await tools.Read({...})`. Orchestration guidance is appended to the caller's instructions.
 
 ### Which models
 
@@ -685,24 +724,19 @@ Toolless turns and forced named-tool choices keep the ordinary path. A compactio
 
 ### Runtime: hosts and engines
 
-The runner needs no Codex or Node installation because it runs inside splice; the launch shim is plain `sh` and `curl`, so no Node is needed anywhere.
+Splice bundles its native code-mode host. You do not need a separate Codex or Node installation.
 
-- Each script has an independent GraalJS context with no guest host or file access.
-- Scripts with the same persisted session, conversation and model key share one engine, isolate, guest heap and collector; another key gets its own.
-- Hosts start only when a cell is admitted. A new session goes to the fullest existing host with a free slot, up to four engines, before another host starts, subject to the host and memory caps. It stays pinned there. An emptied host drains, and its JVM exits after the idle time.
-- A host JVM starts with a 16 MiB heap that grows on demand up to its configured heap.
-
-The provider's quirks set the head's host and memory admission limits:
+The provider's quirks set the head's admission limits:
 
 | Setting | Default | What it limits |
 | --- | --- | --- |
-| `code_mode_workers` | 6 | On-demand host JVMs per head |
-| `code_mode_heap` | 512 MiB | Each host JVM's heap; each session's guest heap is 384 MiB at this default |
+| `code_mode_workers` | 6 | Four cell slots per configured worker |
+| `code_mode_heap` | 512 MiB | The native session's guest heap |
 | `code_mode_memory_mb` | 24576 MiB | The head-wide admission reservation, not an operating-system resident-memory limit |
 
-The reservation includes doubled heap allowances and native reserves. At the default heap size, each host reserves 1152 MiB and each session engine reserves 832 MiB. Six host reservations and 21 engines reserve 24384 MiB; retaining a 22nd engine would need 25216 MiB, over the default budget. Admission fills existing hosts to four engines before reserving another host. When no empty engine can be reclaimed, admission refuses before dispatch: the refusal names the memory budget, host cap, engines-per-host cap and both admission settings in the script's interrupted tool output, and the turn continues rather than returning an HTTP 502. Capacity pressure reclaims only known-dead sessions or unknown sessions past their 5-minute lease; live and fresh-unknown parked cells keep their pending calls resumable.
+The host reserves 128 MiB, and each cell reserves twice the heap plus 64 MiB. The lower of the slot count and the number of cells that fit in memory wins. At the defaults that's 22 cells, not 24. A heap and budget that fit no cell at all are refused with the smallest budget that heap needs, instead of telling the model to try again later.
 
-For a 40–50 session sizing profile, these provider overrides admit 50 engines under the current reservation model; they do not change the defaults:
+For example, these overrides allow 128 slots but only **56 cells**: 128 MiB for the host plus 56 × 576 MiB for the cells.
 
 ```toml
 [providers.codex.quirks]
@@ -711,15 +745,10 @@ code_mode_heap = 256
 code_mode_memory_mb = 32768
 ```
 
-At a 256 MiB host heap, each host reserves 640 MiB and each guest engine reserves 448 MiB. Packing 50 engines uses 13 host reservations and 50 engine reservations (30,720 MiB total), within the 32,768 MiB budget. This is an accounting profile; it is not a measured runtime guarantee.
-
 ### When engines and cells close
 
-- An engine closes on explicit session close, whole-session state expiry, or session death after its last active record. Empty engines are eligible for idle eviction after one minute, and admission reclaims the least-recently-used empty engine first.
-- Silence alone never reclaims a parked live cell. If a host dies, only its pinned cells fail; their next cells use a fresh host in the same slot, and lost source is not rerun.
-- Parked script contexts hold no permit or thread, but their session's engine still counts toward the head's admission limits. Known-dead sessions are reclaimed on the next sweep, and unknown sessions after 5 minutes idle, by the sweep or, oldest first, by a full pool.
-- A session is unknown when the Claude Code registry does not list it: every subagent and headless client and every ended session. A listed session idle at its prompt leases its parked cells the same way, from the last moment it was seen at work, because it cannot be running the calls they wait on; a busy, waiting or shell session keeps them however long it is quiet.
-- Known-alive and fresh-unknown parked cells remain resumable under capacity pressure, and known-live persisted records remain protected from stored-byte eviction.
+- Yielded scripts and scripts waiting for client tools still reserve capacity, and the timed sweep never closes a live client's. A full pool reclaims a parked callback (a script waiting on client tool results) before it refuses a new script, in this order, least recently used first within each: a session that ended, an owner whose witnessed processes exited, an unknown owner, a live session's subagent, and last a live session's own callback. A live session's stored values stay; only the paused program is closed, and when the old callback's result arrives, the model reads that it was closed under pool pressure, how full the pool was, and that the source was not rerun. With no callback left to reclaim, the pool closes the yielded script that has gone unread longest among those [a Claude Code session runs itself](configuration-reference.md#gpt-scripts-in-claude-code-sessions). Executing cells, borrowed cells and the other yielded engines are never reclaimed this way, so a pool full of those refuses. A yielded script also gives its slot back when its session is known to have ended. The choice of callback is checked again once its conversation is locked; if other scripts keep changing it, admission gives up after eight rechecks and refuses rather than wait.
+- If a registered client removes its registration on exit or a known headless launch ends, Splice can reclaim a parked callback after confirming that all processes witnessed at handoff have exited. A live registration takes precedence. A sweep or a new admission can reclaim the slot; an executing or borrowed cell stays protected.
 - A capacity refusal becomes an exec result asking the model to retry after a running script finishes. A closed script is never rerun; its evidence (results so far, unresolved calls, the reason) is what the model sees. That evidence is bounded only by the output ceiling of 1,048,576 characters; past it, each result is cut to an equal share behind a `[truncated N chars]` marker rather than the turn failing.
 - An admitted script's failure that no retry can change ends the turn with a readable line (the warning mark and `splice`, then a bracketed code and the reason) instead of an API error, so the failure stays visible without starting an identical retry.
 
@@ -733,9 +762,9 @@ If splice can no longer match a completed script to the conversation (the record
 
 | Extension | Where a broken one shows | Where it keeps things |
 | --- | --- | --- |
-| A built-in or JAR mode | Boot refuses with every finding listed at once, named `mode <name>` or `mods.jar[<n>]`; `splice check-config` lists the same. A handler that throws answers `mode <name> failed: <exception class>` to the model or the route's caller | `~/.splice/state/modes/<mode>/<session>.json`, the `ModeStore`, one file per session; a URL JAR at `~/.splice/state/mod-<sha256>.jar` |
+| A built-in or JAR mode | Splice leaves the affected mode or JAR off and reports why at startup and in `splice check-config`. A handler that throws answers `mode <name> failed: <exception class>` to the model or the route's caller | `~/.splice/state/modes/<mode>/<session>.json`, the `ModeStore`, one file per session; a URL JAR at `~/.splice/state/mod-<sha256>.jar` |
 | A mode's hook | A failure in splice's log (`mode <name>'s <moment> hook <why>; the turn goes on`), or the turn refused in the client when `on_failure = "closed"` | Whatever a session-start hook placed, in the thread's record under `~/.splice/state/heads/<head>/capabilities/` |
-| A capability | A failure in splice's log with the session's id; a refusal or a closed failure in the client; a bad declaration refuses boot | The same thread records |
+| A capability | A failure in splice's log with the session's id; a refusal or a closed failure in the client; a bad declaration leaves the capability off | The same thread records |
 | A TypeScript mod | `splice mod list` (state, why, last handler error, dropped events, notices) and its own log, `~/.splice/logs/mods/<name>.log` | Its copy, hashes, store and run records under `~/.splice/state/mods/` |
 
 Every file and its permissions are listed on [Disk and privacy](disk-and-privacy.md#where-a-mods-files-live). The daemon's own logs are described in [Architecture and troubleshooting](architecture-and-troubleshooting.md#logs-and-records).

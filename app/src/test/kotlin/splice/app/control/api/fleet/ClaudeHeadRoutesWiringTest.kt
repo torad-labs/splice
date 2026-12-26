@@ -48,10 +48,6 @@ import splice.client.wrap.WrapStateStore
 import splice.client.wrap.WrappedHead
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
-import splice.core.config.ConfigService
-import splice.core.config.InstallPaths
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.head.Head
 import splice.core.head.HeadHealth
 import splice.core.testing.TestPorts
@@ -65,6 +61,10 @@ import splice.launch.LaunchModels
 import splice.launch.LaunchSignIn
 import splice.launch.LaunchSpec
 import splice.launch.recipe.LaunchService
+import splice.storage.config.ConfigService
+import splice.storage.config.InstallPaths
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.RateLimitView
 import splice.usage.quota.UsageView
@@ -175,6 +175,7 @@ class ClaudeHeadRoutesWiringTest {
                 assertEquals(HttpStatusCode.Unauthorized, client.get("$url/api/claude-head").status)
                 assertEquals(HttpStatusCode.Unauthorized, client.post("$url/api/claude-head/wrap").status)
                 assertEquals(HttpStatusCode.Unauthorized, client.post("$url/api/claude-head/unwrap").status)
+                assertEquals(HttpStatusCode.Unauthorized, client.post("$url/api/claude-head/use").status)
             } finally {
                 client.close()
             }
@@ -303,7 +304,7 @@ class ClaudeHeadRoutesWiringTest {
     /** The self-exec hazard the wrap state exists to close: with the shim standing in for `claude`, a launch that
      *  cannot read the record of the real binary must refuse, never plant bare `claude` (which is the shim). */
     @Test
-    fun `a wrapped claude whose state file cannot be read refuses the launch and names the file`(
+    fun `a wrapped claude recovers its binary when the state is damaged`(
         @TempDir home: Path,
     ) {
         val realBinary = home.resolve("real-claude").also { it.writeText("#!/bin/sh\n") }
@@ -322,9 +323,8 @@ class ClaudeHeadRoutesWiringTest {
                         setBody("{}")
                     }
                     val body = launched.bodyAsText()
-                    assertEquals(HttpStatusCode.Conflict, launched.status, body)
-                    assertTrue(body.contains(stateFile.toString()), "the refusal names the file: $body")
-                    assertFalse(body.contains("argv"), "no recipe leaves with a bare claude in it: $body")
+                    assertEquals(HttpStatusCode.OK, launched.status, body)
+                    assertWrappedRecipe(Json.parseToJsonElement(body).jsonObject, realBinary)
                 }
             } finally {
                 client.close()
@@ -358,6 +358,7 @@ class ClaudeHeadRoutesWiringTest {
     /** A LaunchService whose wrap lives entirely under [home]: `bin/claude` -> [realBinary], the launch
      *  shim under `share`, the wrap state and `~/.claude` beside them. */
     private fun hermeticLaunchService(home: Path, realBinary: Path): LaunchService {
+        realBinary.toFile().setExecutable(true)
         val bin = Files.createDirectories(home.resolve("bin"))
         val share = Files.createDirectories(home.resolve("share"))
         share.resolve("splice-launch").writeText("#!/usr/bin/env node\n")

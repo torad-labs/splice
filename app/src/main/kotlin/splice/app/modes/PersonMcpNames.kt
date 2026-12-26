@@ -1,6 +1,6 @@
 // NEW: modes-mcp name clash (Nov 25, 2026). The names of the person's own MCP servers, for the mcp modes to yield a
 // name the person already uses, from every place they can declare one that splice reads or writes: what the daemon's
-// MCP host reads (McpGlobalRead: what they imported into splice, `~/.claude.json`'s and the Temple's), the usual
+// MCP host reads (McpGlobalRead: what they imported into splice, `~/.claude.json`'s and registered services), the usual
 // Desktop's `claude_desktop_config.json` (whose servers splice copies into a gateway profile), and each gateway
 // profile's own (`Claude-3p`, McpDesktopSync), where every entry but splice's own bridge entry is theirs. The modes ask
 // at every request to their address, so the servers are read again only when one of those files has changed since the
@@ -8,18 +8,19 @@
 package splice.app.modes
 
 import kotlinx.serialization.json.JsonObject
-import splice.app.McpGlobalRead
-import splice.app.auth.claude.CLAUDE_JSON
-import splice.app.desktop.setup.DesktopMcpEntries
-import splice.app.desktop.setup.DesktopProfileSync
-import splice.app.desktop.setup.DesktopPrograms
-import splice.app.mcp.McpDesktopSync
-import splice.client.mcp.TempleMcpEntry
-import splice.core.config.StatePaths
-import splice.core.mcp.McpUserRegistry
+import splice.client.mcp.McpServiceRegistry
+import splice.core.mcp.CLAUDE_JSON_FILE
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
+import splice.desktop.mcp.McpDesktopSync
+import splice.desktop.setup.DesktopMcpEntries
+import splice.desktop.setup.DesktopProfileSync
+import splice.desktop.setup.DesktopPrograms
+import splice.mcp.harness.McpGlobalRead
+import splice.modeshost.McpNames
+import splice.storage.config.StatePaths
+import splice.storage.mcp.McpUserRegistry
 import java.io.IOException
 import java.io.UncheckedIOException
 import java.nio.file.Files
@@ -33,11 +34,11 @@ internal class PersonMcpNames(
     paths: StatePaths,
     env: EnvReader = paths.envReader,
     osName: String = System.getProperty("os.name").orEmpty(),
-) {
-    private val temple = TempleMcpEntry(home, paths = paths)
+) : McpNames {
+    private val services = McpServiceRegistry(home, env, paths)
     private val registry = McpUserRegistry(paths)
-    private val read = McpGlobalRead(home, LogSink {}, temple, registry)
-    private val files = listOf(home.resolve(CLAUDE_JSON), registry.file, temple.registrationFile)
+    private val read = McpGlobalRead(home, LogSink {}, services, registry)
+    private val files = listOf(home.resolve(CLAUDE_JSON_FILE), registry.file)
     private val desktop = DesktopProfileSync(env, osName, home)
     private val usualDesktop = desktop.sourceAppDataPath()
     private val gateways = McpDesktopSync(home, paths, env, osName)
@@ -46,9 +47,10 @@ internal class PersonMcpNames(
     @Volatile
     private var last: Reading? = null
 
-    fun names(): Set<String> {
+    override fun names(): Set<String> {
         val profiles = gatewayProfiles()
-        val stamps = (files + (listOf(usualDesktop) + profiles).map(desktop::configIn)).map(::stamp)
+        val watched = files + services.files() + (listOf(usualDesktop) + profiles).map(desktop::configIn)
+        val stamps = watched.associateWith(::stamp)
         last?.takeIf { it.stamps == stamps }?.let { return it.names }
         val declared = read.inputs().map { it.name } + servers(usualDesktop).keys
         val inProfiles = profiles.flatMap { profile ->
@@ -94,5 +96,5 @@ internal class PersonMcpNames(
         null
     }
 
-    private data class Reading(val stamps: List<Pair<FileTime, Long>?>, val names: Set<String>)
+    private data class Reading(val stamps: Map<Path, Pair<FileTime, Long>?>, val names: Set<String>)
 }

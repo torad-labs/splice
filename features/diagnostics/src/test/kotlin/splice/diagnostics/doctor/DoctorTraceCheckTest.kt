@@ -6,7 +6,7 @@ package splice.diagnostics.doctor
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.config.StatePaths
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.nio.file.Paths
 

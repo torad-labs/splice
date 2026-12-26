@@ -13,6 +13,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.codemode.bridge.CodeModeBridgeConfig
+import splice.codemode.bridge.CodeModeStateLocation
+import splice.codemode.bridge.CodexCodeModeBridge
 import splice.core.model.ClientWindow
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
@@ -35,9 +38,6 @@ import splice.head.round.testRoundSteps
 import splice.head.testVoice
 import splice.head.wire.SseEmitterFactory
 import splice.head.wire.TurnWiring
-import splice.provider.codex.CodeModeBridgeConfig
-import splice.provider.codex.CodeModeStateLocation
-import splice.provider.codex.CodexCodeModeBridge
 import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeCall
 import splice.upstream.codemode.CodeModeCell

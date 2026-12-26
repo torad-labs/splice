@@ -17,6 +17,7 @@ splice runs each stdio MCP server once and serves it to every Claude Code sessio
 | See what is hosted and why | `GET /api/mcp`, or Settings → MCP servers |
 | See what sharing saves | Settings → MCP servers, or `GET /api/mcp/memory` |
 | Check whether the hub is on | `GET /health` on the control port: `mcpHub` is `on` or `off`, and `mcpHubOffReason` says why |
+| Move every app's servers to splice and connect every app | `splice mcp move`, Settings → MCP servers → **Move all to Splice**, or a yes in `splice setup` |
 | Bring servers in from Claude Code, Desktop, agy or Codex | `splice mcp import` (opt-in) |
 | Push splice's servers to agy, Codex or Desktop | `splice mcp sync --to agy,codex` (opt-in) |
 | See what is synced and what could be imported | `splice mcp status` |
@@ -38,20 +39,23 @@ Where the server runs depends on whether the MCP hub is on:
 
 | A server whose launch line… | Is |
 | --- | --- |
-| Names a working directory, a relative path, a location flag such as `--root`, an existing absolute directory, or `${VAR}` | Launched per session; the reason is on `/api/mcp` |
+| Names a client working directory, a relative path, a location flag such as `--root`, an existing absolute directory, or `${VAR}` | Launched per session; the reason is on `/api/mcp` |
 | Names only a bare file name such as `server.js` | Hosted (a bare file name is not a path) |
 | Is `http`, `sse` or `ws` | Passed through untouched |
 | Is listed in `mcp_hosting_exclude` | Launched per session |
 
 A **relative path** here is one that starts with `./` or `../`, or contains a slash and is not an absolute path, an npm `@scope/name`, a URL or a flag.
 
-A hosted server runs in your home directory. One that reads its working directory without naming it (`mcp-server-git` with no `--repository`) belongs in `mcp_hosting_exclude`.
+A hosted server runs in your home directory unless its [installed service](#install-name) specifies a fixed `cwd`. A [trusted project's own record](#a-projects-own-servers) runs in its project folder. A client or project `.mcp.json` entry of the same name does not inherit either exception. One that reads its working directory without naming it (`mcp-server-git` with no `--repository`) belongs in `mcp_hosting_exclude`.
 
 ### Lifecycle and limits
 
 - Hosted servers start on first use. One with no open notification stream and no request for `mcpIdleTimeoutMs` (30 minutes by default) is closed at the next idle sweep.
 - When a new server would exceed `mcpMaxServers` under `[defaults]` (32 by default, or `SPLICE_MCP_MAX_SERVERS`), the longest-idle server without an open stream is evicted. If every server is busy, the new one is refused with "MCP host at capacity".
-- A forwarded request that gets no answer within `mcpRequestTimeoutMs` (30 minutes by default) fails in words. A server that cannot answer its initialize handshake within `mcpInitializeTimeoutMs` (60 seconds by default) is not hostable.
+- A forwarded request that gets no answer within `mcpRequestTimeoutMs` (30 minutes by default) fails in words, and splice tells the server to cancel it. A server that cannot answer its initialize handshake within `mcpInitializeTimeoutMs` (60 seconds by default) is not hostable.
+- Each entry splice writes for Claude Code carries the same time as its `timeout`, so Claude Code waits as long as splice does instead of giving up after 60 seconds. It ends the whole call at that time, even one that still reports progress. An entry is written at launch, so a new value reaches a running session after its next launch.
+- A long tool call does not look stalled to its client: splice begins the answer as an event stream while the tool still works, and sends a sign of life every 15 seconds. A client that takes only JSON gets one JSON answer at the end.
+- One answer from a hosted server can be up to 64 MiB. A larger one fails that call alone.
 - A crash fails pending calls; the next call restarts the server. A child that lived under 30 seconds counts as a crash. One crash respawns at once. Two in a row start a wait of five seconds that doubles (5, 10, 20, 40) to a cap of 60 seconds, and calls during the wait fail with "hosted MCP server 'name' keeps crashing (N times); next restart in S s".
 - Settings' **Test** (`POST /api/mcp/<name>/test`) starts the server if it is not running, initializes it as a client would, and waits up to 10 seconds for its tool list. It answers `{ok, started, round_trip_ms, tools?, error?, kind?}`, where `kind` is `timeout`, `spawn`, `unshared` or `other`.
 
@@ -68,6 +72,7 @@ Hosting reads top-level servers from your global `~/.claude.json` and rewrites t
 Each launch also gets a `--mcp-config` file from splice:
 
 - A plain `claude` reaches the shared servers through `wrapped-mcp-<command>.json`.
+- `claude` on the door gets the hub's addresses the same way, and so does each session of Claude Desktop's Code tab: its launcher asks the daemon for them, and starts Claude Code with its own servers when the daemon does not answer within 3 seconds. A session started with `--strict-mcp-config`, `--bare`, `--safe-mode`, or `--setting-sources` without `user` gets none.
 - With the hub on, a launch's own file carries the hub's addresses. These replace same-named project servers and can stand in for a plugin's own MCP.
 
 `/api/mcp`'s `sources` section also lists the other four places a server can be declared on this machine: a project-scoped override inside `.claude.json`, a repo's own `.mcp.json`, and a plugin's own `.mcp.json` or inline `plugin.json`. That way you can see what is not hosted and why. splice does not rewrite those kinds in any head's file; only a hub launch's `--mcp-config` file routes them through the hub.
@@ -90,7 +95,7 @@ Related host knobs (all under `[defaults]`, see [Configuration Reference](config
 | --- | --- | --- | --- |
 | `mcpMaxServers` | 32 | `SPLICE_MCP_MAX_SERVERS` | Most hosted MCP server processes at once |
 | `mcpIdleTimeoutMs` | 1800000 | `SPLICE_MCP_IDLE_TIMEOUT_MS` | Idle time before a hosted server with no open stream is closed |
-| `mcpRequestTimeoutMs` | 1800000 | `SPLICE_MCP_REQUEST_TIMEOUT_MS` | How long one forwarded request may wait |
+| `mcpRequestTimeoutMs` | 1800000 | `SPLICE_MCP_REQUEST_TIMEOUT_MS` | How long one forwarded request may wait, in splice and in Claude Code |
 | `mcpInitializeTimeoutMs` | 60000 | `SPLICE_MCP_INITIALIZE_TIMEOUT_MS` | The child's initialize handshake budget |
 | `mcpSlice` | `app-mcp.slice` | `SPLICE_MCP_SLICE` | The systemd slice hosted servers are spawned into (restart) |
 
@@ -173,7 +178,7 @@ Below the choice, Settings measures the MCP servers running on this machine:
 - The section's figures compare the memory the servers' copies take **now** against what one **shared** copy of each would take.
 - **Not shareable** lists each server that runs per session or per project, with the reason (for example "Starts in its own folder", "A different folder in each project", "Keeps one session's work", "A different value in each session").
 - The four host knobs as step pickers: **Stop idle servers after** (5 minutes, 15 minutes, 30 minutes, 1 hour), **Max running servers** (8, 16, 32, 64), **Request timeout** (5 minutes, 15 minutes, 30 minutes, 1 hour) and **Startup timeout** (30 seconds, 1 minute, 2 minutes). Only **Stop idle servers after** sits on the MCP servers page; the other three are under Settings → **Advanced**, in a group named MCP servers.
-- **Connected harnesses** and **User MCP servers** (see [the console's import and sync rows](#in-the-console)).
+- **One place for every MCP server**, **Connected harnesses** and **User MCP servers** (see [the console's import and sync rows](#in-the-console)).
 
 The same figures come from `GET /api/mcp/memory`, which takes the management key:
 
@@ -185,11 +190,23 @@ The same figures come from `GET /api/mcp/memory`, which takes the management key
 | `bytes_if_shared` | What one shared copy would take |
 | `held_by` | The sessions holding it, as `{session_id, name}` |
 
-A session counts when one of its own copies runs, or when the MCP hub has bound it to the server's shared holder.
+A session counts, one of Claude Desktop's Code tab included, when one of its own copies runs, or when the MCP hub has bound it to the server's shared holder.
 
 ## Import your existing MCP servers
 
-splice can bring the MCP servers you already set up in other apps into one registry it hosts and syncs. It is **opt-in**: nothing is imported unless you run an import, from the CLI, the console, or `splice setup`.
+splice can bring the MCP servers you already set up in other apps into one registry it hosts and syncs. It is **opt-in**: nothing is imported unless you run an import, from the CLI, the console, `splice setup`, or the installer's question.
+
+### Move everything in one step
+
+`splice mcp move` takes in every server your apps have and splice does not, then connects every app on this machine, so each server that can be shared runs once for all of them. **Move all to Splice** in the console does the same, and so does a yes in `splice setup` or to the installer's question.
+
+- `~/.claude.json` is left as you wrote it: splice reads its servers from there and gives every session it starts the shared address instead.
+- agy's and Codex's files are backed up before they are written ([undo](#undoing-a-sync)).
+- An app keeps its own server where splice already has another by the same name. The console names each one kept.
+- Claude Desktop keeps its own connectors.
+- Running sessions keep the servers they started with. New ones use the shared ones.
+
+### Import sources
 
 | Source | File read (read-only) |
 | --- | --- |
@@ -200,7 +217,7 @@ splice can bring the MCP servers you already set up in other apps into one regis
 
 - Disabled entries are skipped, and so are splice's own loopback entries, so a sync never re-imports itself.
 - On a duplicate name, the first source wins, in the order above.
-- Imported servers join `~/.claude.json`'s in what splice gives every Claude Code session and every synced harness. On a name clash the order is Temple's own registered server first, then `~/.claude.json`, then the registry: a server you declared in `~/.claude.json` hides an imported one of the same name.
+- Imported servers join `~/.claude.json`'s in what splice gives every Claude Code session and every synced harness. On a name clash the order is the installed service first, then `~/.claude.json`, then the registry: a server you declared in `~/.claude.json` hides an imported one of the same name.
 
 ```bash
 splice mcp status                                  # servers, connected and detected harnesses, what can be imported
@@ -216,11 +233,11 @@ The registry is `~/.splice/state/mcp-registry.json` (owner-only), with backups u
 
 ### In `splice setup`
 
-Interactive setup asks "Bring N existing MCP server(s) into Splice MCP?" (default No), then which detected harnesses to sync. It stays silent without a terminal, and when there is nothing to import and neither agy nor Codex is detected. `splice setup --update` offers it again when agy or Codex is installed and not synced.
+Interactive setup asks "Move all your MCP servers to Splice, so each runs once for every app?" (default No), naming how many there are and which apps they come from. After a no it asks which detected harnesses to sync. It stays silent without a terminal, and when there is nothing to move and neither agy nor Codex is detected. `splice setup --update` offers it again when agy or Codex is installed and not synced. `install.sh` asks the same question when it updates an existing setup and there is something to move; without a terminal it prints the command instead.
 
 ## Sync to other harnesses
 
-`splice mcp sync` publishes the registry, plus `~/.claude.json`'s servers and any registered local service, to the harnesses you choose:
+`splice mcp sync` publishes the registry, plus `~/.claude.json`'s servers and registered services, to the harnesses you choose:
 
 ```bash
 splice mcp sync --to agy,codex     # these harnesses
@@ -237,6 +254,8 @@ splice mcp sync                    # the harnesses already connected, else the o
 | `agy` | `~/.gemini/config/mcp_config.json`, in agy's own shape. Keeps unrelated keys and the servers you wrote. Backs up first to `~/.splice/state/mcp-sync-backups/`; writes owner-only. Refuses to overwrite a malformed file. Tracks the names it manages in `~/.splice/state/agy-mcp-managed.json` |
 | `codex` | Through Codex's config API when its app-server is reachable, else directly into `config.toml` `[mcp_servers.<name>]` (HTTP headers go to `http_headers`). Keeps other sections and per-server restriction keys. Backs up to `~/.splice/state/native-codex-config-backups/` |
 
+If splice cannot read an existing sharing configuration, sync stops before writing any harness file. Fix the configuration and sync again. For Codex, only an unavailable app-server permits a direct file edit. A failed read, write or reload on an established connection is reported as a failure, not retried through the file writer.
+
 Servers splice hosts are written to agy and Codex as loopback `http://127.0.0.1:<port>/mcp/<name>` entries carrying an MCP-scoped bearer header.
 
 agy counts as installed only when `agy` is an executable on `PATH`, or `~/.gemini/antigravity` or `~/.gemini/antigravity-cli` exists. A Gemini CLI `~/.gemini` alone does not count.
@@ -247,14 +266,14 @@ agy counts as installed only when `agy` is an executable on `PATH`, or `~/.gemin
 
 General Splice MCP servers (imported, `~/.claude.json`, registered services) translate to Claude Code (via splice's launch overlay), Codex, and agy (`~/.gemini/config/mcp_config.json`). A gateway profile's `claude_desktop_config.json` is kept for Claude Desktop connectors (migrating missing entries from your usual Desktop without overwriting your own) and Desktop-only MCP modes:
 
-- Each [mcp mode](modes-and-extensions.md#an-mcp-mode) the daemon gives Desktop becomes an entry whose `command` is `~/.splice/state/desktop-mcp` and whose `args` is `[<name>]`. That program runs `splice mcp stdio <name>`, a stdio-to-HTTP bridge.
+- Each [mcp mode](modes-and-extensions.md#an-mcp-mode) the daemon gives Desktop becomes an entry whose `command` is `~/.splice/state/desktop-mcp` and whose `args` is `[<name>]`. For a server the daemon answers itself, that program is a small Perl relay to the daemon (about 18 MB). For any other server, or where Perl is missing or the daemon does not answer, it runs `splice mcp stdio <name>`, the Java stdio-to-HTTP bridge.
 - Splice keeps those Desktop-mode bridge entries current at every sync and prunes any stale or legacy `desktop-mcp` bridge entries (including general Splice servers written by earlier versions), without touching Claude Desktop connectors you configured yourself. Bridge entries contain only the local bridge path and server name, not the upstream address, headers or credentials. Direct stdio and migrated entries from your usual Desktop may retain existing URLs or credentials.
 
 This runs at `splice desktop on`, each time the daemon publishes the Desktop configuration, and at `splice mcp sync --to claude`. Quit and reopen Desktop to pick up mode or connector changes. See [Claude Desktop](claude-desktop.md).
 
 #### What the bridge does
 
-`splice mcp stdio <name>` is what Desktop runs for a bridge entry. It finds the server when it starts, from the same servers and the same plan every other harness gets, so a change reaches Desktop at its next start without a sync:
+`splice mcp stdio <name>` is what Desktop runs for a bridge entry the relay does not carry. It finds the server when it starts, from the same servers and the same plan every other harness gets, so a change reaches Desktop at its next start without a sync:
 
 - A server splice hosts is reached at `/mcp/<name>` with the MCP access key. A server the daemon answers itself for Desktop (an MCP-kind mode, see [Modes and extensions](modes-and-extensions.md)) is reached at the daemon's own `/mcp/<name>` with Desktop named as the caller. A server of yours with the same name is yours, and is reached as before.
 - A server you reach at an http(s) URL is reached at that URL with the headers you gave it. `${VAR}` and `${VAR:-default}` in the URL and header values are filled from the bridge's environment, as Claude Code does. A server of type `sse` is spoken to over legacy SSE; every other one over Streamable HTTP.
@@ -289,15 +308,16 @@ The point is that a key in a URL lands in `serverUrl` or `url` fields that tools
 
 ## The splice mcp commands
 
-Status, import and sync read and write files directly and do not need the daemon running. `splice mcp` is not listed in `splice --help`, and the CLI reference has the [same verbs](cli-reference.md#mcp-commands).
+Status, move, import and sync read and write files directly and do not need the daemon running. `splice mcp` is not listed in `splice --help`, and the CLI reference has the [same verbs](cli-reference.md#mcp-commands).
 
 | Command | What it does |
 | --- | --- |
 | `splice mcp status [--json]` | Lists the servers splice gives every Claude Code session, the connected and detected harnesses, and the servers that could be imported |
+| `splice mcp move` | [Moves everything in one step](#move-everything-in-one-step): imports from every source, then syncs every app on this machine |
 | `splice mcp import [--from SOURCE[,SOURCE]\|all] [--server NAME]...` | Copies servers from other apps into the registry |
 | `splice mcp sync [--to HARNESS[,HARNESS]\|all] [--import]` | Writes splice's servers into the chosen harnesses |
 | `splice mcp stdio NAME` | The stdio bridge Claude Desktop runs; you rarely run it by hand ([details](#what-the-bridge-does)) |
-| `splice mcp install temple …` | Registers Temple's local MCP service so splice hands it to harnesses |
+| `splice mcp install NAME …` | Registers a process or an HTTP endpoint under its own server name |
 
 Exit codes:
 
@@ -309,7 +329,7 @@ Exit codes:
 
 ### status
 
-Plain output is `Splice MCP servers (N):` with one `name (transport)` per line, then `Connected harnesses:` and `Detected harnesses:` (each a comma-separated list or `none`), then `Available to import (N):` with `name (transport, in <source>)` when there is any. `--json` prints one object with `servers` (`{name, transport}`), `connected_harnesses`, `detected_harnesses` and `available_to_import` (`{name, source, transport}`). Transport is the entry's `type`, or `http` for an entry with a URL and `stdio` otherwise. `servers` is what a Claude Code session gets: the registry, `~/.claude.json`'s servers and Temple's, with the precedence under [Import](#import-your-existing-mcp-servers). It never prints a URL, header or environment value.
+Plain output is `Splice MCP servers (N):` with one `name (transport)` per line, then `Connected harnesses:` and `Detected harnesses:` (each a comma-separated list or `none`), then `Available to import (N):` with `name (transport, in <source>)` when there is any. `--json` prints one object with `servers` (`{name, transport}`), `connected_harnesses`, `detected_harnesses` and `available_to_import` (`{name, source, transport}`). Transport is the entry's `type`, or `http` for an entry with a URL and `stdio` otherwise. `servers` is what a Claude Code session gets: the registry, `~/.claude.json`'s servers and registered services, with the precedence under [Import](#import-your-existing-mcp-servers). It never prints a URL, header or environment value.
 
 ### import
 
@@ -319,18 +339,35 @@ Reads the sources you name (all four by default, read-only), keeps the first of 
 
 With `--import` it first imports everything discovered, then picks the targets: those you named with `--to`, else the harnesses the registry remembers as connected, else the harnesses detected on this machine. It prints `Synced N MCP server(s) (H hosted via Splice MCP):` and one line per harness, `  <harness>: ok - <detail>` or `  <harness>: failed - <detail>`, where the detail names the file and what happened (`updated`, `synced`, or `already up to date`, with `via Codex config API` after it for Codex's API path). If the connected set cannot be saved it adds `  sync state: failed - could not save connected harnesses (<why>)`. Exit 1 means at least one harness failed; the others were still written. The per-harness writes and the pruning rules are under [Sync](#sync-to-other-harnesses) and [Pruning](#pruning-in-agys-mcp_configjson).
 
-### install temple
+### install NAME
 
-`splice mcp install temple ((--script FILE [--command COMMAND] | --launch-file FILE) --url URL | --endpoint URL) [--codex-home DIR]` records how to reach Temple's MCP service, in an owner-only file (the previous registration is backed up first). It then asks the running daemon to refresh the client entries: `Temple MCP registered and its client entries refreshed through Splice.` With no daemon running it prints `Temple MCP registered durably. Splice takes it up at its next daemon boot.` and exits 0. It exits 1 and says to retry the same install when the live refresh did not complete. Nothing it prints holds a credential.
+Use `install` when you want splice to remember how to start a service or reach one that already serves MCP. For example, these register two different servers:
+
+```bash
+splice mcp install notes --launch-file ./notes.json
+splice mcp install docs --endpoint https://docs.example.org/mcp
+```
+
+A launch file contains a command and a list of arguments, for example `{"command":"notes-server","args":["serve"]}`. It can also set a fixed `cwd` and a string-to-string `env`. For a single script, use `--script FILE` instead; `--command COMMAND` changes the default runner from `bun`. An HTTP endpoint needs no process.
+
+Each name has its own owner-only file, `<state>/mcp-services/NAME.json`. Reinstalling the same name backs up a changed registration before replacing it. Splice asks the daemon to refresh all installed services. At refresh and boot it starts eligible processes and updates native Codex entries grouped by Codex home. Use `--codex-home DIR` to select the home for one service. This is separate from connecting a harness to automatic sync.
+
+Without a running daemon the registration is saved for the next boot. If live refresh fails, the registration is still saved; retry the install. See the [command reference](cli-reference.md#mcp-commands) for name rules and exit codes.
+
+### A project's own servers
+
+A project can declare servers in its own `.splice/mcp-services/NAME.json`, in the same format as an installed record: `{"server": {"command": "notes-server", "args": ["serve"]}}`, or `{"server": {"type": "http", "url": "…"}}`. A launch in that folder carries them only when you trust the folder in Claude Code, the same grant under which Claude Code runs the folder's `.mcp.json` servers and hooks; an untrusted folder's records are ignored. They load in any session started in the folder and take precedence over a user-scope server of the same name, as the folder's approved `.mcp.json` servers do.
+
+A process record runs in the project folder, or in its `cwd` resolved against the folder. The hub keeps its usual rules: one shared copy per server and folder, so two sessions in one checkout share it and two checkouts each have their own, and a copy per session only when the launch line still depends on the session (a relative path, a location flag, `${VAR}`). `GET /api/mcp` lists each record in its folder's plan with how it is hosted. Nothing needs installing: edit the file and start a new session.
 
 ## Automatic sync and safe pruning
 
 Once a harness is connected, the daemon keeps it in sync by itself:
 
 - One sync at daemon startup.
-- It then watches `~/.claude.json`, `mcp-registry.json` and the registered local service's registration (checked every 2 s, with a 500 ms debounce) and syncs again on a change.
+- It watches `~/.claude.json`, `mcp-registry.json` and the named registrations under `mcp-services/` every 2 s. Adding, changing or removing a service triggers a sync after a 500 ms debounce.
 - A failed sync is retried with exponential backoff, capped at 16 ticks (about 32 s).
-- Harnesses never connected, including agy when you never opted it in, are **never touched**.
+- A service install can update its own native Codex entry without opting Codex into general harness sync.
 - Console syncs and automatic syncs take turns on one lock. Log lines start with `[mcp-sync]`.
 
 ### Pruning in agy's `mcp_config.json`
@@ -339,9 +376,8 @@ Once a harness is connected, the daemon keeps it in sync by itself:
 | --- | --- |
 | One splice managed before (listed in `agy-mcp-managed.json`, or a splice loopback entry) | It is no longer in the source set |
 | A stdio entry splice never managed | Its `command` is an absolute path confirmed absent, or a known script runner (`node`, `bun`, `deno`, `python`, `python3`, `sh`, `bash`, `zsh`, `ruby`, `perl`, `php`, `tsx`, `ts-node`) whose first script argument is an absolute path confirmed absent |
-| An HTTP entry named `temple` | It points at a loopback port with nothing listening |
 
-Disabled entries, relative paths, bare package commands, inline shells, inaccessible paths and every other remote or loopback HTTP server are never pruned.
+Disabled entries, relative paths, bare package commands, inline shells, inaccessible paths and every remote or loopback HTTP server are never pruned: a service that is down is not a deleted service.
 
 Codex sync only adds and updates entries; it does not remove servers that left the source set.
 
@@ -395,10 +431,11 @@ A hosted MCP server is a program running as you, so who can call it matters. The
 
 ## In the console
 
-Settings → **MCP servers** has two more rows:
+Settings → **MCP servers** has three more rows:
 
 | Row | Shows | Actions |
 | --- | --- | --- |
+| **One place for every MCP server** | How many servers your apps still have of their own and which apps, or that every app uses the servers in Splice | **Move all to Splice** |
 | **Connected harnesses** | Each of `claude`, `agy`, `codex` as Connected, Detected or Not detected | **Sync** or **Resync** per harness; **Sync all detected** |
 | **User MCP servers** | "N servers in Splice MCP · M available to import", each available server as name · transport · source, and the servers already in the registry | **Import** per server; **Import all (M)** |
 
@@ -406,9 +443,9 @@ The console calls these routes, which take the management key and never return c
 
 | Route | Body | Answer |
 | --- | --- | --- |
-| `GET /api/mcp/harnesses` | | `{servers:[{name,transport,source,in_registry}], available:[{name,transport,source}], harnesses:[{id,label,detected,connected}]}` |
+| `GET /api/mcp/harnesses` | | `{servers:[{name,transport,source,in_registry}], available:[{name,transport,source,source_label}], harnesses:[{id,label,detected,connected}]}` |
 | `POST /api/mcp/harnesses/import` | `{sources?: [...], servers?: [...]}` | `{ok, imported, names, state}`; 400 on an unknown source |
-| `POST /api/mcp/harnesses/sync` | `{harnesses?: [...], import?: bool}` | `{ok, server_count, hosted_count, outcomes:[{harness,ok,changed,server_count,hosted_count,detail}], state}`; 400 on an unknown harness or when no target is detected; 500 when any harness failed |
+| `POST /api/mcp/harnesses/sync` | `{harnesses?: [...], import?: bool}` | `{ok, server_count, hosted_count, outcomes:[{harness,ok,changed,server_count,hosted_count,detail,kept}], state}`, where `kept` names the app's own servers left as they are because splice has another by that name`; 400 on an unknown harness or when no target is detected; 500 when any harness failed |
 
 ### Other MCP routes
 
@@ -424,7 +461,7 @@ All of these are on the control port and take the management key; the console's 
 | `POST /api/mcp/<name>/resume` | Ends a drain; 503 while a replacement is in progress |
 | `POST /api/mcp/<name>/replace` | Starts the server's current configuration alongside it, checks the live sessions' protocol and capabilities, then retires the old process. The old server's private state is not carried over. A refusal answers 503 and leaves the old process and its sessions in place, still draining until you resume |
 | `POST /api/mcp/access-key/rotate`, `POST /api/mcp/access-key/headers` | Key rotation, see [Security boundaries](#security-boundaries) |
-| `POST /api/mcp/services/refresh` | Re-reads the registered Temple service and refreshes the client entries; `splice mcp install temple` calls it |
+| `POST /api/mcp/services/refresh` | Re-reads installed services, starts eligible processes and refreshes native Codex entries; `splice mcp install NAME` calls it |
 | `/api/mcp/hub/*` | The front's callbacks to the daemon (resolve, attest, start, listing, roots, and the replacement handshake). Present only when the hub is on; not for scripts |
 
 ## Related pages

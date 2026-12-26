@@ -4,7 +4,7 @@
 
 splice is one local gateway between Claude Code (and Claude Desktop) and the models and subscriptions you already use. These pages hold everything the project README points to: how to install and upgrade, how each part works, and every key, command, route and file. Pick the reading path that fits you, look your task up in the table, or read the directory of pages.
 
-This wiki describes splice 0.7.0.
+This wiki describes splice 0.8.0.
 
 ## Reading paths
 
@@ -17,6 +17,10 @@ Each path lists pages in the order that makes sense for that reader. Every page 
 3. [Door and launchers](door-and-launchers.md): how `claude` reaches the gateway, the one model list, running splice beside your usual `claude`.
 4. [Console and sessions](console-and-sessions.md): the web console, usage, budgets.
 5. [Architecture and troubleshooting](architecture-and-troubleshooting.md#troubleshooting): `splice doctor` and what to do when something fails.
+
+### Upgrading from 0.7.3
+
+[Upgrading to v0.8.0 and back](upgrading-to-0.8.0.md): health checks, optional seatd and rollback.
 
 ### Upgrading from 0.6.x
 
@@ -67,7 +71,7 @@ Each path lists pages in the order that makes sense for that reader. Every page 
 | Clear the old commands | [Door and launchers](door-and-launchers.md#clear-old-commands) |
 | Put Claude Desktop on splice | [Claude Desktop](claude-desktop.md) |
 | See usage, set a daily budget, compare models | [Console and sessions](console-and-sessions.md) |
-| Choose which of a provider's models are listed | [Door and launchers](door-and-launchers.md#which-models-a-provider-lists-latest-all-custom) |
+| Choose which of a provider's models are listed | [Door and launchers](door-and-launchers.md#which-models-a-provider-lists-latest-all-none) |
 | Share my MCP servers across sessions and harnesses | [MCP hub and sync](mcp-hub-and-sync.md) |
 | Have two models review each other's work | [Peers and harnesses](peers-and-harnesses.md) |
 | Start, read or stop a session from a script | [Peers and harnesses](peers-and-harnesses.md#sessions-as-seats-splice-session-and-splice-launch) |
@@ -196,15 +200,15 @@ Terms the pages use, each with the page that explains it.
 | **Managed wrapper** | The `processWrapper` entry in Claude Code's managed settings that lets splice start each Desktop Code-tab session. It needs `parentSettingsBehavior` set to `merge` beside it. [Claude Desktop](claude-desktop.md#managed-code-tab-launcher) |
 | **MCP App** | A page (a `ui://` resource) that an mcp mode serves and that a client such as Claude Desktop draws in the conversation. [Modes and extensions](modes-and-extensions.md#mcp-app-pages-ui) |
 | **MCP hub** | The processes that host one copy of each stdio MCP server for every session and keep connections alive across daemon restarts. [MCP hub and sync](mcp-hub-and-sync.md#the-hub-front-and-holders) |
-| **Mod** | A folder of TypeScript that `splice mod install` runs in its own Bun process to observe sessions and turns. [Modes and extensions](modes-and-extensions.md#typescript-mods) |
+| **Mod** | A folder of TypeScript that `splice mod install` runs in its own Bun process to observe sessions and turns and to add tools, views and Sessions rows. [Modes and extensions](modes-and-extensions.md#typescript-mods) |
 | **Mode** | Kotlin code inside the daemon that gives sessions tools, pages, routes or hooks. The console lists modes as **Splice Mods**. Some ship in the jar; others load from a JAR named in `[[mods.jar]]`. [Modes and extensions](modes-and-extensions.md#what-is-what) |
 | **Peer** | A session, a named program or a Codex thread that other sessions can list and message. [Peers and harnesses](peers-and-harnesses.md#peer-identity-and-addressing) |
 | **Performance record** | One JSON line per turn with its timings, tokens and outcome. [Interpretability and observability](interpretability-and-observability.md#performance-records) |
 | **Provider** | A `[providers.<name>]` table: a base URL, a dialect and a way to authenticate. [Providers and accounts](providers-and-accounts.md#provider-kinds-and-how-each-authenticates) |
 | **Remote** | Another machine's door that this machine launches against, added with `splice remote add`. [Door and launchers](door-and-launchers.md#use-one-machines-door-from-another) |
-| **Seat, `seatd`** | `seatd` is the optional runtime that runs a session in a seat: a terminal you can read, message and stop. `splice session`, seat launches and Claude Desktop's gateway mode use it. [Getting started](getting-started.md#the-seatd-runtime) |
+| **Seat, `seatd`** | `seatd` is the optional runtime that runs a session in a seat: a terminal you can read, message and stop. `splice session`, seat launches and Code-tab harness switching use it. [Getting started](getting-started.md#the-seatd-runtime) |
 | **Selector** | A model id that names its provider, `claude-<provider>--<model id>`. A trailing window hint such as `[1m]` is for the client and is stripped before the request leaves. [Door and launchers](door-and-launchers.md#model-ids-suffixes-and-the-context-window) |
-| **Serving mode** | Which of a provider's models the gateway lists: `latest` (the default: the newest of each family plus the ones you configured), `all`, or `custom`. A model left out still runs when named. Set on the console's Gateway page. [Door and launchers](door-and-launchers.md#which-models-a-provider-lists-latest-all-custom) |
+| **Serving mode** | Which of a provider's models the gateway lists: `latest` (the default: the newest of each family plus the ones you configured), `all`, or `none`, with single models switched on or off. A model left out still runs when named. Set on the console's Gateway page. [Door and launchers](door-and-launchers.md#which-models-a-provider-lists-latest-all-none) |
 | **Standing prompt** | Text splice adds to the system prompt for a provider, for a project, or for one provider within a project. [Configuration reference](configuration-reference.md#standing-system-prompts) |
 | **Team server** | A keyed listener that serves the door to other people, with a key per person, budgets and an audit log. [Team server mode](team-server-mode.md) |
 | **Tier alias** | Claude Code's `opus`, `sonnet`, `haiku` and `fable` names, which a provider maps to its own models with `model_slots`. [Door and launchers](door-and-launchers.md#one-model-list-and-tier-aliases) |

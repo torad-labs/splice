@@ -37,11 +37,28 @@ public object UserHome {
     /** `~/.claude` against [dir]: the vanilla client's config dir, its sessions registry and its transcripts. */
     public fun claudeDir(env: EnvReader = EnvReader(System::getenv)): Path = dir(env).resolve(CLAUDE_DIR)
 
+    /** The Codex client's own folder name under the home. */
+    public const val CODEX_DIR: String = ".codex"
+
+    /** `CODEX_HOME` as the person set it; a blank variable names no home. */
+    public fun codexConfigured(env: EnvReader): String? = env("CODEX_HOME")?.takeIf(String::isNotBlank)
+
+    /** `~/.codex` against [home]: where Codex lives when `CODEX_HOME` names nothing. */
+    public fun codexDefault(home: Path): Path = home.resolve(CODEX_DIR)
+
+    /** The Codex home every reader addresses (hooks, peer attachment, MCP): `CODEX_HOME` when set, else `~/.codex`. */
+    public fun codexDir(env: EnvReader, home: Path = dir(env)): Path =
+        codexConfigured(env)?.let { declared(it, home) } ?: codexDefault(home)
+
     /** The shell's HOME when it names a directory; null means a pasted `$HOME` path cannot work. */
     public fun environmentHome(env: EnvReader): String? = env(HOME)?.takeIf(String::isNotBlank)
 
     /** The rule with both sources passed in: HOME when it names something, else [userHome]. */
     public fun of(env: EnvReader, userHome: String): String = environmentHome(env) ?: userHome
+
+    /** Whether [entry] names a place from the root: an absolute path, or one from the home as `~` or `~/...`. */
+    public fun rooted(entry: String): Boolean =
+        entry.trim().let { it.startsWith("/") || it == "~" || it.startsWith("~/") }
 
     /** `~/rest` against [dir]; any other path as written. */
     public fun expand(raw: String, env: EnvReader = EnvReader(System::getenv)): String =

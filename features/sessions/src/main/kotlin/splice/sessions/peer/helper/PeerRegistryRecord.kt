@@ -14,8 +14,8 @@ import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
 import splice.core.util.WallClock
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -70,6 +70,11 @@ public class PeerRegistryFiles(internal val directories: List<Path>) {
         }
     }.all { it }
 
+    /** Removes [pid]'s record, and leaves its key file, in every directory where the record is this peer's. */
+    public fun unlist(pid: Long, sessionId: String) {
+        directories.filterNot { foreign(it, pid, sessionId) }.forEach { Files.deleteIfExists(record(it, pid)) }
+    }
+
     /** Writes the 0600 `<pid>.<sha256(socket)>.key` file holding [token] and [identity] into [dir]. */
     public fun writeKey(dir: Path, identity: HelperIdentity, socket: Path, token: String) {
         val encoded = encode(RegistryKeyFile(token, identity.procStart, identity.pidDomain))
@@ -98,8 +103,19 @@ public class PeerRegistryRecord(
     private val identity: HelperIdentity,
     private val socket: Path,
     private val clock: WallClock,
-    private val listed: Boolean = true,
+    listed: Boolean = true,
 ) {
+    /** Whether the record is kept, so that sessions list the peer. */
+    @Volatile
+    public var listed: Boolean = listed
+        private set
+
+    /** The name the record gives the peer, and since when. */
+    @Volatile
+    private var naming: Naming = Naming(peer.name, identity.startedAt)
+
+    private data class Naming(val name: String, val since: Long)
+
     /** Whether the record says the peer is `busy`, as a codex peer's is while its thread runs a turn; else `idle`. */
     @Volatile
     private var busy: Boolean = false
@@ -124,6 +140,22 @@ public class PeerRegistryRecord(
         if (value == busy) return null
         busy = value
         return heartbeat()
+    }
+
+    /** Lists the peer under [name] at the socket it has, when it is not already; the reason when a record failed. */
+    public fun list(name: String): String? {
+        if (listed && name == naming.name) return null
+        if (name != naming.name) naming = Naming(name, clock())
+        listed = true
+        return heartbeat()
+    }
+
+    /** Takes the peer off every session's list. Its key file and socket stay, so what is written there arrives. */
+    public fun unlist(): String? {
+        if (!listed) return null
+        listed = false
+        return Cancellables.runCatchingCancellable { files.unlist(identity.pid, peer.sessionId) }
+            .exceptionOrNull()?.let { "the registry record cannot be removed: ${SafeFailureText.render(it)}" }
     }
 
     /** Writes the key file holding [token], then the record, into each directory; the reason when one failed. */
@@ -157,11 +189,12 @@ public class PeerRegistryRecord(
             version = "$PEER_KIND/$GATEWAY_VERSION",
             pidDomain = identity.pidDomain,
             messagingSocketPath = socket.toString(),
-            name = peer.name,
-            nameSince = identity.startedAt,
+            name = naming.name,
+            nameSince = naming.since,
             updatedAt = now,
             statusUpdatedAt = now,
             lifecycleBinding = binding,
+            spliceStandIn = peer.standIn,
         )
         val path = files.record(dir, identity.pid)
         SecureFile.writeAtomic0600(path, files.encode(if (busy) record.copy(status = BUSY_STATUS) else record))

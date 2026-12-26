@@ -1,6 +1,8 @@
 package splice.server
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
@@ -21,6 +23,12 @@ import splice.core.util.LogSink
 import splice.server.pool.PoolMemberObservation
 import splice.server.pool.PoolModelRow
 import splice.server.pool.PoolObservation
+import splice.server.relay.ChatAsk
+import splice.server.relay.ChatBodyLimits
+import splice.server.relay.ChatEndpoint
+import splice.server.relay.ChatServer
+import splice.server.relay.HeadUpstreams
+import splice.server.relay.ProviderChat
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.URI
@@ -37,7 +45,7 @@ internal class ServerOpenAiAdmissionTest {
     lateinit var state: Path
 
     private val wire = ObservedChatWire()
-    private val rig = ServerRig(upstreams = wire)
+    private val rig = ServerRig(upstreams = wire, gateway = CatalogStandIn())
     private val http = HttpClient.newHttpClient()
     private lateinit var key: String
 
@@ -93,11 +101,18 @@ internal class ServerOpenAiAdmissionTest {
         wire.rows = mapOf("gpu-a" to emptyList(), "gpu-b" to emptyList())
         val empty = ask("models")
         assertEquals(200, empty.statusCode(), empty.body())
-        assertEquals("""{"object":"list","data":[]}""", empty.body())
+        val listed = Json.parseToJsonElement(empty.body()).jsonObject
+        assertEquals("list", listed.getValue("object").jsonPrimitive.content)
+        assertEquals(emptyList<JsonElement>(), listed.getValue("data").jsonArray)
         assertEquals(404, chat().statusCode())
         assertEquals(404, ask("models/team-model").statusCode())
 
+        // The list holds the catalog's models a member lists now, and each is one a completion runs on.
         wire.rows = mapOf("gpu-a" to listOf(MODEL), "gpu-b" to emptyList())
+        val rows = Json.parseToJsonElement(ask("models").body()).jsonObject.getValue("data").jsonArray
+        assertEquals(listOf(catalogRows.first()), rows.map { it.jsonObject })
+        assertEquals(200, ask("models/team-model").statusCode())
+        assertEquals(404, ask("models/team%2Fcoder-32b").statusCode())
         assertEquals(200, chat().statusCode())
     }
 
@@ -262,4 +277,4 @@ private const val STARTING_SECONDS = 29
 private const val RETRY_SECONDS = 17
 private const val BODY_CAP = 512
 private val OVERSIZED = "x".repeat(BODY_CAP + 1)
-private val MODEL = PoolModelRow("team-model", Json.parseToJsonElement(TEAM_MODEL).jsonObject)
+private val MODEL = PoolModelRow("team-model")

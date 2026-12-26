@@ -2,7 +2,7 @@
 // bug report. Schema version 1. Emission is an ALLOWLIST: every key below is named here, so a new
 // topology or perf field is absent until someone adds it; account ids, e-mails, tokens and the
 // session cwd have no key to ride. Free text (check details, log lines) goes through
-// DoctorRedaction. The perf tail is the last 200 rows per head across both file generations,
+// DoctorRedaction. The perf tail is the last 200 rows per head or provider across both generations,
 // restricted to the numeric perf keys (numbers only) plus model and outcome (strings, redacted).
 // Nothing is uploaded: the report is printed, or written to --out, and with --with-logs the log
 // lines are shown on the terminal before the file is written.
@@ -16,14 +16,14 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import splice.core.GATEWAY_VERSION
-import splice.core.config.InstallPaths
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
-import splice.core.util.SecureFile
 import splice.diagnostics.doctor.CheckStatus
+import splice.storage.config.InstallPaths
+import splice.storage.config.StatePaths
+import splice.storage.io.SecureFile
 import java.nio.file.Path
 import java.time.Instant
 

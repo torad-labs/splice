@@ -12,20 +12,22 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.storage.BODY_BUDGET_EVICTED_REASON
-import splice.core.storage.DAY_BODY_SUFFIX
-import splice.core.storage.DayBodyBudget
-import splice.core.storage.DayBodyCapacityException
-import splice.core.storage.DayVolumeSpace
 import splice.core.util.WallClock
 import splice.head.syntheticHeapBudget
+import splice.storage.BODY_BUDGET_EVICTED_REASON
+import splice.storage.DAY_BODY_SUFFIX
+import splice.storage.DayBodyBudget
+import splice.storage.DayBodyCapacityException
+import splice.storage.DayVolumeSpace
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 
 // Synthetic stored bytes and clocks keep these tests independent of the host volume and provider traffic.
 private const val ROLLING_FIXTURE_BYTES = 256L
-private const val ROLLING_FIXTURE_FLOOR = 64L
+
+// why: an eighth of it still holds a synthetic record's line, so the two floors are told apart
+private const val SPLIT_FIXTURE_FLOOR = 65_536L
 private val ROLLING_NOW = Instant.parse("2026-10-05T12:00:00Z").toEpochMilli()
 
 // why: every synthetic index file holds this many bytes, so an index cap counts files
@@ -50,23 +52,31 @@ class TraceRollingBudgetTest {
         assertEquals(record("synthetic body retained by shared capacity"), bodies.hydrate(encoded, day))
     }
 
+    // Until Dec 21, 2026 the bodies' floor refused the record too, so a busy afternoon near it left no trace at all.
     @Test
-    fun `the volume floor refuses the whole record while stored bodies stay reusable`(@TempDir dir: Path) {
+    fun `the volume floor refuses new bodies first, then the record, while stored bodies stay reusable`(
+        @TempDir dir: Path,
+    ) {
         var free = Long.MAX_VALUE
         val policy = DayBodyBudget(
             ROLLING_FIXTURE_BYTES,
-            ROLLING_FIXTURE_FLOOR,
+            SPLIT_FIXTURE_FLOOR,
             DayVolumeSpace { free },
             WallClock { ROLLING_NOW },
         )
         val day = dir.resolve("synthetic-2026-10-05.jsonl")
         val bodies = TraceBodies(budget = policy, heap = splice.head.syntheticHeapBudget())
         val first = encoded(bodies, day, "synthetic first")
-        free = ROLLING_FIXTURE_FLOOR
-        // Below the floor neither a new body nor the index line of a stored one is written.
+        free = SPLIT_FIXTURE_FLOOR
+        // Below the floor a new body is refused and its record says so; the record of a stored one is whole.
+        val unkept = encoded(bodies, day, "synthetic other").toString()
+        assertTrue("trace volume free-space floor reached: splice leaves 65536 B free" in unkept, unkept)
+        assertEquals(first, encoded(bodies, day, "synthetic first"))
+        // Below an eighth of it no record is written either.
+        free = SPLIT_FIXTURE_FLOOR / 8
         for (text in listOf("synthetic other", "synthetic first")) {
             val refused = assertThrows(DayBodyCapacityException::class.java) { encoded(bodies, day, text) }
-            assertEquals("trace volume free-space floor reached: splice leaves 64 B free", refused.reason)
+            assertEquals("trace volume free-space floor reached: splice leaves 8192 B free", refused.reason)
         }
         free = Long.MAX_VALUE
         assertEquals(first, encoded(bodies, day, "synthetic first"))

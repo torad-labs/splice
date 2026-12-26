@@ -19,20 +19,21 @@ import kotlinx.serialization.json.put
 import splice.app.control.MgmtRoute
 import splice.app.control.api.ControlAudit
 import splice.app.control.api.RouteFailure
+import splice.app.control.perf.MetricsKey
 import splice.client.mcp.McpAccessKey
 import splice.core.auth.ForeignHostLog
 import splice.core.auth.LoopbackHost
-import splice.core.config.MgmtKey
-import splice.core.config.TurnKey
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.http.ingress.HeapIngress
-import splice.sessions.peer.PeerPrincipal
+import splice.sessions.peer.store.PeerPrincipal
 import splice.sessions.peer.store.PeerStore
+import splice.storage.config.MgmtKey
+import splice.storage.config.TurnKey
 
 /** Which scoped bearer a route admits BESIDE the management key, which opens every route but [PEER]'s. One door
  *  per route, so no route can be widened to two scoped keys by a flag pair. */
-internal enum class Door { MANAGEMENT, MANAGEMENT_KEY, MCP, SESSION, PEER }
+internal enum class Door { MANAGEMENT, MANAGEMENT_KEY, MCP, SESSION, PEER, METRICS }
 
 /** The body of one `/api/peers/self` route, run only after the bearer matched a peer's own key. It acts as, and
  *  names as the sender, [PeerPrincipal] and nobody else. */
@@ -90,6 +91,9 @@ internal class ControlGuard(
 
     // v0.4.0: the credential a launched session holds opens its OWN hooks' routes and nothing else.
     private val turnKey = TurnKey(mgmtKey)
+
+    // Dec 16, 2026: the operator's Prometheus scrapes with a key that opens the metrics route alone.
+    private val metricsKey = MetricsKey(mgmtKey)
     private val routeFailure = RouteFailure(audit)
 
     /** [Door.PEER]'s check: `guard.peer.guarded(call) { principal -> … }` on every `/api/peers/self` route. */
@@ -134,6 +138,8 @@ internal class ControlGuard(
     /** Mints the management key now, before the port opens, so a dashboard load never races the minting. */
     fun mintKey(): String = mgmtKey.get()
 
+    fun managementOwner(call: ApplicationCall): Boolean = mgmtKey.matchesBearer(call.request.headers["Authorization"])
+
     /** [keylessNotice] answers a call that carries NO Authorization header at all with a 200 and that one line,
      *  instead of the JSON refusal: a status line command from a session launched before 0.4.0 sends no
      *  bearer, and the line it prints is the only place the user would see what to do. The door stays shut: a
@@ -165,8 +171,15 @@ internal class ControlGuard(
     /** Installing executable code requires the management key itself, never a scoped or browser key. */
     private fun admits(header: String?, door: Door): Boolean = mgmtKey.matchesBearer(header) || when (door) {
         Door.MANAGEMENT_KEY, Door.PEER -> false
-        Door.MANAGEMENT -> console.matchesBearer(header)
-        Door.MCP -> mcpAccessKey.matchesBearer(header) || console.matchesBearer(header)
-        Door.SESSION -> turnKey.matchesBearer(header) || console.matchesBearer(header)
+        Door.MANAGEMENT, Door.MCP, Door.SESSION, Door.METRICS ->
+            console.matchesBearer(header) || scopedMatches(door, header)
+    }
+
+    /** Whether the bearer is the one narrow key this door opens to besides the management and console keys. */
+    private fun scopedMatches(door: Door, header: String?): Boolean = when (door) {
+        Door.MCP -> mcpAccessKey.matchesBearer(header)
+        Door.SESSION -> turnKey.matchesBearer(header)
+        Door.METRICS -> metricsKey.matchesBearer(header)
+        Door.MANAGEMENT, Door.MANAGEMENT_KEY, Door.PEER -> false
     }
 }

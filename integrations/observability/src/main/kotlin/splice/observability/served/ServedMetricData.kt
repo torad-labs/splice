@@ -22,7 +22,7 @@ import splice.core.server.MetricSnapshot
 import splice.observability.OBSERVABILITY_NANOS_PER_MILLISECOND
 import splice.observability.export.ExportResource
 
-/** Pinned OTel 1.68.0 immutable data factories, as the operator families use them (OtlpMetricData). */
+/** Pinned OTel 1.69.0 immutable data factories, as the operator families use them (OtlpMetricData). */
 internal class ServedMetricData {
     private val scope = InstrumentationScopeInfo.builder(SERVED_SCOPE).setVersion(SERVED_SCOPE_VERSION).build()
 

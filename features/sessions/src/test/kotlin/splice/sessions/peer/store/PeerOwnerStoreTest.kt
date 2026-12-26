@@ -7,8 +7,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.sessions.peer.PeerLabel
-import splice.sessions.peer.owner.PeerOwnerProcesses
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -49,14 +47,14 @@ class PeerOwnerStoreTest {
         val req = PeerRequest(
             name = "cc-4242",
             cwd = dir.toString(),
-            sendTo = listOf("splice-lead", "local_abc-123"),
-            label = PeerLabel(displayName = "splice-lead", seat = "splice-lead"),
+            sendTo = listOf("docs-writer", "local_abc-123"),
+            label = PeerLabel(displayName = "docs-writer", seat = "docs-writer"),
         )
         assertTrue(store.register(req, emptySet()) is PeerRegistration.Registered)
         val reloaded = PeerStore(dir)
-        assertEquals(PeerLabel("splice-lead", "splice-lead"), reloaded.labels["cc-4242"])
+        assertEquals(PeerLabel("docs-writer", "docs-writer"), reloaded.labels["cc-4242"])
         val config = checkNotNull(reloaded.get("cc-4242"))
-        assertTrue(reloaded.mayReach(config, "cc-9999", "uuid-1", listOf("splice-lead")))
+        assertTrue(reloaded.mayReach(config, "cc-9999", "uuid-1", listOf("docs-writer")))
         assertTrue(reloaded.mayReach(config, "other", "local_abc-123"))
         assertFalse(reloaded.mayReach(config, "unlisted", "uuid-2", listOf("other-seat")))
     }

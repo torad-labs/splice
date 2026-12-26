@@ -19,9 +19,14 @@
 // lines yields an empty list, and the card falls back to telling the person where to answer it. An empty
 // list never means "no permission is pending" — it means splice could not read one, which is why the caller
 // draws a fallback and not a cleared card.
+//
+// A MENU IS READ BY ITS NUMBERS. Claude's own questions (AskUserQuestion) draw a description under each option, and
+// up to Claude Code 2.1.338 a rule before the last one, so a menu's lines are not next to each other. What joins them
+// is that each option is numbered one more than the one above it, with nothing between but those lines.
 package splice.sessions.prompt
 
 import splice.core.session.SessionKey
+import splice.sessions.transcript.ASKED_LABEL_CHARS
 import kotlin.math.abs
 
 // why: a choice opens its line after nothing but whitespace and an optional selection marker, and the marker
@@ -83,18 +88,30 @@ public data class ScreenOffer(
     /** Whether the screen is offering anything to press. Nothing offered is not "nothing pending". */
     public val offering: Boolean get() = choices.isNotEmpty()
 
-    /** Whether the [choice]-th option no longer reads [label], the words the page drew under the click: a screen
-     *  that changed under it is never answered with whatever now sits at that place. No label checks nothing. */
-    public fun moved(choice: Int, label: String?): Boolean =
-        label != null && choices.getOrNull(choice - 1)?.label != label
+    /** Whether the screen no longer shows what the page showed under the click: the option [digit] names no longer
+     *  reads [label], or the prompt above the options is no longer [shown], the panel the page read, or the words above
+     *  them are no longer [asked], which alone tell two prompts apart when the opening rule is off the screen and both
+     *  panels are empty. Two permissions in a row draw the same options, so only the prompt tells what a Yes would run.
+     *  A screen that changed is never answered with whatever now sits at that place. What the page did not send is not
+     *  checked. */
+    public fun moved(digit: SessionKey, label: String?, shown: List<ScreenLine>?, asked: String? = null): Boolean =
+        (asked != null && asked != this.asked) || (shown != null && shown != panel) ||
+            (label != null && !reads(digit, label))
 
-    /** The keys that answer the [choice]-th option as the person would: its [digit] on a numbered menu, and on a
-     *  pointed one the moves from where the pointer sits to it, then Enter. */
-    public fun keys(choice: Int, digit: SessionKey): List<SessionKey> {
+    /** Whether the option [digit] names reads [label]; a label cut to [ASKED_LABEL_CHARS] is held to what it has. */
+    private fun reads(digit: SessionKey, label: String): Boolean {
+        val drawn = choices.firstOrNull { it.key == digit }?.label ?: return false
+        return drawn == label || (label.length == ASKED_LABEL_CHARS && drawn.startsWith(label))
+    }
+
+    /** The keys that answer the option [digit] names as the person would: the digit itself on a numbered menu, and on
+     *  a pointed one the moves from where the pointer sits to it, then Enter. */
+    public fun keys(digit: SessionKey): List<SessionKey> {
         if (!pointed) return listOf(digit)
         val from = choices.indexOfFirst { it.here }.coerceAtLeast(0)
-        val step = if (choice - 1 > from) SessionKey.NEXT else SessionKey.PREVIOUS
-        return List(abs(choice - 1 - from)) { step } + SessionKey.ACCEPT
+        val moves = digit.ordinal - SessionKey.CHOICE_1.ordinal - from
+        val step = if (moves > 0) SessionKey.NEXT else SessionKey.PREVIOUS
+        return List(abs(moves)) { step } + SessionKey.ACCEPT
     }
 }
 
@@ -112,46 +129,56 @@ public class ScreenChoices {
     /** What [screen] is offering. A screen splice cannot read a choice on offers nothing. */
     public fun on(screen: String): ScreenOffer {
         val lines = screen.lines()
-        val block = lastBlock(lines)?.takeUnless { inputBoxFollows(lines, it) }
+        val block = lastBlock(lines).takeUnless { it.isEmpty() || inputBoxFollows(lines, it.last().line) }
             ?: return pointerMenu(lines) ?: ScreenOffer("", emptyList(), draft = draft(lines))
-        val choices = block.mapNotNull { at -> CHOICE_LINE.matchEntire(lines[at])?.let { drawn(it) } }
-            .distinctBy { it.key }
-            .sortedBy { it.key.ordinal }
-        return ScreenOffer(asked(lines, block.first), choices, panel(lines, block.first))
+        val first = block.first().line
+        return ScreenOffer(asked(lines, first), block.map { it.choice }, panel(lines, first))
     }
 
+    /** An option and where it is drawn: its [line], and the [column] its number starts in. */
+    private data class Drawn(val line: Int, val column: Int, val choice: ScreenChoice)
+
     /**
-     * The LAST run of choice lines on the screen, or null when there is none.
+     * The options of the LAST menu on the screen, in order; empty when there is none.
      *
      * THE LIVE PROMPT IS THE LAST ONE. A pane that has scrolled still holds the tail of an older prompt
      * above the one the person is looking at, and its numbers answer nothing on screen. Reading the whole
      * screen and keeping the lowest line per number is not enough: an older prompt with THREE options above
      * a live one with two leaves the old third behind as a button that presses a digit the live prompt does
-     * not offer. So the block is what is read, not the numbers — everything above the first non-choice line
-     * is another moment in this session's past.
+     * not offer. So the menu is read up from its last option, each one numbered one less than the one under it
+     * ([above]), and what is above the first is another moment in this session's past.
      */
-    private fun lastBlock(lines: List<String>): IntRange? {
-        val last = lines.indexOfLast { CHOICE_LINE.matches(it) }
-        if (last < 0) return null
-        var first = last
-        while (first > 0 && CHOICE_LINE.matches(lines[first - 1])) first -= 1
-        return first..last
+    private fun lastBlock(lines: List<String>): List<Drawn> {
+        val last = lines.indexOfLast { CHOICE_LINE.matches(it) }.takeIf { it >= 0 }?.let { drawn(lines, it) }
+        return generateSequence(last) { above(lines, it) }.toList().asReversed()
+    }
+
+    /** The option above [under] in the same menu, past the description lines and the rule the client may draw between
+     *  the two, or null when [under] is the menu's first. A description is indented past the options' numbers. */
+    private fun above(lines: List<String>, under: Drawn): Drawn? {
+        val described = { line: String -> line.isNotBlank() && line.indexOfFirst { !it.isWhitespace() } > under.column }
+        val at = lines.subList(0, under.line).indexOfLast {
+            CHOICE_LINE.matches(it) || !(described(it) || PANEL_RULE.matches(it))
+        }
+        return at.takeIf { it >= 0 }?.let { drawn(lines, it) }
+            ?.takeIf { it.choice.key.ordinal == under.choice.key.ordinal - 1 }
     }
 
     /**
-     * Whether the client's input box sits below [block]. A permission menu REPLACES the input box while it is up,
-     * so a numbered run with the box under it is a list in Claude's last reply, not a menu: offering it would
+     * Whether the client's input box sits below the menu's [last] line. A permission menu REPLACES the input box while
+     * it is up, so a numbered run with the box under it is a list in Claude's last reply, not a menu: offering it would
      * refuse the person's send and draw buttons that type a digit into an idle prompt. The box's mark sits at the
-     * margin and a choice's pointer inside the block does not count, because only the lines below it are read.
+     * margin and a choice's pointer inside the menu does not count, because only the lines below it are read.
      */
-    private fun inputBoxFollows(lines: List<String>, block: IntRange): Boolean =
-        lines.drop(block.last + 1).any { PROMPT_LINE.matches(it) }
+    private fun inputBoxFollows(lines: List<String>, last: Int): Boolean =
+        lines.drop(last + 1).any { PROMPT_LINE.matches(it) }
 
     /** A menu drawn without numbers: the indented pointer's line and the lines beside it whose words start in the same
-     *  column, keyed 1, 2, 3 in the order a person reads them. Null when no line carries an indented pointer. */
+     *  column, keyed 1, 2, 3 in the order a person reads them. Null when no line carries an indented pointer, or when
+     *  the input box is under it, since a reply that quotes a menu is not one ([inputBoxFollows]). */
     private fun pointerMenu(lines: List<String>): ScreenOffer? {
         val at = lines.indexOfLast { POINTER_LINE.matches(it) }
-        if (at < 0) return null
+        if (at < 0 || inputBoxFollows(lines, at)) return null
         val column = lines[at].length - requireNotNull(POINTER_LINE.matchEntire(lines[at])).groupValues[1].length
         val item = { line: String ->
             line.length > column && line.take(
@@ -167,10 +194,13 @@ public class ScreenChoices {
         return ScreenOffer(asked(lines, first), choices, panel(lines, first), pointed = true)
     }
 
-    /** The line's three parts, named by CHOICE_LINE's own order: the pointer, the digit, the words. */
-    private fun drawn(hit: MatchResult): ScreenChoice {
+    /** The option line [at] draws, null when it draws none. Its three parts are named by CHOICE_LINE's own order: the
+     *  pointer, the digit, the words. */
+    private fun drawn(lines: List<String>, at: Int): Drawn? {
+        val hit = CHOICE_LINE.matchEntire(lines[at]) ?: return null
         val (marker, number, label) = hit.destructured
-        return ScreenChoice(SessionKey.valueOf(CHOICE + number), label.trim(), here = marker.isNotEmpty())
+        val choice = ScreenChoice(SessionKey.valueOf(CHOICE + number), label.trim(), here = marker.isNotEmpty())
+        return Drawn(at, lines[at].indexOf(number), choice)
     }
 
     /** The words in the client's input box: its prompt line and the lines under it down to the box's closing rule, with

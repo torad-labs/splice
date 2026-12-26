@@ -21,11 +21,7 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.cli.status.StatusReadings
-import splice.app.cli.status.StatusTable
 import splice.app.provider.HeadReplies
-import splice.core.terminal.CliPalette
-import splice.core.terminal.ColorDepth
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
 import splice.core.util.LocalTimeText
@@ -52,6 +48,7 @@ import splice.head.turn.LiveTurnsByHead
 import splice.head.turn.LiveTurnsRoutes
 import splice.head.turn.LiveTurnsSource
 import splice.head.turn.TurnState
+import splice.setup.testing.StatusRows
 import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneId
@@ -322,25 +319,72 @@ internal class HoldsThroughHeadsTest : HoldRouteFixtures() {
     }
 
     @Test
-    fun `DeepSeek's 402 holds the turn with one line naming DeepSeek and continues when a probe is served`(
+    fun `DeepSeek's balance refusal ends even a launched turn without credit probes`(
         @TempDir tmp: Path,
     ) = runTest {
         withScriptedHeads(tmp) {
-            provider.script(deepSeekNoBalance(), reply { anthropicAnswer("credit added") })
-            val head = anthropic(says = HeadSays(providerName = "DeepSeek"))
+            provider.script(deepSeekNoBalance())
+            val head = anthropic(replies = HeadReplies.deepSeek, says = HeadSays(providerName = "DeepSeek"))
 
             val answer = head.client.send(launched())
 
-            assertEquals("credit added", answer.text, answer.describe())
-            assertEquals(listOf(Duration.ZERO, 5.minutes), provider.requests.map { it.at })
-            val told = lines(answer)
-            assertEquals(1, told.size, told.toString())
-            assertTrue("DeepSeek" in told.single() && "continues by itself" in told.single(), told.single())
+            assertTrue(Family.P in answer.families(), answer.describe())
+            assertTrue("Add credit" in lineOf(answer), answer.describe())
+            assertTrue(answer.notices.isEmpty(), answer.describe())
+            assertEquals(listOf(Duration.ZERO), provider.requests.map { it.at })
         }
     }
 }
 
 internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
+    @Test
+    fun `a streaming compaction can complete after the estimated hold deadline`(@TempDir tmp: Path) = runTest {
+        withScriptedHeads(tmp, VirtualTime()) {
+            provider.script(
+                reply {
+                    responsesStart()
+                    repeat(34) { responsesText("part "); delay(20.seconds) }
+                    responsesText("done")
+                    responsesEnd()
+                },
+            )
+            val head = responsesOverWebSocket()
+            val stream = head.client.open(compaction().copy(headers = mapOf(WALL_HEADER to "1860000")))
+            stream.awaitText("part")
+            runClock(5.seconds, atMost = 12.minutes) { stream.finished }
+            assertTrue(stream.finished)
+            val answer = stream.finish()
+            assertEquals("part ".repeat(34) + "done", answer.text, answer.describe())
+            assertEquals(1, answer.events.count { it.name == "message_stop" })
+            assertEquals(null, answer.error)
+        }
+    }
+
+    @Test
+    fun `an active compaction at the client deadline sends one retryable error and no clean stop`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        withScriptedHeads(tmp, VirtualTime()) {
+            provider.script(
+                reply {
+                    responsesStart()
+                    repeat(12) { responsesText("partial "); delay(20.seconds) }
+                    responsesEnd()
+                },
+            )
+            val head = responsesOverWebSocket()
+            val stream = head.client.open(compaction().copy(headers = mapOf(WALL_HEADER to "120000")))
+            stream.awaitText("partial")
+            runClock(5.seconds, atMost = 2.minutes) { stream.finished }
+            assertTrue(stream.finished)
+            val answer = stream.finish()
+            assertEquals("overloaded_error", answer.error?.type, answer.describe())
+            assertEquals(1, answer.events.count { it.name == "error" })
+            assertFalse(answer.events.any { it.name == "message_stop" })
+            assertFalse("no progress" in lineOf(answer))
+        }
+    }
+
     @Test
     fun `a credit hold that reaches seven days ends with the credit line and a status Claude Code does not re-send`(
         @TempDir tmp: Path,
@@ -678,7 +722,7 @@ internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
             val answer = stream.finish()
 
             assertTrue(
-                "before this session's time limit" in lineOf(answer),
+                "reached this session's time limit" in lineOf(answer),
                 "${lineOf(answer)} at ${answer.arrivals.last()}",
             )
             assertEquals("", answer.text, "transport traffic cannot produce a model answer")
@@ -709,9 +753,9 @@ internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
                     """"login":"${held.login}","cause":"${held.cause}","heapBytes":${held.heapBytes}}]}}""",
             )
             val times = LocalTimeText(ZoneId.of("America/Chicago"))
-            val row = StatusTable(CliPalette(ColorDepth.NONE), times = times).lines(
+            val row = StatusRows(times = times).lines(
                 STATUS_LINEUP,
-                StatusReadings(held = health.held),
+                held = health.held,
             )[1]
             assertTrue("1 turn held until ${times.at(reset.epochSecond)}" in row, row)
             assertTrue(" MB kept" in row, row)

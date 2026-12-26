@@ -9,13 +9,14 @@
 // start time moved since the registration, is GONE.
 package splice.sessions.registry
 
-import kotlinx.serialization.json.Json
+import splice.core.json.SpliceJson
 import splice.core.topology.DOOR_SEGMENT
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
-import splice.core.util.PathProbe
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
+import splice.storage.io.PathProbe
+import splice.storage.process.SessionRegistrationFiles
 import java.io.IOException
 import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
@@ -26,6 +27,10 @@ private const val STALE_AFTER_MS = 30L * 60L * 1000L
 
 /** Claude Code's word, in a registration's status, for a session at rest. */
 private const val IDLE_STATUS = "idle"
+
+// why: the field the daemon's stand-in for a session on another of the owner's machines writes in its record (Dec 21,
+// 2026); such a record is that machine's session, never one of this machine's, so no read here lists or resolves it.
+private const val STAND_IN_FIELD = "spliceStandIn"
 
 /** A registration is a few hundred bytes; the directory is shared by every head, so a runaway or
  *  foreign file there is skipped rather than read whole on every poll. */
@@ -192,7 +197,7 @@ public class SessionRegistry(
     private val heard: SessionsHeard = SessionsHeard { emptyMap() },
     private val foreground: ForegroundTools? = null,
 ) : SessionSource {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** Every readable registration, newest activity first. */
     override fun read(): List<SessionRecord> = list().sessions
@@ -214,7 +219,7 @@ public class SessionRegistry(
     private fun registrations(): Pair<List<Path>, Throwable?> {
         if (!Files.exists(sessionsDir)) return emptyList<Path>() to null
         return try {
-            Files.newDirectoryStream(sessionsDir, "*.json").use { it.toList() } to null
+            Files.newDirectoryStream(sessionsDir, SessionRegistrationFiles).use { it.toList() } to null
         } catch (failure: NoSuchFileException) {
             HandledFailures.record("session_registry.list_dir", failure)
             emptyList<Path>() to null
@@ -237,6 +242,7 @@ public class SessionRegistry(
         // An oversized, unreadable or malformed registration file names no session; it is left out of the listing.
         val obj = (if (oversized(file)) null else PathProbe.text(file))?.let { JsonScalars.objectOrNull(json, it) }
             ?: return null
+        if (obj.containsKey(STAND_IN_FIELD)) return null
         val pid = JsonScalars.long(obj, "pid")
         val sessionId = JsonScalars.str(obj, "sessionId")
         val updatedAt = JsonScalars.long(obj, "updatedAt")
@@ -309,3 +315,6 @@ public class SessionRegistry(
         else -> SessionAvailability.LIVE
     }
 }
+
+// The activity and prompt histories both retain one daemon-sized working set of recent sessions.
+internal const val REMEMBERED_SESSIONS = 4096

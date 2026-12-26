@@ -9,7 +9,7 @@ import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.storage.DayFiles
+import splice.storage.DayFiles
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption

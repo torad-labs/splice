@@ -21,17 +21,18 @@
 package splice.head.trace
 
 import kotlinx.serialization.json.Json
+import splice.core.json.SpliceJson
 import splice.core.memory.HeapBudget
 import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapOwners
 import splice.core.memory.HeapReadView
 import splice.core.memory.HeapReservations
-import splice.core.storage.DayFiles
 import splice.core.util.JsonScalars
 import splice.head.trace.body.TraceBodySelection
 import splice.head.trace.body.TraceBodyValidation
 import splice.head.trace.body.TraceChunkDecoder
 import splice.head.trace.body.TracePackFormat
+import splice.storage.DayFiles
 import splice.upstream.memory.JvmHeap
 import java.io.IOException
 import java.nio.file.Path
@@ -60,7 +61,7 @@ internal data class TraceRead(val turns: List<TracedTurn>, val onDisk: Int, val 
 }
 
 internal class TraceRows(
-    private val json: Json = Json { ignoreUnknownKeys = true },
+    private val json: Json = SpliceJson.ignoreUnknown,
     heap: HeapBudget = JvmHeap.budget,
     private val decoder: TraceChunkDecoder = TraceChunkDecoder(TracePackFormat::decode),
 ) {

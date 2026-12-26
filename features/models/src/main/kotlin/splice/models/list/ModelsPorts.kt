@@ -24,8 +24,18 @@ public fun interface ModelCredentialSource {
      *  refresh not yet run, never a login to redo, and the probe's sentence has to say which. */
     public fun expiresAtMs(provider: ProviderConfig): Long? = null
 
-    /** For a provider that forwards the caller's own Claude login: the headers that present a login splice holds for
-     *  head [key] instead, a Claude account added to it (Nov 17, 2026: the door lists and runs Claude's
-     *  models on those accounts); null when none is added. */
-    public fun heldLogin(key: String): Map<String, String>? = null
+    /** For a provider that forwards the caller's own Claude login: the logins splice holds for head [key] instead,
+     *  Claude Code's own login and the Claude accounts added to it, in
+     *  the order they are asked; empty when none is added. */
+    public fun heldLogins(key: String): List<HeldLogin> = emptyList()
+}
+
+/** A login splice holds for a head that forwards the caller's own Claude login: one Claude account added to it. */
+public interface HeldLogin {
+    /** The headers that present it. */
+    public val headers: Map<String, String>
+
+    /** The endpoint refused it (HTTP 401 or 403) although it was offered as usable: revoked, or its account removed.
+     *  Its source tries it after every other login until it holds another token. */
+    public fun refused()
 }

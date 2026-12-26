@@ -13,9 +13,10 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
-import splice.client.mcp.DirectoryProbe
-import splice.client.mcp.McpSharing
+import splice.core.mcp.DirectoryProbe
+import splice.core.mcp.McpSharing
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 
 class McpProbeTest {
@@ -33,11 +34,30 @@ class McpProbeTest {
 
     private fun answer(json: String) = Json.parseToJsonElement(json).jsonObject
 
+    private fun hosted(host: McpHost, name: String): String =
+        answer(host.statusJson()).getValue("servers").jsonObject.getValue(name).jsonObject
+            .getValue("hosted").jsonPrimitive.content
+
     @Test
     fun `a server that cannot list its tools in the time given is given up on, by kind`() = runBlocking {
         val result = answer(hostWith(McpHostConfig(testListTimeout = Duration.ZERO)).probe.test("fake").json())
         assertEquals("false", result.getValue("ok").jsonPrimitive.content, "$result")
         assertEquals("timeout", result.getValue("kind").jsonPrimitive.content, "$result")
+    }
+
+    @Test
+    fun `testing a server whose tool list hangs does not keep it running`() = runBlocking {
+        val hung = buildJsonObject { put("hung", FakeMcpServer.entry(mapOf(FakeMcpServer.HUNG_LIST to "1"))) }
+        val clock = McpFakeClock()
+        val config = McpHostConfig(testListTimeout = 500.milliseconds, runtime = McpHostConfig.Runtime(clock = clock))
+        val tested = McpHost(sharing, { hung }, config, log = { }).also { host = it }
+        assertEquals("timeout", answer(tested.probe.test("hung").json()).getValue("kind").jsonPrimitive.content)
+        assertEquals("true", hosted(tested, "hung"), "the server the test started is there until it is idle")
+
+        clock.now += 31.minutes.inWholeMilliseconds
+        tested.sweep()
+
+        assertEquals("false", hosted(tested, "hung"), "the tool list nobody waits for kept the server running")
     }
 
     @Test

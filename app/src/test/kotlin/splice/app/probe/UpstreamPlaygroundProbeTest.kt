@@ -21,10 +21,9 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.auth.Credentials
-import splice.diagnostics.playground.PlaygroundFailure
-import splice.diagnostics.playground.PlaygroundFailureKind
 import splice.diagnostics.playground.PlaygroundHead
-import splice.diagnostics.playground.PlaygroundResult
+import splice.diagnostics.probe.UpstreamPlaygroundProbe
+import splice.diagnostics.testing.PlaygroundFixture
 import splice.upstream.transport.HeaderRedaction
 import java.nio.file.Path
 
@@ -42,7 +41,7 @@ class UpstreamPlaygroundProbeTest {
             val outcome = UpstreamPlaygroundProbe(registered(root), HttpClient(engine))
                 .run(playgroundHead("anthropicy"), "hello", null)
 
-            val result = outcome as PlaygroundResult
+            val result = PlaygroundFixture.reply(outcome)
             val echoed = result.request.jsonObject["headers"]!!.jsonObject
             assertEquals(HeaderRedaction.REDACTED, echoed["x-api-key"]!!.jsonPrimitive.content)
             val version = echoed["anthropic-version"]!!.jsonPrimitive.content
@@ -74,16 +73,19 @@ class UpstreamPlaygroundProbeTest {
         val probe = UpstreamPlaygroundProbe(registered(root), client)
 
         val unknown = probe.run(playgroundHead("chatty").copy(key = "no-such-head"), "hi", null)
-        assertTrue((unknown as PlaygroundFailure).message.contains("has no running provider"), unknown.message)
-        assertEquals(PlaygroundFailureKind.NO_PROVIDER, unknown.kind, "the page reads the name, not the sentence")
+        val unknownFailure = PlaygroundFixture.failure(unknown)
+        assertTrue(unknownFailure.message.contains("has no running provider"), unknownFailure.message)
+        assertEquals("no_provider", unknownFailure.kind, "the page reads the name, not the sentence")
 
         val forwarded = probe.run(playgroundHead("anthropicy", Credentials.ClientForwarded), "hi", null)
-        assertTrue((forwarded as PlaygroundFailure).message.contains("forwards the caller's own auth"))
-        assertEquals(PlaygroundFailureKind.CALLER_AUTH, forwarded.kind)
+        val forwardedFailure = PlaygroundFixture.failure(forwarded)
+        assertTrue(forwardedFailure.message.contains("forwards the caller's own auth"))
+        assertEquals("caller_auth", forwardedFailure.kind)
 
         val noCred = probe.run(playgroundHead("anthropicy", null), "hi", null)
-        assertTrue((noCred as PlaygroundFailure).message.contains("has no credential configured"))
-        assertEquals(PlaygroundFailureKind.NO_CREDENTIAL, noCred.kind)
+        val noCredFailure = PlaygroundFixture.failure(noCred)
+        assertTrue(noCredFailure.message.contains("has no credential configured"))
+        assertEquals("no_credential", noCredFailure.kind)
 
         val unreadable = PlaygroundHead(
             "chatty",
@@ -93,7 +95,8 @@ class UpstreamPlaygroundProbeTest {
             },
         )
         val threw = probe.run(unreadable, "hi", null)
-        assertTrue((threw as PlaygroundFailure).message.contains("reading credentials failed"), threw.message)
+        val threwFailure = PlaygroundFixture.failure(threw)
+        assertTrue(threwFailure.message.contains("reading credentials failed"), threwFailure.message)
     }
 
     @Test
@@ -101,7 +104,8 @@ class UpstreamPlaygroundProbeTest {
         val engine = MockEngine { throw java.io.IOException("connection refused") }
         val probe = UpstreamPlaygroundProbe(registered(root), HttpClient(engine))
         val outcome = probe.run(playgroundHead("chatty"), "hi", null)
-        assertTrue((outcome as PlaygroundFailure).message.contains("upstream call"), outcome.message)
-        assertEquals(PlaygroundFailureKind.CALL_FAILED, outcome.kind)
+        val outcomeFailure = PlaygroundFixture.failure(outcome)
+        assertTrue(outcomeFailure.message.contains("upstream call"), outcomeFailure.message)
+        assertEquals("call_failed", outcomeFailure.kind)
     }
 }

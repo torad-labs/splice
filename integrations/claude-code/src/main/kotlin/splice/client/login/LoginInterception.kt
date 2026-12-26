@@ -14,11 +14,11 @@ package splice.client.login
 
 import kotlinx.serialization.json.JsonObject
 import splice.client.wrap.HeadCommandsDir
-import splice.core.config.envNameRegex
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.storage.config.envNameRegex
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -161,11 +161,10 @@ internal object LoginInterception {
         }
     }
 
-    /** Concatenate two hook-addition maps per event — a plain map `+` would silently overwrite
+    /** Concatenate hook-addition maps per event, in order — a plain map `+` would silently overwrite
      *  a duplicate event key (e.g. capture hook + login hook both landing on UserPromptSubmit). */
-    fun concat(
-        a: Map<String, List<JsonObject>>,
-        b: Map<String, List<JsonObject>>,
-    ): Map<String, List<JsonObject>> =
-        (a.keys + b.keys).associateWith { k -> a[k].orEmpty() + b[k].orEmpty() }
+    fun concat(vararg maps: Map<String, List<JsonObject>>): Map<String, List<JsonObject>> =
+        maps.fold(emptyMap()) { acc, next ->
+            (acc.keys + next.keys).associateWith { k -> acc[k].orEmpty() + next[k].orEmpty() }
+        }
 }

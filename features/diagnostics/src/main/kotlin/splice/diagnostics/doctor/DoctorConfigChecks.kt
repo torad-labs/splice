@@ -3,17 +3,15 @@
 // consistent (provider references resolve, JW-13 port collisions named before a bind error).
 package splice.diagnostics.doctor
 
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
+import splice.core.head.TraceSetting
 import splice.core.prompt.SystemPromptMode
 import splice.core.topology.HeadConfig
 import splice.core.topology.Topology
-import splice.core.topology.TopologyFindings
-import splice.core.topology.TopologyKnobLayer
 import splice.core.topology.TopologyMessages
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
-import splice.daemonclient.DaemonProbe
+import splice.storage.config.StatePaths
+import splice.topology.TopologyFindings
 import splice.topology.TopologyStatePaths
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
@@ -26,8 +24,8 @@ private const val CHECK_TOPOLOGY = "topology"
 private const val SYNTAX_FIX =
     "fix the TOML syntax; the sample topology, splice.example.toml, is linked from splice's README"
 
-/** The verb that offers each head-to-provider move, one answer at a time, after a backup. */
-private const val MOVE_FIX = "splice check-config --fix"
+/** The verb that offers the fix of each finding in the file, one answer at a time, after a backup. */
+private const val FIX_VERB = "splice check-config --fix"
 
 private const val REPLACE_FIX =
     "set system_prompt_mode = \"append\" to add your text beside the client's own instructions instead"
@@ -67,7 +65,7 @@ internal class DoctorConfigChecks(
         topo: DoctorTopology,
         configPath: Path,
         live: Boolean = false,
-        runningTrace: Map<String, DaemonProbe.HeadTrace>? = null,
+        runningTrace: Map<String, TraceSetting>? = null,
         unmappedTiers: Map<String, Map<String, String>>? = null,
     ): List<DoctorCheck> = when (topo) {
         is DoctorTopology.Absent -> listOf(
@@ -78,13 +76,14 @@ internal class DoctorConfigChecks(
                 CHECK_TOPOLOGY,
                 CheckStatus.FAIL,
                 "$configPath does not parse: ${topo.problem}",
-                topo.fix ?: SYNTAX_FIX,
+                SYNTAX_FIX,
             ),
         )
         is DoctorTopology.Parsed -> {
             val topology = topo.topology
             val summary = declared(topology, configPath)
-            val brokenRefs = topology.heads.filterValues { it.provider !in topology.providers }.map { (key, head) ->
+            val undeclared = topology.heads.filterValues { !topology.declaresProvider(it.provider) }
+            val brokenRefs = undeclared.map { (key, head) ->
                 DoctorCheck(
                     CHECK_TOPOLOGY,
                     CheckStatus.FAIL,
@@ -103,7 +102,7 @@ internal class DoctorConfigChecks(
                 )
             }
             // v0.4.0 (FEATURES.md §10): local runtimes answer for themselves, in their own words.
-            listOf(summary) + brokenRefs + authPairings.checks(topology, configPath) + portDupes +
+            listOf(summary) + offChecks(topology) + brokenRefs + authPairings.checks(topology, configPath) + portDupes +
                 museCompatibility.checks(topology, configPath) +
                 DoctorTierChecks.checks(unmappedTiers, configPath) + ignoredSettingChecks(topology, configPath) +
                 stateDirChecks(topology, configPath) + headMoveChecks(topology) + systemPromptChecks(topology) +
@@ -113,14 +112,24 @@ internal class DoctorConfigChecks(
         }
     }
 
+    /** 0.8.0: each part of the file that cannot be read, in a row named after it: red for a whole part, a warning for
+     *  one line. */
+    private fun offChecks(topology: Topology): List<DoctorCheck> = topology.off.map {
+        val status = if (it.setting) CheckStatus.WARN else CheckStatus.FAIL
+        DoctorCheck(it.part, status, it.text(), FIX_VERB, fixKind = FixKind.COMMAND)
+    }
+
     /** What the file declares (Nov 30, 2026): its providers, which the gateway serves. Whether it serves any of them is
      *  the daemon section's to say (DoctorHeadChecks.gatewayChecks); a file with no provider has nothing to serve and
      *  is not set up. */
     private fun declared(topology: Topology, configPath: Path): DoctorCheck {
-        if (topology.providers.isEmpty()) {
+        if (topology.providers.isEmpty() && topology.remote.isNotEmpty()) {
+            return unfinishedSetup("$configPath, remote commands only", "splice remote")
+        }
+        if (topology.providers.isEmpty() && topology.offProviders.isEmpty()) {
             return unfinishedSetup("$configPath, not set up yet: no provider connected", "splice setup")
         }
-        val providers = topology.providers.keys.joinToString(", ")
+        val providers = topology.providers.keys.joinToString(", ").ifEmpty { "none" }
         val count = topology.providers.size
         return DoctorCheck(CHECK_TOPOLOGY, CheckStatus.OK, "$configPath, $count provider(s): $providers")
     }
@@ -129,7 +138,7 @@ internal class DoctorConfigChecks(
      *  serves past (TopologyFindings.warnings): WARN, with the verb that moves it. The key path goes last, since a
      *  path ending `_prefix` and then a colon would read as a fix inside the detail. */
     private fun headMoveChecks(topology: Topology): List<DoctorCheck> = TopologyFindings.warnings(topology).map {
-        DoctorCheck(CHECK_TOPOLOGY, CheckStatus.WARN, "${it.message} (${it.path})", MOVE_FIX, fixKind = FixKind.COMMAND)
+        DoctorCheck(CHECK_TOPOLOGY, CheckStatus.WARN, "${it.message} (${it.path})", FIX_VERB, fixKind = FixKind.COMMAND)
     }
 
     /** V4-110: a `[daemon].state_dir` the operator wrote but that cannot be resolved to a path. The
@@ -168,13 +177,7 @@ internal class DoctorConfigChecks(
      *  boot would actually ignore rather than what a second, differently-configured reader thinks.
      *  WARN, not FAIL: the configuration is legal and the daemon runs; the setting is merely inert. */
     private fun ignoredSettingChecks(topology: Topology, configPath: Path): List<DoctorCheck> =
-        ConfigService(
-            TopologyStatePaths(env).of(topology),
-            headOverrides = TopologyKnobLayer(topology).configOverrides(),
-            perHeadOverrides = TopologyKnobLayer(topology).layers().own,
-            inheritedOverrides = TopologyKnobLayer(topology).layers().inherited,
-            envReader = env,
-        ).coerceRejects().map { (where, why) ->
+        TopologyStatePaths(env).settings(topology).coerceRejects().map { (where, why) ->
             DoctorCheck(
                 CHECK_TOPOLOGY,
                 CheckStatus.WARN,
@@ -213,7 +216,29 @@ internal class DoctorConfigChecks(
                 },
                 if (head.systemPromptMode == SystemPromptMode.REPLACE) REPLACE_FIX else STRIP_FIX,
             )
-        } + strippingNothingChecks(topology)
+        } + strippingNothingChecks(topology) + stripKeyChecks(topology)
+
+    /** The strip key (`system_prompt_strip` / `system_prompt_strip_file`) edits the client's field the way
+     *  `system_prompt_mode = "strip"` does, on a provider (the gateway and every head on it that sets none) or on a
+     *  head, so it gets the same disclosure row (V4-171) wherever it is written. */
+    private fun stripKeyChecks(topology: Topology): List<DoctorCheck> {
+        val providers = topology.providers
+            .filterValues { it.systemPromptStrip != null || it.systemPromptStripFile != null }
+            .keys.map { "provider '$it'" to "providers.$it" }
+        val heads = topology.heads
+            .filterValues { it.systemPromptStrip != null || it.systemPromptStripFile != null }
+            .keys.map { "head '$it'" to "heads.$it" }
+        return (providers + heads).map { (table, id) ->
+            DoctorCheck(
+                "system-prompt-strip:$id",
+                CheckStatus.INFO,
+                "$table sets system_prompt_strip: the client's own system field is edited on every turn " +
+                    "before its standing prompt lands; each paragraph a pattern matches is removed, and what is " +
+                    "removed is yours to own (V4-171)",
+                STRIP_FIX,
+            )
+        }
+    }
 
     /** V4-172: `strip` with no text at all. The layer resolves to null and never reaches a seam, so
      *  the head runs exactly as if the key were absent — and the row above, which fires only on a

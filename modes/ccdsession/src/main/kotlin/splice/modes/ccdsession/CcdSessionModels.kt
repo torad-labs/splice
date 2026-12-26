@@ -1,10 +1,12 @@
 // NEW: ccd-session mode data structures and bounds (modes/ccdsession).
 package splice.modes.ccdsession
 
+import java.time.Instant
+
 // why: matches the Desktop suggested-task queue cap so pending chips never grow unbounded per session.
 internal const val MAX_PENDING_SUGGESTIONS = 20
 
-// why: keeps the last 100 resolved task records per session (contract with the Eli bridge & dismiss_task).
+// why: keeps the last 100 resolved task records per session (contract with the task bridge & dismiss_task).
 internal const val MAX_RESOLVED_TASKS = 100
 
 // why: matches the Desktop schema maximum length for a suggested task title.
@@ -18,6 +20,17 @@ internal const val MAX_PROMPT_CHARS = 32_000
 
 // why: caps each pending item's title in spawn_task's summary line so tool output stays readable.
 internal const val MAX_LIST_TITLE_CHARS = 120
+
+// why: a claim lasts from the press to the resolve that follows it, with one message sent in between. Past this, what
+// claimed the task is gone, and the task is offered again instead of staying in flight for good.
+internal const val CLAIM_LEASE_SECONDS = 60L
+
+// why: a session has a handful of chapters; this only stops one that marks them without end.
+internal const val MAX_CHAPTERS = 100
+
+// why: nothing tells a mode that a session is gone, so the store keeps the sessions written to last and forgets
+// the rest.
+internal const val MAX_KEPT_SESSIONS = 1000
 
 internal enum class TaskState(val wire: String) {
     PENDING("pending"),
@@ -42,8 +55,11 @@ internal data class SuggestedTask(
     val state: TaskState,
     val createdAt: String,
     val startedSessionId: String? = null,
-    val claimedBy: String? = null,
+    val claim: TaskClaim? = null,
 )
+
+/** Who holds an in-flight task ([surface]: console, phone) and since when. */
+internal data class TaskClaim(val surface: String, val at: Instant)
 
 internal data class ChapterMark(
     val sessionId: String,

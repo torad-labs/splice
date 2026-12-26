@@ -29,13 +29,10 @@
 // [EconomicsBucket.costUsd], and a turn with no card counts in [EconomicsBucket.unpricedTurns].
 package splice.head.usage
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.put
+import splice.core.json.SpliceJson
 import splice.core.model.TurnPrice
 import splice.core.perf.HISTORY_DEFAULT_DAYS
 import splice.core.perf.HistoryWindow
@@ -43,18 +40,18 @@ import splice.core.perf.KeptHistory
 import splice.core.perf.OutcomeTag
 import splice.core.perf.OutcomeTags
 import splice.core.util.Cancellables
-import splice.core.util.CoalescedFlush
 import splice.core.util.DaemonLog
-import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
 import splice.core.util.WallClock
+import splice.storage.io.CoalescedFlush
+import splice.storage.io.SecureFile
 import java.nio.file.Files
-import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 private const val HOUR_MS = 60L * 60 * 1000
 
@@ -82,7 +79,7 @@ public class EconomicsStore(
     /** Whether a plan covers the account that carried a turn; its requests are a plan's, not a key's. */
     public val plans: AccountOnPlan = NoPlans,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** Fold one finished turn into its hour. Memory-only plus an enqueue — never blocks the turn. [account] is the label
      *  that carried it, asked of the head's plans to say whether a plan or a key paid. [atMs] is when the turn
@@ -101,7 +98,6 @@ public class EconomicsStore(
         val usd = pricedBy.usd(turn.model, turn.counters(), now)
         val failed = OutcomeTags.isFailedWithoutUsage(outcome, turn.counters())
         synchronized(lock) {
-            loadUnderLock()
             val b = buckets[hour] ?: EconomicsBucket(hour)
             buckets[hour] = b.copy(
                 counts = b.counts.record(turn),
@@ -122,7 +118,7 @@ public class EconomicsStore(
                 cost = priced(b.cost, usd, localStep, !localStep && plans(account), failed),
             )
             trimUnderLock()
-            version += 1
+            version.incrementAndGet()
         }
         CoalescedFlush.scheduleCoalesced(ECONOMICS_FLUSH_DELAY_MS, writeScheduled, file) { flushScheduled() }
     }
@@ -140,16 +136,15 @@ public class EconomicsStore(
      */
     public fun trimBefore(momentMs: Long): Int {
         val dropped = synchronized(lock) {
-            loadUnderLock()
-            dropHoursEndingBefore(momentMs).also { if (it > 0) version += 1 }
+            dropHoursEndingBefore(momentMs).also { if (it > 0) version.incrementAndGet() }
         }
         // The promise is about the FILE, not about this call. A read that landed between the config
         // patch and this save has already dropped the expired hours from memory, so this call can
         // drop none of them while every one of them is still on disk: persist whenever memory is
         // ahead of the file, not when this call happened to be the one that moved it.
-        if (synchronized(lock) { version > persistedVersion }) {
+        if (synchronized(lock) { version.get() > persisted.get().version }) {
             flushNow()
-            synchronized(writeLock) { lastWriteFailure }?.let { throw it }
+            synchronized(writeLock) { persisted.get().failure }?.let { throw it }
         }
         return dropped
     }
@@ -174,7 +169,6 @@ public class EconomicsStore(
     /** Buckets inside the retention window, oldest first. */
     public fun read(): List<EconomicsBucket> {
         val (ordered, dropped) = synchronized(lock) {
-            loadUnderLock()
             val dropped = trimUnderLock()
             buckets.values.sortedBy { it.hour } to dropped
         }
@@ -203,14 +197,13 @@ public class EconomicsStore(
      */
     public fun backfill(hours: List<EconomicsBucket>): List<EconomicsBucket> {
         val (snapshot, v) = synchronized(lock) {
-            loadUnderLock()
             hours.forEach { hour -> buckets.putIfAbsent(hour.hour, hour) }
             trimUnderLock()
             val ordered = buckets.values.sortedBy { it.hour }
             buckets.clear()
             ordered.forEach { buckets[it.hour] = it }
-            version += 1
-            ordered to version
+            version.incrementAndGet()
+            ordered to version.get()
         }
         persist(snapshot, v)
         return snapshot
@@ -220,8 +213,7 @@ public class EconomicsStore(
      *  nothing has touched yet writes back the hours on disk rather than an empty list over them. */
     public fun flushNow() {
         val (snapshot, v) = synchronized(lock) {
-            loadUnderLock()
-            buckets.values.sortedBy { it.hour } to version
+            buckets.values.sortedBy { it.hour } to version.get()
         }
         persist(snapshot, v)
     }
@@ -230,26 +222,18 @@ public class EconomicsStore(
 
     private val lock = Any()
     private val writeLock = Any()
-    private val hours = HourReader()
-    private val buckets = LinkedHashMap<Long, EconomicsBucket>()
-    private var loaded = false
-    private var version = 0L
+    private val codec = EconomicsCodec()
 
-    @Volatile
-    private var persistedVersion = -1L
+    // Materialized once, only under lock. A flush before the first turn must still preserve existing history.
+    private val buckets by lazy(LazyThreadSafetyMode.NONE) { readFromDisk().associateByTo(LinkedHashMap()) { it.hour } }
+    private val version = AtomicLong()
     private val writeScheduled = AtomicBoolean(false)
 
-    /** Guarded by [writeLock]: why the last write failed, or null when it landed. The flush retries itself,
-     *  so only the first failure of a streak is logged, and a write that lands ends the streak. */
-    private var lastWriteFailure: Throwable? = null
+    /** Published together after each write. A failed flush leaves the last durable version intact. */
+    private data class WriteResult(val version: Long = -1L, val failure: Throwable? = null)
 
-    private val unreadable = UnreadableFile(file, clock, log)
-
-    private fun loadUnderLock() {
-        if (loaded) return
-        loaded = true
-        readFromDisk().forEach { buckets[it.hour] = it }
-    }
+    private val persisted = AtomicReference(WriteResult())
+    private val unreadable = UnreadableFileGuard(file, clock, log)
 
     // A window that keeps everything trims nothing: the null cutoff is the whole of `forever`, and
     // the hours stay exactly as they are rather than being compared against an invented horizon.
@@ -263,7 +247,7 @@ public class EconomicsStore(
     private fun trimUnderLock(): Boolean {
         val cutoffMs = kept.now().cutoffMs(clock()) ?: return false
         if (dropHoursEndingBefore(cutoffMs) == 0) return false
-        version += 1
+        version.incrementAndGet()
         return true
     }
 
@@ -289,7 +273,7 @@ public class EconomicsStore(
     // OVERWROTE the hourly history without a trace. It then said so and still overwrote it, so a sudo run
     // that left the file root-owned would lose the whole window at the next turn (audit, Nov 9, 2026). Now
     // the file is marked, and the first write sets it aside ([UnreadableFile]) before it writes a new one.
-    // Cold path: loadUnderLock runs this once per instance.
+    // Cold path: the lazy bucket map reads once per instance.
     private fun readFromDisk(): List<EconomicsBucket> = Cancellables.runCatchingCancellable {
         val size = Files.size(file)
         if (size > MAX_FILE_BYTES) {
@@ -301,7 +285,7 @@ public class EconomicsStore(
             emptyList()
         } else {
             json.parseToJsonElement(Files.readString(file)).jsonArray
-                .mapNotNull { (it as? JsonObject)?.let(hours::bucketFrom) }
+                .mapNotNull { (it as? JsonObject)?.let(codec::bucketFrom) }
         }
     }.getOrElse { failure ->
         val genuinelyAbsent = failure is java.nio.file.NoSuchFileException &&
@@ -317,150 +301,36 @@ public class EconomicsStore(
     }
 
     internal fun flushScheduled() {
-        val (snapshot, v) = synchronized(lock) { buckets.values.sortedBy { it.hour } to version }
+        val (snapshot, v) = synchronized(lock) { buckets.values.sortedBy { it.hour } to version.get() }
         persist(snapshot, v)
         writeScheduled.set(false)
-        if (synchronized(lock) { version > persistedVersion }) {
+        if (synchronized(lock) { version.get() > persisted.get().version }) {
             CoalescedFlush.scheduleCoalesced(ECONOMICS_FLUSH_DELAY_MS, writeScheduled, file) { flushScheduled() }
         }
     }
 
     private fun persist(snapshot: List<EconomicsBucket>, v: Long) {
         synchronized(writeLock) {
-            if (v <= persistedVersion) return
-            val encoded = JsonWire.string(buildJsonArray { snapshot.forEach { add(hours.encode(it)) } }) + "\n"
+            val previous = persisted.get()
+            if (v <= previous.version) return
+            val encoded = JsonWire.string(buildJsonArray { snapshot.forEach { add(codec.encode(it)) } }) + "\n"
             Cancellables.runCatchingCancellable {
                 unreadable.keepAside()
                 SecureFile.writeAtomic0600(file, encoded)
             }.fold(
                 onSuccess = {
-                    persistedVersion = v
-                    lastWriteFailure = null
+                    persisted.set(WriteResult(v))
                 },
                 onFailure = { failure ->
-                    if (lastWriteFailure == null) {
+                    if (previous.failure == null) {
                         log(
                             "[economics] $file could not be written (${SafeFailureText.render(failure)}); the " +
                                 "hours stay in memory and the next flush tries again, so a restart before one " +
                                 "lands loses them\n",
                         )
                     }
-                    lastWriteFailure = failure
+                    persisted.set(previous.copy(failure = failure))
                 },
-            )
-        }
-    }
-
-    /**
-     * The file the load could not read (unreadable, corrupt or past the cap): history this store cannot see, so
-     * the first write moves it to a sibling rather than replacing it, ConfigService's rule for a file it cannot
-     * read (unknown state is not overwritten). Its own class for the same detekt ceiling as [HourReader].
-     */
-    private class UnreadableFile(private val file: Path, private val clock: WallClock, private val log: LogSink) {
-        /** Set by the load; cleared once the file is aside or gone. */
-        @Volatile
-        var found = false
-
-        /** Under the store's write lock, before a write. A move that fails throws, so the write it guards does not
-         *  happen; the hours stay in memory and the next flush tries both again. A file already gone has nothing
-         *  left to keep. */
-        fun keepAside() {
-            if (!found) return
-            val aside = file.resolveSibling("${file.fileName}.unreadable-${clock()}")
-            if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
-                try {
-                    Files.move(file, aside)
-                    log("[economics] the unreadable $file is kept as $aside; a new file takes its place\n")
-                } catch (failure: java.nio.file.NoSuchFileException) {
-                    HandledFailures.record("economics_store.keep_aside", failure, LogSink {})
-                }
-            }
-            found = false
-        }
-    }
-
-    /** The file's shape, read and written. Its own class so the store keeps room under detekt's per-class
-     *  function ceiling for the behaviour that is the store's, rather than for three field reads. */
-    private class HourReader {
-        /** One hour as the file holds it: the writing side of [bucketFrom]. */
-        fun encode(b: EconomicsBucket): JsonObject = buildJsonObject {
-            put("hour", b.hour)
-            put("turns", b.turns)
-            put("local_steps", b.localSteps)
-            put("unreported_usage_turns", b.counts.unreportedUsageTurns)
-            put("in_tokens", b.inTokens)
-            put("cached_tokens", b.cachedTokens)
-            put("cache_write_tokens", b.cacheWriteTokens)
-            put("out_tokens", b.outTokens)
-            put("req_bytes", b.reqBytes)
-            put("upstream_req_bytes", b.upstreamBytes)
-            put("tools_eager", b.toolsEager)
-            put("tools_deferred", b.toolsDeferred)
-            put("deferral_turns", b.deferralTurns)
-            put("rate_limited", b.rateLimited)
-            put("cost_usd", b.costUsd) // null writes JSON null: "not priced then"
-            put("unpriced_turns", b.unpricedTurns)
-            put("failed_turns", b.cost.failedTurns) // null writes JSON null: not counted then
-            put("plan_turns", b.cost.planTurns) // null writes JSON null: never split
-            put("plan_value_usd", b.cost.planValueUsd)
-            put("plan_unpriced_turns", b.cost.planUnpricedTurns)
-        }
-
-        /** One numeric field, or null when absent or unparseable. A MEMBER taking the object as its
-         *  first parameter rather than the extension the original wrote: the receiver is kotlinx's,
-         *  so the compliant spelling puts it in the signature (kt-no-extension-functions). */
-        fun long(o: JsonObject, key: String): Long? = (o[key] as? JsonPrimitive)?.content?.toLongOrNull()
-
-        /** An absent or garbage numeric field reads as 0 rather than dropping the whole hour: a
-         *  partially-written row should still contribute the counters it does carry. `hour` is the
-         *  one exception: without it the row cannot be placed, so [bucketFrom] returns null. */
-        fun longOr(o: JsonObject, key: String): Long = long(o, key) ?: 0L
-
-        fun bucketFrom(o: JsonObject): EconomicsBucket? {
-            val hour = long(o, "hour") ?: return null
-            return EconomicsBucket(
-                hour = hour,
-                counts = EconomicsTurnCounts(
-                    longOr(o, "turns"),
-                    longOr(o, "local_steps"),
-                    longOr(o, "unreported_usage_turns"),
-                ),
-                tokens = BucketTokens(
-                    inTokens = longOr(o, "in_tokens"),
-                    cachedTokens = longOr(o, "cached_tokens"),
-                    // THE MIGRATION, and it is deliberately the absent-field default rather than a version
-                    // stamp: every economics.json written before V4-86 carries no `cache_write_tokens` key,
-                    // and [longOr] reads an absent key as 0, which is the TRUE historical value, because
-                    // no cache-write counter existed to sum. A file-format version would have to map the
-                    // old shape to exactly this, so the version field would carry no information. Pinned by
-                    // EconomicsStoreTest's old-shape arm, which loads a hand-written 11-key row.
-                    cacheWriteTokens = longOr(o, "cache_write_tokens"),
-                    outTokens = longOr(o, "out_tokens"),
-                ),
-                bytes = BucketBytes(
-                    reqBytes = longOr(o, "req_bytes"),
-                    upstreamBytes = longOr(o, "upstream_req_bytes"),
-                ),
-                tools = BucketTools(
-                    toolsEager = longOr(o, "tools_eager"),
-                    toolsDeferred = longOr(o, "tools_deferred"),
-                    deferralTurns = longOr(o, "deferral_turns"),
-                ),
-                rateLimited = longOr(o, "rate_limited"),
-                cost = BucketCost(
-                    // V4-221: an hour written before the field has no `cost_usd` key and reads NULL, not
-                    // priced then, which is the true historical value; JSON null (an hour that stayed
-                    // unpriceable) reads null too.
-                    costUsd = (o["cost_usd"] as? JsonPrimitive)?.content?.toDoubleOrNull(),
-                    unpricedTurns = longOr(o, "unpriced_turns"),
-                    // Oct 12: an hour written before the field has no key and reads NULL, never zero.
-                    failedTurns = long(o, "failed_turns"),
-                    // Oct 11: an hour written before the split has no `plan_turns` key and reads NULL, never zero: its
-                    // cost above mixes plan and key requests, which is the true historical value.
-                    planTurns = long(o, "plan_turns"),
-                    planValueUsd = (o["plan_value_usd"] as? JsonPrimitive)?.content?.toDoubleOrNull(),
-                    planUnpricedTurns = long(o, "plan_unpriced_turns"),
-                ),
             )
         }
     }

@@ -16,11 +16,13 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.cli.server.ServerLogin
+import splice.app.LifecycleWiring
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.topology.RemoteConfig
 import splice.core.util.EnvReader
+import splice.share.command.RemoteCommand
+import splice.share.command.ServerLogin
 import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -102,7 +104,7 @@ class ServerRemoteCliTest {
     }
 
     private fun remote(vararg args: String): Said = captured { out, err ->
-        runBlocking { RemoteCommand(out, err, env).run(args.toList()) }
+        runBlocking { RemoteCommand(out, err, env) { LifecycleWiring.restart() }.run(args.toList()) }
     }
 
     private fun captured(run: (TerminalOutput, TerminalOutput) -> Int): Said {
@@ -146,6 +148,16 @@ class ServerRemoteCliTest {
         assertEquals(offered.associateWith { RemoteConfig("$server/$it") }, remotes)
         offered.forEach { assertTrue(linked(it), "$it is not linked\n$added") }
         assertFalse(KEY in config.readText(), "splice.toml holds the key")
+    }
+
+    @Test
+    fun `an alias on a whole team profile never silently installs the original commands`() {
+        laptop()
+        login(KEY)
+        val added = remote("add", server, "--as", "claude-remote")
+        assertEquals(1, added.code, added.toString())
+        assertTrue("$server/<command> --as claude-remote" in added.toString(), added.toString())
+        assertTrue(remotes.isEmpty())
     }
 
     @Test

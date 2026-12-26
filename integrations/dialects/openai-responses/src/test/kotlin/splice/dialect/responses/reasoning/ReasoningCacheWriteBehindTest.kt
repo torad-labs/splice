@@ -25,8 +25,6 @@ import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicParse
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.TurnOutcome
-import splice.core.util.JsonlForce
-import splice.core.util.JsonlSink
 import splice.core.util.LogSink
 import splice.dialect.responses.ReasoningContinuity
 import splice.dialect.responses.ReasoningSettings
@@ -42,6 +40,8 @@ import splice.dialect.responses.request.ResponsesRequestBuilder
 import splice.dialect.responses.request.ResponsesStableIds
 import splice.dialect.responses.stream.ConversationSummaryParts
 import splice.dialect.responses.tools.ToolSurfaceLatch
+import splice.storage.io.JsonlForce
+import splice.storage.io.JsonlSink
 import splice.upstream.TurnSignals
 import splice.upstream.sse.WireSink
 import java.nio.channels.FileChannel

@@ -20,7 +20,22 @@ export async function boundedBody(response: Response, limit: number): Promise<Ui
   } catch (error) { await reader.cancel(); throw error; }
   return Buffer.concat(chunks);
 }
-export async function control(desk: OwnedDesk, path: string, options: { method?: 'GET' | 'POST'; body?: object; limit?: number; timeout_ms?: number } = {}) {
+// Summary admission failures use either an error envelope or a coverage issue.
+// Only these server-defined classifications may cross into a benchmark receipt.
+const busyCodes = ['memory_busy', 'query_busy', 'request_reducer_memory_busy', 'evidence_memory_busy', 'evidence_query_busy'];
+function summaryRefusal(bytes: Uint8Array): string {
+  let body;
+  try { body = JSON.parse(new TextDecoder().decode(bytes)); }
+  catch (error) { if (error instanceof SyntaxError) return ''; throw error; }
+  if (body?.status !== 'busy') return '';
+  const issues = body.coverage?.issues;
+  const code = busyCodes.find(c => body.error?.code === c || (Array.isArray(issues) && issues.some(i => i?.code === c)));
+  return code ? '_' + code : '';
+}
+
+export async function control(desk: OwnedDesk, path: string, options: {
+  method?: 'GET' | 'POST'; body?: object; limit?: number; timeout_ms?: number; diagnoseSummary?: boolean;
+} = {}) {
   loopback(desk.controlBase);
   if (!/^\/api\/perf\/[a-z0-9_/?=&.%:-]+$/i.test(path) || path.includes('..') || path.length > 2048) throw new Error('control_path_invalid');
   await desk.assertIdentity();
@@ -30,7 +45,10 @@ export async function control(desk: OwnedDesk, path: string, options: { method?:
   });
   const bytes = await boundedBody(response, options.limit ?? 1024 * 1024);
   await desk.assertIdentity();
-  if (!response.ok) throw new Error(`control_http_${response.status}`);
+  if (!response.ok) {
+    const reason = options.diagnoseSummary && response.status === 409 ? summaryRefusal(bytes) : '';
+    throw new Error(`control_http_${response.status}${reason}`);
+  }
   return { value: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as Record<string, any>, bytes: bytes.byteLength, elapsed_ms: performance.now() - start };
 }
 export const finite = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) ? value : null;

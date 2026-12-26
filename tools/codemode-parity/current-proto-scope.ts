@@ -53,6 +53,15 @@ export function generatedProtoSymbols(files: ScopeFile[], moduleName: (file:stri
       for(const [path,entry]of [...result])if(entry.selectors.some(item=>item.path===schema.path))for(let parts=path.split("::").slice(0,-1);parts.length>prefix.split("::").length;parts=parts.slice(0,-1))for(const id of entry.schema)put(parts.join("::"),id);
     }
   }
+  // A module may take the same package from a second build system: #[cfg(F)] pub use generated::pkg::path::*, beside
+  // #[cfg(not(F))] include_proto!("pkg.path"). Only that exact pair, for one package, names the same messages twice.
+  for(const module of files.filter(file=>/tonic::include_proto!\s*\(/.test(file.source))){
+    const prefix=moduleName(module.path),own=module.source.match(/#\[cfg\(not\((\w+)\)\)\]\s*tonic::include_proto!\s*\(\s*"([^"]+)"\s*\)/);if(!prefix||!own)continue;
+    const other=[...module.source.matchAll(/#\[cfg\((\w+)\)\]\s*pub\s+use\s+(\w+)::([\w:]+)::\*\s*;/g)].filter(match=>match[1]===own[1]&&match[3]===own[2]!.replaceAll(".","::"));
+    if(other.length!==1)continue;
+    const twin=`${prefix}::${other[0]![2]}::${other[0]![3]}`;
+    for(const [path,entry]of [...result])if(path.startsWith(prefix+"::")&&entry.selectors.some(item=>item.path===module.path))result.set(twin+path.slice(prefix.length),entry);
+  }
   for(const value of result.values())value.schema.sort();
   return result;
 }

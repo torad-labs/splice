@@ -8,9 +8,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import splice.app.sources.observability.PerfAggregateStore
-import splice.app.sources.observability.PerfEvidenceFileSource
-import splice.core.config.StatePaths
 import splice.core.perf.observation.PerfAggregatePoint
 import splice.core.perf.observation.PerfAggregateSnapshot
 import splice.core.perf.observation.PerfCoverage
@@ -22,13 +19,16 @@ import splice.core.perf.observation.PerfObservation
 import splice.core.perf.observation.PerfScope
 import splice.core.perf.observation.PerfSinkStatus
 import splice.core.perf.observation.PerfStamp
-import splice.core.util.AsyncFileIo
 import splice.core.util.ElapsedClock
 import splice.core.util.EnvReader
 import splice.core.util.MonoClock
-import splice.core.util.SecureFile
 import splice.core.util.WallClock
 import splice.head.perf.RequestEvidenceFiles
+import splice.storage.config.StatePaths
+import splice.storage.io.AsyncFileIo
+import splice.storage.io.SecureFile
+import splice.usage.testing.AggregateFixture
+import splice.usage.testing.EvidenceFixture
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -67,7 +67,7 @@ object BenchmarkFixtureSeed {
         var now = until - WEEK_MS
         val clock = WallClock { now }
         val elapsed = ElapsedClock { now }
-        PerfAggregateStore(paths.perfAggregatesDir, identity, clock).use { aggregate ->
+        AggregateFixture(paths.perfAggregatesDir, identity, clock).use { aggregate ->
             check(aggregate.openWriter())
             RequestEvidenceFiles(paths.perfEvidenceDir, clock = clock, elapsed = elapsed).use { evidence ->
                 check(evidence.startCoverage(HEAD, identity.bootId))
@@ -105,7 +105,7 @@ object BenchmarkFixtureSeed {
                 check(evidence.stopCoverage(HEAD))
                 val lastIndex = (WEEK_MS / MINUTE_MS).toInt() - 1
                 awaitCoverage(paths, evidence, aggregate, lastIndex, "final_coverage")
-                check(PerfEvidenceFileSource(paths.perfEvidenceDir, clock).settledUntilMs(HEAD) == until)
+                check(EvidenceFixture(paths.perfEvidenceDir, clock).source.settledUntilMs(HEAD) == until)
             }
             check(aggregate.status().let { it.failed == 0L && it.dropped == 0L && it.pending == 0L })
         }
@@ -114,7 +114,7 @@ object BenchmarkFixtureSeed {
     private fun awaitCoverage(
         paths: StatePaths,
         evidence: RequestEvidenceFiles,
-        aggregate: PerfAggregateStore,
+        aggregate: AggregateFixture,
         index: Int,
         stage: String,
     ) {
@@ -222,7 +222,7 @@ object BenchmarkFixtureSeed {
             putJsonArray("producer_classes") {
                 listOf(
                     BenchmarkFixtureSeed::class.java,
-                    PerfAggregateStore::class.java,
+                    splice.usage.testing.aggregateWriterClass,
                     RequestEvidenceFiles::class.java,
                 ).forEach { type ->
                     val bytes = checkNotNull(

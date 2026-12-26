@@ -5,16 +5,16 @@
 // on Nov 30, 2026 status listed 11 heads and missed a provider the gateway served 9 models from.
 package splice.daemonclient.gateway
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import splice.core.head.RateLimitHealth
+import splice.core.json.SpliceJson
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.daemonclient.ControlPlaneClient
-import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HeadRuntime
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
 
@@ -34,6 +34,8 @@ public data class GatewayProvider(
     /** The key the daemon keeps its books under, which its /health readings and logins name it by; null when left
      *  out. */
     public val booksKey: String? = null,
+    /** Each request field its turns ran without because splice does not know it, to how many turns that was. */
+    public val leftOutFields: Map<String, Long> = emptyMap(),
 ) {
     public val served: Boolean get() = leftOut == null
 
@@ -47,7 +49,7 @@ public data class GatewayLineup(
     public val providers: List<GatewayProvider>,
     public val unbuilt: Map<String, String> = emptyMap(),
     /** Each served provider's error counters since the daemon started it, by provider key. */
-    public val health: Map<String, DaemonProbe.HeadRuntime> = emptyMap(),
+    public val health: Map<String, HeadRuntime> = emptyMap(),
 ) {
     public val served: List<GatewayProvider> get() = providers.filter { it.served }
 
@@ -91,7 +93,7 @@ public class LoopbackGateway : GatewaySource {
 
 /** The body of GET /api/gateway, read into a [GatewayLineup]. */
 public class GatewayLineupJson {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** The lineup in [body], or null when it is not that route's answer. */
     public fun parse(body: String): GatewayLineup? {
@@ -123,15 +125,22 @@ public class GatewayLineupJson {
             servedModels = JsonScalars.int(row, "served_count") ?: 0,
             quotaNote = detail.takeIf { status == QUOTA_FULL },
             booksKey = JsonScalars.str(row, "books_key"),
+            leftOutFields = leftOutFields(row),
         )
     }
 
+    private fun leftOutFields(row: JsonObject): Map<String, Long> =
+        (row["left_out_fields"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().mapNotNull { entry ->
+            val field = JsonScalars.str(entry, "field") ?: return@mapNotNull null
+            JsonScalars.long(entry, "turns")?.let { field to it }
+        }.toMap()
+
     /** A provider's `health`, written under the names a head's /api/heads entry uses. */
-    private fun health(key: String, health: JsonObject): DaemonProbe.HeadRuntime {
+    private fun health(key: String, health: JsonObject): HeadRuntime {
         val providerTurns = JsonScalars.long(health, "provider_rate_limit_turns")?.takeIf { it >= 0 }
         val heldTurns = JsonScalars.long(health, "cooldown_held_turns")?.takeIf { it >= 0 }
         val rates = if (providerTurns == null || heldTurns == null) null else RateLimitHealth(providerTurns, heldTurns)
-        return DaemonProbe.HeadRuntime(
+        return HeadRuntime(
             key = key,
             localOriginErrors = JsonScalars.long(health, "localOriginErrors") ?: 0L,
             providerErrors = JsonScalars.long(health, "providerErrors") ?: 0L,

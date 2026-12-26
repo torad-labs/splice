@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNotSame
-import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -21,15 +20,14 @@ import splice.accounts.pool.HeadAccountAskSource
 import splice.accounts.pool.HeadAccountPinSource
 import splice.accounts.pool.HeadAccountPoolSource
 import splice.app.TokenUrlRefreshCall
-import splice.app.auth.SignInPlanner
+import splice.app.head.books.QuotaPollSeams
+import splice.app.head.books.StartQuotaPoller
 import splice.app.provider.ClaudeAccountWiring
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ProviderAssembly
 import splice.app.provider.ProviderBuild
 import splice.app.provider.UpstreamFaultPlan
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
+import splice.auth.SignInPlanner
 import splice.core.failure.AccountBlock
 import splice.core.failure.OwnerStep
 import splice.core.model.ModelCatalog
@@ -41,6 +39,7 @@ import splice.core.topology.Dialect
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
+import splice.core.topology.gateway.GatewayProviderRoute
 import splice.core.turn.WatchdogBudget
 import splice.core.usage.PlanLimit
 import splice.core.usage.QuotaSnapshot
@@ -50,6 +49,9 @@ import splice.core.util.LogSink
 import splice.models.roster.DeclaredHead
 import splice.models.roster.DeclaredHeads
 import splice.oauth.OAuthAccountFiles
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.upstream.credentials.AccountPool
 import splice.upstream.credentials.Selection
 import java.nio.file.Files
@@ -57,21 +59,33 @@ import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
 
 class ManagedHeadFactoryBooksTest {
-    private data class Rig(val factory: ManagedHeadFactory, val assembly: ProviderAssembly)
+    private class Rig(
+        val factory: ManagedHeadFactory,
+        val assembly: ProviderAssembly,
+        private val inputs: HeadBuildInputs,
+    ) {
+        fun gatewayFor(ctx: ProviderBuild): ProviderBuild {
+            val provider = ctx.head.provider
+            val route = GatewayProviderRoute(provider, ctx.providerCfg.copy(models = ctx.catalog.models))
+            return inputs.gatewayContext(provider, route, "providers.$provider")
+        }
+    }
 
     @Test
-    fun `a head and a runtime for the same provider are answered with the same books`(@TempDir tmp: Path) = runTest {
+    fun `a same-key head shows the gateway's usage and quota`(@TempDir tmp: Path) = runTest {
         val statePaths = StatePaths(baseOverride = tmp.resolve("same"))
         val rig = rig(statePaths, backgroundScope)
         val ctx = build(statePaths, key = "codex", provider = "codex")
-        rig.factory.assembleHead(ctx, controlPort = 3098)
+        val managed = rig.factory.assembleHead(ctx, controlPort = 3098)
+        val route = rig.factory.assembleRoute(rig.gatewayFor(ctx), layer = "providers.codex")
 
-        val head = rig.factory.booksOf(ctx, rig.assembly.buildProvider(ctx))
-        val runtime = rig.factory.booksOf(ctx, rig.assembly.buildProvider(ctx))
+        route.books.stores.usageStore.appendOutputTokens(123L)
+        val reset = System.currentTimeMillis() / 1_000L + 3_600L
+        route.books.quota.primary.record(QuotaSnapshot(null, QuotaWindow(73.0, reset, 604_800L), "plus"))
 
-        assertSame(head, runtime, "one identity, one set of books")
-        assertSame(head.stores.usageStore, runtime.stores.usageStore)
-        assertSame(head.quota.primary, runtime.quota.primary)
+        val usage = managed.sources.usage.snapshot()
+        assertEquals(123L, usage.outputTokens5h)
+        assertEquals(73, usage.quota?.sevenDay?.usedPct)
     }
 
     @Test
@@ -82,7 +96,7 @@ class ManagedHeadFactoryBooksTest {
         val rig = rig(statePaths, backgroundScope)
         val ctx = build(statePaths, key = "codex", provider = "codex")
         rig.factory.assembleHead(ctx, controlPort = 3098)
-        val unrelated = ctx.copy(head = ctx.head.copy(provider = "openrouter"))
+        val unrelated = ctx.copy(head = ctx.listener.copy(provider = "openrouter"))
 
         val refused = assertThrows<IllegalStateException> {
             rig.factory.booksOf(unrelated, rig.assembly.buildProvider(unrelated))
@@ -120,7 +134,7 @@ class ManagedHeadFactoryBooksTest {
 
         val rig = rig(statePaths, backgroundScope)
         val headCtx = build(statePaths, key = "claudex", provider = "codex", quotaPoll = "auto")
-        val routeCtx = build(statePaths, key = "codex", provider = "codex", quotaPoll = "auto")
+        val routeCtx = rig.gatewayFor(headCtx)
 
         val managed = rig.factory.assembleHead(headCtx, controlPort = 3098)
         val route = rig.factory.assembleRoute(routeCtx, layer = "providers.codex")
@@ -157,7 +171,7 @@ class ManagedHeadFactoryBooksTest {
         val declared = DeclaredHeads { mapOf("claude" to DeclaredHead("anthropic", emptyList())) }
         val rig = rig(statePaths, backgroundScope, declared = declared)
         val headCtx = claudeBuild(statePaths, key = "claude")
-        val routeCtx = claudeBuild(statePaths, key = "anthropic")
+        val routeCtx = rig.gatewayFor(headCtx)
 
         val managed = rig.factory.assembleHead(headCtx, controlPort = 3098)
         val route = rig.factory.assembleRoute(routeCtx, layer = "providers.anthropic")
@@ -277,6 +291,7 @@ class ManagedHeadFactoryBooksTest {
         val config = ConfigService(statePaths)
         val mgmtKey = MgmtKey(statePaths)
         val signInPlanner = SignInPlanner()
+        val inputs = HeadBuildInputs(config, signInPlanner)
         val assembly = ProviderAssembly(
             statePaths,
             scope,
@@ -292,12 +307,12 @@ class ManagedHeadFactoryBooksTest {
                 topology = Topology(),
                 signInPlanner = signInPlanner,
                 mgmtKey = mgmtKey,
-                buildInputs = HeadBuildInputs(config, signInPlanner),
+                buildInputs = inputs,
             ),
             log = log,
             quotaSeams = QuotaPollSeams(scope, log, startQuotaPoller = StartQuotaPoller { _, _, _, _ -> null }),
         )
-        return Rig(factory, assembly)
+        return Rig(factory, assembly, inputs)
     }
 
     private fun build(

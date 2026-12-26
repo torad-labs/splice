@@ -22,6 +22,12 @@ public object CodeModeJson {
         }
     }
 
+    /** A RawValue's text must be one whole JSON value before serde_json reads it as a Value. */
+    internal fun raw(source: String): JsonElement {
+        read(source) { it.ignoreRawValue() }
+        return parse(source)
+    }
+
     /** Derived visitors share the Value reader while retaining their source field types. */
     public fun <T> read(source: String, visitor: CodeModeJsonVisitor<T>): T {
         val reader = CodeModeArgumentJson(source)
@@ -46,7 +52,7 @@ public object CodeModeJson {
     }
 
     private fun unsignedNumber(value: kotlinx.serialization.json.JsonPrimitive): Boolean =
-        value.content.toBigIntegerOrNull()?.let {
+        value.content.takeUnless { it == NEGATIVE_ZERO }?.toBigIntegerOrNull()?.let {
             it.signum() >= 0 && it <= splice.upstream.codemode.CodeModeUnsigned.maximum
         } == true
 }

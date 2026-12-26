@@ -28,11 +28,7 @@ public data class AnthropicTurnBody(
     /** The session the body names: `metadata.user_id` is itself a JSON string holding `device_id`,
      *  `account_uuid` and `session_id`. Null when the body carries none or the string is not that. */
     val sessionId: String?
-        get() {
-            val text = JsonScalars.str((raw["metadata"] as? JsonObject)?.get("user_id")) ?: return null
-            val ids = JsonScalars.objectOrNull(lenientJson, text)
-            return JsonScalars.str(ids, "session_id")?.takeIf(String::isNotBlank)
-        }
+        get() = AnthropicParse.sessionId(raw)
 
     /** custom-provider (cp-output): this body asking for at most [cap] output tokens: the smaller of what it asked and
      *  [cap], or [cap] when it named none; itself when [cap] is null or it already asked no more. Both views move
@@ -51,10 +47,16 @@ private const val MAX_TOKENS_KEY = "max_tokens"
  *  FACTORY for [AnthropicTurnBody] over a raw request string, so it cannot be a member of the type
  *  it builds. Same name, same lenient config, same parsing semantics — the dialects' exact contract. */
 public object AnthropicParse {
-
-    public fun parseAnthropicBody(text: String): AnthropicTurnBody {
-        val raw = lenientJson.parseToJsonElement(text).jsonObject
-        val typed = lenientJson.decodeFromJsonElement(AnthropicRequest.serializer(), raw)
-        return AnthropicTurnBody(raw = raw, typed = typed)
+    public fun sessionId(raw: JsonObject): String? {
+        val text = JsonScalars.str((raw["metadata"] as? JsonObject)?.get("user_id")) ?: return null
+        val ids = JsonScalars.objectOrNull(lenientJson, text)
+        return JsonScalars.str(ids, "session_id")?.takeIf(String::isNotBlank)
     }
+
+    public fun parseAnthropicBody(text: String): AnthropicTurnBody =
+        fromRaw(lenientJson.parseToJsonElement(text).jsonObject)
+
+    /** The two views of a body already parsed to [raw]. */
+    public fun fromRaw(raw: JsonObject): AnthropicTurnBody =
+        AnthropicTurnBody(raw = raw, typed = lenientJson.decodeFromJsonElement(AnthropicRequest.serializer(), raw))
 }

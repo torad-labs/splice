@@ -158,6 +158,37 @@ describe("splice.torad.ai's website", () => {
     expect(gone).toEqual([]);
   });
 
+  test("the open-source page offers installation and source without a sales pitch", () => {
+    expect(words(page)).not.toMatch(/contact sales/i);
+    expect(page).toContain('href="#setup">Install Splice');
+    expect(page).toContain('href="https://github.com/torad-labs/splice/blob/main/docs/wiki/team-server-mode.md"');
+  });
+
+  test("personal and hosted paths explain account limits and routing before the tour", () => {
+    const choices = /<nav [^>]*aria-label="Ways to use Splice"[^>]*>[^]*?<\/nav>/.exec(page)?.[0] ?? "";
+    for (const id of ["same-setup", "server", "trust"]) expect(choices).toContain('href="#' + id + '"');
+    expect(words(choices)).toMatch(/personal subscription/i);
+    expect(words(choices)).toMatch(/provider API keys/i);
+    expect(words(choices)).toMatch(/ban/i);
+    expect(words(choices)).toMatch(/prompts.*server/i);
+    expect(words(bands(page).get("more")!)).not.toContain("and on a team server");
+  });
+
+  test("the compact Menu links directly to Splice decisions as well as other products", () => {
+    const menu = page.split('id="fr-chapters"')[1]?.split("</nav>")[0] ?? "";
+    for (const id of ["apps", "server", "trust", "fit", "setup", "questions"]) {
+      expect(menu).toContain('href="#' + id + '"');
+      expect(page).toContain('id="' + id + '"');
+    }
+    expect(menu).toContain('href="https://torad.ai/seatd"');
+  });
+
+  test("the model picker explains both the billing label and the illustrated amount", () => {
+    const picker = words(bands(page).get("same-setup")!);
+    expect(picker).toMatch(/API Usage Billing.*Anthropic/i);
+    expect(picker).toMatch(/estimate at API rates/i);
+  });
+
   test("every link the page offered before is still on it", () => {
     const hrefs = new Set([...page.matchAll(/\bhref="([^"]*)"/g)].map((m) => m[1]!.replace(/&amp;/g, "&")));
     expect(KEEP.links!.filter((link) => !hrefs.has(link))).toEqual([]);
@@ -297,7 +328,7 @@ describe("splice.torad.ai's website", () => {
     const source = (path: string) => readFileSync(join(REPO, path), "utf8");
     const port = /SHARE_DEFAULT_PORT: Int = (\d+)/.exec(source("core/src/main/kotlin/splice/core/topology/LanShareConfig.kt"))?.[1];
     expect(port).toBeDefined();
-    const one = `splice remote add http://tower.lan:${port}`;
+    const one = `splice remote add http://tower.lan:${port} --as claude-remote`;
     const text = words(band);
     expect(["splice share on", one, "splice remote", "splice share off"].filter((s) => !text.includes(s))).toEqual([]);
     // A machine shares its door alone: an address per command, a login or a list of models is gone from the band.
@@ -307,12 +338,12 @@ describe("splice.torad.ai's website", () => {
     expect(page).toContain('href="#share"');
     // A usage string is one constant, written as one literal or as several joined with `+` where a line would run long.
     const verbs = (path: string, name: string) => {
-      const literals = new RegExp(`${name} =((?:\\s*\\+?\\s*"[^"]*")+)`).exec(source(path))![1]!;
+      const literals = new RegExp(`${name}(?:: String)? =((?:\\s*\\+?\\s*"[^"]*")+)`).exec(source(path))![1]!;
       const usage = [...literals.matchAll(/"([^"]*)"/g)].map((m) => m[1]!).join("");
       return usage.split(" | ").map((p) => p.trim().replace(/^\[|\]$/g, "").split(/\s+/)[0]!);
     };
-    const share = verbs("app/src/main/kotlin/splice/app/cli/share/ShareCommand.kt", "SHARE_USAGE");
-    const remote = verbs("app/src/main/kotlin/splice/app/cli/share/RemoteCommand.kt", "REMOTE_USAGE");
+    const share = verbs("features/share/src/main/kotlin/splice/share/command/ShareCommand.kt", "SHARE_USAGE");
+    const remote = verbs("features/share/src/main/kotlin/splice/share/command/RemoteCommand.kt", "REMOTE_USAGE");
     const all = words(page);
     const unknown = [
       ...[...all.matchAll(/\bsplice share (\w+)/g)].map((m) => m[1]!).filter((v) => !share.includes(v)).map((v) => `splice share ${v}`),
@@ -352,11 +383,16 @@ describe("splice.torad.ai's website", () => {
 
   // The product parts are pictures of the console with made-up data, so their Allow, Save or preset buttons do nothing
   // here. A visitor's Tab key never lands on one: every button and field on the page does something (copies, picks
-  // a theme, opens the menu, plays or closes the film), switches a tab or step, or is drawn only and out of the focus
+  // a theme, opens the menu, replays a session, plays or closes the film), switches a tab or step, or is drawn only and out of the focus
   // order.
   test("every button and field on the page does something, or is drawn only and skipped by the Tab key", () => {
     expect(page).toContain("<main");
-    const acts = /\bdata-(copy|theme-choice|menu|film|film-close)\b/;
+    const acts = /\bdata-(copy|theme-choice|menu|film|film-close|replay)\b/;
+    const sessions = bands(page).get("sessions") ?? "";
+    expect(sessions).toContain("data-replay");
+    for (const action of ["list", "read", "stop", "resume"]) {
+      expect(sessions).toContain(`splice session ${action}`);
+    }
     const dead: string[] = [];
     for (const m of page.matchAll(/<(button|input|select|textarea)\b([^>]*)>/g)) {
       const [tag, kind, attrs] = [m[0], m[1]!, m[2]!];

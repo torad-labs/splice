@@ -1,0 +1,18 @@
+id: kt-no-cancellable-in-watch-loop
+valid:
+  - |
+    while (ticker.awaitTick(1000L)) {
+        Cancellables.runCatchingBestEffort { check() }.onFailure { log(it) }
+    }
+  - 'Cancellables.runCatchingCancellable { Files.readString(path) }'
+invalid:
+  - |
+    while (ticker.awaitTick(1000L)) {
+        Cancellables.runCatchingCancellable { check() }.onFailure { log(it) }
+    }
+  - |
+    while (ticker.awaitTick(5000L)) {
+        items.forEach { item ->
+            Cancellables.runCatchingCancellable { item.publish() }.onFailure { log(it) }
+        }
+    }

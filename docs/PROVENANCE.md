@@ -160,14 +160,14 @@ modules at revision `pre-public-port-baseline`. Regenerate with:
 | 27 | features/turns/src/main/kotlin/splice/head/compact/Compact.kt |
 | 28 | features/turns/src/main/kotlin/splice/head/HeadServer.kt |
 | 29 | features/turns/src/main/kotlin/splice/head/pipeline/TurnPipeline.kt |
-| 30 | features/turns/src/main/kotlin/splice/head/reasoning/Mirror.kt |
+| 30 | features/turns/src/main/kotlin/splice/head/Mirror.kt |
 | 31 | features/turns/src/main/kotlin/splice/head/usage/UsageHud.kt |
 | 32 | features/turns/src/main/kotlin/splice/head/wire/SseEmitter.kt |
 | 33 | features/turns/src/testFixtures/kotlin/splice/head/MockChatGptUpstream.kt |
 | 34 | features/turns/src/test/kotlin/splice/head/compact/CompactTest.kt |
 | 35 | features/turns/src/test/kotlin/splice/head/HeadServerIntegrationTest.kt |
 | 36 | features/turns/src/test/kotlin/splice/head/ScenarioIntegrationTest.kt |
-| 37 | features/turns/src/test/kotlin/splice/head/reasoning/ReplayMirrorTest.kt |
+| 37 | features/turns/src/test/kotlin/splice/head/ReplayMirrorTest.kt |
 | 38 | features/turns/src/test/kotlin/splice/head/wire/SseEmitterTest.kt |
 | 39 | features/turns/src/test/kotlin/splice/head/usage/UsageTest.kt |
 | 40 | integrations/providers/codex/src/main/kotlin/splice/provider/codex/auth/CodexAuthProvider.kt |

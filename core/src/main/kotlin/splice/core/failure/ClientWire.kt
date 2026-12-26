@@ -220,10 +220,11 @@ private object Kept {
     private fun refusalStatus(why: Decline): Int? = when (why) {
         is Decline.TooLarge, is Decline.Unfit -> HttpStatus.CONTENT_TOO_LARGE
         Decline.ReadTimeout -> HttpStatus.REQUEST_TIMEOUT
+        is Decline.ToolPolicyDisallowed -> HttpStatus.BAD_REQUEST
         Decline.NoSharedLogin, Decline.HeapBusy, is Decline.UpstreamsFull, is Decline.Budget, is Decline.Preflight,
         is Decline.BadBody, is Decline.UnknownModel, is Decline.ModelUnavailable, Decline.ForeignHost,
         Decline.BadLocalKey, Decline.NotLaunched,
-        is Decline.SpliceKeyAsLogin, Decline.LivenessProbe, is Decline.Untranslatable,
+        is Decline.SpliceKeyAsLogin, Decline.LivenessProbe, is Decline.Untranslatable, is Decline.UnknownFields,
         is Decline.CapabilityRefused, is Decline.CapabilityFailed, is Decline.ModeRefused,
         -> null
     }
@@ -231,12 +232,13 @@ private object Kept {
     /** x-should-retry false where a re-send of the same bytes meets the same refusal: the compaction preflight's size
      *  bound, which the client answers by compacting. */
     private fun refusalRetry(why: Decline): Boolean? = when (why) {
-        is Decline.Preflight -> false
+        is Decline.Preflight, is Decline.ToolPolicyDisallowed -> false
         Decline.NoSharedLogin, is Decline.TooLarge, is Decline.Unfit, Decline.HeapBusy, is Decline.UpstreamsFull,
         is Decline.Budget, is Decline.BadBody, Decline.ReadTimeout, is Decline.UnknownModel,
         is Decline.ModelUnavailable, Decline.ForeignHost, Decline.BadLocalKey, Decline.NotLaunched,
         is Decline.SpliceKeyAsLogin, Decline.LivenessProbe,
-        is Decline.Untranslatable, is Decline.CapabilityRefused, is Decline.CapabilityFailed, is Decline.ModeRefused,
+        is Decline.Untranslatable, is Decline.UnknownFields, is Decline.CapabilityRefused,
+        is Decline.CapabilityFailed, is Decline.ModeRefused,
         -> null
     }
 
@@ -317,7 +319,7 @@ private object OwnTypes {
         is Decline.TooLarge, is Decline.Unfit, is Decline.Preflight, is Decline.BadBody, Decline.ReadTimeout,
         is Decline.UnknownModel, Decline.LivenessProbe, is Decline.Untranslatable, is Decline.Budget,
         Decline.ForeignHost, Decline.NoSharedLogin, is Decline.CapabilityRefused, is Decline.CapabilityFailed,
-        is Decline.ModeRefused,
+        is Decline.ModeRefused, is Decline.ToolPolicyDisallowed, is Decline.UnknownFields,
         -> ErrorType.INVALID_REQUEST
     }
 }

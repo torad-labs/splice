@@ -228,7 +228,7 @@ async function handle(req: Request, server: Bun.Server<undefined>): Promise<Resp
   if (scen === "ratelimit") {
     return jsonResponse(429, obj([["error", obj([["message", "Rate limit reached for requests"], ["type", "rate_limit_error"], ["code", "rate_limit_exceeded"]])]]));
   }
-  if (scen === "listagents") {
+  if (scen === "listagents" || scen === "project") {
     const messages = objGet(reqObj, "messages");
     const results = (Array.isArray(messages) ? messages : []).filter(
       (m): m is PyObj => isPyObj(m) && objGet(m, "role") === "tool",
@@ -244,6 +244,11 @@ async function handle(req: Request, server: Bun.Server<undefined>): Promise<Resp
         const name = isPyObj(fn) ? objGet(fn, "name") : null;
         return typeof name === "string" ? name : null;
       });
+    if (scen === "project") {
+      const probe = /PROBE:(mcp__project_[a-z0-9_]+__[a-z0-9_]+)/.exec(raw)?.[1];
+      if (probe && offered.includes(probe)) return toolCall(model, stream, "project_call", probe, "{}");
+      return reply(model, stream, ["OFFERED: " + offered.filter(n => n?.startsWith("mcp__project_")).sort().join(",")]);
+    }
     if (offered.includes("ListAgents")) {
       return toolCall(model, stream, "call_la1", "ListAgents", "{}");
     }

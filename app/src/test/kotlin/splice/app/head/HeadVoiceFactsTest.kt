@@ -53,9 +53,9 @@ class HeadVoiceFactsTest {
 
     @Test
     fun `a model server on this machine is local and names no provider`() {
-        val bonsai = facts.of("bonsai", provider(API_KEY_WIRE, "http://127.0.0.1:8099/v1"))
-        assertTrue(bonsai.local)
-        assertNull(bonsai.providerName)
+        val boreal = facts.of("boreal", provider(API_KEY_WIRE, "http://127.0.0.1:8099/v1"))
+        assertTrue(boreal.local)
+        assertNull(boreal.providerName)
         val marked = facts.of("openrouter", provider(API_KEY_WIRE, "http://127.0.0.1:31990/api/v1").copy(local = true))
         assertTrue(marked.local, "the operator's own word that a server is on this machine")
     }
@@ -67,7 +67,7 @@ class HeadVoiceFactsTest {
         assertFalse(corp.local)
         val tunnel = provider(API_KEY_WIRE, "http://127.0.0.1:8100/v1")
             .copy(discovery = ModelDiscoveryConfig(family = "vast"))
-        val rented = facts.of("bonsai-vast", tunnel)
+        val rented = facts.of("boreal-vast", tunnel)
         assertNull(rented.providerName, "a family the operator wrote is a colour, not a company to pay")
         assertFalse(rented.local, "the operator said this server is a rented GPU, not this machine")
     }

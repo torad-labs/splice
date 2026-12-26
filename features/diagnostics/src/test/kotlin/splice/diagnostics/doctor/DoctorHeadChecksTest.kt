@@ -7,7 +7,9 @@ package splice.diagnostics.doctor
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HealthHeads
+import splice.daemonclient.HealthProbe
+import splice.daemonclient.HealthView
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.daemonclient.gateway.GatewayRead
@@ -16,8 +18,8 @@ class DoctorHeadChecksTest {
 
     private val checks = DoctorHeadChecks(DoctorRuntime())
 
-    private val running = DaemonProbe.HealthProbe.Up(
-        HealthView(version = "0.4.0", heads = DaemonProbe.HealthHeads(total = 2, ready = 1, failed = 1)),
+    private val running = HealthProbe.Up(
+        HealthView(version = "0.4.0", heads = HealthHeads(total = 2, ready = 1, failed = 1)),
     )
 
     private fun gatewayOn(read: GatewayRead) = DaemonSnapshot(port = 1, probe = running, gateway = read)
@@ -54,17 +56,39 @@ class DoctorHeadChecksTest {
     }
 
     @Test
-    fun `a gateway that serves no provider is not set up yet`() {
+    fun `a provider whose turns ran without a field is a warning naming it, and any other draws no row`() {
+        val lineup = GatewayLineup(
+            listOf(
+                GatewayProvider("codex", servedModels = 3, leftOutFields = mapOf("tone" to 12L, "seed" to 1L)),
+                GatewayProvider("deepseek", servedModels = 1),
+            ),
+        )
+        val rows = checks.gatewayChecks(gatewayOn(GatewayRead.Read(lineup)))
+
+        val codex = rows.single { it.name == "provider codex" }
+        assertEquals(CheckStatus.WARN, codex.status, "the turns ran, so the report does not fail")
+        assertTrue("without `tone` (12 turns), `seed` (1 turn): " in codex.detail, codex.detail)
+        assertTrue(
+            "leaveOutUnknownFields = \"false\" under [providers.codex.overrides] and run `splice restart`" in
+                codex.detail,
+            codex.detail,
+        )
+        assertEquals("splice upgrade", codex.fix)
+        assertTrue(rows.none { it.name == "provider deepseek" }, rows.toString())
+    }
+
+    @Test
+    fun `a configured provider without models needs diagnosis not another setup`() {
         val lineup = GatewayLineup(listOf(GatewayProvider("kimi", leftOut = "it is signed out")))
         val summary = checks.gatewayChecks(gatewayOn(GatewayRead.Read(lineup))).single { it.name == "gateway" }
         assertEquals(CheckStatus.INFO, summary.status)
-        assertEquals("not set up yet: the gateway serves no provider", summary.detail)
-        assertEquals("splice setup", summary.fix)
+        assertEquals("no local models available; check provider details", summary.detail)
+        assertEquals("splice status", summary.fix)
     }
 
     @Test
     fun `what the gateway serves is unknown while the daemon is stopped, and when it cannot be read`() {
-        val stopped = checks.gatewayChecks(DaemonSnapshot(port = 1, probe = DaemonProbe.HealthProbe.Down)).single()
+        val stopped = checks.gatewayChecks(DaemonSnapshot(port = 1, probe = HealthProbe.Down)).single()
         assertEquals(CheckStatus.INFO, stopped.status)
         assertEquals("unknown: daemon stopped", stopped.detail)
 

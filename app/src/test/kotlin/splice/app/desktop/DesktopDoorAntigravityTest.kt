@@ -1,14 +1,17 @@
 package splice.app.desktop
 
+import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
-import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.netty.Netty
+import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
@@ -16,44 +19,86 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.desktop.catalog.CatalogBuild
-import splice.app.desktop.catalog.CatalogFile
-import splice.app.desktop.catalog.DesktopProviders
-import splice.app.desktop.catalog.PublishedCatalog
-import splice.app.desktop.catalog.SelectorAliases
-import splice.app.desktop.lane.TerminalDoor
-import splice.app.desktop.record.DesktopKey
-import splice.app.desktop.record.DesktopRecords
-import splice.app.provider.AntigravityProvider
+import splice.app.provider.AntigravityJoin
 import splice.app.provider.ServingProviders
 import splice.core.client.AGENT_HEADER
 import splice.core.client.SESSION_HEADER
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
-import splice.core.install.seatdPipeRepository
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
-import splice.core.speed.SessionSpeeds
 import splice.core.topology.Topology
 import splice.core.util.LogSink
-import splice.provider.antigravity.door.AntigravityDoorEngine
+import splice.desktop.DesktopCaller
+import splice.desktop.DesktopDoor
+import splice.desktop.catalog.CatalogFile
+import splice.desktop.catalog.DesktopProviders
+import splice.desktop.catalog.PublishedCatalog
+import splice.desktop.catalog.SelectorAliases
+import splice.desktop.lane.TerminalDoor
+import splice.desktop.record.DesktopKey
+import splice.desktop.record.DesktopRecords
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
+import splice.storage.speed.SessionSpeeds
+import splice.upstream.Waiter
+import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardWatchEventKinds.ENTRY_CREATE
+import java.util.concurrent.TimeUnit
 
 class DesktopDoorAntigravityTest {
     @TempDir
     lateinit var tempDir: Path
 
     @Test
-    fun `Desktop Chat routes claude-antigravity through agy while CLI and terminal are refused`() =
+    fun `closing the connection during a quiet reply cancels the ACP prompt`() =
+        UserHome.within(tempDir.resolve("disconnect")) {
+            runBlocking {
+                buildHarness().use { harness ->
+                    harness.providers.publish()
+                    val server = embeddedServer(Netty, host = "127.0.0.1", port = 0) {
+                        routing { post("/door/v1/messages") { harness.door.messages(call) } }
+                    }
+                    server.start(wait = false)
+                    try {
+                        val port = server.engine.resolvedConnectors().single().port
+                        disconnectAfterText(port, harness.desktopKey.get())
+                    } finally {
+                        server.stop(0, 0)
+                    }
+                }
+            }
+        }
+
+    private fun disconnectAfterText(port: Int, key: String) {
+        val signals = Files.createDirectory(tempDir.resolve("signals"))
+        val body = """{"model":"claude-antigravity--gem-4-neon","max_tokens":128,"stream":true,""" +
+            """"messages":[{"role":"user","content":"hold-open"}]}"""
+        signals.fileSystem.newWatchService().use { events ->
+            signals.register(events, ENTRY_CREATE)
+            Socket("127.0.0.1", port).use { socket ->
+                socket.soTimeout = 15_000
+                val request = "POST /door/v1/messages HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n" +
+                    "Authorization: Bearer $key\r\nContent-Type: application/json\r\n" +
+                    "Content-Length: ${body.length}\r\n\r\n$body"
+                socket.getOutputStream().write(request.toByteArray())
+                val lines = socket.getInputStream().bufferedReader().lineSequence()
+                assertTrue(lines.any { "Hello from Gemini 4 Neon" in it })
+            }
+            assertTrue(events.poll(10, TimeUnit.SECONDS) != null, "agent did not receive session/cancel")
+            assertTrue(Files.exists(signals.resolve("cancelled")))
+        }
+    }
+
+    @Test
+    fun `Desktop Chat and its Code host loop reach agy while terminal callers cannot`() =
         UserHome.within(tempDir.resolve("home")) {
             testApplication {
-                val harness = buildHarness()
+                val harness = buildHarness(delayedInstall = true)
                 harness.providers.publish()
                 routing {
                     post("/door/v1/messages") { harness.door.messages(call) }
@@ -82,13 +127,28 @@ class DesktopDoorAntigravityTest {
                     assertEquals(HttpStatusCode.OK, countRes.status)
                     assertTrue(countRes.bodyAsText().contains("input_tokens"))
 
-                    val cliRes = client.post("/door/v1/messages") {
-                        header(HttpHeaders.Authorization, "Bearer ${harness.desktopKey.get()}")
-                        header(HttpHeaders.UserAgent, "claude-cli/2.1.330 (external, cli)")
-                        contentType(ContentType.Application.Json)
-                        setBody(chatBody)
+                    val tools = listOf("Bash", "Read", "Edit").joinToString(",") {
+                        """{"name":"$it","input_schema":{"type":"object"}}"""
                     }
-                    assertCompanionRefusal(cliRes)
+                    val hostBody = """{"tools":[$tools],${chatBody.drop(1)}"""
+                    suspend fun hostPost(path: String, key: String) = client.post("/door/v1/messages$path") {
+                        header(HttpHeaders.Authorization, "Bearer $key")
+                        header(HttpHeaders.UserAgent, "claude-cli/2.1.358 (external, cli)")
+                        header("x-app", "cli")
+                        header(SESSION_HEADER, "desktop-project")
+                        contentType(ContentType.Application.Json)
+                        setBody(hostBody)
+                    }
+
+                    val key = harness.desktopKey.get()
+                    val counted = hostPost("/count_tokens", key)
+                    assertEquals(HttpStatusCode.OK, counted.status)
+                    assertTrue("input_tokens" in counted.bodyAsText())
+                    val reply = hostPost("", key)
+                    assertEquals(HttpStatusCode.OK, reply.status)
+                    val events = reply.bodyAsText()
+                    assertTrue("Hello from Gemini 4 Neon" in events && "event: message_stop" in events, events)
+                    assertEquals(HttpStatusCode.BadRequest, hostPost("/count_tokens", harness.termToken).status)
 
                     val termRes = client.post("/door/v1/messages") {
                         header(HttpHeaders.Authorization, "Bearer ${harness.termToken}")
@@ -143,42 +203,118 @@ class DesktopDoorAntigravityTest {
             }
         }
 
-    private suspend fun assertCompanionRefusal(response: HttpResponse) {
-        assertEquals(HttpStatusCode.BadRequest, response.status)
-        assertEquals("application/json", response.headers[HttpHeaders.ContentType]?.substringBefore(';'))
-        val refusal = response.bodyAsText()
-        listOf(
-            "invalid_request_error",
-            "claude-antigravity--gem-4-neon",
-            "seatd",
-            "open-source",
-            seatdPipeRepository,
-            "splice setup --update",
-            "splice desktop on",
-        ).forEach { assertTrue(it in refusal, refusal) }
+    @Test
+    fun `refresh keeps Gemini through an unavailable install and reads the replacement`() =
+        UserHome.within(tempDir.resolve("home-refresh")) {
+            testApplication {
+                val harness = buildHarness()
+                harness.use {
+                    it.providers.publish()
+                    routing { get("/door/v1/models") { harness.door.models(call) } }
+                    suspend fun listing(): String = client.get("/door/v1/models") {
+                        header(HttpHeaders.Authorization, "Bearer ${harness.desktopKey.get()}")
+                    }.bodyAsText()
+
+                    assertTrue("claude-antigravity--gem-4-neon" in listing())
+                    val script = tempDir.resolve("test-agent")
+                    val parked = Files.move(script, tempDir.resolve("old-agy"))
+                    harness.refresh()
+                    assertTrue("claude-antigravity--gem-4-neon" in listing())
+                    Files.writeString(script, Files.readString(parked).replace("gemini-4-neon", "gemini-4-flash"))
+                    assertTrue(script.toFile().setExecutable(true))
+                    harness.refresh()
+                    val refreshed = listing()
+                    assertTrue("claude-antigravity--gem-4-flash" in refreshed, refreshed)
+                }
+            }
+        }
+
+    @Test
+    fun `a cold start keeps the roster through auth required and rejoins after unlock`() =
+        UserHome.within(tempDir.resolve("home-cold")) {
+            testApplication {
+                buildHarness().close()
+                val script = tempDir.resolve("test-agent")
+                val signedIn = Files.readString(script)
+                signOut(script)
+                val log = StringBuilder()
+                val config = ConfigService(StatePaths(baseOverride = tempDir.resolve("state")))
+                val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+                val join = AntigravityJoin(
+                    config,
+                    LogSink { log.append(it) },
+                    waiter = Waiter { wait ->
+                        if (wait > 0) Files.writeString(script, signedIn.replace("gemini-4-neon", "gemini-4-flash"))
+                    },
+                    command = listOf(script.toString(), "acp"),
+                )
+                try {
+                    join.restore(scope)
+                    assertEquals("gemini-4-neon", join().single().catalog.models.single().id)
+                    assertTrue(join.join(scope), log.toString())
+                    assertTrue("auth_required" in log && "keeping last known models" in log, log.toString())
+                    assertEquals("gemini-4-flash", join().single().catalog.models.single().id)
+                } finally {
+                    join.close()
+                    scope.cancel()
+                }
+            }
+        }
+
+    @Test
+    fun `a chat turn of a signed-out agy says the command that signs it in`() =
+        UserHome.within(tempDir.resolve("home-signed-out")) {
+            testApplication {
+                buildHarness().use { harness ->
+                    harness.providers.publish()
+                    routing { post("/door/v1/messages") { harness.door.messages(call) } }
+                    signOut(tempDir.resolve("test-agent"))
+
+                    val reply = client.post("/door/v1/messages") {
+                        header(HttpHeaders.Authorization, "Bearer ${harness.desktopKey.get()}")
+                        contentType(ContentType.Application.Json)
+                        setBody(
+                            """{"model":"claude-antigravity--gem-4-neon","max_tokens":128,""" +
+                                """"stream":true,"messages":[{"role":"user","content":"hi"}]}""",
+                        )
+                    }.bodyAsText()
+
+                    assertTrue("Run agy acp --login, then send the message again." in reply, reply)
+                }
+            }
+        }
+
+    /** Makes the agy at [script] answer the handshake as one signed in to no Google account does. */
+    private fun signOut(script: Path) {
+        Files.writeString(
+            script,
+            "#!/bin/sh\nread -r line\necho '{\"jsonrpc\":\"2.0\",\"id\":1," +
+                "\"error\":{\"code\":-32000,\"message\":\"Authentication required\"}}'\n",
+        )
     }
 
-    private suspend fun buildHarness(): Harness {
-        val script = writeFakeAgy()
+    private suspend fun buildHarness(delayedInstall: Boolean = false): Harness {
+        val script = tempDir.resolve("test-agent")
+        if (!delayedInstall) writeFakeAgy(script)
         val log = LogSink {}
         val statePaths = StatePaths(baseOverride = tempDir.resolve("state"))
         val desktopKey = DesktopKey(statePaths.desktopKeyFile, log)
         val records = DesktopRecords(statePaths.desktopFile, log).also { r ->
             r.update { it.copy(on = true) }
         }
-        val catalog = ModelCatalog(
-            discoveryPrefix = "claude-antigravity--",
-            pinnedModel = "gemini-4-neon",
-            models = listOf(ModelEntry("gemini-4-neon", "Gemini 4 Neon", contextWindow = 1_048_576L)),
-            defaultContextWindow = 1_048_576L,
-        )
         val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val engine = AntigravityDoorEngine(engineScope, Dispatchers.IO, log, agy = listOf(script.toString()))
-        val provider = AntigravityProvider(catalog, ConfigService(statePaths), engine)
-        val published = PublishedCatalog(CatalogBuild(), CatalogFile(statePaths.modelCatalogFile, log), Dispatchers.IO)
+        val provider = AntigravityJoin(
+            ConfigService(statePaths),
+            log,
+            waiter = Waiter { delay -> if (delay > 0 && delayedInstall) writeFakeAgy(script) },
+            command = listOf(script.toString(), "acp"),
+        )
+        val serving = ServingProviders { emptyList() }
+        assertTrue(provider.join(engineScope), "Gemini did not join after startup")
+        val published = PublishedCatalog(CatalogFile(statePaths.modelCatalogFile, log), Dispatchers.IO)
         val providers = DesktopProviders(
-            serving = ServingProviders { emptyList() },
-            desktopOnly = ServingProviders { listOf(provider) },
+            serving = serving,
+            desktopOnly = provider,
             aliases = SelectorAliases(emptyList()),
             published = published,
         )
@@ -192,16 +328,16 @@ class DesktopDoorAntigravityTest {
             providers = providers,
             sessionSpeeds = speeds,
         )
-        return Harness(door, providers, desktopKey, termToken, speeds, engine, engineScope)
+        return Harness(door, providers, desktopKey, termToken, speeds, provider, engineScope)
     }
 
-    private fun writeFakeAgy(): Path {
-        val script = tempDir.resolve("fake-agy.sh")
+    private fun writeFakeAgy(script: Path) {
         Files.writeString(
             script,
             """
             #!/usr/bin/env bash
             set -euo pipefail
+            [[ "$1" == acp ]]
             while IFS= read -r line; do
               if [[ "${'$'}line" == *'"method":"initialize"'* ]]; then
                 id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
@@ -209,19 +345,24 @@ class DesktopDoorAntigravityTest {
               elif [[ "${'$'}line" == *'"method":"session/new"'* ]]; then
                 id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
                 echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"sessionId\":\"sess-door\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gemini-4-neon\",\"options\":[{\"value\":\"gemini-4-neon\",\"name\":\"Gemini 4 Neon\"}]}]}}"
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-door","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}'
+              elif [[ "${'$'}line" == *'"method":"session/cancel"'* ]]; then
+                : > "$tempDir/signals/cancelled"
+              elif [[ "${'$'}line" == *'"method":"session/close"'* ]]; then
+                echo '{"jsonrpc":"2.0","id":3,"result":{}}'
               elif [[ "${'$'}line" == *'"method":"session/set_config_option"'* ]]; then
                 id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
                 echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{}}"
               elif [[ "${'$'}line" == *'"method":"session/prompt"'* ]]; then
                 id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
                 echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-door\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"Hello from Gemini 4 Neon\"}}}}"
+                if [[ "${'$'}line" == *hold-open* ]]; then continue; fi
                 echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":8,\"outputTokens\":6}}}"
               fi
             done
             """.trimIndent() + "\n",
         )
-        script.toFile().setExecutable(true)
-        return script
+        assertTrue(script.toFile().setExecutable(true))
     }
 
     private class Harness(
@@ -230,11 +371,15 @@ class DesktopDoorAntigravityTest {
         val desktopKey: DesktopKey,
         val termToken: String,
         val speeds: SessionSpeeds,
-        private val engine: AntigravityDoorEngine,
+        private val provider: AntigravityJoin,
         private val scope: CoroutineScope,
     ) : AutoCloseable {
+        suspend fun refresh() {
+            if (provider.refresh(scope)) providers.publish()
+        }
+
         override fun close() {
-            engine.close()
+            provider.close()
             scope.cancel()
         }
     }

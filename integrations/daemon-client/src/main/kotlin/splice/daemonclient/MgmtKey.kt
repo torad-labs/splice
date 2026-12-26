@@ -8,6 +8,7 @@ import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
 import splice.topology.TopologyStatePaths
 import java.nio.file.Files
+import java.nio.file.Path
 
 /** DR-174: the mgmt-key file as a reader actually found it — the same three-way distinction
  *  DoctorTopology already draws for splice.toml, applied to the credential beside it.
@@ -44,10 +45,10 @@ public class MgmtKeyFile {
      *  positive evidence of absence, and an empty file is treated as absent because MgmtKey.ensure
      *  writes the key and the path exists only once minted — a zero-byte file is a half-written
      *  mint, not a permissions problem. */
-    public fun read(envReader: EnvReader): MgmtKeyRead {
-        // V4-109: the daemon mints the key under its RESOLVED state dir, so a CLI reader resolves it
-        // the same way; StatePaths(envReader) alone ignored [daemon].state_dir.
-        val path = TopologyStatePaths(envReader).current().mgmtKeyFile
+    public fun read(envReader: EnvReader): MgmtKeyRead = read(TopologyStatePaths(envReader).current().mgmtKeyFile)
+
+    /** Restart has already selected the installation and must not redirect its key on a later TOML edit. */
+    public fun read(path: Path): MgmtKeyRead {
         val attempt = Cancellables.runCatchingCancellable { Files.readString(path).trim() }
         val failure = attempt.exceptionOrNull()
         if (failure != null) {

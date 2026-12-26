@@ -5,9 +5,11 @@ plugins {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":integrations-storage"))
     implementation(project(":integrations-upstream"))
     implementation(project(":integrations-dialects-openai-responses"))
-    implementation(project(":integrations-dialects-openai-chat"))
+    implementation(project(":integrations-providers-openai-structured-output"))
+    testImplementation(project(":integrations-dialects-openai-chat"))
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.ktor.client.cio)
     testImplementation(project(":features-turns"))

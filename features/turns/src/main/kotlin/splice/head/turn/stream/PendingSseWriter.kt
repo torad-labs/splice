@@ -7,8 +7,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import splice.core.perf.TurnPerf
 import splice.core.util.ElapsedClock
+import splice.head.live.LiveReply
 import splice.head.wire.ClientChannel
-import splice.head.wire.DeltaShape
+import splice.head.wire.DeltaFacts
 import splice.head.wire.FrameRecording
 import splice.head.wire.ImmediateSseWriter
 import splice.head.wire.StatusGate
@@ -25,6 +26,7 @@ internal class PendingSseWriter(
     trace: TurnTrace?,
     recording: FrameRecording?,
     private val choice: CompletableDeferred<PendingSse.Decision>,
+    live: LiveReply?,
 ) {
     private enum class Kind { MODEL, PROGRESS, RAW }
     private data class Frame(val text: String, val kind: Kind)
@@ -37,7 +39,7 @@ internal class PendingSseWriter(
     @Volatile private var writer: Writer? = null
 
     val channel = ClientChannel(
-        coalesced = ImmediateSseWriter(
+        writer = ImmediateSseWriter(
             writeRaw = { text ->
                 val out = synchronized(lock) {
                     writer.also { if (it == null) staged += Frame(text, Kind.RAW) }
@@ -60,6 +62,7 @@ internal class PendingSseWriter(
         clientGone = AtomicBoolean(false),
         recording = recording,
         trace = trace,
+        live = live,
         statusGate = object : StatusGate {
             override fun open() {
                 choice.complete(PendingSse.Decision.Stream)
@@ -80,10 +83,10 @@ internal class PendingSseWriter(
         }
     }
 
-    /** [shape] is the delta shape its writer handed over, or null for a frame the channel reads itself. */
-    suspend fun writeModel(frame: String, shape: DeltaShape? = null) {
+    /** [facts] is the delta metadata its writer handed over, or null for a frame the channel reads itself. */
+    suspend fun writeModel(frame: String, facts: DeltaFacts? = null) {
         attached.await()
-        channel.writeMutex.withLock { channel.timedClientWrite(frame, perf, clock, shape) }
+        channel.writeMutex.withLock { channel.timedClientWrite(frame, perf, clock, facts) }
     }
 
     suspend fun writeProgress(frame: String) {

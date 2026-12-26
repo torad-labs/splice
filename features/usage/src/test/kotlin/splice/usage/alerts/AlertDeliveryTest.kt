@@ -99,8 +99,8 @@ class AlertDeliveryTest {
             ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { silent ->
                 val store = AlertStore(tmp.resolve("alerts.json"))
                 store.replace(AlertSettings(webhookUrl = "http://127.0.0.1:${silent.localPort}/hook/s3cr3t-T0KEN"))
-                HttpClient(Java) { install(HttpTimeout) { requestTimeoutMillis = 300 } }.use { client ->
-                    AlertDelivery(store, { logged.complete(it) }, this, client).budgetReached("h", "x")
+                WebhookClient(HttpClient(Java) { install(HttpTimeout) { requestTimeoutMillis = 300 } }).use { webhook ->
+                    AlertDelivery(store, { logged.complete(it) }, this, webhook).budgetReached("h", "x")
                     val line = withTimeout(DELIVERY_WAIT_MS) { logged.await() }
 
                     assertFalse("s3cr3t-T0KEN" in line || "/hook" in line, "no part of the path is logged: $line")

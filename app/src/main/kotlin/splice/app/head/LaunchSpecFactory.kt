@@ -4,16 +4,12 @@
 // entry for the per-head CLAUDE_CONFIG_DIR literal ("~/.claude-$key") is re-pointed at this file.
 package splice.app.head
 
-import splice.app.auth.SignInPlanner
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ProviderBuild
+import splice.auth.SignInPlanner
 import splice.client.ClaudePolicy
 import splice.client.login.LoginOutcomeFile
-import splice.core.config.HeadConfigDirs
-import splice.core.config.MgmtKey
 import splice.core.config.SpliceConfig
-import splice.core.config.StatePaths
-import splice.core.config.TurnKey
 import splice.core.config.UserHome
 import splice.core.topology.Topology
 import splice.launch.GatewayBearer
@@ -24,6 +20,9 @@ import splice.launch.LaunchModels
 import splice.launch.LaunchSignIn
 import splice.launch.LaunchSpec
 import splice.launch.ModelTiers
+import splice.storage.config.HeadConfigDirs
+import splice.storage.config.MgmtKey
+import splice.storage.config.TurnKey
 import java.nio.file.Path
 
 /** A session starts at high when nothing sets its head's effort (Oct 28, 2026: the default effort is high). */
@@ -56,7 +55,7 @@ internal class LaunchSpecFactory(
         forwardClientAuth: Boolean,
     ): LaunchSpec {
         val key = ctx.key
-        val head = ctx.head
+        val head = ctx.listener
         val providerCfg = ctx.providerCfg
         val configDir = configDirOf(key, head.claude.configDir)
         val signIn = signInPlanner.signInPlan(providerCfg, head, key)
@@ -88,7 +87,7 @@ internal class LaunchSpecFactory(
                 tokenCapture = signIn.tokenCapture,
                 // The receipt path MUST match what LoginCommand writes (same StatePaths, same head
                 // key), or a detached sign-in reports into a file nothing reads.
-                loginOutcomeFile = LoginOutcomeFile.pathFor(StatePaths().stateDir, key).toString(),
+                loginOutcomeFile = LoginOutcomeFile.pathFor(buildInputs.statePaths.stateDir, key).toString(),
                 headKey = key,
                 advertiseKeySetup = signIn.tokenCapture != null,
             ),

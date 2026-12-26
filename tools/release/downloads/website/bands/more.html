@@ -1,13 +1,33 @@
-<section class="pg-band" id="more" aria-labelledby="mo-h">
-<div class="pg-in pg-split pg-words" data-reveal>
-<div class="pg-head"><h2 class="pg-h2" id="mo-h"><span id="limits"></span>Also in it</h2></div>
-<ul class="pg-cards">
-<li class="pg-card"><h3>One model list</h3><p>Every plan you connect shows up in one list, in Claude Code, in Claude Desktop and on a team server. You see the newest models by default, and you can show all of them or only the ones you pick.</p></li>
-<li class="pg-card"><h3>Standing instructions</h3><p>Give a plan or a project its own instructions once, and every session there starts with them.</p></li>
-<li class="pg-card"><h3>Models on your own machine</h3><p>Ollama, LM Studio and vLLM work like any other plan. On Linux with an NVIDIA card, setup offers to put one on your machine for you.</p></li>
-<li class="pg-card"><h3>Your MCP servers, set up once</h3><p>Sessions share one copy of each MCP server, and splice brings in the servers you already set up in Claude Code, Claude Desktop, Antigravity and Codex and keeps those apps in step.</p></li>
-<li class="pg-card"><h3>Skills that know splice</h3><p>Your sessions learn to run splice, message and manage other sessions, and write mods.</p></li>
-<li class="pg-card"><h3>Upgrades you can undo</h3><p>One command installs the latest release, and another puts the one before it back.</p></li>
+<section class="pg-band mo-band" id="more" aria-labelledby="mo-h" data-tone="sunk">
+<div class="pg-in mo-in" data-reveal>
+<div class="mo-grid">
+<div class="mo-lead">
+<h2 class="pg-h2" id="mo-h" data-rise style="--i:1"><span id="limits"></span>Put your own models on the list</h2>
+<p class="pg-line" data-rise style="--i:2">Choose a model on your GPU as easily as one from a provider. Splice connects to Ollama, LM Studio and vLLM. On Linux with an NVIDIA GPU, setup can install a local server for you.</p>
+<div class="pg-fig mo-fig" aria-hidden="true" data-rise style="--i:3"><svg viewBox="0 0 520 300" focusable="false">
+<path class="pg-cab" d="M138 120C170 120 176 120 204 120"/><path class="pg-flow" pathLength="100" style="--c:var(--claude);--d:0s;--t:7s" d="M138 120C170 120 176 120 204 120"/>
+<path class="pg-cab" d="M334 112C366 112 372 54 396 54"/><path class="pg-flow" pathLength="100" style="--c:var(--claude);--d:-1.4s;--t:8s" d="M334 112C366 112 372 54 396 54"/>
+<path class="pg-cab" d="M334 120C362 120 372 102 396 102"/><path class="pg-flow" pathLength="100" style="--c:var(--gpt);--d:-3s;--t:9s" d="M334 120C362 120 372 102 396 102"/>
+<path class="pg-cab" d="M334 128C362 128 372 150 396 150"/><path class="pg-flow" pathLength="100" style="--c:var(--grok);--d:-2s;--t:10s" d="M334 128C362 128 372 150 396 150"/>
+<path class="pg-cab" d="M270 168C270 214 330 214 330 240"/><path class="pg-flow" pathLength="100" style="--c:var(--local);--d:-4s;--t:8s" d="M270 168C270 214 330 214 330 240"/>
+<use href="#pg-m-term" x="12" y="82" width="126" height="80.2"/>
+<use href="#pg-m-router" x="204" y="92" width="130" height="60.7"/>
+<use href="#pg-m-gpu" x="330" y="222" width="160" height="64"/>
+<rect x="396" y="38" width="112" height="32" rx="16"/><circle class="pg-lamp" style="--c:var(--claude);--d:0s" cx="414" cy="54" r="4"/><text class="pg-tag" x="428" y="58">Claude</text>
+<rect x="396" y="86" width="112" height="32" rx="16"/><circle class="pg-lamp" style="--c:var(--gpt);--d:1s" cx="414" cy="102" r="4"/><text class="pg-tag" x="428" y="106">ChatGPT</text>
+<rect x="396" y="134" width="112" height="32" rx="16"/><circle class="pg-lamp" style="--c:var(--grok);--d:2s" cx="414" cy="150" r="4"/><text class="pg-tag" x="428" y="154">Grok</text>
+<circle class="pg-lamp" style="--c:var(--local);--d:.6s" cx="470" cy="236" r="4"/>
+<text class="pg-tag" x="30" y="190">Claude Code</text><text class="pg-tag" x="236" y="176">splice</text><text class="pg-tag" x="332" y="304">Your GPU</text>
+<rect class="pg-caret" x="30" y="108" width="7" height="12"/>
+</svg></div>
+</div>
+<ul class="mo-list" data-stagger>
+<li><span class="mo-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h9"/></svg></span><div><h3>One model list</h3><p>Claude Code and Claude Desktop list your connected models. On a team server, you see the models your key allows. You see the newest models by default, and you can show all of them or only the ones you pick.</p></div></li>
+<li><span class="mo-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/></svg></span><div><h3>Standing instructions</h3><p>Give a plan or a project its own instructions once, and every session there starts with them.</p></div></li>
+<li><span class="mo-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/></svg></span><div><h3>Your MCP servers, set up once</h3><p>Sessions share one copy of each MCP server, and splice brings in the servers you already set up in Claude Code, Claude Desktop, Antigravity and Codex and keeps those apps in step.</p></div></li>
+<li><span class="mo-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.2c.8 4.7 2.5 6.4 7.2 7.2-4.7.8-6.4 2.5-7.2 7.2-.8-4.7-2.5-6.4-7.2-7.2 4.7-.8 6.4-2.5 7.2-7.2z"/></svg></span><div><h3>Skills that know splice</h3><p>Your sessions learn to run splice, message and manage other sessions, and write mods.</p></div></li>
+<li><span class="mo-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></span><div><h3>Upgrades you can undo</h3><p>One command installs the latest release, and another puts the one before it back.</p></div></li>
 </ul>
+</div>
 </div>
 </section>

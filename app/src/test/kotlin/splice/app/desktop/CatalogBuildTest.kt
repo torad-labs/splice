@@ -10,19 +10,23 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.desktop.catalog.CatalogBuild
-import splice.app.desktop.catalog.CatalogFile
-import splice.app.desktop.catalog.CatalogSource
 import splice.core.model.DiscoveredModel
+import splice.core.model.LiveWindows
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.model.ModelListing
 import splice.core.model.ModelRuntimeMetadata
 import splice.core.topology.ChatEffortVocabularyConfig
 import splice.core.util.LogSink
+import splice.desktop.catalog.CatalogFile
+import splice.desktop.testing.DesktopFixtures
+import splice.models.catalog.CatalogBuild
+import splice.models.catalog.CatalogSource
 import java.nio.file.Path
 
 internal class CatalogBuildTest {
+    private val build = CatalogBuild(DesktopFixtures.catalog)
+
     @Test
     fun `a model its provider lists carries that list's name, description and reasoning levels`() {
         val listed = DiscoveredModel(
@@ -40,7 +44,7 @@ internal class CatalogBuildTest {
         val entry = ModelEntry(id = "gpt-6.2-sol", label = "sol", contextWindow = 272_000, listed = listed)
         val catalog = catalogOf(entry)
 
-        val built = CatalogBuild().of(listOf(CatalogSource("codex", catalog)))
+        val built = build.of(listOf(CatalogSource("codex", catalog)))
 
         assertEquals(1, built.models.size)
         val model = built.models.single()
@@ -61,7 +65,7 @@ internal class CatalogBuildTest {
         val entry = ModelEntry(id = "acme-coder", label = "Acme Coder", contextWindow = 128_000)
         val catalog = catalogOf(entry)
 
-        val built = CatalogBuild().of(listOf(CatalogSource("work", catalog)))
+        val built = build.of(listOf(CatalogSource("work", catalog)))
 
         val model = built.models.single()
         assertEquals("Acme Coder", model.label)
@@ -87,11 +91,11 @@ internal class CatalogBuildTest {
             ),
         )
 
-        val served = CatalogBuild().of(listOf(CatalogSource("work", catalogOf(entry)))).models.single()
+        val served = build.of(listOf(CatalogSource("work", catalogOf(entry)))).models.single()
         assertEquals(listOf("low", "medium", "high"), served.reasoningLevels)
         assertEquals("high", served.defaultReasoningLevel)
 
-        val off = CatalogBuild().of(
+        val off = build.of(
             listOf(CatalogSource("work", catalogOf(entry), reasoningEffort = false)),
         ).models.single()
         assertEquals(emptyList<String>(), off.reasoningLevels)
@@ -101,7 +105,7 @@ internal class CatalogBuildTest {
     fun `one of Claude's own models keeps the levels its list names and is given no others`() {
         val entry = ModelEntry(id = "claude-opus-5-5", contextWindow = 200_000)
 
-        val model = CatalogBuild().of(listOf(CatalogSource("claude", catalogOf(entry)))).models.single()
+        val model = build.of(listOf(CatalogSource("claude", catalogOf(entry)))).models.single()
 
         assertEquals(emptyList<String>(), model.reasoningLevels)
     }
@@ -126,7 +130,7 @@ internal class CatalogBuildTest {
             modelPattern = "^GLM-5[.]3-Flash",
         )
 
-        val built = CatalogBuild().of(
+        val built = build.of(
             listOf(CatalogSource("realinfer", catalogOf(entry, other), vocabulary)),
         )
 
@@ -159,7 +163,7 @@ internal class CatalogBuildTest {
             levels = mapOf("low" to "low", "high" to "high", "max" to "max"),
         )
 
-        val built = CatalogBuild().of(listOf(CatalogSource("realinfer", catalogOf(entry), vocabulary)))
+        val built = build.of(listOf(CatalogSource("realinfer", catalogOf(entry), vocabulary)))
 
         val model = built.models.single()
         assertEquals(listOf("low", "medium", "high"), model.reasoningLevels)
@@ -169,7 +173,7 @@ internal class CatalogBuildTest {
     @Test
     fun `explicit reasoning_effort true or endpoint reasons flag publishes default effort levels`() {
         val local = ModelEntry(id = "local-thinker", contextWindow = 128_000)
-        val localBuilt = CatalogBuild().of(
+        val localBuilt = build.of(
             listOf(CatalogSource("local", catalogOf(local), reasoningEffort = true)),
         ).models.single()
         assertEquals(listOf("low", "medium", "high"), localBuilt.reasoningLevels)
@@ -184,7 +188,7 @@ internal class CatalogBuildTest {
                 runtimeMetadata = ModelRuntimeMetadata(listing = ModelListing(reasons = true)),
             ),
         )
-        val routerBuilt = CatalogBuild().of(listOf(CatalogSource("openrouter", catalogOf(openrouter)))).models.single()
+        val routerBuilt = build.of(listOf(CatalogSource("openrouter", catalogOf(openrouter)))).models.single()
         assertEquals(listOf("low", "medium", "high"), routerBuilt.reasoningLevels)
         assertEquals("high", routerBuilt.defaultReasoningLevel)
         assertTrue(routerBuilt.reasons)
@@ -198,20 +202,20 @@ internal class CatalogBuildTest {
             default = "max",
             levels = mapOf("low" to "low", "max" to "max"),
         )
-        val disabled = CatalogBuild().of(
+        val disabled = build.of(
             listOf(CatalogSource("muse", catalog, effortVocabulary = vocabulary, reasoningEffort = false)),
         ).models.single()
         assertEquals(emptyList<String>(), disabled.reasoningLevels)
         assertEquals(null, disabled.defaultReasoningLevel)
         assertEquals(false, disabled.reasons)
 
-        val withVocab = CatalogBuild().of(
+        val withVocab = build.of(
             listOf(CatalogSource("muse", catalog, effortVocabulary = vocabulary)),
         ).models.single()
         assertEquals(listOf("low", "max"), withVocab.reasoningLevels)
         assertEquals("max", withVocab.defaultReasoningLevel)
 
-        val fallback = CatalogBuild().of(listOf(CatalogSource("muse", catalog))).models.single()
+        val fallback = build.of(listOf(CatalogSource("muse", catalog))).models.single()
         assertEquals(listOf("low", "medium", "high"), fallback.reasoningLevels)
         assertEquals("high", fallback.defaultReasoningLevel)
     }
@@ -231,7 +235,7 @@ internal class CatalogBuildTest {
             listed = DiscoveredModel(id = "kimi-for-coding", label = "K2.8 Preview"),
         )
 
-        val models = CatalogBuild().of(listOf(CatalogSource("kimi", catalogOf(raw, current)))).models
+        val models = build.of(listOf(CatalogSource("kimi", catalogOf(raw, current)))).models
 
         assertEquals(listOf("Kimi K3 (256k)", "K2.8 Preview"), models.map { it.label })
     }
@@ -239,24 +243,24 @@ internal class CatalogBuildTest {
     @Test
     fun `a model with no published or configured label gets one readable name in the catalog`() {
         val entry = ModelEntry(id = "grok-4.20-multi-agent", contextWindow = 256_000)
-        val model = CatalogBuild().of(listOf(CatalogSource("xai", catalogOf(entry)))).models.single()
+        val model = build.of(listOf(CatalogSource("xai", catalogOf(entry)))).models.single()
 
         assertEquals("Grok 4.20 Multi Agent", model.label)
     }
 
     @Test
     fun `custom model file names become readable while a configured name is preserved`() {
-        val id = "/models/Inkling-2-Small-e4853745-Q3_K_M-imatrix.gguf"
+        val id = "/models/Inkwell-2-Small-e4853745-Q3_K_M-imatrix.gguf"
         val raw = ModelEntry(id = id, label = id.substringAfterLast('/'), contextWindow = 256_000)
-        val named = raw.copy(label = "Inkling 2 Small (local)")
+        val named = raw.copy(label = "Inkwell 2 Small (local)")
 
         assertEquals(
-            "Inkling 2 Small",
-            CatalogBuild().of(listOf(CatalogSource("local", catalogOf(raw)))).models.single().label,
+            "Inkwell 2 Small",
+            build.of(listOf(CatalogSource("local", catalogOf(raw)))).models.single().label,
         )
         assertEquals(
-            "Inkling 2 Small (local)",
-            CatalogBuild().of(listOf(CatalogSource("local", catalogOf(named)))).models.single().label,
+            "Inkwell 2 Small (local)",
+            build.of(listOf(CatalogSource("local", catalogOf(named)))).models.single().label,
         )
     }
 
@@ -266,7 +270,7 @@ internal class CatalogBuildTest {
         val catalog = catalogOf(*ids.map { ModelEntry(it, contextWindow = 1_000_000) }.toTypedArray())
             .copy(vendorBaseUrl = "https://api.meta.ai/v1")
 
-        val models = CatalogBuild().of(listOf(CatalogSource("muse", catalog))).models
+        val models = build.of(listOf(CatalogSource("muse", catalog))).models
 
         assertEquals(ids, models.map { it.id })
         assertTrue(models.all { it.label.isNotBlank() })
@@ -276,7 +280,7 @@ internal class CatalogBuildTest {
     }
 
     @Test
-    fun `provider and configured details win over the known model catalog and are scoped to the host`() {
+    fun `provider and configured details are read from each listing`() {
         val id = "muse-ember-1.0"
         val entry = ModelEntry(
             id,
@@ -290,18 +294,45 @@ internal class CatalogBuildTest {
             ),
         )
         val catalog = catalogOf(entry).copy(vendorBaseUrl = "https://api.meta.ai/v1")
-        val published = CatalogBuild().of(listOf(CatalogSource("muse", catalog))).models.single()
+        val published = build.of(listOf(CatalogSource("muse", catalog))).models.single()
         assertEquals("Provider Ember", published.label)
         assertEquals("Provider description", published.description)
 
         val configuredCatalog = catalog.copy(models = listOf(entry.copy(listed = null)))
-        val configured = CatalogBuild().of(listOf(CatalogSource("muse", configuredCatalog))).models.single()
+        val configured = build.of(listOf(CatalogSource("muse", configuredCatalog))).models.single()
         assertEquals("My Ember", configured.label)
         assertEquals("Configured description", configured.description)
 
         val other = catalogOf(ModelEntry(id, contextWindow = 1_000_000))
             .copy(vendorBaseUrl = "https://other.example/v1")
-        assertEquals("", CatalogBuild().of(listOf(CatalogSource("other", other))).models.single().description)
+        assertEquals("", build.of(listOf(CatalogSource("other", other))).models.single().description)
+    }
+
+    @Test
+    fun `no cloud host or model spelling injects a description into a bare listing`() {
+        val examples = listOf(
+            AnthropicModelMetadata.ANTHROPIC_HOST to AnthropicModelMetadata.descriptions,
+            GrokModelMetadata.GROK_HOST to GrokModelMetadata.models.mapValues { it.value.listing.description },
+            KimiModelMetadata.KIMI_HOST to KimiModelMetadata.descriptions,
+            MuseModelMetadata.MUSE_HOST to MuseModelMetadata.models.mapValues { it.value.listing.description },
+            DeepSeekModelMetadata.DEEPSEEK_HOST to DeepSeekModelMetadata.descriptions,
+        )
+        for ((host, descriptions) in examples) {
+            val listed = descriptions.map { (id, text) ->
+                val facts = ModelRuntimeMetadata(listing = ModelListing(description = text))
+                ModelEntry(id, contextWindow = 128_000, listed = DiscoveredModel(id, id, runtimeMetadata = facts))
+            }
+            val catalog = catalogOf(*listed.toTypedArray()).copy(vendorBaseUrl = "https://$host/v1")
+            val initial = build.of(listOf(CatalogSource("work", catalog)))
+            assertEquals(descriptions, initial.models.associate { it.id to it.description })
+            val bare = listed.flatMap { listOf(it.copy(listed = null), it.copy(id = it.id.uppercase(), listed = null)) }
+            val refreshed = catalog.copy(models = bare)
+            val sources = listOf(
+                CatalogSource("work", refreshed),
+                CatalogSource("other", refreshed.copy(vendorBaseUrl = "https://$host.example/v1")),
+            )
+            assertTrue(build.of(sources).models.all { it.description.isEmpty() }, host)
+        }
     }
 
     @Test
@@ -309,7 +340,7 @@ internal class CatalogBuildTest {
         val a = catalogOf(ModelEntry(id = "claude-opus-5-5", contextWindow = 200_000))
         val b = catalogOf(ModelEntry(id = "claude-opus-5-5", contextWindow = 200_000))
 
-        val built = CatalogBuild().of(listOf(CatalogSource("claudex", a), CatalogSource("claude-grok", b)))
+        val built = build.of(listOf(CatalogSource("claudex", a), CatalogSource("claude-grok", b)))
 
         assertEquals(setOf("claudex", "claude-grok"), built.models.map { it.provider }.toSet())
         assertEquals(2, built.models.size)
@@ -322,21 +353,35 @@ internal class CatalogBuildTest {
             ModelEntry(id = "k3[1m]", contextWindow = 1_000_000),
         )
 
-        val built = CatalogBuild().of(listOf(CatalogSource("kimi", catalog)))
+        val built = build.of(listOf(CatalogSource("kimi", catalog)))
 
         assertEquals(1, built.models.size)
         assertEquals("k3", built.models.single().id)
     }
 
     @Test
+    fun `each publication reads the live roster rather than boot models or the previous publication`() {
+        val boot = catalogOf(ModelEntry("before", contextWindow = 32_000))
+        var roster = catalogOf(ModelEntry("first", contextWindow = 96_000))
+        val live = boot.copy(windows = boot.windows.copy(liveWindows = LiveWindows { roster }))
+        val source = CatalogSource("work", live)
+        val first = build.of(listOf(source))
+        roster = catalogOf(ModelEntry("next", contextWindow = 128_000))
+        val second = build.of(listOf(source))
+        assertEquals("first", first.models.single().id)
+        assertEquals("next", second.models.single().id)
+        assertEquals(128_000L, second.models.single().contextWindow)
+    }
+
+    @Test
     fun `a restart's catalog replaces the file's content rather than merging into it`(@TempDir dir: Path) {
         val file = dir.resolve("model-catalog.json")
         val oldRow = ModelEntry(id = "gpt-old", contextWindow = 1)
-        val first = CatalogBuild().of(listOf(CatalogSource("codex", catalogOf(oldRow))))
+        val first = build.of(listOf(CatalogSource("codex", catalogOf(oldRow))))
         CatalogFile(file, LogSink {}).keep(first)
 
         val newRow = ModelEntry(id = "gpt-new", contextWindow = 1)
-        val second = CatalogBuild().of(listOf(CatalogSource("codex", catalogOf(newRow))))
+        val second = build.of(listOf(CatalogSource("codex", catalogOf(newRow))))
         CatalogFile(file, LogSink {}).keep(second)
 
         val reread = CatalogFile(file, LogSink {}).get()

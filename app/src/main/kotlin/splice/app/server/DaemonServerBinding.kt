@@ -2,8 +2,6 @@ package splice.app.server
 
 import splice.app.control.ManagedHead
 import splice.app.share.ManagedSharedHeads
-import splice.core.config.ConfigService
-import splice.core.config.TurnKey
 import splice.core.server.ServedTurnBoard
 import splice.core.server.ServerModRoutes
 import splice.core.topology.ServerAddress
@@ -11,12 +9,18 @@ import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.http.listen.AdoptedBootstrap
-import splice.server.ServerMode
-import splice.server.ServerReach
-import splice.server.TeamGateway
 import splice.server.backup.BackupRun
 import splice.server.backup.ServerBackupStore
-import splice.share.ShareMachine
+import splice.server.pool.UpstreamPools
+import splice.server.pool.UpstreamStatePoll
+import splice.server.profile.ServerMode
+import splice.server.profile.ServerReach
+import splice.server.profile.ServerRelay
+import splice.server.relay.TeamGateway
+import splice.share.relay.AuthenticatedRelay
+import splice.share.server.ShareMachine
+import splice.storage.config.ConfigService
+import splice.storage.config.TurnKey
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessWaiter
 import java.nio.file.Path
@@ -28,6 +32,8 @@ internal data class ServerAttachments(
     val served: ServedTurnBoard,
     val gateway: TeamGateway?,
     val mods: ServerModRoutes?,
+    val policyResolver: splice.modeshost.ModePolicyResolver?,
+    val lifecycleSource: splice.modeshost.ModeLifecycleSource?,
 )
 
 /** Assembles one listener against its current topology; the daemon still owns its lifetime and pollers. */
@@ -51,14 +57,19 @@ internal class DaemonServerBinding(
         val folder = stateDir.resolve(SERVER_STATE)
         val env = EnvReader(System::getenv)
         val io = ProcessDispatchers().io()
-        val reach = ServerReach(turnKey, attached.served, env, attached.gateway, attached.mods, adopted)
+        val relay = ServerRelay(AuthenticatedRelay(turnKey)::open)
+        val reach = ServerReach(relay, attached.served, env, attached.gateway, attached.mods, adopted)
         ServerBackupStore(
             topology.server.backup,
             folder,
             BackupRun(io, Clock.systemUTC(), ProcessWaiter(), log),
         ).restoreIfEmpty(env)
         return ServerMode(topology.server, folder, io, log, upstreams = upstreams)
-            .also { it.open(address, offered, reach, configDir, secret(topology)) }
+            .also { mode ->
+                mode.nativeChat.policyResolver = attached.policyResolver
+                mode.nativeChat.lifecycleSource = attached.lifecycleSource
+                mode.open(address, offered, reach, configDir, secret(topology))
+            }
     }
 
     /** The sign-in's client secret from the variable `client_secret_env` names; a variable named and unset is said,

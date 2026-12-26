@@ -8,11 +8,11 @@ package splice.head.trace
 
 import splice.core.memory.HeapBudget
 import splice.core.memory.HeapCapacityException
-import splice.core.storage.DayPurge
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
+import splice.storage.DayPurge
 import splice.upstream.memory.JvmHeap
 import java.nio.file.Path
 
@@ -43,12 +43,15 @@ public class TraceCommand(
     private val rows = TraceRows(heap = heap)
     private val view = TraceView(output)
 
+    private data class ResolvedTrace(val fileKey: String, val knob: String)
+
     public fun trace(args: List<String>, envReader: EnvReader): Boolean {
         val opts = parseTraceArgs(args)
             ?: return fail("unknown or malformed arguments ${args.joinToString(" ")}\n$TRACE_USAGE")
-        val knob = knobOf(opts.head, envReader) ?: return false
+        val resolved = resolve(opts.head, envReader) ?: return false
         val traceDir = traceDirs.traceDir(envReader)
-        return if (opts.purge) purge(opts.head, traceDir) else show(opts, traceDir, knob)
+        val targeted = opts.copy(head = resolved.fileKey)
+        return if (targeted.purge) purge(targeted.head, traceDir) else show(targeted, traceDir, resolved.knob)
     }
 
     /** V4-338: only the table says how many turns are on disk, so only the table reads every line; --json
@@ -118,15 +121,16 @@ public class TraceCommand(
 
     /** The table [head]'s trace switch is set in: a head's, or a provider's the gateway serves with no head (a
      *  door-only install's). Null once a name that is neither is refused with the heads and providers that exist. */
-    private fun knobOf(head: String, envReader: EnvReader): String? =
+    private fun resolve(head: String, envReader: EnvReader): ResolvedTrace? =
         when (val configured = heads.load(envReader)) {
             is TraceHeads.Unreadable ->
                 null.also { fail("cannot read ${configured.path}: ${SafeFailureText.render(configured.failure)}") }
             is TraceHeads.Configured -> {
                 val provider = configured.providers[head]
+                val fileKey = configured.traceKeys[head] ?: head
                 when {
-                    head in configured.names -> "[heads.$head.overrides]"
-                    provider != null -> "[providers.$provider.overrides]"
+                    head in configured.names -> ResolvedTrace(fileKey, "[heads.$head.overrides]")
+                    provider != null -> ResolvedTrace(fileKey, "[providers.$provider.overrides]")
                     else -> null.also { refuseName(head, configured) }
                 }
             }

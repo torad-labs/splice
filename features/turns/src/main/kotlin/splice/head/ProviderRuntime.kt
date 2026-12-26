@@ -30,8 +30,8 @@ import splice.head.usage.CompareSends
 import splice.head.usage.HeadCompareSends
 import splice.head.usage.HeadProviderReplies
 import splice.head.usage.ProviderReplyObserver
+import splice.http.ingress.IngressCalls
 import splice.upstream.Provider
-import java.util.concurrent.atomic.AtomicInteger
 
 // why: a provider the gateway serves binds no listener of its own; its turns arrive on the gateway's door.
 private const val NO_PORT = 0
@@ -42,21 +42,11 @@ public class ProviderRuntime(
     voiceFacts: VoiceFacts = VoiceFacts(),
     forwarded: ForwardHeaders = ForwardHeaders(emptyList()),
 ) : TurnRouteLifetime {
-    /** [assembled], with no other head to hand a turn to: a gateway turn is this provider's and nothing relays it to a
-     *  head server (door-default's hand-off to another head is a head's, so it is closed here whatever the caller
-     *  assembled). */
-    private val deps: HeadDeps = assembled.copy(traffic = assembled.traffic.copy(others = OtherHeads { null }))
+    private val turns = TurnRuntimeInputs(provider, assembled, voiceFacts, forwarded).forGateway()
 
-    private val turns = TurnService(
-        provider,
-        deps,
-        voiceFacts,
-        GatewayUpstreamHeaders(CallerHeaders(deps, forwarded), deps.policy.forwardClientAuth),
-    )
-
-    /** Calls still inside [serve] or [countTokens]: the drain waits for them as a head's engine does for its own. */
-    private val calls = AtomicInteger()
-    private val activeCalls = ActiveCalls(calls::get)
+    /** Only this provider's replies, not unrelated traffic on the gateway's shared listener. */
+    private val calls = IngressCalls()
+    private val activeCalls = ActiveCalls { calls.count }
     private val lifecycle = Mutex()
 
     /** Read off the lock by [head]'s health, so a status read never waits behind a stop's drain. */
@@ -78,15 +68,15 @@ public class ProviderRuntime(
     public val head: Head = AsHead()
 
     /** Independent sends (the Playground's) report through this provider's retained answer and credential hold. */
-    public val providerReplies: ProviderReplyObserver = HeadProviderReplies(deps, provider.auth)
+    public val providerReplies: ProviderReplyObserver = HeadProviderReplies(turns.deps, provider.auth)
 
     /** A Compare models send borrows this provider's budget and stores, so it is weighed and recorded like a turn. */
-    public val compareSends: CompareSends = HeadCompareSends(deps)
+    public val compareSends: CompareSends = HeadCompareSends(turns.deps)
 
     /** The gateway's own [turn], with no door of this provider's own: [call] is served straight into admission, the
      *  body, door and window being [turn]'s and every header the call's. */
     public suspend fun serve(call: ApplicationCall, turn: GatewayTurn) {
-        counted {
+        calls.track(call) {
             GatewayTurns.attach(call, turn)
             turns.admission.handleMessages(call, turns.admission.arrivalTime())
         }
@@ -94,14 +84,14 @@ public class ProviderRuntime(
 
     /** A count of [turn]'s body, scaled to the window [turn] names. */
     public suspend fun countTokens(call: ApplicationCall, turn: GatewayTurn) {
-        counted {
+        calls.track(call) {
             GatewayTurns.attach(call, turn)
             turns.countTokens.handleCountTokens(call)
         }
     }
 
     /** The plan window the provider reads fully used now, if one is: a reading, never a refusal (V4-452). */
-    public fun quotaFull(): QuotaFull? = deps.turnQuota.full(deps.traffic.held)
+    public fun quotaFull(): QuotaFull? = turns.deps.turnQuota.full(turns.deps.traffic.held)
 
     /** Its errors since it started, at the provider and inside splice, the turns that met the provider's rate limit,
      *  and its inflight gate: what a head's /api/heads entry carries, kept by this runtime for the gateway's turns. */
@@ -112,11 +102,12 @@ public class ProviderRuntime(
             counts.providerErrors,
             turns.diagnostics.rateLimitSnapshot(),
             counts.gate,
+            turns.deps.seams.reports.leftOut.reading(),
         )
     }
 
     /** The refusal this route holds: milliseconds until its provider stops refusing turns, 0 when none ([HeadDeps]). */
-    public fun providerResetForMs(): Long = deps.providerResetForMs(turns.provider)
+    public fun providerResetForMs(): Long = turns.deps.providerResetForMs(turns.provider)
 
     /** No listener to bind: opening is the driver's fresh health baseline and the admission window opening. The
      *  assembly opens a runtime once, as it builds it, and the daemon closes it; nothing opens it again. */
@@ -165,15 +156,6 @@ public class ProviderRuntime(
 
     private enum class Phase { SERVING, RETIRED, CLOSED }
 
-    private suspend inline fun counted(block: () -> Unit) {
-        calls.incrementAndGet()
-        try {
-            block()
-        } finally {
-            calls.decrementAndGet()
-        }
-    }
-
     /** The runtime's readings and lifetime under a head's name; its lifetime is the runtime's own. */
     private inner class AsHead : Head {
         override val key: String get() = this@ProviderRuntime.key
@@ -184,7 +166,7 @@ public class ProviderRuntime(
 
         override val handsOver: Boolean get() = turns.provider.finishesTurnsWhenRetired
 
-        override val heldSayings: HeldSayings = HeldSayings { deps.traffic.liveTurns.sayings() }
+        override val heldSayings: HeldSayings = HeldSayings { turns.deps.traffic.liveTurns.sayings() }
 
         /** The assembly opens the runtime and the daemon closes it, and the control plane neither starts nor restarts it
          *  (HeadRoutes keeps those acts a head's, and a login's change asks the login, ProviderLoginRestart): a restart
@@ -198,7 +180,7 @@ public class ProviderRuntime(
 
         override fun rateLimitSnapshot(): RateLimitHealth = turns.diagnostics.rateLimitSnapshot()
 
-        override fun providerAnswer(): ProviderAnswer? = deps.stores.usageStore.providerAnswer()
+        override fun providerAnswer(): ProviderAnswer? = turns.deps.stores.usageStore.providerAnswer()
 
         override fun providerAnswer(account: String?): ProviderAnswer? = turns.providerAnswer(account)
 
@@ -227,4 +209,7 @@ public data class ProviderHealth(
     public val rateLimit: RateLimitHealth,
     /** Its inflight gate as a head's health reads one: why each admitted turn is where it is, and who waits. */
     public val gate: GateHealth,
+    /** Each request field its turns ran without because splice does not know it, to how many turns that was: the
+     *  gateway's turns and those of every head on the provider. */
+    public val leftOutFields: Map<String, Long>,
 )

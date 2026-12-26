@@ -5,16 +5,18 @@ package splice.diagnostics.doctor
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
-import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HealthClient
+import splice.daemonclient.HealthHeads
+import splice.daemonclient.HealthView
 
 private const val WARNING = "Claude Code 9.9.9 is newer than the version splice 0.4.0 was tested with (2.1.289)"
 
 class DoctorClientVersionTest {
 
-    private fun health(warning: String?) = DaemonProbe.HealthView(
+    private fun health(warning: String?) = HealthView(
         version = "0.4.0",
-        heads = DaemonProbe.HealthHeads(total = 1, ready = 1, failed = 0),
-        client = DaemonProbe.HealthClient(versionWarning = warning),
+        heads = HealthHeads(total = 1, ready = 1, failed = 0),
+        client = HealthClient(versionWarning = warning),
     )
 
     @Test

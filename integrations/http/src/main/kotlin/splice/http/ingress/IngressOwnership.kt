@@ -137,6 +137,9 @@ internal class IngressRequest(
     @Volatile
     var closeAnnounced = false
     val shouldClose: Boolean get() = (unread || closeAnnounced) && responseSent
+
+    // Set by the route before the application finishes. Only release reads it, under the ownership lock.
+    var calls: IngressCalls? = null
     private var appFinished = false
     private var responseSent = false
 
@@ -151,6 +154,9 @@ internal class IngressRequest(
     }
 
     private fun release() {
-        if (appFinished && responseSent) lease?.close()
+        if (!appFinished || !responseSent) return
+        lease?.close()
+        calls?.finished()
+        calls = null
     }
 }

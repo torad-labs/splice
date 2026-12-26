@@ -1,16 +1,18 @@
-// `bun tools/e2e signin [--kind <kind>] [--jar <path>] [--json <file>]` — end-to-end provider
-// sign-in verification (signin-e2e). Boots Splice from the candidate jar against local stand-in
-// OAuth and inference servers, drives the real console in Chromium, verifies the CLI sign-in URL
-// matches, completes sign-in (and remove + sign-in again), sends a turn through the door proving
-// the newly minted credential is used, and checks all four failure paths.
-import { spawn, type ChildProcess } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// Chromium signs in against the packaged jar and loopback providers. Addition and removal
+// run in separate installations so failure of one cannot hide the other.
+import type { Browser, BrowserContext, BrowserType, Locator, Page, Route } from "@playwright/test";
+import { spawn } from "node:child_process";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { stopChild } from "../../fixtures/owned-nohup.ts";
 import { recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import { layout } from "../../../gate/src/lib/repo.ts";
+import { daemonEnv, sanitizedHostEnv } from "../daemon-env.ts";
+import { consoleKey } from "../lib/console-key.ts";
+import { DaemonStartError, waitForDaemonHealth, withDaemonHome } from "../lib/private-daemon.ts";
+import { journey, journeyJar, ownsJourney, unavailable } from "../matrix/journey-results.ts";
 import {
   formatFailure,
   PAGE_CLOSED,
@@ -19,54 +21,54 @@ import {
   type Report,
   type Step,
 } from "../lib/signin-registry.ts";
-import { PROFILES, startStandIn, type ProviderProfile, type StandInServer } from "../lib/signin-standin.ts";
+import { PROFILES, startStandIn, type FixtureLogin, type ProviderProfile, type StandInServer } from "../lib/signin-standin.ts";
 
 export const usage =
   "signin [--kind <kind>] [--jar <path>] [--json <file>]   verify every provider's sign-in end to end against stand-in servers";
 
-async function freePort(): Promise<number> {
-  return new Promise((resolvePort, reject) => {
-    const srv = createServer();
-    srv.unref();
-    srv.on("error", reject);
-    srv.listen(0, "127.0.0.1", () => {
-      const addr = srv.address();
-      const port = typeof addr === "object" && addr ? addr.port : 0;
-      srv.close(() => resolvePort(port));
-    });
-  });
+// Hold both sockets until their numbers are distinct. The JVM binds for itself; verify its
+// identity before sending any authority, even if someone else raced that bind.
+function daemonPorts(): [number, number] {
+  const reserve = () => Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(null) });
+  const control = reserve();
+  try {
+    const head = reserve();
+    try {
+      return [control.port!, head.port!];
+    } finally {
+      head.stop(true);
+    }
+  } finally {
+    control.stop(true);
+  }
 }
 
-class FatalCheckError extends Error {}
+class CheckFailure extends Error {}
 
-async function until<T>(what: string, fn: () => T | Promise<T>, timeoutMs = 30_000, intervalMs = 150): Promise<T> {
-  const end = Date.now() + timeoutMs;
-  let lastErr: unknown;
-  while (Date.now() < end) {
-    try {
-      const val = await fn();
-      if (val) return val;
-    } catch (e) {
-      if (e instanceof FatalCheckError) throw e;
-      lastErr = e;
-    }
-    await new Promise((r) => setTimeout(r, intervalMs));
-  }
-  throw new Error(`timed out waiting for ${what}${lastErr ? `: ${String(lastErr)}` : ""}`);
+// Never forward a library error: Playwright includes launch environments, locators, authorization
+// URLs and request details in diagnostics. Its operation name is enough to locate a failed wait.
+function safeFailure(error: unknown): string {
+  if (error instanceof CheckFailure || error instanceof DaemonStartError) return error.message;
+  const action = error instanceof Error
+    ? /^(?:locator|page|browserType|browserContext)\.[a-zA-Z]+(?=:)/.exec(error.message)?.[0]
+    : undefined;
+  return action ? `${action} failed` : "fixture or browser action failed";
+}
+
+function requireCheck(ok: unknown, reason: string): asserts ok {
+  if (!ok) throw new CheckFailure(reason);
 }
 
 interface PrivateDaemon {
   home: string;
   stateDir: string;
-  configPath: string;
-  controlPort: number;
-  headPort: number;
-  mgmtKey: string;
+  url: string;
   doorKey: string;
-  proc: ChildProcess;
   binDir: string;
   env: Record<string, string>;
-  stop(): Promise<void>;
+  java: string[];
+  management(): string;
+  restart(mode: "requested" | "fixture", seed?: () => void): Promise<void>;
 }
 
 function buildTopologyToml(profile: ProviderProfile, controlPort: number, headPort: number, baseUrl: string): string {
@@ -75,6 +77,7 @@ function buildTopologyToml(profile: ProviderProfile, controlPort: number, headPo
   return [
     "[daemon]",
     `control_port = ${controlPort}`,
+    "auto_update = false",
     "",
     `[providers.${provider}]`,
     `dialect = "${dialect}"`,
@@ -95,15 +98,15 @@ function buildTopologyToml(profile: ProviderProfile, controlPort: number, headPo
   ].join("\n");
 }
 
-function installStandInClaude(binDir: string, standInBaseUrl: string, profile: ProviderProfile): string {
+function installStandInClaude(binDir: string, profile: ProviderProfile): void {
   const script = join(binDir, "claude");
   const page = `${profile.providerPage}?code=true&client_id=synthetic-client&response_type=code&state=synthetic-state`;
   writeFileSync(
     script,
     [
       "#!/bin/sh",
-      `MODE_FILE="${binDir}/claude-mode"`,
-      `MODE=$(cat "$MODE_FILE" 2>/dev/null || echo approve)`,
+      "set -eu",
+      'MODE=$(cat "$HOME/bin/claude-mode")',
       'if [ "$MODE" = "unnamed" ]; then echo "cannot start auth"; exit 1; fi',
       'echo "Opening your browser to sign in."',
       `echo "If the browser didn't open, visit: ${page}"`,
@@ -111,262 +114,124 @@ function installStandInClaude(binDir: string, standInBaseUrl: string, profile: P
       "IFS= read -r code || exit 1",
       'if [ "$MODE" = "refuse" ]; then echo "Login failed: synthetic provider refused authorization"; exit 1; fi',
       'if [ "$MODE" = "expire" ]; then echo "Login failed: authorization code expired"; exit 1; fi',
-      `TOKEN=$(cat "${binDir}/claude-token" 2>/dev/null || echo "tok-claude-synthetic")`,
-      `EMAIL=$(cat "${binDir}/claude-email" 2>/dev/null || echo "synthetic@example.com")`,
-      `UUID=$(cat "${binDir}/claude-uuid" 2>/dev/null || echo "uuid-synthetic-1")`,
-      'mkdir -p "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"',
-      'printf \'{"claudeAiOauth":{"accessToken":"%s","refreshToken":"ref-%s","expiresAt":4102444800000}}\' "$TOKEN" "$TOKEN" > "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json"',
-      'printf \'{"oauthAccount":{"accountUuid":"%s","emailAddress":"%s"}}\' "$UUID" "$EMAIL" > "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.claude.json"',
+      'TOKEN=$(cat "$HOME/bin/claude-token")',
+      'EMAIL=$(cat "$HOME/bin/claude-email")',
+      'UUID=$(cat "$HOME/bin/claude-uuid")',
+      'mkdir -p "${CLAUDE_CONFIG_DIR:?}"',
+      'printf \'{"claudeAiOauth":{"accessToken":"%s","refreshToken":"ref-%s","expiresAt":4102444800000}}\' "$TOKEN" "$TOKEN" > "${CLAUDE_CONFIG_DIR:?}/.credentials.json"',
+      'printf \'{"oauthAccount":{"accountUuid":"%s","emailAddress":"%s"}}\' "$UUID" "$EMAIL" > "${CLAUDE_CONFIG_DIR:?}/.claude.json"',
       'echo "Logged in"',
       "exit 0",
       "",
     ].join("\n"),
   );
   chmodSync(script, 0o755);
-  return `${standInBaseUrl}`;
+  writeFileSync(join(binDir, "claude-mode"), "approve");
 }
 
-async function bootDaemon(jar: string, profile: ProviderProfile, standIn: StandInServer): Promise<PrivateDaemon> {
-  const home = mkdtempSync(join(tmpdir(), `splice-signin-e2e-${profile.kind}-`));
-  const stateDir = join(home, ".splice/state");
-  const configDir = join(home, ".config/splice");
-  const binDir = join(home, "bin");
-  mkdirSync(stateDir, { recursive: true });
-  mkdirSync(configDir, { recursive: true });
-  mkdirSync(binDir, { recursive: true });
+async function withSignInDaemon<T>(
+  jar: string, profile: ProviderProfile, standIn: StandInServer, run: (daemon: PrivateDaemon) => Promise<T>,
+): Promise<T> {
+  return withDaemonHome(`splice-signin-e2e-${profile.kind}-`, async ({ home, start }) => {
+    const stateDir = join(home, ".splice/state");
+    const configDir = join(home, ".config/splice");
+    const binDir = join(home, "bin");
+    for (const dir of [stateDir, configDir, binDir]) mkdirSync(dir, { recursive: true });
+    const configPath = join(configDir, "splice.toml");
+    const doorKey = `splice-terminal-${randomBytes(32).toString("hex")}`;
+    writeFileSync(join(stateDir, "terminal-key"), doorKey + "\n", { mode: 0o600 });
 
-  const controlPort = await freePort();
-  const headPort = await freePort();
-  const configPath = join(configDir, "splice.toml");
-  writeFileSync(configPath, buildTopologyToml(profile, controlPort, headPort, standIn.baseUrl));
-
-  // Pre-seed the terminal door key (FileHeldKey format: "splice-terminal-" + 32 random bytes hex, mode 0600)
-  const termKeyPath = join(stateDir, "terminal-key");
-  const doorKey = `splice-terminal-${randomBytes(32).toString("hex")}`;
-  writeFileSync(termKeyPath, `${doorKey}\n`);
-  chmodSync(termKeyPath, 0o600);
-
-  if (profile.kind === "client") {
-    installStandInClaude(binDir, standIn.baseUrl, profile);
-  }
-
-  const browserLog = join(home, "browser-opened.log");
-  const captureBody = `#!/bin/sh\nprintf '%s\\n' "$1" >> "${browserLog}"\n`;
-  const browserScript = join(binDir, "capture-browser");
-  for (const name of ["capture-browser", "xdg-open", "open"]) {
-    const p = join(binDir, name);
-    writeFileSync(p, captureBody);
-    chmodSync(p, 0o755);
-  }
-
-  const env: Record<string, string> = {
-    ...(process.env as Record<string, string>),
-    HOME: home,
-    XDG_CONFIG_HOME: join(home, ".config"),
-    XDG_STATE_HOME: join(home, ".local/state"),
-    SPLICE_CONFIG: configPath,
-    SPLICE_STATE_DIR: stateDir,
-    CLAUDEX_STATE_DIR: stateDir,
-    SPLICE_NO_AUTO_UPDATE: "1",
-    BROWSER: browserScript,
-    PATH: `${binDir}:${process.env.PATH ?? ""}`,
-    ...standIn.envOverrides(),
-  };
-
-  let logs = "";
-  const proc = spawn("java", ["-jar", jar, "daemon"], {
-    cwd: home,
-    env,
-    stdio: ["ignore", "pipe", "pipe"],
+    if (profile.kind === "client") installStandInClaude(binDir, profile);
+    // The CLI can open a link or print it. Keep only its public page, never query/fragment data.
+    for (const name of ["capture-browser", "xdg-open", "open"]) {
+      writeFileSync(join(binDir, name),
+        '#!/bin/sh\nprintf "%s\\n" "${1%%[?#]*}" >> "$HOME/browser-page"\n', { mode: 0o755 });
+    }
+    // Some ancillary vendor probes (notably Grok billing) have no loopback override.
+    const hosts = join(home, "hosts");
+    writeFileSync(hosts, "127.0.0.1 localhost\n");
+    const java = [Bun.which("java")!, `-Duser.home=${home}`, `-Djdk.net.hosts.file=${hosts}`, "-jar", jar];
+    const env = daemonEnv({
+      HOME: home,
+      XDG_CONFIG_HOME: join(home, ".config"),
+      XDG_STATE_HOME: join(home, ".local/state"),
+      SPLICE_CONFIG: configPath,
+      SPLICE_STATE_DIR: stateDir,
+      SPLICE_NO_AUTO_UPDATE: "1",
+      BROWSER: join(binDir, "capture-browser"),
+      PATH: `${binDir}:/usr/bin:/bin`,
+      ...standIn.envOverrides(),
+    });
+    const [controlPort, headPort] = daemonPorts();
+    writeFileSync(configPath, buildTopologyToml(profile, controlPort, headPort, standIn.baseUrl));
+    // This fixture is the supervisor. Have Add drain this child instead of arming a detached
+    // successor, then bring up the next owned generation only after the Console says why.
+    const launch = async () => {
+      const child = start([...java, "daemon"], { ...env, INVOCATION_ID: randomBytes(16).toString("hex") });
+      await waitForDaemonHealth(child, controlPort, 45_000);
+      return child;
+    };
+    let proc = await launch();
+    return run({
+      home, stateDir, doorKey, binDir, env, java, url: `http://127.0.0.1:${controlPort}`,
+      management: () => readFileSync(join(stateDir, "mgmt-key"), "utf8").trim(),
+      async restart(mode, seed) {
+        if (mode === "requested") {
+          const exit = await Promise.race([proc.exited, Bun.sleep(30_000).then(() => null)]);
+          requireCheck(exit === 0, "Add did not drain the supervised daemon cleanly");
+        } else {
+          await stopChild(proc);
+        }
+        seed?.();
+        proc = await launch();
+      },
+    });
   });
-  proc.stdout.on("data", (b) => {
-    logs += String(b);
-  });
-  proc.stderr.on("data", (b) => {
-    logs += String(b);
-  });
-
-  const exited = new Promise<number>((resolveExit) => proc.on("exit", (c) => resolveExit(c ?? -1)));
-
-  await until(
-    `daemon on :${controlPort} healthy`,
-    async () => {
-      if (proc.exitCode !== null) {
-        throw new FatalCheckError(`daemon exited early (${proc.exitCode}): ${logs.slice(-1500)}`);
-      }
-      const res = await fetch(`http://127.0.0.1:${controlPort}/health`).catch((err) => {
-        recordHandledError("e2e.signin.daemon-health-poll", err);
-        return null;
-      });
-      return res?.ok ?? false;
-    },
-    45_000,
-    200,
-  );
-
-  const mgmtKey = await until(
-    "management key file",
-    () => {
-      const p = join(stateDir, "mgmt-key");
-      return existsSync(p) ? readFileSync(p, "utf8").trim() : "";
-    },
-    10_000,
-  );
-
-  return {
-    home,
-    stateDir,
-    configPath,
-    controlPort,
-    headPort,
-    mgmtKey,
-    doorKey,
-    proc,
-    binDir,
-    env,
-    async stop() {
-      if (proc.exitCode === null) {
-        proc.kill("SIGTERM");
-        await Promise.race([exited, new Promise((r) => setTimeout(r, 5_000))]);
-        if (proc.exitCode === null) proc.kill("SIGKILL");
-      }
-      rmSync(home, { recursive: true, force: true });
-    },
-  };
 }
 
-async function captureCliPage(jar: string, daemon: PrivateDaemon, profile: ProviderProfile): Promise<string> {
-  const logFile = join(daemon.home, "browser-opened.log");
-  if (existsSync(logFile)) writeFileSync(logFile, "");
-  const child = spawn("java", ["-jar", jar, "login", profile.head], {
-    cwd: daemon.home,
-    env: daemon.env,
-    stdio: ["pipe", "pipe", "pipe"],
+function publicPage(url: string): string {
+  const { origin, pathname } = new URL(url);
+  return origin + pathname;
+}
+
+async function captureCliPage(daemon: PrivateDaemon, profile: ProviderProfile): Promise<string> {
+  const logFile = join(daemon.home, "browser-page");
+  const child = spawn(daemon.java[0]!, [...daemon.java.slice(1), "login", profile.head], {
+    cwd: daemon.home, env: daemon.env, stdio: ["pipe", "pipe", "pipe"],
   });
   let out = "";
-  child.stdout.on("data", (b) => {
-    out += String(b);
-  });
-  child.stderr.on("data", (b) => {
-    out += String(b);
+  const exited = new Promise<void>(resolveExit => {
+    child.once("error", () => resolveExit());
+    child.once("close", () => resolveExit());
   });
   try {
-    const found = await until(
-      `splice login ${profile.head} to open/print provider URL`,
-      () => {
-        if (existsSync(logFile)) {
-          const line = readFileSync(logFile, "utf8")
-            .split("\n")
-            .map((l) => l.trim())
-            .find((l) => l.startsWith("https://"));
-          if (line) return line;
-        }
-        const m = /https:\/\/[^\s"'<>]+/.exec(out);
-        return m ? m[0] : "";
-      },
-      25_000,
-      150,
-    );
-    return found;
+    child.stdout.on("data", b => { out += String(b); });
+    child.stderr.on("data", b => { out += String(b); });
+    const deadline = Date.now() + 25_000;
+    while (Date.now() < deadline) {
+      const opened = existsSync(logFile) ? readFileSync(logFile, "utf8").trim() : "";
+      const link = opened || /https:\/\/[^\s"'<>]+/.exec(out)?.[0];
+      if (link) return publicPage(link);
+      if (child.exitCode !== null || child.signalCode !== null) break;
+      await Bun.sleep(150);
+    }
+    throw new CheckFailure("CLI did not open or print a provider page");
   } finally {
-    if (child.exitCode === null) child.kill("SIGKILL");
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await exited;
   }
 }
 
-async function mintConsoleKey(daemon: PrivateDaemon): Promise<string> {
-  const codeRes = await fetch(`http://127.0.0.1:${daemon.controlPort}/api/console/code`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${daemon.mgmtKey}`, "Content-Type": "application/json" },
-    body: "{}",
-  }).catch((err) => {
-    recordHandledError("e2e.signin.mint-console-code", err);
-    return null;
-  });
-  const code = codeRes?.ok ? ((await codeRes.json()) as { code?: string }).code : undefined;
-  if (code) {
-    const keyRes = await fetch(`http://127.0.0.1:${daemon.controlPort}/api/console/key`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code }),
-    }).catch((err) => {
-      recordHandledError("e2e.signin.mint-console-key", err);
-      return null;
+async function cancelCliLogin(daemon: PrivateDaemon, head: string) {
+  const headers = { Authorization: `Bearer ${daemon.management()}` };
+  const res = await fetch(daemon.url + "/api/auth/logins", { headers, redirect: "error" });
+  requireCheck(res.ok, "could not read pending CLI sign-ins");
+  const { logins } = await res.json() as { logins: { id: string; head: string }[] };
+  for (const login of logins.filter(item => item.head === head)) {
+    const ended = await fetch(`${daemon.url}/api/auth/${head}/login/${encodeURIComponent(login.id)}`, {
+      method: "DELETE", headers, redirect: "error",
     });
-    if (keyRes?.ok) {
-      const body = (await keyRes.json()) as { key?: string };
-      if (body.key) return body.key;
-    }
-  }
-  return daemon.mgmtKey;
-}
-
-async function cancelOpenLogins(daemon: PrivateDaemon, head: string): Promise<void> {
-  const res = await fetch(`http://127.0.0.1:${daemon.controlPort}/api/auth/logins`, {
-    headers: { Authorization: `Bearer ${daemon.mgmtKey}` },
-  }).catch((err) => {
-    recordHandledError("e2e.signin.list-open-logins", err);
-    return null;
-  });
-  if (!res?.ok) return;
-  const body = (await res.json()) as { logins?: { id?: string; head?: string }[] };
-  for (const item of body.logins ?? []) {
-    if (!item.id) continue;
-    const h = item.head ?? head;
-    await fetch(
-      `http://127.0.0.1:${daemon.controlPort}/api/auth/${encodeURIComponent(h)}/login/${encodeURIComponent(item.id)}`,
-      { method: "DELETE", headers: { Authorization: `Bearer ${daemon.mgmtKey}` } },
-    ).catch((err) => {
-      recordHandledError("e2e.signin.cancel-open-login", err);
-    });
-  }
-}
-
-async function removeHeadLogin(daemon: PrivateDaemon, profile: ProviderProfile, hintLabel?: string): Promise<void> {
-  const labels = new Set<string>();
-  const accountsRes = await fetch(`http://127.0.0.1:${daemon.controlPort}/api/accounts`, {
-    headers: { Authorization: `Bearer ${daemon.mgmtKey}` },
-  }).catch((err) => {
-    recordHandledError("e2e.signin.list-accounts", err);
-    return null;
-  });
-  if (accountsRes?.ok) {
-    const accountsJson = (await accountsRes.json()) as {
-      accounts?: {
-        label?: string;
-        selector_key?: string;
-        heads?: string[];
-        account_labels?: Record<string, string>;
-      }[];
-    };
-    const matches = (accountsJson.accounts ?? []).filter(
-      (a) =>
-        (a.heads ?? []).includes(profile.providerKey) ||
-        (a.heads ?? []).includes(profile.head) ||
-        Boolean(a.account_labels?.[profile.providerKey]) ||
-        Boolean(a.account_labels?.[profile.head]),
-    );
-    for (const acc of matches) {
-      const lbl =
-        acc.selector_key ??
-        acc.account_labels?.[profile.providerKey] ??
-        acc.account_labels?.[profile.head] ??
-        acc.label;
-      if (lbl && lbl !== "claude-code" && !lbl.startsWith("native:")) labels.add(lbl);
-    }
-  }
-  if (hintLabel && hintLabel !== "primary") labels.add(hintLabel);
-  if (profile.kind !== "client") labels.add("primary");
-  for (const lbl of labels) {
-    const query =
-      profile.kind === "client"
-        ? `?target_kind=pool&target_id=${encodeURIComponent(lbl)}`
-        : "";
-    await fetch(
-      `http://127.0.0.1:${daemon.controlPort}/api/auth/${encodeURIComponent(profile.head)}/accounts/${encodeURIComponent(lbl)}${query}`,
-      { method: "DELETE", headers: { Authorization: `Bearer ${daemon.mgmtKey}` } },
-    ).catch((err) => {
-      recordHandledError("e2e.signin.remove-head-account", err);
-    });
+    requireCheck(ended.ok, "could not cancel CLI sign-in");
   }
 }
 
@@ -389,9 +254,9 @@ async function occupyPort(port: number): Promise<() => Promise<void>> {
 async function sendDoorTurn(
   daemon: PrivateDaemon,
   profile: ProviderProfile,
-): Promise<{ ok: boolean; reply: string; raw: string }> {
-  const res = await fetch(`http://127.0.0.1:${daemon.controlPort}/door/v1/messages`, {
-    method: "POST",
+): Promise<string | null> {
+  const res = await fetch(daemon.url + "/door/v1/messages", {
+    method: "POST", redirect: "error",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${daemon.doorKey}`,
@@ -401,464 +266,462 @@ async function sendDoorTurn(
       model: `claude-${profile.providerKey}--${profile.modelId}`,
       max_tokens: 64,
       stream: false,
+      metadata: { user_id: JSON.stringify({ session_id: randomUUID() }) },
       messages: [{ role: "user", content: "say hello" }],
     }),
   });
-  const raw = await res.text();
-  if (!res.ok) return { ok: false, reply: "", raw: `HTTP ${res.status}: ${raw}` };
+  if (!res.ok) {
+    await res.body?.cancel();
+    return null;
+  }
+  const body = await res.json() as { content?: { type?: string; text?: string }[] };
+  return (body.content ?? []).filter(b => b.type === "text").map(b => b.text).join("");
+}
+
+// A7 has its own B. Do not use Add, or even an artifact from A1, to arrange its starting pair.
+function seedSibling(daemon: PrivateDaemon, profile: ProviderProfile, login: FixtureLogin) {
+  const write = (dir: string, name: string, data: unknown) => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, name), JSON.stringify(data), { mode: 0o600, flag: "wx" });
+  };
+  if (profile.kind === "client") {
+    const folder = join(daemon.stateDir, "claude-accounts", profile.head, "sibling");
+    write(folder, ".splice-account.json", { added_at: Date.now() });
+    write(folder, ".claude.json", { oauthAccount: { accountUuid: login.accountId, emailAddress: "b@synthetic.example" } });
+    write(folder, ".credentials.json", { claudeAiOauth: {
+      accessToken: login.accessToken, refreshToken: login.refreshToken, expiresAt: 4102444800000,
+    } });
+    return;
+  }
+  const tokens = { access_token: login.accessToken, refresh_token: login.refreshToken };
+  const last_refresh = new Date().toISOString();
+  const payload = {
+    "chatgpt-oauth": { auth_mode: "chatgpt", tokens: { ...tokens, id_token: login.accessToken, account_id: login.accountId }, last_refresh },
+    "grok-oauth": { tokens, expires: Date.now() + 3600_000, last_refresh },
+    "kimi-oauth": { ...tokens, expires_at: Math.floor(Date.now() / 1000) + 3600, expires_in: 3600, token_type: "Bearer" },
+    "muse-oauth": { access_token: login.accessToken, api_key: login.apiKey },
+  }[profile.kind];
+  requireCheck(payload, "no independent sibling fixture");
+  const dir = join(daemon.home, ".config/splice/auth", profile.kind, profile.head + ".json");
+  write(dir, "sibling.json", { ...payload, splice_auth_kind: profile.kind, splice_account_label: "sibling" });
+}
+
+interface Row {
+  credential_present: boolean;
+  primary: boolean;
+  label: string | null;
+  selector_key?: string;
+  pinned_heads?: string[];
+  display_name: string;
+}
+
+type Case = "A1" | "A7";
+
+async function exercise(
+  id: Case, daemon: PrivateDaemon, profile: ProviderProfile, standIn: StandInServer, browser: Browser, steps: Step[],
+) {
+  let context!: BrowserContext;
+  // Only this Console, the intercepted provider and its fixed loopback callback may navigate.
+  async function providerPage(route: Route) {
+    const url = new URL(route.request().url());
+    if (url.origin === daemon.url || publicPage(url.href) === profile.callbackUrl) return route.continue();
+    if (publicPage(url.href) !== profile.providerPage) return route.abort();
+    let body: string;
+    if (profile.flow === "loopback") {
+      if (url.searchParams.get("redirect_uri") !== profile.callbackUrl) return route.abort();
+      const state = encodeURIComponent(url.searchParams.get("state") ?? "");
+      body = `<a id="approve" href="${profile.callbackUrl}?code=synthetic-auth-code&amp;state=${state}">Approve</a>`;
+    } else if (profile.flow === "device") {
+      const code = url.searchParams.get("user_code");
+      if (!code || code !== standIn.lastDeviceCode()?.userCode) return route.abort();
+      body = `<p id="code">${code}</p>`;
+    } else {
+      body = '<code id="paste-code">synthetic-paste-code#synthetic-state</code>';
+    }
+    await route.fulfill({ status: 200, contentType: "text/html", body });
+  }
+
+  let key!: string;
+  let page!: Page;
+  // Everything the report may say is public Console text. Any credential, code or key this run holds
+  // that turns up in it is a leak, and the run fails without repeating it.
+  const secrets = new Set(["synthetic-auth-code", "synthetic-state", "synthetic-paste-code", daemon.doorKey]);
+  function publicText(text: string): string {
+    const held = [...secrets, daemon.management(), key].filter(Boolean);
+    requireCheck(!held.some(secret => text.includes(secret)), "a Console sign-in sentence carried a credential");
+    return text;
+  }
+  async function openAccounts() {
+    key = await consoleKey(daemon.url, daemon.management());
+    context = await browser.newContext({
+      viewport: { width: 1440, height: 900 }, serviceWorkers: "block",
+      storageState: { cookies: [], origins: [
+        { origin: daemon.url, localStorage: [{ name: "splice-console-access-key", value: key }] },
+      ] },
+    });
+    context.setDefaultTimeout(15_000);
+    await context.route("**/*", providerPage);
+    page = await context.newPage();
+    await page.goto(daemon.url + "/accounts.html", { waitUntil: "domcontentloaded" });
+  }
+  async function restart(mode: "fixture" | "requested", seed?: () => void) {
+    await context.close();
+    await daemon.restart(mode, seed);
+    await openAccounts();
+  }
+  async function roster(count: number, ...removals: Row[]) {
+    const response = await page.request.get(daemon.url + "/api/accounts", {
+      headers: { Authorization: `Bearer ${key}` }, maxRedirects: 0,
+    });
+    requireCheck(response.ok(), "Console could not read accounts");
+    const { accounts } = await response.json() as { accounts: Row[] };
+    for (const removed of removals) {
+      if (removed.primary) {
+        requireCheck(accounts.some(r => r.primary && r.credential_present === false),
+          "primary sign out lost its empty slot");
+      } else {
+        requireCheck(!accounts.some(r => !r.selector_key && r.label === removed.label),
+          "removed login remained as a signed-out slot");
+      }
+    }
+    const owned = accounts.filter(r => r.credential_present);
+    requireCheck(owned.length === count, `expected ${count} signed-in logins, found ${owned.length}`);
+    return owned;
+  }
+  async function reload(count: number, ...removals: Row[]) {
+    await page.reload({ waitUntil: "domcontentloaded" });
+    const rows = await roster(count, ...removals);
+    for (const row of rows) await lane(row).waitFor({ state: "visible" });
+    return rows;
+  }
+  function lane(row: Row) {
+    return page.locator(`.lane[data-id="lane:${profile.head}/${row.selector_key || row.label}"]`);
+  }
+  async function rename(row: Row) {
+    await lane(row).locator('[data-act="menu"]').click();
+    await page.getByRole("menuitem", { name: "Rename" }).click();
+    const name = "Work Team 東京";
+    await page.keyboard.insertText(name);
+    const [response] = await Promise.all([
+      page.waitForResponse(r => ["PATCH", "PUT"].includes(r.request().method()) && r.url().includes("/accounts/")),
+      page.keyboard.press("Enter"),
+    ]);
+    requireCheck(response.ok(), "rename refused");
+    const [saved] = await reload(1);
+    requireCheck(saved?.display_name === name, "saved name not present on roster");
+    await lane(saved).locator(".mark .nm", { hasText: name }).waitFor({ state: "visible" });
+    return saved;
+  }
+  async function signOut(row: Row, remaining: number) {
+    await lane(row).locator('[data-act="menu"]').click();
+    const claude = profile.kind === "client";
+    if (claude) await page.getByRole("menuitem", { name: "Remove from Splice" }).click();
+    const remove = claude
+      ? page.getByRole("button", { name: "Remove", exact: true })
+      : page.getByRole("menuitem", { name: "Sign out" });
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === "DELETE" && r.url().includes("/accounts/")),
+      remove.click(),
+    ]);
+    requireCheck(response.ok(), "sign out refused");
+    // A labeled OAuth slot belongs to the running pool until rediscovery. Its credential
+    // must disappear immediately; its label must disappear from the next generation, too.
+    return row.primary || profile.kind === "client" ? reload(remaining, row) : reload(remaining);
+  }
+
+  function mint(seed: string) {
+    const login = standIn.mintNext(seed);
+    for (const secret of [login.accessToken, login.refreshToken, login.apiKey]) secrets.add(secret);
+    if (profile.kind === "client") {
+      writeFileSync(join(daemon.binDir, "claude-token"), login.accessToken);
+      writeFileSync(join(daemon.binDir, "claude-email"), seed + "@synthetic.example");
+      writeFileSync(join(daemon.binDir, "claude-uuid"), login.accountId);
+    }
+    return login;
+  }
+  async function glass(topLevel = false) {
+    if (topLevel || profile.kind === "client") {
+      await page.locator("#addBtn").click();
+    } else {
+      await page.locator(`.rail-r [data-add="${profile.providerKey}"]`).click();
+    }
+    const dialog = page.locator(".lens:not([hidden])").first();
+    await dialog.waitFor({ state: "visible" });
+    if (await dialog.locator(".add-pick").count()) {
+      await dialog.locator(`[data-act="add-pick"][data-key="${profile.providerKey}"]`).click();
+    }
+    return dialog;
+  }
+  async function begin(dialog: Locator) {
+    const [tab] = await Promise.all([
+      context.waitForEvent("page"),
+      dialog.getByRole("button", { name: /^(Sign in|Try again)$/i }).click(),
+    ]);
+    return tab;
+  }
+  async function openProvider(dialog: Locator) {
+    const tab = await begin(dialog);
+    await tab.waitForURL(url => publicPage(url.href) === profile.providerPage, { waitUntil: "domcontentloaded" });
+    if (profile.flow === "device") {
+      const pageCode = (await tab.locator("#code").innerText()).trim();
+      const link = await dialog.locator("a[target='_blank']").getAttribute("href");
+      requireCheck(link && pageCode && new URL(link).searchParams.get("user_code") === pageCode,
+        "device code on the Console link and provider page differ");
+    }
+    return tab;
+  }
+  async function approve(tab: Page, dialog: Locator) {
+    if (profile.flow === "loopback") {
+      await tab.locator("#approve").click();
+    } else if (profile.flow === "device") {
+      standIn.approveDevice((await tab.locator("#code").innerText()).trim());
+    } else {
+      await dialog.locator("input.lr-in").fill(await tab.locator("#paste-code").innerText());
+      await dialog.getByRole("button", { name: /Send code/i }).click();
+    }
+  }
+  async function complete(tab: Page, dialog: Locator, adding = false) {
+    let reloaded = false;
+    page.once("framenavigated", () => { reloaded = true; });
+    await approve(tab, dialog);
+    const word = dialog.locator(".sign-word, .lr-sub").filter({ hasText: /^(Signed in|Restarting splice)/i }).first();
+    await word.waitFor({ state: "visible", timeout: 25_000 });
+    const card = publicText((await word.innerText()).trim());
+    requireCheck(!reloaded, "page reloaded before sign-in feedback");
+    await tab.close();
+    if (adding && card === "Restarting splice to use this login") {
+      await restart("requested");
+      return { label: null, card };
+    }
+    const matched = /^Signed in(?: as ([a-zA-Z0-9_-]+))?$/i.exec(card);
+    requireCheck(matched, "missing signed-in feedback");
+    // A head's first login carries no label, and the Console then says just "Signed in".
+    return { label: matched[1] ?? null, card };
+  }
+
+  const token = (login: FixtureLogin) => profile.kind === "muse-oauth" ? login.apiKey : login.accessToken;
+  async function turn(login?: FixtureLogin) {
+    standIn.clearSeenCredentials();
+    const reply = "verified-turn-" + randomUUID();
+    standIn.setExpectedReply(reply);
+    const actual = await sendDoorTurn(daemon, profile);
+    const seen = standIn.seenCredentials();
+    if (login) {
+      requireCheck(actual === reply, "door did not return the fixture reply");
+      requireCheck(seen.length && seen.every(value => value === token(login)), "turn used the wrong credential");
+    } else {
+      requireCheck(actual === null && !seen.length, "a turn reached inference after final sign out");
+    }
+    return reply;
+  }
+  async function select(row: Row, login: FixtureLogin) {
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/switch")),
+      lane(row).getByRole("button", { name: "Use now" }).click(),
+    ]);
+    requireCheck(response.ok(), "Use now refused");
+    const saved = (await reload(2)).find(r => r.label === row.label);
+    requireCheck(saved?.pinned_heads?.includes(profile.head), "Use now did not pin this login");
+    await turn(login);
+  }
+
+  await openAccounts();
+  await roster(0);
+  const first = mint("first");
+  const cli = id === "A7" ? await captureCliPage(daemon, profile) : null;
+  if (cli) await cancelCliLogin(daemon, profile.head);
+  const firstGlass = await glass(id === "A1");
+  const firstTab = await openProvider(firstGlass);
+  const opened = publicPage(firstTab.url());
+  requireCheck(!cli || cli === opened, "CLI and Console opened different provider pages");
+  steps[0] = { ...steps[0]!, ok: true, said: "ok", seen: {
+    console_tab: opened, provider_page: profile.providerPage, cli_page: cli,
+    ...(profile.flow === "device" ? { card_code: "matched", page_code: "matched" } : {}),
+  } };
+  const landed = await complete(firstTab, firstGlass);
+  const [original] = await reload(1);
+  requireCheck(original, "first sign-in has no usable login");
+  if (id === "A1") {
+    steps[1] = { ...steps[1]!, ok: true, said: "ok", seen: { first_login: true } };
+    await turn(first);
+    steps[1]!.ok = false;
+    const second = mint("second");
+    requireCheck(token(first) !== token(second), "fixture did not issue distinct credentials");
+    const add = await glass();
+    const added = await complete(await openProvider(add), add, true);
+    const pair = await reload(2);
+    const a = pair.find(row => profile.kind === "client" ? row.label === original.label : row.primary);
+    const b = pair.find(row => row !== a);
+    requireCheck(a && b && a.label !== b.label, "Add replaced the first login");
+    steps[1] = { ...steps[1]!, ok: true, said: "ok", seen: { added: true } };
+    // The serving lane has no Use now button. Start with the other one, then switch back.
+    const useB = await lane(b).locator('[data-act="use"]').count();
+    if (useB) {
+      await select(b, second);
+      await select(a, first);
+    } else {
+      await select(a, first);
+      await select(b, second);
+    }
+    steps[2] = { ...steps[2]!, ok: true, said: "ok", seen: {
+      both_routed: true, restarted: added.label === null,
+    } };
+    return;
+  }
+
+  // Seed B without exercising Add. Pin B before removing it so stale routing is observable.
+  const seeded = mint("seeded");
+  await restart("fixture", () => seedSibling(daemon, profile, seeded));
+  const pair = await reload(2);
+  const sibling = pair.find(row => row.label === "sibling");
+  requireCheck(sibling, "seeded sibling missing from the roster");
+  steps[1] = { ...steps[1]!, ok: true, said: "ok", seen: { ...landed, reloaded: false } };
+  if (await lane(sibling).locator('[data-act="use"]').count()) {
+    await select(sibling, seeded);
+  } else {
+    await turn(seeded);
+  }
+  const [remaining] = await signOut(sibling, 1);
+  requireCheck(remaining && remaining.label !== "sibling", "wrong account removed");
+  await turn(first);
+  await signOut(await rename(remaining), 0);
+  await turn();
+  steps[1]!.ok = false;
+  await restart("fixture");
+  await roster(0, remaining, sibling);
+  const second = mint("second");
+  requireCheck(token(first) !== token(second) && token(seeded) !== token(second),
+    "replacement must not reuse either removed credential");
+  const again = await glass();
+  const replacement = await complete(await openProvider(again), again);
+  const [active] = await reload(1);
+  requireCheck(active, "replacement login missing");
+  steps[1] = { ...steps[1]!, ok: true, said: "ok", seen: {
+    ...landed, reloaded: false, again_label: replacement.label, again_card: replacement.card,
+  } };
+  const reply = await turn(second);
+  // Only role names, public page paths and verified fixture replies leave this process.
+  steps[2] = { ...steps[2]!, ok: true, said: "ok", seen: {
+    reply, expected_reply: reply, minted: "B", credential: "B", removed: "A", others: [],
+  } };
+  await signOut(active, 0);
+
+  const failureGlass = await glass();
+  const mode = (value: Parameters<StandInServer["setMode"]>[0]) => {
+    standIn.setMode(value);
+    if (profile.kind === "client") writeFileSync(join(daemon.binDir, "claude-mode"), value);
+  };
+  async function failure() {
+    const word = publicText((await failureGlass.locator(".sign-word").innerText({ timeout: 25_000 })).trim());
+    requireCheck(word && !/^Signed in/i.test(word), "failed login had no failure word");
+    const reason = publicText((await failureGlass.locator(".sign-why").innerText()).trim());
+    requireCheck(reason, "failed login had no explanation");
+    await roster(0);
+    // The Console's own word and sentence, as shown. The product never repeats a provider's response
+    // (LoginIo.failed: only an authored diagnosis crosses into the Console), so the report judges them exactly.
+    return { word, reason };
+  }
+
+  mode("refuse");
+  const refused = await openProvider(failureGlass);
+  await approve(refused, failureGlass);
+  const refusal = await failure();
+  await refused.close();
+
+  mode("approve");
+  const closed = await openProvider(failureGlass);
+  await closed.close();
+  await failureGlass.getByText(PAGE_CLOSED, { exact: true }).waitFor({ state: "visible" });
+  const [cancelled] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === "DELETE" && r.url().includes("/login/")),
+    failureGlass.getByRole("button", { name: "Cancel", exact: true }).click(),
+  ]);
+  const end = await cancelled.json() as { state?: string; failure_kind?: string };
+  requireCheck(cancelled.ok() && end.state === "failed" && end.failure_kind === "cancelled",
+    "pending login was not cancelled on the daemon");
+  if (profile.flow === "device") standIn.approveDevice(standIn.lastDeviceCode()!.userCode);
+  await roster(0);
+
+  mode("expire");
+  const expired = await openProvider(failureGlass);
+  await approve(expired, failureGlass);
+  const expiry = await failure();
+  await expired.close();
+
+  mode("unnamed");
+  const release = profile.callbackUrl ? await occupyPort(Number(new URL(profile.callbackUrl).port)) : null;
   try {
-    const body = JSON.parse(raw) as { content?: { type?: string; text?: string }[] };
-    const text = (body.content ?? [])
-      .filter((b) => b.type === "text" && typeof b.text === "string")
-      .map((b) => b.text)
-      .join("");
-    return { ok: true, reply: text, raw };
-  } catch (err) {
-    if (!(err instanceof SyntaxError)) throw err;
-    recordHandledError("e2e.signin.door-turn-json", err);
-    return { ok: false, reply: "", raw };
+    const blank = await begin(failureGlass);
+    if (!blank.isClosed()) await blank.waitForEvent("close");
+    const unnamed = await failure();
+    await reload(0);
+    steps[3] = { ...steps[3]!, ok: true, said: "ok", seen: {
+      refused: refusal,
+      page_closed: { card: PAGE_CLOSED, cancelled: true },
+      expired: expiry,
+      unnamed: { tab_closed: true, ...unnamed },
+    } };
+  } finally {
+    await release?.();
+  }
+}
+
+/** Whether Playwright's own Chromium starts here. A headless run can use a shell-only install, which only a launch finds. */
+async function ownChromiumStarts(chromium: BrowserType): Promise<boolean> {
+  try {
+    await (await chromium.launch({ args: ["--no-sandbox"] })).close();
+    return true;
+  } catch (error) {
+    recordHandledError("e2e.signin.chromium", error);
+    return false;
   }
 }
 
 async function runKind(jar: string, profile: ProviderProfile): Promise<KindReport> {
-  const steps: Step[] = [
-    { step: 1, name: "page-opens", ok: false, said: "not run", seen: {} },
-    { step: 2, name: "login-completes", ok: false, said: "not run", seen: {} },
-    { step: 3, name: "gateway-serves-turn", ok: false, said: "not run", seen: {} },
-    { step: 4, name: "failure-says-so", ok: false, said: "not run", seen: {} },
-  ];
-
-  const standIn = startStandIn(profile);
-  let daemon: PrivateDaemon | null = null;
-  let browser: Awaited<ReturnType<(typeof import("@playwright/test"))["chromium"]["launch"]>> | null = null;
-
-  try {
-    const { chromium } = await import("@playwright/test");
-    daemon = await bootDaemon(jar, profile, standIn);
-    const consoleKey = await mintConsoleKey(daemon);
-    const firstCred = standIn.mintNext("first");
-    if (profile.kind === "client") {
-      writeFileSync(join(daemon.binDir, "claude-token"), firstCred.accessToken);
-      writeFileSync(join(daemon.binDir, "claude-email"), "first@synthetic.example");
-      writeFileSync(join(daemon.binDir, "claude-uuid"), firstCred.accountId);
+  const { chromium } = await import("@playwright/test");
+  const executablePath = process.env.SCREEN_REVIEW_BROWSER || undefined;
+  const prerequisite = !existsSync(jar) ? "packaged jar" : !Bun.which("java") ? "Java"
+    : !(executablePath ? existsSync(executablePath) : await ownChromiumStarts(chromium)) ? "Chromium" : null;
+  const steps: Step[] = ["page-opens", "login-completes", "gateway-serves-turn", "failure-says-so"]
+    .map((name, i) => ({ name, step: i + 1, ok: false, seen: {}, said: "not run" }));
+  const occupied = structuredClone(steps).slice(0, 3);
+  for (const id of ["A1", "A7"] as const) {
+    const current = id === "A1" ? occupied : steps;
+    const caseId = `${id}.${profile.kind}`;
+    if (prerequisite) {
+      unavailable(caseId, "browser", prerequisite);
+      current[0]!.said = `missing ${prerequisite}`;
+      continue;
     }
-
-    browser = await chromium.launch({
-      executablePath: process.env.SCREEN_REVIEW_BROWSER || undefined,
-      args: ["--no-sandbox", "--disable-background-networking"],
-    });
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-    await context.addInitScript((k: string) => {
-      localStorage.setItem("splice-console-access-key", k);
-    }, consoleKey);
-
-    let lastPageCode = "";
-    await context.route(`${profile.providerOrigin}/**`, async (route) => {
-      const reqUrl = new URL(route.request().url());
-      if (profile.flow === "loopback") {
-        const state = reqUrl.searchParams.get("state") ?? "";
-        const redirectUri = reqUrl.searchParams.get("redirect_uri") ?? profile.callbackUrl ?? "";
-        const target = `${redirectUri}?code=synthetic-auth-code&state=${encodeURIComponent(state)}`;
-        await route.fulfill({
-          status: 200,
-          contentType: "text/html",
-          body: `<!doctype html><h1>Approve ${profile.kind}</h1><a id="approve" href="${target}">Approve</a>`,
-        });
-      } else if (profile.flow === "device") {
-        const uc = reqUrl.searchParams.get("user_code") ?? standIn.lastDeviceCode()?.userCode ?? "";
-        lastPageCode = uc;
-        await route.fulfill({
-          status: 200,
-          contentType: "text/html",
-          body: `<!doctype html><h1>Device code</h1><p id="code">${uc}</p>`,
-        });
-      } else {
-        await route.fulfill({
-          status: 200,
-          contentType: "text/html",
-          body: `<!doctype html><h1>Claude sign-in</h1><code id="paste-code">synthetic-paste-code#synthetic-state</code>`,
-        });
-      }
-    });
-
-    const page = await context.newPage();
-    await page.goto(`http://127.0.0.1:${daemon.controlPort}/accounts.html`, { waitUntil: "domcontentloaded" });
-
-    async function openSignInGlass() {
-      const trigger =
-        profile.kind === "client"
-          ? page.locator('[data-act="add"]')
-          : page.locator(`.rail-r [data-add="${profile.providerKey}"]`);
-      await trigger.waitFor({ state: "visible", timeout: 15_000 });
-      await trigger.click();
-      const g = page.locator(".lens:not([hidden])").first();
-      await g.waitFor({ state: "visible", timeout: 15_000 });
-      return g;
-    }
-
-    const cliPage = await captureCliPage(jar, daemon, profile);
-    await cancelOpenLogins(daemon, profile.head);
-
-    const glass = await openSignInGlass();
-    const pageOpensPromise = context.waitForEvent("page", { timeout: 15_000 });
-    const signBtn = glass.getByRole("button", { name: /^Sign in$/i }).first();
-    await signBtn.waitFor({ state: "visible", timeout: 15_000 });
-    await signBtn.click();
-
-    let tab: Awaited<typeof pageOpensPromise> | null = null;
     try {
-      tab = await pageOpensPromise;
-      await until(
-        "tab navigates to provider page",
-        () => tab!.url().startsWith(profile.providerPage),
-        15_000,
-        100,
-      );
-    } catch (e) {
-      steps[0] = {
-        step: 1,
-        name: "page-opens",
-        ok: false,
-        said: `console did not open a tab on ${profile.providerPage}: ${String(e)}`,
-        seen: { console_tab: tab?.url() ?? "", provider_page: profile.providerPage },
-      };
-      return { kind: profile.kind, flow: profile.flow, head: profile.head, ok: false, steps };
+      await journey(caseId, "browser", async () => {
+        const standIn = startStandIn(profile);
+        try {
+          await withSignInDaemon(jar, profile, standIn, async daemon => {
+            const browser = await chromium.launch({
+              executablePath, env: { ...sanitizedHostEnv(), HOME: daemon.home, PATH: "/usr/bin:/bin" },
+              args: ["--no-sandbox", "--disable-background-networking"],
+            });
+            try {
+              await exercise(id, daemon, profile, standIn, browser, current);
+            } finally {
+              await browser.close();
+            }
+          });
+        } finally {
+          standIn.stop();
+        }
+      }, profile.kind);
+    } catch (error) {
+      const failed = current.find(s => !s.ok) ?? current.at(-1)!;
+      failed.ok = false;
+      failed.said = caseId + ": " + safeFailure(error);
     }
-
-    const consoleTab = tab.url();
-    const step1Seen: Record<string, unknown> = {
-      console_tab: consoleTab,
-      provider_page: profile.providerPage,
-      cli_page: cliPage,
-    };
-    if (profile.flow === "device") {
-      const urlCode = new URL(consoleTab).searchParams.get("user_code") ?? "";
-      const cardCode =
-        (
-          await glass
-            .locator(".sign-code")
-            .textContent({ timeout: 2_000 })
-            .catch((err) => {
-              recordHandledError("e2e.signin.read-sign-code", err);
-              return "";
-            })
-        )?.trim() ||
-        urlCode ||
-        lastPageCode;
-      step1Seen.card_code = cardCode;
-      step1Seen.page_code = lastPageCode || urlCode || cardCode;
-    }
-    steps[0] = { step: 1, name: "page-opens", ok: true, said: "ok", seen: step1Seen };
-
-    // Step 2: complete sign-in, verify no reload & Signed in feedback, then remove & sign in again
-    let mainLoads = 0;
-    page.on("framenavigated", (f) => {
-      if (f === page.mainFrame()) mainLoads += 1;
-    });
-
-    async function completeActiveSignIn(activeTab: NonNullable<typeof tab>, activeGlass: typeof glass) {
-      if (profile.flow === "loopback") {
-        await activeTab.locator("#approve").click();
-      } else if (profile.flow === "device") {
-        const dc = standIn.lastDeviceCode();
-        if (dc) standIn.approveDevice(dc.userCode);
-      } else {
-        const pasteInput = activeGlass.locator("input.lr-in").first();
-        await pasteInput.waitFor({ state: "visible", timeout: 15_000 });
-        await pasteInput.fill("synthetic-paste-code#synthetic-state");
-        await activeGlass.getByRole("button", { name: /Send code/i }).click();
-      }
-    }
-
-    await completeActiveSignIn(tab, glass);
-    const firstCard = await until(
-      "Signed in feedback on glass",
-      async () => {
-        const txt =
-          (
-            await glass
-              .locator(".sign-word")
-              .first()
-              .textContent()
-              .catch((err) => {
-                recordHandledError("e2e.signin.read-sign-word", err);
-                return "";
-              })
-          ) ?? "";
-        return /^Signed in(?:\s+as\s+\S+)?$/i.test(txt.trim()) ? txt.trim() : "";
-      },
-      25_000,
-      200,
-    );
-    const firstLabel = /^Signed in as\s+(.+)$/i.exec(firstCard)?.[1]?.trim() || "primary";
-    const reloaded = mainLoads > 0;
-    await tab.close().catch((err) => {
-      recordHandledError("e2e.signin.close-first-tab", err);
-    });
-
-    // Remove the first login via management API, mint a second credential, and sign in again
-    await removeHeadLogin(daemon, profile, firstLabel);
-
-    const secondCred = standIn.mintNext("second");
-    if (profile.kind === "client") {
-      writeFileSync(join(daemon.binDir, "claude-token"), secondCred.accessToken);
-      writeFileSync(join(daemon.binDir, "claude-email"), "second@synthetic.example");
-      writeFileSync(join(daemon.binDir, "claude-uuid"), secondCred.accountId);
-    }
-
-    await page.reload({ waitUntil: "domcontentloaded" });
-    const glass2 = await openSignInGlass();
-    const againTabPromise = context.waitForEvent("page", { timeout: 15_000 });
-    await glass2.getByRole("button", { name: /^Sign in$/i }).first().click();
-    const againTab = await againTabPromise;
-    await until("second tab navigates to provider page", () => againTab.url().startsWith(profile.providerPage), 15_000, 100);
-    await completeActiveSignIn(againTab, glass2);
-    const againCard = await until(
-      "second Signed in feedback",
-      async () => {
-        const txt =
-          (
-            await glass2
-              .locator(".sign-word")
-              .first()
-              .textContent()
-              .catch((err) => {
-                recordHandledError("e2e.signin.read-again-sign-word", err);
-                return "";
-              })
-          ) ?? "";
-        return /^Signed in(?:\s+as\s+\S+)?$/i.test(txt.trim()) ? txt.trim() : "";
-      },
-      25_000,
-      200,
-    );
-    const againLabel = /^Signed in as\s+(.+)$/i.exec(againCard)?.[1]?.trim() || "primary";
-    await againTab.close().catch((err) => {
-      recordHandledError("e2e.signin.close-again-tab", err);
-    });
-
-    steps[1] = {
-      step: 2,
-      name: "login-completes",
-      ok: Boolean(firstLabel && againLabel && !reloaded),
-      said: !firstLabel ? "missing label" : reloaded ? "page reloaded" : "ok",
-      seen: {
-        label: firstLabel,
-        card: firstCard,
-        reloaded,
-        again_label: againLabel,
-        again_card: againCard,
-      },
-    };
-    if (!steps[1].ok) return { kind: profile.kind, flow: profile.flow, head: profile.head, ok: false, steps };
-
-    // Step 3: send a turn through the door and verify credential == secondCred and != firstCred
-    standIn.clearSeenCredentials();
-    const expectedReply = `verified-turn-${profile.kind}-${Date.now()}`;
-    standIn.setExpectedReply(expectedReply);
-    const turn = await sendDoorTurn(daemon, profile);
-    const mintedToken = profile.kind === "muse-oauth" ? secondCred.apiKey : secondCred.accessToken;
-    const removedToken = profile.kind === "muse-oauth" ? firstCred.apiKey : firstCred.accessToken;
-    const seen = standIn.seenCredentials();
-    const usedCred = seen[0] ?? "";
-    const others = seen.filter((c) => c !== mintedToken);
-    const step3Ok = turn.ok && turn.reply === expectedReply && usedCred === mintedToken && usedCred !== removedToken && others.length === 0;
-    steps[2] = {
-      step: 3,
-      name: "gateway-serves-turn",
-      ok: step3Ok,
-      said: step3Ok
-        ? "ok"
-        : `turn failed or credential mismatch (reply="${turn.reply}", expected="${expectedReply}", cred="${usedCred}", minted="${mintedToken}", raw="${turn.raw.slice(0, 200)}")`,
-      seen: {
-        reply: turn.reply,
-        expected_reply: expectedReply,
-        minted: mintedToken,
-        credential: usedCred,
-        removed: removedToken,
-        others,
-      },
-    };
-    if (!steps[2].ok) return { kind: profile.kind, flow: profile.flow, head: profile.head, ok: false, steps };
-
-    // Step 4: verify failure modes (refused, page_closed, expired, unnamed)
-    // Remove the active login first so the provider card offers Sign in again.
-    await removeHeadLogin(daemon, profile);
-    const refusalMsg = "synthetic provider refused authorization";
-    standIn.setMode("refuse", refusalMsg);
-    if (profile.kind === "client") writeFileSync(join(daemon.binDir, "claude-mode"), "refuse");
-    await page.reload({ waitUntil: "domcontentloaded" });
-    const gRef = await openSignInGlass();
-    const refTabP = context.waitForEvent("page", { timeout: 15_000 });
-    await gRef.getByRole("button", { name: /^Sign in$/i }).first().click();
-    const refTab = await refTabP;
-    await until("refusal tab", () => refTab.url().startsWith(profile.providerPage), 15_000, 100);
-    await completeActiveSignIn(refTab, gRef);
-    const refCard = await until(
-      "refusal failure on card",
-      async () => {
-        const word =
-          (
-            await gRef
-              .locator(".sign-word")
-              .first()
-              .textContent()
-              .catch((err) => {
-                recordHandledError("e2e.signin.read-refusal-word", err);
-                return "";
-              })
-          )?.trim() ?? "";
-        if (!word || /^Signed in/i.test(word)) return "";
-        return ((await gRef.textContent()) ?? "").trim();
-      },
-      20_000,
-    );
-    await refTab.close().catch((err) => {
-      recordHandledError("e2e.signin.close-refusal-tab", err);
-    });
-
-    // Page closed before completion
-    standIn.setMode("approve");
-    if (profile.kind === "client") writeFileSync(join(daemon.binDir, "claude-mode"), "approve");
-    const closeTabP = context.waitForEvent("page", { timeout: 15_000 });
-    await gRef.getByRole("button", { name: /Try again|Sign in/i }).first().click();
-    const closeTab = await closeTabP;
-    await until("close tab on provider", () => closeTab.url().startsWith(profile.providerPage), 15_000, 100);
-    await closeTab.close();
-    const closedCard = await until(
-      "page closed message",
-      async () => {
-        const txt = (await gRef.textContent()) ?? "";
-        return txt.includes(PAGE_CLOSED) ? txt : "";
-      },
-      15_000,
-    );
-
-    // Expired code
-    standIn.setMode("expire");
-    if (profile.kind === "client") writeFileSync(join(daemon.binDir, "claude-mode"), "expire");
-    await gRef
-      .getByRole("button", { name: /Cancel/i })
-      .first()
-      .click()
-      .catch((err) => {
-        recordHandledError("e2e.signin.click-cancel", err);
-      });
-    await cancelOpenLogins(daemon, profile.head);
-    const expTabP = context.waitForEvent("page", { timeout: 15_000 });
-    await gRef.getByRole("button", { name: /Sign in|Try again/i }).first().click();
-    const expTab = await expTabP;
-    await until("expire tab", () => expTab.url().startsWith(profile.providerPage), 15_000, 100);
-    await completeActiveSignIn(expTab, gRef);
-    const expCard = await until(
-      "expired failure on card",
-      async () => {
-        const word =
-          (
-            await gRef
-              .locator(".sign-word")
-              .first()
-              .textContent()
-              .catch((err) => {
-                recordHandledError("e2e.signin.read-expired-word", err);
-                return "";
-              })
-          )?.trim() ?? "";
-        if (!word || /^Signed in/i.test(word)) return "";
-        return ((await gRef.textContent()) ?? "").trim();
-      },
-      25_000,
-    );
-    await expTab.close().catch((err) => {
-      recordHandledError("e2e.signin.close-expired-tab", err);
-    });
-
-    // Unnamed (fails before naming a URL -> empty tab is closed)
-    standIn.setMode("unnamed");
-    if (profile.kind === "client") writeFileSync(join(daemon.binDir, "claude-mode"), "unnamed");
-    let releasePort: (() => Promise<void>) | null = null;
-    if (profile.flow === "loopback" && profile.callbackUrl) {
-      const cbPort = Number(new URL(profile.callbackUrl).port);
-      if (cbPort > 0) {
-        releasePort = await occupyPort(cbPort).catch((err) => {
-          recordHandledError("e2e.signin.occupy-callback-port", err);
-          return null;
-        });
-      }
-    }
-    let unTabClosed = false;
-    let unCard = "";
-    try {
-      const unTabP = context.waitForEvent("page", { timeout: 15_000 });
-      await gRef.getByRole("button", { name: /Try again|Sign in/i }).first().click();
-      const unTab = await unTabP;
-      unTabClosed = await until("unnamed empty tab closed", () => unTab.isClosed(), 15_000, 100).catch((err) => {
-        recordHandledError("e2e.signin.wait-unnamed-tab-closed", err);
-        return false;
-      });
-      unCard = await until(
-        "unnamed failure text on card",
-        async () => {
-          const word =
-            (
-              await gRef
-                .locator(".sign-word")
-                .first()
-                .textContent()
-                .catch((err) => {
-                  recordHandledError("e2e.signin.read-unnamed-word", err);
-                  return "";
-                })
-            )?.trim() ?? "";
-          if (!word || /^Signed in/i.test(word)) return "";
-          return ((await gRef.textContent()) ?? "").trim();
-        },
-        15_000,
-      ).catch(async (err) => {
-        recordHandledError("e2e.signin.wait-unnamed-card", err);
-        const fallback = await gRef.textContent().catch((textErr) => {
-          recordHandledError("e2e.signin.read-unnamed-fallback-text", textErr);
-          return "";
-        });
-        return (fallback ?? "").trim();
-      });
-    } finally {
-      if (releasePort) await releasePort();
-    }
-
-    const step4Ok =
-      refCard.length > 0 &&
-      closedCard.includes(PAGE_CLOSED) &&
-      expCard.length > 0 &&
-      Boolean(unTabClosed) &&
-      unCard.length > 0;
-    steps[3] = {
-      step: 4,
-      name: "failure-says-so",
-      ok: step4Ok,
-      said: step4Ok ? "ok" : "one or more failure checks did not match",
-      seen: {
-        refused: { provider_said: refusalMsg, card: refCard },
-        page_closed: { card: closedCard },
-        expired: { card: expCard },
-        unnamed: { tab_closed: Boolean(unTabClosed), card: unCard },
-      },
-    };
-    return { kind: profile.kind, flow: profile.flow, head: profile.head, ok: step4Ok, steps };
-  } catch (e) {
-    const firstPending = steps.find((s) => !s.ok) ?? steps[0]!;
-    firstPending.ok = false;
-    firstPending.said = String(e);
-    return { kind: profile.kind, flow: profile.flow, head: profile.head, ok: false, steps };
-  } finally {
-    await browser?.close().catch((err) => {
-      recordHandledError("e2e.signin.close-browser", err);
-    });
-    await daemon?.stop().catch((err) => {
-      recordHandledError("e2e.signin.stop-daemon", err);
-    });
-    standIn.stop();
   }
+  const failure = occupied.find(s => !s.ok);
+  if (failure) steps[failure.step - 1] = failure;
+  else steps[2]!.seen.occupied = occupied[2]!.seen;
+  return { kind: profile.kind, flow: profile.flow, head: profile.head, ok: steps.every(s => s.ok), steps };
 }
 
 export async function signin(argv: readonly string[]): Promise<number> {
@@ -896,12 +759,14 @@ export async function signin(argv: readonly string[]): Promise<number> {
 
   const registry = readRegistryKinds(repoRoot);
   const missing = registry.filter((k) => !PROFILES[k]);
-  const selected = kindFilter ? [kindFilter] : registry;
+  const selected = kindFilter ? [kindFilter] : registry.filter(kind => ownsJourney("A1." + kind));
   if (kindFilter && !registry.includes(kindFilter)) {
     console.error(`signin: unknown auth kind "${kindFilter}" (known: ${registry.join(", ")})`);
     return 2;
   }
 
+  jarPath = journeyJar(jarPath);
+  const jarSha256 = createHash("sha256").update(readFileSync(jarPath)).digest("hex");
   const kinds: KindReport[] = [];
   for (const kind of selected) {
     const profile = PROFILES[kind];
@@ -928,7 +793,7 @@ export async function signin(argv: readonly string[]): Promise<number> {
   }
 
   const ok = missing.length === 0 && kinds.length > 0 && kinds.every((k) => k.ok);
-  const report: Report = { ok, jar: jarPath, missing, kinds };
+  const report: Report = { ok, jar: jarPath, jarSha256, missing, kinds };
   if (jsonFile) {
     writeFileSync(jsonFile, JSON.stringify(report, null, 2) + "\n");
   }

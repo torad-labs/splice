@@ -11,8 +11,8 @@ import org.junit.jupiter.api.Test
 import splice.core.perf.PerfKeys
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
-import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
+import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.PerfRow
 import splice.usage.perf.PerfRowsSource
 import splice.usage.perf.PerfRowsWindow

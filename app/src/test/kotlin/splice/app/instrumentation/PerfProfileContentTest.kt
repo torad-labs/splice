@@ -12,10 +12,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import splice.app.control.perf.PerfHttpWork
 import splice.app.control.perf.PerfProfileContent
-import splice.core.perf.runtime.PERF_PROFILE_READ_BUFFER_BYTES
-import splice.core.perf.runtime.PerfProfileArtifact
-import splice.core.perf.runtime.PerfProfileRead
-import splice.core.util.PerfWorkBudget
+import splice.observability.runtime.PERF_PROFILE_READ_BUFFER_BYTES
+import splice.observability.runtime.PerfProfileArtifact
+import splice.observability.runtime.PerfProfileRead
+import splice.storage.io.PerfWorkBudget
+import splice.usage.testing.WorkBudgetMark
 import java.nio.file.Path
 
 class PerfProfileContentTest {

@@ -23,7 +23,6 @@ package splice.app.control
 
 import splice.app.control.mount.HeadStartCommands
 import splice.client.ClaudeArgv
-import splice.core.config.InstallPaths
 import splice.core.config.UserHome
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.LaunchDoor
@@ -31,12 +30,13 @@ import splice.core.util.HandledFailures
 import splice.launch.recipe.CallerSettingsUnavailable
 import splice.launch.recipe.LaunchRecipeArgs
 import splice.launch.wrap.WrappedClaudeLaunch
-import splice.sessions.http.MovingSessionModel
-import splice.sessions.http.SessionRelaunches
-import splice.sessions.http.StartCommand
+import splice.sessions.http.moves.MovingSessionModel
+import splice.sessions.http.moves.SessionRelaunches
+import splice.sessions.http.teams.StartCommand
 import splice.sessions.registry.ProcessEnvironment
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRoute
+import splice.storage.config.InstallPaths
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -46,8 +46,7 @@ private const val UNREAD =
 private const val UNPLACED_WORD =
     "it was started with a word Claude Code does not list, so splice cannot tell its options from its prompt"
 
-/** How the daemon reads a running session's process, read at call time: ControlPlane wires it after construction, as
- *  it wires the session driver, so [ConsolePorts] can carry it without naming the registry itself. */
+/** Reads the current process for a relaunch without retaining an old PID mapping. */
 public fun interface ProcessReads {
     public fun current(): ProcessEnvironment?
 }

@@ -1,0 +1,4 @@
+# Monotone baseline for kt-no-new-http-client (existing HttpClient constructions in src/main).
+# New occurrences are blocked at PreToolUse write time and in `bun tools/gate rules`. Reuse shared factories.
+integrations/http/src/main/kotlin/splice/http/HttpClients.kt	2
+integrations/upstream/src/main/kotlin/splice/upstream/transport/UpstreamTransport.kt	1

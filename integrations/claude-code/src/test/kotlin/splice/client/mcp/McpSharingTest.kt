@@ -9,6 +9,10 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.mcp.DirectoryProbe
+import splice.core.mcp.McpServerSpec
+import splice.core.mcp.McpSharing
+import splice.storage.mcp.FileMcpRootsVerdicts
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -88,6 +92,7 @@ class McpSharingTest {
         val exa = out.getValue("exa").jsonObject
         assertEquals("http", exa.getValue("type").jsonPrimitive.content)
         assertEquals("http://127.0.0.1:3096/mcp/exa", exa.getValue("url").jsonPrimitive.content)
+        assertEquals("1800000", exa.getValue("timeout").jsonPrimitive.content, "as long as splice gives a call")
         assertEquals("Bearer KEY", exa.getValue("headers").jsonObject.getValue("Authorization").jsonPrimitive.content)
         for (name in global.keys - "exa") assertEquals(global[name], out[name], name)
         assertEquals(global.keys.toList(), out.keys.toList(), "order preserved")
@@ -174,7 +179,7 @@ class McpSharingTest {
             endpointPrefix = "http://127.0.0.1:1/mcp/",
             bearer = { "K" },
             isDirectory = DirectoryProbe { false },
-            rootsBound = McpRootsVerdicts(file),
+            rootsBound = FileMcpRootsVerdicts(file),
         )
         val before = started()
         before.rootsAsked(before.plan(global).hosted.getValue("exa"))

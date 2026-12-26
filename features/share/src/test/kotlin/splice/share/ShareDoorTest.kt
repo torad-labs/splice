@@ -13,6 +13,11 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.testing.TestPorts
 import splice.core.topology.ShareConfig
+import splice.share.server.DOOR_STARTING
+import splice.share.server.ShareDoor
+import splice.share.server.ShareListener
+import splice.share.server.SharedDoorLaunch
+import splice.share.server.SharedDoorRow
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -40,6 +45,10 @@ internal class ShareDoorTest {
         override suspend fun answer(call: ApplicationCall, counting: Boolean) {
             call.respondText(if (counting) "counted" else "answered")
         }
+
+        override suspend fun models(call: ApplicationCall) {
+            call.respondText("{\"data\":[]}")
+        }
     }
 
     private fun listening(withDoor: Boolean) {
@@ -66,6 +75,13 @@ internal class ShareDoorTest {
         return response.statusCode() to response.body()
     }
 
+    /** [path] asked with [method] and no body: what a method the door neither reads nor posts with is answered. */
+    private fun ask(method: String, path: String): Int {
+        val uri = URI.create("http://127.0.0.1:$sharePort$path")
+        val request = HttpRequest.newBuilder(uri).method(method, HttpRequest.BodyPublishers.noBody()).build()
+        return http.send(request, HttpResponse.BodyHandlers.ofString()).statusCode()
+    }
+
     @Test
     fun `another machine reads the models, window and machine its claude launches with`() {
         listening(withDoor = true)
@@ -73,6 +89,20 @@ internal class ShareDoorTest {
         assertEquals(200, status)
         val read = Json.decodeFromString(SharedDoorLaunch.serializer(), body)
         assertEquals(launch, read)
+    }
+
+    @Test
+    fun `another machine reads the door's models from its v1 models`() {
+        listening(withDoor = true)
+        assertEquals(200 to "{\"data\":[]}", send("/door/v1/models"))
+        assertEquals(404, send("/door/v1/models", post = true).first)
+    }
+
+    @Test
+    fun `the launch and the models are read with GET alone, as a team's door reads its models`() {
+        listening(withDoor = true)
+        val others = listOf("PUT" to "/door/v1/models", "DELETE" to "/door/v1/models", "PATCH" to "/door/launch")
+        for ((method, path) in others) assertEquals(404, ask(method, path), "$method $path")
     }
 
     @Test

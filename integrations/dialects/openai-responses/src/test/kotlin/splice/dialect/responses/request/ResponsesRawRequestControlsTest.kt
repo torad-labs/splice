@@ -5,7 +5,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.failure.Decline
 import splice.core.parse.AnthropicParse
@@ -14,6 +13,7 @@ import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.ResponsesRequestControlQuirks
 import splice.dialect.responses.ResponsesServiceTierSupport
+import splice.dialect.responses.admission.ResponsesLeftOut
 import splice.dialect.responses.reasoning.InjectPriorReasoning
 
 class ResponsesRawRequestControlsTest {
@@ -79,7 +79,6 @@ class ResponsesRawRequestControlsTest {
             ""","top_k":40""" to "TOP_K",
             ""","speed":"standard"""" to "SPEED",
             ""","speed":"fast"""" to "SPEED",
-            ""","service_tier":"priority"""" to "SERVICE_TIER",
         ).forEach { (fields, expected) -> assertEquals(expected, declinedFeature(fields), fields) }
     }
 
@@ -101,9 +100,34 @@ class ResponsesRawRequestControlsTest {
             ",\"inference_geo\":\"us\"" to "INFERENCE_GEO",
             ",\"user_profile_id\":\"profile_123\"" to "USER_PROFILE_ID",
             ",\"workspace_id\":\"workspace_123\"" to "WORKSPACE_ID",
-            ",\"cache_control\":{\"type\":\"persistent\"}" to "CACHE_CONTROL",
             ",\"max_tokens\":0" to "CACHE_ONLY_WARMUP",
-        ).forEach { (fields, expected) -> assertEquals(expected, declinedFeature(fields), fields) }
+        ).forEach { (fields, expected) ->
+            assertEquals(expected, declinedFeature(fields), fields)
+            assertEquals(emptyList<String>(), leftOut(fields), "a control splice knows is never left out: $fields")
+        }
+    }
+
+    @Test
+    fun `a hint whose value splice does not know is left out of the request and named`() {
+        listOf(
+            ""","cache_control":{"type":"persistent"}""" to "cache_control",
+            ""","service_tier":"priority"""" to "service_tier",
+            ""","reasoning":{"context":"session"}""" to "reasoning.context",
+        ).forEach { (fields, name) ->
+            assertNull(declinedFeature(fields), fields)
+            assertEquals(listOf(name), leftOut(fields), fields)
+            assertEquals(build(""), build(fields), fields)
+        }
+    }
+
+    @Test
+    fun `a hint whose value splice knows is not named`() {
+        listOf(
+            ""","cache_control":{"type":"ephemeral"}""",
+            ""","service_tier":"auto"""",
+            ""","reasoning":{"context":"all_turns"}""",
+            ""","reasoning":{"effort":"high","context":null}""",
+        ).forEach { fields -> assertEquals(emptyList<String>(), leftOut(fields), fields) }
     }
 
     @Test
@@ -144,42 +168,15 @@ class ResponsesRawRequestControlsTest {
     }
 
     @Test
-    fun `a field no rule classifies is refused and named, since it may be a control`() {
+    fun `a field splice does not know is left out of the request and named`() {
         listOf(
             ""","mcp_servers":[{"type":"url","url":"https://example.invalid","name":"x"}]""" to "mcp_servers",
             ""","sampling_seed":7""" to "sampling_seed",
+            ""","client_telemetry":{"tick":1}""" to "client_telemetry",
         ).forEach { (fields, name) ->
-            val refusal = refusal(fields)
-            assertEquals("UNKNOWN_FIELD", (refusal?.cause?.why as? Decline.Untranslatable)?.what?.name, fields)
-            assertTrue(refusal?.detail.orEmpty().contains("`$name`"), "${refusal?.detail}")
-        }
-    }
-
-    @Test
-    fun `a field whose name says it is the client's record is dropped, as is a null field`() {
-        listOf(
-            ""","client_telemetry":{"tick":1}""",
-            ""","request_metadata":{"a":"b"}""",
-            ""","debug_trace":"on"""",
-            ""","sampling_seed":null""",
-        ).forEach { fields ->
-            assertNull(refusal(fields), fields)
-            val sent = build(fields).keys
-            assertTrue(sent.none { it in setOf("client_telemetry", "request_metadata", "debug_trace") }, "$sent")
-        }
-    }
-
-    @Test
-    fun `a head says once per field what it drops from the wire`() {
-        val lines = mutableListOf<String>()
-        val said = splice.dialect.responses.admission.ResponsesDroppedFields(splice.core.util.LogSink { lines += it })
-        val raw = AnthropicParse.parseAnthropicBody(body(""","diagnostics":{},"client_telemetry":{}""")).raw
-
-        repeat(3) { said.say("claudex", raw) }
-
-        assertEquals(2, lines.size, "$lines")
-        listOf("diagnostics", "client_telemetry").forEachIndexed { i, field ->
-            assertTrue(lines[i].startsWith("[claudex] drops the request field `$field` from the wire: "), lines[i])
+            assertNull(declinedFeature(fields), fields)
+            assertEquals(listOf(name), leftOut(fields), fields)
+            assertEquals(build(""), build(fields), fields)
         }
     }
 
@@ -206,12 +203,11 @@ class ResponsesRawRequestControlsTest {
         val body = AnthropicParse.parseAnthropicBody(body(""","service_tier":"auto""""))
         val cause = ResponsesOutputSchema.refusal(body.typed, body.raw, unsupported)?.cause
         assertEquals("SERVICE_TIER", (cause?.why as? Decline.Untranslatable)?.what?.name)
+        assertEquals(emptyList<String>(), ResponsesLeftOut(unsupported).of(body))
     }
 
-    private fun refusal(fields: String): splice.upstream.RequestRefusal? {
-        val body = AnthropicParse.parseAnthropicBody(body(fields))
-        return ResponsesOutputSchema.refusal(body.typed, body.raw)
-    }
+    private fun leftOut(fields: String): List<String> =
+        ResponsesLeftOut(quirks).of(AnthropicParse.parseAnthropicBody(body(fields)))
 
     private fun declinedFeature(fields: String): String? {
         val body = AnthropicParse.parseAnthropicBody(body(fields))

@@ -22,11 +22,9 @@ import splice.app.control.ManagedHead
 import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
 import splice.app.control.controlServerFor
+import splice.app.control.fixture
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.head.Head
 import splice.core.head.HeadHealth
 import splice.core.util.EnvReader
@@ -34,6 +32,9 @@ import splice.diagnostics.doctor.DoctorReport
 import splice.diagnostics.logs.HeadLogSource
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.RateLimitView
 import splice.usage.quota.UsageView
@@ -59,7 +60,7 @@ class DoctorPendingTraceRestartTest {
         )
         val env = environment(tmp, file, paths)
         val doctor = DoctorWiring.command()
-        server.ports.doctor = DoctorReport { answers -> doctor.reportJson(env, answers) }
+        server.fixture.doctor = DoctorReport { answers -> doctor.reportJson(env, answers) }
         server.start()
         val client = HttpClient(CIO) { expectSuccess = false }
         try {

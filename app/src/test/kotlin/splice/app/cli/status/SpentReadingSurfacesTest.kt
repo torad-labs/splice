@@ -28,7 +28,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.TokenUrlRefreshCall
-import splice.app.auth.SignInPlanner
 import splice.app.control.ManagedHead
 import splice.app.control.UsageHeadAdapter
 import splice.app.control.healthFor
@@ -38,20 +37,16 @@ import splice.app.head.HeadServerFactory
 import splice.app.head.HeadServing
 import splice.app.head.LaunchSpecFactory
 import splice.app.head.ManagedHeadFactory
-import splice.app.head.OnPrimaryQuota
-import splice.app.head.QuotaPollSeams
-import splice.app.head.StartQuotaPoller
+import splice.app.head.books.OnPrimaryQuota
+import splice.app.head.books.QuotaPollSeams
+import splice.app.head.books.StartQuotaPoller
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ProviderAssembly
 import splice.app.provider.ProviderBuild
 import splice.app.provider.UpstreamFaultPlan
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
+import splice.auth.SignInPlanner
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
-import splice.core.terminal.CliPalette
-import splice.core.terminal.ColorDepth
 import splice.core.topology.AuthConfig
 import splice.core.topology.ClaudeWrapperConfig
 import splice.core.topology.Dialect
@@ -68,6 +63,10 @@ import splice.daemonclient.DaemonProbe
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.head.usage.QuotaTracker
+import splice.setup.testing.StatusRows
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.usage.quota.UsagePayloads
 import java.nio.file.Path
 import java.time.ZoneId
@@ -168,10 +167,11 @@ class SpentReadingSurfacesTest {
     /** The status row the CLI prints from what the daemon's /health said. */
     private fun statusLine(health: String): String {
         val view = DaemonProbe.parseHealth(health)
-        val table = StatusTable(CliPalette(ColorDepth.NONE), WallClock(System::currentTimeMillis), chicago)
+        val table = StatusRows(WallClock(System::currentTimeMillis), chicago)
         return table.lines(
             lineup,
-            StatusReadings(quotaResetAtEpochSeconds = view.quota.refusedUntil, quotaFull = view.quota.full),
+            refusedUntil = view.quota.refusedUntil,
+            full = view.quota.full,
         )[1]
     }
 

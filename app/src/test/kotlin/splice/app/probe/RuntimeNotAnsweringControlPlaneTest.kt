@@ -28,14 +28,15 @@ import splice.app.control.UsageWarningSource
 import splice.app.head.HeadProbeReadings
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.head.Head
 import splice.core.head.HeadHealth
+import splice.core.util.EnvReader
 import splice.diagnostics.logs.HeadLogSource
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
 import java.nio.file.Path
@@ -48,7 +49,10 @@ class RuntimeNotAnsweringControlPlaneTest {
     fun `the readings the watch holds reach the heads route, and a change to them reaches it`(
         @TempDir dir: Path,
     ) = runTest {
-        val paths = StatePaths(baseOverride = dir.resolve("state"))
+        val paths = StatePaths(
+            baseOverride = dir.resolve("state"),
+            envReader = EnvReader { name -> dir.toString().takeIf { name == "HOME" } },
+        )
         val probes = ScriptedProbes()
         val plane = ControlPlane(DaemonEnvironment(paths, ConfigService(paths), MgmtKey(paths), { }), { })
         val server = plane.start(
@@ -69,6 +73,8 @@ class RuntimeNotAnsweringControlPlaneTest {
         } finally {
             client.close()
             server.stop()
+            plane.cancelProbes()
+            plane.performance.close()
         }
     }
 

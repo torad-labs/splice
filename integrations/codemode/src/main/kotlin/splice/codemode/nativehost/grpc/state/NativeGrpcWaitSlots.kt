@@ -1,8 +1,13 @@
 package splice.codemode.nativehost.grpc.state
 
+import com.google.protobuf.DynamicMessage
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.serialization.json.JsonObject
 import splice.codemode.nativehost.grpc.NativeGrpcProtocolException
 import splice.codemode.nativehost.grpc.NativeGrpcSession
+import splice.codemode.nativehost.trace.NativeTraceSpan
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** A live observer owns active; a retiring RPC keeps its permit until CancelWait is acknowledged. */
@@ -62,4 +67,32 @@ internal class NativeGrpcWaitClaim(
 
 internal fun interface NativeGrpcWaitReleased {
     fun release()
+}
+
+internal class NativeGrpcWaitRun(
+    val session: NativeGrpcSession,
+    val operation: Long,
+    val wait: String,
+    val request: DynamicMessage,
+    val span: NativeTraceSpan? = null,
+) {
+    @Volatile private var job: Job? = null
+
+    @Volatile var claim: NativeGrpcWaitClaim? = null
+
+    @Volatile var retiring: Boolean = false
+
+    @Volatile var waiting: Boolean = false
+    var finished: Boolean = false
+    var response: JsonObject? = null
+    var yieldRequested: Boolean = false
+
+    @Synchronized
+    fun start(job: Job) {
+        this.job = job
+        if (finished) job.cancel() else job.start()
+    }
+
+    suspend fun cancelAndJoin() { job?.cancelAndJoin() }
+    fun cancel() { job?.cancel() }
 }

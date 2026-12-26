@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { dirname, relative, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { sha256 } from "./qualification";
+import { currentRecordPath, writeCurrentRecord } from "./current-records";
 import { resolveCurrentSource } from "./current-source";
 import { foreignMemberScope, type ForeignScope, type ForeignScopeIssue, type GeneratedScopeResolution, type RepresentationScope, type CompilerScopeTrace, type CompilerScopeFallback } from "./current-foreign-scope";
 import { projectReferenceTargets } from "./current-project-references";
@@ -386,9 +387,9 @@ if (import.meta.main) {
     else { if (args[at]!.startsWith("--")) throw new Error(`unknown inventory option ${args[at]}`); positional.push(args[at]!); }
   }
   if (positional.length > 2) throw new Error("usage: current-inventory.ts [source-repo] [destination] [--compiler-bindings <proof-manifest>]");
-  const [sourceRepo, destination = resolve(import.meta.dir, "current-inventory.json")] = positional;
+  const [sourceRepo, destination = currentRecordPath("inventory")] = positional;
   const lock = JSON.parse(await readFile(resolve(import.meta.dir, "current-reference.json"), "utf8"));
   const inventory = await generateCurrentInventory(await resolveCurrentSource(lock, sourceRepo), lock.sourceRevision, undefined, event => console.error(JSON.stringify(event)), { compilerBindings });
-  await writeFile(destination, JSON.stringify(inventory, null, 2) + "\n");
+  writeCurrentRecord(destination, inventory);
   console.log(`Generated ${inventory.units.length} units in ${inventory.files.length} files from ${inventory.discoveredCrates.length} discovered CodeMode crates; ${inventory.grpcMethods.length} RPCs; ${inventory.denominatorSha256}`);
 }

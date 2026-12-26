@@ -1,9 +1,16 @@
-// The installed runners snapshot the worktree, serialize remote runs, and exit with the command's status.
+// A machine sends its Gradle runs to another through a runner it names in this checkout's git config:
+// `git config splice.gradleRunnerLinux <command>` for Linux work, `splice.gradleRunnerMacos <command>` for macOS
+// work, and optionally `splice.gradleRunnerPortable <command>` for platform-agnostic work (any command
+// prefix that runs its arguments on another machine).
+// A runner is any command (single binary or binary with arguments) that runs its trailing arguments on that platform
+// from a snapshot of the worktree and exits with the command's status. With none set, Gradle runs here.
+// Pre-push sends its CPU-heavy legs that need nothing of this machine through the same runner (legsElsewhere). The
+// setting is opt-in and lives only in untracked config: with none set, every leg and Gradle run here, as they always did.
 import { createWriteStream, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync } from "node:fs";
 import { machine, type } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
-import { pipeline } from "node:stream/promises";
-import { portableConsoleRun } from "./console-assets.ts";
+import { recordHandledError } from "./handled-error.ts";
+import { utf8Env } from "./locale.ts";
 import { exitForSignal, exitStatusOf } from "./status.ts";
 
 export const BUILD_HERE = "SPLICE_GRADLE_HERE";
@@ -12,10 +19,19 @@ const FORWARDED_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 const SHADOW_JAR = /^(:app:|:)?shadowJar$/;
 const APP_JAR = "app/build/libs/app-all.jar";
 const ALL_PLATFORMS = "-Psplice.allPlatforms";
+// Only named JVM checks and the console's browser suite have the same meaning on either host.
+const JVM_CHECK = /^(?::?[\w-]+:|:)?(?:check|test|compile(?:Test|TestFixtures)?Kotlin|ktlintCheck|detekt|lawSuites|consoleTests)$/;
 const MADE_HERE = /(^|:)(jar|installDist|assemble|build|dist\w*|link\w*|publish\w*)$/;
-const SYSTEM = `${type()} ${machine()}`;
-const SYSTEM_RUNNER = type() === "Darwin" ? "on-mac" : "on-box";
-const OTHER_RUNNER = SYSTEM_RUNNER === "on-box" ? "on-mac" : "on-box";
+const SYSTEM = `${type()} ${type() === "Linux" && machine() === "aarch64" ? "arm64" : machine()}`;
+const LINUX_RUNNER = "splice.gradleRunnerLinux";
+const MACOS_RUNNER = "splice.gradleRunnerMacos";
+const PORTABLE_RUNNER = "splice.gradleRunnerPortable";
+const SYSTEM_RUNNER = type() === "Darwin" ? MACOS_RUNNER : LINUX_RUNNER;
+const OTHER_RUNNER = SYSTEM_RUNNER === LINUX_RUNNER ? MACOS_RUNNER : LINUX_RUNNER;
+const NO_RUNNER = `no runner for ${SYSTEM} (git config ${SYSTEM_RUNNER}, found on PATH)`;
+const DARWIN_LOCALE = utf8Env("darwin").LC_ALL;
+const LINUX_LOCALE = utf8Env("linux").LC_ALL;
+const BASE64_CHUNK = /^[A-Za-z0-9+/]*={0,2}$/;
 
 export interface GradleRun {
   readonly buildRoot: string;
@@ -28,53 +44,177 @@ type Location = Pick<GradleRun, "buildRoot" | "env">;
 interface RunOutput {
   readonly cancel?: AbortSignal | undefined;
   readonly log?: (text: string) => void;
+  /** Takes the runner's stdout apart from its stderr, for a caller that reads a result from stdout alone. */
+  readonly stdout?: (text: string) => void;
+}
+interface ResolvedRunner {
+  readonly bin: string;
+  readonly prefix: readonly string[];
+  readonly display: string;
 }
 
+/** Split a configured runner command into argv tokens (whitespace-separated, with simple single/double quotes). */
+export function parseRunnerCommand(raw: string): string[] {
+  const tokens: string[] = [];
+  let current = "";
+  let quote: "'" | '"' | null = null;
+  let hasToken = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]!;
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+      else if (quote === '"' && ch === "\\" && i + 1 < raw.length) current += raw[++i]!;
+      else current += ch;
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+      hasToken = true;
+    } else if (/\s/.test(ch)) {
+      if (hasToken) {
+        tokens.push(current);
+        current = "";
+        hasToken = false;
+      }
+    } else if (ch === "\\" && i + 1 < raw.length) {
+      current += raw[++i]!;
+      hasToken = true;
+    } else {
+      current += ch;
+      hasToken = true;
+    }
+  }
+  if (quote !== null) return [];
+  if (hasToken) tokens.push(current);
+  return tokens;
+}
+
+/** The command this checkout names under [key]; only the repository's own config counts, never a global one. */
+function configured(buildRoot: string, env: GradleRun["env"], key: string): string | undefined {
+  const read = Bun.spawnSync(["git", "config", "--local", "--get", key], {
+    cwd: buildRoot,
+    env: { PATH: env.PATH ?? "", HOME: env.HOME ?? "" },
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  const name = read.exitCode === 0 ? read.stdout.toString().trim() : "";
+  return name === "" ? undefined : name;
+}
+
+function resolveRunner(raw: string | undefined, path: { PATH: string }): ResolvedRunner | null {
+  if (raw === undefined) return null;
+  const tokens = parseRunnerCommand(raw);
+  const head = tokens[0];
+  if (head === undefined || head === "") return null;
+  const bin = Bun.which(head, path);
+  if (bin === null) return null;
+  const prefix = tokens.slice(1);
+  const shownArgs = prefix.at(-1) === "--" ? prefix.slice(0, -1) : prefix;
+  const name = bin.split("/").at(-1) ?? head;
+  const display = shownArgs.length === 0 ? name : `${name} ${shownArgs.join(" ")}`;
+  return { bin, prefix, display };
+}
+
+/** Undefined means Gradle runs here. A runner that is named but not on PATH is missing, never a reason to run here. */
 function runnersFor({ buildRoot, env }: Location) {
   if (env.CI || env[BUILD_HERE] || !existsSync(join(buildRoot, "tools", "gate", "index.ts"))) return undefined;
+  const namedMatching = configured(buildRoot, env, SYSTEM_RUNNER);
+  const namedOther = configured(buildRoot, env, OTHER_RUNNER);
+  const namedPortable = configured(buildRoot, env, PORTABLE_RUNNER);
+  if (namedMatching === undefined && namedOther === undefined && namedPortable === undefined) return undefined;
   const path = { PATH: env.PATH ?? "" };
-  const matching = Bun.which(SYSTEM_RUNNER, path);
-  const other = Bun.which(OTHER_RUNNER, path);
-  return matching || other ? { matching, other } : undefined;
+  return {
+    matching: resolveRunner(namedMatching, path),
+    other: resolveRunner(namedOther, path),
+    portable: resolveRunner(namedPortable, path),
+  };
 }
 
 export function keptOffThisMachine(run: Location): boolean {
   return runnersFor(run) !== undefined;
 }
 
-/** Only a known missing runner is unrun. A runner's nonzero status might be a failed check, not unavailability. */
-export function noMachineFor(run: Location, args: readonly string[] = []): string | undefined {
-  return !portableConsoleRun(args) && runnersFor(run)?.matching === null ? `no ${SYSTEM_RUNNER} on PATH for ${SYSTEM}` : undefined;
+/** Pure JVM and browser Gradle runs are portable across platforms; native modules, packaged host/OS E2E legs,
+ *  and explicit single-platform jars require the matching host OS/arch. An empty arg list is treated as non-portable. */
+export function portableGradleRun(args: readonly string[]): boolean {
+  let sawTask = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === "--tests") {
+      if (!args[++i] || args[i]!.startsWith("-")) return false;
+      continue;
+    }
+    if (arg === ALL_PLATFORMS || arg.startsWith(`${ALL_PLATFORMS}=`)) {
+      if (arg !== `${ALL_PLATFORMS}=true`) return false;
+      continue;
+    }
+    if (arg.startsWith("-")) continue;
+    if (/^:?integrations-mcp-hub(:|$)/.test(arg) || (!JVM_CHECK.test(arg) && !SHADOW_JAR.test(arg))) return false;
+    sawTask = true;
+  }
+  return sawTask;
 }
 
-// Check the actual host before judging anything; ON_MAC_HOST can redirect either runner. Keep jar bytes on
-// stdout and build logs on stderr so the same locked checkout makes and returns the artifact. EOF on the
-// runner's input cancels the slot without relying on SSH forwarding a signal.
+/** Only a known missing runner is unrun. A runner's nonzero status might be a failed check, not unavailability. */
+export function noMachineFor(run: Location, args: readonly string[] = []): string | undefined {
+  const runners = runnersFor(run);
+  if (runners === undefined) return undefined;
+  if (portableGradleRun(args)) {
+    return runners.portable === null && runners.matching === null && runners.other === null ? NO_RUNNER : undefined;
+  }
+  return runners.matching === null ? NO_RUNNER : undefined;
+}
+
+// Check the actual host before judging anything; a runner may send the run to another machine than it says. Derive
+// the remote UTF-8 locale from the host's own uname so portable runners work across Linux and macOS. Base64-encode
+// artifact bytes on stdout (with build logs on stderr) so both raw-byte SSH transports and UTF-8 daemon transports
+// that re-encode as UTF-8 return jars bit-for-bit. Probe stdin with a one-line handshake: stdin-forwarding runners (SSH) arm
+// EOF cancellation without relying on remote signal forwarding, while non-stdin runners (daemon-backed ones) rely
+// on SIGTERM forwarding without falsely killing the slot on an immediate /dev/null EOF.
 const REMOTE_SLOT = `
 system=$1 artifact=$2
 shift 2
 if [ -n "$system" ]; then
   actual=$(uname -sm) || exit
+  # Bun reports Linux arm64 for the architecture uname calls aarch64.
+  case "$actual" in "Linux aarch64") actual="Linux arm64" ;; esac
   if [ "$actual" != "$system" ]; then
     printf 'gradle-slot: expected %s, got %s; Gradle did not run.\\n' "$system" "$actual" >&2
     exit 75
   fi
 fi
+case "$(uname -s 2>/dev/null || true)" in
+  Darwin) locale=${DARWIN_LOCALE} ;;
+  *) locale=${LINUX_LOCALE} ;;
+esac
+export LC_ALL="$locale" LANG="$locale"
 exec 3<&0
+watch_eof=0
+if IFS= read -r _ <&3; then
+  watch_eof=1
+fi
 if [ -n "$artifact" ]; then
-  "$@" >&2 &
+  "$@" </dev/null >&2 &
 else
-  "$@" &
+  "$@" </dev/null &
 fi
 slot=$!
-( IFS= read -r _ || kill -TERM "$slot" 2>/dev/null ) <&3 &
-watcher=$!
+trap 'kill -TERM "$slot" 2>/dev/null' TERM INT HUP
+watcher=
+if [ "$watch_eof" -eq 1 ]; then
+  ( IFS= read -r _ || kill -TERM "$slot" 2>/dev/null ) <&3 &
+  watcher=$!
+fi
 wait "$slot"
 status=$?
-kill "$watcher" 2>/dev/null
+if [ "$status" -gt 128 ] && kill -0 "$slot" 2>/dev/null; then
+  wait "$slot"
+  status=$?
+fi
+exec 3<&-
+[ -n "$watcher" ] && kill "$watcher" 2>/dev/null
 [ "$status" -eq 0 ] || exit "$status"
 if [ -n "$artifact" ]; then
-  exec cat "$artifact"
+  [ -r "$artifact" ] || { printf 'gradle-slot: missing artifact %s\\n' "$artifact" >&2; exit 1; }
+  exec base64 < "$artifact"
 fi
 `;
 
@@ -89,24 +229,121 @@ export async function gradleElsewhere(run: GradleRun, output: RunOutput = {}): P
   }
 
   const artifact = run.args.some((arg) => SHADOW_JAR.test(arg)) ? APP_JAR : undefined;
-  const jarOnly = artifact !== undefined && run.args.every((arg) => arg.startsWith("-") || SHADOW_JAR.test(arg));
   const platforms = run.args.find((arg) => arg.startsWith(ALL_PLATFORMS));
-  const portableJar = jarOnly && (platforms === undefined || platforms === `${ALL_PLATFORMS}=true`);
-  const portable = portableJar || portableConsoleRun(run.args);
-  // A portable check or jar can use the Mac without occupying the Linux test runner.
-  const runner = portable && SYSTEM_RUNNER === "on-box" ? runners.other ?? runners.matching : runners.matching ?? (portable ? runners.other : null);
+  const portable = portableGradleRun(run.args);
+  const portableJar = artifact !== undefined && portable;
+  // Use an explicit portable runner when configured; otherwise prefer the native runner so Linux builds don't crowd
+  // out Mac-only checks.
+  const runner = portable ? (runners.portable ?? runners.matching ?? runners.other) : runners.matching;
   if (runner === null) {
-    console.error(`gradle-slot: ${run.label} did not run: no ${SYSTEM_RUNNER} on PATH for ${SYSTEM}. Nothing ran here in its place.`);
+    console.error(`gradle-slot: ${run.label} did not run: ${NO_RUNNER}. Nothing ran here in its place.`);
     return NOT_STARTED;
   }
   if (output.cancel?.aborted) return exitForSignal("SIGTERM");
   const args = portableJar && platforms === undefined ? [...run.args, `${ALL_PLATFORMS}=true`] : run.args;
-  console.error(`gradle-slot: ${run.label} goes through ${runner.split("/").at(-1)}${portable ? "" : ` (${SYSTEM})`}`);
+  console.error(`gradle-slot: ${run.label} goes through ${runner.display}${portable ? "" : ` (${SYSTEM})`}`);
   const argv = [
-    runner, "sh", "-c", REMOTE_SLOT, "splice-gradle", portable ? "" : SYSTEM, artifact ?? "",
+    runner.bin, ...runner.prefix, "sh", "-c", REMOTE_SLOT, "splice-gradle", portable ? "" : SYSTEM, artifact ?? "",
     "env", `${BUILD_HERE}=1`, "bun", "tools/gate", "slot", run.label, "--", ...args,
   ];
   return runRemote(run, argv, output, artifact === undefined ? undefined : join(run.buildRoot, artifact));
+}
+
+/** One ladder leg's result as the machine that ran it reports it. */
+export interface LegResult {
+  readonly status: number;
+  readonly output: string;
+  readonly seconds: number;
+}
+
+/** Where a batch of ladder legs ran. `here`: no runner is named, so they run on this machine by policy. `broken`: a runner
+ *  is named and the legs have no verdict, because it is not installed, ended before they reported, or returned a result
+ *  that cannot be read. `ran`: each leg's own result, in the order asked. */
+export type LegsElsewhere =
+  | { readonly kind: "here" }
+  | { readonly kind: "broken"; readonly why: string; readonly output: string }
+  | { readonly kind: "ran"; readonly through: string; readonly results: readonly LegResult[] };
+
+const LEGS_MARK = "splice-legs: ";
+/** The remote shell's $0. It prefixes the shell's own errors, so it must never read as [LEGS_MARK]. */
+const LEGS_SHELL = "legs-slot";
+const NO_LEGS_RUNNER = `the runner this checkout names is not on PATH (git config ${PORTABLE_RUNNER}, else ${SYSTEM_RUNNER} or ${OTHER_RUNNER})`;
+const LEG_OUTPUT_LINES = 200;
+/** What runs on the other machine: every leg at once, as runDirectLegs runs them here, and one line on stdout carrying each
+ *  leg's status, output tail and seconds. The line is the only proof the legs ran: a runner that ends without it (no worker,
+ *  a lost connection, a snapshot that failed) has judged nothing. Self-contained, so it does not depend on the gate version
+ *  the pushed tree carries. A runner's snapshot carries no node_modules, so the tree's pinned dependencies (the ast-grep the
+ *  walls are written for) are installed from its lockfile first; an install that fails has judged nothing either. */
+const REMOTE_LEGS = `
+const commands = JSON.parse(process.argv.at(-1));
+if (!require("node:fs").existsSync("node_modules")) {
+  const install = Bun.spawnSync(["bun", "install", "--frozen-lockfile", "--ignore-scripts"], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  if (install.exitCode !== 0) {
+    process.stderr.write(install.stdout.toString() + install.stderr.toString() + "\\nbun install failed (exit " + install.exitCode + ")\\n");
+    process.exit(1);
+  }
+}
+const tail = (text) => text.split("\\n").slice(-${LEG_OUTPUT_LINES}).join("\\n");
+const results = await Promise.all(commands.map(async (argv) => {
+  const started = performance.now();
+  try {
+    const proc = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const [out, err, status] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    return { status, output: tail(out + err), seconds: (performance.now() - started) / 1000 };
+  } catch (error) {
+    return { status: 127, output: String(error && error.message || error), seconds: (performance.now() - started) / 1000 };
+  }
+}));
+process.stdout.write("\\n${LEGS_MARK}" + Buffer.from(JSON.stringify(results)).toString("base64") + "\\n");
+`;
+
+/** Runs ladder legs (each an argv, from the tree's root) through the portable runner this checkout names, in ONE job, so a
+ *  push sends one snapshot however many legs it has. Undefined runners mean the legs run here (`here`). */
+export async function legsElsewhere(run: Location, commands: readonly (readonly string[])[]): Promise<LegsElsewhere> {
+  const runners = runnersFor(run);
+  if (runners === undefined) return { kind: "here" };
+  const runner = runners.portable ?? runners.matching ?? runners.other;
+  // A named runner that is not installed judges nothing. These legs block a push when they run here, so a push that
+  // could not send them fails and names the runner; it is never let through as sent.
+  if (runner === null) return { kind: "broken", why: NO_LEGS_RUNNER, output: "" };
+  // The result is read from stdout alone: a runner's own notices on stderr can land inside a long line when the two
+  // streams share a buffer, and the leg's real verdict would then read as a runner failure.
+  let stdout = "";
+  let stderr = "";
+  const label = "pre-push legs";
+  const argv = [runner.bin, ...runner.prefix, "sh", "-c", REMOTE_SLOT, LEGS_SHELL, "", "", "bun", "-e", REMOTE_LEGS, JSON.stringify(commands)];
+  const status = await runRemote(
+    { buildRoot: run.buildRoot, env: run.env, label, args: [] },
+    argv,
+    { stdout: (text) => void (stdout += text), log: (text) => void (stderr += text) },
+  );
+  const line = stdout.split("\n").findLast((text) => text.startsWith(LEGS_MARK));
+  const rest = [stdout.split("\n").filter((text) => !text.startsWith(LEGS_MARK)).join("\n").trim(), stderr.trim()].filter((text) => text !== "").join("\n");
+  if (line === undefined) return { kind: "broken", why: `${runner.display} exited ${status} before the legs reported a result`, output: rest };
+  // A complete result line is the legs' verdict even when the runner then exits nonzero: the line is written last.
+  const results = legResults(line.slice(LEGS_MARK.length).trim(), commands.length);
+  if (results !== undefined) return { kind: "ran", through: runner.display, results };
+  return { kind: "broken", why: `${runner.display} returned a legs result that cannot be read (exit ${status})`, output: rest };
+}
+
+/** The legs' results from the result line's payload, or undefined when it is not exactly [count] well-formed results:
+ *  a short, truncated or malformed payload has judged nothing, and a missing leg is never a pass. */
+function legResults(payload: string, count: number): LegResult[] | undefined {
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(payload, "base64").toString("utf8"));
+    if (!Array.isArray(parsed) || parsed.length !== count) return undefined;
+    const results: LegResult[] = [];
+    for (const entry of parsed as unknown[]) {
+      if (typeof entry !== "object" || entry === null) return undefined;
+      const { status, output, seconds } = entry as Record<string, unknown>;
+      if (!Number.isInteger(status) || typeof output !== "string" || typeof seconds !== "number" || !Number.isFinite(seconds)) return undefined;
+      results.push({ status: status as number, output, seconds });
+    }
+    return results;
+  } catch (error) {
+    recordHandledError("elsewhere.legsResult", error);
+    return undefined;
+  }
 }
 
 async function pump(stream: ReadableStream<Uint8Array> | undefined, log: RunOutput["log"]): Promise<void> {
@@ -116,6 +353,58 @@ async function pump(stream: ReadableStream<Uint8Array> | undefined, log: RunOutp
   log(decoder.decode());
 }
 
+/** Decode base64-encoded artifact bytes streamed on stdout into [file] in constant memory. */
+async function writeBase64Artifact(stream: ReadableStream<Uint8Array>, file: string): Promise<void> {
+  const out = createWriteStream(file);
+  const decoder = new TextDecoder();
+  let carry = "";
+  let sawPadding = false;
+  const writeChunk = (buf: Buffer): Promise<void> =>
+    new Promise((resolve, reject) => {
+      out.write(buf, (error) => (error ? reject(error) : resolve()));
+    });
+  const closeOut = (): Promise<void> =>
+    new Promise((resolve, reject) => {
+      out.once("error", reject);
+      out.end(() => resolve());
+    });
+  try {
+    for await (const raw of stream) {
+      const clean = (carry + decoder.decode(raw, { stream: true })).replace(/\s+/g, "");
+      const usable = clean.length - (clean.length % 4);
+      carry = clean.slice(usable);
+      if (usable === 0) continue;
+      const slice = clean.slice(0, usable);
+      if (sawPadding || !BASE64_CHUNK.test(slice)) {
+        throw new Error("runner returned invalid base64 artifact data");
+      }
+      if (slice.includes("=")) sawPadding = true;
+      await writeChunk(Buffer.from(slice, "base64"));
+    }
+    const tail = (carry + decoder.decode()).replace(/\s+/g, "");
+    if (tail.length > 0) {
+      if (tail.length % 4 !== 0 || sawPadding || !BASE64_CHUNK.test(tail)) {
+        throw new Error("runner returned truncated or invalid base64 artifact data");
+      }
+      await writeChunk(Buffer.from(tail, "base64"));
+    }
+    await closeOut();
+  } catch (error) {
+    out.destroy();
+    throw error;
+  }
+}
+
+/** The runner process's environment without the caller's locale: ssh forwards LANG and LC_* to the remote host,
+ *  and the remote command sets the locale of the platform it runs on itself. */
+function remoteEnv(env: GradleRun["env"]): Record<string, string> {
+  const kept: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (typeof value === "string" && key !== "LANG" && !key.startsWith("LC_")) kept[key] = value;
+  }
+  return kept;
+}
+
 async function runRemote(run: GradleRun, argv: string[], output: RunOutput, target?: string): Promise<number> {
   if (target !== undefined) mkdirSync(dirname(target), { recursive: true });
   const temp = target === undefined ? undefined : mkdtempSync(join(dirname(target), ".splice-jar-"));
@@ -123,16 +412,31 @@ async function runRemote(run: GradleRun, argv: string[], output: RunOutput, targ
   try {
     const child = Bun.spawn(argv, {
       cwd: run.buildRoot,
-      env: run.env,
+      env: remoteEnv(run.env),
       stdin: "pipe",
-      stdout: file !== undefined || output.log !== undefined ? "pipe" : "inherit",
+      stdout: file !== undefined || output.log !== undefined || output.stdout !== undefined ? "pipe" : "inherit",
       stderr: output.log !== undefined ? "pipe" : "inherit",
     });
+    const endStdin = (): void => {
+      try {
+        child.stdin.end();
+      } catch (error) {
+        recordHandledError("elsewhere.stdinEnd", error);
+      }
+    };
+    try {
+      child.stdin.write("open\n");
+      void Promise.resolve(child.stdin.flush()).catch((error: unknown) => {
+        recordHandledError("elsewhere.stdinHandshake", error);
+      });
+    } catch (error) {
+      recordHandledError("elsewhere.stdinHandshake", error);
+    }
     let interrupted: NodeJS.Signals | undefined;
     const stop = (signal: NodeJS.Signals): void => {
       if (interrupted !== undefined) return;
       interrupted = signal;
-      child.stdin.end();
+      endStdin();
       child.kill(signal);
     };
     const abort = () => stop("SIGTERM");
@@ -140,11 +444,11 @@ async function runRemote(run: GradleRun, argv: string[], output: RunOutput, targ
     output.cancel?.addEventListener("abort", abort, { once: true });
     try {
       const artifact = file !== undefined && child.stdout
-        ? pipeline(child.stdout, createWriteStream(file)).then(() => undefined, (error: unknown) => {
+        ? writeBase64Artifact(child.stdout, file).then(() => undefined, (error: unknown) => {
           child.kill("SIGTERM");
           return error;
         })
-        : pump(child.stdout, output.log);
+        : pump(child.stdout, output.stdout ?? output.log);
       const [, writeError] = await Promise.all([child.exited, artifact, pump(child.stderr, output.log)]);
       if (interrupted !== undefined) return exitForSignal(interrupted);
       if (writeError !== undefined) throw writeError;
@@ -155,6 +459,7 @@ async function runRemote(run: GradleRun, argv: string[], output: RunOutput, targ
       }
       return status;
     } finally {
+      endStdin();
       output.cancel?.removeEventListener("abort", abort);
       for (const signal of FORWARDED_SIGNALS) process.off(signal, stop);
     }

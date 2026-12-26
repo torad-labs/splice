@@ -7,10 +7,14 @@ package splice.control.mcp.inprocess
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import java.util.UUID
 
 /** One MCP server answered in process: what a client is told of its tools and resources, and its answers. Every value
  *  is the MCP wire shape as the client reads it, so what a server puts in a `_meta` reaches the client untouched. */
 public interface InProcessMcpServer {
+    /** The session header returned on initialize. Stateless servers keep an existing id on reconnect. */
+    public fun initializeSession(previous: String?): String = previous ?: UUID.randomUUID().toString()
+
     /** `tools/list`'s `tools`: each `{name, description, inputSchema}`, with its `_meta` when it has one. */
     public fun tools(): JsonArray
 
@@ -30,8 +34,14 @@ public interface InProcessMcpServer {
     /** `resources/list`'s `resources`: each `{uri, name, mimeType}`, with its `_meta` when it has one. */
     public fun resources(): JsonArray
 
-    /** `resources/read`'s `contents` for [uri], or null when the server has no such resource. */
-    public fun read(uri: String): JsonArray?
+    /** Local resources can be read immediately, as before. */
+    public fun read(uri: String): JsonArray? = null
+
+    /** `resources/read`'s `contents` for [uri]. Null means unknown, not a failed render. */
+    public suspend fun read(uri: String, session: String?): JsonArray? = read(uri)
+
+    /** The resource exists but its owner could not render it. */
+    public class ReadFailure(message: String, cause: Throwable? = null) : Exception(message, cause)
 
     /** What the server tells a client of how to use it, which `initialize` gives as its `instructions`; null says
      *  nothing. */
@@ -43,5 +53,8 @@ public interface InProcessMcpServer {
  *  when its entry says nothing), or null when there is none for that client: the name is then a hosted server's, or
  *  nobody's, and the host answers as it always has. */
 public fun interface InProcessMcp {
+    /** Called before [server] on a suspending request so an on-demand server can wake up. */
+    public suspend fun prepare(name: String, head: String?, caller: String?) {}
+
     public fun server(name: String, head: String?, caller: String?): InProcessMcpServer?
 }

@@ -3,6 +3,7 @@ package splice.codemode.nativehost
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -94,9 +95,8 @@ internal class NativeConnection(
         )
     }
 
-    suspend fun send(frame: JsonObject, operation: NativeOperation? = null) {
+    suspend fun send(frame: JsonObject, operation: NativeOperation? = null): Job? =
         transport.send(frame, operation)
-    }
 
     fun cancelObservation(operation: Long) = transport.cancelObservation(operation)
 
@@ -117,7 +117,9 @@ internal class NativeConnection(
         }
     }
 
+    /** Loses the host. A frame or failure that arrives after [close] is the end that close asked for. */
     fun fail(cause: Throwable) {
+        if (closed.get()) return
         try {
             diagnostics.lost(generation, process, cause)
         } finally {
@@ -137,13 +139,15 @@ internal class NativeConnection(
 
     fun hasSession(id: String): Boolean = transport.hasSession(id)
 
-    fun failSession(sessionId: String, cause: Throwable) {
-        try {
-            diagnostics.lost(generation, process, cause, sessionId)
-        } finally {
-            events.failSession(sessionId, CodeModeToolException(CODE_MODE_SESSION_CLOSED_ERROR, cause))
-        }
+    /** Reports a session the registry let go of unexpectedly. After [close], its end is what that close asked for. */
+    fun sessionLost(sessionId: String, cause: Throwable) {
+        if (closed.get()) return
+        diagnostics.lost(generation, process, cause, sessionId)
     }
+
+    /** Frees what a session held here, whether it was lost or closed on purpose. */
+    fun endSession(sessionId: String, cause: Throwable): Unit =
+        events.failSession(sessionId, CodeModeToolException(CODE_MODE_SESSION_CLOSED_ERROR, cause))
 
     override fun close() {
         if (closed.compareAndSet(false, true)) {

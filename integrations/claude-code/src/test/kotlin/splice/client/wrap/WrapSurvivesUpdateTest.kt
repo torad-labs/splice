@@ -156,7 +156,7 @@ class WrapSurvivesUpdateTest {
 
         val result = rig.head.unwrap()
 
-        assertTrue(result is UnwrapResult.Ok, "$result")
+        assertFalse(result.status.isWrapped)
         assertEquals(next.toRealPath(), rig.cmd.toRealPath())
         assertTrue(rig.stateStore.read() is StoredWrap.Absent, "the state is cleared")
         vanilla.assertUntouched()
@@ -172,7 +172,7 @@ class WrapSurvivesUpdateTest {
         }
         assertTrue(Files.isExecutable(rig.realBinary))
 
-        assertTrue(rig.head.unwrap() is UnwrapResult.Ok)
+        assertFalse(rig.head.unwrap().status.isWrapped)
         assertEquals(next, rig.cmd.toRealPath())
         assertTrue(rig.stateStore.read() is StoredWrap.Absent, "the state is cleared")
         vanilla.assertUntouched()
@@ -187,14 +187,14 @@ class WrapSurvivesUpdateTest {
         }
         Files.delete(rig.realBinary)
 
-        assertTrue(rig.head.unwrap() is UnwrapResult.Ok)
+        assertFalse(rig.head.unwrap().status.isWrapped)
         assertEquals(next, rig.cmd.readSymbolicLink())
     }
 
     @Test
     fun `the directory event unwrap itself causes is not read as an update`(@TempDir home: Path) {
         val rig = wrapped(home)
-        assertTrue(rig.head.unwrap() is UnwrapResult.Ok)
+        assertFalse(rig.head.unwrap().status.isWrapped)
         // The daemon's watch fires on unwrap's own swap of the symlink.
         assertEquals(ReconcileResult.NotWrapped, rig.head.reconcile())
         assertTrue(rig.cmd.isSymbolicLink())

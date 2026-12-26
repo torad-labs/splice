@@ -1,14 +1,15 @@
 // NEW: macOS parity — the launcher's child writes a non-secret declaration of its parent's exact birth.
 package splice.app.cli
 
-import splice.core.config.StatePaths
-import splice.core.process.LaunchDeclaration
-import splice.core.process.LaunchOwners
-import splice.core.process.LaunchTerminal
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.LaunchDoors
 import splice.core.topology.Topology
+import splice.daemonclient.DaemonSettings
+import splice.storage.process.LaunchDeclaration
+import splice.storage.process.LaunchOwners
+import splice.storage.process.LaunchTerminal
 import splice.topology.TopologyLoader
+import splice.topology.TopologyStatePaths
 import java.net.URI
 
 // why: the kind and origin follow the pid, head and base URL.
@@ -32,13 +33,14 @@ internal class LaunchOwnerCommand(private val args: List<String>) : Command() {
         // A sign-in names a provider, which no head is: there is no session to own, so nothing is recorded, and the
         // launcher has nothing to warn about. A session that names no head is the failure the launcher reports.
         val head = resolveHead(topology, selector, baseUrl, kind) ?: return if (kind == "session") 1 else 0
-        LaunchOwners(StatePaths().stateDir).write(pid, LaunchDeclaration(head, baseUrl, kind, origin, terminal))
+        val owners = LaunchOwners(TopologyStatePaths().of(topology).stateDir)
+        owners.write(pid, LaunchDeclaration(head, baseUrl, kind, origin, terminal))
         return 0
     }
 
     private fun resolveHead(topology: Topology, selector: String, baseUrl: String, kind: String): String? {
         if (kind != "session") return topology.resolveHeadKey(selector)
-        val doors = LaunchDoors(topology.remote, AdminSupport.controlPort(topology))
+        val doors = LaunchDoors(topology.remote, DaemonSettings(warned).controlPort(topology, environment))
         return onGateway(topology, selector, baseUrl, doors)
             ?: onDoorOrRemote(doors, selector, baseUrl)
             ?: localHead(topology, baseUrl)

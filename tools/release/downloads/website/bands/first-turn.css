@@ -1,0 +1,30 @@
+/* first-turn (prefix ft1-): two results as Torad's Compare: the same unit down each panel, a bar for each run, the figures in
+   tabular mono, and the sentence under them. The bars are drawn once when the band enters (reduced motion: drawn already).
+   The share of each bar is its value over the larger of the pair, so a bar is as long as the figure says. */
+.ft1-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--pg-sp-4) var(--pg-cg); margin-top: var(--pg-sp-5); }
+.ft1-cmp { display: flex; flex-direction: column; min-width: 0; padding: var(--pg-sp-4); background: var(--control-fill); border: 1px solid var(--rule); border-radius: var(--corner-panel); }
+.ft1-cmp h3 { margin: 0 0 var(--pg-sp-3); font: var(--weight-strong) var(--pg-t-4)/var(--leading-tight) var(--font-sans); letter-spacing: var(--track-title); color: var(--ink-strong); text-wrap: balance; }
+.ft1-bars { display: grid; gap: var(--step-3); }
+.ft1-m { margin: var(--step-2) 0 0; font: var(--weight-strong) var(--pg-t-1)/1 var(--font-sans); letter-spacing: var(--track-small); text-transform: uppercase; color: var(--ink-faint); }
+.ft1-m:first-child { margin-top: 0; }
+.ft1-row { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr) 7.5rem; align-items: center; gap: var(--pg-sp-3); }
+.ft1-k { font: var(--weight-medium) var(--pg-t-1)/1 var(--font-sans); color: var(--ink-quiet); }
+.ft1-bar { display: block; block-size: 0.875rem; background: var(--terminal-fill); border-radius: var(--corner-round); overflow: hidden; }
+.ft1-bar b { display: block; inline-size: var(--w); block-size: 100%; background: var(--boundary); border-radius: inherit; transform-origin: left; }
+.ft1-with .ft1-bar b { background: var(--cta-fill); }
+.ft1-v { white-space: nowrap; text-align: end; font: var(--weight-strong) var(--pg-t-2)/1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink-strong); }
+.ft1-d { margin: auto 0 0; padding-top: var(--pg-sp-3); font: var(--weight-book) var(--pg-t-2)/var(--leading-copy) var(--font-sans); color: var(--ink-quiet); text-wrap: pretty; }
+.ft1-eg { margin: var(--pg-sp-2) 0 0; font: var(--weight-book) var(--pg-t-1)/1.4 var(--font-sans); color: var(--ink-faint); }
+.ft1-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--pg-sp-5) var(--pg-cg); margin: var(--pg-sp-6) 0 0; padding: 0; list-style: none; }
+.ft1-cards li { min-width: 0; padding-top: var(--pg-sp-3); border-top: 2px solid var(--c); }
+.ft1-cards h3 { margin: 0; font: var(--weight-strong) var(--pg-t-4)/var(--leading-tight) var(--font-sans); letter-spacing: var(--track-title); color: var(--ink-strong); text-wrap: balance; }
+.ft1-cards p { margin: var(--pg-sp-1) 0 0; font: var(--weight-book) var(--pg-t-2)/var(--leading-copy) var(--font-sans); color: var(--ink-quiet); text-wrap: pretty; }
+@container pg (max-width: 1100px) { .ft1-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container pg (max-width: 900px) { .ft1-pair { grid-template-columns: minmax(0, 1fr); } }
+@container pg (max-width: 640px) { .ft1-cards { grid-template-columns: minmax(0, 1fr); } .ft1-row { grid-template-columns: 3.5rem minmax(0, 1fr) 6.25rem; gap: var(--pg-sp-2); } }
+@media (prefers-reduced-motion: no-preference) {
+  .pg-js .ft1-in[data-reveal]:not(.is-seen) .ft1-bar b { transform: scaleX(0); }
+  .ft1-in.is-seen .ft1-bar b { animation: ft1-draw var(--time-draw) var(--ease-settle) 0.4s backwards; }
+  .ft1-in.is-seen .ft1-with .ft1-bar b { animation-delay: 0.75s; }
+}
+@keyframes ft1-draw { from { transform: scaleX(0); } }

@@ -3,10 +3,9 @@
 package splice.server.backup
 
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.withContext
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.server.storage.AtomicFolderWrite
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -15,18 +14,11 @@ import java.nio.file.Path
 
 internal class FolderSnapshotTarget(
     private val dir: Path,
-    private val io: CoroutineDispatcher,
+    io: CoroutineDispatcher,
 ) : SnapshotTarget {
-    override suspend fun put(key: String, bytes: ByteArray): String? = withContext(io) {
-        val file = dir.resolve(key)
-        try {
-            Files.createDirectories(file.parent)
-            SecureFile.writeAtomic0600(file, String(bytes, Charsets.UTF_8))
-            null
-        } catch (e: IOException) {
-            "could not write $file: ${SafeFailureText.render(e)}"
-        }
-    }
+    private val writer = AtomicFolderWrite(dir, io)
+
+    override suspend fun put(key: String, bytes: ByteArray): String? = writer.put(key, bytes)
 
     override fun get(key: String): SnapshotRead {
         val dirFailure = checkDirectory()

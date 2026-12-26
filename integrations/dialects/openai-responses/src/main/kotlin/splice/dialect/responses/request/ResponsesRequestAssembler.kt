@@ -20,7 +20,7 @@ import splice.dialect.responses.ResponsesClientHints
 import splice.dialect.responses.ResponsesLiteShape
 import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.admission.ResponsesWireRequestControls
-import splice.dialect.responses.reasoning.ResponsesReasoningKnobs
+import splice.dialect.responses.reasoning.ResolvedReasoning
 import splice.dialect.responses.tools.ResponsesToolPlan
 import splice.dialect.responses.tools.ToolPartition
 import splice.dialect.responses.tools.ToolWireObjects
@@ -50,7 +50,7 @@ internal data class RequestToolSurface(
 internal data class RequestParts(
     val input: JsonArray,
     val instructions: String,
-    val reasoning: JsonObject?,
+    val reasoning: ResolvedReasoning,
     val tools: RequestToolSurface,
     val conversationKey: String?,
     val output: ResponsesOutputPlan = ResponsesOutputPlan(),
@@ -66,14 +66,13 @@ internal class ResponsesRequestAssembler(
     private val liteShape = ResponsesLiteShape(quirks)
     private val hints = ResponsesClientHints()
     private val toolPlan = ResponsesToolPlan(quirks)
-    private val knobs = ResponsesReasoningKnobs(quirks)
     private val room = ReasoningRoom()
 
     /** The client cap as max_output_tokens where the endpoint takes one, with room for the reasoning this request asks
      *  for, which counts in it ([ReasoningRoom]). */
     private fun outputCap(body: AnthropicRequest, parts: RequestParts): Long? =
         body.maxTokens.takeIf { quirks.request.emitMaxOutputTokens }
-            ?.let { room.cap(it, reasons = parts.reasoning != null) }
+            ?.let { room.cap(it, reasons = parts.reasoning.effort != null) }
 
     internal fun buildRequestObject(body: AnthropicRequest, opts: BuildOptions, parts: RequestParts): BuiltBody {
         // TIER-1 (#924): the request is a CLOSED DTO, not a hand-assembled JsonObject. A Chat-only
@@ -112,11 +111,11 @@ internal class ResponsesRequestAssembler(
             tools = shape.tools,
             toolChoice = toolChoiceFor(emitToolChoice, lite, body, restrictedTools),
             parallelToolCalls = parallelToolCallsFor(emitToolChoice, body, opts),
-            reasoning = parts.reasoning,
+            reasoning = parts.reasoning.block,
             text = outputText(parts.output.format, lite),
             serializationControls = ResponsesRequestSerializationControls(
                 clientMetadata = hints.clientMetadataBlock(quirks, lite, opts, cacheKey),
-                streamOptions = knobs.summaryDeliveryOptions(parts.reasoning),
+                streamOptions = parts.reasoning.streamOptions,
                 maxOutputTokens = outputCap(body, parts),
                 temperature = parts.controls.temperature,
                 topP = parts.controls.topP,

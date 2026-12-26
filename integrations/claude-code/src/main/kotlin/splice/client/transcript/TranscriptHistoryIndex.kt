@@ -8,17 +8,17 @@ import splice.core.memory.HeapOwnerState
 import splice.core.memory.HeapOwners
 import splice.core.memory.HeapRelease
 import splice.core.memory.HeapReservations
+import splice.core.session.transcript.SessionFiles
+import splice.core.session.transcript.SessionHistoryEntry
+import splice.core.session.transcript.SessionHistoryRoot
+import splice.core.session.transcript.SessionHistoryScan
+import splice.core.session.transcript.SessionHistorySource
 import splice.core.util.Cancellables
-import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
-import splice.sessions.transcript.SessionFiles
-import splice.sessions.transcript.SessionHistoryEntry
-import splice.sessions.transcript.SessionHistoryRoot
-import splice.sessions.transcript.SessionHistoryScan
-import splice.sessions.transcript.SessionHistorySource
 import java.io.IOException
 import java.nio.file.NoSuchFileException
+import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 
@@ -245,14 +245,29 @@ private class HistoryScanBuilder(
 
     private fun history(root: SessionHistoryRoot) {
         val file = root.dir.resolve("history.jsonl")
-        try {
-            historyRows.rows(file) { prompt(it, root.head) }
-        } catch (failure: NoSuchFileException) {
+        when (val read = readHistory(file, root.head)) {
             // This config tree has no history file; its primary transcripts still count.
-            HandledFailures.record("transcript_history_index.history_absent", failure)
-        } catch (error: IOException) {
-            state.errors += "$file: ${SafeFailureText.render(error)}"
+            is HistoryRead.Absent -> Unit
+            is HistoryRead.Failed -> state.errors += "$file: ${SafeFailureText.render(read.error)}"
+            is HistoryRead.Done -> Unit
         }
+    }
+
+    private fun readHistory(file: Path, head: String?): HistoryRead = try {
+        historyRows.rows(file) { prompt(it, head) }
+        HistoryRead.Done
+    } catch (failure: NoSuchFileException) {
+        HistoryRead.Absent(failure)
+    } catch (error: IOException) {
+        HistoryRead.Failed(error)
+    }
+
+    private sealed class HistoryRead {
+        data object Done : HistoryRead()
+
+        data class Absent(val failure: NoSuchFileException) : HistoryRead()
+
+        data class Failed(val error: IOException) : HistoryRead()
     }
 
     // HistorySessionRows in HistoryRowsCache.kt keeps only the rows these rules need,

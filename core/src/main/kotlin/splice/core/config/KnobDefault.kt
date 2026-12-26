@@ -22,6 +22,13 @@ internal sealed class KnobDefault {
             is Text, None -> KnobKind.STRING
         }
 
+    internal val rule: KnobRule
+        get() = when (kind) {
+            KnobKind.NUMBER -> CountRule.NUMBER
+            KnobKind.BOOL -> FlagRule.SWITCH
+            KnobKind.STRING -> TextRule.TEXT
+        }
+
     /** The untyped form the config layers carry: a Long, a String, a Boolean, or null. */
     internal fun raw(): Any? =
         when (this) {

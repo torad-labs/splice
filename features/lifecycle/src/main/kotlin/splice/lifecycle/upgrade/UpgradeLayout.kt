@@ -9,7 +9,6 @@
 package splice.lifecycle.upgrade
 
 import splice.core.GATEWAY_VERSION
-import splice.core.config.StatePaths
 import splice.core.terminal.RESET
 import splice.core.terminal.TerminalOutput
 import splice.core.terminal.YELLOW
@@ -20,6 +19,7 @@ import splice.launch.install.InstallLayout
 import splice.lifecycle.hub.HubUnits
 import splice.lifecycle.release.ReleaseDirectories
 import splice.lifecycle.units.SpliceUnits
+import splice.topology.TopologyStatePaths
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -27,12 +27,15 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 
 internal const val JAR_ASSET = "splice.jar"
+
+/** The jar's class archive, which the launcher reads beside it; never published, recorded on each machine. */
+internal const val ARCHIVE_ASSET = "splice.jsa"
 internal const val SHIM_ASSET = "splice-launch"
 
 /** Where an upgrade saves a live shim that differed from its release's copy (UpgradeWrapper). */
 internal const val EDITED_SHIM = "splice-launch.edited"
 private const val STAGING_PREFIX = ".staging-"
-private const val ASIDE_PREFIX = ".displaced-"
+private const val DISPLACED_RELEASE_PREFIX = ".displaced-"
 internal const val UPGRADE_PAD = 11
 private const val CURRENT_LINK = "current"
 private const val PREVIOUS_LINK = "previous"
@@ -67,7 +70,7 @@ internal class UpgradeLayout(
     /** The releases this machine put back or rolled back from, kept in splice's state folder so a restart, which every
      *  put-back is, does not forget them. Resolved on first use: most layouts never read it. */
     val rejected: RejectedReleases by lazy {
-        RejectedReleases(StatePaths(envReader = env).stateDir.resolve(REJECTED_FILE))
+        RejectedReleases(TopologyStatePaths(env).current().stateDir.resolve(REJECTED_FILE))
     }
 
     /** Written after an activation, so an install `splice upgrade` has once replaced is managed from then on. */
@@ -152,7 +155,7 @@ internal class UpgradeLayout(
             discard(dir)
             return null
         }
-        val aside = releases.resolve("$ASIDE_PREFIX${ProcessHandle.current().pid()}-${System.nanoTime()}")
+        val aside = releases.resolve("$DISPLACED_RELEASE_PREFIX${ProcessHandle.current().pid()}-${System.nanoTime()}")
         Files.move(dir, aside, StandardCopyOption.ATOMIC_MOVE)
         return aside
     }
@@ -192,7 +195,7 @@ internal class UpgradeLayout(
 }
 
 /** The releases this machine refused after trying them: one an upgrade put back because it did not come up serving and
- *  ready or its doctor was red, and one `--rollback` left. The updater skips them (UpgradeAuto); a newer release is not
+ *  ready, or the person chose to go back. The updater skips them (UpgradeAuto); a newer release is not
  *  on the list, so it is tried, and `--to` never reads the list, so a person can always install one by hand. One
  *  version per line; each write replaces the file whole, so a reader never sees half a list. */
 internal class RejectedReleases(private val file: Path) {

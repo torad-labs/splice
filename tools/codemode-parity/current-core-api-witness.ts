@@ -6,6 +6,7 @@ import { gunzipSync } from "node:zlib";
 import { sha256, type Artifact } from "./qualification";
 import type { CurrentInventory } from "./current-inventory";
 import { capturedCommand } from "./current-command";
+import { candidateCommand } from "./candidate-command";
 import { coreCaseIdentity, parseLosslessJson, assertObservableJsonKeyOrder, type FunctionWitness } from "./current-witness";
 import type { CoreValueWitness } from "./current-core-values";
 import { llvmSourceEntries, type ClientProfileProof } from "./current-client-profile";
@@ -56,7 +57,7 @@ export function apiBatches(jobs = apiJobs()): Array<{ caseId: string; inputSha25
     groups.set(entry, [...groups.get(entry) ?? [], job]);
   }
   return [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([productionEntrypoint, jobs]) => {
-    const name = productionEntrypoint.includes("Arguments") ? "arguments" : productionEntrypoint.includes("Catalog") ? "catalog" : productionEntrypoint.includes("Metadata") ? "metadata" : "core";
+    const name = productionEntrypoint.includes("Arguments") ? "arguments" : productionEntrypoint.includes("Catalog") ? "catalog" : productionEntrypoint.includes("Metadata") ? "metadata" : productionEntrypoint.includes("ToolList") ? "tool_list" : "core";
     const inputSha256 = sha256(JSON.stringify(jobs));
     return { caseId: `core/api_${name}/${inputSha256.slice(0, 20)}`, inputSha256, productionEntrypoint, jobs };
   });
@@ -110,7 +111,12 @@ export async function apiSourceEntries(exported: any, inventory: CurrentInventor
   return result;
 }
 async function checked(proof: Artifact): Promise<Buffer> { const bytes = await readFile(proof.path); assert.equal(bytes.length, proof.bytes); assert.equal(sha256(bytes), proof.sha256); return bytes; }
-export async function apiWitnessFindings(cases: ApiCaseWitness[], inventory: CurrentInventory, runId: string, candidateJar: Pick<Artifact, "path" | "sha256">): Promise<string[]> {
+/** The candidate rows must come from this jar beside this probe runner, started for this run and nothing else. */
+export function assertApiCandidateLaunch(argv: string[], candidateJar: Pick<Artifact, "path">, probeRunner: Pick<Artifact, "path"> | undefined, runId: string): void {
+  assert.ok(probeRunner, "the receipt names no probe runner");
+  assert.deepEqual(argv.slice(1), candidateCommand("java", candidateJar.path, probeRunner.path, "--current-core-fixture", runId).slice(1), "API rows did not come from the candidate jar and the pinned probe runner");
+}
+export async function apiWitnessFindings(cases: ApiCaseWitness[], inventory: CurrentInventory, runId: string, candidateJar: Pick<Artifact, "path" | "sha256">, probeRunner: Pick<Artifact, "path"> | undefined): Promise<string[]> {
   const findings: string[] = [], seen = new Set<string>(), plans = apiBatches();
   for (const witness of cases) try {
     assert.ok(!seen.has(witness.caseId), "duplicate actual-crate API batch"); seen.add(witness.caseId);
@@ -125,7 +131,7 @@ export async function apiWitnessFindings(cases: ApiCaseWitness[], inventory: Cur
     assert.equal((await checked(build.sourceIdentity)).toString().trim(), `${inventory.sourceRevision}\n${inventory.sourceTree}`);
     const reference = JSON.parse((await checked(witness.reference)).toString()), candidate = JSON.parse((await checked(witness.candidate)).toString());
     for (const command of [reference, candidate]) { assert.equal(command.exitCode, 0); assert.ok(Number.isSafeInteger(command.pid) && command.pid > 0); }
-    assert.equal(reference.argv[0], build.binary.path); assert.ok(candidate.argv.includes("--current-core-fixture") && candidate.argv.at(-1) === runId && candidate.argv.includes(candidateJar.path));
+    assert.equal(reference.argv[0], build.binary.path); assertApiCandidateLaunch(candidate.argv, candidateJar, probeRunner, runId);
     const stdin = (side: "reference_input" | "candidate_input") => plan.jobs.map(job => JSON.stringify({ ...job[side], id: job.id })).join("\n") + "\n";
     for (const [command, side] of [[reference, "reference_input"], [candidate, "candidate_input"]] as const) { const input = stdin(side); assert.deepEqual(command.stdin, { sha256: sha256(input), bytes: Buffer.byteLength(input) }); }
     const expected = reference.stdout.trimEnd().split("\n").map(parseLosslessJson), actual = candidate.stdout.trimEnd().split("\n").map(parseLosslessJson);

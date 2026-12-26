@@ -112,6 +112,6 @@ echoes the tier each turn was served at.
 ## Not in this change
 
 - OpenAI API-key heads (see Scope).
-- Showing the speed in the console's tables or in the status line. The route carries it; the pages follow in a
-  change of their own, with captures.
+- Showing the speed in the status line. The route carries it; the line follows in a change of its own, with captures.
+  Activity shows it in a request's glass.
 - A tier set for a head as a whole in splice.toml. The speed is the person's choice per session, as in Codex.

@@ -29,7 +29,7 @@ best zero-config starter.
 The door puts every provider's models in one list ([below](#models-without-a-head); Antigravity's in Claude Desktop's
 alone), and each provider has a serving mode that decides which of its models the pickers show. The default, `latest`, shows the newest model of each family plus the models you configured; a model it
 leaves out still runs when a request names it. See [Which models a provider
-lists](door-and-launchers.md#which-models-a-provider-lists-latest-all-custom) to change it on the console's Gateway
+lists](door-and-launchers.md#which-models-a-provider-lists-latest-all-none) to change it on the console's Gateway
 page.
 
 ### Provider kinds and how each authenticates
@@ -71,8 +71,8 @@ without a head.
 New in 0.7.0: every list (terminal `/model`, Claude Desktop's picker, door discovery and `splice claude`) reads one
 catalog, `model-catalog.json` in the state folder, rebuilt at daemon start and on sign-in, sign-out or a provider-list
 change. `GET /door/v1/models` serves it. The catalog holds every model; the lists show each provider's models through
-its [serving mode](door-and-launchers.md#which-models-a-provider-lists-latest-all-custom) (`latest`, `all` or
-`custom`; `latest` by default), and routing ignores the mode, so an ID left out of the lists still runs. To let a provider's `claude-<tier>-*` IDs run on its own models, map the tiers
+its [serving mode](door-and-launchers.md#which-models-a-provider-lists-latest-all-none) (`latest`, `all` or
+`none`; `latest` by default), and routing ignores the mode, so an ID left out of the lists still runs. To let a provider's `claude-<tier>-*` IDs run on its own models, map the tiers
 with `model_slots` on the provider table (`opus`, `sonnet`, `haiku`, `fable`); a named Claude model on an unmapped tier
 is refused by name, except haiku, which Claude Code uses for side calls. See
 [How the door works](door-and-launchers.md#how-the-door-works) for the routing rules and [configuration-reference.md](configuration-reference.md#providers-models-and-prices)
@@ -110,7 +110,7 @@ self-hosted servers on `[providers.<key>]`:
 | Key | What it does |
 | --- | --- |
 | `auth = { kind = "command", credential_command = "…", login_command = "…" }` | Runs a shell command (under `/bin/sh -c`, no sandbox) that prints a token or `{"token": …, "expires_at": …}`; re-run near expiry and once after a 401. The key is held in memory only. |
-| `ca_file` | A PEM bundle trusted on top of the Java and OS roots. A missing, unreadable or non-PEM file refuses boot and names `providers.<key>.ca_file`. |
+| `ca_file` | A PEM bundle trusted on top of the Java and OS roots. A missing, unreadable or non-PEM file switches off this provider and names `providers.<key>.ca_file`. |
 | `served_window = { url = "…", field = "…" }` | Reads the served context window once per daemon start; a failure is logged and shown in `splice doctor`, and the declared window stays. |
 | `error_messages = "whole"` or `"filtered"` | `"filtered"` (default) or the provider's own error words, with IDs and keys still dropped. |
 | `max_output_tokens` (on `[[providers.<key>.models]]`) | A positive cap on output tokens. |
@@ -127,16 +127,23 @@ This verb is not listed in `splice add --help`. A door command of your own is
 
 A provider that speaks the `openai-chat` dialect on a loopback `base_url` (Ollama at `http://localhost:11434/v1`, LM
 Studio at `http://localhost:1234/v1`, vLLM at `http://localhost:8000/v1`) is treated as local. splice itself never
-downloads a model or manages the runtime; on a Linux x86_64 machine with an NVIDIA card, `splice setup` can hand the
-card to [rig](https://github.com/torad-labs/rig), which does: asked (default no), rig installs into
-`~/.local/share/rig`, downloads bonsai-2-27b and an engine for the card (about 9 GB; about 18 GB of disk in all) and
-serves it on 127.0.0.1, and setup adds a `bonsai` head (`claude-bonsai`) from what `rig describe` reports.
+downloads a model or manages the runtime: start the runtime yourself, then add it with `splice add local`, which
+finds Ollama, LM Studio or vLLM on their usual ports when no `--base-url` is given. To add another model later, run it
+again with the same name:
+
+```bash
+splice add local --name ollama --model qwen3:4b:32768
+splice add local --name ollama --model gemma3
+```
+
+The second command adds `gemma3` to the `ollama` provider and leaves the rest of it as it is. The number after the last
+colon is the context window; without one it is 128,000. A runtime on another machine takes `--base-url` the first time.
 
 | Check | What happens |
 | --- | --- |
 | Boot and `splice doctor` | splice asks Ollama, LM Studio and vLLM what they serve and refuses an unlisted row, a context window larger than reported, or a model the runtime says cannot call tools, with the runtime's own words. Claude Code needs tools on every turn. |
 | Generic OpenAI-compatible server | Its list is not authoritative, so its unlisted rows run; a window it does not report is trusted. |
-| Runtime up and refusing a row | Boot stops; the refusal is listed with the file's other findings, with the fix session offered. |
+| Runtime up and refusing a row | The mismatch is reported as a warning. The catalog caps the window at the runtime's limit. |
 | Runtime down | Boot is not blocked; its turns fail until it is up. |
 | `splice doctor --live` | Sends one tiny streamed request with one tool for each configured model the runtime lists, so tool calling and streaming are proven before a session depends on them. |
 
@@ -203,8 +210,8 @@ A second ChatGPT, Grok, Kimi, Muse or Claude account is not a second provider: s
 login. `splice add` refuses it and points to splice's accounts page (`splice console`), where a second account is
 added to the provider you have.
 
-The key takes lowercase letters, digits and dashes and must be new. A key or a table that already exists is refused
-with a sentence naming it, and a duplicated TOML table is reported by name and line, never by value.
+The key takes lowercase letters, digits and dashes. With the key of a provider you already have, `--model` adds that
+model to it; a key that belongs to another provider is refused with a sentence naming it, and a duplicated TOML table is reported by name and line, never by value.
 
 ## Signing in
 
@@ -226,7 +233,7 @@ In 0.7.0 every sign-in path leads to the console's Accounts page:
 | You run | What happens |
 | --- | --- |
 | `splice login` (no target) | Opens the console's Accounts page through `splice console`. `--no-browser` prints the single-use launch page instead; on Linux with neither `DISPLAY` nor `WAYLAND_DISPLAY` set it prints rather than opening a browser. |
-| `splice login <head> [--label <name>]` | The head's own sign-in, as before. On a Claude head without `--label` it runs the same Claude Code sign-in the console runs. |
+| `splice login <head> [--label <name>]` | The head's own sign-in, as before. On a Claude provider it runs the same Claude Code sign-in the console runs and adds an account, under the label you give or the next free one. |
 | `/login` or `/splice:login` in a `claude` session on the door | Runs `splice console` and stops the turn before it reaches the model. |
 | `/login` in an Antigravity session in Claude Desktop | Intercepted before agy; opens Console Accounts. |
 | An API-key head with no key | The model is told to send you to Console Accounts (`/login` or `splice console`) and not to ask for a key in chat; a bare key pasted into the prompt is caught and blocked. |
@@ -246,14 +253,28 @@ to run `splice restart`.
 Pick a label when you sign in, or leave it unnamed. A login is shown by the name you chose; with none, by the account's
 e-mail address when its provider proves one; otherwise by its plan word ("Max"), then "Max 2" and so on, counted per
 provider in the order splice first saw each. Signing in again to a head's first account replaces it in place under its
-own label. No page shows an account id: splice keeps an opaque eight-character reference for each login (`ref`) that the
-console and the API use to point at one. Every login has **Sign out**, one press.
+own label. **Add login** is different: it keeps an existing primary and adds another login beside it. The
+Console sends `{"intent":"add"}` to the login route for this action. A targeted sign-in uses the existing
+label; an empty body retains the default sign-in behavior. The provider's configured auth kind determines
+whether it can add logins, sign in to a single account, or has no interactive login.
+
+A login with a known reference has an opaque eight-character `ref`; the page never displays an account ID.
+For Claude, open a login or its menu and choose **Remove from Splice**, then **Remove**. This deletes only
+Splice's saved copy of an added login. For Claude Code's own login, Splice stops using it without signing
+Claude Code out. **Cancel** leaves the login alone.
+
+**Rename** and **Sign out** follow the login's separate permissions. For example, a shared primary file
+can be named but must be signed out through the application that owns it.
 
 To name a login, press **Rename** on its card, or send `PUT /api/accounts/names/<ref>` with `{"name": "..."}` and the
 management key. A name is trimmed, at most 48 characters, and has no control character; a blank name sent
 to the route clears your choice (on the page, a blank field keeps the old name). Chosen names live in
 `account-names.json` in the state directory (`~/.splice/state/`, mode 0600) with the numbers given to unnamed logins,
-and apply on the next request with no restart. A login that has no reference yet is renamed in its own file instead.
+and apply on the next request with no restart. For an editable login without a reference, the Console
+sends `{"name":"..."}` to its edit target. OAuth slots keep the name beside the pool credentials, not
+in the credential filename. A display name can contain spaces and capitals. It does not change the
+selector, pin or order. An explicit `{"label":"..."}` to relabel a stored OAuth file still requires a
+safe filename.
 
 In a terminal, `splice login claudex [--label <name>]` opens the browser flow, as before. Kimi and Muse use the device
 code in both places.
@@ -304,7 +325,7 @@ Splice signs in on its own. Each OAuth head keeps its own credential file under 
 `splice login <head>`, and it may be a different account from the one the vendor's own CLI or desktop app uses. The
 native apps' files (`~/.codex/auth.json`, `~/.grok/auth.json`, `~/.kimi/credentials/kimi-code.json`,
 `~/.config/muse/auth.json`) are never read unless you name one in `auth.file` (the old `CODEX_AUTH_PATH` and
-`GROK_AUTH_PATH` are retired, and splice refuses to start while either is set). Sharing a file lets both programs
+`GROK_AUTH_PATH` are retired, and splice warns while either is set). Sharing a file lets both programs
 rewrite the same credential, so a refresh or replacement can leave the other program using stale bytes. `splice doctor`
 warns when a head still names one.
 
@@ -441,7 +462,7 @@ saved order, then the primary; with no saved order, to the login whose weekly wi
 
 A Claude head can hold multiple subscriptions. `POST /api/auth/<head>/login` on the control plane adds one through Claude
 Code's own browser sign-in into a new folder under `~/.splice/state/claude-accounts/<head>/<label>/`, never replacing
-another login. Once filed, it can join a running head through membership publication. The pool is per head, and uses
+another login; `splice login <head> [--label <name>]` runs the same sign-in from a terminal. Once filed, it can join a running head through membership publication. The pool is per head, and uses
 the same pin, saved order, sticky default selection and same-turn hand-off on a refusal described above. Claude Code's
 own login, the one in `~/.claude`, is one selectable login on `claude`, whichever command started the session: splice
 reads its live access token without refreshing or replacing its credential during selection. It can refresh an added
@@ -459,40 +480,6 @@ between a command's own login and an added account with the same name. Removing 
 splice: splice stops serving turns on it and stops listing it, and leaves Claude Code's own login file as it is, so a
 `claude` started outside splice stays signed in. The removal is kept by account, so the login stays removed when Claude
 Code renews its token, and a different account signed in at that place shows as usual.
-
-#### Labelled copies for a Claude command of your own
-
-The labelled-copy CLI is separate from automatic pool selection, and it is for a second Claude command you declare
-yourself: a head with `auth = "client"` under a name other than `claude`, which keeps a Claude Code config directory of
-its own, `~/.claude-<head>/`, with one login at a time. `splice login <head> --label <name>` saves or switches copies of
-that login. On `claude` it changes nothing and says where to sign in, since that command runs on Claude Code's own login
-and its other accounts are added on the Accounts page.
-
-- **Save.** With a login the label has never seen, it saves the head's live login under `<name>` and selects it. With
-  the label the head already holds, it saves the newer copy over the old.
-- **Switch.** With another saved label, it first saves the head's live login under its own label, then puts `<name>`'s
-  copy in the head. The next session of that command signs in with it.
-- **Add an account.** With a new label while the head's login is already saved under another, it saves that one and
-  signs the head out. Start the command, `/login` with the new account, exit, and run the same command again.
-
-A saved login can become stale after the head refreshes it. A launch never copies a saved login into the head, and
-`splice login` changes the head's login only under four rules:
-
-1. **Save before switching.** The login being replaced is saved under its own label first, so every saved copy is its
-   account's newest. If that save fails, nothing is switched.
-2. **Never under a running session.** While any session of the head runs, or while splice cannot tell, it changes
-   nothing and names the session.
-3. **Filed by account.** Each label records its account's id and email from the head's `.claude.json`, never a token;
-   this labelled-copy operation copies the credential file byte for byte and never calls Anthropic with it. A login is
-   filed only under the label of its own account. A `/login` to another account inside the head is refused under the
-   selected label, which the refusal names without naming either account: save it under a new label, or add `--discard`
-   to a switch to drop it.
-4. **Fail closed.** If splice cannot read whose login the head holds, it changes nothing.
-
-A saved copy that may be older than its account's last refresh is never put back. That covers a label whose login left
-the head without being saved first (a `/login` to another account, or a `/logout`), and a copy saved before splice
-recorded accounts. Re-save it from a live login: sign in to that account with `/login` in the command, then run
-`splice login <head> --label <name>`.
 
 ## Live account availability
 

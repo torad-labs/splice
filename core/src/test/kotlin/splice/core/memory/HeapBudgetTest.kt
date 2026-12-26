@@ -22,6 +22,32 @@ class HeapBudgetTest {
     }
 
     @Test
+    fun `request bodies leave a quarter of a small heap free beside the resident allowance`() {
+        val mib = 1024 * 1024L
+        val shares = listOf(64L, 256L, 768L, 1024L, 2048L, 16L * 1024)
+            .associateWith { heap -> HeapBudget(heap * mib).requests.limitBytes / mib }
+        assertEquals(
+            mapOf(64L to 16L, 256L to 64L, 768L to 192L, 1024L to 384L, 2048L to 1024L, 16L * 1024 to 8192L),
+            shares,
+            "1.5 GiB or more gives requests the whole ledger; a smaller heap keeps the quarter free",
+        )
+    }
+
+    @Test
+    fun `a request's lease is debited from the ledger and returned to it`() {
+        val mib = 1024 * 1024L
+        val budget = HeapBudget(256 * mib)
+        val request = requireNotNull(budget.requests.reserve(60 * mib))
+        assertEquals(68 * mib, budget.available.value)
+        assertNull(budget.requests.reserve(5 * mib), "the request share is full while the ledger is not")
+        val other = requireNotNull(budget.reserve(68 * mib)) { "another owner still takes what the ledger has left" }
+        request.close()
+        other.close()
+        assertEquals(budget.limitBytes, budget.available.value)
+        assertNotNull(budget.requests.reserve(64 * mib), "a returned lease frees the share")
+    }
+
+    @Test
     fun `a saturated read family leaves room for a maximum sized ingress request`() {
         val root = HeapBudget(8L * 1024 * 1024 * 1024)
         val domain = root.readShare()

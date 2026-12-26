@@ -6,6 +6,10 @@ plugins {
 
 dependencies {
     api(project(":core"))
+    implementation(project(":integrations-storage"))
+    implementation(project(":integrations-http"))
+    implementation(project(":integrations-observability"))
+    implementation(project(":integrations-topology"))
     api(libs.kotlinx.coroutines.core)
     api(libs.ktor.client.core)
     implementation(libs.ktor.client.okhttp)

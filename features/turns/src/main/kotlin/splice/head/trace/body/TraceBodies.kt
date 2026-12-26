@@ -4,6 +4,7 @@
 // the 1 GiB packs filled every day from Oct 3 to Oct 5 and nothing said so.
 package splice.head.trace.body
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -14,15 +15,15 @@ import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapJson
 import splice.core.memory.HeapReservations
 import splice.core.memory.HeapWeights
-import splice.core.storage.BODY_BUDGET_EVICTED_REASON
-import splice.core.storage.DayBodyBudget
-import splice.core.storage.DayBodyCapacityException
-import splice.core.storage.TRACE_BODY_MAX_BYTES
 import splice.core.util.DaemonLog
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.LogSink
+import splice.storage.BODY_BUDGET_EVICTED_REASON
+import splice.storage.DayBodyBudget
+import splice.storage.DayBodyCapacityException
+import splice.storage.TRACE_BODY_MAX_BYTES
 import splice.upstream.memory.JvmHeap
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -59,6 +60,7 @@ internal class TraceBodies(
     private var refusedBody = false
     private var activeFile: Path? = null
     private var activeIndex = TracePackIndex(heap)
+    private var known = TraceKnownText(heap)
     private val fullLog = TracePackFullLog(log, maxPackBytes)
 
     // Its own, so a refused body and a refused index line, which meet the floor together, are each said once.
@@ -94,6 +96,7 @@ internal class TraceBodies(
         if (file != activeFile) {
             activeFile = file
             activeIndex = TracePackIndex(heap)
+            known = TraceKnownText(heap)
         }
         refusedBody = false
         return budget.withLock(day.parent) {
@@ -118,8 +121,8 @@ internal class TraceBodies(
                     encodeReferences(replace(record) { resolution.unavailable(capacity.reason) })
                 }
             }
-            // The index obeys the bodies' free-space floor and its own shared cap, which drops the oldest completed day
-            // first: a record refused by either is dropped, said once per day.
+            // The index has a free-space floor of its own, below the bodies', and its own shared cap, which drops the
+            // oldest completed day first: a record refused by either is dropped, said once per day.
             budget.admitIndex(day, line.size.toLong())?.let { reason ->
                 saves?.refused(reason)
                 indexFullLog.full(day, reason)
@@ -180,18 +183,10 @@ internal class TraceBodies(
     }
 
     private fun literal(text: String, pack: TraceBodyPack): JsonObject = try {
-        val parts = pack.cached(text) ?: run {
-            val resume = pack.resume(text)
-            val chunks = TraceChunker(pack, heap, resume?.parts.orEmpty(), resume?.skip ?: 0)
-            TraceLiteral.encode(text, chunks, heap, resume?.from ?: 0, chunks.cuts)
-            chunks.finish().also {
-                activeIndex.cache(text, it)
-                activeIndex.recent.remember(text, it, chunks.cuts)
-            }
-        }
+        val parts = TraceChunker(text, pack, known, heap).use { it.parts() }
         buildJsonObject {
             put(TRACE_REFERENCE_TAG, TracePackFormat.V2.version)
-            put("parts", parts)
+            put("parts", JsonArray(parts.map { it.json() }))
         }
     } catch (capacity: TracePackFull) {
         refusedBody = true

@@ -26,8 +26,6 @@ import splice.app.provider.ProviderAssembly
 import splice.app.provider.ProviderBuild
 import splice.app.provider.UpstreamFaultPlan
 import splice.core.auth.RefreshAttempt
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.turn.WatchdogBudget
 import splice.core.util.WallClock
 import splice.head.HeadDeps
@@ -36,6 +34,8 @@ import splice.head.MockChatGptUpstream
 import splice.head.awaitListening
 import splice.head.headDeps
 import splice.head.turn.LiveTurns
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import splice.upstream.Provider
 import splice.upstream.retry.InflightGate

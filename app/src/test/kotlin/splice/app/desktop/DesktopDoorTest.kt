@@ -26,17 +26,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.desktop.catalog.CatalogBuild
-import splice.app.desktop.catalog.CatalogFile
-import splice.app.desktop.catalog.DesktopProviders
-import splice.app.desktop.catalog.PublishedCatalog
-import splice.app.desktop.catalog.SelectorAliases
-import splice.app.desktop.lane.TerminalDoor
-import splice.app.provider.ProviderLogin
 import splice.app.provider.ServedProvider
 import splice.app.provider.ServingProviders
 import splice.core.client.SESSION_HEADER
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
@@ -44,7 +36,15 @@ import splice.core.topology.Topology
 import splice.core.usage.QuotaFull
 import splice.core.util.LogSink
 import splice.core.wire.AutoModeReviewMarker
+import splice.desktop.DesktopDoor
+import splice.desktop.ProviderLogin
+import splice.desktop.catalog.CatalogFile
+import splice.desktop.catalog.DesktopProviders
+import splice.desktop.catalog.PublishedCatalog
+import splice.desktop.catalog.SelectorAliases
+import splice.desktop.lane.TerminalDoor
 import splice.head.GatewayTurn
+import splice.storage.config.StatePaths
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
 import java.nio.file.Path
@@ -133,6 +133,34 @@ internal class DesktopDoorTest {
             }
         }
 
+    @Test
+    fun `a refused terminal request never reaches the Desktop-only provider on a mixed door`() =
+        UserHome.within(tempDir.resolve("home-terminal")) {
+            testApplication {
+                val served = mutableListOf<Pair<String, String>>()
+                val regular = recordingProvider(
+                    "claude",
+                    "claude-sonnet-5",
+                    listOf(ModelEntry("claude-sonnet-5", "Sonnet", contextWindow = 200_000)),
+                    recorded = served,
+                )
+                val desktop = recordingProvider(
+                    "antigravity",
+                    "gemini-4-carbon",
+                    listOf(ModelEntry("gemini-4-carbon", "Carbon", contextWindow = 200_000)),
+                    recorded = served,
+                )
+                val rig = doorRig(tempDir.resolve("state-terminal"), listOf(regular), listOf(desktop))
+                routing { post("/door/v1/messages") { rig.door.messages(call) } }
+
+                val body = msgBody("claude-antigravity--gem-4-carbon")
+                val refused = postMsg(client, rig.token, "sess-terminal", body)
+                assertEquals(HttpStatusCode.BadRequest, refused.status)
+                assertTrue("requires Claude Desktop" in refused.bodyAsText())
+                assertTrue(served.isEmpty(), served.toString())
+            }
+        }
+
     private suspend fun postMsg(client: HttpClient, token: String, session: String, body: String): HttpResponse =
         client.post("/door/v1/messages") {
             header(HttpHeaders.Authorization, "Bearer $token")
@@ -144,13 +172,17 @@ internal class DesktopDoorTest {
     private fun msgBody(model: String): String =
         """{"model":"$model","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}"""
 
-    private suspend fun doorRig(stateDir: Path, serving: List<ServedProvider>): Rig {
+    private suspend fun doorRig(
+        stateDir: Path,
+        serving: List<ServedProvider>,
+        desktopOnly: List<ServedProvider> = emptyList(),
+    ): Rig {
         val log = LogSink {}
         val paths = StatePaths(baseOverride = stateDir)
-        val published = PublishedCatalog(CatalogBuild(), CatalogFile(paths.modelCatalogFile, log), Dispatchers.IO)
+        val published = PublishedCatalog(CatalogFile(paths.modelCatalogFile, log), Dispatchers.IO)
         val providers = DesktopProviders(
             serving = ServingProviders { serving },
-            desktopOnly = ServingProviders { emptyList() },
+            desktopOnly = ServingProviders { desktopOnly },
             aliases = SelectorAliases(serving.map { it.key }),
             published = published,
         )

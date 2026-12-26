@@ -17,8 +17,8 @@ import splice.core.client.ClaudeProjectFolder
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
-import splice.core.util.JsonlSink
 import splice.core.util.WallClock
+import splice.storage.io.JsonlSink
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -47,6 +47,14 @@ internal class ClaudeTranscript(config: Path, private val owner: TranscriptOwner
 
     /** The assistant [message] (a whole Anthropic message) said as [uuid]. */
     fun assistant(uuid: String, message: JsonObject) = write(uuid, "assistant") { put("message", message) }
+
+    /** The [message] that says the plan's quota is spent, marked as Claude Code marks its own plan limit, so whoever
+     *  reads the transcript knows it from an answer. */
+    fun limit(uuid: String, message: JsonObject) = write(uuid, "assistant") {
+        put("message", message)
+        put("error", "rate_limit")
+        put("isApiErrorMessage", true)
+    }
 
     /** The result blocks [content] of a tool the assistant line before it called. */
     fun toolResult(uuid: String, content: JsonElement) = userLine(uuid, content)

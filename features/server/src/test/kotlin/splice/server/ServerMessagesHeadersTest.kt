@@ -19,6 +19,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.util.LogSink
+import splice.server.relay.HeadUpstreams
+import splice.server.routes.ServerAnswer
 import java.net.InetSocketAddress
 import java.net.URI
 import java.net.http.HttpClient

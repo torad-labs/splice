@@ -4,8 +4,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
-import splice.core.failure.Decline
 import splice.core.parse.AnthropicParse
 import splice.core.turn.ReasoningDisplay
 import splice.dialect.responses.ResponsesLiteQuirks
@@ -28,6 +28,26 @@ class ResponsesReasoningContextTest {
     }
 
     @Test
+    fun `an absent summary defaults to detailed while operator off omits both summary and delivery`() {
+        val parsed = AnthropicParse.parseAnthropicBody(
+            """{"model":"m","messages":[{"role":"user","content":"hi"}]}""",
+        )
+        val profile = ordinary.copy(reasoning = ordinary.reasoning.copy(summaryDelivery = "sequential_cutoff"))
+        val builder = ResponsesRequestBuilder(profile)
+        val visible = options("gpt-4.1").copy(reasoning = RequestedReasoning(null, null, ReasoningDisplay.TEXT))
+        val absent = builder.build(parsed.typed, parsed.raw, visible)
+        val disabled = visible.copy(reasoning = visible.reasoning.copy(summary = "off"))
+        val off = builder.build(parsed.typed, parsed.raw, disabled)
+
+        assertEquals("detailed", absent.meta.reasoning.summary)
+        assertEquals("detailed", absent.req["reasoning"]?.jsonObject?.get("summary")?.jsonPrimitive?.content)
+        assertEquals("""{"reasoning_summary_delivery":"sequential_cutoff"}""", absent.req["stream_options"].toString())
+        assertEquals("none", off.meta.reasoning.summary)
+        assertNull(off.req["reasoning"]?.jsonObject?.get("summary"))
+        assertNull(off.req["stream_options"])
+    }
+
+    @Test
     fun `lite keeps its provider-owned all-turns policy`() {
         val lite = ordinary.copy(lite = ResponsesLiteQuirks(responsesLiteModelRegex = Regex("gpt-5.6")))
 
@@ -37,13 +57,13 @@ class ResponsesReasoningContextTest {
     }
 
     @Test
-    fun `unsupported reasoning context is declined instead of omitted`() {
+    fun `a reasoning context splice does not know is omitted and the turn is admitted`() {
         val body = AnthropicParse.parseAnthropicBody(
             """{"model":"m","reasoning":{"context":"session"},"messages":[{"role":"user","content":"hi"}]}""",
         )
-        val cause = ResponsesOutputSchema.refusal(body.typed, body.raw)?.cause
 
-        assertEquals("REASONING_CONTEXT", (cause?.why as? Decline.Untranslatable)?.what?.name)
+        assertNull(ResponsesOutputSchema.refusal(body.typed, body.raw))
+        assertNull(build("session", ordinary, "gpt-4.1")["reasoning"]?.jsonObject?.get("context"))
     }
 
     private fun build(context: String, quirks: ResponsesQuirks, model: String): JsonObject {

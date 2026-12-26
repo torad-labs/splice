@@ -21,7 +21,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.client.AGENT_HEADER
-import splice.core.config.LAUNCH_PROOF_HEADER
+import splice.core.client.LAUNCH_PROOF_HEADER
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 

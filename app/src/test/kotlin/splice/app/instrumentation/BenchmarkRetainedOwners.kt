@@ -10,32 +10,31 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
-import splice.app.sources.observability.PerfAggregateStore
-import splice.app.sources.observability.PerfEvidenceFileSource
-import splice.core.config.StatePaths
 import splice.core.perf.observation.NoPerfObserver
 import splice.core.perf.observation.PerfEventKind
 import splice.core.perf.observation.PerfIdentity
-import splice.core.perf.observation.PerfObservationBudget
 import splice.core.perf.observation.PerfObserver
 import splice.core.perf.observation.PerfRecorder
 import splice.core.perf.observation.PerfScope
 import splice.core.perf.observation.PerfSinkStatus
-import splice.core.perf.observation.aggregate.PerfAccumulator
-import splice.core.util.AsyncFileIo
 import splice.core.util.ElapsedClock
 import splice.core.util.JsonScalars
 import splice.core.util.MonoClock
-import splice.core.util.PerfWorkBudget
-import splice.core.util.PerfWorkPhase
 import splice.core.util.WallClock
 import splice.head.perf.RequestEvidenceFiles
+import splice.observability.aggregate.PerfAccumulator
+import splice.observability.aggregate.PerfObservationBudget
+import splice.observability.runtime.PerfWorkPhase
+import splice.storage.config.StatePaths
+import splice.storage.io.AsyncFileIo
+import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.PerfRowsSource
-import splice.usage.perf.history.PerfEvidenceCursorRequest
 import splice.usage.perf.history.PerfEvidenceQuery
 import splice.usage.perf.query.PerfQuery
 import splice.usage.perf.query.PerfQueryService
 import splice.usage.perf.query.PerfQuerySources
+import splice.usage.testing.AggregateFixture
+import splice.usage.testing.EvidenceFixture
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
 import java.util.concurrent.atomic.AtomicBoolean
@@ -184,7 +183,7 @@ internal class BenchmarkRetainedOwners(
     private val elapsed = ElapsedClock { now }
     private val composition = checkNotNull(PerfWorkBudget.acquire(COMPOSITION_BYTES))
     private val accumulator = if (enabled) PerfAccumulator(identity) else null
-    private val aggregate = if (enabled) PerfAggregateStore(paths.perfAggregatesDir, identity, wall) else null
+    private val aggregate = if (enabled) AggregateFixture(paths.perfAggregatesDir, identity, wall) else null
     private val evidence = if (enabled) {
         RequestEvidenceFiles(
             paths.perfEvidenceDir,
@@ -195,7 +194,7 @@ internal class BenchmarkRetainedOwners(
         null
     }
     private val writer = evidence?.forHead(HEAD)
-    private val source = if (enabled) PerfEvidenceFileSource(paths.perfEvidenceDir, wall) else null
+    private val source = if (enabled) EvidenceFixture(paths.perfEvidenceDir, wall) else null
     private var queryCount = 0L
     private var queryRefused = 0L
     private var cursorCount = 0L
@@ -214,8 +213,8 @@ internal class BenchmarkRetainedOwners(
         object : PerfQuerySources {
             override fun heads(): Set<String> = setOf(HEAD)
             override fun rows(head: String): PerfRowsSource? = null
-            override fun history() = aggregate
-            override fun evidence() = source
+            override fun history() = aggregate?.history
+            override fun evidence() = source?.source
         },
         clock = wall,
     )
@@ -296,7 +295,7 @@ internal class BenchmarkRetainedOwners(
         val page = source.checkpointPage() ?: return false
         var accepted = false
         try {
-            accepted = checkNotNull(aggregate).appendOwned(page, lease, phase) { written ->
+            accepted = checkNotNull(aggregate).appendCheckpoint(page, lease, phase) { written ->
                 source.settleCheckpointPage(page, written)
                 durable.set(written)
             }
@@ -360,13 +359,10 @@ internal class BenchmarkRetainedOwners(
     }
 
     private fun exerciseCursorRead() {
-        val request = PerfEvidenceCursorRequest(
-            PerfEvidenceQuery(now - RETAINED_HOUR_MS, now, HEAD),
-            pageSize = RETAINED_CURSOR_PAGE_SIZE,
-        )
-        checkNotNull(source).page(request).use { page ->
+        val query = PerfEvidenceQuery(now - RETAINED_HOUR_MS, now, HEAD)
+        checkNotNull(source).page(query, RETAINED_CURSOR_PAGE_SIZE) { size, more, metadata ->
             cursorCount++
-            val read = cursorRead(page.observations.size, page.nextCursor != null, page.metadata)
+            val read = cursorRead(size, more, metadata)
             recordCursorDiagnostics(read)
             val outcome = classifyBenchmarkRetainedCursor(read)
             if (outcome == BenchmarkRetainedCursorOutcome.EXPECTED_RETENTION_INCOMPLETE) {

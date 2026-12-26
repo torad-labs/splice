@@ -1,6 +1,5 @@
 // PORT-OF: splice/app/Daemon.kt (HeadLifecycle.assembleDaemonHeads, .logUsageKeyCollisions) @
-// ed5c868 — invariants unchanged: the port-collision/invalid-port pre-checks and the per-head
-// try-build loop, split from HeadLifecycle's other two boot/shutdown phases into their own class
+// ed5c868 — the per-head try-build loop, split from HeadLifecycle's other two boot/shutdown phases into their own class
 // (2026-08-17 decomposition).
 //
 // A HEAD SERVES AS SOON AS IT IS BUILT (#525, 2026-11-13). Every head was assembled before any was started. A head
@@ -14,12 +13,10 @@ import splice.app.DaemonBoundary
 import splice.app.HeadAssembly
 import splice.app.HeadsStart
 import splice.app.control.ManagedHead
-import splice.core.config.StatePaths
-import splice.core.topology.AuthCompatibility
 import splice.core.topology.HeadConfig
 import splice.core.topology.Topology
-import splice.core.topology.TopologyMessages
 import splice.core.util.LogSink
+import splice.storage.config.StatePaths
 
 internal class HeadBoot(
     /** Starts each head once it is assembled. A caller that only assembles hands none. */
@@ -37,25 +34,8 @@ internal class HeadBoot(
         assemble: HeadAssembly,
     ): LinkedHashMap<String, String> {
         val failed = LinkedHashMap<String, String>()
-        // CTL-005: name an out-of-range port before the head hits an opaque bind-time error.
-        val invalidPorts = topology.invalidPortHeads()
-        for ((key, port) in invalidPorts) {
-            failed[key] = TopologyMessages.invalidPortMessage(key, port)
-            log("[daemon][boot] ${TopologyMessages.invalidPortMessage(key, port)}\n")
-        }
-        // JW-13: name a duplicate-port collision before the loser hits an opaque "Address already in
-        // use". Both colliding heads are marked failed with a message pointing at the sibling.
-        val portDupes = topology.portCollisions()
-        val collidingHeads = portDupes.values.flatten().toSet()
-        for ((port, keys) in portDupes) {
-            keys.forEach { failed[it] = TopologyMessages.portCollisionMessage(port, keys) }
-            log("[daemon][boot] ${TopologyMessages.portCollisionMessage(port, keys)}\n")
-        }
-        // Invalid-port and colliding heads already failed above with a named reason — filter them
-        // out so the assembly loop keeps a single continue (detekt LoopWithTooManyJumpStatements).
-        val bootable = topology.heads.filterKeys { it !in collidingHeads && it !in invalidPorts.keys }
         // A stable split: each half keeps splice.toml's order.
-        val (reading, quick) = bootable.entries.partition { (_, head) ->
+        val (reading, quick) = topology.heads.entries.partition { (_, head) ->
             topology.providers[head.provider]?.codeModeEnabled == true
         }
         for (entry in quick + reading) {
@@ -79,18 +59,9 @@ internal class HeadBoot(
         assemble: HeadAssembly,
     ): ManagedHead? {
         val (key, head) = entry
-        val providerCfg = topology.providers[head.provider]
-        val unbootable = if (providerCfg == null) {
-            "unknown provider '${head.provider}'"
-        } else {
-            AuthCompatibility.refusal(key, head.provider, providerCfg)
-        }
-        if (unbootable != null) {
-            failed[key] = unbootable
-            log("[$key][boot] SKIPPED: $unbootable\n")
-            return null
-        }
-        return boundary.runCatchingDaemonBoundary { assemble(key, head, checkNotNull(providerCfg)) }.fold(
+        return boundary.runCatchingDaemonBoundary {
+            assemble(key, head, topology.providers.getValue(head.provider))
+        }.fold(
             onSuccess = {
                 logUnlisted(key, head, it, log)
                 it
@@ -122,8 +93,7 @@ internal class HeadBoot(
     }
 
     /** IO-006: neither head is refused (that would break the codex/claudex usage-history migration
-     *  the alias exists for) — the collision is only named, loudly, same idiom as JW-13's
-     *  [portCollisionMessage]. */
+     *  the alias exists for) — the collision is only named, loudly. */
     private fun logUsageKeyCollisions(statePaths: StatePaths, headKeys: Collection<String>, log: LogSink) {
         statePaths.usageKeyCollisions(headKeys).forEach { (statKey, keys) ->
             log(

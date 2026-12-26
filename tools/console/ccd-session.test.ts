@@ -1,10 +1,11 @@
-// ccd-session console test: verifies suggested tasks (Start / Do it here / Dismiss) and chapters
+// ccd-session console test: verifies suggested tasks (Do it here / Dismiss) and chapters
 // render in the open session inspector rail on Night Deck sessions.html.
 import { afterAll, beforeAll, expect as bunExpect, setDefaultTimeout, test } from "bun:test";
-import { chromium, expect, type Browser } from "@playwright/test";
+import { expect, type Browser } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { recordHandledError } from "../gate/src/lib/handled-error.ts";
+import { launchBrowser } from "../lib/browser.ts";
 
 setDefaultTimeout(60_000);
 
@@ -12,6 +13,8 @@ const ROOT = join(import.meta.dir, "../..");
 const CONSOLE_DIR = join(ROOT, "app/src/main/resources/console");
 
 const calls: { method: string; path: string; body: unknown }[] = [];
+/** the address of every read of the tasks and the chapters */
+const reads: string[] = [];
 let tasks = [
   {
     task_id: "task_deadbeef",
@@ -57,6 +60,7 @@ const server = Bun.serve({
       calls.push({ method: req.method, path, body });
       return Response.json({ ok: true });
     }
+    if (path === "/api/suggested-tasks" || path === "/api/chapters") reads.push(path + url.search);
     if (path === "/api/suggested-tasks") return Response.json({ tasks });
     if (path === "/api/chapters") return Response.json({ chapters });
     if (path === "/api/sessions") {
@@ -92,10 +96,7 @@ const server = Bun.serve({
 
 let browser: Browser;
 beforeAll(async () => {
-  browser = await chromium.launch({
-    executablePath: process.env.SCREEN_REVIEW_BROWSER || undefined,
-    args: ["--no-sandbox", "--disable-background-networking"],
-  });
+  browser = await launchBrowser();
 }, 30_000);
 afterAll(async () => {
   await browser?.close();
@@ -110,9 +111,11 @@ test("Sessions open rail shows suggested task chip and chapters, and Do it here 
     await page.goto(`http://127.0.0.1:${server.port}/sessions.html`, { waitUntil: "networkidle" });
     const row = page.locator('[data-sid="sess-ccd-1"]');
     await row.waitFor({ state: "visible", timeout: 15_000 });
+    bunExpect(reads).toEqual([]); // no session is open, so there is nothing to show and nothing is read
     await row.click();
     await expect(page.locator(".rl-task-title")).toContainText("Clean up stale helper", { timeout: 10_000 });
     await expect(page.locator(".rl-chap-title")).toContainText("Parser investigation", { timeout: 10_000 });
+    await expect(page.locator(".rl-task").getByRole("button")).toHaveText(["Do it here", "Dismiss"]);
     await page.locator(".rl-task").getByRole("button", { name: "Do it here" }).click();
     await expect(page.locator(".rl-task")).toHaveCount(0, { timeout: 10_000 });
     bunExpect(calls.map((c) => c.path)).toEqual([
@@ -120,6 +123,7 @@ test("Sessions open rail shows suggested task chip and chapters, and Do it here 
       "/api/sessions/sess-ccd-1/say",
       "/api/suggested-tasks/task_deadbeef/resolve",
     ]);
+    bunExpect([...new Set(reads)].sort()).toEqual(["/api/chapters?session=sess-ccd-1", "/api/suggested-tasks?session=sess-ccd-1"]);
   } finally {
     await ctx.close();
   }

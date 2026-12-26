@@ -32,7 +32,8 @@ class RefreshOutcomeTest {
         val branches = mapOf<RefreshOutcome, String>(
             RefreshOutcome.NoCredentialsFile to "no credential file",
             RefreshOutcome.NoRefreshToken to "no refresh token",
-            RefreshOutcome.Rejected("invalid_grant") to "invalid_grant",
+            RefreshAttempt.InvalidGrant("revoked").rejection to "invalid_grant",
+            RefreshOutcome.Rejected("denied") to "denied",
             RefreshOutcome.ReadFailed(IOException("corrupt")) to "read failed",
             RefreshOutcome.TransportFailed(IOException("dns")) to "transport failed",
             RefreshOutcome.PersistFailed.UnreadableAfterWrite to "persist failed",

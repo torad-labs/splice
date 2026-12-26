@@ -73,8 +73,10 @@ internal class AcpConnection(
     private val ids = AtomicLong(0)
     private val messages = Channel<JsonObject>(Channel.UNLIMITED)
 
+    /** Whether the agent has ended or was closed, so that nothing more reaches it. */
     @Volatile
-    private var ended = false
+    var ended = false
+        private set
 
     /** The agent's notifications and requests, in order. Closed when the agent's output ends. */
     val incoming: ReceiveChannel<JsonObject> get() = messages
@@ -150,6 +152,8 @@ internal class AcpConnection(
 
     /** Ends the agent and every process it started (ProcessTree). */
     override fun close() {
+        // destroyForcibly also closes stdout. A reader still blocked there may get IOException instead of EOF.
+        ended = true
         ProcessTree(process).kill()
     }
 
@@ -182,6 +186,8 @@ internal class AcpConnection(
                     JsonScalars.objectOrNull(Json, line)?.let(::take) ?: noted(line)
                 }
             }
+        } catch (failure: IOException) {
+            if (!ended) throw failure
         } finally {
             ended = true
             pending.values.forEach { it.complete(AcpAnswer.Ended) }

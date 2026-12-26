@@ -18,11 +18,11 @@ internal class UpgradeCommandTest : UpgradeRig() {
     fun `a version that is not a normalized SemVer segment never becomes a path`(@TempDir home: Path) {
         flatInstall(home)
         reportedVersion = "current"
-        assertFalse(command(home, release(home)).upgrade(emptyList()))
+        assertEquals(1, command(home, release(home)).upgrade(emptyList()))
         assertEquals(0, stagingDirs(home), "the staged candidate was discarded")
         assertEquals(emptySet<String>(), releaseDirs(home), "no directory named after the bad version line")
         reportedVersion = "9.9.9"
-        assertFalse(command(home, release(home)).upgrade(listOf("--to", "../x")))
+        assertEquals(1, command(home, release(home)).upgrade(listOf("--to", "../x")))
         assertFalse(Files.exists(home.resolve("share/x")), "--to never escaped releases/")
         assertEquals(0, stagingDirs(home), "a refused --to never fetched anything")
     }
@@ -45,9 +45,20 @@ internal class UpgradeCommandTest : UpgradeRig() {
         assertEquals("old-jar", read(home, "releases/$INSTALLED/splice.jar"), "the flat jar was recorded")
         assertEquals(1 to 0, unitRestarts to verbRestarts, "the active unit that names this jar was restarted")
         assertTrue(out.contains("serving 9.9.9"), out)
-        assertTrue(calls.any { it.first() == "java" && it.last() == "doctor" }, "doctor ran on the new jar")
+        assertTrue(calls.any { it.takeLast(2) == listOf("doctor", "--json") }, "doctor ran on the new jar")
         assertTrue(calls.none { it.first() == "gh" }, "a file:// base needs no gh")
         assertIntact(intact)
+    }
+
+    @Test
+    fun `the class archive is recorded from the jar's permanent place and lands beside it`(@TempDir home: Path) {
+        flatInstall(home)
+        pristine(home)
+        recordsArchive = true
+        val (ok, out) = captured { command(home, release(home)).upgrade(listOf("--to", "v9.9.9")) }
+        assertTrue(ok, out)
+        val from = Path.of(read(home, "releases/9.9.9/splice.jsa"))
+        assertTrue(from.endsWith("releases/9.9.9/splice.jar") && Files.exists(from), from.toString())
     }
 
     @Test
@@ -196,6 +207,28 @@ internal class UpgradeCommandTest : UpgradeRig() {
             "a failed rollback puts the links back instead of leaving them flipped",
         )
         assertEquals(INSTALLED, link(home, "previous"))
+    }
+
+    /** The launcher can put the old release back before the upgrade has given up on the new one, and the old daemon
+     *  then answers /health: the new release still failed, and auto-update must not install it again. */
+    @Test
+    fun `a release its launcher rolled back while the upgrade waited is recorded as refused`(@TempDir home: Path) {
+        flatInstall(home)
+        pristine(home)
+        servingVersion = { at ->
+            val current = at.resolve("share/releases/current")
+            if (unitRestarts == 1 && link(at, "current") == "9.9.9") {
+                Files.delete(current)
+                Files.createSymbolicLink(current, Path.of(INSTALLED))
+                Files.delete(at.resolve("share/releases/previous"))
+            }
+            link(at, "current")
+        }
+        val (ok, out) = captured { command(home, release(home), supervised = true).upgrade(listOf("--now")) }
+        assertFalse(ok, out)
+        assertTrue("9.9.9 kept crashing" in out, out)
+        assertEquals(INSTALLED, link(home, "current"))
+        assertTrue(UpgradeLayout(env(home, "")).rejected.has("9.9.9"), out)
     }
 
     /** Fail-closed boot: a splice.toml the candidate refuses ends the upgrade before anything is activated or

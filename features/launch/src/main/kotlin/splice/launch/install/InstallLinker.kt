@@ -11,18 +11,19 @@ import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
+import splice.storage.config.LauncherLinks
+import splice.terminal.ConfirmPrompt
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
-import kotlin.io.path.isSymbolicLink
 
 internal const val SELF_COMMAND = "splice"
 
 // why: what install and add say when they name the head plain `claude` runs while `claude` is not wrapped yet.
 internal const val CLAUDE_UNWRAPPED =
     "plain `claude` is not wrapped, so it runs Claude Code directly and not through splice; " +
-        "`splice setup` wraps it, or POST /api/claude-head/wrap on the control plane"
+        "run `splice claude door` or turn it on under Providers in the console"
 
 /** The one wrapper name-claiming primitive. A seam (SymlinkOp precedent): the DR-67 safety
  *  property — a foreign file that appears AFTER the precheck wins, never gets eaten — is only
@@ -47,56 +48,80 @@ internal class InstallLinker(
     private val claim: WrapperClaim = ExclusiveSymlinkClaim,
 ) {
     private val retired = InstallRetired(output)
-    private val sideBySide = SideBySideCliLink(layout, claim)
+    private val links = CommandLinks(output, claim)
 
-    internal fun install(headArg: String?, env: EnvReader): InstallResult {
+    internal fun missingShim(env: EnvReader): String? = shimRefusal(layout.launchShimPath(env))
+
+    internal fun install(headArg: String?, env: EnvReader, replace: Set<String> = emptySet()): InstallResult {
+        val shim = layout.launchShimPath(env)
+        shimRefusal(shim)?.let { return InstallResult.Refused(it) }
         val topology = TopologyLoader.loadOrMaterialize(TopologyLoader.configPath(env))
-        val launchShim = layout.launchShimPath(env)
-        shimRefusal(launchShim)?.let { return InstallResult.Refused(it) }
-        val bin = layout.localBin(env)
-        Files.createDirectories(bin)
         val requested = selected(topology, headArg) ?: return InstallResult.Declined
-        val selected = retired.kept(requested, topology, env)
-        val nonSideBySide = selected.filterNot { (_, command) -> command == CLAUDE_SPLICE_COMMAND }
-        val refusal = unwrappedClaude(topology, headArg, env)
-            ?: collisionRefusal(topology)
-            ?: linkRefusal(bin, nonSideBySide, launchShim)
-        return if (refusal != null) {
-            InstallResult.Refused(refusal)
-        } else {
-            val sideBySideRetired = retired.isCommandRetired(CLAUDE_SPLICE_COMMAND, env, topology)
-            val request = SideBySideInstallRequest(headArg, requested, selected, sideBySideRetired)
-            sideBySide.ensureAfterInstall(request, env, output)
-            if (bin.toString() !in env("PATH").orEmpty().split(':')) {
-                output.line("splice: add $bin to your PATH to use the wrappers")
-            }
-            InstallResult.Linked
+        unwrappedClaude(topology, headArg, env)?.let { return InstallResult.Refused(it) }
+        val targets = targets(requested, headArg, topology, env)
+        warnIfOffPath(env)
+        val installed = results(targets.map { command -> link(command, env, command in replace) })
+        installed.left.forEach { output.line("splice: left '${it.command}' alone: ${it.reason}") }
+        return installed
+    }
+
+    private fun targets(
+        requested: List<Pair<String, String>>,
+        headArg: String?,
+        topology: Topology,
+        env: EnvReader,
+    ): Set<String> {
+        val kept = retired.kept(requested, topology, env)
+        val owners = kept.groupBy({ it.second }, { it.first })
+        owners.filterValues { it.size > 1 }.forEach { (name, keys) ->
+            output.line("splice: '$name' names several heads: ${keys.joinToString()}; change one in splice.toml")
+        }
+        val names = owners.keys + SELF_COMMAND
+        val whole = headArg == null || headArg == "--all"
+        val implicit = whole && requested.none { it.second == CLAUDE_SPLICE_COMMAND }
+        val extra = implicit && !retired.isCommandRetired(CLAUDE_SPLICE_COMMAND, env, topology)
+        return if (extra) names + CLAUDE_SPLICE_COMMAND else names
+    }
+
+    private fun warnIfOffPath(env: EnvReader) {
+        val bin = layout.localBin(env)
+        if (bin.toString() !in env("PATH").orEmpty().split(':')) {
+            output.line("splice: add $bin to your PATH to use the wrappers")
         }
     }
 
-    /** Link `splice` itself into `~/.local/bin/splice` so the CLI stays on PATH. */
-    internal fun installSelf(env: EnvReader): InstallResult = installShortcut(SELF_COMMAND, env)
-
-    /** Link a standalone command (such as `splice` or `claude-splice`) directly to the launch shim. */
-    internal fun installShortcut(command: String, env: EnvReader): InstallResult {
-        val launchShim = layout.launchShimPath(env)
-        shimRefusal(launchShim)?.let { return InstallResult.Refused(it) }
+    internal fun link(command: String, env: EnvReader, replace: Boolean = false): CommandLink {
         val bin = layout.localBin(env)
-        Files.createDirectories(bin)
-        val refusal = linkOne(bin, command, launchShim)
-        return if (refusal == null) InstallResult.Linked else InstallResult.Refused(refusal)
+        val link = layout.wrapperLinkOrNull(bin, command)
+            ?: return CommandLink.Failed("skipped '$command': a command must be a bare name directly under $bin")
+        return links.link(link, layout.launchShimPath(env), replace)
     }
 
-    /** TRUE when [command]'s link here runs the launch shim, so the command asks splice where to run: a head's
-     *  wrapper, or `claude` once `splice setup` wrapped it. No link, or a link to anything else, is false. */
+    private fun results(all: List<CommandLink>): InstallResult.Linked {
+        val failures = all.filterIsInstance<CommandLink.Failed>()
+        failures.forEach { output.line("splice: ${it.reason}") }
+        return InstallResult.Linked(all.filterIsInstance<CommandLink.Taken>(), failures.isNotEmpty())
+    }
+
+    internal fun settle(result: InstallResult.Linked, env: EnvReader, ask: ConfirmPrompt): Boolean {
+        val shim = layout.launchShimPath(env)
+        val choices = result.left.map {
+            val question = "${it.reason}. Replace it and keep the old one as ${it.backup}?"
+            if (ask(question, false)) links.replace(it, shim) else it
+        }
+        val settled = results(choices)
+        val command = if (runsShim(SELF_COMMAND, env)) SELF_COMMAND else "SPLICE_HEAD=splice '$shim'"
+        settled.left.forEach {
+            output.line("splice: ${it.reason}. To replace it and keep a copy: $command install --replace ${it.command}")
+        }
+        return settled.left.isEmpty() && !settled.failed && !result.failed
+    }
+
     internal fun runsShim(command: String, env: EnvReader): Boolean {
         val link = layout.wrapperLinkOrNull(layout.localBin(env), command) ?: return false
-        return sideBySide.isOwnedBySplice(link, layout.launchShimPath(env))
+        return LauncherLinks().owns(link, layout.launchShimPath(env))
     }
 
-    /** [CLAUDE_UNWRAPPED] when [headArg] names the head plain `claude` runs while `claude` is not wrapped: that
-     *  head has no link of its own to lay, so reporting it linked would send its person to a command that bypasses
-     *  splice. */
     private fun unwrappedClaude(topology: Topology, headArg: String?, env: EnvReader): String? {
         val head = headArg?.let(topology.heads::get) ?: return null
         val isClaude = (head.claude.command ?: headArg) == CLAUDE_COMMAND
@@ -125,73 +150,6 @@ internal class InstallLinker(
             .filterNot { (_, command) -> command == CLAUDE_COMMAND } +
             topology.remoteLinks.map { it to it } + topology.door.commands.keys.map { it to it }
 
-    /** Validate the WHOLE topology's commands (+ `splice`) on EVERY install, not just this
-     *  invocation — otherwise sequential single-head installs silently retarget an existing
-     *  wrapper symlink onto a command another head already owns. */
-    private fun collisionRefusal(topology: Topology): String? {
-        val commandOwners = commands(topology)
-            .map { (key, command) -> command to key }
-            .plus(SELF_COMMAND to SELF_COMMAND)
-            .groupBy({ it.first }, { it.second })
-        val collisions = commandOwners.filterValues { it.size > 1 }
-        if (collisions.isEmpty()) return null
-        val owners = collisions.entries.joinToString("; ") { (command, keys) ->
-            "$command <- ${keys.joinToString(", ")}"
-        }
-        return "topology maps multiple heads to one wrapper command: $owners"
-    }
-
-    /** The first reason a selected wrapper (or `splice` itself) cannot be linked, all checked before any is linked. */
-    private fun linkRefusal(bin: Path, requested: List<Pair<String, String>>, launchShim: Path): String? {
-        val commands = requested.map { it.second } + SELF_COMMAND
-        return commands.firstNotNullOfOrNull { command -> replaceableRefusal(bin, command, launchShim) }
-            ?: requested.firstNotNullOfOrNull { (_, command) -> linkOne(bin, command, launchShim) }
-            ?: linkOne(bin, SELF_COMMAND, launchShim)
-    }
-
-    /** DR-169 + exact-ownership safety: refuses paths escaping [bin], non-symlink files, and foreign symlinks
-     *  (including another installation's `splice` admin link) before mutating any wrapper. Null when absent or already
-     *  owned by this Splice installation. */
-    private fun replaceableRefusal(bin: Path, command: String, launchShim: Path): String? {
-        val link = layout.wrapperLinkOrNull(bin, command)
-            ?: return "wrapper command '$command' must be a bare name directly under $bin"
-        val exists = Files.exists(link, NOFOLLOW_LINKS)
-        return when {
-            !exists -> null
-            !link.isSymbolicLink() -> "$link exists and is not a symlink"
-            sideBySide.isOwnedBySplice(link, launchShim) -> null
-            else -> foreignSymlinkRefusal(link)
-        }
-    }
-
-    private fun foreignSymlinkRefusal(link: Path): String {
-        val target = Cancellables.runCatchingBestEffort { Files.readSymbolicLink(link) }.getOrNull()
-        val pointing = target?.let { " -> $it" }.orEmpty()
-        return "$link is a foreign symlink$pointing; refusing to replace it"
-    }
-
-    /** Links one wrapper via pure exclusive creation; never unlinks an unproven symlink. */
-    private fun linkOne(bin: Path, command: String, launchShim: Path): String? {
-        val refusal = replaceableRefusal(bin, command, launchShim)
-        if (refusal != null) return refusal
-        val link = requireNotNull(layout.wrapperLinkOrNull(bin, command))
-        if (sideBySide.isOwnedBySplice(link, launchShim)) return null
-        return try {
-            claim(link, launchShim)
-            output.line("splice: installed '$command' -> $launchShim")
-            null
-        } catch (e: java.io.IOException) {
-            "failed to link $command: $link was not claimable (${SafeFailureText.render(e)})"
-        }
-    }
-
-    /** DR-74: the shim pre-flight follows the absence law — bare exists() read a dangling link,
-     *  an untraversable parent, and an inaccessible shim all as "not installed", telling the
-     *  operator to reinstall through what is actually a permissions problem. Only proven absence
-     *  keeps the install.sh remedy; indeterminate access aborts naming the real one. DR-85: a
-     *  DANGLING link (NoSuch through the link, entry present NOFOLLOW) is a third state — it
-     *  needs exactly the reinstall the unreadable wording forbids (the MgmtKey idiom). Null when the shim is
-     *  there. */
     private fun shimRefusal(launchShim: Path): String? {
         val failure = Cancellables.runCatchingCancellable { Files.getLastModifiedTime(launchShim) }
             .exceptionOrNull() ?: return null
@@ -208,10 +166,10 @@ internal class InstallLinker(
 }
 
 /** What an install did. A refusal is a sentence splice composed from paths, command names and head keys, so the CLI
- *  boundary prints it verbatim instead of a JVM trace (the V4-212 real-rig run: setup without the launch shim). */
+ *  boundary prints it verbatim instead of a JVM trace (the V4-212 real run: setup without the launch shim). */
 public sealed class InstallResult {
     /** The wrappers are linked. */
-    public data object Linked : InstallResult()
+    public data class Linked(val left: List<CommandLink.Taken>, val failed: Boolean) : InstallResult()
 
     /** Nothing was installed and the reason is already printed (an unknown or ambiguous head). */
     public data object Declined : InstallResult()

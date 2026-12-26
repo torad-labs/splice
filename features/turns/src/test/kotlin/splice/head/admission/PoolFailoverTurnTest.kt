@@ -45,12 +45,11 @@ import splice.core.auth.CredentialKey
 import splice.core.auth.CredentialVerdict
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
-import splice.core.config.LAUNCH_PROOF_HEADER
+import splice.core.client.LAUNCH_PROOF_HEADER
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.topology.SHARE_NODE_TOKEN
 import splice.core.turn.WatchdogBudget
-import splice.core.util.AsyncFileIo
 import splice.core.util.ElapsedClock
 import splice.core.util.HandledFailures
 import splice.core.util.LocalTimeText
@@ -64,6 +63,7 @@ import splice.head.headDeps
 import splice.head.headStores
 import splice.head.perf.PerfStats
 import splice.head.quotaFor
+import splice.storage.io.AsyncFileIo
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
@@ -471,9 +471,7 @@ class PoolFailoverTurnTest {
             val rig = FailoverRig(directory, limited = resets)
             rig.start()
             try {
-                val before = System.currentTimeMillis() / 1_000
                 assertEquals(HttpStatusCode.TooManyRequests, rig.turn().first)
-                val after = System.currentTimeMillis() / 1_000
                 assertEquals(
                     listOf("one", "two", "three", "two"),
                     rig.requests,
@@ -483,11 +481,7 @@ class PoolFailoverTurnTest {
                 val held = rig.turn()
 
                 assertEquals(HttpStatusCode.TooManyRequests, held.first)
-                // The earliest reset is login two's: an hour from the second it answered during the first turn.
-                val lines = (before..after).map {
-                    LocalTimeText().at(it + HOUR_S)
-                }
-                assertTrue(lines.any { it in held.second }, held.second)
+                assertTrue(LocalTimeText().at(rig.windowStart + HOUR_S) in held.second, held.second)
                 assertEquals(
                     listOf("one", "two", "three", "two", "two"),
                     rig.requests,
@@ -548,6 +542,8 @@ private class FailoverRig(
     @Volatile
     var launched: Boolean = true
 
+    // Retries see the same reset instant even across a minute boundary.
+    val windowStart = System.currentTimeMillis() / 1_000
     val requests = CopyOnWriteArrayList<String>()
     val bodies = CopyOnWriteArrayList<String>()
 
@@ -573,7 +569,7 @@ private class FailoverRig(
             val unauthorized = refusedStatus ?: 401.takeIf { login == SHARE_NODE_TOKEN || login in refused }
             if (resetIn != null) fallsBackTo?.let(::fallBack)
             if (resetIn != null) {
-                val reset = (System.currentTimeMillis() / 1_000 + resetIn).toString()
+                val reset = (windowStart + resetIn).toString()
                 val fiveHour = if (week) {
                     emptyMap()
                 } else {
@@ -617,7 +613,6 @@ private class FailoverRig(
             ),
         )
     }
-    private val pool = AccountPool(held, WallClock { System.currentTimeMillis() }).also { it.order = labels }
 
     /** Opened each time the pool's membership is read, which the head's door does when a turn's headers arrive. */
     @Volatile
@@ -631,12 +626,12 @@ private class FailoverRig(
      *  chosen. */
     private val atNextRead = AtomicReference<(() -> Unit)?>(null)
 
-    init {
-        pool.membershipRefresh = AccountMembershipRefresh {
+    private val pool = AccountPool(held, WallClock { System.currentTimeMillis() }) {
+        AccountMembershipRefresh {
             atNextRead.getAndSet(null)?.invoke()
             poolRead.countDown()
         }
-    }
+    }.also { it.order = labels }
     private val providerClient = HttpClient(CIO)
     private val perfFile = directory.resolve("perf.jsonl")
     private val head = HeadServer(

@@ -5,51 +5,13 @@
 // Holds the only lock in the host; McpHost never reasons about capacity itself.
 package splice.control.mcp
 
-import kotlinx.serialization.json.JsonObject
-import splice.client.mcp.McpServerSpec
-import splice.client.mcp.McpSharing
 import splice.control.mcp.hosted.HostedServerLifecycle
 import splice.control.mcp.hosted.HostedSharedCatalog
+import splice.core.mcp.McpServerSpec
+import splice.core.mcp.McpSharing
 import splice.core.util.LogSink
-import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
 
 private const val MILLIS_PER_MINUTE = 60_000L
-
-/** Serializes unbounded launch/adoption outside the registry lock, so shutdown cannot pass a late child. */
-private class McpLaunchBarrier : HostedServerLifecycle.LaunchGate {
-    private val lock = ReentrantLock()
-    private val stops = McpProcessStop()
-    private var closed = false
-    private val unresolved = mutableSetOf<McpProcessGeneration>()
-
-    override fun launch(
-        spec: McpServerSpec,
-        launcher: McpProcessLauncher,
-        adoption: HostedServerLifecycle.LaunchAdoption,
-    ): Process? = lock.withLock {
-        if (closed) {
-            null
-        } else {
-            val child = launcher(spec)
-            val generation = (launcher as? McpProcessGenerationSource)?.capture(child) ?: stops.capture(child)
-            if (adoption.adopt(child, generation)) {
-                child
-            } else {
-                unresolved += stops.stopGenerations(listOf(generation))
-                null
-            }
-        }
-    }
-
-    /** Waits through any spawn and adoption, then refuses every later launch before registry shutdown begins. */
-    fun close() = lock.withLock {
-        closed = true
-        val retained = stops.stopGenerations(unresolved.toList())
-        unresolved.clear()
-        unresolved += retained
-    }
-}
 
 /** What makes two entries the same process. */
 internal data class McpIdentity(
@@ -58,52 +20,6 @@ internal data class McpIdentity(
     val env: Map<String, String>,
     val cwd: String? = null,
 )
-
-private fun interface HostedServerNames {
-    fun deliver(names: List<String>)
-}
-
-private fun interface HostedServerNotificationPublication {
-    fun publish(server: HostedServer, child: Process, notification: HostedServerNames)
-}
-
-/** Routes a child's notifications only while the registry holds that exact published instance. */
-private class HostedServerNotifications(
-    private val publication: HostedServerNotificationPublication,
-    private val sessions: McpSessions,
-    private val codec: JsonRpcCodec,
-    private val sharing: McpSharing,
-    private val spec: McpServerSpec,
-    private val log: LogSink,
-) : NotificationSink {
-    @Volatile private var owner: HostedServer? = null
-
-    fun bind(server: HostedServer) {
-        owner = server
-    }
-
-    override fun onNotification(child: Process, msg: JsonObject) {
-        publish(child, HostedServerNames { names -> names.forEach { sessions.fanOut(it, codec.encode(msg)) } })
-    }
-
-    override fun onProgress(child: Process, sessionId: String, msg: JsonObject) {
-        publish(
-            child,
-            HostedServerNames { names ->
-                names.forEach { sessions.deliver(it, sessionId, codec.encode(msg)) }
-            },
-        )
-    }
-
-    override fun onRootsAsked() {
-        sharing.rootsAsked(spec)
-        log("[mcp-host] ${spec.name}: asks its client for roots, so each later session starts its own\n")
-    }
-
-    private fun publish(child: Process, notification: HostedServerNames) {
-        owner?.let { publication.publish(it, child, notification) }
-    }
-}
 
 internal class HostedServers(
     private val sharing: McpSharing,

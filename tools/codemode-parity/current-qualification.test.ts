@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { realpathSync } from "node:fs";
 import { mkdtemp, mkdir, writeFile, readFile, rm, chmod } from "node:fs/promises";
 import { resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -8,11 +9,15 @@ import { currentReceiptFindings, observeCurrentReference, sealCurrentReceipt, ty
 import { listenerFindings, listeningInodes, type ListenerIdentity } from "./current-installed";
 import { artifact, sha256 } from "./qualification";
 import { assertNullArgumentDiscriminator, assertTimingEvidence } from "./current-protocol";
+import { readCurrentRecord } from "./current-records";
 import { resolveCurrentSource } from "./current-source";
 import { gzipSync } from "node:zlib";
 import { assertFailedToolOutputRestart } from "./current-api-flows";
 import { unitScopeSha256, instrumentRust, removeWitnessInsertions, coreCaseIdentity, executedCaseWitnessFindings } from "./current-witness";
 import { verifyLinuxSigstore, assertOfficialActionsMetadata } from "./current-native-proof";
+
+// The records hold every Codex source unit, and a hosted runner has taken over six seconds to walk them.
+setDefaultTimeout(60_000);
 
 const digest = "a".repeat(64), revision = "1".repeat(40), key = Buffer.alloc(32, 4);
 function inventory(): CurrentInventory {
@@ -130,7 +135,7 @@ describe("current completeness gate", () => {
       referenceRelease: "0.164.0", referenceCliSha256: digest, nativeHostSha256: digest, provenanceSha256: digest };
     const receipt = { schema: 2, claim: "current-complete-CodeMode", runId: "a".repeat(32), startedAt: now, finishedAt: now, sourceRevision: revision,
       inventorySha256: digest, dispositionsSha256: digest, referenceLockSha256: digest, harnessSha256: digest, reference: { release: "0.164.0", cli: { sha256: digest }, nativeHost: { sha256: digest } },
-      candidateNativeHost: { sha256: digest }, nativeProvenance: { sha256: digest }, installed: {}, candidateConformant: true, qualified: true, seal: "" } as unknown as CurrentReceipt;
+      probeRunner: { path: "/test/probes.jar", sha256: digest }, candidateNativeHost: { sha256: digest }, nativeProvenance: { sha256: digest }, installed: {}, candidateConformant: true, qualified: true, seal: "" } as unknown as CurrentReceipt;
     receipt.seal = sealCurrentReceipt(receipt, key); expect(currentReceiptFindings(receipt, expected, key)).toEqual([]);
     const beforeInstall = structuredClone(receipt); delete beforeInstall.installed; beforeInstall.qualified = false;
     beforeInstall.seal = sealCurrentReceipt(beforeInstall, key);
@@ -166,7 +171,7 @@ describe("configured listener identity", () => {
 });
 
 test("source inventory discovers new crates, helpers, schema fields, enums and RPCs from immutable Git objects", async () => {
-  const root = await mkdtemp(resolve(tmpdir(), "splice-current-inventory-test-"));
+  const root = realpathSync(await mkdtemp(resolve(tmpdir(), "splice-current-inventory-test-")));
   const run = (args: string[]) => { const result = Bun.spawnSync(["git", ...args], { cwd: root }); if (result.exitCode) throw new Error(result.stderr.toString()); return result.stdout.toString().trim(); };
   try {
     await mkdir(resolve(root, "codex-rs/code-mode-future/src"), { recursive: true });
@@ -267,16 +272,17 @@ test("a receipt cannot attach an unexecuted source unit to an otherwise matching
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("legacy transport context depends on exact current gRPC selection and cannot exclude active availability", async () => {
-  const value: CurrentInventory = await Bun.file(resolve(import.meta.dir, "current-inventory.json")).json();
-  const review: Dispositions = await Bun.file(resolve(import.meta.dir, "current-dispositions.json")).json();
-  const legacy = value.units.find(unit => unit.file === "codex-rs/code-mode/src/remote_session.rs" && unit.kind === "function_item" && unit.label === "new");
-  expect(legacy).toBeDefined(); expect(contextReason(legacy!, value)).toContain("current core host adapter constructs GrpcCodeModeSessionProvider");
+test("remote-endpoint context depends on the exact core host selection and cannot exclude the transport Splice's host uses", async () => {
+  const value: CurrentInventory = readCurrentRecord("inventory");
+  const review: Dispositions = readCurrentRecord("dispositions");
+  const member = (label: string) => value.units.find(unit => unit.file === "codex-rs/code-mode/src/grpc_session/mod.rs" && unit.kind === "function_item" && unit.label === label);
+  const remote = member("with_http_client_factory");
+  expect(remote).toBeDefined(); expect(contextReason(remote!, value)).toContain("core ProcessOwned provider uses with_transport");
   const selected = value.files.find(file => file.path === "codex-rs/core/src/code_mode_host.rs")!; selected.sha256 = "f".repeat(64);
-  expect(contextReason(legacy!, value)).toBeUndefined();
-  expect(dispositionFindings(value, review).join("\n")).toContain(`in-scope behavior cannot be removed as implementation context: ${legacy!.id}`);
-  const availability = value.units.find(unit => unit.file === "codex-rs/code-mode/src/remote_session.rs" && unit.kind === "function_item" && unit.label === "availability");
-  expect(availability).toBeDefined(); expect(contextReason(availability!, value)).toBeUndefined();
+  expect(contextReason(remote!, value)).toBeUndefined();
+  expect(dispositionFindings(value, review).join("\n")).toContain(`in-scope behavior cannot be removed as implementation context: ${remote!.id}`);
+  const active = member("with_transport");
+  expect(active).toBeDefined(); expect(contextReason(active!, value)).toBeUndefined();
 });
 
 test("selected installed Codex package drift is checked independently of archived reference paths", async () => {

@@ -3,10 +3,8 @@
 // the secondary key are adopted live and persisted to the canonical owner before removing the old secondary files.
 package splice.app.head.books
 
-import splice.app.head.ProviderHoldFiles
-import splice.core.usage.PlanLimit
+import splice.auth.ProviderHoldFiles
 import splice.core.util.WallClock
-import splice.core.wire.NativeReply
 import splice.upstream.codemode.ProcessElapsedNow
 import splice.upstream.credentials.AccountPool
 import splice.upstream.credentials.PoolAccount
@@ -18,7 +16,7 @@ import java.util.concurrent.TimeUnit
 internal const val NATIVE_LABEL_PREFIX = "native:"
 
 internal class SharedHoldMigration(
-    private val holds: ProviderHoldFiles,
+    val holds: ProviderHoldFiles,
     private val wallClock: WallClock = WallClock(System::currentTimeMillis),
 ) {
     /** Builds the live single-login cooldown holder backed by [key]'s canonical head hold store. */
@@ -52,7 +50,7 @@ internal class SharedHoldMigration(
         oldStore.load()?.let { hold ->
             member.cooldown.adoptHold(hold)
             val nowSec = TimeUnit.MILLISECONDS.toSeconds(nowMs)
-            if (providerHoldPersisted(hold, targetStore.load(), member.cooldown.rateLimitReply, nowSec)) {
+            if (hold.isPersistedIn(targetStore.load(), nowSec)) {
                 oldStore.save(ProviderHold(null, null))
             }
         }
@@ -68,48 +66,6 @@ internal class SharedHoldMigration(
             }
         }
     }
-
-    private fun providerHoldPersisted(
-        source: ProviderHold,
-        target: ProviderHold?,
-        expectedReply: NativeReply?,
-        nowSeconds: Long,
-    ): Boolean {
-        if (!resetPersisted(source, target, nowSeconds)) return false
-        if (!replyPersisted(source, target, expectedReply, nowSeconds)) return false
-        return planPersisted(source.plan, target?.plan, nowSeconds) &&
-            modelsPersisted(source.models, target?.models.orEmpty(), nowSeconds)
-    }
-
-    private fun resetPersisted(source: ProviderHold, target: ProviderHold?, nowSeconds: Long): Boolean {
-        val wanted = source.providerResetAtEpochSeconds?.takeIf { it > nowSeconds } ?: return true
-        return (target?.providerResetAtEpochSeconds ?: 0L) >= wanted
-    }
-
-    private fun replyPersisted(
-        source: ProviderHold,
-        target: ProviderHold?,
-        expectedReply: NativeReply?,
-        nowSeconds: Long,
-    ): Boolean {
-        if (source.rateLimitReply == null) return true
-        val activeReset = source.providerResetAtEpochSeconds?.let { it > nowSeconds } == true
-        val activePlan = source.plan?.let { !it.modelUnknown && it.resetEpochSeconds > nowSeconds } == true
-        return (!activeReset && !activePlan) || target?.rateLimitReply == expectedReply
-    }
-
-    private fun planPersisted(source: PlanLimit?, target: PlanLimit?, nowSeconds: Long): Boolean {
-        val wanted = source?.takeIf { !it.modelUnknown && it.resetEpochSeconds > nowSeconds } ?: return true
-        return (target?.resetEpochSeconds ?: 0L) >= wanted.resetEpochSeconds
-    }
-
-    private fun modelsPersisted(
-        source: List<PlanLimit>,
-        target: List<PlanLimit>,
-        nowSeconds: Long,
-    ): Boolean = source
-        .filter { it.forOneModel && it.resetEpochSeconds > nowSeconds }
-        .all { wanted -> target.any { it.model == wanted.model && it.resetEpochSeconds >= wanted.resetEpochSeconds } }
 
     private fun loginHoldPersisted(source: SavedLoginHold, target: SavedLoginHold?): Boolean {
         if (target == null) return false

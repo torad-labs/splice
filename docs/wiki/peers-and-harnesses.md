@@ -12,21 +12,21 @@ Agents coordinating through splice have four channels. Use them in this order, e
 
 | Order | Channel | Use it for | How |
 | --- | --- | --- | --- |
-| 1 | Claude Desktop's own session tools | Inside a Claude Desktop session, reaching another Claude Desktop session | Desktop's native session tools (`list_sessions`, `send_message` and the rest), when the session has them |
-| 2 | Splice peer messaging over Unix-domain sockets | Every agent-to-agent message between sessions, peers, Codex threads and harnesses | The `splice-peers` MCP tools (`list_peers`, `send_peer_message`, `peer_status`) or `splice peer list\|send\|inbox\|status` |
+| 1 | Straight to the session, over Unix-domain sockets | Every agent-to-agent message between sessions, peers, Codex threads and harnesses. It arrives in the middle of the session's turn (an Antigravity session takes it when its current answer ends) | Between Claude Code sessions, Claude Desktop's included, `SendMessage` to the session's name. Otherwise the `splice-peers` MCP tools (`list_peers`, `send_peer_message`, `peer_status`) or `splice peer list\|send\|inbox\|status` |
+| 2 | Claude Desktop's own session tools | Waking a Desktop session that is not running, or a message that can wait | Desktop's `send_message`, or `SendMessage` to a `local_…` id. Desktop holds either until that session's current turn ends, and shows no sent time |
 | 3 | `seatd` seats, under splice's own commands | Starting, reading, screening, stopping and resuming sessions | `splice session list\|read\|screen\|stop\|resume`, the MCP tools `read_peer_session`, `stop_peer_session`, `resume_peer_session`, and `splice launch claude` |
 | 4 | `seatd`'s seated messaging (`seatd send-message`, `seatd inbox send`) | Input that comes from a person, an app or a voice assistant and should arrive in the seat as the person typing | `seatd`'s own CLI. Never the agent-to-agent channel |
 
-Splice keeps channel 2 and channel 4 apart in code: a peer send goes out only through splice's own sockets (or a harness's configured delivery), and nothing in the peer send path, the `splice-peers` tools or `splice session` runs `seatd send-message`, `seatd inbox send` or `seatd delivery-status`. A target that is a live `seatd` seat but has no splice peer socket is refused (`409`, "seat '…' has no Splice peer socket") rather than handed to `seatd` messaging. `seatd` itself is the optional runtime bundle that `splice setup`, `splice setup --update` and `splice desktop on` offer to install; see [Claude Desktop](claude-desktop.md#claude-desktop-on-splice).
+Splice keeps channel 1 and channel 4 apart in code: a peer send goes out only through splice's own sockets (or a harness's configured delivery), and nothing in the peer send path, the `splice-peers` tools or `splice session` runs `seatd send-message`, `seatd inbox send` or `seatd delivery-status`. A target that is a live `seatd` seat but has no splice peer socket is refused (`409`, "seat '…' has no Splice peer socket") rather than handed to `seatd` messaging. `seatd` itself is the optional runtime bundle that `splice setup`, `splice setup --update` and `splice desktop on` offer to install; see [Claude Desktop](claude-desktop.md#claude-desktop-on-splice).
 
-The bundled [`splice-peer` skill](#bundled-splice-skills-and-splice-plugin) teaches an agent this order, including the Desktop-first rule, which is guidance for the agent rather than something splice enforces.
+The bundled [`splice-peer` skill](#bundled-splice-skills-and-splice-plugin) teaches an agent this order, which is guidance for the agent rather than something splice enforces.
 
 ## Who can talk to whom
 
 | Participant | Seen in `ListAgents` as | Seen in `splice peer list` and `list_peers` as | How it joins |
 | --- | --- | --- | --- |
 | A Claude Code session on any splice head, the door, or plain `claude` | Its session name | A `seatd` seat row when it runs in a seat | Automatically, through the shared `~/.claude/sessions` registry |
-| Claude Code that splice launches, or that Claude Desktop's Code tab runs through the managed wrapper | Its session name | `cc-<pid>`, labelled with its seat name when it runs in a seat | Registered by splice against the Claude Code process, with `splice-peers` added to its MCP servers |
+| Claude Code that splice launches, or that Claude Desktop's Code tab runs through the managed wrapper | Its session name | `cc-<pid>`, labelled with its seat name when it runs in a seat | Registered by splice against the Claude Code process, at launch or, in Desktop's Code tab, at the first use of a `splice-peers` tool, which splice adds to its MCP servers |
 | An Antigravity (`agy`) session in Claude Desktop's Code tab | Its session name | `agy-<session id prefix or pid>` | Registered by `splice desktop acp` against the bridge process |
 | A named peer (a bot, a script, another agent harness) | The name you registered | The same name | `splice peer register <name>` or `splice peer attach` |
 | A native Codex conversation | `codex-<thread id>` | The same name, transport `codex` | `splice peer codex attach`, usually from Codex's hooks |
@@ -130,7 +130,7 @@ A send goes through the daemon (`POST /api/peers/self/send`), which checks it an
 
 ### Receipts and status
 
-A receiver answers a frame with a receipt to the frame's `from` socket: `delivered`, `held`, `unconfirmed`, `denied`, `refused`, `dropped` or `expired`. splice's own receivers (a named peer's helper, a Codex thread's helper, the Antigravity bridge) send `delivered` when they accept a message. Claude Code sends a receipt only when it holds, expires or drops a message, so for a Claude Code target the usual answer is no receipt.
+A receiver answers a frame with a receipt to the frame's `from` socket: `delivered`, `held`, `unconfirmed`, `denied`, `refused`, `dropped` or `expired`. splice's own receivers (a named peer's helper, a Codex thread's helper, the Antigravity bridge) send `delivered` when they accept a message. The Antigravity bridge sends `held` first when the session is answering: the message waits, with no time limit, and `delivered` follows when the answer ends, or `dropped` with the reason when the session ends first. At most 100 messages wait; the next one is `refused` at once. Claude Code sends a receipt only when it holds, expires or drops a message, so for a Claude Code target the usual answer is no receipt.
 
 `splice peer status <msgId>` and the `peer_status` tool read what the sender's journal holds for that send:
 
@@ -148,7 +148,7 @@ splice peer status req-1 --json   # look up by your own --id, as one line of JSO
 | `status` | From |
 | --- | --- |
 | `delivered` | A `delivered` receipt came back |
-| `queued` | A `held` receipt came back |
+| `queued` | A `held` receipt came back, and the message's end is not known yet |
 | `unconfirmed` | The receiver took the frame but could not confirm it; look before sending again |
 | `accepted` | The frame went out and no receipt came back (the normal case for a Claude Code target) |
 | `unavailable` | A `denied`, `refused`, `dropped` or `expired` receipt, or the send itself was refused or failed |
@@ -203,6 +203,34 @@ splice peer prune --stale-days 30 --purge     # revoke them and delete their jou
 
 The text output is `no stale peers`, `pruned 2: gary, cc-7788` or `would prune 2: …`.
 
+## Current work
+
+When launching a dedicated Fleet worker, opt in with `SPLICE_CURRENT_WORK=1` in its environment. Its
+`splice peer mcp` stdio server can advertise the read-only **current_work** tool to any model using that
+connection. This requires a seatd build with `fleet current` support and a live assignment. The local
+CLI uses the seat credential inherited by the worker. Never copy that credential into MCP configuration.
+The shared HTTP server does not offer this tool. Do not use a shared stdio process across workers.
+
+For a Desktop Code session, the managed launcher must actually start a seat through `seatd-pipe`
+and include the peer MCP server. The host can use `seatd resolve --desktop <local_id> --json` to
+locate the live seat, confirm the intended run and explicitly assign it in Fleet. A Desktop ID is
+only a route. Neither the wrapper nor the peer reads Desktop's plan or infers a task from a title,
+working directory or transcript. An unassigned session gets no extra tool. Wait for peer discovery
+before relying on the tool; the first request can race startup.
+
+There are no arguments. The answer shows the current goal, its unmet criterion, and whether the worker
+is assigned, working or blocked by prerequisites, budget or a reported blocker. Failed or cancelled
+prerequisites are counted separately. The revision tracks changes to this claim, not elapsed time.
+A temporary socket outage withholds the view but preserves the identity pin. A working assignment
+does not establish a completion subscription. A claim is not a verified outcome. Fleet goal and criterion
+labels become model-visible: use short, display-safe labels only, without credentials, prompts or paths.
+
+Discovery reads the current claim. If the worker is assigned later, refresh the client's tool list.
+After discovery, reads are pinned to one run, task and attempt. If that binding disappears or changes,
+reconnect the worker's MCP server for a new assignment. A failed read never falls back to another
+seat or to a manager lookup. Unmanaged sessions and older seatd installations keep the usual peer tools.
+No prompt, wake, subscription or task mutation is added. Remove the opt-in and reconnect to turn it off.
+
 ## Teams
 
 A team gives each session a role, a goal and instructions, and tells it where to reach the lead. Create one with `PUT /api/teams` on the control plane: give it a repo, a goal and role slots, each with a role, a head, its own instructions and a session.
@@ -244,7 +272,7 @@ splice peer revoke gary                            # stop it; add --purge to del
 | Name | 2 to 32 characters: a lowercase letter, then lowercase letters, digits or `-` |
 | Reserved names | `system`, `user`, `operator`, `human`, `assistant`, `claude`, `anthropic`, `splice`, `splice-console`, plus any you list in `[daemon] reserved_peer_names` |
 | Peers per user | No cap on peers you register; at most 64 Codex threads are peers at once |
-| Send scope (`--send-to`) | `*` (the default), or names, seat names and session ids of 1 to 128 of `A-Z a-z 0-9 _ -` |
+| Send scope (`--send-to`) | `*` (the default), or names, seat names and session ids of 1 to 128 of `A-Z a-z 0-9 _ -`, each optionally `@<machine>` for [another machine](#peers-on-other-machines) |
 | Text size | At most 32,768 bytes |
 | Send rate | A burst of 20, then 60 a minute; `splice peer limit <name> <per-minute> <burst>` sets 1–600 and 1–100, and `splice peer limit <name> --default` restores the default |
 | `--id` | A letter or digit, then up to 127 of letters, digits and `._:-`; makes a send safe to repeat |
@@ -252,12 +280,56 @@ splice peer revoke gary                            # stop it; add --purge to del
 
 ```toml
 [daemon]
-reserved_peer_names = ["inbox"]   # each must itself be a peer name, or boot refuses; read at the daemon's start
+reserved_peer_names = ["inbox"]   # invalid names are reported at startup; read at the daemon's start
 ```
 
 Register options: `--cwd DIR` (the working directory the registry record shows; default your home folder), `--send-to A,B,…` (who it may send to; default anyone), `--owner PID` (bind it to a running process so it ends with that process; a pid that names no running process exits 2), `--display-name NAME` and `--seat SEAT` (the readable label `list` shows and targets accept). Registration beneath a running `claude`, `codex` or `agy`, or a program named in `SPLICE_PEER_HARNESS_PROGRAMS` (comma-separated), binds to that ancestor automatically. Register is safe to run every time a program starts: a repeat answers the same peer and key (`200` instead of `201`), and a changed `--cwd` or `--send-to` restarts its helper.
 
 `--pid <pid> [--proc-start <start>]` on `send` pins the send to the process its target was when you looked it up (as `splice sessions --json` shows); a restarted target is refused rather than reached. The rules for repeating a send under `--id`, webhooks and their signatures are in [`docs/peers.md`](../peers.md).
+
+### Peers on other machines
+
+With `splice share on` on both, a session can message a session or peer on another of your machines over Tailscale as
+`<peer>@<machine>`, the machine being its Tailscale (MagicDNS) name:
+
+```bash
+splice peer send --as gary walk-a@build-box "is the build green?"   # arrives as gary@laptop
+splice peer send walk-a@build-box "is the build green?"             # from a shell: arrives as shell@laptop
+splice peer list --machine build-box                                # names, seats and transports only
+```
+
+| Rule | Value |
+| --- | --- |
+| Who is answered | A node `tailscale whois` names as an untagged node of this machine's own Tailscale user, on the tailnet; everything else is 403 with the reason |
+| Sender a session sees | `<from>@<machine>`, or `shell@<machine>`; the machine is Tailscale's name for the caller, the peer name is that machine's claim |
+| Scope | A peer's `sendTo` must hold `*` or the whole `<peer>@<machine>` |
+| Rate and size | As a local send: 32,768 bytes; 20 at once, then 60 a minute per `<from>@<machine>` on the receiving side |
+| Replies | The frame names no reply socket: reply with `splice peer send <from>@<machine>` |
+
+The full rules and the trust boundary are in [Message a session on another machine](../peers.md#message-a-session-on-another-machine).
+
+### Sessions on your other machines
+
+With `splice share on` on your machines, their sessions show up and are messaged as if they ran on the one you are at.
+`splice peer list`, `GET /api/peers` and `list_peers` list them under their plain names, and `splice peer send walk-b
+"…"` reaches `walk-b` on build-box when nothing on this machine is called `walk-b`. Claude Code's own `ListAgents`
+lists them too, and its `SendMessage` reaches them, through a stand-in the daemon keeps in the session registry. Plain
+Claude Code sessions, Claude Desktop's Code-tab sessions included, are listed and reached by their session names
+(`splice peer send "can we please check the storage" "…"`), and a message from one is shown by its session name.
+
+| Rule | Value |
+| --- | --- |
+| Machines asked | Online, untagged nodes of this machine's own Tailscale user, from `tailscale status --json`; each `GET /peers` in parallel, every 10 s at most, 1.5 s to answer; a silent machine adds nothing |
+| Sessions listed | Named peers and seats, and each live plain Claude Code session with an inbox socket of its own that none of them stands for, under its session name (spaces allowed; its short session id when it has none that can be shown) |
+| Names | Plain; `<name>@<machine>` only when the name is taken here or on two of the other machines; two plain sessions of one name on one machine are `<short id>@<machine>` |
+| On the wire | A plain session's row carries its `sessionId` and `"source": "session"`; a message to it names that id as `to`, from the CLI, the MCP tools or a stand-in |
+| A plain-name send | This machine first; then the one machine that has it; several is 409 with `choices`; none is 404 |
+| Sender a session sees | The sender's plain name, or `<name>@<machine>` when a session here has that name; a plain Claude Code session by its session name (it sends `from` with `fromSession`, its session id); a shell is `shell@<machine>` |
+| Replies | By the name shown, from the CLI, the MCP tools or Claude Code's `SendMessage`; the sender is listed here from the moment its message arrives |
+| A lost message | When a message is lost after this machine took it, its writer on the other machine gets one line that names the recipient, the reason and the message's id. The line comes from `shell@<machine>` and is never answered. A shell has no inbox and cannot be told |
+| Never | A machine lists only its own sessions in `GET /peers`: no other machine's, and no stand-in; never a socket, pid, path or working folder |
+
+The full rules are in [Sessions on your other machines](../peers.md#sessions-on-your-other-machines) and [When a message is lost](../peers.md#when-a-message-is-lost).
 
 ### Attach a harness or wrapper
 
@@ -372,7 +444,7 @@ From inside a session, an agent uses the `read_peer_session`, `stop_peer_session
 | `--fail-if-exhausted` | Exit 1, instead of only warning, when the chosen model (or the default one) is currently exhausted or held |
 | `--` | Everything after it goes to Claude Code |
 
-A detached launch prints `seat=<name> peer=<name>(attached|attaching|unavailable) workDir=… model=… pid=… brief=prompt|peer|failed`, or as JSON `{"ok", "seat", "peer", "peerAttached", "workDir", "model", "profile", "pid", "briefSent", "briefChannel", "briefMsgId", "briefError", "peerWarning", "availabilityWarning", "availableModels"}`. A brief that could not be delivered exits 1 and says to retry with `splice peer send <seat> <text>`. Without `seatd`, a launch with no seat options warns and runs Claude Code directly; one with seat options exits 1.
+A detached launch prints `seat=<name> peer=<name>(attached|attaching|unavailable) workDir=… model=… pid=… brief=prompt|peer|failed`, or as JSON `{"ok", "seat", "peer", "peerAttached", "workDir", "model", "profile", "pid", "briefSent", "briefChannel", "briefMsgId", "briefError", "peerWarning", "availabilityWarning", "availableModels"}`. A brief that could not be delivered exits 1 and says to retry with `splice peer send <seat> <text>`. Without `seatd`, a launch with no seat options warns and runs Claude Code directly (tmux still gives the console control); one with seat options exits 1.
 
 `claude-splice`, where you linked it, starts Claude Code on the door directly, with no seat: use `splice launch claude` when you want one. `splice session` and the session MCP tools manage seats however they were started.
 
@@ -412,7 +484,7 @@ auto_subscribe = true
 | `peer.deliver_cmd` | For `command`: an absolute executable, then its arguments |
 | `peer.webhook_url` | For `webhook`: an `http://` URL on `127.0.0.1`, `[::1]` or `localhost`, with no user info or fragment |
 
-An invalid table refuses boot, with every finding listed. A catalog entry routes no models, adds no console routing choice and registers no peer by itself. Which program runs each Desktop model family is chosen in Settings → **Desktop harnesses**; see [Choose a Desktop harness](claude-desktop.md#choose-a-desktop-harness).
+An invalid harness is off, with the reason listed. A catalog entry routes no models, adds no console routing choice and registers no peer by itself. Which program runs each Desktop model family is chosen in Settings → **Desktop harnesses**; see [Choose a Desktop harness](claude-desktop.md#choose-a-desktop-harness).
 
 ### Harness peers
 
@@ -420,7 +492,7 @@ Splice registers the Claude Code it launches as `cc-<pid>` against that process 
 
 When a Claude Code or Antigravity session sends through Splice, the recipient sees the session's own address, so a reply lands in that conversation, and receipts come back to a hidden return socket that `peer_status` and `splice peer status` read. Inside such a session, `splice peer send <to> <text>` acts as its peer without `--as`, because the session's process owns the registration.
 
-The registration belongs to the running process, not the catalog entry, and retires when the owner exits. The ACP inbox is also bound to the Desktop session ID and reports delivery when the prompt is admitted, not when the turn finishes. To deliver outside the ACP inbox, use `command` with an absolute executable and argv in `deliver_cmd`, or `webhook` with an HTTP loopback `webhook_url`. See the [configuration reference](configuration-reference.md#door-launch-profiles-local-harnesses-and-lan-sharing) for the fields and the [peer messaging spec](../specs/peer-messaging.md#harness-peers) for delivery and receipt semantics.
+The registration belongs to the running process, not the catalog entry, and retires when the owner exits. The ACP inbox is also bound to the Desktop session ID and reports delivery when the prompt is admitted, not when the turn finishes. A message that comes during an answer waits for its end; what the person types goes first. To deliver outside the ACP inbox, use `command` with an absolute executable and argv in `deliver_cmd`, or `webhook` with an HTTP loopback `webhook_url`. See the [configuration reference](configuration-reference.md#door-launch-profiles-local-harnesses-and-lan-sharing) for the fields and the [peer messaging spec](../specs/peer-messaging.md#harness-peers) for delivery and receipt semantics.
 
 Outside a turn, use `splice peer list --json` to find registrations, `splice peer send --as <name> --json <to> <text>` to send, and `splice peer status --as <name> --json <msgId>` to look up the outcome and any receipt.
 
@@ -468,7 +540,7 @@ One machine can put its door on your LAN so your other machines run Claude Code 
 
 ```bash
 splice share on                          # on the machine with the logins: opens port 3097 (or --port N) and prints the add line
-splice remote add http://devbox.lan:3097 # on another of your machines
+splice remote add http://devbox.lan:3097 --as claude-remote # on another of your machines
 claude
 ```
 

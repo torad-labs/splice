@@ -14,6 +14,11 @@
 // one, and never for a request the upstream keeps taking, however slowly.
 package splice.upstream.transport
 
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.http.content.OutgoingContent
+import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -78,6 +83,10 @@ private val BIG_BODY = "{\"pad\":\"" + "x".repeat(16 shl 20) + "\"}"
 
 /** V4-289: a request that fits in the kernel's buffers, so its write returns before the upstream has it. */
 private val BUFFERED_BODY = "{\"pad\":\"" + "x".repeat(200 shl 10) + "\"}"
+
+/** The start of a request sent in two parts, and how much the upstream takes of the whole: more than the start. */
+private const val START_BYTES = 32 shl 10
+private const val TAKEN_BYTES = 2 * START_BYTES
 
 /** V4-289: a link slower than 64 KiB per write timeout, read [SLOW_CHUNK] bytes every [SLOW_PAUSE_MS]. */
 private val SLOW_BODY = "{\"pad\":\"" + "x".repeat(192 shl 10) + "\"}"
@@ -173,6 +182,25 @@ class UpstreamClientWriteStallTest(@TempDir tmp: Path) {
     @Test
     fun `the same request over TLS is cut at the write timeout`() {
         assertCutAndRetried(upstream(then = Serving.Reads(0), tls = true), BUFFERED_BODY, tls = true)
+    }
+
+    // Once the upstream holds every byte written, the watch asks the kernel nothing more until the next write. The
+    // pause here is longer than the write timeout and is no stall; the rest fits in the send buffer, and is one.
+    @EnabledOnOs(OS.LINUX)
+    @Test
+    fun `the rest of a request the upstream stops taking after a pause is cut at the write timeout`() {
+        val upstream = upstream(then = Serving.Reads(TAKEN_BYTES))
+        val http = UpstreamTransport()
+            .client(TOTAL_MS, LogSink {}, AtomicBoolean(true), WriteBoundMs { WRITE_TIMEOUT_MS }, UpstreamSockets())
+
+        val cut = runBlocking {
+            timedFailure {
+                val _ = http.post("http://127.0.0.1:${upstream.port}/v1/messages") { setBody(PausedBody()) }
+            }
+        }
+
+        assertTrue(cut.ms > HOLD_MS, "the pause alone is no stall: $cut")
+        assertTrue(cut.stalled, "the rest is cut and named a stalled write, not left to the turn cap: $cut")
     }
 
     // V4-289 (2): OkHttp's write timeout closed the SSLSocket from okio's one watchdog thread, and the close
@@ -322,6 +350,16 @@ class UpstreamClientWriteStallTest(@TempDir tmp: Path) {
             remainingTurnWait = RemainingTurnWait { if (sends == 1) UNREACHABLE_FIRST_WAIT_MS - 1 else ONE_WAIT_MS },
         ),
     )
+}
+
+/** A request that stops for [HOLD_MS] after its first [START_BYTES], then sends the rest at once. */
+private class PausedBody : OutgoingContent.WriteChannelContent() {
+    override suspend fun writeTo(channel: ByteWriteChannel) {
+        channel.writeFully(ByteArray(START_BYTES))
+        channel.flush()
+        delay(HOLD_MS)
+        channel.writeFully(BUFFERED_BODY.toByteArray())
+    }
 }
 
 /** What the upstream does on one connection. */

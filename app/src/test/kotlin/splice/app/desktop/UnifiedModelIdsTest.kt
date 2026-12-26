@@ -34,27 +34,29 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
-import splice.app.desktop.catalog.CatalogBuild
-import splice.app.desktop.catalog.CatalogFile
-import splice.app.desktop.catalog.DesktopLineup
-import splice.app.desktop.catalog.DoorCatalog
-import splice.app.desktop.catalog.DoorModel
-import splice.app.desktop.catalog.ModelDiscovery
-import splice.app.desktop.catalog.PublishedCatalog
-import splice.app.desktop.catalog.SelectorAliases
-import splice.app.desktop.record.DesktopKey
-import splice.app.provider.ProviderLogin
 import splice.app.provider.ServedProvider
 import splice.core.auth.RefreshAttempt
-import splice.core.config.FileHeldKey
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.testing.TestPorts
 import splice.core.usage.QuotaFull
+import splice.desktop.DoorAsk
+import splice.desktop.ProviderLogin
+import splice.desktop.catalog.CatalogFile
+import splice.desktop.catalog.DesktopLineup
+import splice.desktop.catalog.DesktopOnly
+import splice.desktop.catalog.DoorCatalog
+import splice.desktop.catalog.DoorModel
+import splice.desktop.catalog.ModelDiscovery
+import splice.desktop.catalog.PublishedCatalog
+import splice.desktop.catalog.SelectorAliases
+import splice.desktop.record.DesktopKey
+import splice.desktop.testing.DoorRoutingFixture
 import splice.head.GatewayTurn
 import splice.head.awaitListening
+import splice.storage.config.FileHeldKey
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
@@ -203,7 +205,7 @@ internal class UnifiedModelIdsTest {
         assertEquals("gemini-4-neon", lineup.findDesktopOnly("claude-antigravity--gem-4-neon[1m]")?.second?.upstream)
         assertEquals("gemini-4-neon", lineup.findDesktopOnly("gemini-4-neon")?.second?.upstream)
 
-        val routing = DoorRouting()
+        val routing = DoorRoutingFixture()
         val routedSol = routing.of(lineup, doorAsk("claude-oai--6.2-sol[1m]"), null, named = true)
         assertEquals("codex" to "gpt-6.2-sol", routedSol?.let { it.provider.key to it.upstream })
         assertEquals("claude-oai--6.2-sol", routedSol?.canonicalId)
@@ -314,10 +316,12 @@ internal class UnifiedModelIdsTest {
             ),
             leftOut = emptyList(),
             aliases = SelectorAliases(listOf("claude", "codex", "work", "deepseek", "antigravity")),
-            desktopOnly = listOf(fakeProvider("antigravity", "claude-antigravity--", listOf(neon))),
-            desktopModels = listOf(doorModel("antigravity", "claude-antigravity--", "gemini-4-neon")),
+            exclusive = DesktopOnly(
+                providers = listOf(fakeProvider("antigravity", "claude-antigravity--", listOf(neon))),
+                models = listOf(doorModel("antigravity", "claude-antigravity--", "gemini-4-neon")),
+            ),
         )
-        val published = PublishedCatalog(CatalogBuild(), CatalogFile(tmp.resolve("catalog.json"), {}), Unconfined)
+        val published = PublishedCatalog(CatalogFile(tmp.resolve("catalog.json"), {}), Unconfined)
         runBlocking { published.publish(lineup) }
         return lineup.copy(catalog = published.current)
     }

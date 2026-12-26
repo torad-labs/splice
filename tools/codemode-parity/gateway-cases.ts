@@ -86,6 +86,9 @@ export function assertReplayOwnership(observed: any, nonce: string): void {
     assert.deepEqual(value.projection, projection, `${kind}: validated declaration must bind to the owned Read callback`);
   }
 }
+/** One request starts its turn twice (CodexCodeModeTurn.started and reconcile). Each start gives the conversation's newest
+ *  finished record the turn's time, and a record's revision counts how often it was replaced. */
+const TURN_STARTS_PER_REQUEST = 2;
 /** A clear marker on a callback the old durable branch never issued cannot recover that branch's native source. */
 export function assertUnacceptedClear(observed: any, nonce: string): void {
   assert.ok(observed && typeof observed === "object", "unaccepted-clear production observation missing");
@@ -95,13 +98,15 @@ export function assertUnacceptedClear(observed: any, nonce: string): void {
   assert.ok(typeof observed.oldRecordId === "string" && observed.oldRecordId.length > 0);
   assert.ok(Array.isArray(observed.beforeRecords) && observed.beforeRecords.length > 0);
   assert.ok(Array.isArray(observed.afterRecords));
-  const authority = (records: any[]) => records.map(({ updatedAt, ...record }) => record);
+  const authority = (records: any[]) => records.map(({ updatedAt, revision, ...record }) => record);
   assert.deepEqual(authority(observed.afterRecords), authority(observed.beforeRecords),
     "unaccepted clear must retain original durable branch authority unchanged");
   observed.beforeRecords.forEach((record: any, index: number) => {
     const after = observed.afterRecords[index];
     assert.ok(Number.isFinite(record.updatedAt) && Number.isFinite(after.updatedAt) && after.updatedAt >= record.updatedAt,
       "request touch must retain a monotonic numeric timestamp");
+    assert.ok(Number.isSafeInteger(record.revision));
+    assert.equal(after.revision, record.revision + TURN_STARTS_PER_REQUEST, "only the request's own turn starts may replace the retained record");
   });
   const old = observed.beforeRecords.filter((record: any) => record.id === observed.oldRecordId);
   assert.equal(old.length, 1); assert.equal(old[0].outerCallId, observed.oldOuterCallId);
@@ -123,6 +128,37 @@ export function assertUnacceptedClear(observed: any, nonce: string): void {
   assert.equal(observed.postedInput.some((item: any) => item.call_id === observed.oldOuterCallId), false,
     "unaccepted callback resurrected the old source or its output");
 }
+/** A cleared result changes the client's history. The original native turn stays durable, not in the new post. */
+export function assertClearedResults(observed: any, nonce: string): void {
+  assertUnacceptedClear(observed.unacceptedClear, nonce);
+  const { canonical, postedInput, callbackId, records, unacceptedClear } = observed;
+  assert.equal(records.length, 1);
+  assert.deepEqual(records, unacceptedClear.afterRecords, "the original durable branch must survive both clears");
+  const [record] = records;
+  assert.equal(record.phase, "COMPLETED");
+  assert.equal(record.id, unacceptedClear.oldRecordId);
+  assert.deepEqual(record.issued.flatMap((step: any) => step.calls.map((call: any) => call.clientId)), [callbackId]);
+  validateAccepted(observed, nonce);
+  assert.ok(canonical.some((item: any) => item.type === "reasoning" && item.encrypted_content === `opaque-${nonce}`));
+  assert.ok(canonical.some((item: any) => item.type === "custom_tool_call" && item.call_id === `outer-${nonce}` && item.input === record.source));
+  assert.ok(canonical.some((item: any) => item.type === "custom_tool_call_output" && item.call_id === `outer-${nonce}` &&
+    JSON.stringify(item.output).includes(`accepted-native-output-${nonce}`)));
+
+  // The independent client request has the same pre-callback prefix, followed by its own pair and continuation.
+  const prefix = unacceptedClear.clientInput.slice(0, -3);
+  assert.deepEqual(prefix.slice(-2), [user(`start-${nonce}`), user(`branch-${nonce}`)]);
+  assert.deepEqual(canonical.slice(0, prefix.length), prefix);
+  assert.deepEqual(postedInput, [...prefix,
+    { type: "function_call", call_id: callbackId, name: "Read", arguments: "{}" },
+    { type: "function_call_output", call_id: callbackId, output: "[Old tool result content cleared]" },
+    user(`continue-${nonce}`),
+  ], "the edited branch must send the raw client callback, cleared marker and continuation");
+  const post = JSON.stringify(postedInput);
+  for (const hidden of [record.outerCallId, `rs-${nonce}`, `opaque-${nonce}`, `accepted-native-output-${nonce}`, `accepted-client-result-${nonce}`]) {
+    assert.equal(post.includes(hidden), false, "a clear must not restore the old script, result or reasoning");
+  }
+}
+
 const drivers: Array<{ id: CaseId; phases: string[]; fullFamily: boolean; validate(values: Observation[], nonce: string): void }> = [
   { id: "history.append-only", phases: ["single"], fullFamily: true, validate(values, nonce) { validateHistory(values[0]!.observed, nonce); } },
   { id: "history.replay-is-not-steering", phases: ["single"], fullFamily: true, validate(values, nonce) {
@@ -173,15 +209,7 @@ const drivers: Array<{ id: CaseId; phases: string[]; fullFamily: boolean; valida
     }
   } },
   { id: "history.cleared-results", phases: ["single"], fullFamily: true, validate(values, nonce) {
-    const observed = values[0]!.observed;
-    assertUnacceptedClear(observed.unacceptedClear, nonce);
-    assert.deepEqual(observed.postedInput, [...observed.canonical, user(`continue-${nonce}`)]);
-    assert.ok(observed.canonical.some((item: any) => item.type === "reasoning" && item.encrypted_content === `opaque-${nonce}`));
-    assert.ok(observed.canonical.some((item: any) => item.type === "custom_tool_call" && item.call_id === `outer-${nonce}`));
-    assert.ok(observed.canonical.some((item: any) => item.type === "custom_tool_call_output" && JSON.stringify(item).includes(`accepted-native-output-${nonce}`)));
-    assert.equal(observed.postedInput.some((item: any) => item.call_id === observed.callbackId), false);
-    assert.equal(JSON.stringify(observed.postedInput).includes("[Old tool result content cleared]"), false);
-    validateAccepted(observed, nonce);
+    assertClearedResults(values[0]!.observed, nonce);
   } },
 ];
 async function stateArtifacts(directory: string): Promise<string[]> {
@@ -193,7 +221,7 @@ async function stateArtifacts(directory: string): Promise<string[]> {
   }
   return paths;
 }
-export async function runGatewayCases(java: string, jar: string, evidence: string, runId: string, cases: CaseEvidence[]): Promise<void> {
+export async function runGatewayCases(java: string, jar: string, probeRunner: string, evidence: string, runId: string, cases: CaseEvidence[]): Promise<void> {
   for (const driver of drivers) {
     const item = cases.find(candidate => candidate.id === driver.id)!;
     item.findings = [];
@@ -202,7 +230,7 @@ export async function runGatewayCases(java: string, jar: string, evidence: strin
     const values: Observation[] = [];
     try {
       for (const phase of driver.phases) {
-        const command = candidateCommand(java, jar, "--gateway-fixture", driver.id, runId, stateDirectory, phase);
+        const command = candidateCommand(java, jar, probeRunner, "--gateway-fixture", driver.id, runId, stateDirectory, phase);
         const started = performance.now();
         const child = Bun.spawn(command, { stdout: "pipe", stderr: "pipe" });
         const timer = setTimeout(() => child.kill("SIGKILL"), 15_000);

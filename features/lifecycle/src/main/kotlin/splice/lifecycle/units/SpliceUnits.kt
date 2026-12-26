@@ -13,8 +13,9 @@ package splice.lifecycle.units
 
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
-import splice.core.util.SecureFile
-import splice.lifecycle.start.UserManagerBus
+import splice.core.util.HandledFailures
+import splice.lifecycle.process.SystemctlClient
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -22,7 +23,6 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.util.HexFormat
-import java.util.concurrent.TimeUnit
 
 /** The daemon's unit, as splice lays it. */
 public const val DAEMON_UNIT_NAME: String = "splice.service"
@@ -70,7 +70,7 @@ public class SpliceUnits(
     internal fun laid(): List<String> = Cancellables.runCatchingBestEffort {
         if (!Files.isDirectory(unitDir)) return@runCatchingBestEffort emptyList()
         Files.list(unitDir).use { files -> files.map { it.fileName.toString() }.toList() }
-    }.getOrNull().orEmpty()
+    }.onFailure { HandledFailures.record("lifecycle.splice_units.list_laid", it) }.getOrNull().orEmpty()
 
     /** splice's own file for [name] holds [bytes]. */
     internal fun holds(name: String, bytes: ByteArray): Boolean =
@@ -83,11 +83,9 @@ public class SpliceUnits(
         if (gone.isSuccess) output.line("splice: removed $name from $unitDir")
     }
 
-    /** The names of the files in splice's own folder that splice laid: each starts with splice's marker line, so a file
-     *  another program put in the same folder is never among them. */
-    internal fun marked(): List<String> = laid().filter { name ->
-        held(unitDir.resolve(name))?.let { bytes -> bytes.decodeToString().startsWith(SPLICE_UNIT_MARKER) } == true
-    }
+    /** Only a file bearing Splice's marker belongs to this installation. */
+    internal fun markedBytes(name: String): ByteArray? =
+        held(unitDir.resolve(name))?.takeIf { it.decodeToString().startsWith(SPLICE_UNIT_MARKER) }
 
     /** The user's own file for [name] in [overrideDir], which systemd runs instead of splice's; null where none is. */
     internal fun overriding(name: String): Path? =
@@ -97,16 +95,11 @@ public class SpliceUnits(
     internal fun present(name: String): Boolean =
         listOf(unitDir, overrideDir).any { Files.exists(it.resolve(name), LinkOption.NOFOLLOW_LINKS) }
 
+    private val systemctlClient = SystemctlClient(command = command)
+
     /** The user manager's trimmed answer to [args] when it exits 0 within the bound; null for any other outcome. */
-    internal fun systemctl(args: List<String>): String? = Cancellables.runCatchingBestEffort {
-        val process = UserManagerBus.supply(ProcessBuilder(command + args))
-            .redirectError(ProcessBuilder.Redirect.DISCARD)
-            .start()
-        val out = process.inputStream.bufferedReader().use { it.readText() }
-        val done = process.waitFor(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        if (!done) process.destroyForcibly()
-        out.trim().takeIf { done && process.exitValue() == 0 }
-    }.getOrNull()
+    internal fun systemctl(args: List<String>): String? =
+        systemctlClient.output(args, TIMEOUT_MS, "lifecycle.splice_units.systemctl")?.trim()
 
     /** Puts [bytes] in [unitDir] as [name] through a sibling file and a rename, so systemd never reads half a unit.
      *  True when the file changed; false where it already held them, or where the write failed, which it says. */
@@ -158,12 +151,12 @@ public class SpliceUnits(
         Files.readAllLines(legacyRecord).mapNotNull { line ->
             line.split("  ", limit = 2).takeIf { it.size == 2 }?.let { (hash, unit) -> unit to hash }
         }.toMap()
-    }.getOrNull().orEmpty()
+    }.onFailure { HandledFailures.record("lifecycle.splice_units.read_legacy", it) }.getOrNull().orEmpty()
 
     /** The bytes of the regular file at [file], not following a link; null where there is none or it is unreadable. */
     private fun held(file: Path): ByteArray? = Cancellables.runCatchingBestEffort {
         if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) Files.readAllBytes(file) else null
-    }.getOrNull()
+    }.onFailure { HandledFailures.record("lifecycle.splice_units.read_unit", it) }.getOrNull()
 
     private fun sha256(bytes: ByteArray): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))

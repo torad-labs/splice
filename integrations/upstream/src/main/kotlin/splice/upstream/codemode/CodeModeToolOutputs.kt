@@ -1,4 +1,4 @@
-// PORT-OF: codex-rs/tools/src/tool_output.rs @ rust-v0.164.0.
+// PORT-OF: codex-rs/tools/src/tool_output.rs @ rust-v0.179.0.
 package splice.upstream.codemode
 
 import kotlinx.serialization.json.JsonElement
@@ -35,7 +35,7 @@ public object CodeModeToolOutputs {
         val value = when (JsonScalars.str(item, "type")) {
             "input_text" -> JsonScalars.str(item, "text")
             "input_image" -> JsonScalars.str(item, "image_url") ?: JsonScalars.str(item, "file_id")
-            "input_audio" -> JsonScalars.str(item, "audio_url")
+            "input_audio" -> JsonScalars.str(item, "audio_url") ?: JsonScalars.str(item, "file_id")
             else -> null
         }
         value?.takeUnless(CodeModeText::isBlank)

@@ -5,6 +5,7 @@
 package splice.head
 
 import io.ktor.server.application.ApplicationCall
+import splice.core.client.LocalLaunchHeaders
 import splice.core.topology.ForwardHeaders
 import splice.head.transport.ListValuedHeaders
 
@@ -91,6 +92,7 @@ internal class CallerHeaders(
      *  list-valued field, rejoin them; for a singleton field keep the first, which is the only
      *  reading that cannot invent a value. */
     private fun forwardedValue(call: ApplicationCall, name: String): String? {
+        if (LocalLaunchHeaders.privateHeader(name)) return null
         val lines = call.request.headers.getAll(name)?.filter { it.isNotBlank() }.orEmpty()
         if (lines.isEmpty()) return null
         // The repeated lines of a list-valued field are one value, rejoined (ListValuedHeaders names which).

@@ -21,10 +21,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.putJsonArray
 import splice.accounts.AccountHead
 import splice.accounts.AccountReplies
-import splice.core.config.KeyStore
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.http.JsonBody
+import splice.storage.config.KeyStore
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 

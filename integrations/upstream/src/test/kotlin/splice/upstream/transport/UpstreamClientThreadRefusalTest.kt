@@ -167,6 +167,8 @@ class UpstreamClientThreadRefusalTest {
                     sockets = UpstreamSockets(factory = FirstReadRefused()),
                 ),
                 pacing = RetryPacing(waiter = RecordingWaiter()),
+                // This checks what the retry is called, so a slow host must not use up the retry budget first.
+                clock = ElapsedClock { 0L },
             )
 
             val answer = runBlocking { client.posted(upstream.context(retries), "{}") { "ok" } }

@@ -5,8 +5,9 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.sessions.transcript.SessionHistoryRoot
-import splice.sessions.transcript.SessionHistoryScan
+import splice.core.session.transcript.SessionHistoryRoot
+import splice.core.session.transcript.SessionHistoryScan
+import splice.core.util.HandledFailures
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -33,6 +34,42 @@ class TranscriptHistoryIndexTest {
         val sessions = TranscriptHistoryIndex().scan(listOf(SessionHistoryRoot(null, plain))).sessions
         assertEquals("api_key=[redacted]", sessions.single { it.sessionId == HISTORY_ONLY }.name)
         assertEquals("Bearer [redacted]", sessions.single { it.sessionId == BOTH }.name)
+    }
+
+    @Test
+    fun `missing history and projects trees are expected absence, not handled failures`() {
+        val plain = Files.createDirectories(home.resolve(".claude"))
+        val before = HandledFailures.totalCount()
+
+        val scan = TranscriptHistoryIndex().scan(listOf(SessionHistoryRoot(null, plain)))
+
+        assertTrue(scan.sessions.isEmpty())
+        assertTrue(scan.errors.isEmpty(), scan.errors.toString())
+        assertEquals(before, HandledFailures.totalCount())
+    }
+
+    @Test
+    fun `unparseable history and transcript lines leave no handled failure`() {
+        val plain = Files.createDirectories(home.resolve(".claude"))
+        Files.writeString(
+            plain.resolve("history.jsonl"),
+            """{not json""" + "\n" +
+                """{"sessionId":"$BOTH","display":"First prompt","timestamp":1000}""" + "\n",
+        )
+        val project = Files.createDirectories(plain.resolve("projects/-work-atlas"))
+        val transcript = project.resolve("$BOTH.jsonl")
+        Files.writeString(
+            transcript,
+            """{"type":"custom-title","customTitle":"Atlas parser"}""" + "\n" +
+                """{broken "cwd"}""" + "\n",
+        )
+        val before = HandledFailures.totalCount()
+
+        val scan = TranscriptHistoryIndex().scan(listOf(SessionHistoryRoot(null, plain)))
+
+        assertTrue(scan.errors.isEmpty(), scan.errors.toString())
+        assertEquals("Atlas parser", scan.sessions.single { it.sessionId == BOTH }.name)
+        assertEquals(before, HandledFailures.totalCount())
     }
 
     @Test

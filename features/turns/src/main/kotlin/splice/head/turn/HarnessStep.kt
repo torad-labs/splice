@@ -4,13 +4,17 @@
 package splice.head.turn
 
 import kotlinx.serialization.json.JsonObject
+import splice.core.failure.Decline
 import splice.core.failure.FailureCause
+import splice.core.turn.ToolShapeOutcome
+import splice.core.turn.ToolSurfaceRules
 import splice.core.util.WallClock
-import splice.head.compaction.SessionProjectLookup
+import splice.head.compact.SessionProjectLookup
 import splice.head.port.HarnessEnd
 import splice.head.port.HarnessTurn
 import splice.head.port.Held
 import splice.head.port.TurnHarness
+import splice.head.surface.SurfaceBody
 import splice.upstream.BuiltTurn
 import splice.upstream.Provider
 import splice.upstream.retry.InflightGate
@@ -42,28 +46,51 @@ internal class HarnessStep(
         }
         return when (end) {
             is HarnessEnd.Refused -> TurnDeclined(FailureCause.Splice.Declined(end.why))
-            is HarnessEnd.Go -> {
-                val built = end.sending?.let(holding::rebuilt) ?: drive.inputs.built
-                val placing = holding.placed(built, end.texts)
-                holding.texts = end.texts
-                if (placing.chars > 0 || end.sending != null) drive.place(placing.turn.requestBody)
-                end.rounds?.let(drive::answering)
-                drive.held = drive.held.copy(
-                    textChars = placing.chars,
-                    unplaced = placing.unplaced,
-                    skipped = end.skipped.joinToString("; ").ifEmpty { null },
-                )
-                null
-            }
+            is HarnessEnd.Go -> place(end, drive, holding)
         }
     }
 
-    /** The head stops or retires: every held turn stops waiting and goes on as today (docs/specs/harness.md, decision
-     *  6). Answers the slots of the turns that were held, which the stop keeps to their end instead of cutting them. */
+    private fun place(end: HarnessEnd.Go, drive: TurnDrive, holding: Holding): TurnDeclined? {
+        val sending = end.sending
+        val shape = sending?.let(holding::shaped)
+        if (shape is ToolShapeOutcome.Refused) {
+            val refusal = Decline.ToolPolicyDisallowed(shape.reason)
+            return TurnDeclined(FailureCause.Splice.Declined(refusal))
+        }
+        val body = (shape as? ToolShapeOutcome.Shaped)?.request ?: sending
+        val built = body?.let(holding::rebuilt) ?: drive.inputs.built
+        val placing = holding.placed(built, end.texts)
+        holding.texts = end.texts
+        if (placing.chars > 0 || end.sending != null) drive.place(placing.turn.requestBody)
+        end.rounds?.let(drive::answering)
+        drive.recordHeld(
+            drive.held.copy(
+                textChars = placing.chars,
+                unplaced = placing.unplaced,
+                skipped = end.skipped.joinToString("; ").ifEmpty { null },
+            ),
+        )
+        return null
+    }
+
+    /** The head stops: every held turn stops waiting and goes on as today (docs/specs/harness.md, decision 6).
+     *  Answers the slots of the turns that were held, which the stop keeps to their end instead of cutting them. */
     fun stop(): Set<InflightGate.Slot> {
         val kept = held.toSet()
         harness?.stop()
         return kept
+    }
+
+    /** The head hands over: as [stop], but a turn held on a tool that still answers then goes on waiting for it. */
+    fun retire(): Set<InflightGate.Slot> {
+        val kept = held.toSet()
+        harness?.retire()
+        return kept
+    }
+
+    /** Waits, at most [withinMs], for the calls whose turns have ended (docs/specs/harness.md, decision 12). */
+    suspend fun finish(withinMs: Long) {
+        harness?.finish(withinMs)
     }
 
     /** The head runs again: turns are held again. */
@@ -86,7 +113,18 @@ internal class HarnessStep(
         private val wall: WallClock,
         private val provider: Provider,
     ) : HarnessTurn {
+        override val toolPolicy: ToolSurfaceRules? get() = drive.inputs.surface?.policy
         override val id: String = drive.sentTurnId()
+
+        // A hook may have replaced the whole request. Do not replace admission evidence with rebuild counts.
+        fun shaped(body: JsonObject): ToolShapeOutcome? {
+            val surface = drive.inputs.surface?.copy(events = null) ?: return null
+            return when (val shape = surface.shapeAnthropicRequest(body)) {
+                is ToolShapeOutcome.Refused -> shape
+                is ToolShapeOutcome.Shaped ->
+                    shape.copy(request = SurfaceBody.declarations(shape.request, surface.policy))
+            }
+        }
 
         override val sending: JsonObject get() = drive.inputs.rebuild?.asked ?: drive.inputs.built.requestBody
 
@@ -100,7 +138,12 @@ internal class HarnessStep(
 
         override fun built(body: JsonObject): JsonObject? {
             drive.inputs.rebuild ?: return null
-            return placed(rebuilt(body), texts).turn.requestBody
+            val shaped = when (val result = shaped(body)) {
+                is ToolShapeOutcome.Refused -> return null
+                is ToolShapeOutcome.Shaped -> result.request
+                null -> body
+            }
+            return placed(rebuilt(shaped), texts).turn.requestBody
         }
 
         /** The one function every request of a thread gets its capabilities' texts through, in the order they ran,
@@ -150,7 +193,7 @@ internal class HarnessStep(
             val before = drive.held
             val on = (listOfNotNull(before.on) + held.on).joinToString(",").ifEmpty { null }
             val failed = (listOfNotNull(before.failed) + held.failed).joinToString("; ").ifEmpty { null }
-            drive.held = before.copy(on = on, ms = before.ms + held.ms, failed = failed)
+            drive.recordHeld(before.copy(on = on, ms = before.ms + held.ms, failed = failed))
             synchronized(this) {
                 heldNow = false
                 liveTurns.quiet(drive.slot)

@@ -23,10 +23,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.provider.ProviderBuild
 import splice.app.provider.UpstreamFaultPlan
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.model.ModelCatalog
 import splice.core.turn.WatchdogBudget
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import splice.upstream.LifecycleScope
 import java.nio.file.Files
@@ -35,7 +35,7 @@ import java.nio.file.attribute.FileTime
 import kotlin.time.Duration.Companion.seconds
 
 private const val BIG = "id = \"big\"\nlabel = \"Big\"\ncontext_window = 131072"
-private const val BONSAI = "id = \"bonsai\"\nlabel = \"Bonsai\"\ncontext_window = 131072"
+private const val BOREAL = "id = \"boreal\"\nlabel = \"Boreal\"\ncontext_window = 131072"
 
 // The local provider is local by the loopback rule (LocalProviderRule), the remote one is not.
 private const val BOOT = """
@@ -58,7 +58,7 @@ base_url = "http://127.0.0.1:8099/v1"
 auth = { kind = "api-key", env = "LOCAL_KEY" }
 
 [[providers.local.models]]
-$BONSAI
+$BOREAL
 
 [heads.remote]
 provider = "remote"
@@ -70,7 +70,7 @@ pinned_model = "big"
 provider = "local"
 port = 3202
 discovery_prefix = "claude-local--"
-pinned_model = "bonsai"
+pinned_model = "boreal"
 """
 
 class TopologyWindowsTest {
@@ -183,7 +183,7 @@ class TopologyWindowsTest {
     @Test
     fun `a local head's new window serves once its runtime accepts it`() {
         val local = catalogs.getValue("local")
-        save(BOOT.replace(BONSAI, BONSAI.replace("131072", "245760")))
+        save(BOOT.replace(BOREAL, BOREAL.replace("131072", "245760")))
 
         assertEquals(131_072, local.clientLaunchWindow)
         assertTrue(windows.stale())
@@ -192,20 +192,20 @@ class TopologyWindowsTest {
 
         assertEquals(245_760, local.clientLaunchWindow)
         assertFalse(windows.stale())
-        logged("[local] context windows re-read from splice.toml: bonsai 131072 -> 245760")
+        logged("[local] context windows re-read from splice.toml: boreal 131072 -> 245760")
     }
 
     @Test
     fun `a local runtime that refuses the new window keeps the old one`() {
         val local = catalogs.getValue("local")
-        save(BOOT.replace(BONSAI, BONSAI.replace("131072", "245760")))
+        save(BOOT.replace(BOREAL, BOREAL.replace("131072", "245760")))
 
         assertEquals(131_072, local.clientLaunchWindow)
-        answer.complete(listOf("'bonsai': declares context_window 245760, the runtime serves 131072"))
+        answer.complete(listOf("'boreal': declares context_window 245760, the runtime serves 131072"))
         settle()
 
         assertEquals(131_072, local.clientLaunchWindow)
         assertTrue(windows.stale())
-        logged("[local] local runtime refuses the edited context window ('bonsai': declares")
+        logged("[local] local runtime refuses the edited context window ('boreal': declares")
     }
 }

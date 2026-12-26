@@ -14,7 +14,7 @@ internal object HostSupervisedStart {
         env,
         DaemonSettings(errors),
         restarter = JdkSystemctl(UNIT_RESTART_TIMEOUT_MS),
-        unitDaemon = SystemdUnitDaemon(DaemonSettings(errors)),
+        unitDaemon = SystemdUnitDaemon(),
         unitState = SystemctlActiveState(),
     )
 }

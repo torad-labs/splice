@@ -6,7 +6,7 @@ package splice.harness.hook
 import kotlinx.serialization.json.JsonObject
 import splice.core.index.WireBlockIndex
 import splice.core.turn.Usage
-import splice.harness.MessageAssembly
+import splice.harness.threads.MessageAssembly
 import splice.upstream.sse.BlockDeltas
 import splice.upstream.sse.BlockEnding
 import splice.upstream.sse.CustomToolSource
@@ -22,6 +22,7 @@ internal fun interface ReplayStep {
 internal class HookBufferLog {
     private val steps = mutableListOf<ReplayStep>()
     private var nextIndex = 0
+    private var settled = 0
 
     fun alloc(): WireBlockIndex = WireBlockIndex(nextIndex++)
 
@@ -29,9 +30,13 @@ internal class HookBufferLog {
         steps += step
     }
 
-    fun clear() {
-        steps.clear()
-        nextIndex = 0
+    fun roundBegins() {
+        settled = steps.size
+    }
+
+    /** Drops the writes since the round began. Indices are never handed out twice, so none is reset. */
+    fun discard() {
+        steps.subList(settled, steps.size).clear()
     }
 
     suspend fun replayInto(target: WireSink) {
@@ -81,8 +86,12 @@ internal class BufferedWhole(private val log: HookBufferLog) : WholeBlocks, Bloc
         log.add { target, _ -> target.closeAll() }
     }
 
+    override fun roundBegins() {
+        log.roundBegins()
+    }
+
     override fun discard() {
-        log.clear()
+        log.discard()
     }
 }
 

@@ -50,11 +50,14 @@ internal class AccountRosterProjection {
         val metadata = headMeta + providerMeta
         val views = byHead.mapValues { (head, roster) -> view(head, roster, metadata[head]) }
         val native = byHead.flatMap { (head, roster) -> roster.mapNotNull { native(head, it) } }
-        return AccountPoolsRead.Read(views, native, refusals.unkeyed(byHead)).also {
-            it.accountRefusals = refusals.keyed(byHead)
-            it.accountNames = byHead.mapValues { (head, roster) -> names(head, roster) }
-            it.accountRefs = byHead.mapValues { (head, roster) -> refs(head, roster) }
-        }
+        return AccountPoolsRead.Read(
+            pools = views,
+            nativeLogins = native,
+            lastRefusals = refusals.unkeyed(byHead),
+            accountRefusals = refusals.keyed(byHead),
+            accountNames = byHead.mapValues { (head, roster) -> names(head, roster) },
+            accountRefs = byHead.mapValues { (head, roster) -> refs(head, roster) },
+        )
     }
 
     private fun keysOf(row: JsonObject): List<String> {

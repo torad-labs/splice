@@ -9,7 +9,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import splice.core.auth.CredentialVerdict
 import splice.core.auth.CredentialVerdictRead
 import splice.core.util.JsonScalars
-import splice.daemonclient.DaemonProbe.HeadAuthSeen
+import splice.daemonclient.HeadAuthSeen
 
 /** Missing verdicts predate the feature; malformed sent verdicts remain unverified. */
 internal object DaemonAuthReading {

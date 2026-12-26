@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test
 import splice.core.parse.AnthropicParse
 import splice.core.turn.ReasoningDisplay
 import splice.core.wire.AnthropicMessage
+import splice.core.wire.ImageBlock
 import splice.core.wire.TextBlock
 import splice.core.wire.ToolResultBlock
 import splice.core.wire.ToolUseBlock
@@ -243,6 +244,30 @@ class LoopGuardTest {
     fun `the marker still arms the guard when is_error is absent`() {
         // The fallback stays live: a client that never sends is_error is unaffected by CX-11.
         assertEquals(setOf("c3"), analyze(body(conversation(3))).keys)
+    }
+
+    @Test
+    fun `a marker split around media matches the whole error and an explicit success clears the run`() {
+        val tail = "x".repeat(16_384)
+        val error = "<tool_use_error>$tail"
+        val whole = listOf(TextBlock(error))
+        val split = listOf(TextBlock("<tool_use_"), ImageBlock(), TextBlock("error>$tail"))
+        val results = listOf(
+            ToolResultBlock("1", whole),
+            ToolResultBlock("2", split),
+            ToolResultBlock("3", split, isError = false),
+            ToolResultBlock("4", whole),
+            ToolResultBlock("5", whole),
+            ToolResultBlock("6", listOf(TextBlock(error + "different"))),
+            ToolResultBlock("7", split),
+            ToolResultBlock("8", whole),
+            ToolResultBlock("9", split),
+        )
+        val messages = results.flatMap { result ->
+            val call = ToolUseBlock(result.toolUseId, "Read", buildJsonObject { put("path", "/x") })
+            listOf(AnthropicMessage("assistant", listOf(call)), AnthropicMessage("user", listOf(result)))
+        }
+        assertEquals(setOf("9"), LoopGuard.analyze(messages).keys)
     }
 
     @Test

@@ -20,15 +20,15 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import splice.app.control.ControlAuth
 import splice.app.control.ControlRuntime
 import splice.app.control.controlServerFor
-import splice.client.mcp.DirectoryProbe
-import splice.client.mcp.MCP_HEAD_HEADER
-import splice.client.mcp.McpSharing
 import splice.control.mcp.McpHost
 import splice.control.mcp.McpHostConfig
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
-import splice.core.mcp.McpToolResultStore
+import splice.core.mcp.DirectoryProbe
+import splice.core.mcp.MCP_HEAD_HEADER
+import splice.core.mcp.McpSharing
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.mcp.McpToolResultStore
 
 /** The permission client uses the existing HTTP host, with the callback id actually emitted by the head. */
 internal class CapturedMcpTransport(paths: StatePaths, store: McpToolResultStore) {
@@ -103,7 +103,7 @@ internal class CapturedMcpTransport(paths: StatePaths, store: McpToolResultStore
         client.post("http://127.0.0.1:${control.listeningPort}/mcp/capture") {
             bearerAuth(mgmt.get())
             sessionId?.let { header("Mcp-Session-Id", it); header("MCP-Protocol-Version", "2025-11-25") }
-            header("Accept", "application/json, text/event-stream")
+            header("Accept", "application/json")
             header(MCP_HEAD_HEADER, "capture-proof")
             contentType(ContentType.Application.Json)
             setBody(body.toString())

@@ -29,6 +29,7 @@ import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.LockSupport
 
 class DaemonStopDeadlineTest {
 
@@ -88,22 +89,39 @@ class DaemonStopDeadlineTest {
         assertTrue(controlStopped, "control stops even when a head exceeds the budget")
     }
 
-    /** A head that really listens: [onDrain] models its drain, and its stop closes the port. */
+    /** A head that really listens: [onDrain] models its drain, and its stop closes the port. An acceptor thread drains
+     *  incoming connections just like a real listener so the kernel accept backlog never fills under sustained probing. */
     private class DrainingHead(override val key: String, private val onDrain: suspend () -> Unit) : Head {
         val socket = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
         override val label = key
         override val port get() = socket.localPort
         val stopped = AtomicBoolean(false)
         val drainFinished = AtomicBoolean(false)
+        val drained = CountDownLatch(1)
+        private val acceptor = Thread({
+            while (!socket.isClosed) {
+                try {
+                    socket.accept().close()
+                } catch (failure: IOException) {
+                    if (!socket.isClosed) HandledFailures.record("test.daemon_stop_deadline.accept", failure)
+                    break
+                }
+            }
+        }, "draining-head-accept-$key").apply {
+            isDaemon = true
+            start()
+        }
         override suspend fun start() = Unit
 
         override suspend fun drain() {
             onDrain()
             drainFinished.set(true)
+            drained.countDown()
         }
 
         override suspend fun stop() {
             socket.close()
+            acceptor.join(TimeUnit.SECONDS.toMillis(5))
             stopped.set(true)
         }
 
@@ -137,7 +155,7 @@ class DaemonStopDeadlineTest {
                     HandledFailures.record("test.daemon_stop_deadline.connect_refused", failure)
                     refused.incrementAndGet()
                 }
-                Thread.sleep(5)
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(5))
             }
         }
 
@@ -145,16 +163,21 @@ class DaemonStopDeadlineTest {
         val stop = Thread { runBlocking { headLifecycle.stopHeads(listOf(idle, busy), 30_000, log = {}) {} } }
         stop.start()
         assertTrue(busyDraining.await(10, TimeUnit.SECONDS), "the busy head never reached its drain")
+        assertTrue(idle.drained.await(10, TimeUnit.SECONDS), "the idle head never finished its drain")
         // While the busy head drains, the idle head has nothing left to do — and must still answer.
-        Thread.sleep(300)
+        val afterIdleDrained = connected.get()
+        val probeDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (connected.get() < afterIdleDrained + 10 && System.nanoTime() < probeDeadline) {
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10))
+        }
         val refusedWhileDraining = refused.get()
-        val connectedWhileDraining = connected.get()
+        val connectedWhileDraining = connected.get() - afterIdleDrained
         letBusyFinish.countDown()
         stop.join(TimeUnit.SECONDS.toMillis(30))
         stopLooping.set(true)
         loop.join(TimeUnit.SECONDS.toMillis(10))
 
-        assertTrue(connectedWhileDraining > 0, "the loop never reached the idle head at all")
+        assertTrue(connectedWhileDraining >= 10, "the loop only reached the idle head $connectedWhileDraining times")
         assertEquals(
             0,
             refusedWhileDraining,

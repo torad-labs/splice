@@ -35,8 +35,8 @@
 // (prepush-scope.ts), and `confineTo` drops everything else. Only the full suite reaches past the scope.
 
 import { catalogImpactOf } from "./catalog-scope.ts";
-import { scanSource, type SourceScan, type TestClassDecl } from "./kotlin-source.ts";
-import { docsRule, fullRule, repoScope, type ScopeRules } from "./scope.ts";
+import { outsideLawInputs, scanSource, type SourceScan, type TestClassDecl } from "./kotlin-source.ts";
+import { docsRule, fullRule, lawRule, repoScope, type ScopeRules } from "./scope.ts";
 import { type ModuleGraph, withDependents } from "./selector.ts";
 
 /** A gradle module: its project path, as settings.gradle.kts names it, and its directory. */
@@ -152,14 +152,18 @@ function names(text: string, fqn: string): boolean {
   return false;
 }
 
+/** The repository path a build script's [literal] spells, or undefined when it spells none. */
+export function pathNamed(literal: string): string | undefined {
+  const named = literal.replace(/^(\.{0,2}\/)+/, "").replace(/\/+$/, "");
+  return named.length < 2 || !/[\p{L}]/u.test(named) ? undefined : named;
+}
+
 /** Whether one of [strings], a build script's literals, names [path] or a directory above it. */
-function namesPath(strings: readonly string[], path: string): boolean {
-  for (const literal of strings) {
-    const named = literal.replace(/^(\.{0,2}\/)+/, "").replace(/\/+$/, "");
-    if (named.length < 2 || !/[\p{L}]/u.test(named)) continue;
-    if (path === named || path.startsWith(`${named}/`)) return true;
-  }
-  return false;
+export function namesPath(strings: readonly string[], path: string): boolean {
+  return strings.some((literal) => {
+    const named = pathNamed(literal);
+    return named !== undefined && (path === named || path.startsWith(`${named}/`));
+  });
 }
 
 export function testImpact(input: ImpactInput): TestImpact {
@@ -168,6 +172,35 @@ export function testImpact(input: ImpactInput): TestImpact {
   const [first] = triggers;
   if (first !== undefined) return { mode: "full", why: triggers.length === 1 ? first : `${first}, and ${triggers.length - 1} more` };
   return select(input, scope);
+}
+
+const MODE_DESCRIPTOR = "META-INF/services/splice.modes.api.Mode";
+
+/** Only the mode plugin's registration format is known here. Resolve every handler the way ModeServiceFiles
+ *  writes it, or leave discovery unconstrained. Even a test can supply a provider to a production reader. */
+function modeProviders(tree: PushedTree, all: readonly Node[]): Set<Node> | undefined {
+  const manifests = tree.paths.filter((path) => path.endsWith("/mode.toml"));
+  if (!manifests.length || tree.paths.some((path) => path.endsWith(MODE_DESCRIPTOR))) return undefined;
+  const declares = (n: Node, name: string): boolean => n.tip && n.scan.parsed && n.names.includes(name) && !n.values.has(name);
+  if (all.filter((n) => n.scan.packageName === "splice.modes.api" && declares(n, "Mode")).length !== 1) return undefined;
+  const providers = new Set(all.filter((node) => node.tokens.has("Mode")));
+  for (const path of manifests) {
+    const handler = /^\s*handler\s*=\s*"([^"\\]*)"\s*(#.*)?$/m.exec(tree.read(path))?.[1]?.trim();
+    if (!handler || !/^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$/.test(handler)) return undefined;
+    const dot = handler.lastIndexOf(".");
+    const pkg = handler.slice(0, Math.max(dot, 0));
+    const type = handler.slice(dot + 1).split("$")[0] ?? "";
+    const matches = all.filter((n) => n.scan.packageName === pkg && declares(n, type));
+    if (matches.length !== 1 || !matches[0]) return undefined;
+    providers.add(matches[0]);
+  }
+  return providers;
+}
+
+function readsModes(loader: Node): boolean {
+  const scan = loader.scan;
+  return scan.loadedService === "Mode" && scan.packageName === "splice.modes.api" && !scan.code.has("as") &&
+    !scan.imports.some((path) => path.endsWith(".Mode")) && !scan.wildcards.length;
 }
 
 function select(input: ImpactInput, scope: ScopeRules): TestImpact {
@@ -287,7 +320,10 @@ function select(input: ImpactInput, scope: ScopeRules): TestImpact {
     if (owner(path) || docsRule(path, scope) !== undefined) continue;
     for (const b of buildTexts) {
       if (b.module && namesPath(b.scan.strings, path)) {
-        unsure(b.module, `${path} is read by ${b.path}`, false);
+        // The topology laws read the wiki, not the topology loader. lawSuites runs those laws separately.
+        if (!PROSE.test(path) || !lawRule(path, scope) || namesPath(outsideLawInputs(b.text), path)) {
+          unsure(b.module, `${path} is read by ${b.path}`, false);
+        }
         extraSeeds.add(path.slice(path.lastIndexOf("/") + 1));
       }
     }
@@ -298,7 +334,7 @@ function select(input: ImpactInput, scope: ScopeRules): TestImpact {
   // itself: it and the tests that reach it run, as they would had it named the changed class. Until Nov 18, 2026 its whole module
   // ran instead, and two :app test files that load classes from a list of names ran :app's whole suite on every push that checked
   // :app from Nov 9 (:app:test ran on 204 of the 276 pushes judged from Nov 10 to Nov 18, 403 s each on average).
-  const loaders = sourceChanged ? all.filter((node) => node.tip && node.scan.loadsByName) : [];
+  const loaders = all.filter((node) => node.tip && node.scan.loadsByName);
   for (const node of all) {
     if (!node.scan.parsed && touched) unsure(node.module, `${node.path} is a source the scan cannot read`, node.test);
   }
@@ -407,7 +443,13 @@ function select(input: ImpactInput, scope: ScopeRules): TestImpact {
     const node = nodes.get(path);
     if (node) reach(node);
   }
-  for (const node of loaders) reach(node);
+  // The reader depends on registered handlers and their transitive dependencies, not arbitrary classes.
+  const registrationChanged = input.changed.some((path) => path.endsWith("/mode.toml") || path.endsWith(MODE_DESCRIPTOR) || path.endsWith("/splice-modes/index"));
+  const modeLoaders = loaders.filter(readsModes);
+  const providers = modeLoaders.length ? modeProviders(tree, all) : undefined;
+  for (const loader of loaders) {
+    if (registrationChanged || (sourceChanged && (!providers || !modeLoaders.includes(loader)))) reach(loader);
+  }
   for (const seed of extraSeeds) for (const node of all) if (node.tip && node.scan.strings.some((s) => s.includes(seed))) reach(node);
   const seeded = new Set<string>();
   const seedModules = (): void => {
@@ -421,6 +463,7 @@ function select(input: ImpactInput, scope: ScopeRules): TestImpact {
   while (queue.length > 0) {
     const node = queue.pop();
     if (!node) break;
+    if (providers?.has(node)) for (const loader of modeLoaders) reach(loader);
     // A test source declares names only its own module's tests can see.
     const sees = (dependent: Node): boolean => !node.test || (dependent.test && dependent.module.path === node.module.path);
     for (const name of node.names) {
@@ -428,7 +471,10 @@ function select(input: ImpactInput, scope: ScopeRules): TestImpact {
       for (const dependent of candidates) if (sees(dependent) && resolves(dependent, node.packages, name)) reach(dependent);
     }
     for (const pkg of node.packages) {
-      for (const [name, parents] of sealedIn.get(`${node.module.path} ${pkg}`) ?? []) if (node.tokens.has(name)) for (const parent of parents) reach(parent);
+      // A test can use a sealed production type, but cannot add cases to that compilation's family.
+      for (const [name, parents] of sealedIn.get(`${node.module.path} ${pkg}`) ?? []) {
+        if (node.tokens.has(name)) for (const parent of parents) if (sees(parent)) reach(parent);
+      }
       if (node.operators) {
         for (const dependent of inPackage.get(pkg) ?? []) if (sees(dependent)) reach(dependent);
         for (const dependent of wildcardOf.get(pkg) ?? []) if (sees(dependent)) reach(dependent);

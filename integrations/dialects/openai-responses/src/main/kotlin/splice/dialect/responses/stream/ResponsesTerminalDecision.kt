@@ -16,9 +16,9 @@ import splice.core.turn.TurnOutcome
 import splice.core.util.ERR_SNIPPET
 import splice.core.util.JsonScalars
 import splice.dialect.responses.FailureReading
+import splice.dialect.responses.ResponsesReplies
 import splice.dialect.responses.ResponsesTurnState
 import splice.dialect.responses.StreamTurnContext
-import splice.dialect.responses.failure.ResponsesReplies
 import splice.upstream.failure.FailedEvent
 import splice.upstream.failure.TerminalStates
 import splice.upstream.retry.WatchdogFired
@@ -145,7 +145,7 @@ internal class ResponsesTerminalDecision(
             val partial = payload.partialOrNull(state)
             val torn = FailureCause.Path.Torn(
                 if (tear != null) Tear.SOCKET_CLOSED else Tear.NO_TERMINAL,
-                toolOpen = partial?.toolTearOpen == true,
+                toolOpen = partial.toolTearOpen,
             )
             failed(torn, "splice: upstream stream ended without response.completed ($how); retry", partial)
         }

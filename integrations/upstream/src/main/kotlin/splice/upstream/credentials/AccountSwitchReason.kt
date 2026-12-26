@@ -10,6 +10,8 @@ public object AccountSwitchReason {
     internal const val PRIMARY_RESET = "primary account reset"
     internal const val RESET_SOONER = "quota resets sooner"
     internal const val PROVIDER_LIMIT = "provider rate limit reached"
+
+    /** What builds before Dec 24, 2026 said for [PROVIDER_LIMIT]; a switch they saved still reads. */
     internal const val WAIT_BUDGET = "rate limit exceeds turn wait budget"
     internal const val FIVE_HOUR_QUOTA = "5-hour quota exhausted"
     internal const val SEVEN_DAY_QUOTA = "7-day quota exhausted"
@@ -29,7 +31,13 @@ public object AccountSwitchReason {
     /** The provider refused the account until its organization allows subscription access, which no sign-in changes. */
     internal const val SUBSCRIPTION_ACCESS_OFF = "previous login's organization does not allow subscription access"
 
+    /** The provider refused the account until its owner changes its plan, which no sign-in or wait changes. */
+    internal const val PLAN_HAS_NO_ACCESS = "previous login's plan has no access"
+
+    internal const val BALANCE_SPENT = "previous login has insufficient balance"
+
     private val reasons = setOf(
+        BALANCE_SPENT,
         CALLER_LOGIN,
         PINNED,
         ORDERED,
@@ -45,6 +53,7 @@ public object AccountSwitchReason {
         TOKEN_EXPIRED,
         TERMS_NOT_ACCEPTED,
         SUBSCRIPTION_ACCESS_OFF,
+        PLAN_HAS_NO_ACCESS,
         planLimit("5-hour"),
         planLimit("7-day"),
         "7d window exhausted",
@@ -57,6 +66,8 @@ public object AccountSwitchReason {
     internal fun ownerStep(step: OwnerStep): String = when (step) {
         OwnerStep.ACCEPT_TERMS -> TERMS_NOT_ACCEPTED
         OwnerStep.ALLOW_SUBSCRIPTION_ACCESS -> SUBSCRIPTION_ACCESS_OFF
+        OwnerStep.CHANGE_PLAN -> PLAN_HAS_NO_ACCESS
+        OwnerStep.ADD_CREDIT -> BALANCE_SPENT
     }
 
     /** Why a login moved from [previous] to [chosen]. What stopped the previous login is named before any order, a

@@ -10,8 +10,7 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.perf.export.PerfExportConfig
-import splice.core.perf.observation.PerfAggregateSource
+import splice.core.perf.observation.PerfTotalsSource
 import splice.core.util.WallClock
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
@@ -21,7 +20,7 @@ class ExportScrapeFailureTest {
     @Test
     fun `source failure immediately invalidates a fresh scrape and success restores it`() {
         val failure = AtomicReference<IllegalStateException?>()
-        val source = PerfAggregateSource {
+        val source = PerfTotalsSource {
             failure.get()?.let { throw it }
             ExportFixtures.snapshot()
         }
@@ -61,7 +60,7 @@ class ExportScrapeFailureTest {
         val failure = AtomicReference<Throwable?>()
         val failures =
             listOf(CancellationException("cancelled"), InterruptedException("interrupted"), LinkageError("fatal"))
-        val source = PerfAggregateSource {
+        val source = PerfTotalsSource {
             failure.get()?.let { throw it }
             ExportFixtures.snapshot()
         }

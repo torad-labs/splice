@@ -27,7 +27,10 @@ include(
     ":integrations-mcp-hub",
     ":integrations-http",
     ":integrations-topology",
+    ":integrations-storage",
     ":integrations-codemode",
+    ":integrations-codemode-bridge",
+    ":integrations-codemode-probes",
     ":integrations-observability",
     ":integrations-oauth",
     ":integrations-terminal",
@@ -37,6 +40,7 @@ include(
     ":integrations-dialects-anthropic",
     ":integrations-dialects-openai-responses",
     ":integrations-dialects-openai-chat",
+    ":integrations-providers-openai-structured-output",
     ":integrations-providers-anthropic",
     ":integrations-providers-codex",
     ":integrations-providers-grok",
@@ -48,15 +52,20 @@ include(
     ":features-harness",
     ":features-sessions",
     ":features-models",
-    ":features-heads",
     ":features-accounts",
     ":features-usage",
     ":features-lifecycle",
     ":features-diagnostics",
     ":features-launch",
     ":features-configuration",
+    ":features-onboarding",
     ":features-share",
     ":features-server",
+    ":features-mods",
+    ":features-desktop",
+    ":features-modes",
+    ":features-auth",
+    ":features-setup",
     ":app",
     ":quality-architecture",
     ":quality-compiler-plugin",
@@ -71,7 +80,13 @@ project(":integrations-mcp").projectDir = file("integrations/mcp")
 project(":integrations-mcp-hub").projectDir = file("integrations/mcp-hub")
 project(":integrations-http").projectDir = file("integrations/http")
 project(":integrations-topology").projectDir = file("integrations/topology")
+// the filesystem and process-state runtime: config/state files, locks, JSONL sinks, secure writes.
+project(":integrations-storage").projectDir = file("integrations/storage")
 project(":integrations-codemode").projectDir = file("integrations/codemode")
+// the Code Mode execution/interaction boundary, extracted from the Codex provider behind a narrow SPI.
+project(":integrations-codemode-bridge").projectDir = file("integrations/codemode-bridge")
+// the candidate-bound probe/parity runner: an executable harness beside the production fat jar, never inside it.
+project(":integrations-codemode-probes").projectDir = file("integrations/codemode-probes")
 project(":integrations-observability").projectDir = file("integrations/observability")
 project(":integrations-oauth").projectDir = file("integrations/oauth")
 project(":integrations-terminal").projectDir = file("integrations/terminal")
@@ -82,6 +97,8 @@ project(":integrations-upstream").projectDir = file("integrations/upstream")
 project(":integrations-dialects-anthropic").projectDir = file("integrations/dialects/anthropic")
 project(":integrations-dialects-openai-responses").projectDir = file("integrations/dialects/openai-responses")
 project(":integrations-dialects-openai-chat").projectDir = file("integrations/dialects/openai-chat")
+project(":integrations-providers-openai-structured-output").projectDir =
+    file("integrations/providers/openai-structured-output")
 // Anthropic's own answers to a Claude subscription login, beside the Messages dialect every Anthropic head speaks.
 project(":integrations-providers-anthropic").projectDir = file("integrations/providers/anthropic")
 project(":integrations-providers-codex").projectDir = file("integrations/providers/codex")
@@ -94,15 +111,20 @@ project(":features-turns").projectDir = file("features/turns")
 project(":features-harness").projectDir = file("features/harness")
 project(":features-sessions").projectDir = file("features/sessions")
 project(":features-models").projectDir = file("features/models")
-project(":features-heads").projectDir = file("features/heads")
 project(":features-accounts").projectDir = file("features/accounts")
 project(":features-usage").projectDir = file("features/usage")
 project(":features-lifecycle").projectDir = file("features/lifecycle")
 project(":features-diagnostics").projectDir = file("features/diagnostics")
 project(":features-launch").projectDir = file("features/launch")
 project(":features-configuration").projectDir = file("features/configuration")
+project(":features-onboarding").projectDir = file("features/onboarding")
 project(":features-share").projectDir = file("features/share")
 project(":features-server").projectDir = file("features/server")
+project(":features-mods").projectDir = file("features/mods")
+project(":features-desktop").projectDir = file("features/desktop")
+project(":features-modes").projectDir = file("features/modes")
+project(":features-auth").projectDir = file("features/auth")
+project(":features-setup").projectDir = file("features/setup")
 project(":app").projectDir = file("app")
 project(":quality-architecture").projectDir = file("quality/architecture")
 project(":quality-compiler-plugin").projectDir = file("quality/compiler-plugin")

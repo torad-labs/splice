@@ -37,7 +37,7 @@ public class DoorHooks(private val hookDir: Path, private val log: LogSink) {
 
     /** Merges multiple event->entries hook maps without overwriting duplicate event keys. */
     public fun merge(vararg maps: Map<String, List<JsonObject>>): Map<String, List<JsonObject>> =
-        maps.fold(emptyMap()) { acc, next -> LoginInterception.concat(acc, next) }
+        LoginInterception.concat(*maps)
 
     private fun stage(hook: DaemonHook, target: ResumeHookTarget): Map<String, List<JsonObject>> =
         Cancellables.runCatchingCancellable {

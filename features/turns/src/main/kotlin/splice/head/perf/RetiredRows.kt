@@ -8,15 +8,15 @@ package splice.head.perf
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.longOrNull
+import splice.core.perf.PerfRowWire
+import splice.core.perf.PerfRowWire.Text
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
-import splice.core.util.FileIoTask
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.storage.io.FileIoTask
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicLong
@@ -58,7 +58,6 @@ internal class RetiredRows(private val dir: Path, private val log: LogSink = Log
     private val folding = ReentrantLock()
     private var retired = false
     private val left = AtomicLong(0)
-    private val json = Json { ignoreUnknownKeys = true }
 
     /** Whether this process has stopped counting this head's rows. */
     val isRetired: Boolean get() = gate.read { retired }
@@ -119,32 +118,25 @@ internal class RetiredRows(private val dir: Path, private val log: LogSink = Log
     }
 
     private fun read(file: Path): RetiredRow? {
-        val row = JsonScalars.objectOrNull(json, Files.readString(file))?.let(::rowOf)
+        val row = JsonScalars.objectOrNull(Json, Files.readString(file))?.let(::rowOf)
         if (row == null) log("[retire] ${file.name} in $dir is not a request row; it is removed uncounted\n")
         return row
     }
 
     /** Null for an object with no time or no outcome: every request row carries both. */
     private fun rowOf(row: JsonObject): RetiredRow? {
-        val ts = JsonScalars.long(row, "ts")
-        val outcome = JsonScalars.str(row, "outcome")
+        val ts = PerfRowWire.legacyNumber(row[PerfRowWire.TS])
+        val outcome = Text.OUTCOME.read(row)
         if (ts == null || outcome == null) return null
         return RetiredRow(
             ts = ts,
-            model = JsonScalars.str(row, "model"),
+            model = Text.MODEL.read(row),
             outcome = outcome,
-            session = JsonScalars.str(row, "session"),
-            sessionId = JsonScalars.str(row, "session_id"),
-            account = JsonScalars.str(row, "account"),
-            counters = whole(row),
+            session = Text.SESSION.read(row),
+            sessionId = Text.SESSION_ID.read(row),
+            account = Text.ACCOUNT.read(row),
+            counters = PerfRowWire.numbers(row),
         )
-    }
-
-    private fun whole(row: JsonObject): Map<String, Long> = buildMap {
-        row.forEach { (name, value) ->
-            val number = (value as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
-            if (number != null) put(name, number)
-        }
     }
 }
 

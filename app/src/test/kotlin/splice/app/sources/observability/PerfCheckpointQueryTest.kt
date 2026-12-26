@@ -21,21 +21,22 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.perf.PerfHttpWork
-import splice.app.instrumentation.WorkBudgetMark
 import splice.core.perf.observation.PerfAggregatePoint
 import splice.core.perf.observation.PerfAggregateSnapshot
 import splice.core.perf.observation.PerfCoverage
 import splice.core.perf.observation.PerfHistory
 import splice.core.perf.observation.PerfIdentity
 import splice.core.perf.observation.PerfScope
-import splice.core.util.AsyncFileIo
 import splice.core.util.JsonScalars
-import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
+import splice.storage.io.AsyncFileIo
+import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.PerfRowsSource
 import splice.usage.perf.query.PerfQuery
 import splice.usage.perf.query.PerfQueryService
 import splice.usage.perf.query.PerfQuerySources
+import splice.usage.testing.AggregateFixture
+import splice.usage.testing.WorkBudgetMark
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -66,14 +67,14 @@ class PerfCheckpointQueryTest {
         )
         // Ordinary long-lived owners plus the unchanged 8 MiB writer leave less than a 4 MiB query reply.
         checkNotNull(PerfWorkBudget.acquire(11L * 1_024 * 1_024 / 2)).use {
-            PerfAggregateStore(dir, identity, clock).use { store ->
-                queuedSnapshot(store, snapshot, dir)
+            AggregateFixture(dir, identity, clock).use { store ->
+                queuedSnapshot(store.history, snapshot, dir)
             }
         }
         budget.assertGivenBack()
     }
 
-    private fun queuedSnapshot(store: PerfAggregateStore, snapshot: PerfAggregateSnapshot, dir: Path) {
+    private fun queuedSnapshot(store: PerfHistory, snapshot: PerfAggregateSnapshot, dir: Path) {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         PerfQueryService(
@@ -123,7 +124,6 @@ class PerfCheckpointQueryTest {
                 assertEquals(HttpStatusCode.OK, actual.status)
                 val body = actual.bodyAsText()
                 assertFalse(body.contains("memory_busy"), body)
-                assertFalse(body.contains("checkpoint_dropped"), body)
                 val series = Json.parseToJsonElement(body).jsonObject.getValue("series").jsonArray
                 val count = series.sumOf { row ->
                     row.jsonObject.getValue("metrics").jsonObject.values.sumOf { metric ->

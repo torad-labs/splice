@@ -12,6 +12,9 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import splice.share.server.AttachedPrefixes
+import splice.share.server.LanAdmission
+import splice.share.server.SharePrefix
 import java.net.InetAddress
 import kotlin.random.Random
 

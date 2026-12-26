@@ -37,7 +37,9 @@ import kotlinx.coroutines.launch
 import splice.core.failure.FailureCause
 import splice.core.failure.Stall
 import splice.core.turn.WatchdogBudget
+import splice.core.util.Cancellables
 import splice.core.util.ElapsedClock
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.MonoClock
 import splice.upstream.ClientFrameEmitted
@@ -74,6 +76,8 @@ public sealed class WatchdogFired {
         val limitMs: Long,
         val deadline: Boolean = false,
     ) : WatchdogFired() {
+        public val tier: String get() = if (sawClientFrame) MID_OUTPUT_TIER else FIRST_OUTPUT_TIER
+
         override val cause: FailureCause
             get() = FailureCause.Path.Stalled(if (sawClientFrame) Stall.IDLE else Stall.FIRST_BYTE)
     }
@@ -95,7 +99,11 @@ public sealed class WatchdogFired {
 
         /** Shared by the stream outcome and cancellation seal on every transport. */
         public val retryMessage: String
-            get() = "splice progress timeout expired after ${limitMs}ms without upstream progress; retry"
+            get() = if (atWall) {
+                "splice reached the session time limit; retry"
+            } else {
+                "splice progress timeout expired after ${limitMs}ms without upstream progress; retry"
+            }
     }
 }
 
@@ -339,7 +347,10 @@ public class TurnWatchdog(
             ).milliseconds
             // Same coercion floor (250ms) as launchIn, so this is delay(interval)'s exact value.
             while (isActive && ticker.awaitTick(interval.inWholeMilliseconds)) {
-                if (totalCapExpired()) {
+                val expired = Cancellables.runCatchingBestEffort { totalCapExpired() }
+                    .onFailure { HandledFailures.record("upstream.watchdog.total_cap_tick", it) }
+                    .getOrDefault(false)
+                if (expired) {
                     target.cancel()
                     return@launch
                 }
@@ -377,13 +388,9 @@ private const val IDLE_DIVISOR = 3
 private const val MIN_POLL_MS = 250L
 private const val MAX_POLL_MS = 15_000L
 
-// V4-116 — the single source for the tier names a stalled round can be judged by, and the
-// milliseconds-per-second divisor the translators scale their "silent Ns" lines with. PUBLIC
-// because both stream translators (:dialects-anthropic, :dialects-openai-chat) import them
-// rather than re-declaring the same three file-local constants — the one-spelling-each rule that
-// keeps a log line and a client-visible sentence from naming the same tier twice.
-public const val FIRST_OUTPUT_TIER: String = "first-output"
-public const val MID_OUTPUT_TIER: String = "mid-output"
+// A held round's log and a stalled round's client message name the same tiers.
+private const val FIRST_OUTPUT_TIER = "first-output"
+private const val MID_OUTPUT_TIER = "mid-output"
 
 // why: milliseconds in a second — dividing a millisecond figure by it reads seconds
 public const val MS_PER_S: Long = 1000L

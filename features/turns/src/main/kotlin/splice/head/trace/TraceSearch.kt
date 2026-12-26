@@ -17,15 +17,14 @@
 // hit the page could not draw is a hit the page would have to drop.
 package splice.head.trace
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapReservations
-import splice.core.memory.HeapText
-import splice.core.storage.DayLine
-import splice.core.storage.LineVisit
 import splice.core.util.Cancellables
 import splice.core.util.JsonScalars
 import splice.core.util.WallClock
@@ -34,7 +33,14 @@ import splice.head.trace.body.TraceBodyReaders
 import splice.head.trace.body.TraceBodySelection
 import splice.head.trace.body.TraceChunkDecoder
 import splice.head.trace.body.TracePackFormat
+import splice.storage.DayFiles
+import splice.storage.DayGenerations
+import splice.storage.DayLine
+import splice.storage.DayLineCursor
+import splice.storage.memory.HeapText
 import splice.upstream.memory.JvmHeap
+import java.nio.file.Path
+import kotlin.coroutines.CoroutineContext
 
 // why: the words either side of a match that make the snippet readable on one line of the list
 private const val SNIPPET_AROUND_CHARS = 36
@@ -120,7 +126,67 @@ internal data class TraceFound(
 )
 
 /** A turn record placed by its stamp: the turn it ends and when it was written. */
-private data class Placed(val id: String, val at: Long, val stamp: TraceStamp)
+private data class Placed(val id: String, val at: Long, val stamp: TraceStamp, val line: DayLine)
+
+/** A full page is provisional until every owner is exhausted or has reached its oldest hit. */
+private class SearchPage(private val limit: Int) {
+    // A failed provisional body might have matched. It occupies a slot until strictly newer hits
+    // displace it; if it survives the merge, the caller must receive the original failure.
+    private data class Candidate(val at: Long, val result: Result<TraceHit?>)
+
+    private val ranked = ArrayList<Candidate>()
+    private var oldest: Long? = null
+    private var limited = false
+
+    /** Call only when there is an unread row. Filling the page at EOF is not an early stop. */
+    fun needsRow(bound: Long?): Boolean {
+        val needed = bound == null || ranked.size < limit || bound > ranked.last().at
+        if (!needed) limited = true
+        return needed
+    }
+
+    fun searched(at: Long, result: Result<TraceHit?>) {
+        if (result.isSuccess) {
+            oldest = minOf(oldest ?: at, at)
+            if (result.getOrThrow() == null) return
+        }
+        if (ranked.size == limit) {
+            ranked.removeAt(ranked.lastIndex)
+            limited = true
+        }
+        val before = ranked.indexOfFirst { it.at < at }
+        ranked.add(if (before < 0) ranked.size else before, Candidate(at, result))
+    }
+
+    fun found(): TraceFound {
+        val hits = ranked.mapNotNull { it.result.getOrThrow() }
+        return if (limited) TraceFound(hits, hits.last().at, TraceStop.LIMIT) else TraceFound(hits, oldest, null)
+    }
+
+    fun foundOnTime(hasUnboundedPending: Boolean, highestPending: Long?): TraceFound {
+        val hits = ArrayList<TraceHit>(ranked.size)
+        var cut: Long? = null
+        for (candidate in ranked) {
+            val failure = candidate.result.exceptionOrNull()
+            if (failure != null) {
+                if (!isUnresolved(candidate.at, hasUnboundedPending, highestPending)) throw failure
+                cut = candidate.at
+                break
+            }
+            val hit = candidate.result.getOrNull()
+            if (hit != null) hits += hit
+        }
+        return TraceFound(hits, timedOutBackTo(cut, hits), TraceStop.TIME)
+    }
+
+    private fun isUnresolved(at: Long, hasUnbounded: Boolean, highest: Long?): Boolean =
+        hasUnbounded || (highest != null && highest > at)
+
+    private fun timedOutBackTo(cut: Long?, hits: List<TraceHit>): Long? =
+        if (cut == null) oldest else oldest?.takeIf { it > cut } ?: hits.lastOrNull()?.at
+}
+
+private enum class ScanStep { ACTIVE, DONE, TIME }
 
 internal class TraceSearch(
     private val ask: TraceSearchAsk,
@@ -128,55 +194,180 @@ internal class TraceSearch(
     private val json: Json,
     private val heap: HeapReservations = JvmHeap.budget,
     decoder: TraceChunkDecoder = TraceChunkDecoder(TracePackFormat::decode),
-) : LineVisit, AutoCloseable {
+) {
     private val started = clock()
     private val stamps = TraceStamps(json, heap)
     private val bodies = TraceBodies(heap = heap, decoder = decoder)
-    private val readers = TraceBodyReaders(heap)
     private val whitespace = Regex("""\s+""")
-    private val hits = ArrayList<TraceHit>()
-    private var oldest: Long? = null
-    private var stop: TraceStop? = null
+    private val page = SearchPage(ask.limit)
+    private val active = ArrayList<Source>()
 
-    override fun close() = readers.close()
-
-    fun found(): TraceFound = TraceFound(hits, oldest, stop)
-
-    /** Newest line first: the first turn record older than the window is the end of what was asked for, and a line that
-     *  is no turn record is passed over. Goes on while neither the limit nor the time is spent. */
-    override fun line(line: DayLine): Boolean {
-        stop = spent()
-        val turn = if (stop == null) placed(line) else null
-        val inside = inside(turn)
-        if (turn != null && inside) take(line, turn)
-        return stop == null && inside
-    }
-
-    /** A line that is no turn record is passed over, so it keeps the read going; a turn older than the window is the
-     *  end of what was asked for. */
-    private fun inside(turn: Placed?): Boolean = turn == null || turn.at >= ask.since
-
-    private fun spent(): TraceStop? = when {
-        hits.size >= ask.limit -> TraceStop.LIMIT
-        clock() - started >= TRACE_SEARCH_BUDGET_MS -> TraceStop.TIME
-        else -> null
-    }
-
-    /** The ended turn this line records, placed by its stamp; null when the line is no ended turn's record. */
-    private fun placed(line: DayLine): Placed? {
-        val stamp = stamps.of(line)?.takeIf { it.isTurnRecord } ?: return null
-        val at = stamp.at ?: return null
-        return stamp.placedId?.let { Placed(it, at, stamp) }
-    }
-
-    private fun take(line: DayLine, turn: Placed) {
-        oldest = turn.at
-        Cancellables.withCleanup({ readers.clearLiterals() }) {
-            hit(line, turn)?.let { hits += it }
+    suspend fun read(stores: List<DayFiles>): TraceFound {
+        val context = currentCoroutineContext()
+        return Cancellables.withCleanup(::closeRemaining) {
+            stores.forEach { active += Source(it) }
+            merge(context)
         }
     }
 
-    private fun hit(line: DayLine, turn: Placed): TraceHit? {
+    /** Only active owners may hold a day index against this search's shared read allowance. */
+    private fun retire(owner: Source) {
+        active.remove(owner)
+        owner.close()
+    }
+
+    /** On time, failure or cancellation, release every remaining owner even if a close fails. */
+    private fun closeRemaining() {
+        val owner = active.lastOrNull() ?: return
+        Cancellables.withCleanup(::closeRemaining) { retire(owner) }
+    }
+
+    /** Before a speculative body read, give unresolved owners a metadata-only round to settle it.
+     *  Never wait for a whole backlog: even an unfinished store must yield to a ready turn. */
+    private fun merge(context: CoroutineContext): TraceFound {
+        val order = compareBy<Source> { it.turn?.at }
+        var waiting: Placed? = null
+        while (active.isNotEmpty()) {
+            if (!advance(context)) return timedOut()
+            val newest = active.maxWithOrNull(order)
+            val turn = newest?.turn ?: continue
+            val provisional = hasPendingBefore(turn.at)
+            if (provisional && waiting !== turn) {
+                waiting = turn
+            } else {
+                if (expired(context)) return timedOut()
+                admit(newest, turn, provisional)
+                waiting = null
+            }
+        }
+        return page.found()
+    }
+
+    private fun timedOut(): TraceFound {
+        val hasUnbounded = active.any { it.pendingCeiling() == null }
+        val highest = if (hasUnbounded) null else active.mapNotNull { it.pendingCeiling() }.maxOrNull()
+        return page.foundOnTime(hasUnbounded, highest)
+    }
+
+    private fun hasPendingBefore(at: Long): Boolean = active.any { it.mayPrecede(at) }
+
+    /** Reclaim cached pack indexes from idle peer owners before reporting heap pressure on a multi-owner search. */
+    private fun releasePeerReaders(except: Source): Boolean {
+        var released = false
+        active.forEach { owner ->
+            if (owner !== except && owner.releaseReaders()) released = true
+        }
+        return released
+    }
+
+    private fun admit(owner: Source, turn: Placed, provisional: Boolean) {
+        val result = owner.take(turn)
+        val failure = result.exceptionOrNull()
+        if (failure != null) {
+            if (!provisional) throw failure
+            // Either this failure survives, or all older turns here are also outside the page.
+            retire(owner)
+        }
+        page.searched(turn.at, result)
+    }
+
+    private fun advance(context: CoroutineContext): Boolean {
+        var index = 0
+        while (index < active.size) {
+            val owner = active[index]
+            when (owner.advance(context)) {
+                ScanStep.DONE -> retire(owner)
+                ScanStep.TIME -> return false
+                ScanStep.ACTIVE -> index++
+            }
+        }
+        return true
+    }
+
+    private fun expired(context: CoroutineContext): Boolean {
+        context.ensureActive()
+        return clock() - started >= TRACE_SEARCH_BUDGET_MS
+    }
+
+    private inner class Source(store: DayFiles) : AutoCloseable {
+        private val lines = DayLineCursor(store)
+        private var readers = TraceBodyReaders(heap)
+        private var file: Path? = null
+        private var through: Long? = null
+        var turn: Placed? = null
+            private set
+
+        /** Upper bound on any unread or unadmitted turn on this source; null when unbounded. */
+        fun pendingCeiling(): Long? = turn?.at ?: through
+
+        /** Any unread or unadmitted turn on this source that could rank ahead of [at]. */
+        fun mayPrecede(at: Long): Boolean = pendingCeiling()?.let { it > at } ?: true
+
+        /** Discover whether a row remains before reporting either stop. Only an ended turn
+         *  bounds the search: an attempt may have been stamped before a newer completion. */
+        fun advance(context: CoroutineContext): ScanStep {
+            if (turn == null) {
+                context.ensureActive()
+                val line = lines.next()
+                if (line == null || !page.needsRow(through)) return ScanStep.DONE
+                if (expired(context)) return ScanStep.TIME
+                moveTo(line.file)
+                turn = placed(line)
+            }
+            val at = turn?.at
+            return when {
+                at == null -> ScanStep.ACTIVE
+                at < ask.since || !page.needsRow(at) -> ScanStep.DONE
+                else -> ScanStep.ACTIVE
+            }
+        }
+
+        private fun placed(line: DayLine): Placed? {
+            val stamp = stamps.of(line)?.takeIf { it.isTurnRecord } ?: return null
+            val at = stamp.at ?: return null
+            return stamp.placedId?.let { Placed(it, at, stamp, line) }
+        }
+
+        /** Rotations change the JSONL path, not the day's body packs or their validated boundaries. */
+        private fun moveTo(next: Path) {
+            if (file == next) return
+            val previous = file
+            file = next
+            if (previous != null && day(previous) != day(next)) {
+                readers.close()
+                readers = TraceBodyReaders(heap)
+            }
+        }
+
+        private fun day(path: Path): String = DayGenerations.base(path.fileName.toString())
+
+        fun releaseReaders(): Boolean {
+            if (!readers.isOpen()) return false
+            readers.close()
+            readers = TraceBodyReaders(heap)
+            return true
+        }
+
+        fun take(next: Placed): Result<TraceHit?> {
+            turn = null
+            through = next.at
+            val first = readHit(next)
+            if (first.exceptionOrNull() !is HeapCapacityException || !releasePeerReaders(this)) return first
+            // Reset this owner's reader cache too so a cached open failure cannot replay after reclaiming peer memory.
+            releaseReaders()
+            return readHit(next)
+        }
+
+        private fun readHit(next: Placed): Result<TraceHit?> =
+            Cancellables.withCleanup({ readers.clearLiterals() }) {
+                Cancellables.runCatchingCancellable { hit(next, readers) }
+            }
+
+        override fun close() = lines.use { readers.close() }
+    }
+
+    private fun hit(turn: Placed, readers: TraceBodyReaders): TraceHit? {
+        val line = turn.line
         if (line.byteSize >= Int.MAX_VALUE) throw HeapCapacityException()
         return line.bytes().use { input ->
             HeapText.Reader.read(input, line.byteSize, heap).use { staged ->

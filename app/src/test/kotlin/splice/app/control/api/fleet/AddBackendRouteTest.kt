@@ -50,15 +50,9 @@ import splice.app.control.ManagedHead
 import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
 import splice.app.control.controlServerFor
-import splice.configuration.add.AddConsole
-import splice.configuration.add.AddSignIn
+import splice.app.control.fixture
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
-import splice.core.config.ConfigService
-import splice.core.config.KeyStore
-import splice.core.config.KeyStorePath
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.head.GateHealth
 import splice.core.head.GatePhase
 import splice.core.head.GateSlot
@@ -73,6 +67,14 @@ import splice.diagnostics.logs.HeadLogSource
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
 import splice.lifecycle.restart.DaemonSupervised
+import splice.onboarding.AddConsole
+import splice.onboarding.AddSignIn
+import splice.storage.config.ConfigService
+import splice.storage.config.KeyStore
+import splice.storage.config.KeyStorePath
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.topology.TopologyLoader
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.RateLimitView
 import splice.usage.quota.UsageView
@@ -135,7 +137,7 @@ class AddBackendRouteTest {
             runtime = ControlRuntime(shutdownDaemon = { drains.incrementAndGet() }),
             auth = ControlAuth(mgmtKey = mgmt, log = { logged += it }),
         )
-        control.ports.add = AddConsole(FakeSignIn(), env, TerminalOutput { })
+        control.fixture.add = AddConsole(FakeSignIn(), env, TerminalOutput { })
         runBlocking { control.start() }
     }
 
@@ -154,8 +156,8 @@ class AddBackendRouteTest {
         signIns.clear()
         vars.clear()
         vars["SPLICE_CONFIG"] = tempDir.resolve("splice.toml").toString()
-        control.ports.keys = KeyStore(KeyStorePath.defaultPath(env))
-        control.ports.lifecycle.supervised = DaemonSupervised { true }
+        control.fixture.keys = KeyStore(KeyStorePath.defaultPath(env))
+        control.fixture.lifecycle.supervised = DaemonSupervised { true }
     }
 
     private val fw: String
@@ -183,7 +185,7 @@ class AddBackendRouteTest {
 
     @Test
     fun `a local model opens verifies and saves without asking for an api key`() = runBlocking {
-        val requestJson = """{"profile":"local","name":"bonsai",""" +
+        val requestJson = """{"profile":"local","name":"boreal",""" +
             """"base_url":"http://127.0.0.1:${endpoint.address.port}/v1",""" +
             """"models":[{"id":"m","context_window":1000}]}"""
         val store = KeyStore(KeyStorePath.defaultPath(env))
@@ -196,23 +198,53 @@ class AddBackendRouteTest {
         val login = post("/api/add/$id/login")
         assertEquals(HttpStatusCode.Conflict, login.status)
         assertTrue(error(login).contains("needs no sign-in"), error(login))
-        assertNull(store.read("BONSAI_API_KEY"), "opening and verifying never write a key")
+        assertNull(store.read("BOREAL_API_KEY"), "opening and verifying never write a key")
         assertEquals(HttpStatusCode.OK, post("/api/add/$id/verify").status)
-        assertNull(store.read("BONSAI_API_KEY"))
+        assertNull(store.read("BOREAL_API_KEY"))
 
         val saved = post("/api/add/$id/save")
         assertEquals(HttpStatusCode.OK, saved.status, saved.bodyAsText())
-        assertEquals("local-runtime-no-auth", store.read("BONSAI_API_KEY"))
+        assertEquals("local-runtime-no-auth", store.read("BOREAL_API_KEY"))
         val written = Files.readString(config)
-        assertTrue("[providers.bonsai]" in written && "[heads." !in written, written)
+        assertTrue("[providers.boreal]" in written && "[heads." !in written, written)
         assertEquals(1, drainsAfter(TIMEOUT_MS), SAVE_DRAINS)
     }
 
     @Test
+    fun `an add under a provider already there puts its model on that provider`() = runBlocking {
+        val held = """
+            [providers.boreal]
+            dialect = "openai-chat"
+            base_url = "http://127.0.0.1:${endpoint.address.port}/v1"
+            auth = { kind = "api-key", env = "BOREAL_API_KEY" }
+            [[providers.boreal.models]]
+            id = "older"
+            context_window = 1000
+        """.trimIndent() + "\n"
+        Files.writeString(config, held)
+        vars["BOREAL_API_KEY"] = "k"
+        val request = """{"profile":"local","name":"boreal","models":[{"id":"m","context_window":2000}]}"""
+        val opened = post("/api/add", request)
+        assertEquals(HttpStatusCode.OK, opened.status, opened.bodyAsText())
+        val saved = post("/api/add/${body(opened).getValue("id").jsonPrimitive.content}/save")
+        assertEquals(HttpStatusCode.OK, saved.status, saved.bodyAsText())
+        val written = Files.readString(config)
+        assertTrue(written.startsWith(held), written)
+        val models = TopologyLoader.parse(written).providers.getValue("boreal").models
+        assertEquals(listOf("older" to 1000L, "m" to 2000L), models.map { it.id to it.contextWindow })
+        assertEquals(1, drainsAfter(TIMEOUT_MS), SAVE_DRAINS)
+
+        val again = post("/api/add", request)
+        assertEquals(HttpStatusCode.Conflict, again.status)
+        assertEquals("'boreal' already has the model 'm'.", error(again))
+        assertEquals("models", body(again)["field"]?.jsonPrimitive?.content)
+    }
+
+    @Test
     fun `a local plan never replaces an operator-owned key`() = runBlocking {
-        val name = "BONSAI_API_KEY"
+        val name = "BOREAL_API_KEY"
         assertEquals(HttpStatusCode.OK, put("/api/keys/$name", """{"value":"operator-owned"}""").status)
-        val requestJson = """{"profile":"local","name":"bonsai",""" +
+        val requestJson = """{"profile":"local","name":"boreal",""" +
             """"base_url":"http://127.0.0.1:${endpoint.address.port}/v1",""" +
             """"models":[{"id":"m","context_window":1000}]}"""
         val id = body(post("/api/add", requestJson)).getValue("id").jsonPrimitive.content
@@ -223,14 +255,14 @@ class AddBackendRouteTest {
 
     @Test
     fun `a refused local save takes back only its own placeholder`() = runBlocking {
-        val requestJson = """{"profile":"local","name":"bonsai",""" +
+        val requestJson = """{"profile":"local","name":"boreal",""" +
             """"base_url":"http://127.0.0.1:${endpoint.address.port}/v1",""" +
             """"models":[{"id":"m","context_window":1000}]}"""
         val id = body(post("/api/add", requestJson)).getValue("id").jsonPrimitive.content
         Files.writeString(config, Files.readString(config) + "\n# another edit\n")
         val refused = post("/api/add/$id/save")
         assertEquals(HttpStatusCode.Conflict, refused.status, refused.bodyAsText())
-        assertNull(KeyStore(KeyStorePath.defaultPath(env)).read("BONSAI_API_KEY"))
+        assertNull(KeyStore(KeyStorePath.defaultPath(env)).read("BOREAL_API_KEY"))
     }
 
     /** RED before V4-220 item 3: POST /api/add answered 404; the console could not add a backend. */
@@ -304,7 +336,7 @@ class AddBackendRouteTest {
     @Test
     fun `a daemon with no successor wired saves the provider and names restart refusal`() = runBlocking {
         vars["FW_API_KEY"] = "k"
-        control.ports.lifecycle.supervised = DaemonSupervised { false }
+        control.fixture.lifecycle.supervised = DaemonSupervised { false }
         val id = body(post("/api/add", fw))["id"]!!.jsonPrimitive.content
         val saved = post("/api/add/$id/save")
         assertEquals(HttpStatusCode.OK, saved.status, saved.bodyAsText())

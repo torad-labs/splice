@@ -53,6 +53,10 @@ import os from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { recordHandledError } from "../../gate/src/lib/handled-error.ts";
 import { dumps, dumpsIndent, floatRepr, isPyNum, isPyObj, loads, obj, type PyValue } from "../src/compat/python-json.ts";
+import {
+  AssertionError, AttributeError, FileNotFoundError, KeyboardInterrupt, KeyError, OSError, ProcessLookupError,
+  TimeoutExpired,
+} from "../src/compat/python-values.ts";
 
 const PROMPT = "List the names of every MCP tool you have available, one per line, then stop. Do not call any tool.";
 const SAMPLE_S = 0.5;
@@ -62,24 +66,9 @@ const SAMPLER_JOIN_S = 1;
 const GROUP_POLL_S = 0.05;
 const MCP_SCOPE = "splice:mcp-access:v1";
 
-// ---------------------------------------------------------------------------------------------
-// Python exception classes the original catches BY TYPE. Keeping the type is what keeps each
-// `except X` arm catching exactly what it caught before, and nothing else.
-// ---------------------------------------------------------------------------------------------
-class PyError extends Error {
-  constructor(message = "", options?: ErrorOptions) {
-    super(message, options);
-    this.name = new.target.name;
-  }
-}
-export class OSError extends PyError {}
-export class ProcessLookupError extends OSError {}
-export class FileNotFoundError extends OSError {}
-export class TimeoutExpired extends PyError {}
-export class AssertionError extends PyError {}
-export class KeyboardInterrupt extends PyError {}
-export class KeyError extends PyError {}
-export class AttributeError extends PyError {}
+// Python exception classes the original catches BY TYPE come from the shared compat hierarchy in
+// ../src/compat/python-values.ts; keeping the type keeps each `except X` arm catching exactly what
+// it caught before, and nothing else.
 
 type Sig = "SIGTERM" | "SIGKILL";
 export type ProcRow = [number, number | null, number | null, string | null];
@@ -471,7 +460,7 @@ function spawnProc(argv: string[], opts: SpawnOpts): Proc {
       if (returncode !== null) return Promise.resolve(returncode);
       if (timeout === undefined) return exited;
       return new Promise<number>((res, rej) => {
-        const t = setTimeout(() => rej(new TimeoutExpired(`Command '${argv.join(" ")}' timed out after ${timeout} seconds`)), timeout * 1000);
+        const t = setTimeout(() => rej(new TimeoutExpired(argv, timeout)), timeout * 1000);
         exited.then((rc) => {
           clearTimeout(t);
           res(rc);
@@ -1147,7 +1136,7 @@ export async function selftest(): Promise<number> {
       }
       wait(timeout?: number): number {
         this.timeouts.push(timeout);
-        throw new TimeoutExpired(`Command 'claude' timed out after ${timeout ?? 0} seconds`);
+        throw new TimeoutExpired(["claude"], timeout ?? 0);
       }
     }
     const timeoutProc = new TimeoutProcess();

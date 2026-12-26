@@ -20,12 +20,12 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.CredentialFileIdentity
 import splice.core.auth.Credentials
 import splice.core.auth.LoginAnswer
 import splice.core.auth.RefreshOutcome
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.storage.auth.CredentialFileIdentity
 import splice.upstream.codemode.ProcessDispatchers
 import java.nio.file.Files
 import java.nio.file.Path
@@ -394,7 +394,9 @@ class MuseAuthProviderFixesTest {
     }
 
     @Test
-    fun `usageFields Granted does not clear an inactive verdict`(@TempDir tempDir: Path) = runTest {
+    fun `once an inactive subscription's hold ends, a turn mints again and serves the renewed account`(
+        @TempDir tempDir: Path,
+    ) = runTest {
         var nowMs = 0L
         val file = authFile(tempDir)
         val calls = AtomicInteger()
@@ -403,19 +405,23 @@ class MuseAuthProviderFixesTest {
             if (nowMs == 0L) {
                 MuseMintAttempt.SubscriptionRequired("https://www.meta.ai/")
             } else {
-                MuseMintAttempt.Granted(usageKey("must-not-unlock"))
+                MuseMintAttempt.Granted(usageKey("renewed-key"))
             }
         }
         // A turn's renewal records the verdict; the poll's own mint never does (audit, Nov 9, 2026).
         assertNull(auth.refresh())
         assertEquals(1, calls.get())
         assertEquals("inactive", auth.describe().fields["subscription"])
-        nowMs = MAX_MINT_HOLD_MS + 1
-        val fields = auth.usageFields()
-        assertEquals(2, calls.get())
-        assertTrue(fields != null)
+        nowMs = MAX_MINT_HOLD_MS - 1
+        assertTrue(auth.answer() is LoginAnswer.Refused)
         assertNull(auth.credentials())
-        assertEquals("inactive", auth.describe().fields["subscription"])
+        assertEquals(1, calls.get(), "the hold asks nothing while it stands")
+        nowMs = MAX_MINT_HOLD_MS
+        assertTrue(auth.usageFields() != null)
+        assertNull(auth.describe().fields["subscription"], "the poll's mint found the account active")
+        assertEquals(LoginAnswer.Granted(Credentials.Bearer("renewed-key")), auth.answer())
+        assertEquals(3, calls.get(), "the poll keeps no key, so the turn mints its own")
+        assertTrue("renewed-key" in Files.readString(file))
     }
 
     @Timeout(HANG_BACKSTOP_S)

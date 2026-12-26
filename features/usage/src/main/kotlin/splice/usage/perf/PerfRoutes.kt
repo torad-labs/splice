@@ -24,31 +24,18 @@ package splice.usage.perf
 
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.Parameters
-import io.ktor.http.parseQueryString
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.respondText
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import splice.core.model.TurnPrice
-import splice.core.perf.PerfKeys
-import splice.core.perf.SpeedCounters
-import splice.core.util.HandledFailures
 import splice.core.util.WallClock
 import splice.usage.USAGE_READ_PENDING_HEADER
 import splice.usage.UsageHead
 import splice.usage.UsageHeadLookup
 import splice.usage.UsageReadPreparation
 import splice.usage.perf.query.PerfQueryHttp
-import java.time.DateTimeException
-import java.time.ZoneId
-
-/** The durable row key — the one field the writer puts in BOTH the header and the numeric bag. */
-private const val TS = "ts"
 
 /** Answered for a head whose owner never wired a perf row source. NOT an empty `rows` array: an empty
  *  list says "this head served no turns", which is a confident false negative about a head that is
@@ -57,35 +44,23 @@ private const val TS = "ts"
 private const val UNWIRED_TURNS =
     "the daemon wired no perf row source for this head; /api/perf/turns cannot report its turns"
 
-// why: the row count an absent `?n=` asks for. It mirrors the tail bound /api/perf and /api/logs
-// already apply, so no route in this family answers a different number of rows for one request.
-private const val DEFAULT_TURNS = 200
-
-// why: the ceiling the clamp holds `?n=` under, at the family's own MAX_TAIL. Clamped rather than
-// refused, and the EFFECTIVE value is what the payload reports, so the clamp is never silent.
-private const val MAX_TURNS = 2_000
-
 public class PerfRoutes(
     private val heads: UsageHeadLookup,
     /** Read per request rather than captured: an absent `since` is resolved against NOW, and a
      *  console that has been polling for hours must not keep asking about the hour it started in. */
     private val clock: WallClock = WallClock(System::currentTimeMillis),
+    /** Optional cold-read preparation supplied by the application; null keeps synchronous reads. */
+    private val preparation: UsageReadPreparation? = null,
+    /** Which project each request's session belongs to, taken once per request. */
+    private val projects: RequestProjects = RequestProjects { NoProjectTags },
+    /** How each head's recorded account values read (labels only, Oct 12). The default leaves every value as recorded. */
+    private val accounts: RecordedAccounts = RecordedAccounts { HeadAccountNames { null } },
 ) {
-
-    private val readFilter = TurnsFilterReader()
-
-    /** Installed by the application before serving routes; older readers never consult it. */
-    public var preparation: UsageReadPreparation? = null
-
-    /** Installed by the application: which project each request's session belongs to, taken once per request. */
-    public var projects: RequestProjects = RequestProjects { NoProjectTags }
-
-    /** Installed by the application: how each head's recorded account values read (labels only, Oct 12). The default
-     *  leaves every value as recorded. */
-    public var accounts: RecordedAccounts = RecordedAccounts { HeadAccountNames { null } }
+    private val parser = PerfRequestParser(clock)
+    private val reducer = PerfWindowReducer(heads)
 
     public suspend fun turns(call: ApplicationCall) {
-        if (!PerfQueryHttp.selected(call, null, "rows", clock())) {
+        if (!PerfQueryHttp.refusedLegacy(call, "rows")) {
             legacyTurns(call)
         }
     }
@@ -101,7 +76,13 @@ public class PerfRoutes(
         }
 
         val tags = RequestedTags(projects)
-        val asked = askedWindow(call, tags) ?: return
+        val asked = when (val parsed = parser.parseTurns(call.request.queryParameters, tags)) {
+            is PerfTurnsAskResult.Parsed -> parsed.window
+            is PerfTurnsAskResult.Refused -> {
+                refuse(call, parsed.message, HttpStatusCode.BadRequest)
+                return
+            }
+        }
 
         val wired = matches.filter { it.sinks.perfRows != null }
         if (wired.isEmpty()) {
@@ -121,257 +102,36 @@ public class PerfRoutes(
         call.respondText(
             buildJsonObject {
                 putJsonArray("heads") {
-                    matches.forEach { head ->
-                        val source = head.sinks.perfRows
-                        // A head that cannot answer is still LISTED, with its reason in place of its
-                        // rows: dropping it would leave a shared wrapper command reporting one head's
-                        // turns as if they were both, and the rows carry their own head key precisely
-                        // so that the multi-match case never conflates two heads' traffic.
-                        if (source == null) {
-                            addJsonObject {
-                                put("key", head.key)
-                                put("error", UNWIRED_TURNS)
-                            }
-                        } else if (head.key in pending) {
-                            addJsonObject {
-                                put("key", head.key)
-                                put("read_pending", true)
-                                putJsonArray("rows") { }
-                            }
-                        } else {
-                            add(turnsFor(head, source, asked, names.getValue(head.key)))
-                        }
-                    }
+                    matches.forEach { head -> add(headEntry(head, asked, pending, names)) }
                 }
             }.toString(),
             ContentType.Application.Json,
         )
     }
 
-    /** The `since`/`n` this request asks for, or null after refusing it. Split out of [turns] because
-     *  the request is validated in two independent steps and the route body would otherwise carry four
-     *  exits — the wall's point, and the right split: this function answers "what was asked", the
-     *  caller answers "what can be served". */
-    private suspend fun askedWindow(call: ApplicationCall, tags: ProjectTags): AskedWindow? {
-        // A `since` that is not a number is REFUSED, never replaced by the default. Substituting 24h
-        // for a request the caller spelled differently answers a question nobody asked while looking
-        // exactly like an answer to the one that was — the class of defect this route's count/returned
-        // fields exist to prevent, committed by the route itself. The family's `tail` helper does
-        // substitute its default here; this route deliberately does not.
-        val sinceText = call.request.queryParameters["since"]
-        val since = if (sinceText == null) clock() - PerfWindow.H24.ms else sinceText.toLongOrNull()
-        if (since == null || since < 0) {
-            refuse(call, "since must be a non-negative epoch-ms instant, got '$sinceText'", HttpStatusCode.BadRequest)
-            return null
-        }
-
-        val zoneText = call.request.queryParameters["time_zone"] ?: "UTC"
-        val zone = try {
-            ZoneId.of(zoneText)
-        } catch (failure: DateTimeException) {
-            HandledFailures.record("perf_routes.parse_time_zone", failure)
-            refuse(call, "unknown time_zone: $zoneText", HttpStatusCode.BadRequest)
-            return null
-        }
-        val asks = call.request.queryParameters.getAll("ask").orEmpty()
-            .map { askedOf(parseQueryString(it), since, zone, tags) }
-        val asked = askedOf(call.request.queryParameters, since, zone, tags)
-        val unread = (listOf(asked) + asks).firstOrNull { it.refusal != null }
-        unread?.let { refuse(call, it.refusal.orEmpty(), HttpStatusCode.BadRequest) }
-        return asked.window?.copy(asks = asks.mapNotNull { it.window })?.takeIf { unread == null }
-    }
-
-    /** One question's window, or the sentence naming what it could not read. */
-    private data class AskRead(val window: AskedWindow?, val refusal: String? = null)
-
-    private fun askedOf(params: Parameters, since: Long, zone: ZoneId, tags: ProjectTags): AskRead {
-        val nText = params["n"]
-        val read = readFilter(params)
-        val filter = (read as? TurnsFilterRead.Read)?.filter?.inProject(params["project"], tags)
-        val orderText = params["order"]
-        val order =
-            if (orderText == null) TurnsOrder.NEWEST else TurnsOrder.entries.firstOrNull { it.wire == orderText }
-        val window = rowsAsked(nText)?.let { n ->
-            filter?.takeIf { order != null }?.let {
-                val usage = params["usage"]
-                val figures = AskedFigures(usage != "0", params["peak"] == "1", usage == "names")
-                AskedWindow(since, AskedRows(n, order ?: TurnsOrder.NEWEST), it, zone, figures, tags = tags)
-            }
-        }
-        return AskRead(window, refusal(nText, read, orderText, order).takeIf { window == null })
-    }
-
-    /** The rows `?n=` asks for, or null when it is not a whole number. Clamped rather than refused, and the
-     *  EFFECTIVE n is what the payload reports: this is the family's own tail bound (/api/perf and /api/logs
-     *  clamp identically), and a clamp the payload states is not the silent substitution an unparseable
-     *  `since` would have been. */
-    private fun rowsAsked(nText: String?): Int? =
-        if (nText == null) DEFAULT_TURNS else nText.toIntOrNull()?.coerceIn(1, MAX_TURNS)
-
-    /** Why a request whose `n` or filters could not be read is refused, naming the parameter. */
-    private fun refusal(nText: String?, read: TurnsFilterRead, orderText: String?, order: TurnsOrder?): String =
-        if (rowsAsked(nText) == null) {
-            "n must be a whole number of rows, got '$nText'"
-        } else if (order == null) {
-            "order must be newest or price, got '$orderText'"
-        } else {
-            (read as? TurnsFilterRead.Refused)?.message.orEmpty()
-        }
-
-    private fun turnsFor(
+    private fun headEntry(
         head: UsageHead,
-        source: PerfRowsSource,
         asked: AskedWindow,
-        names: HeadAccountNames,
+        pending: Set<String>,
+        names: Map<String, HeadAccountNames>,
     ): JsonObject {
-        if (source is ProjectedPerfRowsSource) {
-            val gaps = decisions(head)
-            return source.projected(asked.since) { projection -> turnsJson(head, projection, asked, names, gaps) }
-        }
-        val read = source.window(asked.since)
-        return turnsJson(
-            head,
-            object : PerfRowsProjection {
-                override val window: PerfRowsWindow = read
-                override fun complete(rows: List<PerfRow>): List<PerfRow> = rows
-            },
-            asked,
-            names,
-            decisions(head),
-        )
-    }
-
-    /** One classification for a read's counters and for each row's own figure (TurnPriceGap), priced on one catalog
-     *  snapshot: live() asks splice.toml's stamp, and asking it per row was a file stat per priced row
-     *  (measured with jstack). */
-    private fun decisions(head: UsageHead): TurnPriceGap =
-        TurnPriceGap(head.statusline.catalog?.live()?.let(::TurnPrice), AccountPlans(head, heads.billing(head.key)))
-
-    private fun turnsJson(
-        head: UsageHead,
-        projection: PerfRowsProjection,
-        asked: AskedWindow,
-        names: HeadAccountNames,
-        /** The read's pricing decisions, shared with every further question of it, so an ask prices no row twice. */
-        gaps: TurnPriceGap,
-    ): JsonObject {
-        val read = projection.window
-        // an account filter asks by ref, and a row reads its ref and label, whatever value the row was written with
-        val filter = asked.filter.reading(names)
-        val reading = AccountReading(names)
-        // The filters narrow the WINDOW, then the clamp takes the newest of what matched: a filter run
-        // after the clamp finds nothing older than the slice (V4-444).
-        val matching = read.rows.filter(filter::matches)
-        val rows = projection.complete(kept(matching, asked.rows, gaps))
-        return buildJsonObject {
-            put("key", head.key)
-            put("order", asked.rows.order.wire)
-            put("count", matching.size)
-            put("truncated", matching.size > rows.size)
-            read.readError?.let { put("read_error", it) }
-            // `usage=0` leaves the block out: it is a fold over every matching row, and a caller that reads only
-            // `count` and `rows` (Settings asks about a hundred such counts) must not pay for figures it drops.
-            val usage = asked.figures.usageJson(matching, gaps, asked.zone, reading)
-            if (usage != null) put("usage", usage)
-            // Over every row of the window the filters matched, never the newest n: a busy command's day is more than n rows.
-            if (asked.figures.peak) put("at_once", PerfPeak(matching).json())
-            putJsonArray("rows") { rows.forEach { add(rowJson(it, gaps, asked.tags, reading)) } }
-            longestSilence(filter, matching)?.let { (row, silence) ->
-                put("longest_silence_ms", silence)
-                put("longest", rowJson(projection.complete(listOf(row)).single(), gaps, asked.tags, reading))
+        val source = head.sinks.perfRows
+        // A head that cannot answer is still LISTED, with its reason in place of its
+        // rows: dropping it would leave a shared wrapper command reporting one head's
+        // turns as if they were both, and the rows carry their own head key precisely
+        // so that the multi-match case never conflates two heads' traffic.
+        return when {
+            source == null -> buildJsonObject {
+                put("key", head.key)
+                put("error", UNWIRED_TURNS)
             }
-            // Each further question the request carried reads the window already in hand: the cost of a read is the
-            // file's, not the question's, so ten questions are one read (Settings asks about a hundred counts).
-            if (asked.asks.isNotEmpty()) {
-                putJsonArray("asks") { asked.asks.forEach { add(turnsJson(head, projection, it, names, gaps)) } }
+            head.key in pending -> buildJsonObject {
+                put("key", head.key)
+                put("read_pending", true)
+                putJsonArray("rows") { }
             }
+            else -> reducer.reduce(head, source, asked, names.getValue(head.key))
         }
-    }
-
-    /** The [rows] of [matching] the clamp keeps, oldest first for the newest and dearest first for the price. */
-    private fun kept(matching: List<PerfRow>, rows: AskedRows, gaps: TurnPriceGap): List<PerfRow> = when (rows.order) {
-        TurnsOrder.NEWEST -> matching.sortedBy { it.ts }.takeLast(rows.n)
-        // Dearest first over the whole window; a request with no figure sorts after every priced one.
-        TurnsOrder.PRICE -> matching.map { it to (gaps.value(it) ?: Double.NEGATIVE_INFINITY) }
-            .sortedWith(compareByDescending<Pair<PerfRow, Double>> { it.second }.thenByDescending { it.first.ts })
-            .take(rows.n)
-            .map { it.first }
-    }
-
-    /** For `test=waited`: the matching request that sat through the longest silence, over every matching row. */
-    private fun longestSilence(filter: TurnsFilter, matching: List<PerfRow>): Pair<PerfRow, Long>? {
-        val floor = filter.waits.silenceMs
-        return if (filter.waits.test != TurnsTest.WAITED_OUT || floor == null) {
-            null
-        } else {
-            matching.map { it to TurnsTest.WAITED_OUT.silence(it, floor) }.maxByOrNull { it.second }
-        }
-    }
-
-    /** One row as the console renders it: the numeric bag spread under its own keys, then the named
-     *  facts written OVER it, so a key the writer put in both is reported by the typed fact and never
-     *  by the bag. `ts` is the only such key today and is skipped from the bag to avoid writing it
-     *  twice; the ordering is what makes that a safety net rather than a coincidence. */
-    private fun rowJson(
-        row: PerfRow,
-        gaps: TurnPriceGap,
-        tags: ProjectTags,
-        reading: AccountReading,
-    ): JsonObject = buildJsonObject {
-        row.fields.forEach { (key, value) -> if (key != TS) put(key, value) }
-        put(TS, row.ts)
-        put("outcome", row.outcome)
-        put("cause", row.cause)
-        // ABSENT STAYS ABSENT. A missing `model` or `compact` is a legacy or torn row and is reported as null,
-        // rather than filled in with a value the file does not contain.
-        put("model", row.facts.model)
-        put("session", row.facts.session)
-        // The project object the session rows carry; null where the session is unknown or outside every project.
-        put("project", row.facts.session?.let(tags::of) ?: JsonNull)
-        // A Compare models send: no session, no project, and never "no project"; the console groups it by this field.
-        put("compare", row.fields[PerfKeys.COMPARE] == 1L)
-        // What a session with no name is called, from the same snapshot; null where it has a name or none is readable.
-        put("title", row.facts.session?.let(tags::titleOf))
-        put("account", reading.key(row.facts.account))
-        put("account_label", reading.label(row.facts.account))
-        put("compact", row.facts.compact)
-        // the first turn on an account the session was not on: its cache is cold (v0.4.0 section 11); null before the field
-        put("cache_cold", row.facts.cacheCold)
-        // V4-444: whether prompts and answers were saved for this turn, and what the upstream itself said when the
-        // upstream is what failed. Both pass through as the writer set them, null where the row carries neither.
-        put("capture", row.facts.captured)
-        put("provider_message", row.facts.providerMessage)
-        // The capabilities the turn was held on, comma-joined, null where it was not held (docs/specs/harness.md).
-        put("held_on", row.transcript.held.on)
-        // A capability its rule named that was not called, and one whose work failed or was stopped, each with its
-        // reason; null where none was (decisions 6 and 9).
-        put("capability_skipped", row.transcript.held.skipped)
-        put("capability_failed", row.transcript.held.failed)
-        // V4-345: the trace turn the console opens this row's request by; null where none was kept.
-        put("turn", row.turn)
-        put("turn_id", row.turnId)
-        put("session_id", row.transcript.sessionId)
-        // desktop-full (df-turn-headers): the Claude Code subagent that sent the turn and the agent that started it,
-        // null on a session's own turns
-        put("agent_id", row.transcript.agent.id)
-        put("parent_agent_id", row.transcript.agent.parent)
-        // Requests links a request splice cut on a restart to the client's re-send: same session, same messages
-        put("messages_hash", row.transcript.messagesHash)
-        // desktop-door (decision 7): `desktop` on a turn that came through Claude Desktop's door, null on every other
-        put("door", row.transcript.door)
-        // A Context Getter's request: the session it worked for, so the two join (docs/specs/harness.md, decision 10)
-        put("worked_for", row.transcript.workedFor)
-        // The daemon uses the head's card, as the exact trace read does (TraceRoute.turnJson), and the
-        // same classification the window's counters are folded by says why a row has no figure: null
-        // cost_reason exactly where cost_usd is a number, so the console never has to guess which it is.
-        put("cost_usd", gaps.usd(row))
-        put("cost_reason", gaps.of(row)?.wire)
-        // A plan covered this request: what it would have cost at the API rates, kept apart from any cost.
-        put("plan_value_usd", gaps.value(row).takeIf { gaps.onPlan(row) })
-        // gpt-speed: the speed the request asked for and the one it was served at, in words, over the codes the row
-        // stores them as; null on a row that names no speed.
-        put(PerfKeys.SPEED_ASKED, SpeedCounters.asked(row.fields)?.word)
-        put(PerfKeys.SPEED, SpeedCounters.served(row.fields)?.word)
     }
 
     /** What a reply of `in_tokens` and `out_tokens` on `head` costs: the decision a recorded request gets. */

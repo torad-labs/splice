@@ -5,12 +5,12 @@ package splice.app.control.mount
 import kotlinx.serialization.json.JsonObject
 import splice.app.control.ManagedHead
 import splice.app.control.api.HeadResolver
-import splice.app.manager.ManagerHome
 import splice.core.util.JsonScalars
 import splice.core.wire.ControlFields.KEY
 import splice.core.wire.ControlFields.LABEL
-import splice.sessions.http.StartCommand
-import splice.sessions.http.StartCommands
+import splice.lifecycle.manager.ManagerHome
+import splice.sessions.http.teams.StartCommand
+import splice.sessions.http.teams.StartCommands
 import splice.sessions.manager.ManagerFolder
 import splice.sessions.manager.ManagerHeadBlock
 import splice.sessions.manager.ManagerHeadChoice

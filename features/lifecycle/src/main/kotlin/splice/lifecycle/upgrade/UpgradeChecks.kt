@@ -58,22 +58,19 @@ public class UpgradeChecks(
     private val env: EnvReader,
     private val clock: WallClock = WallClock(System::currentTimeMillis),
     private val settings: AutoUpdateSettings = AutoUpdateSettings { null },
+    private val release: UpgradeRelease = UpgradeRelease(
+        TerminalOutput { },
+        JdkUpgradeFetch(),
+        JdkUpgradeProcess(),
+        // The JVM this daemon runs on, which install.sh chose: the java on PATH may be older than 21, or none.
+        ProcessHandle.current().info().command().orElse("java"),
+    ),
+    private val channel: ReleaseChannel = ReleaseChannel(),
 ) {
-    /** The release reader. Internal and replaceable so a test puts its fake at the network edge; production never touches it. */
-    internal var release: UpgradeRelease =
-        UpgradeRelease(
-            TerminalOutput { },
-            JdkUpgradeFetch(),
-            JdkUpgradeProcess(),
-            // The JVM this daemon runs on, which install.sh chose: the java on PATH may be older than 21, or none.
-            ProcessHandle.current().info().command().orElse("java"),
-        )
-
-    internal var channel: ReleaseChannel = ReleaseChannel()
 
     private val last = AtomicReference(UpgradeSnapshot(UpgradeReadState.NEVER, null, null, null))
     private val running = AtomicBoolean(false)
-    private var lastStartedAt: Long? = null
+    private val lastStartedAt = AtomicReference<Long?>(null)
 
     /** What the last tap found; never fetches. */
     public fun snapshot(): UpgradeSnapshot = last.get()
@@ -83,9 +80,9 @@ public class UpgradeChecks(
         if (!running.compareAndSet(false, true)) return UpgradeCheckOutcome.Busy
         try {
             val now = clock()
-            val wait = lastStartedAt?.let { it + MIN_GAP_MS - now } ?: 0L
+            val wait = lastStartedAt.get()?.let { it + MIN_GAP_MS - now } ?: 0L
             if (wait > 0) return UpgradeCheckOutcome.TooSoon(TimeUnit.MILLISECONDS.toSeconds(wait - 1) + 1)
-            lastStartedAt = now
+            lastStartedAt.set(now)
             return UpgradeCheckOutcome.Done(read(now).also { last.set(it) })
         } finally {
             running.set(false)
@@ -99,7 +96,7 @@ public class UpgradeChecks(
             if (beta) {
                 channel.newest(beta = true)
             } else {
-                release.latest(ReleaseUrls.base(null, env("SPLICE_RELEASE_BASE_URL")), staging)
+                release.latest(ReleaseUrls.base(null, env("SPLICE_RELEASE_BASE_URL"), env), staging)
             }
         }
         discard(staging)

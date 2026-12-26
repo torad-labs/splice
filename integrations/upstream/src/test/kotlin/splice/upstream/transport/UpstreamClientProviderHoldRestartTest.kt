@@ -24,7 +24,6 @@ import splice.core.usage.PlanLimit
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.core.util.WallClock
-import splice.core.wire.NativeReply
 import splice.upstream.Waiter
 import splice.upstream.failure.FailedReply
 import splice.upstream.failure.ProviderDeviation
@@ -124,26 +123,19 @@ class UpstreamClientProviderHoldRestartTest {
     }
 
     @Test
-    fun `a stored native hold ends at a nearer reset and an expired reply never arms`(@TempDir dir: Path) {
-        val store = FileProviderHoldStore(dir.resolve("hold.json"), LogSink {})
-        store.save(
-            ProviderHold(101L, null).also {
-                it.rateLimitReply = NativeReply("synthetic refusal", emptyMap())
-            },
-        )
-        var elapsed = 0L
-        var wall = 100_000L
-        val cooldown = RateLimitCooldown(ElapsedClock { elapsed }, WallClock { wall }, store)
-        cooldown.clear()
-        assertEquals(1_000L, cooldown.remainingMs())
-        elapsed = 1_001L
-        wall = 101_001L
-        assertEquals(0L, cooldown.remainingMs())
-        val expired = RateLimitCooldown(ElapsedClock { elapsed }, WallClock { wall }, store)
-        expired.clear()
-        assertEquals(0L, expired.remainingMs())
-        assertEquals(null, expired.rateLimitReply)
-        assertFalse(Files.exists(dir.resolve("hold.json")))
+    fun `a hold an older build saved with the provider's reply keeps its reset and gates nothing`(@TempDir dir: Path) {
+        val path = dir.resolve("hold.json")
+        val reply = """{"body":"synthetic refusal","headers":{}}"""
+        Files.writeString(path, """{"reset_at_epoch_seconds":101,"rate_limit_reply":$reply}""")
+        val store = FileProviderHoldStore(path, LogSink {})
+
+        val restored = RateLimitCooldown(ElapsedClock { 0L }, WallClock { 100_000L }, store)
+
+        assertEquals(1_000L, restored.providerUnavailableForMs(), "the reset the provider named still reads")
+        assertEquals(0L, restored.remainingMs(), "a restart keeps no horizon, whatever the file carries")
+        val expired = RateLimitCooldown(ElapsedClock { 1_001L }, WallClock { 101_001L }, store)
+        assertEquals(0L, expired.providerUnavailableForMs())
+        assertFalse(Files.exists(path), "a passed statement leaves the file")
     }
 
     @Test

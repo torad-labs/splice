@@ -42,8 +42,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.accounts.claude.ClaudeAccountIdentity
 import splice.accounts.signin.LoginStatus
-import splice.app.auth.ConsoleAccountsImpl
-import splice.app.auth.ConsoleAccountsTopology
 import splice.app.control.ControlAuth
 import splice.app.control.ControlServer
 import splice.app.control.HeadSources
@@ -51,25 +49,39 @@ import splice.app.control.ManagedHead
 import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
 import splice.app.control.controlServerServing
+import splice.app.control.fixture
+import splice.app.provider.ProviderLoginSpecs
 import splice.app.provider.ServedTarget
 import splice.app.provider.ServedTargets
-import splice.client.ClaudeHead
+import splice.auth.ConsoleAccountsImpl
+import splice.auth.ConsoleAccountsTopology
+import splice.auth.ConsoleLoginFlow
+import splice.auth.LoginSessions
+import splice.auth.claude.ClaudeAccount
+import splice.auth.claude.ClaudeAccountFolders
+import splice.auth.claude.ClaudeAccountsArm
+import splice.auth.claude.ClaudeAccountsSource
+import splice.auth.claude.ClaudeCredentialProfiles
+import splice.auth.claude.ClaudeIdentityRefresh
+import splice.auth.claude.ClaudeLoginArm
+import splice.auth.claude.ClaudeLoginLocations
+import splice.auth.claude.ClaudeLoginWiring
+import splice.auth.claude.ClaudeProfileCall
 import splice.client.ClaudeLogins
-import splice.client.HeadSessions
 import splice.client.wrap.ClaudeToRun
 import splice.client.wrap.WrapStateRead
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.auth.CredentialKey
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.head.Head
 import splice.core.head.HeadHealth
-import splice.core.process.LaunchOwners
 import splice.diagnostics.logs.HeadLogSource
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.process.LaunchOwners
 import splice.topology.TopologyLoader
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.RateLimitView
@@ -96,12 +108,19 @@ private val FAKE_CLAUDE = """
     set -- ¤(cat "¤(dirname "¤0")/plan")
     step="¤1"; account="¤2"
     dir="¤{CLAUDE_CONFIG_DIR:-¤HOME/.claude}"
+    if [ "¤step" != paste ]; then
+      mkdir -p "¤dir"
+      printf '{"claudeAiOauth":{"accessToken":"synthetic.%s.%s","refreshToken":"r","expiresAt":4000000000000}}' "¤account" "¤¤" > "¤dir/.credentials.json"
+      printf '{"oauthAccount":{"accountUuid":"%s","emailAddress":"%s@example.invalid"}}' "¤account" "¤account" > "¤dir/.claude.json"
+    fi
     echo "Opening your browser to sign in."
     echo "https://claude.com/cai/oauth/authorize?code=true&fixture=1"
-    if [ "¤step" = paste ]; then IFS= read -r account || exit 1; fi
-    mkdir -p "¤dir"
-    printf '{"claudeAiOauth":{"accessToken":"synthetic.%s.%s","refreshToken":"r","expiresAt":4000000000000}}' "¤account" "¤¤" > "¤dir/.credentials.json"
-    printf '{"oauthAccount":{"accountUuid":"%s","emailAddress":"%s@example.invalid"}}' "¤account" "¤account" > "¤dir/.claude.json"
+    if [ "¤step" = paste ]; then
+      IFS= read -r account || exit 1
+      mkdir -p "¤dir"
+      printf '{"claudeAiOauth":{"accessToken":"synthetic.%s.%s","refreshToken":"r","expiresAt":4000000000000}}' "¤account" "¤¤" > "¤dir/.credentials.json"
+      printf '{"oauthAccount":{"accountUuid":"%s","emailAddress":"%s@example.invalid"}}' "¤account" "¤account" > "¤dir/.claude.json"
+    fi
     if [ "¤step" = fail ]; then exit 1; fi
     if [ "¤step" = wait ]; then exec sleep 120; fi
     exit 0
@@ -152,10 +171,12 @@ class ClaudeConsoleSignInAddsTest {
     @Test
     fun `the login running sessions use is untouched byte for byte, and the login it has selected stays selected`() {
         rig.login(rig.nativeDir, rig.nativeDir.resolve(".claude.json"), "uuid-live")
-        val store = ClaudeLogins(rig.paths.stateDir.resolve("claude-logins"))
-        val seeded = store.login(ClaudeHead(HEAD, rig.nativeDir), "work", HeadSessions.Read(emptyList()))
-        assertEquals("work", store.selected(), "the store selects the live login it saved: $seeded")
         val before = rig.live()
+        val saved = Files.createDirectories(rig.paths.stateDir.resolve("claude-logins"))
+        Files.copy(rig.nativeDir.resolve(".credentials.json"), saved.resolve("work.credentials.json"))
+        Files.writeString(saved.resolve("selected"), "work")
+        val store = ClaudeLogins(saved)
+        assertEquals("work", store.selected(), "an earlier splice saved the live login and selected it")
 
         rig.plan("ok uuid-new")
         val added = rig.signIn("claude")
@@ -347,7 +368,7 @@ private class Rig(
     served: ServedTargets = ServedTargets { emptyList() },
 ) : AutoCloseable {
     val home: Path = root.resolve("home")
-    val paths = StatePaths(baseOverride = home.resolve(".splice").resolve("state"))
+    val paths = StatePaths(baseOverride = home.resolve(".splice").resolve("state"), homeDir = home)
     val nativeDir: Path = home.resolve(".claude")
 
     // The daemon's own scope runs on virtual time, so a sign-in's ten minutes can pass in a moment.
@@ -379,21 +400,24 @@ private class Rig(
             },
             {},
         )
+        val parsed = TopologyLoader.parse(topologyText)
         arm = ClaudeLoginWiring(
             paths,
             daemon,
             WrapStateRead { ClaudeToRun.Wrapped(claude.toString()) },
             {},
             identityRefresh = refresh,
-        ).create(topology)
+        ).create(ClaudeLoginLocations(paths).read(parsed))
         val mgmt = MgmtKey(paths)
         key = mgmt.get()
         control = controlServerServing(served, ConfigService(paths), ControlAuth(mgmt, log = {}))
-        control.ports.claudeLogins = arm.owner
+        control.fixture.claudeLogins = arm.owner
         // the accounts port as ControlPlane wraps it: a Claude login's add and remove go to the arm
-        val parsed = TopologyLoader.parse(topologyText)
-        control.ports.accounts = ClaudeAccountsArm(
-            ConsoleAccountsImpl(topologies = ConsoleAccountsTopology { parsed }),
+        control.fixture.accounts = ClaudeAccountsArm(
+            ConsoleAccountsImpl(
+                LoginSessions(flow = ConsoleLoginFlow(ProviderLoginSpecs())),
+                topologies = ConsoleAccountsTopology { parsed },
+            ),
             ClaudeAccountsSource { arm.accounts },
         )
         runBlocking { control.start() }

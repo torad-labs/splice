@@ -12,16 +12,26 @@ package splice.lifecycle.units
 import splice.core.listen.IpLiterals
 import splice.core.listen.ListenerNames
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.ServerAddress
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
+import splice.http.listen.ExpectedEndpoint
 import java.nio.file.Files
 import java.nio.file.Path
 
 /** One listener's bind target for a systemd socket unit: loopback by default, or `[server] listen`'s IP literal. */
 public data class ListenerSocketTarget(val port: Int, val host: String = LOOPBACK_BIND)
 
-/** What a restart through the daemon's unit does first about the sockets systemd holds for the daemon. */
-public fun interface RestartSockets {
-    /** [listeners] is each listener's name, as the daemon matches a handed socket, to its bind target. */
+/** What a restart through the daemon's unit does first about the sockets systemd holds for the daemon. [listeners] is
+ *  each listener's name, as the daemon matches a handed socket, to its bind target. */
+public interface RestartSockets {
+    /** Why this restart would leave no daemon serving, or null: the next one refuses a `server` socket on another
+     *  address than [server], and a restart that runs inside [unit] cannot lay that socket again. */
+    public fun refusal(unit: String, server: ServerAddress?): String?
+
+    /** Whether [prepare] would stop the daemon whole, cutting every turn it runs, to hand its ports to systemd. */
+    public fun stopsDaemon(unit: String, listeners: Map<String, ListenerSocketTarget>): Boolean
+
     public fun prepare(unit: String, listeners: Map<String, ListenerSocketTarget>)
 }
 
@@ -36,7 +46,9 @@ public class ListenerSockets(
     private val units: SpliceUnits,
     private val output: TerminalOutput,
     private val cgroup: OwnCgroup = OwnCgroup {
-        Cancellables.runCatchingBestEffort { Files.readString(Path.of("/proc/self/cgroup")) }.getOrNull().orEmpty()
+        Cancellables.runCatchingBestEffort { Files.readString(Path.of("/proc/self/cgroup")) }
+            .onFailure { HandledFailures.record("lifecycle.listener_sockets.read_cgroup", it) }
+            .getOrNull().orEmpty()
     },
 ) : RestartSockets {
     /** Unit name to splice's bytes for each loopback listener's socket. */
@@ -46,14 +58,12 @@ public class ListenerSockets(
     /** Unit name to splice's bytes for each listener's socket. A listener whose name a unit name cannot carry, or
      *  whose host is not an IP literal systemd's `ListenStream=` accepts, gets none and binds its own port. */
     public fun templatesFor(listeners: Map<String, ListenerSocketTarget>): Map<String, ByteArray> {
-        val template = javaClass.getResourceAsStream(LISTENER_TEMPLATE)?.use { it.readBytes().decodeToString() }
-            ?: return emptyMap()
         val carried = listeners.filter { (name, target) ->
             CARRIED.matches(name) && target.port in PORTS && IpLiterals.parse(target.host) != null
         }
         return carried.entries.associate { (name, target) ->
             val address = if (':' in target.host) "[${target.host}]:${target.port}" else "${target.host}:${target.port}"
-            val unit = SLOT.replace(template) { if (it.value == NAME_SLOT) name else address }
+            val unit = SLOT.replace(LISTENER_TEMPLATE) { if (it.value == NAME_SLOT) name else address }
             unitName(name) to unit.encodeToByteArray()
         }
     }
@@ -65,30 +75,8 @@ public class ListenerSockets(
     override fun prepare(unit: String, listeners: Map<String, ListenerSocketTarget>) {
         if (unit != DAEMON_UNIT_NAME) return
         val wanted = templatesFor(listeners)
-        val stale = units.laid().filter(::isListenerSocket) - wanted.keys.toSet()
-        val laidAsWanted = stale.isEmpty() && wanted.all { (name, bytes) -> units.holds(name, bytes) }
-        if (laidAsWanted && wanted.keys.all(::running)) return
-        if (UNIT_CGROUP in cgroup.read()) {
-            output.line(
-                "splice: this restart runs inside $DAEMON_UNIT_NAME, so it leaves the ports to the daemon; " +
-                    "run `splice restart` from a terminal to hand them to systemd",
-            )
-            return
-        }
-        handOver(wanted, stale)
-    }
-
-    /** Stops the daemon so systemd can take its ports, retires [stale], and lays and starts each socket in [wanted]. */
-    private fun handOver(wanted: Map<String, ByteArray>, stale: List<String>) {
-        output.line(
-            "splice: handing splice's ports to systemd, so a restart's requests wait for the next daemon; " +
-                "this restart stops the daemon first",
-        )
-        // The sockets systemd holds now go before the daemon does: a request on one of them while the daemon is down
-        // would start it again on its own ports, and the sockets laid below could not take them.
-        val held = (wanted.keys + stale).filter(::running)
-        if (held.isNotEmpty()) units.systemctl(listOf("stop") + held)
-        units.systemctl(listOf("stop", DAEMON_UNIT_NAME))
+        val stale = staleSockets(wanted)
+        if (heldAsWanted(wanted, stale) || !releasePorts(wanted.keys + stale)) return
         if (stale.isNotEmpty()) {
             units.systemctl(listOf("disable") + stale)
             stale.forEach(units::remove)
@@ -106,6 +94,93 @@ public class ListenerSockets(
         }
     }
 
+    override fun refusal(unit: String, server: ServerAddress?): String? =
+        if (unit == DAEMON_UNIT_NAME && insideDaemonUnit()) movedServer(server) else null
+
+    /** [prepare]'s own decision, asked before the restart picks which compactions to wait for. */
+    override fun stopsDaemon(unit: String, listeners: Map<String, ListenerSocketTarget>): Boolean {
+        val wanted = templatesFor(listeners)
+        return unit == DAEMON_UNIT_NAME && !heldAsWanted(wanted, staleSockets(wanted)) && !insideDaemonUnit()
+    }
+
+    /** The sockets laid for listeners splice.toml no longer has. */
+    private fun staleSockets(wanted: Map<String, ByteArray>): List<String> =
+        units.laid().filter(::isListenerSocket) - wanted.keys
+
+    private fun heldAsWanted(wanted: Map<String, ByteArray>, stale: List<String>): Boolean =
+        stale.isEmpty() && wanted.all { (name, bytes) -> units.holds(name, bytes) && running(name) }
+
+    private fun insideDaemonUnit(): Boolean = UNIT_CGROUP in cgroup.read()
+
+    /** Why no daemon started on the sockets systemd holds now would serve: every boot refuses a `server` socket on an
+     *  address that is not [server]'s, by the same [ExpectedEndpoint] asked here. Null when there is no such socket. */
+    internal fun movedServer(server: ServerAddress?): String? {
+        val named = server ?: return null
+        val held = serverHost() ?: return null
+        return if (ExpectedEndpoint(named.port, named.host, allowNonLoopback = true).accepts(held)) {
+            null
+        } else {
+            "[server] listen names ${named.host}, but systemd holds the server's port on $held, so the restarted " +
+                "daemon would refuse to boot; run `splice restart` from a terminal"
+        }
+    }
+
+    /** The address of the `server` socket systemd holds as splice laid it; null when it holds none. */
+    private fun serverHost(): String? {
+        val name = unitName(ListenerNames().server)
+        val bytes = units.markedBytes(name)?.takeIf { running(name) && units.ours(name, it) } ?: return null
+        return bytes.decodeToString().lineSequence().first { it.startsWith(LISTEN_STREAM) }
+            .removePrefix(LISTEN_STREAM).substringBeforeLast(':').removeSurrounding("[", "]")
+    }
+
+    /** Only listeners systemd was actually holding for this installation are part of an upgrade's rollback. */
+    internal fun held(): Held? {
+        val active = units.laid().filter(::isListenerSocket).mapNotNull { name ->
+            val bytes = units.markedBytes(name) ?: return@mapNotNull null
+            if (running(name) && units.ours(name, bytes)) name to bytes else null
+        }.toMap()
+        return if (active.isEmpty()) null else Held(active)
+    }
+
+    internal inner class Held(private val sockets: Map<String, ByteArray>) {
+        /** A refused start can leave the sockets in service-start-limit-hit. Hand those ports back before
+         *  starting the old daemon, without laying, enabling or retiring any unit. A new override wins. */
+        fun prepare(): Boolean {
+            val down = sockets.keys.filterNot(::running)
+            if (down.isEmpty()) return false
+            val ours = sockets.filter { (name, bytes) -> units.ours(name, bytes) }.keys
+            val lost = down.intersect(ours)
+            if (lost.isEmpty() || !releasePorts(ours)) return false
+            units.systemctl(listOf("reset-failed", DAEMON_UNIT_NAME) + lost)
+            units.systemctl(listOf("start") + ours)
+            return true
+        }
+
+        /** A healthy Java process can have bound these ports itself. Check the manager after it answers. */
+        fun missing(): List<String> = sockets.filterNot { (name, bytes) ->
+            running(name) && units.ours(name, bytes)
+        }.keys.toList()
+    }
+
+    private fun releasePorts(names: Collection<String>): Boolean {
+        if (insideDaemonUnit()) {
+            output.line(
+                "splice: this restart runs inside $DAEMON_UNIT_NAME, so it leaves the ports to the daemon; " +
+                    "run `splice restart` from a terminal to hand them to systemd",
+            )
+            return false
+        }
+        output.line(
+            "splice: handing splice's ports to systemd, so a restart's requests wait for the next daemon; " +
+                "this restart stops the daemon first",
+        )
+        // Stop sockets first: a queued request could otherwise start the daemon again on its own ports.
+        val held = names.filter(::running)
+        if (held.isNotEmpty()) units.systemctl(listOf("stop") + held)
+        units.systemctl(listOf("stop", DAEMON_UNIT_NAME))
+        return true
+    }
+
     private fun running(name: String): Boolean = units.systemctl(listOf("is-active", "--quiet", name)) != null
 
     private fun unitName(listener: String): String = "$PREFIX$listener.socket"
@@ -117,7 +192,24 @@ public class ListenerSockets(
 }
 
 private const val LOOPBACK_BIND = "127.0.0.1"
-private const val LISTENER_TEMPLATE = "/splice/lifecycle/units/splice-listener.socket"
+private const val LISTEN_STREAM = "ListenStream="
+private const val LISTENER_TEMPLATE =
+    "# splice-owned unit: `splice restart` lays this file from splice.toml and replaces it whenever the port " +
+        "changes, so an\n" +
+        "# edit here does not last. A unit of the same name in ~/.config/systemd/user overrides it.\n" +
+        "[Unit]\n" +
+        "Description=Splice's @NAME@ port, held across daemon restarts so a request waits for the next daemon\n" +
+        "\n" +
+        "[Socket]\n" +
+        "# systemd holds the port, so a client that connects while the daemon restarts waits in the kernel's " +
+        "accept queue and\n" +
+        "# the next daemon answers it. The daemon finds this socket by its name, never by its position.\n" +
+        "$LISTEN_STREAM@ADDRESS@\n" +
+        "FileDescriptorName=@NAME@\n" +
+        "Service=splice.service\n" +
+        "\n" +
+        "[Install]\n" +
+        "WantedBy=sockets.target\n"
 private const val PREFIX = "splice-"
 private const val NAME_SLOT = "@NAME@"
 private val HEAD_SOCKET = Regex("splice-head-.+[.]socket")

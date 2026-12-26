@@ -46,11 +46,11 @@ import splice.core.perf.PerfKeys
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.core.usage.PlanLimit
-import splice.core.util.AsyncFileIo
 import splice.core.util.LocalTimeText
 import splice.core.util.WallClock
 import splice.dialect.responses.ReasoningSettings
-import splice.dialect.responses.failure.ResponsesReplies
+import splice.dialect.responses.ResponsesReplies
+import splice.storage.io.AsyncFileIo
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
@@ -125,7 +125,7 @@ private class LimitedHead(tmp: Path, upstreamBody: String, retryAfterSeconds: In
     val traceDir: Path = tmp.resolve("trace")
     private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
     private val trace = splice.head.syntheticTraceStore(
-        splice.core.storage.ActivityDays(traceDir, "codex", 7, WallClock { TRACE_DAY_EPOCH_MS }, ownerOnly = true),
+        splice.storage.ActivityDays(traceDir, "codex", 7, WallClock { TRACE_DAY_EPOCH_MS }, ownerOnly = true),
         "codex",
         maxBodyChars = 4096,
         now = WallClock { TRACE_DAY_EPOCH_MS },

@@ -268,6 +268,42 @@ class ResponsesWsTimingTest {
 
 class ResponsesWsPrefillRunnerTest {
     @Test
+    fun `a local correlation header reaches neither websocket frame nor handshake and prefill is not a send`() =
+        runBlocking {
+            val rig = Rig(webSocketPrefill = true) { round ->
+                if (round == 0) {
+                    val warm = """{"id":"warm","status":"completed","output":[]}"""
+                    listOf("""{"type":"response.completed","response":$warm}""")
+                } else {
+                    listOf(completed("answer"))
+                }
+            }
+            val body = """{"model":"ordinary","instructions":"guide","tools":[
+                {"type":"function","name":"lookup","parameters":{"type":"object"},"strict":false}],
+                "input":[{"role":"user","content":"task"}]}"""
+            val headers = mapOf("X-SpLiCe-Private-Future" to "private-sentinel")
+            val perf = TurnPerf { 1L }
+            val observed = mutableListOf<String>()
+            perf.lifecycle = object : splice.core.turn.TurnLifecycleObserver {
+                override fun upstream(transport: splice.core.turn.TurnTransport, status: Int?, elapsedMs: Long) {
+                    observed += "$transport:$status"
+                }
+
+                override fun completed(
+                    outcome: splice.core.turn.TurnLifecycleOutcome,
+                    usage: splice.core.turn.ObservedUsage?,
+                ) = Unit
+            }
+            val ask = rig.runner.attempt(body, meta(), headers, Credentials.Bearer("tok", "acct"), perf)
+            requireNotNull(ask).events.toList()
+            assertTrue("generate" in rig.sent.first())
+            assertTrue("previous_response_id" in rig.sent.last())
+            assertFalse("private-sentinel" in rig.sent.toString())
+            assertFalse("private-sentinel" in rig.handshakes.toString())
+            assertEquals(listOf("WS:null"), observed)
+        }
+
+    @Test
     fun `an endpoint may keep additional-tools-only warmup without warming ordinary requests`() = runBlocking {
         val bodies = listOf(
             """{"model":"ordinary","instructions":"guide","input":[{"role":"user","content":"task"}]}""",
@@ -370,6 +406,31 @@ class ResponsesWsPrefillRunnerTest {
 }
 
 class ResponsesWsRunnerProtocolTest {
+    @Test
+    fun `a request tree sends the frames and answers its text sends, chained across both`() = runTest {
+        val creds = Credentials.Bearer("tok", "acct")
+        val rigs = List(3) { Rig { round -> listOf(completed("same-$round")) } }
+        // Rig 0 sends text, rig 1 the tree, rig 2 the tree and then text, so a chain started from a tree continues
+        // from text the same way.
+        val asText = listOf(listOf(true, true), listOf(false, false), listOf(false, true))
+        val answers = rigs.mapIndexed { which, rig ->
+            listOf(BODY, BODY_COMPACT).mapIndexed { turn, body ->
+                val tree = responsesRequestJson.parseToJsonElement(body) as JsonObject
+                val round = if (asText[which][turn]) {
+                    rig.runner.attempt(body, meta(), emptyMap(), creds, null)
+                } else {
+                    rig.runner.attempt(tree, meta(), emptyMap(), creds, null)
+                }
+                checkNotNull(round).events.toList()
+            }
+        }
+        assertEquals(answers[0], answers[1])
+        assertEquals(answers[0], answers[2])
+        assertEquals(rigs[0].sent, rigs[1].sent)
+        assertEquals(rigs[0].sent, rigs[2].sent)
+        assertTrue(rigs[1].lastSentChained(), "a tree turn chains onto the tree turn before it")
+    }
+
     @Test
     fun `lite websocket requests preserve metadata and stamp the full and chained frames`() = runTest {
         val rig = Rig { round -> listOf(completed("protocol-$round")) }
@@ -767,8 +828,8 @@ class ResponsesWsRunnerTest {
     @Test
     fun `aborting one round of a conversation never touches its sibling on another socket`() = runTest {
         val rig = Rig { listOf(created("resp_1")) }
-        val first = checkNotNull(rig.accept(headers = mapOf("x-splice-probe" to "one"))) { "round one" }
-        val second = checkNotNull(rig.accept(headers = mapOf("x-splice-probe" to "two"))) { "round two" }
+        val first = checkNotNull(rig.accept(headers = mapOf("x-probe" to "one"))) { "round one" }
+        val second = checkNotNull(rig.accept(headers = mapOf("x-probe" to "two"))) { "round two" }
 
         first.abort.abort()
 

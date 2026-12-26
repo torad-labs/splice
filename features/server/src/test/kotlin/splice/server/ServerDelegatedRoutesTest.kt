@@ -21,6 +21,12 @@ import splice.core.topology.UpstreamConfig
 import splice.core.util.LogSink
 import splice.core.wire.HttpStatus
 import splice.server.ledger.LedgerRow
+import splice.server.profile.ServerMode
+import splice.server.relay.ChatBodyLimits
+import splice.server.relay.ChatEndpoint
+import splice.server.relay.HeadUpstreams
+import splice.server.relay.ProviderChat
+import splice.server.routes.ServerAnswer
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -97,7 +103,7 @@ internal class ServerDelegatedRoutesTest {
         assertEquals(0.5, billed.costUsd)
         assertEquals(11L, billed.promptTokens)
         assertEquals(3L, billed.completionTokens)
-        val audits = audit().filter { it.getValue("action").jsonPrimitive.content == "turn.delegate" }
+        val audits = delegations()
         assertEquals(3, audits.size)
         audits.forEach {
             assertEquals(ACTOR, it.getValue("actor").jsonPrimitive.content)
@@ -146,7 +152,7 @@ internal class ServerDelegatedRoutesTest {
         assertTrue(box.asked.isEmpty())
         assertTrue(door.said.isEmpty())
         assertTrue(ledger().all { it.promptTokens == 0L && it.completionTokens == 0L && it.costUsd == null })
-        assertFalse(audit().any { it.getValue("action").jsonPrimitive.content == "turn.delegate" })
+        assertTrue(delegations().isEmpty())
     }
 
     @Test
@@ -217,7 +223,8 @@ internal class ServerDelegatedRoutesTest {
 
     private fun ledger(): List<LedgerRow> = recorded("ledger.jsonl").map { Json.decodeFromString(it) }
 
-    private fun audit(): List<JsonObject> = recorded("audit.jsonl").map { Json.parseToJsonElement(it).jsonObject }
+    private fun delegations(): List<JsonObject> =
+        recorded("delegated-turns.jsonl").map { Json.parseToJsonElement(it).jsonObject }
 
     private fun recorded(file: String): List<String> =
         state.resolve("server").resolve(file).let { if (Files.exists(it)) Files.readAllLines(it) else emptyList() }

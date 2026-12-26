@@ -15,8 +15,8 @@ import splice.core.topology.ServerConfig
 import splice.core.wire.HTTPS_SCHEME
 import splice.core.wire.HTTP_SCHEME
 import splice.core.wire.HttpStatus
+import splice.http.RefusalVoice
 import splice.server.caller.ClientAddresses
-import splice.share.RefusalVoice
 
 internal class ClientInstallRoute(
     private val server: ServerConfig,
@@ -32,17 +32,41 @@ internal class ClientInstallRoute(
     suspend fun answer(call: ApplicationCall) {
         val base = server.client.downloadUrl?.trim()?.trimEnd('/')
             ?: return voice.refuse(call, HttpStatus.NOT_FOUND, "client distribution is not configured on this server")
-        val origin = reachedAt(call)
-        val versionLine = server.client.minimum?.let { "SPLICE_VERSION=${shellQuote(it)}\n" }.orEmpty()
-        val script = buildString {
-            append("#!/bin/sh\nset -eu\n")
-            append("SPLICE_RELEASE_BASE_URL=${shellQuote(base)}\n")
-            append("export SPLICE_RELEASE_BASE_URL\n")
-            append(versionLine)
-            append("curl -fsSL \"${'$'}SPLICE_RELEASE_BASE_URL/install.sh\" | sh\n")
-            append("splice remote add ${shellQuote(origin)}\n")
+        if (!base.startsWith("https://", ignoreCase = true)) {
+            return voice.refuse(call, HttpStatus.CONFLICT, "set an HTTPS client download_url before installing")
         }
-        call.respondText(script, ContentType.parse(SHELL_CONTENT_TYPE))
+        val origin = reachedAt(call)
+        val header = """
+            #!/bin/sh
+            set -eu
+            export SPLICE_RELEASE_BASE_URL=${shellQuote(base)}
+            minimum=${shellQuote(server.client.minimum.orEmpty())}
+            server=${shellQuote(origin)}
+        """.trimIndent()
+        val script = $$"""
+            # Never join through a stale PATH entry or run a partial download.
+            installer=$(curl -fsSL --proto '=https' --proto-redir '=https' "$SPLICE_RELEASE_BASE_URL/install.sh")
+            test -n "$installer" || { echo "splice: empty installer from team mirror" >&2; exit 1; }
+            printf '%s\n' "$installer" | bash
+            cli="${SPLICE_BIN_DIR:-$HOME/.local/bin}/splice"
+            installed=$("$cli" version)
+            if [ -n "$minimum" ]; then
+              perl -Mversion -e '
+                my ($installed, $minimum) = @ARGV;
+                $installed =~ s/^splice // or die "splice: unexpected version response\n";
+                die "splice: mirror supplied $installed, team requires $minimum or newer\n"
+                  if version->parse("v$installed") < version->parse("v$minimum");
+              ' "$installed" "$minimum"
+            fi
+            if [ "${SPLICE_NONINTERACTIVE:-0}" = 1 ] || { [ ! -t 1 ] && [ "${SPLICE_NONINTERACTIVE:-}" != 0 ]; }; then
+              echo "Team sign-in pending. Run:"
+              printf '"%s" login %s\n"%s" remote add %s\n' "$cli" "$server" "$cli" "$server"
+              exit 0
+            fi
+            "$cli" login "$server"
+            "$cli" remote add "$server"
+        """.trimIndent() + "\n"
+        call.respondText("$header\n$script", ContentType.parse(SHELL_CONTENT_TYPE))
     }
 
     private fun reachedAt(call: ApplicationCall): String {

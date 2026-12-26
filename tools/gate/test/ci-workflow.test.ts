@@ -2,17 +2,136 @@ import {expect,test} from 'bun:test';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {layout} from '../src/lib/repo.ts';
+import { verifyReceipts, type Receipt } from '../src/ci/plan.ts';
 const workflow=Bun.YAML.parse(readFileSync(join(layout().repoRoot,'.github/workflows/ci.yml'),'utf8')) as {jobs:Record<string,any>};
 test('the existing required context joins all worker results without advisory workflows',()=>{
- expect(workflow.jobs.gate.needs).toEqual(['plan','workers','macos']);
+ expect(workflow.jobs.gate.needs).toEqual(['plan','workers','platforms','macos']);
  expect(workflow.jobs.gate.if).toContain('!cancelled()');
  expect(workflow.jobs.workers.strategy['fail-fast']).toBe(false);
  expect(workflow.jobs.workers.needs).toBe('plan');
- expect(workflow.jobs.macos.needs).toBeUndefined();
+ expect(workflow.jobs.macos.needs).toEqual(["plan", "platforms"]);
+ expect(workflow.jobs.macos.steps.some((s: { run?: string }) => s.run === 'bun tools/gate ci worker "$WORKER"')).toBe(true);
+ expect(workflow.jobs.platforms.uses).toBe('./.github/workflows/platforms.yml');
+ expect(workflow.jobs.macos.strategy['fail-fast']).toBe(false);
+});
+test("a merge lets main's running check finish, and a pull request's new push replaces its own", () => {
+  const { concurrency } = workflow as unknown as { concurrency: Record<string, string> };
+  const cancels = (event_name: string) =>
+    new Function("github", `return ${/^\$\{\{(.*)\}\}$/.exec(concurrency["cancel-in-progress"]!)![1]}`)({ workflow: "ci", event_name });
+  expect(cancels("push")).toBe(false);
+  expect(cancels("pull_request")).toBe(true);
+});
+test("only a successful PR selection of no macOS lanes permits a skipped result", () => {
+  const check = workflow.jobs.gate.steps[0].run;
+  function passes(overrides: Record<string, string>) {
+    const env = { GITHUB_EVENT_NAME: "pull_request", PLAN: "success", WORKERS: "success",
+      PLATFORMS: "success", LANES: "[]", MACOS: "skipped", ...overrides };
+    return Bun.spawnSync(["bash", "-ec", check], { env }).exitCode === 0;
+  }
+  expect(passes({})).toBe(true);
+  expect(passes({ PLATFORMS: "failure" })).toBe(false);
+  expect(passes({ WORKERS: "failure" })).toBe(false);
+  expect(passes({ LANES: "" })).toBe(false);
+  expect(passes({ LANES: '["portable"]' })).toBe(false);
+  expect(passes({ LANES: '["packaged"]', MACOS: "failure" })).toBe(false);
+  expect(passes({ GITHUB_EVENT_NAME: "push" })).toBe(false);
+  expect(passes({ GITHUB_EVENT_NAME: "push", LANES: '["all"]', MACOS: "success" })).toBe(true);
 });
 test('verified main artifacts are retained only after receipt reconciliation',()=>{
  const steps=workflow.jobs.gate.steps as {name?:string;run?:string;uses?:string;with?:Record<string,string>}[];
  const collect=steps.findIndex(s=>s.run?.includes('ci collect'));
  const retained=steps.findIndex(s=>s.with?.name==='splice-jar');
  expect(collect).toBeGreaterThan(0);expect(retained).toBeGreaterThan(collect);
+});
+
+type Transfer = {
+  uses?: string;
+  if?: string;
+  "continue-on-error"?: boolean;
+  with?: { path: string; name?: string; pattern?: string; overwrite?: string | boolean; "merge-multiple"?: boolean; "if-no-files-found"?: string };
+};
+
+function artifact(job: string, action: "upload" | "download", path?: string) {
+  const steps: Transfer[] = workflow.jobs[job].steps;
+  const step = steps.find(s => s.uses?.startsWith(`actions/${action}-artifact@`) && (!path || s.with?.path === path));
+  if (!step?.with) throw new Error(`No ${action} for ${job} ${path ?? ""}`);
+  expect(step["continue-on-error"] ?? false).toBe(false);
+  return { condition: step.if, ...step.with };
+}
+
+test("failed-only and gate-only reruns use the producer's plan and the latest result, not the last success", () => {
+  const planUpload = artifact("plan", "upload");
+  const planDownloads = ["workers", "gate", "macos"].map(job => artifact(job, "download", ".ci"));
+  const upload = artifact("workers", "upload", ".ci/out/${{ matrix.worker }}/");
+  const download = artifact("gate", "download", ".ci/receipts");
+  expect(artifact("macos", "upload", ".ci/out/${{ matrix.worker }}/").name).toBe(upload.name);
+  expect(upload.condition).toContain("!cancelled()");
+  expect(upload["if-no-files-found"]).toBe("error");
+  expect(upload.overwrite).toBe("${{ github.run_attempt != needs.plan.outputs.attempt }}");
+  expect(download["merge-multiple"]).toBe(false);
+
+  // GitHub preserves completed job outputs while github.run_attempt advances.
+  function attempt(producer: number, current: number) {
+    const produced = (s: string) => s.replaceAll("${{ github.run_attempt }}", String(producer));
+    const render = (s: string) => s
+      .replaceAll("${{ github.run_attempt }}", String(current))
+      .replaceAll("${{ needs.plan.outputs.attempt }}", produced(workflow.jobs.plan.outputs.attempt ?? ""));
+    const plan = produced(planUpload.name!);
+    for (const input of planDownloads) expect(render(input.name!)).toBe(plan);
+    return {
+      plan,
+      receipt: (worker: string) => render(upload.name!).replaceAll("${{ matrix.worker }}", worker),
+      receipts: new Bun.Glob(render(download.pattern!)),
+    };
+  }
+
+  const first = attempt(1, 1), retry = attempt(1, 2), gate = attempt(1, 3);
+  const workers = ["source", "jvm-0"].map(id => ({ id, tasks: [`:${id}:test`], direct: [] }));
+  const plan = { workers, obligations: workers.flatMap(w => w.tasks), sharded: [], discovery: false };
+  // download-artifact lists the latest ID per name before applying the pattern.
+  const latest = new Map<string, Receipt>();
+  function publish(run: ReturnType<typeof attempt>, index: number, ok: boolean) {
+    const { id: worker, tasks, direct } = workers[index]!;
+    latest.set(run.receipt(worker), { worker, tasks, direct, ok, candidate: "sha", plan: "digest" });
+  }
+  function collect(run: ReturnType<typeof attempt>) {
+    const selected = [...latest].filter(([name]) => run.receipts.match(name)).map(([, receipt]) => receipt);
+    verifyReceipts(plan, selected, "sha", "digest");
+  }
+  publish(first, 0, true);
+  publish(first, 1, false);
+  expect(() => collect(first)).toThrow(/Failed/);
+  publish(retry, 1, true);
+  expect(() => collect(retry)).not.toThrow();
+  expect(() => collect(gate)).not.toThrow();
+
+  // Even identical SHA and digest must not let plan 1 fill in for plan 10.
+  const full = attempt(10, 10);
+  expect(full.plan).not.toBe(first.plan);
+  publish(full, 1, true);
+  expect(() => collect(full)).toThrow(/Missing/);
+  publish(full, 0, true);
+  expect(() => collect(full)).not.toThrow();
+  publish(attempt(10, 11), 0, false);
+  const afterFailure = attempt(10, 12);
+  expect(() => collect(afterFailure)).toThrow(/Failed/);
+  latest.delete(full.receipt("source")); // expired; no other plan can supply it
+  const afterExpiry = attempt(10, 13);
+  expect(() => collect(afterExpiry)).toThrow(/Missing/);
+});
+
+test("single-job static artifacts overwrite on rerun instead of colliding with 409", () => {
+  const release = Bun.YAML.parse(
+    readFileSync(join(layout().repoRoot, ".github/workflows/release.yml"), "utf8"),
+  ) as { jobs: Record<string, { steps: Transfer[] }> };
+  const findUpload = (steps: Transfer[], name: string) =>
+    steps.find(s => s.uses?.startsWith("actions/upload-artifact@") && s.with?.name === name);
+  for (const [label, steps, name] of [
+    ["ci.yml macos", workflow.jobs.macos.steps as Transfer[], "macos-proof-${{ matrix.lane }}"],
+    ["ci.yml gate", workflow.jobs.gate.steps as Transfer[], "splice-jar"],
+    ["release.yml build", release.jobs.build!.steps, "accepted-release"],
+  ] as const) {
+    const step = findUpload(steps, name);
+    expect(step?.with?.overwrite, `${label} ${name}`).toBe(true);
+  }
 });

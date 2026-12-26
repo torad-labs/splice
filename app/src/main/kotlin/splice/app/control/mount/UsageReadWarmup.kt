@@ -64,7 +64,11 @@ internal class UsageReadWarmup(
         startedMs = clock()
         heads.all().forEach { prepare(it, null) }
         scope.launch(io) {
-            while (ticker.awaitTick(KEEP_WARM_MS)) heads.all().forEach { keepWarm(it) }
+            while (ticker.awaitTick(KEEP_WARM_MS)) {
+                Cancellables.runCatchingBestEffort { heads.all().forEach { keepWarm(it) } }.onFailure { failure ->
+                    HandledFailures.record("usage_read_warmup.tick", failure)
+                }
+            }
         }
     }
 

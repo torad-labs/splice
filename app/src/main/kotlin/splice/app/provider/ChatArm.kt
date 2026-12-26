@@ -7,33 +7,38 @@
 package splice.app.provider
 
 import kotlinx.coroutines.CoroutineScope
-import splice.app.provider.local.JdkLocalHttp
-import splice.app.provider.local.LocalProbeInputs
-import splice.app.provider.local.LocalRowsCheck
-import splice.app.provider.local.RuntimeSlotCount
-import splice.app.provider.local.SlotTables
 import splice.app.server.DaemonChatServer
-import splice.app.server.NativeChatProvider
-import splice.app.server.PoolReadiness
-import splice.app.server.UpstreamPools
+import splice.auth.ProviderAccounts
+import splice.auth.Wired
+import splice.auth.WiredAccounts
+import splice.auth.WiredAccountsRead
 import splice.core.auth.Credentials
 import splice.core.topology.AuthKind
 import splice.core.topology.ProviderConfig
+import splice.core.topology.ServingSelection
 import splice.core.util.LogSink
+import splice.diagnostics.probe.LocalProbeInputs
+import splice.diagnostics.probe.LocalRowsCheck
+import splice.diagnostics.probe.RuntimeSlotCount
+import splice.diagnostics.probe.SlotTables
 import splice.dialect.chat.ChatReadinessProbe
+import splice.dialect.chat.OpenAiChatProvider
 import splice.dialect.chat.SlotAffinity
 import splice.oauth.grok.GrokRefresh
-import splice.provider.openai.ApiKeyAuthProvider
-import splice.provider.openai.ChatPoolModels
-import splice.provider.openai.OpenAiChatProvider
-import splice.server.ChatBodyLimits
-import splice.server.ChatEndpoint
+import splice.server.pool.NativeChatProvider
+import splice.server.pool.PoolReadiness
+import splice.server.pool.UpstreamPools
+import splice.server.relay.ChatBodyLimits
+import splice.server.relay.ChatEndpoint
 import splice.topology.TopologyLoader
+import splice.upstream.ChatPoolModels
 import splice.upstream.Provider
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
+import splice.upstream.credentials.ApiKeyAuthProvider
 import splice.upstream.failure.Replies
+import splice.upstream.transport.JdkLocalHttp
 import java.nio.file.Paths
 
 internal class ChatArm(
@@ -56,19 +61,23 @@ internal class ChatArm(
     internal fun chatProvider(ctx: ProviderBuild, label: String): Wired {
         val key = ctx.key
         val providerCfg = ctx.providerCfg
-        val accounts = if (providerCfg.auth.kind == GROK_OAUTH) {
+        val accountSource = if (providerCfg.auth.kind == GROK_OAUTH) {
             val primaryPath = Paths.get(
                 TopologyLoader.expandHome(providerCfg.auth.loginFile ?: AuthKind.GrokOAuth.authFile),
             )
-            grokAccounts.accounts(ctx, primaryPath)
+            ProviderAccounts(
+                grokAccounts.accounts(ctx, primaryPath),
+                WiredAccountsRead { grokAccounts.accounts(ctx, primaryPath) },
+            )
         } else {
-            emptyList()
+            null
         }
+        val accounts = accountSource?.current().orEmpty()
         val auth = accounts.takeIf { it.isNotEmpty() }
             ?.let(WiredAccounts::providerAccount)
             ?.auth
             ?: KeyAuth().of(ctx)
-        if (providerCfg.isLocal) refuseContradictedRows(ctx)
+        if (providerCfg.isLocal) reportLocalRuntime(ctx)
         // A provider that is several servers: its turns go where its pool says, and each server's health check carries
         // what a turn carries (the provider's headers and its key as it stands at the check). A completion probe
         // (`[server.probe]`) asks this dialect's minimal completion, with the login a turn sends.
@@ -99,8 +108,8 @@ internal class ChatArm(
         val configured = providerCfg.staticHeaders.takeIf { it.isNotEmpty() }
             ?.let { StaticChatHeaders(provider, it) }
             ?: provider
-        if (ctx.head.servedByGateway) registerNativeChat(ctx, ready)
-        return Wired(configured, auth, accounts)
+        if (ctx.head is ServingSelection.Gateway) registerNativeChat(ctx, ready)
+        return Wired(configured, auth, accounts, accountSource = accountSource)
     }
 
     private fun poolModels(ctx: ProviderBuild): ChatPoolModels? {
@@ -136,10 +145,10 @@ internal class ChatArm(
         return slotTables.forRuntime(ctx.key, ctx.providerCfg.baseUrl, bearer, http)
     }
 
-    /** v0.4.0 (FEATURES.md §10): a local runtime that is UP and contradicts the row refuses the
-     *  head with the runtime's own words; a runtime that is down boots as today (per-turn errors),
-     *  because refusing every head whose runtime is not yet started would be below the status quo. */
-    private fun refuseContradictedRows(ctx: ProviderBuild) {
+    /** A local runtime's transient state (down, unlisted, smaller `--max-model-len`, or another model
+     *  currently loaded) is logged, never thrown: the provider still boots, and declared windows are
+     *  capped to what the runtime actually serves. */
+    private fun reportLocalRuntime(ctx: ProviderBuild) {
         val key = ctx.key
         val providerCfg = ctx.providerCfg
         when (val found = ctx.roster.localRows ?: LocalRowsCheck.Down) {
@@ -154,13 +163,13 @@ internal class ChatArm(
             is LocalRowsCheck.Checked -> {
                 val runtime = found.runtime
                 if (found.refused.isNotEmpty()) {
-                    val refusal = "local runtime ${runtime.kind.label} at ${providerCfg.baseUrl} refuses " +
-                        found.refused.joinToString("; ") { "'${it.id}': ${it.reason}" } +
-                        " (fix the row, or set local = false on the provider to skip this check)"
-                    // The boot reports a failed build by its fixed text (SafeFailureText withholds an
-                    // IllegalStateException's message), so the runtime's own words go to the log here.
-                    log("[$key] $refusal\n")
-                    error(refusal)
+                    val details = found.refused.joinToString("; ") { "'${it.id}': ${it.reason}" }
+                    log(
+                        "[$key] local runtime ${runtime.kind.label} at ${providerCfg.baseUrl} differs from " +
+                            "declared rows ($details); booting anyway and capping context windows to what " +
+                            "the runtime serves\n",
+                    )
+                    return
                 }
                 val version = runtime.version?.let { " $it" }.orEmpty()
                 log("[$key] local runtime ${runtime.kind.label}$version: ${found.rows.size} row(s) validated\n")

@@ -10,7 +10,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import splice.core.config.KnobWords
-import splice.share.StateFile
+import splice.storage.io.FileStateFile
 import java.nio.file.Path
 
 /** One budget: whose it is ([scope] and [name]), its limits (null: none that long), and its [action]. */
@@ -31,7 +31,7 @@ internal class BudgetBook(
     file: Path,
     private val io: CoroutineDispatcher,
 ) {
-    private val store = StateFile(file, BudgetsFile.serializer())
+    private val store = FileStateFile(file, BudgetsFile.serializer())
     private val mutation = Mutex()
     private var sealed = false
 
@@ -58,6 +58,15 @@ internal class BudgetBook(
         withContext(io) { store.write(BudgetsFile(next)) }
         budgets = next
         setting
+    }
+
+    /** Forgets the budget [setting]; false when this worker has retired. */
+    suspend fun remove(setting: BudgetSetting): Boolean = mutation.withLock {
+        if (sealed) return@withLock false
+        val next = budgets.filterNot { same(it, setting) }
+        withContext(io) { store.write(BudgetsFile(next)) }
+        budgets = next
+        true
     }
 
     private fun same(a: BudgetSetting, b: BudgetSetting): Boolean = a.scope == b.scope && a.name == b.name

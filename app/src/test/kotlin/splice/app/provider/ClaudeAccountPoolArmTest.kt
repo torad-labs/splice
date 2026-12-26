@@ -12,10 +12,9 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.auth.Wired
 import splice.core.auth.ClientAuthProvider
 import splice.core.auth.Credentials
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.topology.AuthConfig
@@ -25,6 +24,8 @@ import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.turn.WatchdogBudget
 import splice.core.util.LogSink
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds

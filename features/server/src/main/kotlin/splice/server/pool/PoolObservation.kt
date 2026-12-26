@@ -1,6 +1,5 @@
 package splice.server.pool
 
-import kotlinx.serialization.json.JsonObject
 import splice.core.pool.UpstreamCandidates
 import splice.core.pool.UpstreamProbeState
 
@@ -30,5 +29,5 @@ internal data class PoolReadinessEvidence(val snapshot: PoolObservation, val mod
 /** Null means unknown, not an upstream answer with no models. */
 public data class PoolMemberObservation(val probe: UpstreamProbeState, val models: List<PoolModelRow>?)
 
-/** The accepted ID and the original public fields the upstream listed for it. */
-public data class PoolModelRow(val id: String, val fields: JsonObject)
+/** An accepted model ID that a checked-healthy pool member currently lists. */
+public data class PoolModelRow(val id: String)

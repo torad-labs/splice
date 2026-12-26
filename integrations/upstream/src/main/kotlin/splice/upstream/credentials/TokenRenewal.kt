@@ -12,18 +12,18 @@ package splice.upstream.credentials
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import splice.core.auth.CredentialFileDigest
-import splice.core.auth.CredentialFileIdentity
 import splice.core.auth.Credentials
-import splice.core.auth.INVALID_GRANT_REASON
-import splice.core.auth.InvalidGrantLatch
 import splice.core.auth.LoginAnswer
+import splice.core.auth.RefreshAttempt
 import splice.core.auth.RefreshOutcome
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.StateMemory
 import splice.core.util.WallClock
+import splice.storage.auth.CredentialFileDigest
+import splice.storage.auth.CredentialFileIdentity
+import splice.storage.auth.InvalidGrantLatch
 import splice.upstream.retry.SingleFlight
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -36,6 +36,10 @@ import java.nio.file.Path
  *  lock: the one a lookup held when it saw a renewal was due, or, for a 401, the one the refused request sent. */
 public fun interface RenewalStage {
     public suspend fun renew(prior: String?): RefreshOutcome
+}
+
+public fun interface RenewalLockFailure {
+    public fun onFailure(failure: Throwable)
 }
 
 /** The token a provider read from its credential file now, and when it expires (null: no expiry is known). */
@@ -53,10 +57,12 @@ public class TokenRenewal(
     private val log: LogSink,
     prefetchScope: CoroutineScope?,
     private val stage: RenewalStage,
+    private val retained: RetainedCredentialWrite = RetainedCredentialWrite(authPath, tag, log),
+    private val probeFile: Boolean = true,
+    private val lockFailure: RenewalLockFailure? = null,
 ) {
     private val flight = SingleFlight<RefreshOutcome>()
     private val background = prefetchScope?.let { BackgroundCredentialRefresh(it, tag, log) }
-    private val retained = RetainedCredentialWrite(authPath, tag, log)
     private val statFailures = StateMemory()
 
     /** G15: a confirmed invalid_grant against this exact file state is not posted again; a new file state lifts it. */
@@ -171,12 +177,16 @@ public class TokenRenewal(
     // folder, a lock file another user owns, no file descriptors left) is a local read failure with its own line,
     // never a throw that the turn would report as the upstream resetting the connection.
     private suspend fun renewed(seen: String?): RefreshOutcome {
-        val statFailure = Cancellables.runCatchingCancellable { Files.getLastModifiedTime(authPath) }.exceptionOrNull()
-        if (statFailure != null) {
-            val absent = statFailure is NoSuchFileException && !Files.exists(authPath, LinkOption.NOFOLLOW_LINKS)
-            return if (absent) RefreshOutcome.NoCredentialsFile else RefreshOutcome.ReadFailed(statFailure)
+        if (probeFile) {
+            val statFailure = Cancellables.runCatchingCancellable {
+                Files.getLastModifiedTime(authPath)
+            }.exceptionOrNull()
+            if (statFailure != null) {
+                val absent = statFailure is NoSuchFileException && !Files.exists(authPath, LinkOption.NOFOLLOW_LINKS)
+                return if (absent) RefreshOutcome.NoCredentialsFile else RefreshOutcome.ReadFailed(statFailure)
+            }
+            if (latch.isLatched(identity())) return RefreshAttempt.InvalidGrant().rejection
         }
-        if (latch.isLatched(identity())) return RefreshOutcome.Rejected(INVALID_GRANT_REASON)
         return Cancellables.runCatchingCancellable {
             // AUTH-002: the daemon log hears the lock's contention and its bounded unlocked degrade.
             CredentialLock.withLock(authPath, log = log) {
@@ -184,7 +194,10 @@ public class TokenRenewal(
                 val read = identity()
                 stage.renew(seen).also { latchRefusal(it, read) }
             }
-        }.getOrElse { RefreshOutcome.ReadFailed(it) }
+        }.getOrElse { failure ->
+            lockFailure?.onFailure(failure)
+            RefreshOutcome.ReadFailed(failure)
+        }
     }
 
     /** G15, keyed on the state whose refresh token was refused (Nov 10, 2026). The latch used to take the file's
@@ -193,7 +206,7 @@ public class TokenRenewal(
      *  stage found it, under the lock, and the latch is set only when the file still stands so after the refusal: a
      *  file that moved meanwhile holds a pair this refusal says nothing about, so nothing is latched against it. */
     private fun latchRefusal(outcome: RefreshOutcome, read: CredentialFileIdentity?) {
-        if (outcome !is RefreshOutcome.Rejected || outcome.reason != INVALID_GRANT_REASON) return
+        if (outcome !is RefreshOutcome.Rejected || outcome.kind != RefreshOutcome.Rejected.Kind.INVALID_GRANT) return
         if (read != null && identity() == read) latch.latch(read)
     }
 

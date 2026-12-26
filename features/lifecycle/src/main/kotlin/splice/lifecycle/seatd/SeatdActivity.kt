@@ -1,6 +1,10 @@
 package splice.lifecycle.seatd
 
 import splice.core.util.HandledFailures
+import splice.storage.process.ProcessOutcome
+import splice.storage.process.ProcessRequest
+import splice.storage.process.ProcessRunner
+import splice.storage.process.ProcessStderr
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -13,9 +17,13 @@ private const val SEATD_LSOF_SECONDS = 5L
 internal enum class SeatdUse { IN_USE, UNUSED, UNKNOWN }
 
 /** Look for a running executable, not an open launcher script or the current pin. */
-internal class SeatdActivity(private val platform: SeatdPlatform, private val root: Path) {
+internal class SeatdActivity(
+    private val platform: SeatdPlatform,
+    private val root: Path,
+    private val runner: ProcessRunner = ProcessRunner(),
+) {
     private val linuxExecutables: List<LinuxExecutable> by lazy {
-        Files.list(Path.of("/proc")).use { entries ->
+        Files.list(platform.procRoot).use { entries ->
             entries.iterator().asSequence()
                 .filter { it.fileName.toString().toLongOrNull() != null }
                 .mapNotNull(::executable)
@@ -54,25 +62,23 @@ internal class SeatdActivity(private val platform: SeatdPlatform, private val ro
         false
     }
 
-    private fun macUse(dir: Path): SeatdUse = try {
-        val probe = ProcessBuilder("/usr/sbin/lsof", "-nP", "-a", "-d", "txt", "-t", "+D", dir.toString())
-            .redirectErrorStream(true).start()
-        try {
-            macResult(probe)
-        } finally {
-            if (probe.isAlive) probe.destroyForcibly()
-        }
-    } catch (failure: IOException) {
-        HandledFailures.record("seatd_activity.mac_lsof", failure)
-        SeatdUse.UNKNOWN
-    }
-
-    private fun macResult(probe: Process): SeatdUse = probe.inputStream.use { output ->
-        when {
-            !probe.waitFor(SEATD_LSOF_SECONDS, TimeUnit.SECONDS) -> SeatdUse.UNKNOWN
-            probe.exitValue() == 0 -> SeatdUse.IN_USE
-            probe.exitValue() == 1 && output.read() == -1 -> SeatdUse.UNUSED
-            else -> SeatdUse.UNKNOWN
+    private fun macUse(dir: Path): SeatdUse {
+        val request = ProcessRequest(
+            command = listOf("/usr/sbin/lsof", "-nP", "-a", "-d", "txt", "-t", "+D", dir.toString()),
+            timeoutMs = TimeUnit.SECONDS.toMillis(SEATD_LSOF_SECONDS),
+            stderr = ProcessStderr.MERGE_INTO_STDOUT,
+        )
+        return when (val outcome = runner.run(request)) {
+            is ProcessOutcome.Exited -> when {
+                outcome.code == 0 -> SeatdUse.IN_USE
+                outcome.code == 1 && outcome.stdout.isEmpty() -> SeatdUse.UNUSED
+                else -> SeatdUse.UNKNOWN
+            }
+            is ProcessOutcome.TimedOut -> SeatdUse.UNKNOWN
+            is ProcessOutcome.Failed -> {
+                HandledFailures.record("seatd_activity.mac_lsof", outcome.cause)
+                SeatdUse.UNKNOWN
+            }
         }
     }
 

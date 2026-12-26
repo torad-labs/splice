@@ -21,9 +21,9 @@ import splice.core.server.SERVER_ROOT
 import splice.core.topology.ServerClient
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
-import splice.server.ServerKey
-import splice.share.CappedBodies
-import splice.share.RefusalVoice
+import splice.http.CappedBodies
+import splice.http.RefusalVoice
+import splice.server.profile.ServerKey
 import java.util.concurrent.ConcurrentHashMap
 
 internal class ClientCheckins(private val client: ServerClient, private val voice: RefusalVoice) {

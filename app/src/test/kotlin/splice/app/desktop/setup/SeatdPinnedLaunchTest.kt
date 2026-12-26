@@ -7,14 +7,18 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.desktop.record.DesktopRecords
 import splice.client.desktop.DesktopAppConfig
-import splice.core.install.seatdPipePinDocument
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
+import splice.desktop.record.DesktopRecords
+import splice.desktop.setup.DesktopAppLibrary
+import splice.desktop.setup.DesktopAppMode
+import splice.desktop.setup.DesktopPrograms
+import splice.desktop.testing.DesktopFixtures
 import splice.launch.install.GeminiShim
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.lifecycle.seatd.SeatdRehearsal
+import splice.storage.install.seatdPipePinDocument
 import java.io.BufferedReader
 import java.io.File
 import java.net.InetSocketAddress
@@ -48,12 +52,12 @@ class SeatdPinnedLaunchTest(@param:TempDir private val home: Path) {
             val report = running.inputStream.bufferedReader()
             assertEquals("2.3.4:--program", report.readLine())
             boot("2.4.0")
-            assertEquals("claude:gemini-model", desktop()) // The old binary is still there but not selected.
+            assertEquals("2.3.4:--program", desktop()) // The old pipe stays in use until aftercare.
             assertEquals("claude:gemini-model", run(shim, "gemini-model"))
 
             companion("2.4.0") // Aftercare makes precisely the already-laid path executable.
             assertEquals("2.4.0:--program", desktop())
-            assertEquals("2.4.0:--acp", run(shim, "gemini-model"))
+            assertEquals("2.4.0:--agy", run(shim, "gemini-model"))
             running.outputStream.close()
             assertEquals("still:2.3.4", report.readLine())
             assertEquals(0, running.waitFor())
@@ -103,7 +107,6 @@ class SeatdPinnedLaunchTest(@param:TempDir private val home: Path) {
                 assertTrue("ATOMIC_ACTIVATION_FAILED" in line, line)
                 assertTrue("The existing installation was not changed" in line, line)
                 assertTrue("directory-exchange library could not be loaded" in line, line)
-                assertTrue("splice setup --update" in line, line)
             }
             assertEquals(2, missing.size, missing.toString())
             for (line in missing) {
@@ -393,7 +396,9 @@ object SeatdAttemptsFixture {
 object SeatdSuccessiveFixture {
     @JvmStatic
     fun main(args: Array<String>) {
-        val installer = SeatdInstaller()
+        // No other companion is running in this rehearsal. The host may have hidden seatd processes.
+        val proc = Files.createDirectory(Path.of(args.first()).resolveSibling("proc"))
+        val installer = SeatdRehearsal(EnvReader(System::getenv)).pinnedInstaller(proc)
         val go = System.`in`.bufferedReader()
         for (pin in args) {
             System.setProperty("splice.seatdPinFile", pin)
@@ -419,7 +424,7 @@ object SeatdBootFixture {
         val env = EnvReader { vars[it] }
         val records = DesktopRecords(state.resolve("desktop.json")) {}
         val app = DesktopAppMode(records, DesktopAppLibrary(DesktopAppConfig(env)), DesktopPrograms(state, env))
-        DesktopManagedPolicy.within(home.resolve("managed-settings.json")) {
+        DesktopFixtures.within(home.resolve("managed-settings.json")) {
             val door = "http://127.0.0.1:4567/door"
             if (records.get().appId == null) app.putIn(door) else app.refreshed(door)
         }

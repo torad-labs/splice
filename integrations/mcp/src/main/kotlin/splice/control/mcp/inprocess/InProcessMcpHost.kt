@@ -1,7 +1,5 @@
 // NEW: modes-mcp (Nov 21, 2026) — the MCP protocol for a server answered in process (InProcessMcp.kt). One POST is
-// one JSON-RPC message answered at once: there is no child to forward to, no id to remap and nothing a client's session
-// has to be remembered for, so any `Mcp-Session-Id` is taken as it comes (McpHost.kt, V4-148: a client told its
-// session is unknown stops using the server for the rest of its life).
+// one JSON-RPC message and its reply. The server receives the transport's session header, not a launch identity.
 package splice.control.mcp.inprocess
 
 import kotlinx.serialization.json.JsonArray
@@ -12,11 +10,15 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.control.mcp.JsonRpcCodec
 import splice.control.mcp.McpReply
+import splice.control.mcp.McpToolSurface
 import splice.control.mcp.RpcKind
 import splice.core.GATEWAY_VERSION
+import splice.core.turn.ActiveToolSurface
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
-import java.util.UUID
+
+// why: JSON-RPC internal error when a known resource cannot be read.
+private const val RPC_RESOURCE_FAILURE = -32603
 
 // why: JSON-RPC 2.0's code for a body that is not a request object.
 private const val RPC_NOT_A_REQUEST = -32600
@@ -31,7 +33,10 @@ private const val RPC_BAD_PARAMS = -32602
 private const val RPC_NO_SUCH_RESOURCE = -32002
 
 /** Answers a client's POST for a server [servers] holds, and nothing for a name it does not hold. */
-public class InProcessMcpHost(private val servers: InProcessMcp) {
+public class InProcessMcpHost(
+    private val activeSurface: ActiveToolSurface? = null,
+    private val servers: InProcessMcp,
+) {
     private val codec = JsonRpcCodec()
 
     // the protocol revisions spoken here, newest first: a client that asks for one of them gets it back
@@ -44,12 +49,16 @@ public class InProcessMcpHost(private val servers: InProcessMcp) {
     /** The reply to one POSTed [body] for [name], or null when no server of that name is answered here for [head].
      *  [caller] is who the client's entry says it is, null when it says nothing. */
     public suspend fun post(name: String, sessionId: String?, body: String, head: String?, caller: String?): McpReply? {
+        servers.prepare(name, head, caller)
         val server = servers.server(name, head, caller) ?: return null
         val read = server.readDocument(body)
         val message = (if (read == null) codec.parse(body) else read.message)
             ?: return refusal(JsonPrimitive(0), RPC_NOT_A_REQUEST, "not a JSON-RPC object")
         return when (codec.kind(message)) {
-            RpcKind.REQUEST -> answer(Asked(name, server, sessionId), message)
+            RpcKind.REQUEST -> {
+                val gate = activeSurface?.let { McpToolSurface(name, it) }
+                answer(Asked(name, server, sessionId, gate), message)
+            }
             // a notification (initialized, cancelled) or a response to nothing asked: taken, and nothing to say back
             RpcKind.NOTIFICATION, RpcKind.RESPONSE -> McpReply(HttpStatus.ACCEPTED, null)
             RpcKind.INVALID -> refusal(message["id"] ?: JsonPrimitive(0), RPC_NOT_A_REQUEST, "invalid JSON-RPC")
@@ -57,26 +66,34 @@ public class InProcessMcpHost(private val servers: InProcessMcp) {
     }
 
     /** Who is asked: the server's name, the server, and the client's session. */
-    private data class Asked(val name: String, val server: InProcessMcpServer, val session: String?)
+    private data class Asked(
+        val name: String,
+        val server: InProcessMcpServer,
+        val session: String?,
+        val gate: McpToolSurface?,
+    )
 
     private suspend fun answer(asked: Asked, message: JsonObject): McpReply {
         val id = message.getValue("id")
         val params = message["params"] as? JsonObject ?: JsonObject(emptyMap())
         return when (val method = codec.method(message)) {
-            "initialize" -> ok(id, initialized(asked, params), asked.session ?: UUID.randomUUID().toString())
+            "initialize" -> ok(id, initialized(asked, params), asked.server.initializeSession(asked.session))
             "ping" -> ok(id, buildJsonObject {})
-            "tools/list" -> ok(id, buildJsonObject { put("tools", asked.server.tools()) })
-            "tools/call" -> called(asked, id, params)
-            else -> resource(asked.server, id, params, method)
+            "tools/list" -> {
+                val tools = asked.server.tools()
+                ok(id, buildJsonObject { put("tools", asked.gate?.visible(tools) ?: tools) })
+            }
+            "tools/call" -> asked.gate?.refusal(codec, id, params["name"]) ?: called(asked, id, params)
+            else -> resource(asked, id, params, method)
         }
     }
 
     /** The resource methods, and the refusal of a method this host does not speak. */
-    private fun resource(server: InProcessMcpServer, id: JsonElement, params: JsonObject, method: String): McpReply =
+    private suspend fun resource(asked: Asked, id: JsonElement, params: JsonObject, method: String): McpReply =
         when (method) {
-            "resources/list" -> ok(id, buildJsonObject { put("resources", server.resources()) })
+            "resources/list" -> ok(id, buildJsonObject { put("resources", asked.server.resources()) })
             "resources/templates/list" -> ok(id, buildJsonObject { put("resourceTemplates", JsonArray(emptyList())) })
-            "resources/read" -> read(server, id, params)
+            "resources/read" -> read(asked, id, params)
             else -> failed(id, RPC_NO_SUCH_METHOD, "Method not found: $method")
         }
 
@@ -104,14 +121,20 @@ public class InProcessMcpHost(private val servers: InProcessMcp) {
         val tool = JsonScalars.str(params, "name")
         val known = asked.server.tools().any { JsonScalars.str(it as? JsonObject ?: return@any false, "name") == tool }
         if (tool == null || !known) return failed(id, RPC_BAD_PARAMS, "Unknown tool: ${tool.orEmpty()}")
-        val arguments = params["arguments"] as? JsonObject ?: JsonObject(emptyMap())
+        val arguments = params["arguments"] ?: JsonObject(emptyMap())
+        if (arguments !is JsonObject) return failed(id, RPC_BAD_PARAMS, "Tool arguments must be an object")
         return ok(id, asked.server.call(tool, arguments, asked.session))
     }
 
-    private fun read(server: InProcessMcpServer, id: JsonElement, params: JsonObject): McpReply {
+    private suspend fun read(asked: Asked, id: JsonElement, params: JsonObject): McpReply {
         val uri = JsonScalars.str(params, "uri") ?: return failed(id, RPC_BAD_PARAMS, "resources/read names no uri")
-        val contents = server.read(uri) ?: return failed(id, RPC_NO_SUCH_RESOURCE, "Resource not found: $uri")
-        return ok(id, buildJsonObject { put("contents", contents) })
+        return try {
+            val contents = asked.server.read(uri, asked.session)
+                ?: return failed(id, RPC_NO_SUCH_RESOURCE, "Resource not found: $uri")
+            ok(id, buildJsonObject { put("contents", contents) })
+        } catch (failure: InProcessMcpServer.ReadFailure) {
+            failed(id, RPC_RESOURCE_FAILURE, failure.message.orEmpty())
+        }
     }
 
     private fun ok(id: JsonElement, result: JsonObject, session: String? = null): McpReply =

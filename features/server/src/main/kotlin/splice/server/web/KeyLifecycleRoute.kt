@@ -15,13 +15,15 @@ import kotlinx.serialization.json.Json
 import splice.core.server.SERVER_ROOT
 import splice.core.topology.identity.ServerOwnerIds
 import splice.core.wire.HttpStatus
+import splice.http.RefusalVoice
 import splice.http.SseChannelResponse
-import splice.server.ServerKeys
+import splice.http.SseFrameFormat
+import splice.http.SseFraming
 import splice.server.caller.AdminAccess
 import splice.server.caller.KeyAdmission
 import splice.server.keys.KeyRevocations
 import splice.server.load.DrainGate
-import splice.share.RefusalVoice
+import splice.server.profile.ServerKeys
 
 /** Authenticated read routes; dispatch before the consuming key gate. The feed never promises historical replay. */
 internal class KeyLifecycleRoute(
@@ -68,17 +70,19 @@ internal class KeyLifecycleRoute(
 }
 
 private class KeyRevocationStream(private val credentials: KeyAdmission, private val access: AdminAccess) {
+    private val framing = SseFrameFormat()
+
     suspend fun send(call: ApplicationCall, opened: KeyRevocations.Subscription, out: ByteWriteChannel) {
         if (!allowed(call)) return
-        write(out, "event: resync\ndata: {}\n\n")
+        write(out, framing.event("resync", "{}"))
         while (true) {
             val received = withTimeoutOrNull(REVOCATION_HEARTBEAT_MS) { opened.changes.receiveCatching() }
             if (received?.isClosed == true || !allowed(call)) break
             val change = received?.getOrNull()
             val frame = if (change == null) {
-                ": keepalive\n\n"
+                SseFraming.KEEPALIVE_COMMENT
             } else {
-                "event: revoke\ndata: ${Json.encodeToString(change)}\n\n"
+                framing.event("revoke", Json.encodeToString(change))
             }
             write(out, frame)
         }

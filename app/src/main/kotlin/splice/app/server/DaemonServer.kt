@@ -11,20 +11,25 @@ import kotlinx.coroutines.sync.withLock
 import splice.app.control.ManagedHead
 import splice.app.control.ServerLifecycleOutcome
 import splice.app.control.ServerModeSource
-import splice.core.config.ConfigService
-import splice.core.config.TurnKey
 import splice.core.server.ServedTurnBoard
 import splice.core.server.ServerModRoutes
 import splice.core.server.UpstreamStateReading
 import splice.core.topology.ServerAddress
+import splice.core.topology.ServerConfig
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.http.listen.AdoptedBootstrap
+import splice.observability.export.TelemetryExportConfig
 import splice.observability.served.ServedMetricsExport
-import splice.server.ServerMode
-import splice.server.TeamGateway
+import splice.server.pool.UpstreamDirectoryPoll
+import splice.server.pool.UpstreamPools
+import splice.server.pool.UpstreamStatePoll
+import splice.server.profile.ServerMode
+import splice.server.relay.TeamGateway
+import splice.storage.config.ConfigService
+import splice.storage.config.TurnKey
 import java.nio.file.Path
 
 internal class DaemonServer(
@@ -38,9 +43,14 @@ internal class DaemonServer(
     private val configDir: Path,
     /** The pools of the providers that list upstreams (F4), as the heads' providers hold them. */
     private val pools: UpstreamPools,
+    private val policyResolver: splice.modeshost.ModePolicyResolver? = null,
+    private val lifecycleSource: splice.modeshost.ModeLifecycleSource? = null,
 ) : ServerModeSource {
     private val lifecycleLock = Mutex()
     private val binding = DaemonServerBinding(config, turnKey, log, stateDir, configDir, pools)
+
+    /** `[server]` as the daemon booted with it: the pools and their checks are made from it once, before any head. */
+    private val booted = topology.server
 
     @Volatile
     private var currentTopology: Topology = topology
@@ -93,7 +103,7 @@ internal class DaemonServer(
         mods: ServerModRoutes? = null,
         adopted: AdoptedBootstrap? = null,
     ) {
-        val captured = ServerAttachments(heads, served, gateway, mods)
+        val captured = ServerAttachments(heads, served, gateway, mods, policyResolver, lifecycleSource)
         attachments = captured
         val address = currentTopology.server.address ?: return
         if (adopted != null) adoptedListener = AdoptedListener(address, adopted)
@@ -127,15 +137,19 @@ internal class DaemonServer(
                 pools.capEach(topology.server.limits.inflightPerUpstream)
                 val inherited = adoptedListener?.takeIf { it.address == topology.server.address }?.bootstrap
                 val failure = bind(topology, attached, adopted = inherited)
+                val stale = failure == null && atBootOnly(topology.server) != atBootOnly(booted)
                 ServerLifecycleOutcome(
                     started = failure == null,
                     running = running != null,
-                    restartRequired = false,
-                    reason = failure,
+                    restartRequired = stale,
+                    reason = failure ?: PROBE_RESTART_REASON.takeIf { stale },
                 )
             }
         }
     }
+
+    /** What of [server] is read only as the daemon boots: the probe, and which providers a directory backs. */
+    private fun atBootOnly(server: ServerConfig) = server.probe to server.upstreams.keys
 
     override suspend fun stopLive(): ServerLifecycleOutcome = lifecycleLock.withLock {
         if (running == null) {
@@ -179,9 +193,9 @@ internal class DaemonServer(
     private fun bind(topology: Topology, attached: ServerAttachments, adopted: AdoptedBootstrap?): String? {
         val address = topology.server.address ?: return NO_LISTEN_REASON
         val poll = topology.server.state?.let { UpstreamStatePoll(it, configDir) }
-        val directoryPolls = topology.server.upstreams.map { (provider, source) ->
-            UpstreamDirectoryPoll(provider, source, configDir, pools, log)
-        }
+        // The directory of a provider that is off is not asked for.
+        val directoryPolls = topology.server.upstreams.filterKeys { it in topology.providers }
+            .map { (provider, source) -> UpstreamDirectoryPoll(provider, source, configDir, pools, log) }
         return Cancellables.runCatchingBestEffort {
             binding.open(topology, address, attached, adopted, poll)
         }.fold(
@@ -190,7 +204,7 @@ internal class DaemonServer(
                 directories = directoryPolls.also { list -> list.forEach { it.open() } }
                 running = mode
                 down = ""
-                metricsExport = ServedMetricsExport(config.getConfig().perfExportConfig(), mode.metrics, log)
+                metricsExport = ServedMetricsExport(TelemetryExportConfig(config.getConfig()).read(), mode.metrics, log)
                 null
             },
             onFailure = { failure ->
@@ -220,5 +234,7 @@ private data class AdoptedListener(val address: ServerAddress, val bootstrap: Ad
 private const val NO_SERVER = "this daemon runs no server: splice.toml has no [server]"
 private const val STOPPED_REASON = "server mode is stopped"
 private const val NO_LISTEN_REASON = "splice.toml has no [server] listen address configured"
+private const val PROBE_RESTART_REASON =
+    "[server.probe] and added or removed [server.upstreams] tables take effect after splice restart"
 private const val SHARE_CONFLICT_REASON =
     "[server] cannot run beside an enabled [share]: turn sharing off (`splice share off`) first"

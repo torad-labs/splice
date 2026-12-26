@@ -1,4 +1,4 @@
-/** Real Claude Code 2.1.310 -> isolated jar -> loopback scripted Responses SSE.
+/** Real Claude Code 2.1.355 -> isolated jar -> loopback scripted Responses SSE.
  * No live model, inherited credentials or production writes. Only synthetic fixture content is captured.
  * Importing this module does not start processes or listeners.
  */
@@ -8,14 +8,16 @@ import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, wri
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertAcceptedCallbackText, assertInterruptedCallbackText } from "./interactive-output";
-import { interactiveClient } from "./interactive-client";
+import { assertAcceptedCallbackText, assertInterruptedCallbackText, originalPhoto, generatedPhoto } from "./interactive-output";
+import { interactiveClient, SYNTHETIC_CLIENT_KEY } from "./interactive-client";
 import { assertNativeBatch, assertNativeRestartBatch, assertNativeOutOfOrderBatch } from "./interactive-batch";
 import { assertNativeSequential } from "./interactive-sequential";
 import { isErrno, recordHandledError } from "../gate/src/lib/handled-error";
+import { waitForDaemonHealth } from "../e2e/src/lib/private-daemon.ts";
 
-// why: Claude Code 2.1.310 where its installer keeps it, in the home of whoever runs the qualification.
-export const CLIENT = resolve(homedir(), ".local/share/claude/versions/2.1.310");
+// why: Claude Code 2.1.355 where its installer keeps it, in the home of whoever runs the qualification. The installer keeps
+// only its last few versions, so a later qualification has to move this to one that is installed.
+export const CLIENT = resolve(homedir(), ".local/share/claude/versions/2.1.355");
 const MODEL = "gpt-6.1-sol";
 const SUMMARY = "PROBE_READABLE_REASONING: inspect the callback file, then run the Bash tool exactly once.";
 const SECOND_SUMMARY = "PROBE_SECOND_REASONING: read the already accepted effect file from the new model round.";
@@ -27,10 +29,16 @@ type Obj = Record<string, any>;
 type Scenario = "success" | "late-failure" | "native-lifecycle" | "restart" | "native-batch" | "native-batch-restart" | "native-batch-out-of-order" | "native-sequential";
 type Mark = { event: string; epochMs: number; elapsedMs: number; [key: string]: unknown };
 
+/** System commands and Java only. The daemon runs the other agents' programs it finds on PATH (one of them leaves empty lock
+ *  files in the run's home), so a developer's own programs would take part in the recorded run. */
+export function probePath(java = Bun.which("java")): string {
+  if (!java) throw new Error("the interactive scenarios need java on PATH");
+  return [...new Set([dirname(java), "/usr/bin", "/bin"])].join(":");
+}
 function safeEnv(home: string): Record<string, string> {
   // An allowlist: no OAuth, cloud credentials, node injection, Java options or proxy inheritance.
   return {
-    PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home,
+    PATH: probePath(), HOME: home,
     LANG: "C.UTF-8", TMPDIR: join(home, "tmp"),
     XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local/share"),
     XDG_STATE_HOME: join(home, ".local/state"), XDG_CACHE_HOME: join(home, ".cache"),
@@ -53,6 +61,33 @@ async function stop(p?: ChildProcess): Promise<void> {
   for (let i = 0; i < 40 && p.exitCode === null && p.signalCode === null; i++) await Bun.sleep(100);
   // Also kills any remaining code-mode workers in this probe-owned process group.
   signal("SIGKILL");
+}
+/** The isolated daemon, in its own process group, handed back only once its control port answers as that very child. The
+ * management key is read and sent to the head after that and never before: both ports were released by freePort and a
+ * stranger may hold either. A child that does not get there is stopped here, so no caller owns one it did not receive. */
+export async function startOwnedDaemon(argv: string[], cwd: string, env: Record<string, string>,
+  ports: { control: number; head: number }, keyFile: string): Promise<ChildProcess> {
+  const daemon = child(argv, cwd, env);
+  daemon.stdout?.on("data", () => {});
+  try {
+    const deadline = Date.now() + 60000;
+    await waitForDaemonHealth(daemon, ports.control, 60000);
+    while (Date.now() < deadline) {
+      if (daemon.exitCode !== null || daemon.signalCode !== null) throw new Error("isolated daemon exited before readiness");
+      if (existsSync(keyFile)) {
+        try {
+          const r = await fetch(`http://127.0.0.1:${ports.head}/v1/models`, { headers: {
+            authorization: `Bearer ${readFileSync(keyFile, "utf8").trim()}` }, signal: AbortSignal.timeout(500), redirect: "error" });
+          if (r.ok) return daemon;
+        } catch (err) { recordHandledError("parity.interactive-gateway.boot-probe", err); }
+      }
+      await Bun.sleep(100);
+    }
+    throw new Error("isolated head not ready in 60 seconds");
+  } catch (err) {
+    await stop(daemon);
+    throw err;
+  }
 }
 async function sha(path: string): Promise<string> {
   const h = createHash("sha256");
@@ -236,7 +271,7 @@ export async function interactiveScenario(jar: string, name: Scenario, root: str
     const quoted = "'" + effects.replaceAll("'", "'\\''") + "'";
     const callback = `text(await tools.Bash(${JSON.stringify({ command: `date +%s%3N >> ${quoted} && printf accepted`, description: "Record deterministic probe callback timestamp", timeout: 10000 })}));`;
     const script = name === "native-lifecycle"
-      ? `text('native-prefix'); notify('native-progress'); yield_control(); await new Promise(r => setTimeout(r, 80)); ${callback} text('native-suffix'); image({ image_url: 'data:image/png;base64,aGVsbG8=', detail: 'original' }); audio({ audio_url: 'data:audio/wav;base64,aGVsbG8=' }); generatedImage({ image_url: 'data:image/png;base64,d29ybGQ=', output_hint: 'native-generated' });`
+      ? `text('native-prefix'); notify('native-progress'); yield_control(); await new Promise(r => setTimeout(r, 80)); ${callback} text('native-suffix'); image({ image_url: '${originalPhoto}', detail: 'original' }); audio({ audio_url: 'data:audio/wav;base64,aGVsbG8=' }); generatedImage({ image_url: '${generatedPhoto}', output_hint: 'native-generated' });`
       : batch ? `${callback} text('native-batch-first');` : sequential ? `${callback} text('native-sequential-first');` : callback;
     const item: Obj = { type: "custom_tool_call", id: "exec_probe", call_id: "call_probe", name: "exec", input: script, status: "completed" };
     if (exec.namespace) item.namespace = exec.namespace;
@@ -283,7 +318,7 @@ export async function interactiveScenario(jar: string, name: Scenario, root: str
   const upstream = Bun.serve<{ transport: string }>({ hostname: "127.0.0.1", port: 0, idleTimeout: 30,
     fetch: async (req, server) => {
       const u = new URL(req.url);
-      if (u.pathname.endsWith("/models")) return Response.json({ object: "list", data: [{ id: MODEL, slug: MODEL, object: "model", display_name: MODEL, context_window: 200000, max_context_window: 200000, tool_mode: "code_mode_only", supported_reasoning_levels: [{ effort: "max", description: "max" }] }], models: [{ slug: MODEL, display_name: MODEL, context_window: 200000, tool_mode: "code_mode_only" }] });
+      if (u.pathname.endsWith("/models")) return Response.json({ object: "list", data: [{ id: MODEL, slug: MODEL, object: "model", display_name: MODEL, context_window: 200000, max_context_window: 200000, tool_mode: "code_mode_only", use_responses_lite: true, supports_image_detail_original: true, supported_reasoning_levels: [{ effort: "max", description: "max" }] }], models: [{ slug: MODEL, display_name: MODEL, context_window: 200000, tool_mode: "code_mode_only", use_responses_lite: true, supports_image_detail_original: true }] });
       if (!u.pathname.endsWith("/responses")) return new Response("probe endpoint only", { status: 404 });
       if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
         if (server.upgrade(req, { data: { transport: "ws" } })) return;
@@ -310,22 +345,10 @@ export async function interactiveScenario(jar: string, name: Scenario, root: str
   // A transparent local Anthropic relay observes exact candidate output, independently of CLI rendering.
   const env = safeEnv(home);
   const boot = async () => {
-    daemon = child(["java", "-Dsplice.noSystemBrowser=1", `-Duser.home=${home}`, "-jar", jar, "daemon"], task,
-      { ...env, SPLICE_CONFIG: config, SPLICE_STATE_DIR: join(home, "state") });
-    daemon.stdout?.on("data", () => {});
-    const deadline = Date.now() + 60000;
-    while (Date.now() < deadline) {
-      if (daemon.exitCode !== null) throw new Error("isolated daemon exited before readiness");
-      if (existsSync(join(home, "state/mgmt-key"))) {
-        try {
-          const r = await fetch(`http://127.0.0.1:${headPort}/v1/models`, { headers: {
-            authorization: `Bearer ${readFileSync(join(home, "state/mgmt-key"), "utf8").trim()}` }, signal: AbortSignal.timeout(500) });
-          if (r.ok) { mark("daemon_ready", { pid: daemon.pid }); return; }
-        } catch (err) { recordHandledError("parity.interactive-gateway.boot-probe", err); }
-      }
-      await Bun.sleep(100);
-    }
-    throw new Error("isolated head not ready in 60 seconds");
+    daemon = await startOwnedDaemon(["java", "-Dsplice.noSystemBrowser=1", `-Duser.home=${home}`, "-jar", jar, "daemon"], task,
+      { ...env, SPLICE_CONFIG: config, SPLICE_STATE_DIR: join(home, "state") },
+      { control: controlPort, head: headPort }, join(home, "state/mgmt-key"));
+    mark("daemon_ready", { pid: daemon.pid });
   };
   const relay = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 120, async fetch(req) {
     const path = new URL(req.url).pathname;
@@ -389,7 +412,7 @@ export async function interactiveScenario(jar: string, name: Scenario, root: str
     }), { mode: 0o600 });
     const client = await interactiveClient({
       command: [CLIENT, "--bare", "--verbose", "--permission-mode", "default", "--model", `probe--${MODEL}`, "--tools", "Bash,Read", "--allowedTools", "Bash", "Read", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--setting-sources", "", "--session-id", sessionId, "--system-prompt", "You are running a deterministic local fixture. Execute the requested tools and report their results.", "Run the fixture tools once, then finish."],
-      cwd: task, env: { ...env, ANTHROPIC_BASE_URL: `http://127.0.0.1:${relay.port}`, ANTHROPIC_API_KEY: "SYNTHETIC_PROBE_CLIENT_ONLY", API_TIMEOUT_MS: "90000" },
+      cwd: task, env: { ...env, ANTHROPIC_BASE_URL: `http://127.0.0.1:${relay.port}`, ANTHROPIC_API_KEY: SYNTHETIC_CLIENT_KEY, API_TIMEOUT_MS: "90000" },
       sessionId, finalText: FINAL, expectedThinking: SUMMARY, timeoutMs: 90000,
     });
     cliExit = client.exitCode; cliThinking = client.thinking;
@@ -444,7 +467,7 @@ export async function interactiveScenario(jar: string, name: Scenario, root: str
     nativeOutputPreserved: name !== "native-lifecycle" || requests.some(r => JSON.stringify(r.nativeInput).includes("native-suffix")),
     nativeTypedMediaPreserved: name !== "native-lifecycle" || requests.some(r => r.nativeInput?.some((i: Obj) =>
       i.type === "function_call_output" && Array.isArray(i.output) &&
-      i.output.some((part: Obj) => part.type === "input_image" && part.image_url === "data:image/png;base64,aGVsbG8=") &&
+      i.output.some((part: Obj) => part.type === "input_image" && part.image_url === originalPhoto) &&
       i.output.some((part: Obj) => part.type === "input_audio" && part.audio_url === "data:audio/wav;base64,aGVsbG8=") &&
       !i.output.some((part: Obj) => part.type === "input_text" && part.text === "native-prefix"))),
     nativeNotificationPreserved: name !== "native-lifecycle" || requests.some(r => r.nativeInput?.some((i: Obj) =>
@@ -479,7 +502,7 @@ export async function main(argv: string[]): Promise<number> {
   const env = safeEnv(root); mkdirSync(env.TMPDIR!, { recursive: true });
   const v = Bun.spawnSync([CLIENT, "--version"], { cwd: root, env, stdout: "pipe", stderr: "pipe" });
   const version = v.stdout.toString().trim();
-  if (v.exitCode !== 0 || !version.startsWith("2.1.310 ")) throw new Error("required Claude Code version is not 2.1.310");
+  if (v.exitCode !== 0 || !version.startsWith("2.1.355 ")) throw new Error("required Claude Code version is not 2.1.355");
   const receipt: Obj = { kind: "splice-real-client-parity-probe", startedAt: new Date().toISOString(),
     probeVersion: PROBE_VERSION, probeSha256: await sha(fileURLToPath(import.meta.url)),
     invocationMode: "interactive-pty-v1", terminalColumns: 160, terminalRows: 60,

@@ -112,8 +112,9 @@ What the Mac showed on 2026-10-24 that this replaces: the relay modeled as an ap
   Anthropic through the server's Claude head. `/login` and `/logout` stay hidden, as on every remote command:
   the node holds no login, and signing in there would change nothing about where its turns go. Only a
   wrapped `claude` asks splice where to run, so on a node whose `claude` is Claude Code itself the add is
-  refused, naming `splice setup`, which wraps it. `claude` stays Claude Code's own link, which no remote
-  command makes, replaces or removes, `splice install` and `splice uninstall` included. An add that names the
+  directed to `splice claude door`, which wraps it. `claude` stays Claude Code's own link, which no remote
+  command makes, replaces or removes. Uninstall restores the native command unless asked to leave it wrapped.
+  For a different name already taken, the linker offers to save and replace its previous owner. An add that names the
   server alone takes the Claude head under its own command name, `claude-splice`, like any other command: a
   node with a head of that name refuses it as a name already taken, and plain `claude` takes it by its own
   address, `--as claude`.
@@ -161,7 +162,7 @@ session's start hook posts to the node's own daemon under the command's name, wh
 tree's own, so a bare `claudex -c` continues the newest `claudex` session in the folder, as a head here does.
 
 A node the first build left still has that build's relays: a head per command, on a provider it wrote
-with `forward_client_identity`, and a share token in keys.toml. Boot refuses with a finding at
+with `forward_client_identity`, and a share token in keys.toml. Boot leaves those heads off with a finding at
 `heads.<key>` for each, naming the fix, and `splice remote add` with the server's address replaces each
 relay under its own name, taking its provider and its share token out in the same add. The server removes
 the first build's `share/clients.json` and its lock when it starts.

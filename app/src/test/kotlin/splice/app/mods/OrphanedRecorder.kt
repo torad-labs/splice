@@ -1,7 +1,7 @@
 package splice.app.mods
 
 import kotlinx.coroutines.runBlocking
-import splice.core.config.MgmtKey
+import splice.storage.config.MgmtKey
 import java.nio.file.Path
 
 /** A scratch JVM lets the test kill the owner without running any of its cooperative cleanup. */

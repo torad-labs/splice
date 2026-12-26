@@ -37,7 +37,14 @@ internal class SseEmitterFactory {
         // ONE index sequence, two writers: see WireBlockWriter's nextBlockIndex. The turn's writer
         // ends the pinger's notice at its own block boundaries, so the pinger's wire comes first.
         val indexes = AtomicInteger(0)
-        val progress = ProgressWire(streaming.progressTo(write), streaming.retryTo(write), start, indexes)
+        val progress = ProgressWire(
+            streaming.progressTo(write),
+            streaming.retryTo(write),
+            start,
+            indexes,
+            streaming.toolInput,
+            streaming.opening,
+        )
         val blocks = WireBlockWriter(frames, start, indexes, notice = progress, streaming = streaming)
         return SseEmitter(frames, start, blocks, progress, usagePayload, streaming.contentReached, voice)
     }
@@ -66,6 +73,9 @@ internal class StreamWiring(
      *  before the stream starts. */
     val messageId: String = MessageIds().generateMessageId(),
     val observed: ObservedTurn? = null,
+    val toolInput: ToolInputNotices? = null,
+    /** The line the reply opens with, written just before the model's first block. */
+    val opening: OpeningNotice? = null,
 ) {
     /** The port the pinger's frames go through for an emitter that writes to [write]. */
     fun progressTo(write: FrameWrite): FrameWrite = progressWrite ?: write

@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { currentCoreFixtures } from "./current-core";
 import type { ExecutedVerifier } from "./current-coverage";
 import { assertTokenizerCorpus } from "./current-tokenizer-fixtures";
-import { assertJsonCorpus } from "./current-json-fixtures";
+import { assertJsonCorpus, inJsonCorpus } from "./current-json-fixtures";
 import { coreCaseIdentity, parseLosslessJson, assertObservableJsonKeyOrder } from "./current-witness";
 import { sha256, type Artifact } from "./qualification";
 import { assertMcpSearchRank } from "./current-cli/mcp-search-cases";
@@ -24,7 +24,7 @@ export async function coreCorpusFindings(execution: ExecutedVerifier | undefined
     for(let index=0;index<inputs.length;index++){
       const input=inputs[index],identity=coreCaseIdentity(input);
       assert.equal(input.id,identity.caseId);assert.ok(!seen.has(input.id),"duplicated mandatory core input");seen.add(input.id);
-      if(input.operation!=="tokenize"&&!input.corpus?.startsWith("json-"))assert.ok(required.delete(input.id),"unrecognized current core input");
+      if(input.operation!=="tokenize"&&!inJsonCorpus(input))assert.ok(required.delete(input.id),"unrecognized current core input");
       assert.equal(reference[index].id,input.id);assert.equal(candidate[index].id,input.id);assert.equal(candidate[index].nonce,runId);
       assert.deepEqual(candidate[index].result,reference[index].result,"mandatory source/production result differs");
       assertMcpSearchRank(input,reference[index].result);
@@ -33,7 +33,7 @@ export async function coreCorpusFindings(execution: ExecutedVerifier | undefined
     }
     assert.equal(required.size,0,"mandatory current core fixtures were omitted");
     assertTokenizerCorpus(inputs.filter(input=>input.operation==="tokenize"));
-    assertJsonCorpus(inputs.filter(input=>input.corpus?.startsWith("json-")));
+    assertJsonCorpus(inputs.filter(inJsonCorpus));
     return [];
   }catch(error){return ["current core corpus is incomplete or changed: "+(error instanceof Error?error.message:String(error))];}
 }

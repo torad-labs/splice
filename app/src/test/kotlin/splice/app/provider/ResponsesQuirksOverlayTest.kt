@@ -6,15 +6,15 @@ package splice.app.provider
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.dialect.responses.CacheKeyStrategy
 import splice.dialect.responses.ResponsesQuirks
 import splice.provider.codex.CodexQuirks
 import splice.provider.grok.GrokQuirks
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.nio.file.Path
 
@@ -57,11 +57,13 @@ class ResponsesQuirksOverlayTest {
         assertEquals("sequential_cutoff", delivery("""quirks = { summary_delivery = "sequential_cutoff" }""", tmp))
     }
 
-    // A mode the backend does not define never loads: the field is an enum, so a typo is a load
-    // failure rather than a value sent upstream on every turn.
+    // A mode the backend does not define never loads: the field is an enum, so a typo takes the provider
+    // off rather than a value sent upstream on every turn.
     @Test
-    fun `an unknown summary_delivery fails at load`(@TempDir tmp: Path) {
-        assertThrows(Exception::class.java) { delivery("""quirks = { summary_delivery = "sequential" }""", tmp) }
+    fun `an unknown summary_delivery takes the provider off`() {
+        val read = TopologyLoader.parse(toml("""quirks = { summary_delivery = "sequential" }"""))
+        val off = read.offProviders.getValue("codex")
+        assertTrue("summary_delivery" in off.reason && "sequential_cutoff" in off.reason, off.text())
     }
 
     @Test

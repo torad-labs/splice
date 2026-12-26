@@ -21,9 +21,9 @@ export async function readRun(directory: string) {
     for (const point of extras.telemetry.points) if (point.artifact_sha256 !== manifest.artifact_sha256 || !identities.some(id => id.pid === point.process_id && id.raw_config_sha256 === point.config_sha256)) throw new Error('telemetry_process_binding_invalid');
   }
   const summary = summarize(manifest, rows, extras);
-  return { manifest, summary, rows };
+  return { manifest, summary, rows, telemetry: extras.telemetry, querySummaries: extras.query_summaries };
 }
-const comparable = (m: Manifest) => ({ scenario: m.scenario, protocol: m.protocol, transport: m.transport, upstream: m.upstream ?? null, streaming: m.streaming,
+export const comparable = (m: Manifest) => ({ scenario: m.scenario, protocol: m.protocol, transport: m.transport, upstream: m.upstream ?? null, streaming: m.streaming,
   input_bytes: m.input_bytes, output_tokens_target: m.output_tokens_target, cache_state: m.cache_state, seed: m.seed,
   warmup_ms: m.warmup_ms, duration_ms: m.duration_ms, fixture: m.fixture, load: m.load, objectives: m.objectives,
   objective_revision: m.objective_revision, hardware: m.hardware, os: m.os, jvm: m.jvm, target: m.target.kind, generator_limits: m.generator_limits, budgets: m.budgets });

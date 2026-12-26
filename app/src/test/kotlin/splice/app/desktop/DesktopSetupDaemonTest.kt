@@ -26,21 +26,18 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
-import splice.app.cli.desktop.DaemonUp
-import splice.app.desktop.record.DesktopKey
-import splice.app.desktop.setup.DesktopManagedPolicy
-import splice.app.desktop.setup.DesktopProcessStarter
-import splice.app.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
-import splice.app.desktop.setup.SideBySideDesktop
 import splice.client.desktop.DesktopAppConfig
 import splice.core.auth.RefreshAttempt
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
-import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
+import splice.desktop.record.DesktopKey
+import splice.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
+import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
+import splice.setup.testing.BesideDesktop
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -100,9 +97,8 @@ class DesktopSetupDaemonTest {
         Files.writeString(library.resolve("_meta.json"), meta)
         Files.writeString(library.resolve("$theirs.json"), """{"inferenceProvider":"bedrock"}""")
         withDaemon(tmp, home, fixtureEnv) { statePaths, mgmt ->
-            refusedWithoutSeatd(mgmt)
             on(mgmt, library, theirs, statePaths)
-            desktopAsks(statePaths, mgmt)
+            desktopAsks(statePaths, mgmt, library)
             off(mgmt, library, meta, theirs, statePaths)
         }
         assertEquals("""{"model":"claude-opus-5-5","env":{"FOO":"1"}}""", Files.readString(settings))
@@ -121,11 +117,17 @@ class DesktopSetupDaemonTest {
         )
         val fixtureEnv = EnvReader { fixture[it] }
         withDaemon(tmp, home, fixtureEnv) { statePaths, mgmt ->
-            val answer = post(mgmt, "/api/desktop/on", """{"allow_without_seatd":true}""")
+            val answer = post(mgmt, "/api/desktop/on", """{}""")
             assertTrue(answer.str("said").contains("Claude (Splice) gateway mode is on"), answer.toString())
             assertFalse(Files.exists(DesktopAppConfig(fixtureEnv).library), "primary Claude-3p must stay untouched")
-            assertIsolatedGatewayConfig(xdg, statePaths)
-            assertIsolatedRelaunchAndOff(mgmt, xdg, statePaths)
+            // Electron ignores XDG_CONFIG_HOME on macOS. Check both libraries at their real fixture paths.
+            val root = if (System.getProperty("os.name").startsWith("Mac")) {
+                home.resolve("Library/Application Support")
+            } else {
+                xdg
+            }
+            assertIsolatedGatewayConfig(root, statePaths)
+            assertIsolatedRelaunchAndOff(mgmt, root, statePaths)
         }
     }
 
@@ -151,7 +153,7 @@ class DesktopSetupDaemonTest {
         Files.writeString(library.resolve("$theirs.json"), """{"inferenceProvider":"bedrock"}""")
         withDaemon(tmp, home, fixtureEnv) { _, mgmt ->
             assertEquals("other", get(mgmt, "/api/desktop").str("mode"))
-            val answer = post(mgmt, "/api/desktop/on", """{"allow_without_seatd":true}""")
+            val answer = post(mgmt, "/api/desktop/on", """{}""")
             assertTrue(answer.str("said").contains("Claude (Splice) gateway mode is on"), answer.toString())
             val on = get(mgmt, "/api/desktop")
             assertEquals("side_by_side", on.str("mode"))
@@ -179,11 +181,7 @@ class DesktopSetupDaemonTest {
         val fixtureEnv = EnvReader { fixture[it] }
         withDaemon(tmp, home, fixtureEnv) { _, mgmt ->
             val door = "http://127.0.0.1:$controlPort/door"
-            val sideBySide = SideBySideDesktop(
-                env = fixtureEnv,
-                out = TerminalOutput {},
-                err = TerminalOutput {},
-            )
+            val sideBySide = BesideDesktop(fixtureEnv)
             val profile = sideBySide.prepareProfile(door)
             val configFile = profile.resolve("Claude-3p/configLibrary/$SIDE_BY_SIDE_CONFIG_ID.json")
             val before = json.parseToJsonElement(Files.readString(configFile)).jsonObject
@@ -210,27 +208,42 @@ class DesktopSetupDaemonTest {
         )
         val fixtureEnv = EnvReader { fixture[it] }
         // Claude (Splice) set up on the door before the daemon starts, as `splice launch claude-desktop` leaves it.
-        val profile = SideBySideDesktop(env = fixtureEnv, out = TerminalOutput {}, err = TerminalOutput {})
-            .prepareProfile("http://127.0.0.1:$controlPort/door")
+        val profile = BesideDesktop(fixtureEnv).prepareProfile("http://127.0.0.1:$controlPort/door")
+        val configFile = profile.resolve("Claude-3p/configLibrary/$SIDE_BY_SIDE_CONFIG_ID.json")
         withDaemon(tmp, home, fixtureEnv) { statePaths, mgmt ->
-            val answer = patch(mgmt, "/api/desktop/policy", """{"desktopHome":"simple"}""")
+            // What the Desktop that is open now loaded at its launch, and goes on sending until it is reopened.
+            val open = requestHeaders(configFile)
+            val answer = patch(
+                mgmt,
+                "/api/desktop/policy",
+                """{"desktopHome":"simple","codeDefaultPermissionMode":"default",""" +
+                    """"mcpPersistentAlwaysAllowEnabled":true,"autoModeClassifierModel":"claude-opus-5-5"}""",
+            )
             assertEquals("true", answer.str("restart_required"), answer.toString())
-            val configFile = profile.resolve("Claude-3p/configLibrary/$SIDE_BY_SIDE_CONFIG_ID.json")
-            assertEquals("simple", json.parseToJsonElement(Files.readString(configFile)).jsonObject.str("desktopHome"))
+            val applied = json.parseToJsonElement(Files.readString(configFile)).jsonObject
+            assertEquals("simple", applied.str("desktopHome"))
+            assertEquals("manual", applied.str("codeDefaultPermissionMode"))
+            assertEquals("true", applied.str("mcpPersistentAlwaysAllowEnabled"))
+            assertEquals("claude-opus-5-5", applied.str("autoModeClassifierModel"))
             assertEquals("true", get(mgmt, "/api/desktop/policy").str("restart_required"), "it stays until a reopen")
 
-            val desktopKey = DesktopKey(statePaths.desktopKeyFile) {}.get()
-            val listed = client.get("http://127.0.0.1:$controlPort/door/v1/models") {
-                header("x-api-key", desktopKey)
-                header("x-splice-desktop", "app")
-            }
-            assertEquals(200, listed.status.value, listed.bodyAsText())
+            discovered(statePaths, open)
+            assertEquals("true", get(mgmt, "/api/desktop/policy").str("restart_required"), "still the one before")
+            assertEquals("false", get(mgmt, "/api/desktop").str("relaunched"))
+            discovered(statePaths, requestHeaders(configFile))
             assertEquals("false", get(mgmt, "/api/desktop/policy").str("restart_required"), "reopened, it asked")
+            // The next change is a revision of its own, which the Desktop reopened for this one has not loaded.
+            val reopened = requestHeaders(configFile)
+            patch(mgmt, "/api/desktop/policy", """{"desktopHome":"standard"}""")
+            discovered(statePaths, reopened)
+            assertEquals("true", get(mgmt, "/api/desktop/policy").str("restart_required"))
+            discovered(statePaths, requestHeaders(configFile))
+            assertMalformedPolicyUnchanged(mgmt, statePaths.desktopPolicyOverridesFile, configFile)
         }
     }
 
     @Test
-    fun `SideBySideDesktop launch populates inferenceModels via daemon publish`(@TempDir tmp: Path) {
+    fun `side-by-side launch populates inferenceModels via daemon publish`(@TempDir tmp: Path) {
         val home = Files.createDirectories(tmp.resolve("home"))
         val xdg = Files.createDirectories(tmp.resolve("config"))
         val binDir = Files.createDirectories(tmp.resolve("bin"))
@@ -249,22 +262,11 @@ class DesktopSetupDaemonTest {
         )
         val fixtureEnv = EnvReader { fixture[it] }
         withDaemon(tmp, home, fixtureEnv) { statePaths, _ ->
-            val errLines = mutableListOf<String>()
-            val launched = mutableListOf<List<String>>()
-            val sideBySide = SideBySideDesktop(
-                env = fixtureEnv,
-                out = TerminalOutput {},
-                err = TerminalOutput { errLines += it },
-                daemon = DaemonUp { true },
-                starter = DesktopProcessStarter { cmd, _ ->
-                    launched += cmd
-                    0
-                },
-            )
-            assertEquals(0, sideBySide.launch(emptyList()))
-            assertTrue(errLines.isEmpty(), errLines.toString())
-            assertEquals(1, launched.size)
-            val configFile = sideBySide.profileDir().resolve("Claude-3p/configLibrary/$SIDE_BY_SIDE_CONFIG_ID.json")
+            val sideBySide = BesideDesktop(fixtureEnv, daemonUp = true)
+            assertEquals(0, sideBySide.launch())
+            assertTrue(sideBySide.errors.isEmpty(), sideBySide.errors.toString())
+            assertEquals(1, sideBySide.launched.size)
+            val configFile = sideBySide.profileDir.resolve("Claude-3p/configLibrary/$SIDE_BY_SIDE_CONFIG_ID.json")
             val written = json.parseToJsonElement(Files.readString(configFile)).jsonObject
             val models = written.getValue("inferenceModels").jsonArray.map { it.jsonObject.str("name") }
             assertEquals(listOf("claude-opus-5-5"), models)
@@ -313,22 +315,9 @@ class DesktopSetupDaemonTest {
         }
     }
 
-    private suspend fun refusedWithoutSeatd(mgmt: String) {
-        val response = client.post("http://127.0.0.1:$controlPort/api/desktop/on") {
-            header("Authorization", "Bearer $mgmt")
-            setBody("{}")
-        }
-        val body = response.bodyAsText()
-        assertEquals(409, response.status.value, body)
-        val parsed = json.parseToJsonElement(body).jsonObject
-        assertEquals("seatd_missing", parsed.str("code"), body)
-        assertTrue(parsed.str("error").contains("seatd"), body)
-        assertTrue(parsed.str("remediation").contains("POST /api/seatd/install"), body)
-        assertTrue(parsed.str("remediation").contains("splice desktop on"), body)
-    }
-
     private suspend fun on(mgmt: String, library: Path, theirs: String, statePaths: StatePaths) {
-        val answer = post(mgmt, "/api/desktop/on", """{"allow_without_seatd":true,"replace_default":true}""")
+        val answer = post(mgmt, "/api/desktop/on", """{"replace_default":true}""")
+        assertTrue("Without seatd" in answer.str("said"), answer.toString())
         assertTrue(answer.str("said").contains("It replaces Work Bedrock while splice is on"), answer.toString())
         val meta = json.parseToJsonElement(Files.readString(library.resolve("_meta.json"))).jsonObject
         val ours = meta.str("appliedId")
@@ -337,7 +326,9 @@ class DesktopSetupDaemonTest {
         val written = json.parseToJsonElement(Files.readString(library.resolve("$ours.json"))).jsonObject
         assertEquals("gateway", written.str("inferenceProvider"))
         assertEquals("http://127.0.0.1:$controlPort/door", written.str("inferenceGatewayBaseUrl"))
-        assertEquals("""{"x-splice-desktop":"app"}""", written.getValue("inferenceCustomHeaders").toString())
+        val headers = written.getValue("inferenceCustomHeaders").jsonObject
+        assertEquals(setOf("x-splice-desktop", "x-splice-desktop-config"), headers.keys)
+        assertEquals("app", headers.str("x-splice-desktop"))
         // No key anywhere in the library: the helper Desktop runs prints it.
         val desktopKey = DesktopKey(statePaths.desktopKeyFile) {}.get()
         Files.list(library).use { files -> files.forEach { assertFalse(desktopKey in Files.readString(it), "$it") } }
@@ -350,7 +341,7 @@ class DesktopSetupDaemonTest {
     }
 
     /** Claude Desktop's own requests: the root probe, and discovery with the key as x-api-key in app mode. */
-    private suspend fun desktopAsks(statePaths: StatePaths, mgmt: String) {
+    private suspend fun desktopAsks(statePaths: StatePaths, mgmt: String, library: Path) {
         val root = client.get("http://127.0.0.1:$controlPort/")
         assertEquals(200, root.status.value)
         assertEquals("splice", root.bodyAsText())
@@ -358,13 +349,9 @@ class DesktopSetupDaemonTest {
         assertEquals(302, browser.status.value)
         assertEquals("app", get(mgmt, "/api/desktop").str("mode"))
         assertEquals("false", get(mgmt, "/api/desktop").str("relaunched"))
-        val desktopKey = DesktopKey(statePaths.desktopKeyFile) {}.get()
-        val listed = client.get("http://127.0.0.1:$controlPort/door/v1/models") {
-            header("x-api-key", desktopKey)
-            header("x-splice-desktop", "app")
-        }
-        assertEquals(200, listed.status.value, listed.bodyAsText())
-        val ids = json.parseToJsonElement(listed.bodyAsText()).jsonObject.getValue("data").jsonArray
+        val ours = json.parseToJsonElement(Files.readString(library.resolve("_meta.json"))).jsonObject.str("appliedId")
+        val listed = discovered(statePaths, requestHeaders(library.resolve("$ours.json")))
+        val ids = json.parseToJsonElement(listed).jsonObject.getValue("data").jsonArray
             .map { it.jsonObject.str("id") }
         assertEquals(listOf("claude-opus-5-5"), ids)
         val state = get(mgmt, "/api/desktop")
@@ -405,8 +392,8 @@ class DesktopSetupDaemonTest {
         assertEquals("Work Bedrock", state.str("other"))
     }
 
-    private fun assertIsolatedGatewayConfig(xdg: Path, statePaths: StatePaths) {
-        val isolatedLib = xdg.resolve("claude-splice/Claude-3p/configLibrary")
+    private fun assertIsolatedGatewayConfig(root: Path, statePaths: StatePaths) {
+        val isolatedLib = root.resolve("claude-splice/Claude-3p/configLibrary")
         val meta = json.parseToJsonElement(Files.readString(isolatedLib.resolve("_meta.json"))).jsonObject
         assertEquals(SIDE_BY_SIDE_CONFIG_ID, meta.str("appliedId"))
         val written = json.parseToJsonElement(
@@ -426,21 +413,34 @@ class DesktopSetupDaemonTest {
         assertEquals(desktopKey, printed)
     }
 
-    private suspend fun assertIsolatedRelaunchAndOff(mgmt: String, xdg: Path, statePaths: StatePaths) {
+    private suspend fun assertIsolatedRelaunchAndOff(mgmt: String, root: Path, statePaths: StatePaths) {
         assertEquals("side_by_side", get(mgmt, "/api/desktop").str("mode"))
         assertEquals("false", get(mgmt, "/api/desktop").str("relaunched"))
-        val desktopKey = DesktopKey(statePaths.desktopKeyFile) {}.get()
-        val listed = client.get("http://127.0.0.1:$controlPort/door/v1/models") {
-            header("x-api-key", desktopKey)
-            header("x-splice-desktop", "app")
-        }
-        assertEquals(200, listed.status.value, listed.bodyAsText())
+        val isolatedLib = root.resolve("claude-splice/Claude-3p/configLibrary")
+        discovered(statePaths, requestHeaders(isolatedLib.resolve("$SIDE_BY_SIDE_CONFIG_ID.json")))
         val activeState = get(mgmt, "/api/desktop")
         assertEquals("true", activeState.str("relaunched"))
         assertEquals("true", activeState.str("picker_current"))
         post(mgmt, "/api/desktop/off")
         assertEquals("off", get(mgmt, "/api/desktop").str("mode"))
-        assertFalse(Files.exists(xdg.resolve("Claude-3p")))
+        assertFalse(Files.exists(root.resolve("Claude-3p")))
+    }
+
+    /** The headers every request of a Desktop that loads [configFile] carries. */
+    private fun requestHeaders(configFile: Path): Map<String, String> =
+        json.parseToJsonElement(Files.readString(configFile)).jsonObject
+            .getValue("inferenceCustomHeaders").jsonObject.mapValues { it.value.jsonPrimitive.content }
+
+    /** Claude Desktop's model discovery, with its key as x-api-key and the headers [carried]; what the door answered. */
+    private suspend fun discovered(statePaths: StatePaths, carried: Map<String, String>): String {
+        val desktopKey = DesktopKey(statePaths.desktopKeyFile) {}.get()
+        val listed = client.get("http://127.0.0.1:$controlPort/door/v1/models") {
+            header("x-api-key", desktopKey)
+            carried.forEach { (name, value) -> header(name, value) }
+        }
+        val text = listed.bodyAsText()
+        assertEquals(200, listed.status.value, text)
+        return text
     }
 
     private suspend fun post(key: String, path: String, body: String = "{}"): JsonObject {
@@ -451,6 +451,25 @@ class DesktopSetupDaemonTest {
         val text = response.bodyAsText()
         assertEquals(200, response.status.value, text)
         return json.parseToJsonElement(text).jsonObject
+    }
+
+    private suspend fun assertMalformedPolicyUnchanged(key: String, overrides: Path, applied: Path) {
+        val saved = Files.readString(overrides)
+        val published = Files.readString(applied)
+        val malformed = listOf(
+            """{"desktopHome":"simple","desktopHome":null}""",
+            """{"desktopHome":simple,"mcpToolTimeoutSec":700}""",
+        )
+        for (body in malformed) {
+            val reply = client.patch("http://127.0.0.1:$controlPort/api/desktop/policy") {
+                header("Authorization", "Bearer $key")
+                setBody(body)
+            }
+            assertEquals(400, reply.status.value)
+            assertEquals(saved, Files.readString(overrides))
+            assertEquals(published, Files.readString(applied))
+            assertEquals("false", get(key, "/api/desktop/policy").str("restart_required"))
+        }
     }
 
     private suspend fun patch(key: String, path: String, body: String): JsonObject {
@@ -475,7 +494,7 @@ class DesktopSetupDaemonTest {
     /** [block] over the fixture home [home], with Claude Desktop's managed configuration looked for under [tmp], never
      *  the machine's. */
     private fun fixtureHome(home: Path, tmp: Path, block: () -> Unit) =
-        UserHome.within(home) { DesktopManagedPolicy.within(tmp.resolve("etc/managed-settings.json"), block) }
+        UserHome.within(home) { DesktopFixtures.within(tmp.resolve("etc/managed-settings.json"), block) }
 
     private fun toml(base: String, key: Path): String = """
         [daemon]

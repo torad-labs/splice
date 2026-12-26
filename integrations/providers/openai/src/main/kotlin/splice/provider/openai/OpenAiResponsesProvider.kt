@@ -17,8 +17,7 @@ import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.ResponsesReasoningQuirks
 import splice.dialect.responses.ResponsesToolChanges
 import splice.dialect.responses.ResponsesToolQuirks
-import splice.dialect.responses.StrictSchemaLimits
-import splice.dialect.responses.StrictSchemaSubset
+import splice.provider.openai.output.OpenAiStrictOutput
 import splice.upstream.ProviderTuning
 
 public class OpenAiResponsesProvider(
@@ -54,50 +53,7 @@ public class OpenAiQuirks {
             // the `additional_tools` input item, but OpenRouter's Responses beta refuses it (gakonst/nanocode#981), so
             // the tool list carries each tool change: one prompt-cache miss per change, and no refused request.
             toolChanges = ResponsesToolChanges.LISTED,
-            outputSchema = ResponsesOutputSchemaPolicy.StrictWithin(strictOutput()),
+            outputSchema = ResponsesOutputSchemaPolicy.StrictWithin(OpenAiStrictOutput.subset()),
         ),
     )
-
-    /** The strict subset OpenAI holds a caller's output schema to, as its Structured Outputs guide states it
-     *  (https://developers.openai.com/api/docs/guides/structured-outputs, "Supported schemas"): the root an object,
-     *  every object closed with every key required, an optional field a union with null, recursion through `#` or
-     *  $defs, and these keywords, formats and sizes only. A strict schema outside it is refused with a 400. */
-    private fun strictOutput(): StrictSchemaSubset =
-        StrictSchemaSubset(
-            closedObjects = true,
-            everyKeyRequired = true,
-            keywords = setOf(
-                "type",
-                "properties",
-                "required",
-                "additionalProperties",
-                "items",
-                "enum",
-                "const",
-                "anyOf",
-                "\$ref",
-                "\$defs",
-                "definitions",
-                "description",
-                "title",
-                "pattern",
-                "format",
-                "multipleOf",
-                "maximum",
-                "exclusiveMaximum",
-                "minimum",
-                "exclusiveMinimum",
-                "minItems",
-                "maxItems",
-            ),
-            formats = setOf("date-time", "time", "date", "duration", "email", "hostname", "ipv4", "ipv6", "uuid"),
-            recursion = true,
-            objectRoot = true,
-            limits = StrictSchemaLimits(
-                nestingLevels = 10,
-                properties = 5000,
-                enumValues = 1000,
-                stringChars = 120_000,
-            ),
-        )
 }

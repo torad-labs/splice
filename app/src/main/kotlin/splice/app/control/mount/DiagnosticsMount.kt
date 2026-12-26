@@ -6,20 +6,21 @@ import io.ktor.server.request.receiveText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
-import splice.app.control.ConsolePorts
+import splice.app.control.GatewayPorts
 import splice.app.control.ManagedHead
 import splice.app.control.PlaygroundHeadAdapter
+import splice.app.control.SetupPorts
 import splice.app.control.api.ControlHealthReport
 import splice.app.control.api.HeadResolver
 import splice.app.control.gateway.GatewaySnapshot
-import splice.core.config.ConfigService
 import splice.core.util.LogSink
-import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HeadTrace
 import splice.diagnostics.doctor.DaemonAnswers
 import splice.diagnostics.doctor.DaemonAnswersSource
 import splice.diagnostics.doctor.DoctorRoute
 import splice.diagnostics.playground.PlaygroundRoute
 import splice.diagnostics.playground.PlaygroundSource
+import splice.storage.config.ConfigService
 
 /** The daemon's own answers for its doctor, read in process (V4-230): the health payload, the heads roster,
  *  the auth body, each head's trace setting and tier gaps, the account roster, and the gateway's lineup. The reads
@@ -31,7 +32,7 @@ internal class DaemonSelfAnswers(
     private val health: ControlHealthReport,
     private val fleet: FleetMount,
     private val accounts: AccountsMount,
-    private val ports: ConsolePorts,
+    private val ports: GatewayPorts,
 ) : DaemonAnswersSource {
     private val gateway = GatewaySnapshot()
 
@@ -39,7 +40,7 @@ internal class DaemonSelfAnswers(
         health.json(),
         fleet.headsJson(),
         accounts.authJson(),
-        heads.mapValues { (key, head) -> DaemonProbe.HeadTrace(head.sources.trace?.on ?: config.getConfig(key).trace) },
+        heads.mapValues { (key, head) -> HeadTrace(head.sources.trace?.on ?: config.getConfig(key).trace) },
         unmappedTiers = heads.mapValues { (_, head) -> head.statusline.catalog?.unmappedTiers.orEmpty() },
         accounts = accounts.accountsJson(),
         gateway = lineup(),
@@ -53,12 +54,11 @@ internal class DaemonSelfAnswers(
     }
 }
 
-/** [ports] is read at CALL time: ControlPlane assigns [ConsolePorts.doctor] and
- *  [ConsolePorts.playground] after the server is constructed. [answers] is the daemon's own /health,
+/** [answers] is the daemon's own /health,
  *  /api/heads and /api/auth, which its doctor reads in process (V4-230). */
 internal class DiagnosticsMount(
     resolver: HeadResolver,
-    private val ports: ConsolePorts,
+    private val ports: SetupPorts,
     private val guard: ControlGuard,
     log: LogSink,
     private val answers: DaemonAnswersSource,

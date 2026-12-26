@@ -7,11 +7,11 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
 import splice.sessions.peer.codex.NativeProcess
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.registry.PidIdentity
 import splice.sessions.registry.ProcPidIdentity
+import splice.storage.io.SecureFile
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.file.Files
@@ -69,7 +69,7 @@ public class HelperFiles(
     public fun self(now: Long): HelperIdentity = of(ProcessHandle.current().pid(), now)
 
     /** The process [pid] as a registry record names it. */
-    internal fun of(pid: Long, now: Long): HelperIdentity =
+    public fun of(pid: Long, now: Long): HelperIdentity =
         HelperIdentity(pid, identity.procStart(pid), identity.hostDomain(), identity.startedAt(pid) ?: now)
 }
 

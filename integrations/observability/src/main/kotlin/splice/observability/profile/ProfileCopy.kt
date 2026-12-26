@@ -1,6 +1,6 @@
 package splice.observability.profile
 
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream

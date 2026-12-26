@@ -14,10 +14,10 @@ package splice.control.mcp
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import splice.client.mcp.McpServerSpec
 import splice.control.mcp.hosted.HostedClientCalls
 import splice.control.mcp.hosted.HostedServerLifecycle
 import splice.control.mcp.hosted.HostedServerSpawn
+import splice.core.mcp.McpServerSpec
 import splice.core.util.LogSink
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -204,7 +204,7 @@ internal class HostedServer(
             }
         },
     )
-    private val childPump = HostedServerSpawn.ChildPump(codec, dispatcher, transportFailures)
+    private val childPump = HostedServerSpawn.ChildPump(spec.name, codec, dispatcher, transportFailures, log)
     private val childLaunch = HostedServerSpawn.ChildLauncher(
         spec,
         runtime,
@@ -300,7 +300,9 @@ internal class HostedServer(
     ): HostedServerLifecycle.Initialization? =
         lifecycle.publish(p, result, budget)
 
-    /** Fails what is in flight — everything, or only [sessionId]'s requests (its session ended). */
-    fun failPending(message: String, sessionId: String? = null) =
-        lifecycle.failPending(message, sessionId)
+    /** Ends [sessionId]'s requests in flight, here and at the child: its client is done with them. */
+    fun endSession(sessionId: String) = clientCalls.endSession(sessionId)
+
+    /** Fails everything in flight: the child that would have answered is gone. */
+    private fun failPending(message: String) = lifecycle.failPending(message)
 }

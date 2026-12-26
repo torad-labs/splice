@@ -23,6 +23,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.client.speed.SpeedCommand
 import splice.client.speed.SpeedCommands
+import splice.core.json.SpliceJson
 import splice.core.speed.Speed
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
@@ -45,7 +46,7 @@ public class SpeedHookRoute(
     private val speeds: LaunchSpeeds,
     private val log: LogSink,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val doorResolve = DoorSpeedResolve(heads, speeds)
 
     public suspend fun speed(call: ApplicationCall) {
@@ -62,7 +63,9 @@ public class SpeedHookRoute(
     /** The hook's answer to [body] on head [key]: `{}` for a prompt that is not a speed command, else a decision that
      *  stops it. Internal so the decision is tested without a socket. */
     internal fun decide(key: String, body: String): JsonObject {
-        val hook = Cancellables.runCatchingBestEffort { json.parseToJsonElement(body) as? JsonObject }.getOrNull()
+        val hook = Cancellables.runCatchingBestEffort { json.parseToJsonElement(body) as? JsonObject }
+            .onFailure { HandledFailures.record("speed_hook.parse_body", it) }
+            .getOrNull()
         val command = hook?.let { JsonScalars.str(it, "prompt") }?.let(SpeedCommands::parse)
             ?: return JsonObject(emptyMap())
         val session = JsonScalars.str(hook, "session_id").orEmpty()

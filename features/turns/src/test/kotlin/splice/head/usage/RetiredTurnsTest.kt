@@ -15,13 +15,13 @@ import splice.core.model.ModelRates
 import splice.core.model.TurnPrice
 import splice.core.perf.PerfKeys
 import splice.core.perf.PerfSnapshot
-import splice.core.util.AsyncFileIo
+import splice.core.session.NoHeadEvents
 import splice.core.util.WallClock
-import splice.head.NoHeadEvents
 import splice.head.perf.PerfRowMeta
 import splice.head.perf.PerfStats
 import splice.head.perf.PerfTranscriptIds
 import splice.head.perf.SessionTotals
+import splice.storage.io.AsyncFileIo
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit

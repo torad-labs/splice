@@ -10,7 +10,6 @@ import splice.core.auth.CredentialKey
 import splice.core.usage.QuotaHeaderRead
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
-import splice.upstream.failure.SseSpuriousWakeupException
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 
@@ -42,8 +41,8 @@ public class UpstreamResponse(
     public suspend fun bodyChannel(): ByteReadChannel = opened ?: bodyChannelSource.open().also { opened = it }
 
     /** The bounded error-body read, through the injectable [bodyChannelSource] so THIS method — not
-     *  just [LimitedBodyReader] — is pinned against re-inlining an uncaught walk: a spurious-wakeup
-     *  storm mid-error-body must degrade to the truncated diagnostic, never replace the classified
+     *  just [LimitedBodyReader] — is pinned against re-inlining an uncaught walk: a body that breaks
+     *  before its end must degrade to the truncated diagnostic, never replace the classified
      *  upstream status the caller holds with an unclassified IOException (DR-21). */
     internal suspend fun bodyTextLimited(maxBytes: Int): String =
         LimitedBodyReader().read(bodyChannel(), maxBytes)
@@ -109,21 +108,21 @@ public fun interface BodyChannelSource {
     public suspend fun open(): ByteReadChannel
 }
 
-/** The bounded error-body walk, split from [UpstreamResponse] for the torn-peer test (DR-21):
- *  this is the one spurious-wakeup consolidation leg whose behavior nothing pinned. */
+/** The bounded error-body walk, split from [UpstreamResponse] for the torn-peer test (DR-21). */
 internal class LimitedBodyReader {
     suspend fun read(channel: ByteReadChannel, maxBytes: Int): String {
         val output = ByteArrayOutputStream(minOf(maxBytes, ERROR_READ_BUFFER_BYTES))
         val buffer = ByteArray(ERROR_READ_BUFFER_BYTES)
         var total = 0
         while (true) {
-            // A spurious-wakeup storm mid-error-body degrades to the truncated diagnostic (DR-21):
-            // the upstream STATUS the caller already holds is the turn's signal; letting the
-            // wakeup exception fly replaced that classified failure with an unclassified one.
+            // An error body that breaks before its end degrades to the truncated diagnostic (DR-21), whether the
+            // peer reset, closed early or only claimed content (SseSpuriousWakeupException): the upstream STATUS
+            // the caller already holds is the turn's signal. Thrown on, a 413 or a 401 whose edge reset the
+            // connection read as a path that never answered, and the refused request was sent eight times more.
             val read = try {
                 ChannelReads.readAvailableOrEof(channel, buffer)
-            } catch (failure: SseSpuriousWakeupException) {
-                HandledFailures.record("upstream.response.spurious_wakeup", failure)
+            } catch (failure: IOException) {
+                HandledFailures.record("upstream.response.error_body_torn", failure)
                 return limitedText(output, truncated = true)
             }
             if (read == -1) return limitedText(output, truncated = false)

@@ -1,7 +1,7 @@
 // NEW: the daemon-level wall under the auth-kind/dialect compatibility matrix. A registered kind
-// on an incompatible dialect must fail that head during assembly, with a diagnostic naming the
-// head, kind, and dialect. Per-head boot isolation keeps the daemon and valid sibling serving: the
-// invalid head is down loudly rather than silently falling through to ApiKeyAuthProvider.
+// on an incompatible dialect takes that head off at the start, with a reason naming the kind and the
+// dialect. The daemon and the valid sibling keep serving: the invalid head is off, by name, rather
+// than silently falling through to ApiKeyAuthProvider.
 package splice.app
 
 import io.ktor.client.HttpClient
@@ -24,14 +24,15 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.RefreshAttempt
-import splice.core.config.StatePaths
 import splice.core.testing.TestPorts
+import splice.core.topology.Topology
 import splice.core.util.HandledFailures
 import splice.head.awaitListening
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
+import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
 /** An Anthropic Messages upstream, just enough for the passthrough head to complete one turn. */
@@ -71,13 +72,13 @@ class AuthDialectCompatibilityBootTest {
 
     private val upstream = TinyAnthropicUpstream()
     private val client = HttpClient(CIO)
-    private val logs = CopyOnWriteArrayList<String>()
     private lateinit var daemon: Daemon
+    private lateinit var topology: Topology
     private val controlPort = TestPorts.reserve()
     private val passthroughPort = TestPorts.reserve()
     private val strayPort = TestPorts.reserve()
 
-    // `stray` declares a registered kind on an incompatible dialect; assembly must reject this head
+    // `stray` declares a registered kind on an incompatible dialect; the start leaves this head out,
     // before the chat arm can silently reinterpret it as API-key auth.
     private fun topologyToml(): String = """
         [daemon]
@@ -116,10 +117,12 @@ class AuthDialectCompatibilityBootTest {
     @BeforeAll
     fun setUp(@TempDir tmp: Path) {
         upstream.start()
+        val config = Files.writeString(tmp.resolve("splice.toml"), topologyToml())
+        topology = TopologyLoader.loadForBoot(config).topology
         daemon = Daemon(
-            topology = TopologyLoader.parse(topologyToml()),
+            topology = topology,
             statePaths = StatePaths(baseOverride = tmp.resolve("state")),
-            log = logs::add,
+            log = {},
             refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
         )
         runBlocking { daemon.start() }
@@ -147,18 +150,16 @@ class AuthDialectCompatibilityBootTest {
     }
 
     @Test
-    fun `an incompatible known kind fails only that head and names the rejected tuple`() = runBlocking {
+    fun `an incompatible known kind takes only that head off and names the rejected tuple`() = runBlocking {
         val health = Json.parseToJsonElement(
             client.get("http://127.0.0.1:$controlPort/health").bodyAsText(),
         ).jsonObject
-        assertEquals(2, health.getValue("heads").jsonPrimitive.content.toInt())
+        assertEquals(1, health.getValue("heads").jsonPrimitive.content.toInt())
         assertEquals(1, health.getValue("readyHeads").jsonPrimitive.content.toInt())
-        assertEquals(1, health.getValue("failedHeads").jsonPrimitive.content.toInt())
+        assertEquals(0, health.getValue("failedHeads").jsonPrimitive.content.toInt())
 
-        val bootLog = logs.joinToString("")
-        assertTrue(bootLog.contains("stray"), bootLog)
-        assertTrue(bootLog.contains("client"), bootLog)
-        assertTrue(bootLog.contains("openai-chat"), bootLog)
+        val off = topology.off.single { it.part == "heads.stray" }.text()
+        assertTrue(off.contains("client") && off.contains("openai-chat"), off)
     }
 
     @Test

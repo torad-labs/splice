@@ -1,8 +1,8 @@
 package splice.app.control.perf
 
 import kotlinx.serialization.json.JsonObject
-import splice.core.perf.runtime.PerfProfileRequest
 import splice.core.util.JsonScalars
+import splice.observability.runtime.PerfProfileRequest
 
 internal object PerfProfileInput {
     fun read(body: JsonObject): PerfProfileRequest? {

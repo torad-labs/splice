@@ -1,10 +1,11 @@
 // PORT-OF: splice/spi/UpstreamClient.kt (rateLimitedUntilMs and every one of its touch points) @ 3879c4c — invariants unchanged: NF-01's clamp and escape hatch, and latest-max arming.
 //
 // The shared 429 horizon (HD-25). Each pooled account owns one; legacy heads use the UpstreamClient's
-// instance. A turn that gives up on a 429 marks its login limited here, and the mark only steers
-// account selection and names the limit on status. Finite temporary limits still ask the provider on each
-// turn (Oct 26). A named exhausted window with no reset, or a billing-cycle limit, refuses promptly with
-// its stored cause during this same bounded horizon (Nov 7); expiry permits an explicit new turn to re-probe.
+// instance. A turn that gives up on a 429 marks its login limited here, and the mark only names the limit
+// on status. Account selection skips a pooled login for a pushback past the floor ([unavailableForMs]), never
+// for this mark alone. Finite temporary limits still ask the provider on each turn (Oct 26). A named
+// exhausted window with no reset, or a billing-cycle limit, refuses promptly with its stored cause during
+// this same bounded horizon (Nov 7); expiry permits an explicit new turn to re-probe.
 // Before Oct 26 this horizon
 // made every later turn on the login sleep or fail fast with a 429 the provider never sent, and on
 // claude-splice the ten slowest turns of Oct 25 waited 45 s to 2.3 min on it and then
@@ -23,14 +24,12 @@
 // V4-47 (2026-09-16): the provider's own reset is CAPTURED here and NAMED to the operator, but the
 // horizon is deliberately NOT extended to it. THAT DECISION IS LOAD-BEARING — do not "simplify" the
 // lift away. Two reasons, hardest first.
-//  1. Restart is this file's ONLY escape hatch, so what steers selection must live on state clear()
+//  1. Restart is this file's ONLY escape hatch, so what holds a login must live on state clear()
 //     can reach. Gate it on a horizon restart cannot clear and you rebuild the permanent poisoning
 //     NF-01 exists to prevent, with no operator escape short of killing the daemon. V4-412: the
 //     provider's reset and V4-233's plan hold are persisted and survive that call; the horizon is not.
 //  2. The bounded lift is what DETECTS THE OPERATOR TOPPING UP. Extending the horizon to the
 //     provider reset makes a pool steer away from a restored login for hours.
-// Native credential-scoped replies restore a bounded horizon from their live reset instead. Startup
-// keeps that horizon; it still expires at the same two-minute ceiling, never at a distant plan reset.
 //
 // BLOCKED destination, recorded so it is not re-proposed: features/turns/.../usage/RateLimitStore.kt
 // is in :features-turns, and :upstream depends only on :core — that edge would invert.
@@ -42,7 +41,6 @@ import splice.core.failure.LiftSource
 import splice.core.usage.PlanLimit
 import splice.core.util.ElapsedClock
 import splice.core.util.WallClock
-import splice.core.wire.NativeReply
 import splice.upstream.RetryNotice
 import splice.upstream.StreamStart
 import java.util.UUID
@@ -89,14 +87,18 @@ public class RateLimitCooldown public constructor(
         limitReading = UUID.randomUUID()
     }
 
+    /** Transport attribution is a write event, unlike a selector preview or a raw reading. */
+    @Volatile
+    internal var onAttributedLimit: Runnable? = null
+
+    internal fun attributeLimit() {
+        observeLimit()
+        onAttributedLimit?.run()
+    }
+
     /** A terminal refusal from this credential, only while its existing cooldown is active. Never persisted. */
     internal val terminalLimit: FailureCause.Provider.Limited?
         get() = synchronized(holds) { terminalCause.takeIf { clock() < terminalUntilMs && remainingMs() > 0L } }
-
-    /** A native refusal belongs to this cooldown's credential, never to another caller on the head. */
-    public var rateLimitReply: NativeReply?
-        get() = holds.rateLimitReply
-        set(value) { holds.rateLimitReply = value }
 
     /** V4-233: the plan window the upstream named as spent, held until the reset it named. Its own
      *  class, so this one keeps its function budget; a newer accepted request ends it ([acceptance]). */
@@ -124,22 +126,14 @@ public class RateLimitCooldown public constructor(
         val read = stored.read.takeIf { plan != null || models.isNotEmpty() }.orEmpty()
         planHold.recall(read)
         holds.restored(stored, ProviderHold(resetAt, plan, models, read))
-        if (rateLimitReply != null) arm(providerUnavailableForMs())
     }
 
     /** Merges active holds from another persisted [ProviderHold] into this live cooldown and persists to its store. */
     public fun adoptHold(hold: ProviderHold) {
         if (hold.isEmpty) return
-        val beforeMs = providerUnavailableForMs()
         if (hold.read.isNotEmpty()) planHold.recall(hold.read)
         adoptReset(hold, wallClock())
         hold.models.filter(PlanLimit::forOneModel).forEach { planHold.hold(it, RetryNotice { }) }
-        val remaining = providerUnavailableForMs()
-        val reply = hold.rateLimitReply.takeIf { remaining > 0L } ?: return
-        if (rateLimitReply == null || remaining > beforeMs) {
-            rateLimitReply = reply
-            arm(remaining)
-        }
     }
 
     private fun adoptReset(hold: ProviderHold, wallNow: Long) {
@@ -157,19 +151,19 @@ public class RateLimitCooldown public constructor(
         }
     }
 
+    /** The relative backoff alone. A live plan carries its own absolute reset for reporting. */
+    internal val providerBackoffMs: Long
+        get() = maxOf(0L, providerUnavailableUntilMs.get() - clock())
+
     /** The provider's reset as a wall instant in epoch seconds, or null when none is pending. */
     private val providerResetAt: Long?
-        get() = maxOf(0L, providerUnavailableUntilMs.get() - clock()).takeIf { it > 0L }
+        get() = providerBackoffMs.takeIf { it > 0L }
             ?.let { (wallClock() + it) / MS_PER_S }
 
-    /** Restart clears the translated horizon, retaining the provider's reporting facts.
-     *  A retained native refusal keeps its credential's bounded horizon, including one restored from
-     *  an unexpired reset. Startup cannot erase that refusal, and reads never extend the re-probe ceiling. */
+    /** Restart clears the horizon and the terminal limit kept during it, retaining the provider's reporting facts. */
     public fun clear(): Unit = synchronized(holds) {
-        if (rateLimitReply == null) {
-            rateLimited.clear()
-            terminalCause = null
-        }
+        rateLimited.clear()
+        terminalCause = null
     }
 
     /** Account-pool restart escape hatch; separate so NF-01's legacy [clear] wall stays exact. Clears
@@ -190,7 +184,6 @@ public class RateLimitCooldown public constructor(
                 providerUnavailableUntilMs.set(0L)
                 holds.providerReset(null)
                 planHold.clear(model)
-                rateLimitReply = null
                 terminalCause = null
             }
         }
@@ -217,7 +210,7 @@ public class RateLimitCooldown public constructor(
      *  V4-412: a held PLAN window is the provider naming its reset too (ChatGPT does it in the 429
      *  body, before any reset capture runs), so it counts: status and usage read the longer of the two. */
     public fun providerUnavailableForMs(): Long =
-        maxOf(0L, providerUnavailableUntilMs.get() - clock(), planHold.forMs())
+        maxOf(providerBackoffMs, planHold.forMs())
 
     /** V4-47: capture the provider's own reset from the 429 body, at ARM time and NOT gated on
      *  pooledAccount — markUnavailable is the only other writer and it fires only for pooled turns
@@ -262,10 +255,9 @@ public class RateLimitCooldown public constructor(
 
     /** A turn left this login on a limit: it moved to another login, or it ended or held (failure-handling slice 4,
      *  where RetryEngine decides which; until slice 5 a hold ends the turn). The provider's own reset is captured, a
-     *  plan window it named spent is held until that reset, the native reply is kept for a client that reads it, and
-     *  the login is marked limited for steering and status. A pooled login facing a pushback past the floor is also
-     *  marked unavailable, so selection moves the next turn at once. Returns the hold the plan window armed, or null.
-     *  Re-arming an armed horizon is a max() and costs nothing. */
+     *  plan window it named spent is held until that reset, and the login is marked limited on status. A pooled login
+     *  facing a pushback past the floor is also marked unavailable, so selection moves the next turn at once. Returns
+     *  the hold the plan window armed, or null. Re-arming an armed horizon is a max() and costs nothing. */
     internal fun limitLeft(left: LimitLeft, onRetry: RetryNotice): Long? {
         // One model's week leaves the login serving every other model (Nov 3, 2026): that week is held for its model
         // alone, and nothing of the login is marked, so selection keeps the login for the turns of every other. One
@@ -278,11 +270,10 @@ public class RateLimitCooldown public constructor(
         }
     }
 
-    /** A limit of the whole login: the provider's reset, its reply, the plan window it named and the horizon, as
-     *  [limitLeft] describes. */
+    /** A limit of the whole login: the provider's reset, the plan window it named and the horizon, as [limitLeft]
+     *  describes. */
     private fun loginLeft(left: LimitLeft, onRetry: RetryNotice): Long? = synchronized(holds) {
         captureProviderReset(left.lift)
-        rateLimitReply = left.native
         val planned = left.planLimit?.let { planHold.hold(it, onRetry) }
         val pushback = planned ?: left.loginPushbackMs ?: DEFAULT_RATE_LIMIT_COOLDOWN_MS
         val header = left.pushbackMs?.let { "${it}ms" } ?: "ABSENT"
@@ -300,7 +291,7 @@ public class RateLimitCooldown public constructor(
     }
 }
 
-/** An in-memory steering deadline. Only provider facts belong in the durable hold store. */
+/** An in-memory deadline. Only provider facts belong in the durable hold store. */
 private class LocalCooldown(private val clock: ElapsedClock) {
     private val until = AtomicLong(0L)
     val untilMs: Long get() = until.get()
@@ -317,12 +308,11 @@ private class LocalCooldown(private val clock: ElapsedClock) {
 }
 
 /** What a turn that left a login on a limit knew of it: the reset the provider stated ([lift]), the pushback its
- *  Retry-After asked for, the plan window it named spent, its native reply, and whether the login is one of a pool. */
+ *  Retry-After asked for, the plan window it named spent, and whether the login is one of a pool. */
 internal data class LimitLeft(
     val lift: Lift,
     val pushbackMs: Long?,
     val planLimit: PlanLimit?,
-    val native: NativeReply?,
     val pooled: Boolean,
     val cause: FailureCause.Provider.Limited? = null,
 ) {
@@ -331,14 +321,14 @@ internal data class LimitLeft(
 }
 
 // How long a 429 that carries no Retry-After (the ChatGPT backend's bare
-// {"detail":"Rate limit exceeded"}) marks its login limited for steering and status. Short
-// enough that a recovered account is chosen again within one client-retry cycle.
+// {"detail":"Rate limit exceeded"}) marks its login limited on status. Short enough that a
+// recovered account stops reading limited within one client-retry cycle.
 internal const val DEFAULT_RATE_LIMIT_COOLDOWN_MS = 20_000L
 
 // NF-01: ceiling on the ARMED horizon, whatever the pushback says. ChatGPT quota errors
 // legitimately carry multi-day resets (142h observed 2026-07-26) and accumulateAndGet(max)
 // makes the longest value ever seen win permanently — one malformed pushback would mark the
-// login limited, for steering and status, with no operator escape short of killing the daemon.
+// login limited on status with no operator escape short of killing the daemon.
 // 120s lets a recovered account be chosen again inside one client-retry cycle; the true
 // pushback still reaches the operator in the surfaced upstream body.
 //

@@ -13,9 +13,11 @@ import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -23,17 +25,19 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
-import splice.app.desktop.record.DesktopKey
 import splice.core.auth.RefreshAttempt
-import splice.core.config.FileHeldKey
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.testing.TestPorts
+import splice.desktop.record.DesktopKey
 import splice.head.awaitListening
+import splice.storage.config.FileHeldKey
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.config.TurnKey
 import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import java.util.concurrent.Executors
 
 /** An Anthropic Messages provider whose model list is [listing], as its `/v1/models` publishes it. */
@@ -70,11 +74,12 @@ class ModelCatalogDaemonTest {
     private val grokPort = TestPorts.reserve()
 
     private val claude = ListingProvider(
-        """{"data":[{"id":"claude-opus-5-5","display_name":"Claude Opus 5.5","capabilities":{"effort":""" +
+        """{"data":[{"id":"claude-opus-5-5","display_name":"Claude Opus 5.5","created_at":"2025-02-19T00:00:00Z",""" +
+            """"capabilities":{"effort":""" +
             """{"low":{"supported":true},"high":{"supported":true},"max":{"supported":true}}}}]}""",
     )
     private val xai = ListingProvider(
-        """{"data":[{"id":"grok-4.7","display_name":"Grok 4.7","description":"xAI's flagship",""" +
+        """{"data":[{"id":"grok-4.7","display_name":"Grok 4.7","description":"xAI's flagship","created":1700000000,""" +
             """"supports_reasoning":true,"default_reasoning_level":"high","extension":{"keep":false},""" +
             """"capabilities":{"reasoning_effort":["low","high"],"pdf_input":{"supported":true}},""" +
             """"thinking":{"type":"effort","always_on":true,"effort_options":[{"id":"low","name":"Low"},""" +
@@ -88,6 +93,7 @@ class ModelCatalogDaemonTest {
 
     private val statePaths by lazy { StatePaths(baseOverride = tmp.resolve("state")) }
     private val mgmt by lazy { MgmtKey(statePaths).get() }
+    private val turnKey by lazy { TurnKey(MgmtKey(statePaths)).get() }
     private val terminal by lazy { FileHeldKey(statePaths.terminalKeyFile, "splice-terminal-", "claude", "", {}).get() }
     private val desktop by lazy { DesktopKey(statePaths.desktopKeyFile, {}).get() }
 
@@ -126,7 +132,23 @@ class ModelCatalogDaemonTest {
         assertEquals(rows.map { it.str("display_name") }, listed.map { it.str("display_name") })
         assertEquals(listed, get(terminal, "/desktop/v1/models").getValue("data").jsonArray.map { it.jsonObject })
 
+        // Each list is one body an Anthropic client and an OpenAI client both read, whoever's key asks for it.
+        readByBoth(discovery)
+        readByBoth(get(terminal, "/door/v1/models"))
+        assertEquals(listOf("anthropic", "xai", "xai"), rows.map { it.str("owned_by") })
+        assertEquals(rows.map { it.str("owned_by") }, listed.map { it.str("owned_by") })
+        // A date a provider published, in either shape, is the model's date in both, in every list the door gives.
+        val published = mapOf("claude-opus-5-5" to "2025-02-19T00:00:00Z", "claude-xai--4.7" to "2023-11-14T22:13:20Z")
+        for (list in listOf(rows, listed)) {
+            published.forEach { (id, stamped) ->
+                val row = list.first { it.str("id") == id }
+                assertEquals(stamped, row.str("created_at"), "$row")
+                assertEquals(Instant.parse(stamped).epochSecond, row.getValue("created").jsonPrimitive.long, "$row")
+            }
+        }
+
         providerFacts(rows)
+        legacyHeadLists()
 
         // The file and /api/models are the same snapshot, and the file holds no credential.
         val file = Files.readString(statePaths.modelCatalogFile)
@@ -141,6 +163,50 @@ class ModelCatalogDaemonTest {
         assertTrue(desktop.all { splice.core.model.ClientModelNames.kept(it.str("model")) })
         val picker = get(mgmt, "/api/claude").getValue("models").jsonArray.map { it.jsonObject }
         assertEquals(rows.map { it.str("display_name") }, picker.map { it.str("label") })
+    }
+
+    /** Legacy heads serve GET /v1/models from the same published catalog, in both list shapes. */
+    private suspend fun legacyHeadLists() {
+        val grokHead = getAt(grokPort, turnKey, "/v1/models")
+        readByBoth(grokHead)
+        val grokRows = grokHead.getValue("data").jsonArray.map { it.jsonObject }
+        assertEquals(listOf("claude-grok--grok-4.7", "claude-grok--grok-mini"), grokRows.map { it.str("id") })
+        assertEquals(listOf("xai", "xai"), grokRows.map { it.str("owned_by") })
+        val grokRow = grokRows.first { it.str("id") == "claude-grok--grok-4.7" }
+        assertEquals("Grok 4.7", grokRow.str("display_name"))
+        assertEquals("xAI's flagship", grokRow.str("description"))
+        assertEquals("2023-11-14T22:13:20Z", grokRow.str("created_at"))
+        assertEquals(1700000000L, grokRow.getValue("created").jsonPrimitive.long)
+        assertEquals("high", grokRow.str("max_effort_level"))
+
+        val claudeHead = getAt(claudePort, turnKey, "/v1/models")
+        readByBoth(claudeHead)
+        val claudeRow = claudeHead.getValue("data").jsonArray.single().jsonObject
+        assertEquals("claude-anthropic--claude-opus-5-5", claudeRow.str("id"))
+        assertEquals("Claude Opus 5.5", claudeRow.str("display_name"))
+        assertEquals("anthropic", claudeRow.str("owned_by"))
+        assertEquals("2025-02-19T00:00:00Z", claudeRow.str("created_at"))
+        val expectedEpoch = Instant.parse("2025-02-19T00:00:00Z").epochSecond
+        assertEquals(expectedEpoch, claudeRow.getValue("created").jsonPrimitive.long)
+    }
+
+    /** [list] carries what Anthropic's SDKs read of a model list (`data`, `has_more`, `first_id`, `last_id`, and each
+     *  row's `type`, `id`, `display_name` and RFC 3339 `created_at`) and what OpenAI's read (`object: "list"`, and each
+     *  row's `object`, `id`, Unix `created` and `owned_by`). */
+    private fun readByBoth(list: JsonObject) {
+        val rows = list.getValue("data").jsonArray.map { it.jsonObject }
+        assertEquals("list", list.str("object"))
+        assertEquals(JsonPrimitive(false), list["has_more"])
+        assertEquals(rows.first().str("id"), list.str("first_id"))
+        assertEquals(rows.last().str("id"), list.str("last_id"))
+        rows.forEach { row ->
+            assertEquals("model", row.str("type"), "$row")
+            assertEquals("model", row.str("object"), "$row")
+            assertTrue(row.str("display_name").isNotBlank(), "$row")
+            assertTrue(Instant.parse(row.str("created_at")).epochSecond > 0, "$row")
+            assertTrue(row.getValue("created").jsonPrimitive.let { !it.isString && it.long > 0 }, "$row")
+            assertTrue(row.getValue("owned_by").jsonPrimitive.isString, "$row")
+        }
     }
 
     /** Every provider's own facts, as its discovery row carries them. */
@@ -196,6 +262,8 @@ class ModelCatalogDaemonTest {
         assertEquals(file.getValue("models"), get(mgmt, "/api/models").getValue("models"))
         val picker = get(mgmt, "/api/claude").getValue("models").jsonArray.map { it.jsonObject.str("label") }
         assertEquals(listOf("Claude Opus 5.5", "Claude Sonnet 5 5", "Grok 4.7 Fast", "Grok Mini"), picker)
+        val grokAfter = getAt(grokPort, turnKey, "/v1/models").getValue("data").jsonArray.map { it.jsonObject }
+        assertEquals("Grok 4.7 Fast", grokAfter.first { it.str("id") == "claude-grok--grok-4.7" }.str("display_name"))
     }
 
     /** A daemon started on [toml] over this test's state, [checks] run against it, and stopped. */
@@ -225,8 +293,10 @@ class ModelCatalogDaemonTest {
     }
 
     /** [path] on the control port, asked with [key]: the terminal's for the door, the management key for /api. */
-    private suspend fun get(key: String, path: String): JsonObject {
-        val response = client.get("http://127.0.0.1:$controlPort$path") { header("Authorization", "Bearer $key") }
+    private suspend fun get(key: String, path: String): JsonObject = getAt(controlPort, key, path)
+
+    private suspend fun getAt(port: Int, key: String, path: String): JsonObject {
+        val response = client.get("http://127.0.0.1:$port$path") { header("Authorization", "Bearer $key") }
         val body = response.bodyAsText()
         assertEquals(200, response.status.value, body)
         return json.parseToJsonElement(body).jsonObject

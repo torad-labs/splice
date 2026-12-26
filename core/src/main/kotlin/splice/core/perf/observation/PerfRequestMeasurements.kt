@@ -17,6 +17,10 @@ internal class PerfRequestMeasurements {
         }
     }
 
+    /** [values] without the boundaries this request has already crossed, which every later frame offers again. */
+    fun news(values: Map<String, Double>): Map<String, Double> =
+        if (values.keys.none(measurements::containsKey)) values else values.filterKeys { it !in measurements }
+
     fun terminal(values: Map<String, Double>, elapsedMs: Long): Map<String, Double> {
         val supplied = values.filterKeys {
             !PerfMetricRegistry.isBoundaryTiming(it) && !PerfMetricRegistry.isUsageMetric(it)
@@ -39,11 +43,15 @@ internal class PerfRequestMeasurements {
     }
 
     private fun captureGapMaxima(values: Map<String, Double>) {
-        listOf("upstream_gap_ms" to "upstream_gap_max_ms", "downstream_gap_ms" to "downstream_gap_max_ms")
-            .forEach { (event, maximum) ->
-                values[event]?.takeIf { PerfMetricRegistry.accepts(event, PerfEventKind.GAP, it) }?.let { value ->
-                    measurements[maximum] = maxOf(measurements[maximum] ?: 0.0, value)
-                }
+        GAP_MAXIMA.forEach { (event, maximum) ->
+            values[event]?.takeIf { PerfMetricRegistry.accepts(event, PerfEventKind.GAP, it) }?.let { value ->
+                measurements[maximum] = maxOf(measurements[maximum] ?: 0.0, value)
             }
+        }
     }
 }
+
+private val GAP_MAXIMA = mapOf(
+    "upstream_gap_ms" to "upstream_gap_max_ms",
+    "downstream_gap_ms" to "downstream_gap_max_ms",
+)

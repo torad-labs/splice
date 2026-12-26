@@ -4,7 +4,6 @@ package splice.dialect.responses
 
 import splice.core.failure.LoginOwner
 import splice.core.util.LogSink
-import splice.dialect.responses.failure.ResponsesReplies
 import splice.dialect.responses.stream.ConversationSummaryParts
 import splice.dialect.responses.stream.FoldConfig
 import splice.upstream.ToolNameShortener

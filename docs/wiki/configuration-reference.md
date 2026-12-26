@@ -11,10 +11,12 @@ Use `splice.toml` to choose what splice serves and how it runs. Find the file yo
 - **One user topology file.** A nonempty `SPLICE_CONFIG` selects a file directly (a leading `~/` is expanded); otherwise splice reads `$XDG_CONFIG_HOME/splice/splice.toml` when `XDG_CONFIG_HOME` is nonempty, else `~/.config/splice/splice.toml`. An empty `SPLICE_CONFIG` or `XDG_CONFIG_HOME` counts as unset. When the file is absent, the daemon writes a starter file (owner-only, never over an existing file) holding `[daemon] control_port = 3096`, `show_reasoning = "text"`, `summary = "detailed"`, `replay_reasoning = true` and `[defaults] historyRetentionDays = "35"`, with no provider. There is no automatic per-project `splice.toml` merge: `[projects."<root>"]` in the one file carries project prompt layers, and `[[compaction.project]]` carries project compaction rules. Claude Code's own settings and MCP declarations are separate client files, not layers of splice's TOML.
 - **Home.** A nonblank `HOME` wins over the JVM's `user.home`; the launcher passes its resolved home as `-Duser.home`. A `~/` in a path setting expands against that home.
 - **State directory.** A usable `[daemon] state_dir` wins, then `SPLICE_STATE_DIR`, then `CLAUDEX_STATE_DIR`, then `~/.splice/state`. A blank or unparseable `state_dir` falls through to the next source (`splice doctor` names the dropped value). With no explicit choice, splice adopts the pre-0.4 `~/.claude-codex/state` in place when it is the only state directory on disk, or when both exist and only the old one holds the management key. The state directory's parent is the splice root for root-relative files such as `launch-profiles/`. The downloaded price table is `<state>/published-rates.tsv`.
-- **API-key store.** `keys.toml` (owner-only) sits beside the selected `splice.toml`. For an `api-key` provider, the key is read from its environment variable first, then the provider's `auth.file`, then `keys.toml`. OAuth logins use the provider's `auth.file` or the kind's default file, never `keys.toml`.
+- **Launch target.** `splice target --json` prints the state directory and control port the selected configuration resolves to, for example `{"stateDir":"/home/you/.splice/state","controlPort":3096}`. It follows the same order as the daemon (the port by [Knob precedence](#knob-precedence), the state directory as above). It only reads: it writes no starter file, finds no running service, offers no repair and does not stop or start anything. An unreadable configuration exits with the configuration-refused status and prints no target. `splice target --lines` is a private two-line form (port, then absolute path) for the launcher shell.
+- **Launcher shortcut.** A launch normally asks the installed Splice (`ensure-launch`) which service to use and whether it must be started or replaced. After a launch succeeds on the default installation, Splice leaves an owner-only `launch-target` file in the state directory: the serving process, its port and two digests of the config files (no configuration text). The next launch skips that step only when every selector above is unset (`SPLICE_CONFIG`, `XDG_CONFIG_HOME`, `SPLICE_STATE_DIR`, `CLAUDEX_STATE_DIR`, the port aliases, `SPLICE_JAR`, `SPLICE_SHARE_DIR` and `SPLICE_SUPERVISOR_UNIT`), neither the config nor the saved settings changed, and the same process answers with the installed version. Any difference, or a missing or unreadable file, falls back to the full step, so deleting `launch-target` is always safe. If the file cannot be read, the full step can use the remembered port only to find the running daemon of this version with a readable management key. It warns and names `splice check-config --fix`. The remembered port never decides to stop or replace a service. See [One installation across the CLI, launcher and Console](../specs/platform-journeys.md#warm-discovery-and-fallback).
+- **API-key store.** `keys.toml` (owner-only) sits beside the selected configuration file, even if you gave it another name. An empty selector does not select the working directory. If an older version stored a key there, Splice does not import it automatically. Use `splice key set NAME` to enter it for the intended configuration. For an `api-key` provider, the key is read from its environment variable first, then the provider's `auth.file`, then `keys.toml`. OAuth logins use the provider's `auth.file` or the kind's default file, never `keys.toml`.
 - **Serving knobs** follow the order in [Knob precedence](#knob-precedence). Standing prompts, providers, heads and server settings are not knobs: they come from `splice.toml` alone.
 
-Sources: `integrations/topology/src/main/kotlin/splice/topology/{TopologyLoader,TopologyStatePaths}.kt`, `core/src/main/kotlin/splice/core/config/{StatePaths,UserHome,ConfigService,KeyStore}.kt`, [ApiKeyAuthProvider.kt](../../integrations/providers/openai/src/main/kotlin/splice/provider/openai/ApiKeyAuthProvider.kt).
+Sources: `integrations/topology/src/main/kotlin/splice/topology/{TopologyLoader,TopologyStatePaths}.kt`, `integrations/storage/src/main/kotlin/splice/storage/config/{InstallPaths,StatePaths,ConfigService,KeyStore}.kt`, `core/src/main/kotlin/splice/core/config/UserHome.kt`, `features/lifecycle/src/main/kotlin/splice/lifecycle/start/{LaunchTarget,WarmLaunch}.kt`, `app/src/main/kotlin/splice/app/cli/TargetCommand.kt`, [ApiKeyAuthProvider.kt](../../integrations/upstream/src/main/kotlin/splice/upstream/credentials/ApiKeyAuthProvider.kt).
 
 ### Knob precedence
 
@@ -25,11 +27,11 @@ The daemon resolves every serving knob from these layers, lowest first. A later 
 3. **Saved settings** (`file`): `<state>/config.json`, re-read whenever its modification time or size changes. Head-only knobs are dropped.
 4. **Environment** (`env`): for each knob, the first nonempty variable among its aliases, read once when the daemon process starts.
 5. **Runtime PATCH** (`runtime`): values set by `PATCH /api/config` without `?head=`, held in memory. Each PATCH is also saved to `<state>/config.json`, so after a restart the value sits at layer 3, below the environment.
-6. **Route layer** (`head`): for a provider the gateway serves, `[providers.<id>.overrides]` plus any knob every head on that provider sets to the same value where the provider sets none; for a legacy head, its provider's `[providers.<id>.overrides]` with the head's own `[heads.<key>.overrides]` over it. A daemon-wide knob is dropped from this layer, except that a provider (not a head) may set the four serving bounds `upstreamTimeoutMs`, `firstByteTimeoutMs`, `streamIdleMs` and `stallReanchorMs`. This layer exists only for the route being served: the global view has none.
+6. **Route layer** (`head`): for a provider the gateway serves, `[providers.<id>.overrides]` plus any knob every head on that provider sets to the same value where the provider sets none; for a legacy head, its provider's shared settings and serving bounds with the head's own `[heads.<key>.overrides]` over them. A daemon-wide knob is dropped from this layer, except that a provider (not a head) may set the four serving bounds `upstreamTimeoutMs`, `firstByteTimeoutMs`, `streamIdleMs` and `stallReanchorMs`. This layer exists only for the route being served: the global view has none.
 
 After the merge, splice applies the bounds in [Normalization and bounds](#normalization-and-bounds). Effort set by a turn or by Claude Code's effort selection still beats the `effort` knob, which is only a fallback; provider and dialect clamps then apply. Compaction keeps the session's model and effort.
 
-Sources: [ConfigService.kt](../../core/src/main/kotlin/splice/core/config/ConfigService.kt), [ConfigSnapshotCache.kt](../../core/src/main/kotlin/splice/core/config/ConfigSnapshotCache.kt), [TopologyKnobLayer.kt](../../core/src/main/kotlin/splice/core/topology/TopologyKnobLayer.kt), [HeadOverrideLayer.kt](../../core/src/main/kotlin/splice/core/config/HeadOverrideLayer.kt), [HeadFallbacks.kt](../../core/src/main/kotlin/splice/core/topology/gateway/HeadFallbacks.kt), [KnobKind.kt](../../core/src/main/kotlin/splice/core/config/KnobKind.kt).
+Sources: [ConfigService.kt](../../integrations/storage/src/main/kotlin/splice/storage/config/ConfigService.kt), [ConfigSnapshotCache.kt](../../integrations/storage/src/main/kotlin/splice/storage/config/ConfigSnapshotCache.kt), [TopologyKnobLayer.kt](../../core/src/main/kotlin/splice/core/topology/TopologyKnobLayer.kt), [HeadOverrideLayer.kt](../../core/src/main/kotlin/splice/core/config/HeadOverrideLayer.kt), [HeadFallbacks.kt](../../core/src/main/kotlin/splice/core/topology/gateway/HeadFallbacks.kt), [KnobKind.kt](../../core/src/main/kotlin/splice/core/config/KnobKind.kt).
 
 ### Reading the configuration answer
 
@@ -69,17 +71,17 @@ Most of `splice.toml` is read once when the daemon starts. A running daemon pick
 
 | What changes | How to make it | When it applies |
 |---|---|---|
-| A knob marked `live` in the [knob table](#serving-knobs-in-defaults-and-override-tables) (31 knobs) | The console's settings, `PATCH /api/config`, or an edit of `<state>/config.json` | At the knob's next read: per admission, per request, per turn or per sweep, depending on the knob. |
+| A knob marked `live` in the [knob table](#serving-knobs-in-defaults-and-override-tables) (33 knobs) | The console's settings, `PATCH /api/config`, or an edit of `<state>/config.json` | At the knob's next read: per admission, per request, per turn or per sweep, depending on the knob. |
 | A knob a head or provider holds | `PATCH /api/config?head=<key>` | Writes `splice.toml` and updates the running route layer; live knobs act on the next request. |
 | A knob marked `restart` | Any of the above | Saved, but only read again at the next daemon start. `restart_required` names it. |
 | `[defaults]`, `[daemon]` knob fields, `[telemetry.operator]`, `[providers.<id>.overrides]` or `[heads.<key>.overrides]`, edited by hand | Edit `splice.toml` | Next daemon start. The running daemon does not re-read the knob tables. |
-| Context windows: `[[providers.<id>.models]] context_window`, `extra_windows`, `window_rules`, `default_context_window`, and `[heads.<key>] context_window` | Edit `splice.toml` (by hand or with `PUT /api/topology`) | The daemon re-reads the file the next time it looks at a catalog, `/health` or the staleness check, and applies the new windows to the running heads. A local runtime's new windows wait until the runtime accepts them. |
+| Context windows: `[[providers.<id>.models]] context_window`, `extra_windows`, `window_rules`, `default_context_window`, and `[heads.<key>] context_window` | Edit `splice.toml` (by hand or with `PUT /api/topology`) | The daemon re-reads the file the next time it looks at a catalog, `/health` or the staleness check, which it also does every few seconds on its own, and applies the new windows to the running heads and to the providers the gateway serves. The model catalog is then published again, so the door's lists, `/api/models`, `model-catalog.json` and Claude Desktop's model list carry them (Desktop reads its list at launch). A local runtime's new windows wait until the runtime accepts them. |
 | `[compaction]` and its rules and files | Edit `splice.toml` (by hand or with `PUT /api/topology`) | Next compaction. A rule that cannot be read leaves the last good rules in place and is logged. |
 | `[daemon] mcp_share` | Edit `splice.toml` | New MCP connections. |
 | `[daemon] update_channel`, `auto_update` | Edit `splice.toml` | The updater's next check. |
 | `[daemon] refresh_prices` | Edit `splice.toml` | The next hourly price check. The staleness check does not treat it as a live key, so `/health` still reports the file as changed. |
 | A mode switched on or off | `PUT /api/modes/<name>` with `{on?, heads?}` (true or false sets a key, `null` clears it), or the console's **Splice Mods** | Every session's next request; the switch is written to `[modes.<name>]` in `splice.toml`. |
-| Which of a provider's models the gateway serves (`latest`, `all` or `custom`) | `PATCH /api/gateway/models` or the console's Gateway page. This is not a `splice.toml` key: it is kept in `<state>/gateway-models.json` (see [Which models the gateway serves](#which-models-the-gateway-serves)) | At once: the door's model list reads it on every request, and splice republishes Claude Desktop's list. |
+| Which of a provider's models the gateway serves (`latest`, `all` or `none`, with single models switched on or off) | `PATCH /api/gateway/models` or the console's Gateway page. This is not a `splice.toml` key: it is kept in `<state>/gateway-models.json` (see [Which models the gateway serves](#which-models-the-gateway-serves)) | At once: the door's model list reads it on every request, and splice republishes Claude Desktop's list. |
 | `[server]` written from the console | `POST /api/server/configure`, or the console's Server page | The keys are written to `splice.toml` at once and, unless the request says `start: false`, team server mode starts in the running daemon (or the answer says a restart is needed). See [Server mode](#server-mode). |
 
 The file's digest rides `/health` (`topologyStale` says whether the running daemon still matches the file). An edit that touches only the live keys above leaves the daemon current; any other edit marks it stale until a restart. `PUT /api/topology` answers `restart_required: false` only when the write moved nothing but context windows, `[compaction]`, `mcp_share`, `update_channel` or `auto_update`. A changed window or rule that does not parse, or that validation refuses, does not replace the last good value. Provider-level `context_window`, `served_window` and the `contextWindowOverride` knob are not among the live keys.
@@ -93,11 +95,21 @@ splice check-config
 splice check-config --fix
 ```
 
-- `splice check-config` reads the selected configuration without writing a missing file, writing config, starting the daemon, or opening a fix session. It runs the boot preflight: structure and schema, capabilities and modes, topology checks, and validation of any local runtime that is up. It returns **0** when the file is absent or acceptable (printing advisory warnings) and **3** when the file is unreadable or has boot-blocking findings, listing every finding at once. Passing does not promise that a later bind or startup step succeeds.
-- `--fix` off a terminal says a terminal is required and only checks. On a terminal it offers corrections for each blocking finding, then for advisory warnings; it never chooses a change for you. Depending on the finding it can move compatible head settings to the provider, open the file in `VISUAL` (else `EDITOR`), remove or replace an assignment, clear a saved setting, skip or quit. An environment finding must be cleared where the variable is exported; splice rewrites no shell or service environment. The file is backed up before the first edit and saved settings before their first clear, under the state directory's `config-backups/`. It rechecks after edits and returns the final check's status, so leaving only warnings returns 0. Moving a head's standing prompt moves its text, file and mode together.
-- Daemon boot refuses blocking findings, and the normal interactive CLI can offer the fix session. Retired knobs set in the environment or in `<state>/config.json` are **warnings**: splice ignores them, and the daemon clears saved ones at start after copying the file to `config-backups/`. Retired knob assignments in `splice.toml` are **errors**. Legacy head settings the gateway can already serve are warnings offered for explicit relocation; an upgrade does not rewrite them.
+A line starting `splice: off:` means that Splice starts without that part. For example, if a provider's
+`ca_file` is missing, no request goes to that provider. Its neighbors can still answer. An unknown key in
+`[server]` or `[share]` keeps the entire listener closed: the key might restrict who may connect. A broken
+switch does not turn anything on. Splice retains saved conversations and logins while anything is off.
 
-Sources: `app/src/main/kotlin/splice/app/cli/{ConfigPreflight,ConfigFixOffer,ConfigFixSession,FixOffers,MoveFix,TomlMove}.kt`; `integrations/topology/src/main/kotlin/splice/topology/{TopologyLoader,ConfigFindings,RetiredSettings,SavedSettingsPrune}.kt`.
+`splice status`, `splice doctor` and the console name what is off. Fix the file, then run `splice restart`.
+If a restart would switch off an additional part, you can fix it first, restart without it, or cancel.
+A script gets exit 4 without stopping the daemon. Use `splice restart --leave-out-broken` to proceed.
+
+- `splice check-boot` is the installer's isolated boot check. It reads the same boot findings, writes a sanitized copy of the topology to a fresh temporary directory (provider dialects, models, windows and head rules kept; credentials, header secrets, prompts, telemetry and listeners dropped, with fresh loopback ports and scratch state), starts a test daemon there, and exits **0** only after its own `/health` is ready for that process and version. It exits **3** when `splice.toml` refuses boot and **1** when the candidate exits or never becomes healthy, printing a bounded, redacted tail of its boot output. `install.sh` (and therefore `release local`) runs it before taking the lock or replacing any live file, refusing to install on 3 or 1 and ignoring 2 from jars that predate the verb.
+- `splice check-config` reads the selected configuration without writing a missing file, writing config, starting the daemon, or opening a fix session. It runs the boot preflight: structure and schema, capabilities and modes, topology checks, and validation of any local runtime that is up. It returns **0** when the file is absent or acceptable (printing advisory warnings) and **3** when the file is unreadable or has any finding, including a part that would be left out, listing every finding at once. Passing does not promise that a later bind or startup step succeeds.
+- `--fix` off a terminal says a terminal is required and only checks. On a terminal it offers corrections for each finding, then for advisory warnings; it never chooses a change for you. Depending on the finding it can move compatible head settings to the provider, open the file in `VISUAL` (else `EDITOR`), remove or replace an assignment, clear a saved setting, skip or quit. An environment finding must be cleared where the variable is exported; splice rewrites no shell or service environment. The file is backed up before the first edit and saved settings before their first clear, under the state directory's `config-backups/`. It rechecks after edits and returns the final check's status, so leaving only warnings returns 0. Moving a head's standing prompt moves its text, file and mode together.
+- An unreadable file, an error that cannot be confined to one part, or an unusable control port or state folder stops startup. Otherwise Splice starts without the affected parts and tells you which. It never changes the file at startup. Retired knobs set in the environment or in `<state>/config.json` are **warnings**: splice ignores them, and the daemon clears saved ones at start after copying the file to `config-backups/`. Retired settings in `splice.toml` are left out and reported. Legacy head settings the gateway can already serve are warnings offered for explicit relocation; an upgrade does not rewrite them.
+
+Sources: `app/src/main/kotlin/splice/app/cli/{ConfigPreflight,ConfigFixOffer,ConfigFixSession,FixOffers,MoveFix,BootCanary,CanaryRunner,CanaryScratch,CanaryPorts,SelfCanaryChild,CanaryBootLog}.kt`; `core/src/main/kotlin/splice/core/topology/CanaryTopology.kt`; `integrations/topology/src/main/kotlin/splice/topology/{TopologyToml,TopologyLoader,ConfigFindings,RetiredSettings,SavedSettingsPrune,toml/TomlMove}.kt`.
 
 ## Schema at a glance
 
@@ -151,8 +163,30 @@ maxInflight = "12"
 | `alert_command` | string array | unset | Program and arguments the daemon runs, without a shell, for alerts that cannot wait for the console (such as the last account that can serve a session nearing its limit); the alert text arrives on standard input. Only settable in the file: no route or console page writes it. |
 | `reserved_peer_names` | string array | empty | Peer names no peer may register, beside the built-in ones. Each must be a valid peer name. Read at boot. |
 | `antigravity` | bool | true | At boot, ask the installed `agy` for its models so Claude Desktop offers them; false never runs `agy`. Read at boot. |
+| `client_scripts` | bool | true | Claude Code sessions on this door [run GPT's scripts themselves](#gpt-scripts-in-claude-code-sessions). Restart. |
 
 The `mcp*Ms` host limits and the other serving knobs are not `[daemon]` keys; set them by their camelCase names under `[defaults]`. Retired `[daemon]` spellings (`fold_reasoning_models`, `fold_max_continue`, `fold_marker_text`, `fold_max_tier`) are config errors.
+
+### GPT scripts in Claude Code sessions
+
+Claude Code sessions on this machine's door run GPT's scripts themselves, in Claude Desktop's Code tab and in a terminal. This is on by default. To turn it off:
+
+```toml
+[daemon]
+client_scripts = false
+```
+
+GPT models in [Code Mode](#provider-wire-quirks) work by writing scripts that call Claude Code's tools. Elsewhere, and with the setting off, splice parks a script each time it calls a tool and resumes it on the session's next request. A session on the door gets each script as one tool call, `mcp__splice-scripts__run`, and a small Claude Code mod that splice loads into the session runs the script's tool calls beside it. splice still runs the script itself. Nothing is parked between requests, so a script no longer ends early because its session moved on, and a script with many calls in a row finishes sooner.
+
+- The script tool itself needs no approval. Each call a script makes meets the session's permissions, hooks and prompts as a direct call does.
+- Claude Code holds back most MCP tools' schemas until its own `ToolSearch` finds them. When a script finds such tools, with `ToolSearch` or `tool_search`, the session runs one `ToolSearch` call that loads them, and the next script can call them.
+- GPT loads a skill with a call of its own, outside its scripts, because Claude Code gives a skill's instructions to the model and not to a script.
+- A terminal shows a script as its steps, each as it runs, with the lines an edit changed. The expanded view (`ctrl+o`, or `verbose`) adds the script.
+- Every model in the session sees the tool listed. Only splice fills it in, and a model that calls it is told it ran nothing.
+- Stopping the call stops the script and the command it is running. If splice restarts while a script runs, the model is told which part may have happened, and the script is not run again.
+- In a terminal it applies to sessions splice's launcher starts (`claude` on the door, `claude-splice`), while a provider here runs Code Mode. A Claude Code pointed at splice by hand, a session on another machine's door, one started with `--bare` or `--safe-mode`, and agents that are not given the script tool keep the parked way. So does a conversation that already holds a parked script, until it is compacted.
+
+Restart the daemon after changing it. New sessions follow it, and running ones stay as they started.
 
 ## Providers, models and prices
 
@@ -185,6 +219,7 @@ The `mcp*Ms` host limits and the other serving knobs are not `[daemon]` keys; se
 | `model_slots` | map of string | empty | Claude tier (`opus`, `sonnet`, `haiku`, `fable`) to model ID or `"@first"`; multiple tiers may use one model. |
 | `context_window` | integer, tokens | unset | Window the gateway serves this provider at, and the window its heads inherit. Restart. |
 | `system_prompt`, `system_prompt_file`, `system_prompt_mode` | string, string, string | unset | The provider's standing prompt; see [Standing system prompts](#standing-system-prompts). |
+| `system_prompt_strip`, `system_prompt_strip_file` | string, string | unset | A strip pattern list applied before the provider's standing prompt, for the gateway and every head on it that sets none; see [Standing system prompts](#standing-system-prompts). |
 | `overrides` | map of string | empty | The provider's serving knobs, read by the gateway and inherited by its heads; see the [knob table](#serving-knobs-in-defaults-and-override-tables). |
 
 `[providers.<id>.auth]` (an inline table is fine; `TopologySchema.kt`, `AuthKind.kt`):
@@ -284,7 +319,7 @@ If your gateway requires a minimum splice version, have it check `Via` and retur
 
 ### Provider serving knobs
 
-A provider's `overrides` table holds knobs for the gateway and every head on that provider. Values are quoted strings, as under `[defaults]`:
+A provider's `overrides` table controls the direct gateway route, even without a head. Legacy commands inherit shared settings, serving bounds, trace settings and display defaults. Command overrides take precedence where allowed. Set `wireTap` and the five Code Mode controls separately for each route. When a command and its provider have the same key, the gateway keeps that command's trace settings wherever the provider has not set its own. Values are quoted strings, as under `[defaults]`:
 
 ```toml
 [providers.openrouter]
@@ -295,6 +330,7 @@ auth = { kind = "api-key", env = "OPENROUTER_API_KEY" }
 [providers.openrouter.overrides]
 maxInflight = "24"
 streamIdleMs = "120000"
+trace = "false"  # stop capture for the gateway and commands without an explicit override
 ```
 
 ### Which models the gateway serves
@@ -303,16 +339,18 @@ A provider can discover far more models than you want in a picker. The gateway h
 
 | Mode | The provider's picker lists |
 |---|---|
-| `latest` (the default for a provider with no entry) | The newest model of each model family. Splice groups the provider's model IDs by family, ignoring version numbers, date stamps and tags such as `preview`, `beta` and `experimental`, but keeping variants such as `-mini` or `-codex` apart. It prefers the higher version, then a stable model over a preview, then an undated alias over a dated snapshot. It also always keeps the models you configured: every tier in the provider's `model_slots`, its `pinned_model`, and, on a provider that does not sign in with an account login (an API key, a custom endpoint or a local runtime), every model you declared in `[[providers.<id>.models]]`. |
+| `latest` (the default for a provider with no entry) | The newest model of each model family. Splice groups the provider's model IDs by family, ignoring version numbers, date stamps and tags such as `preview`, `beta` and `experimental`, but keeping variants such as `-mini` or `-codex` apart. It prefers the version the provider dates latest, or the higher version when the provider does not date them all, then a stable model over a preview, then an undated alias over a dated snapshot. It also always keeps the models you configured: every tier in the provider's `model_slots`, its `pinned_model`, and, on a provider that does not sign in with an account login (an API key, a custom endpoint or a local runtime), every model you declared in `[[providers.<id>.models]]`. |
 | `all` | Every discovered model. |
-| `custom` | Only the model IDs you list. |
+| `none` | None. |
+
+`enabled_ids` adds single models to `latest`, and `disabled_ids` hides single models from `latest` or `all` and wins over `enabled_ids`. New models the provider offers still join by the mode's rule.
 
 The filter changes what pickers list, not what runs. A request that names a model the list hides still reaches it, so a session or script that is already using an older model keeps working. A tier suffix such as `[1m]` is ignored when matching IDs.
 
 `PATCH /api/gateway/models` (management key; the answer is never cached) takes one of three bodies:
 
 ```json
-{"provider": "codex", "mode": "custom", "enabled_ids": ["gpt-6.2"]}
+{"provider": "codex", "mode": "latest", "enabled_ids": ["gpt-6.1"], "disabled_ids": ["gpt-6.2-codex"]}
 ```
 
 ```json
@@ -323,9 +361,9 @@ The filter changes what pickers list, not what runs. A request that names a mode
 {"preset": "all", "provider_keys": ["claude", "codex"]}
 ```
 
-- `provider` with `mode` sets one provider; `providers` sets several at once. `enabled_ids` is required for `custom` and is stored trimmed, without tier suffixes, de-duplicated and sorted. A `mode` other than those three, or `custom` without an `enabled_ids` array of strings, answers 400.
-- `preset` takes `all` or `latest` and applies it to the providers named in `provider_keys`, or, without `provider_keys`, to every provider the gateway knows: the ones it serves, the Desktop-only ones and the ones currently left out (signed out, for example). `{"preset": "latest"}` with no `provider_keys` clears every entry, which is the default. `custom` is not a preset (400).
-- Setting a provider to `latest` removes its entry from the file, so `latest` is what any provider without an entry gets.
+- `provider` with `mode` sets one provider; `providers` sets several at once. Each request replaces that provider's mode and both lists, which are optional and stored trimmed, without tier suffixes, de-duplicated and sorted. An unknown `mode`, or a list that is not all strings, answers 400. A `custom` request or entry from splice 0.7.2 or older becomes `latest` with its models added, or `none` when its `enabled_ids` is empty; a `custom` request without `enabled_ids` answers 400.
+- `preset` takes `all` or `latest` and applies it to the providers named in `provider_keys`, or, without `provider_keys`, to every provider the gateway knows: the ones it serves, the Desktop-only ones and the ones currently left out (signed out, for example). `{"preset": "latest"}` with no `provider_keys` clears every entry, which is the default. `none` is not a preset (400).
+- Setting a provider to `latest` with neither list removes its entry from the file, so `latest` is what any provider without an entry gets.
 
 The answer is the page's overview with `"applied": true` (200), or `{"error": "..."}` (400 for a body splice cannot use, 500 when the file could not be saved, 503 before the daemon's providers are up). `GET /api/gateway` returns that overview: the door's address, the totals of discovered and served models, the terminal and Desktop starting models, the reasoning defaults, and for each provider its `mode`, `total_count`, `served_count` and each model with `served` and `is_latest` flags.
 
@@ -347,14 +385,22 @@ The answer is the page's overview with `"applied": true` (200), or `{"error": ".
 | `overrides` | map of string | empty | The head's own knob values as strings. |
 | `claude` | table | member defaults | Wrapper settings, below. |
 | `system_prompt`, `system_prompt_file`, `system_prompt_mode` | string, string, string | unset | The head's standing prompt; see [Standing system prompts](#standing-system-prompts). |
+| `system_prompt_strip`, `system_prompt_strip_file` | string, string | unset (the provider's) | The head's strip pattern list, applied before its standing prompt; see [Standing system prompts](#standing-system-prompts). |
 | `rates` | map of rate cards | unset | Head-only price cards by model row ID. |
 | `picker` | bool | unset | The head's own override of the provider's `picker`. |
 
-`[heads.<key>.claude]`: `command` (string, unset means the head key) is the wrapper command; `config_dir` (string, unset means `~/.claude-<head>`) is the head's Claude folder; `isolate` (string array, empty) opts named shared items out for this head; `readable` (table, unset) gives a readable alternate selector with `prefix` (string, required) and `strip` (string, `""`, a leading text removed from the model ID). `[claude] share` (string array) defaults to `["settings","mcps","skills","hooks","agents","commands","plugins","claude_md","sessions","projects"]`, the sharing policy for every wrapper. Sources also [HeadConfigDirs.kt](../../core/src/main/kotlin/splice/core/config/HeadConfigDirs.kt).
+`[heads.<key>.claude]`: `command` (string, unset means the head key) is the wrapper command; `config_dir` (string, unset means `~/.claude-<head>`) is the head's Claude folder; `isolate` (string array, empty) opts named shared items out for this head; `readable` (table, unset) gives a readable alternate selector with `prefix` (string, required) and `strip` (string, `""`, a leading text removed from the model ID). `[claude] share` (string array) defaults to `["settings","mcps","skills","hooks","agents","commands","plugins","claude_md","sessions","projects"]`, the sharing policy for every wrapper. Sources also [HeadConfigDirs.kt](../../integrations/storage/src/main/kotlin/splice/storage/config/HeadConfigDirs.kt).
 
 ## Door, launch profiles, local harnesses and LAN sharing
 
-- `[door]` ([DoorConfig.kt](../../core/src/main/kotlin/splice/core/topology/DoorConfig.kt)): `commands` and `selector_aliases`, both empty maps by default. `[door.commands.<name>]` takes `provider` (string, `""`, a provider key), `head` (string, `""`, an older spelling naming a head whose provider is used) and `models` (string, unset meaning `head`: the provider's own rows; `door` lists the door's whole picker). The provider must resolve, must not use `client` auth, and the command must not collide with a head's command or plain `claude`. `[door.selector_aliases]` maps an old selector prefix ending in `--` to a provider key, so a selector issued under a removed head's custom prefix keeps working; it cannot take another provider's canonical prefix.
+**Terminal-only Claude Code plugin (opt-in).** For a local integration that should run beside the terminal
+dialog but never register with Desktop, link `~/.claude/splice-terminal-plugin` to a trusted plugin
+directory. Splice passes its resolved path as one `--plugin-dir` on ordinary gateway terminal launches
+using the default Claude folder. Removing the link opts out on the next launch. Existing plugins and
+permission rules are unchanged. Background workers, alternate config roots, filtered profiles,
+`--bare`, `--safe-mode`, `--desktop`, `--print` (`-p`) and `--setting-sources` launches do not inherit the link.
+
+- `[door]` ([DoorConfig.kt](../../core/src/main/kotlin/splice/core/topology/DoorConfig.kt)): `commands` and `selector_aliases`, both empty maps by default. `[door.commands.<name>]` takes `provider` (string, `""`, a provider key), `head` (string, `""`, an older spelling naming a head whose provider is used) and `models` (string, `head` or `door`, from an older file: still accepted, and changes nothing). The provider must resolve, must not use `client` auth, and the command must not collide with a head's command or plain `claude`. `[door.selector_aliases]` maps an old selector prefix ending in `--` to a provider key, so a selector issued under a removed head's custom prefix keeps working; it cannot take another provider's canonical prefix.
 - `[launch.profiles.<name>]` ([LaunchProfileConfig.kt](../../core/src/main/kotlin/splice/core/topology/LaunchProfileConfig.kt)), used by `splice launch claude --profile <name>`; `profiles` is empty by default:
   - `dir` (string, unset means `<splice root>/launch-profiles/<name>`): the isolated Claude folder, rebuilt on launch. Must be absolute after `~/` expansion and must not contain or sit inside the vanilla Claude or Gemini folders.
   - `claude_json` (string, unset): read-only `.claude.json` seed for the profile. Use an absolute path or `~/…` outside splice profile folders, isolated head folders and `~/.gemini`. Unset, splice uses `$CLAUDE_CONFIG_DIR/.claude.json` from the launching shell when that path is eligible, else `~/.claude.json`. A missing file seeds nothing; an unreadable or invalid file, or a Claude credentials file, stops the launch.
@@ -375,7 +421,8 @@ The answer is the page's overview with `"applied": true` (200), or `{"error": ".
 |---|---|---|
 | `store` | bool | Responses `store` value (generic false). |
 | `account_id_header` | bool | Send the ChatGPT account ID header (on for ChatGPT sign-in). |
-| `cache_key` | string | Responses cache key strategy: `first-message-hash`, `session-id` or `off`; other values keep the profile. |
+| `responses_profile` | string | API-key Responses only. Choose `openai` or `xai` for request format, reasoning effort and session headers, independently of caching. If omitted, provider IDs `xai` and `grok` use xAI. For compatibility, so does any table with `cache_key = "session-id"`; all other API-key tables use OpenAI. |
+| `cache_key` | string | Responses prompt-cache strategy: `first-message-hash`, `session-id` or `off` (omit the key). Unset or unrecognized values keep the profile default. For a custom OpenAI-compatible API keyed by session, set `responses_profile = "openai"` alongside `cache_key = "session-id"`. |
 | `effort_ceiling` | string | Accepted and ignored; the provider and model ceiling decides. |
 | `summary_field` | bool | Send the Responses reasoning summary field. |
 | `compact_effort` | string | Retired; setting it fails validation. Compaction keeps the session's effort. |
@@ -386,10 +433,10 @@ The answer is the page's overview with `"applied": true` (200), or `{"error": ".
 | `websocket_prefill` | bool | With Code Mode WebSockets, prefill the first prefix before generation. Does not turn WebSockets on. |
 | `summary_delivery` | string | `sequential_cutoff` or `off`; unset keeps the provider default. |
 | `code_mode` | bool | splice's Code Mode bridge on the ChatGPT sign-in Responses shape, where it is on by default; refused on any other shape. |
-| `code_mode_workers` | integer | Native Code Mode host budget; default 6. |
+| `code_mode_workers` | integer | Native Code Mode host budget; positive, default 6. |
 | `code_mode_timeout_ms` | integer | Retired; setting it is refused. |
-| `code_mode_heap` | integer | Heap per Code Mode host JVM, MiB; default 512. |
-| `code_mode_memory_mb` | integer | Positive reservation budget for all hosts and engines, MiB; default 24,576. |
+| `code_mode_heap` | integer | Heap reservation per Code Mode cell, MiB; positive, default 512. |
+| `code_mode_memory_mb` | integer | Positive reservation budget for all hosts and engines, MiB; default 24,576. It must fit one script: at least twice `code_mode_heap` plus 192, or boot refuses the file. |
 | `code_mode_models` | string array | Also run native Code Mode for these upstream IDs (context suffix ignored); must list at least one nonblank ID when present. |
 | `zstd_request_body` | bool | Zstd-compress upstream request bodies; off when unset. |
 | `reasoning_effort` | bool | Send reasoning fields on Chat Completions; generic default true. `false` also takes the reasoning selector off the provider's models in Claude Desktop, which every model otherwise has. |
@@ -403,12 +450,12 @@ The answer is the page's overview with `"applied": true` (200), or `{"error": ".
 | `strip_cache_control` | bool | Remove cache control markers from the Messages payload. |
 | `synthesize_signatures` | bool | Generate a missing thinking-block signature for providers that need one. |
 | `map_thinking_adaptive` | bool | Map thinking to Kimi's adaptive setting and effort. |
-| `strip_sampling_params` | bool | Drop temperature, top-p and top-k. |
+| `strip_sampling_params` | bool | Drop temperature, top-p and top-k from Messages passthrough requests, and temperature and top-p from Chat Completions requests, for a provider that refuses them. |
 | `reanchor_prefill` | bool | Allow stall recovery by re-sending the saved answer as an assistant prefill; off unless the profile sets it. |
 | `tool_name_cap` | integer | Shorten wire tool names to this length; Muse Responses default 64; no cap in the neutral profile. |
 | `forward_client_identity` | bool | Retired LAN relay field; accepted, false, not acted on. |
 
-`[providers.<id>.quirks.chat_effort_vocabulary]`: `default` (string, required; upstream value when the client sends no effort), `levels` (map of string, required; client effort to upstream effort), `model_pattern` (string, unset; a regex limiting which models it applies to). `[providers.<id>.quirks.tool_surface]`: `enabled` (bool, true), `defer_prefixes` (string array, `["mcp__"]`), `defer` (string array, empty; exact tool names also deferred), `eager` (string array, empty; tools kept eager), `min_deferred` (integer, 8; fewest deferred tools before search is offered), `search_limit` (integer, 8; most tools a search returns), `search_rounds` (integer, 3; most search rounds). The daemon-wide `toolSurface = "off"` turns deferral off whatever this table says.
+`[providers.<id>.quirks.chat_effort_vocabulary]`: `default` (string, required; upstream value when the client sends no effort), `levels` (map of string, required; client effort to upstream effort), `model_pattern` (string, unset; a regex limiting which models it applies to). `[providers.<id>.quirks.tool_surface]`: `enabled` (bool, true), `defer_prefixes` (string array, `["mcp__"]`), `defer` (string array, empty; exact tool names also deferred; leave `Skill` out with Code Mode, whose scripts cannot call it), `eager` (string array, empty; tools kept eager), `min_deferred` (integer, 8; fewest deferred tools before search is offered), `search_limit` (integer, 8; most tools a search returns), `search_rounds` (integer, 3; most search rounds). The daemon-wide `toolSurface = "off"` turns deferral off whatever this table says.
 
 ## Standing system prompts
 
@@ -426,9 +473,11 @@ The layers apply in that order. `<root>` is quoted and absolute after `~/` expan
 - `replace` drops the client's system field and every earlier layer; later appends still follow.
 - `strip` treats the text as one regex per line (blank lines and comments ignored) and removes each matching blank-line-separated paragraph at that point in the stack, keeping other system content and cache markers. A strip layer with no valid pattern is refused. splice ships no strip list.
 
+A provider or head can also set `system_prompt_strip` (inline) or `system_prompt_strip_file` (a file, never both): a strip pattern list that rides in front of layer 1, whatever layer 1 is. That is how one table deletes paragraphs from the client's field and still appends text, its own or the shipped prompt, which one `system_prompt_mode` cannot say. A head that sets neither key takes its provider's pair; a later `replace` drops it with everything else. The same load errors apply as to a strip layer.
+
 Empty inline text turns a layer off, including a dialect's shipped prompt: with no setting, the `openai-responses` adapter adds its bundled prompt. A head's own text or file replaces its provider's prompt as a unit. For gateway service set the prompt on the provider; until you move it, the gateway uses a head's prompt when every head on that provider agrees on one.
 
-Standing prompts reach the main thread and its subagents. Replacing the system field replaces a subagent's own instructions in that field; stripping removes only the matched paragraphs. Claude Code's auxiliary requests (titles, tool-call labels, probes) and its auto-mode review skip both the standing prompt layers and team-slot instructions. `splice doctor` names replace and strip settings and warns when a strip layer has no patterns. Sources: `core/src/main/kotlin/splice/core/prompt/{HeadSystemPrompt,SystemPromptLayers}.kt`, `core/src/main/kotlin/splice/core/topology/{HeadConfig,TopologySchema}.kt`, `core/src/main/kotlin/splice/core/topology/gateway/{GatewayProviderRoute,HeadFallbacks}.kt`, [HeadServerFactory.kt](../../app/src/main/kotlin/splice/app/head/HeadServerFactory.kt), [TurnPrompts.kt](../../features/turns/src/main/kotlin/splice/head/turn/TurnPrompts.kt).
+Standing prompts reach the main thread and its subagents. Replacing the system field replaces a subagent's own instructions in that field; stripping removes only the matched paragraphs. Claude Code's auxiliary requests (titles, tool-call labels, probes) and its auto-mode review skip both the standing prompt layers and team-slot instructions. `splice doctor` names replace and strip settings (the strip keys included) and warns when a strip layer has no patterns. Sources: `core/src/main/kotlin/splice/core/prompt/{HeadSystemPrompt,SystemPromptLayers}.kt`, `core/src/main/kotlin/splice/core/topology/{HeadConfig,TopologySchema}.kt`, `core/src/main/kotlin/splice/core/topology/gateway/{GatewayProviderRoute,HeadFallbacks}.kt`, [HeadServerFactory.kt](../../app/src/main/kotlin/splice/app/head/HeadServerFactory.kt), [TurnPrompts.kt](../../features/turns/src/main/kotlin/splice/head/turn/TurnPrompts.kt).
 
 ## Compaction instructions
 
@@ -454,7 +503,7 @@ The chosen text goes after Claude Code's summarizer prompt, on compaction reques
 | `openai-responses` | A user item after the input. |
 | `openai-chat` | Appended to the trailing user message. |
 
-An invalid rule or a file splice cannot read at boot is a config finding. If a configured file becomes unreadable later, splice logs the problem and disables that rule's custom text. `GET /api/compact` shows instruction provenance without the text. `GET /api/compaction/instructions?head=<key>` lists scope, source and length for the head's rules, not their text.
+An invalid rule is left out. An unreadable file produces a warning and disables that rule’s custom text. If a configured file becomes unreadable later, splice logs the problem and disables that rule's custom text. `GET /api/compact` shows instruction provenance without the text. `GET /api/compaction/instructions?head=<key>` lists scope, source and length for the head's rules, not their text.
 
 ```toml
 [compaction]
@@ -494,6 +543,19 @@ Set it when Desktop inherits a `CLAUDE_CONFIG_DIR` that is not meant for door se
 
 Desktop's own readers are not moved: it still looks for earlier Claude Code sessions to import under the folder it inherited.
 
+### The seatd group of Desktop seats
+
+`seat_group` names the seatd group that Desktop Code sessions start their seats in. Unset, the launcher passes no group and seatd places each seat as it always has.
+
+```toml
+[desktop]
+seat_group = "agents"
+```
+
+Set it on a machine that caps CPU and memory per seatd group, so Desktop's sessions run under the same caps as the group's other seats. Give the group its caps with seatd (`seatd group-set agents --cpu-quota 400% --memory-max 32G`). A group seatd has no caps for still works: seatd makes it, without caps. The name must be one seatd accepts, lower-case letters, digits and `_` in runs joined by single dashes, at most 64 characters; the daemon refuses to start on any other, since seatd would start the session without a seat.
+
+splice reads the setting each time it lays the launcher. Run `splice desktop on` (or restart the daemon) to lay it again; new Code sessions take the group, and sessions already running stay where they started. `splice desktop wrapper --check` reports a launcher that does not carry the group splice.toml names.
+
 ## Modes and capabilities
 
 `[modes.<name>]` ([ModeSetting.kt](../../core/src/main/kotlin/splice/core/mode/ModeSetting.kt)) takes:
@@ -522,7 +584,7 @@ A mode manifest (`mode.toml`; see [modes/README.md](../../modes/README.md)) chan
 
 ### Mods
 
-`[mods]` and `[[mods.jar]]` load external mode archives ([ModsToml.kt](../../core/src/main/kotlin/splice/core/topology/mods/ModsToml.kt), [ModArtifacts.kt](../../app/src/main/kotlin/splice/app/modes/ModArtifacts.kt)). Values must be nonempty quoted strings.
+`[mods]` and `[[mods.jar]]` load external mode archives ([ModsToml.kt](../../core/src/main/kotlin/splice/core/topology/mods/ModsToml.kt), [ModArtifacts.kt](../../features/modes/src/main/kotlin/splice/modeshost/ModArtifacts.kt)). Values must be nonempty quoted strings.
 
 | Key | Meaning |
 |---|---|
@@ -642,7 +704,7 @@ The console's Server page can write the core keys for you: `POST /api/server/con
 | `[server.cost_meters.<name>]` | `poll_seconds` | integer / 60 | Positive check interval. |
 | `[server.cost_meters.<name>]` | `file`, `url`, `argv` | string, string, string array / unset each | Exactly one source: a file, an `http(s)` URL without credentials or fragment, or an argv starting with an absolute executable. |
 
-`[server.export]` and `[server.backup]` take the same fields: `to` (string, `""` turns it off; `file:///dir` or `s3://bucket/prefix`), `endpoint` (string, unset; the region's S3 endpoint), `region` (string, unset; S3 default `us-east-1`), `path_style` (bool, false), `access_key_env` and `secret_key_env` (strings; names of the S3 credential variables, required for an `s3://` target), and `every` (string, `1h`; a whole number and `s`, `m`, `h`, `d` or `w`). Export copies the usage ledger; backup snapshots durable server state (`keys.json`, `people.json`, `budgets.json`, `ledger.jsonl`, `audit.jsonl`) and restores it on a fresh disk. With a backup configured, boot refuses to start on empty local state when it cannot read the destination. See [Durable state snapshots](team-server-mode.md#durable-state-snapshots).
+`[server.export]` and `[server.backup]` take the same fields: `to` (string, `""` turns it off; `file:///dir` or `s3://bucket/prefix`), `endpoint` (string, unset; the region's S3 endpoint), `region` (string, unset; S3 default `us-east-1`), `path_style` (bool, false), `access_key_env` and `secret_key_env` (strings; names of the S3 credential variables, required for an `s3://` target), and `every` (string, `1h`; a whole number and `s`, `m`, `h`, `d` or `w`). Export copies the usage ledger; backup snapshots durable server state (`keys.json`, `people.json`, `budgets.json`, `ledger.jsonl`, `audit.jsonl`, `delegated-turns.jsonl`, `cost-meters.jsonl`) and restores it on a fresh disk. With a backup configured, boot refuses to start on empty local state when it cannot read the destination. See [Durable state snapshots](team-server-mode.md#durable-state-snapshots).
 
 Service-key grants are per-key state, created through the [admin JSON issuance API](team-server-mode.md#let-a-service-act-for-specific-owners), not through TOML. The [key-status and revocation read routes](team-server-mode.md#check-key-status-and-watch-revocations) use the existing admin and CIDR policy. Do not put issued keys in `splice.toml`.
 
@@ -666,7 +728,7 @@ Under socket activation the daemon matches each inherited socket by its `LISTEN_
 | `otlp_headers` | string | `{}` | A string holding a JSON object of header strings: at most 16 headers, each value at most 4096 printable ASCII characters. Not a TOML table. |
 | `otlp_signals` | string | `""` | Comma-separated subset of `metrics`, `traces`, `logs`; empty exports none. |
 
-Sources: `core/src/main/kotlin/splice/core/topology/telemetry/{OperatorTelemetryConfig,OperatorTelemetryRules}.kt`, `core/src/main/kotlin/splice/core/perf/export/PerfExportValidation.kt`, [TelemetryKnobValue.kt](../../core/src/main/kotlin/splice/core/config/TelemetryKnobValue.kt). See [OTLP telemetry](interpretability-and-observability.md#otlp-telemetry) and [Prometheus metrics](interpretability-and-observability.md#prometheus-metrics).
+Sources: `core/src/main/kotlin/splice/core/topology/telemetry/{OperatorTelemetryConfig,OperatorTelemetryRules}.kt`, `core/src/main/kotlin/splice/core/perf/export/PerfExportValidation.kt`, [TelemetryKnobValue.kt](../../integrations/storage/src/main/kotlin/splice/storage/config/TelemetryKnobValue.kt). See [OTLP telemetry](interpretability-and-observability.md#otlp-telemetry) and [Prometheus metrics](interpretability-and-observability.md#prometheus-metrics).
 
 Local console budgets are not in `splice.toml`: they live in `<state>/budgets.json` and are read and written with `GET` and `PUT /api/budgets`. A budget created without an action takes `budgetDefaultAction`, not `[server.budgets] action`. See [Daily budgets](console-and-sessions.md#daily-budgets). Source: `features/usage/src/main/kotlin/splice/usage/budgets/{BudgetStore,BudgetRoutes}.kt`.
 
@@ -679,8 +741,8 @@ Scope codes:
 - **B**: global, and settable per provider or head. For gateway service set it on the provider; a value only a legacy head sets is a warning offering the move.
 - **G**: daemon-wide only. A provider or head value is ignored with a finding; a per-head PATCH refuses it.
 - **S**: daemon-wide, but a provider (not a head) may set it as a serving bound; heads on that provider inherit it.
-- **H**: head-only: set only in `[heads.<key>.overrides]`; no global layer, no env, no PATCH.
-- **L**: global, and a head may hold its own value (display and trace settings); a per-head PATCH keeps it in the head's table.
+- **H**: set in `[providers.<id>.overrides]` for the gateway or `[heads.<key>.overrides]` for a command. Only `trace` is inherited. No global layer, environment variable or global PATCH.
+- **L**: global, provider or command. The two trace limits and both display settings (`projectsFolders` and `statuslineGitRoots`) inherit the provider's value unless overridden. A per-head PATCH stays in the head's table.
 - The six legacy knobs `port`, `chatgptApiBase`, `pinnedModel`, `grokPort`, `grokModel` and `xaiApiBase` govern a head only when it is the single head of its sign-in kind (ChatGPT or Grok). Otherwise set each head's own `port`, `pinned_model` and provider `base_url`.
 
 | Key | Type | Built-in default | Apply | Scope | Env | Meaning |
@@ -694,17 +756,19 @@ Scope codes:
 | `showReasoning` | text | `text` | live | B | `CLAUDEX_SHOW_REASONING`, `CODEX_SHOW_REASONING` | Where reasoning shows: `text`, `thinking`, `off`. |
 | `replayReasoning` | bool | true | live | B | `CLAUDEX_REPLAY_REASONING`, `CODEX_REPLAY_REASONING` | Include earlier reasoning in the input where supported. |
 | `codeModeDefaultExecYieldTimeMs` | int | 30000 | restart | H | — | Default foreground Code Mode exec observation window; a pragma can override. |
-| `codeModeToolDescriptionFirst` | bool | false | restart | H | — | Put tool instructions before namespace guidance. |
+| `codeModeToolDescriptionFirst` | bool | true | restart | H | — | Put tool instructions before namespace guidance. |
 | `codeModeShowCellOverhead` | bool | false | restart | H | — | Include handler, host and overhead timings in native tool output. |
 | `codeModeToolInputSchemaMaxBytes` | int | unset | restart | H | — | Larger tool declaration byte budget; the bundled minimum still holds. |
 | `codeModeUnifiedImageBudget` | bool | false | restart | H | — | Hide legacy image-detail guidance for a model that takes original-size images. |
 | `mirrorReasoning` | bool | false | restart | B | `CLAUDEX_MIRROR_REASONING` | Pinned false whatever is set. |
 | `progressLine` | bool | true | live | B | `CLAUDEX_PROGRESS_LINE`, `SPLICE_PROGRESS_LINE` | Show elapsed progress while a turn is silent; separate from keepalives. |
+| `leaveOutUnknownFields` | bool | true | live | B | — | Run a turn without the request fields splice does not know, and name them. `false` refuses such a turn. See [Request fields splice does not know](#request-fields-splice-does-not-know). |
 | `toolSurface` | text | `auto` | restart | B | `CLAUDEX_TOOL_SURFACE` | `off` turns deferred tool search off everywhere; any other value reads as `auto` and honors each provider's policy. |
 | `quotaPoll` | text | `auto` | restart | B | `CLAUDEX_QUOTA_POLL` | `auto` polls eligible subscription usage; `off` stops every poller. |
 | `quotaPollIntervalMs` | int | 300000 | live | B | `SPLICE_QUOTA_POLL_INTERVAL_MS` | Subscription usage poll interval, milliseconds. |
 | `maxInflight` | int | 12 | live | B | `CLAUDEX_MAX_INFLIGHT` | Concurrent turns per serving lane; 0, `unlimited`, `off`, `none` or empty mean unlimited. |
 | `maxQueued` | int | 512 | live | B | `CLAUDEX_MAX_QUEUED` | Admission queue limit; same unlimited words. |
+| `sessionWake` | text | `list` | live | G | — | Sessions a plan limit stopped. On every value but `off`, one goes on by itself when an account is added, a minute after the reset its provider stated to splice, and when a wait that a splice restart cut is over. `on` also wakes it when another login has room, when another session is answered on the same model, and at a reset that only its own conversation states; `list` writes those down instead. Neither happens in the last eleven minutes before the session's own reset. Two sessions are woken a minute, once per stop. `off` wakes nobody. Where splice has no login to ask, a session that was refused again holds the others on its model back for about half an hour. A stop whose limit was over more than a day ago is only written down. What `on` adds needs `transcriptView`. Set it in the console (**Settings → Usage alerts**): a release from before this setting refuses a `splice.toml` that names it, so `splice upgrade --rollback` stops until the line is gone. |
 | `transcriptView` | bool | true | live | G | — | Let the console read the redacted transcript Claude Code already wrote. |
 | `keepTranscriptCopies` | bool | true | live | G | — | Keep a copy of a conversation before moving it. |
 | `transcriptCopyDays` | int | 30 | live | G | — | Days transcript copies are kept, at least 1. |
@@ -754,7 +818,40 @@ Scope codes:
 | `telemetryOtlpHeaders` | text | `{}` | restart | G | — | OTLP headers as a JSON object string; `otlp_headers`. |
 | `telemetryOtlpSignals` | text | `""` | restart | G | — | OTLP signal list; `otlp_signals`. |
 
-These 68 rows are every entry of `knobsByKey`. `GET /api/config` shows each one's effective value and source.
+These 70 rows are every entry of `knobsByKey`. `GET /api/config` shows each one's effective value and source.
+
+### Request fields splice does not know
+
+A newer Claude Code can send a request field this splice has never read. On a provider whose requests splice translates (`openai-responses` and `openai-chat`), the turn runs without it. On `openai-responses` the same goes for four hints whose value splice does not know: `cache_control`, `tools.cache_control`, `reasoning.context`, and `service_tier` where the provider has tiers. A provider that takes Claude's own requests (`anthropic-passthrough`) gets every field as it was sent, so nothing is left out there.
+
+Splice says which of these it left out:
+
+- The session reads one line about each field, before the first answer sent without it.
+- `splice doctor` warns with the field and how many turns ran without it since splice started, on the gateway and on every `[heads.<key>]` of the provider. The provider's panel on the console's Providers page shows the same, and `GET /api/gateway` lists them in `left_out_fields`.
+- `daemon.log` names each field once.
+
+To refuse such turns instead, turn off **Leave out unknown request fields** in the console (**Settings → Sessions**), which applies to the next request on every provider that sets no value of its own. For one provider, set it in `splice.toml` and run `splice restart`:
+
+```toml
+[providers.openai]
+dialect = "openai-responses"
+base_url = "https://api.openai.com/v1"
+auth = { kind = "api-key", env = "OPENAI_API_KEY" }
+
+[providers.openai.overrides]
+leaveOutUnknownFields = "false"
+```
+
+A `[heads.<key>.overrides]` value beats its provider's on that head. A refused turn answers HTTP 400 with `x-should-retry: false`. Its message names every such field and the one place to turn the setting on: the `splice.toml` table that decides it for that provider or head, or the console when it is off for all.
+
+The setting covers top-level request fields and those four hints only. Whatever it says:
+
+- An unknown field inside `output_config` or a tool definition is dropped without a word.
+- `openai-responses` refuses a control splice knows and cannot carry, such as `top_k`.
+- `openai-chat` ignores such a control without a word: `top_k`, `service_tier`, `speed`, `container`, `inference_geo`, `user_profile_id` and `workspace_id`.
+- Both drop `context_management` and `diagnostics` without a word. Claude Code sends them with ordinary turns, and they do not change what a translated provider answers.
+
+Sources: [SourceFields.kt](../../core/src/main/kotlin/splice/core/parse/SourceFields.kt), [ResponsesLeftOut.kt](../../integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/admission/ResponsesLeftOut.kt), [LeftOutFields.kt](../../features/turns/src/main/kotlin/splice/head/admission/LeftOutFields.kt).
 
 ### Normalization and bounds
 
@@ -783,7 +880,7 @@ After the layers merge, splice adjusts these values. The adjusted value is what 
 | `mirrorReasoning` | Always false. |
 | `telemetryOtlp*` | An endpoint that is not a valid `http(s)` URL, a protocol other than the two, malformed headers or an unknown signal is refused. A PATCH that would pair `grpc` with an endpoint path is refused. |
 
-**Retired, not usable:** `upstreamRetries`, `retryBackoffBaseMs`, `retryBackoffCapMs`, `retryBackoffJitterPct`, `foldReasoningModels`, `foldMaxContinue`, `foldMarkerText`, `foldMaxTier`, `codexAuthPath` and `grokAuthPath`. In `splice.toml` they are config errors. Their environment variables (`CLAUDEX_UPSTREAM_RETRIES`, `SPLICE_RETRY_BACKOFF_BASE_MS`, `SPLICE_RETRY_BACKOFF_CAP_MS`, `SPLICE_RETRY_BACKOFF_JITTER_PCT`, `CLAUDEX_FOLD_REASONING_MODELS`, `CLAUDEX_FOLD_MAX_CONTINUE`, `CLAUDEX_FOLD_MARKER_TEXT`, `CLAUDEX_FOLD_MAX_TIER`, `CODEX_AUTH_PATH`, `GROK_AUTH_PATH`) and saved values are ignored with a warning. Use provider `auth.file` for credential paths. `SPLICE_WIRE_TAP` and `SPLICE_TRACE` are not aliases: `wireTap` and `trace` are head-only. Source: [RetiredKnob.kt](../../core/src/main/kotlin/splice/core/config/RetiredKnob.kt), [RetiredSettings.kt](../../integrations/topology/src/main/kotlin/splice/topology/RetiredSettings.kt).
+**Retired, not usable:** `upstreamRetries`, `retryBackoffBaseMs`, `retryBackoffCapMs`, `retryBackoffJitterPct`, `foldReasoningModels`, `foldMaxContinue`, `foldMarkerText`, `foldMaxTier`, `codexAuthPath` and `grokAuthPath`. In `splice.toml` they are config errors. Their environment variables (`CLAUDEX_UPSTREAM_RETRIES`, `SPLICE_RETRY_BACKOFF_BASE_MS`, `SPLICE_RETRY_BACKOFF_CAP_MS`, `SPLICE_RETRY_BACKOFF_JITTER_PCT`, `CLAUDEX_FOLD_REASONING_MODELS`, `CLAUDEX_FOLD_MAX_CONTINUE`, `CLAUDEX_FOLD_MARKER_TEXT`, `CLAUDEX_FOLD_MAX_TIER`, `CODEX_AUTH_PATH`, `GROK_AUTH_PATH`) and saved values are ignored with a warning. Use provider `auth.file` for credential paths. `SPLICE_WIRE_TAP` and `SPLICE_TRACE` are not aliases: `wireTap` and `trace` are set per route. Source: [RetiredKnob.kt](../../core/src/main/kotlin/splice/core/config/RetiredKnob.kt), [RetiredSettings.kt](../../integrations/topology/src/main/kotlin/splice/topology/RetiredSettings.kt).
 
 ## Environment variables
 
@@ -791,14 +888,16 @@ The knob aliases, including older `CLAUDEX_*` and `CODEX_*` spellings, are liste
 
 | Variable(s) | Meaning | Source |
 |---|---|---|
-| `SPLICE_CONFIG`, `XDG_CONFIG_HOME`, `HOME` | Which `splice.toml` and home are used; see [Locations and precedence](#locations-and-precedence). `XDG_CONFIG_HOME` also locates Claude Desktop's MCP configuration on Linux. | `TopologyLoader.kt`, `UserHome.kt` |
+| `SPLICE_CONFIG`, `XDG_CONFIG_HOME`, `HOME` | Which `splice.toml` and home are used; see [Locations and precedence](#locations-and-precedence). `XDG_CONFIG_HOME` also locates Claude Desktop's MCP configuration on Linux. | [ConfigPaths](../../integrations/storage/src/main/kotlin/splice/storage/config/InstallPaths.kt), `UserHome.kt` |
 | `SPLICE_STATE_DIR`, `CLAUDEX_STATE_DIR` | State directory, below a usable `[daemon] state_dir`. | `StatePaths.kt` |
+| `SPLICE_SEATD` | `yes` installs seatd, `no` skips its download. Overrides the remembered choice for the installer, setup and `desktop on`. | `SetupSeatd.kt` |
 | `SPLICE_BIN_DIR`, `SPLICE_SHARE_DIR` | Install destinations; defaults `~/.local/bin` and `~/.local/share/splice`. | `install.sh`, `InstallPaths.kt` |
 | `XDG_DATA_HOME` | Parent of splice's systemd user units (`$XDG_DATA_HOME/systemd/user`) and the Linux side-by-side launcher; default `~/.local/share`. | `InstallWiring.kt`, `SpliceUnits.kt`, `SideBySideLaunchers.kt` |
 | `SPLICE_JAR`, `SPLICE_SHIM` | Installer: a prebuilt jar and its paired launcher. The launcher also reads `SPLICE_JAR` (default `<share>/splice.jar`). | `install.sh`, `splice-launch` |
 | `SPLICE_JAVA`, `JAVA_HOME`, `SPLICE_NO_JAVA_DOWNLOAD` | The Java splice runs on (`SPLICE_JAVA` first); `SPLICE_NO_JAVA_DOWNLOAD=1` stops the installer downloading Java 21. | `install.sh`, `splice-launch` |
 | `SPLICE_VERSION`, `SPLICE_RELEASE_BASE_URL`, `SPLICE_DOWNLOAD_STALL_S` | Installer: pin a release, override the release asset base, transfer stall limit in seconds (default 60). `splice upgrade` also reads the base override. | `install.sh`, `features/lifecycle/.../upgrade/{UpgradeCommand,UpgradeChecks}.kt` |
 | `SPLICE_NONINTERACTIVE` | Installer: `1` disables prompts. | `install.sh` |
+| `SPLICE_BOOT_ARCHIVE` | File the isolated boot check writes the build's class archive to; set by `install.sh` and `splice upgrade`. The launcher passes `splice.jsa` beside the jar to java, so later starts are faster. | `BootCanary.kt` |
 | `SPLICE_UPGRADE_JAVA` | Java used to probe a candidate release during upgrade; default the running JVM. | `UpgradeCommand.kt` |
 | `SPLICE_HEAD` | Launcher: the command name, default the name it was invoked as. | `splice-launch` |
 | `SPLICE_JVM_OPTS`, `SPLICE_CLI_JVM_OPTS` | Daemon and CLI JVM options, replacing the launcher's defaults (an empty `SPLICE_CLI_JVM_OPTS` lifts the CLI heap cap). | `splice-launch` |
@@ -815,14 +914,14 @@ The knob aliases, including older `CLAUDEX_*` and `CODEX_*` spellings, are liste
 | `TMUX`, `TMUX_PANE`, `SPLICE_LOGIN_ORIGIN` | Launcher: the tmux pane a sign-in is shown in, and whether a login came from a hook. | `splice-launch` |
 | `SPLICE_LAUNCH_FUNCTIONS_ONLY` | Launcher internal: load its functions without running. | `splice-launch` |
 | `LISTEN_PID`, `LISTEN_FDS`, `LISTEN_FDNAMES` | Socket activation; see [Server listener: draining and socket activation](#server-listener-draining-and-socket-activation). Set by systemd, not by you. | `InheritedSockets.kt` |
-| `SPLICE_GENERATIONS`, `SPLICE_SUCCEEDS`, `INVOCATION_ID`, `JAVA_TOOL_OPTIONS` | Daemon generation handover and supervisor inputs; `JAVA_TOOL_OPTIONS` is carried to a detached successor. | `splice-launch`, `Succession.kt`, `DaemonSuccessor.kt` |
+| `SPLICE_GENERATIONS`, `SPLICE_SUCCEEDS`, `INVOCATION_ID`, `SYSTEMD_EXEC_PID`, `JAVA_TOOL_OPTIONS` | Daemon generation handover and supervisor inputs; `JAVA_TOOL_OPTIONS` is carried to a detached successor. | `splice-launch`, `Succession.kt`, `DaemonSuccessor.kt`, `DrainingRestartAdapter.kt` |
 | `SPLICE_CONSOLE_DIR` | An absolute folder of console assets served instead of the packaged ones (development). | `ConsoleMount.kt` |
 | `SPLICE_BUN` | The Bun executable for `splice mod install` and mod runs, checked after the install record and before `PATH` and `~/.bun/bin/bun`. | `ModBun.kt` |
 | `SPLICE_PEER_KEY_FILE`, `SPLICE_PEER_NAME`, `XDG_RUNTIME_DIR` | The bound peer key file and name for `splice peer`, and the peer helper's runtime socket root. | `PeerCall.kt`, `PeersWiring.kt` |
+| `SPLICE_CURRENT_WORK`, `SEATD_SEAT_TOKEN` | Opt in with `SPLICE_CURRENT_WORK=1` in a seat-bound peer MCP process. The seat credential is inherited from seatd, never configured by hand. See [current work](peers-and-harnesses.md#current-work). | `FleetCurrentWork.kt` |
 | `SPLICE_PEER_HARNESS_PROGRAMS` | Extra comma-separated harness program names a peer registration recognizes as its owner (plain shells ignored). | `PeerRegistrationBody.kt` |
 | `CLAUDE_ENV_FILE` | The file `splice peer attach` appends its exports to in a Claude Code hook. | `PeerAttachVerb.kt` |
-| `CODEX_THREAD_ID`, `CODEX_SESSION_ID`, `CODEX_HOME` | Native Codex thread for peer hooks (after an explicit ID, before hook input) and the Codex home; `CODEX_THREAD_ID` also names the peer when `--as` is absent. | `PeerCodexCommand.kt` |
-| `TEMPLE_TOOLS_SERVER`, `TEMPLE_ROOT`, `TEMPLE_URL`, `TEMPLE_CODEX_HOME` | Discovery of a locally registered MCP service, its URL and its Codex home. | `TempleMcpEntry.kt`, `McpServiceRegistration.kt`, `TempleMcpClients.kt` |
+| `CODEX_THREAD_ID`, `CODEX_SESSION_ID`, `CODEX_HOME` | Native Codex thread for peer hooks (after an explicit ID, before hook input) and the Codex home; `CODEX_THREAD_ID` also names the peer when `--as` is absent. Native MCP refresh falls back to `CODEX_HOME` for an [installed service's](mcp-hub-and-sync.md#install-name) Codex home when its registration names none. | `PeerCodexCommand.kt`, `McpServiceRegistration.kt`, `McpServiceRegistry.kt` |
 | `APPDATA` | Windows Claude Desktop MCP configuration root. | `McpHarnessDiscovery.kt` |
 | `ANTHROPIC_BASE_URL`, `ANTHROPIC_BEDROCK_MANTLE_BASE_URL`, `CLAUDE_CODE_HOST_AUTH_ENV_VAR`, `CLAUDE_CODE_USE_MANTLE` | Desktop launch: recognize the gateway or Mantle wiring and the named credential variable. | `DesktopLaunchEnv.kt`, `splice-launch` |
 | `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_HOST_SESSION_ID`, `CLAUDE_SPLICE_DESKTOP`, `SPLICE_DESKTOP_ESCAPED` | Client launch inputs: Claude folder, caller and host session, the side-by-side Desktop marker, and an internal privilege hand-off marker. | `DesktopLaunchEnv.kt`, `PrivilegeEscape.kt`, `SideBySideDesktop.kt` |
@@ -837,7 +936,7 @@ The knob aliases, including older `CLAUDEX_*` and `CODEX_*` spellings, are liste
 
 A test home isolates local files. It does not change the endpoint rule: splice accepts these endpoint overrides only for loopback hosts and logs a refused variable once before using the built-in address.
 
-Codex `CODEX_OAUTH_ISSUER`, `CODEX_OAUTH_AUTHORIZE_URL`, `CODEX_OAUTH_TOKEN_URL`; Grok `GROK_OAUTH_ISSUER`, `GROK_OAUTH_AUTHORIZE_URL`, `GROK_OAUTH_TOKEN_URL`; Kimi `KIMI_OAUTH_HOST`; Muse `MUSE_OAUTH_DEVICE_AUTHORIZATION_URL`, `MUSE_OAUTH_TOKEN_URL`, `MUSE_OAUTH_KEY_URL`; native Claude account and usage `CLAUDE_OAUTH_PROFILE_URL`, `CLAUDE_OAUTH_USAGE_URL`. Only `localhost`, `127.0.0.1` and IPv6 loopback are accepted; other hosts and invalid URLs are ignored in favor of the built-in endpoint. `KIMI_OAUTH_HOST` also accepts Kimi's own two auth hosts, written exactly as `https://auth.kimi.ai` (the default, the international sign-in page) or `https://auth.kimi.com` (the page for mainland China): either picks the page a Kimi sign-in opens and leaves the token URL, `auth.kimi.com`, where it is. The client IDs `CODEX_OAUTH_CLIENT_ID`, `GROK_OAUTH_CLIENT_ID` and Codex's `CODEX_OAUTH_ORIGINATOR` are plain reads, not URL overrides. Sources: [LoopbackOverride.kt](../../core/src/main/kotlin/splice/core/util/LoopbackOverride.kt), `integrations/providers/{codex,grok,kimi,muse}/src/main` (`CodexOAuthEndpoints.kt`, `GrokAuthDescribe.kt`, `KimiOAuth.kt`, `MuseOAuth.kt`), [ClaudeCredentialProfiles.kt](../../app/src/main/kotlin/splice/app/auth/claude/ClaudeCredentialProfiles.kt), `features/usage/src/main/kotlin/splice/usage/quota/{QuotaProbes,ClaudeUsageProbe}.kt`.
+Codex `CODEX_OAUTH_ISSUER`, `CODEX_OAUTH_AUTHORIZE_URL`, `CODEX_OAUTH_TOKEN_URL`; Grok `GROK_OAUTH_ISSUER`, `GROK_OAUTH_AUTHORIZE_URL`, `GROK_OAUTH_TOKEN_URL`; Kimi `KIMI_OAUTH_HOST`; Muse `MUSE_OAUTH_DEVICE_AUTHORIZATION_URL`, `MUSE_OAUTH_TOKEN_URL`, `MUSE_OAUTH_KEY_URL`; native Claude account and usage `CLAUDE_OAUTH_PROFILE_URL`, `CLAUDE_OAUTH_USAGE_URL`. Only `localhost`, `127.0.0.1` and IPv6 loopback are accepted; other hosts and invalid URLs are ignored in favor of the built-in endpoint. `KIMI_OAUTH_HOST` also accepts Kimi's own two auth hosts, written exactly as `https://auth.kimi.ai` (the default, the international sign-in page) or `https://auth.kimi.com` (the page for mainland China): either picks the page a Kimi sign-in opens and leaves the token URL, `auth.kimi.com`, where it is. The client IDs `CODEX_OAUTH_CLIENT_ID`, `GROK_OAUTH_CLIENT_ID` and Codex's `CODEX_OAUTH_ORIGINATOR` are plain reads, not URL overrides. Sources: [LoopbackOverride.kt](../../core/src/main/kotlin/splice/core/util/LoopbackOverride.kt), `integrations/providers/{codex,grok,kimi,muse}/src/main` (`CodexOAuthEndpoints.kt`, `GrokAuthDescribe.kt`, `KimiOAuth.kt`, `MuseOAuth.kt`), [ClaudeCredentialProfiles.kt](../../features/auth/src/main/kotlin/splice/auth/claude/ClaudeCredentialProfiles.kt), `features/usage/src/main/kotlin/splice/usage/quota/{QuotaProbes,ClaudeUsageProbe}.kt`.
 
 ## Related pages
 

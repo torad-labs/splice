@@ -3,10 +3,10 @@ package splice.control.mcp.hub
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.client.mcp.McpSharing
 import splice.control.mcp.JsonRpcCodec
 import splice.control.mcp.McpHandshakeBudget
 import splice.control.mcp.McpResult
+import splice.core.mcp.McpSharing
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.LogSafe
@@ -78,7 +78,7 @@ internal class HubRequests(
         val bindings = front.report()?.bindings ?: return emptyMap()
         val names = holders.records.files.serverBySocket()
         return bindings.filter { it.launch.isNotEmpty() }
-            .mapNotNull { binding -> names[binding.socket]?.let { it to binding.launch } }
+            .mapNotNull { binding -> binding.socket?.let { names[it] }?.let { it to binding.launch } }
             .groupBy({ it.first }, { it.second })
             .mapValues { (_, launches) -> launches.toSet() }
     }

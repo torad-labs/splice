@@ -20,6 +20,8 @@ import splice.core.topology.ServerLimits
 import splice.core.topology.ServerSignin
 import splice.core.topology.UpstreamConfig
 import splice.core.util.LogSink
+import splice.server.profile.ServerMode
+import splice.server.relay.HeadUpstreams
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI

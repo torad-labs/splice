@@ -8,28 +8,35 @@ import kotlinx.serialization.json.buildJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.accounts.claude.ClaudeAccountIdentity
+import splice.accounts.order.ACCOUNT_ORDER_FILE
+import splice.accounts.order.ACCOUNT_PINS_FILE
+import splice.accounts.order.AccountOrderStore
+import splice.accounts.order.AccountPinStore
 import splice.accounts.order.HeadAccountOrderSource
+import splice.accounts.pool.HeadAccountLoginSource
 import splice.accounts.pool.HeadAccountPinSource
+import splice.accounts.pool.HeadAccountPoolSource
 import splice.app.TokenUrlRefreshCall
-import splice.app.auth.SignInPlanner
-import splice.app.auth.claude.ClaudeCredentialProfiles
 import splice.app.head.books.AssembledRoute
+import splice.app.head.books.QuotaPollSeams
+import splice.app.head.books.StartQuotaPoller
 import splice.app.provider.ClaudeAccountWiring
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ProviderAssembly
 import splice.app.provider.ProviderBuild
-import splice.app.provider.ProviderLogin
 import splice.app.provider.ProviderLogins
 import splice.app.provider.ServedTarget
 import splice.app.provider.UpstreamFaultPlan
+import splice.auth.ProviderHoldFiles
+import splice.auth.SignInPlanner
+import splice.auth.claude.ClaudeCredentialProfiles
 import splice.core.auth.CredentialKey
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
+import splice.core.auth.SavedPins
 import splice.core.failure.AccountBlock
 import splice.core.failure.OwnerStep
 import splice.core.model.ModelCatalog
@@ -45,10 +52,13 @@ import splice.core.turn.WatchdogBudget
 import splice.core.usage.PlanLimit
 import splice.core.usage.SEVEN_DAY_CLAIM
 import splice.core.util.LogSink
-import splice.core.wire.NativeReply
+import splice.desktop.ProviderLogin
 import splice.models.roster.DeclaredHead
 import splice.models.roster.DeclaredHeads
 import splice.oauth.OAuthAccountFiles
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.upstream.codemode.ProcessElapsedNow
 import splice.upstream.credentials.Selection
 import splice.upstream.retry.ProviderHold
@@ -298,19 +308,16 @@ class SharedPoolSyncTest {
         )
         assertTrue(Files.exists(statePaths.stateDir.resolve("claudex-provider-hold-$TEST_CREDENTIAL_KEY.json")))
 
-        // When destination already holds the same reset without rateLimitReply and rejects writes, keep source intact.
+        // When the destination's writes leave nothing on disk, keep the source intact.
         val source = requireNotNull(holds.forHead("failed-src").forCredential(TEST_CREDENTIAL_KEY))
-        RateLimitCooldown(ProcessElapsedNow(), store = source).apply {
-            adoptHold(hold)
-            rateLimitReply = NativeReply("{}", emptyMap())
-        }
+        RateLimitCooldown(ProcessElapsedNow(), store = source).adoptHold(hold)
         val staleDest = object : ProviderHoldStore {
-            override fun load(): ProviderHold = hold
+            override fun load(): ProviderHold? = null
             override fun save(hold: ProviderHold) = Unit
             override fun forCredential(key: String): ProviderHoldStore = this
         }
         UpstreamCooldowns(ProcessElapsedNow(), store = staleDest).adoptFrom(holds.forHead("failed-src"))
-        assertNotNull(source.load(), "source hold must stay intact when destination did not persist rateLimitReply")
+        assertNotNull(source.load(), "source hold must stay intact when the destination persisted nothing")
     }
 
     @Test
@@ -351,6 +358,178 @@ class SharedPoolSyncTest {
             "second head observes owner's live order",
         )
         assertEquals("backup", secondPool.view(null).pinnedLabel, "second head observes owner's live pin")
+    }
+
+    /** auth-2: the label of a removed login is free for the next one added, and nobody pinned or ordered that one. */
+    @Test
+    fun `a claude login added under a removed login's label starts with no pin and no place in the order`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val statePaths = StatePaths(baseOverride = tmp.resolve("claude-label-again"))
+        seedClaudeAccount(statePaths, head = "claude", label = "acct-a")
+        seedClaudeAccount(statePaths, head = "claude", label = "account-2")
+        val declared = DeclaredHeads { mapOf("claude" to DeclaredHead("anthropic", emptyList())) }
+        val rig = rig(statePaths, backgroundScope, declared)
+        val managed = rig.factory.assembleHead(claudeBuild(statePaths, key = "claude"), controlPort = 3098)
+        val pool = requireNotNull(managed.authSurface.accountPool)
+        preferAccount2(pool, other = "acct-a")
+
+        rig.assembly.claudePoolChanges.withdraw("claude", "account-2")
+        statePaths.stateDir.resolve("claude-accounts/claude/account-2").toFile().deleteRecursively()
+        rig.assembly.claudePoolChanges.completeWithdrawal("claude", "account-2")
+        seedClaudeAccount(statePaths, head = "claude", label = "account-2")
+        assertTrue(rig.assembly.claudePoolChanges.publish("claude"))
+
+        assertAccount2Unset(statePaths, "claude", pool, other = "acct-a")
+    }
+
+    /** auth-2, where two heads serve the provider: the gateway's route has a pool, pins and an order of its own. */
+    @Test
+    fun `a gateway pool two heads feed forgets the login that left it and keeps its own when another head's goes`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val statePaths = StatePaths(baseOverride = tmp.resolve("two-heads-label-again"))
+        listOf("acct-a", "account-2").forEach { seedClaudeAccount(statePaths, head = "claude", label = it) }
+        seedClaudeAccount(statePaths, head = "claude2", label = "account-2")
+        val empty = DeclaredHead("anthropic", emptyList())
+        val rig = rig(statePaths, backgroundScope, DeclaredHeads { linkedMapOf("claude" to empty, "claude2" to empty) })
+        rig.factory.assembleHead(claudeBuild(statePaths, key = "claude"), controlPort = 3098)
+        rig.factory.assembleHead(claudeBuild(statePaths, key = "claude2"), controlPort = 3100)
+        val routeCtx = claudeBuild(statePaths, key = "anthropic")
+        val route = rig.factory.assembleRoute(routeCtx, layer = "providers.anthropic")
+        val managed = rig.factory.managed(routeCtx, route.prepared, route.runtime.head, launchSpec = null)
+        val pool = requireNotNull(managed.authSurface.accountPool)
+        preferAccount2(pool, other = "acct-a")
+
+        removeAccount2(rig, statePaths, "claude2")
+        assertEquals("account-2", pool.view(null).pinnedLabel, "the other head's account-2 was never in this pool")
+
+        removeAccount2(rig, statePaths, "claude")
+        seedClaudeAccount(statePaths, head = "claude", label = "account-2")
+        assertTrue(rig.assembly.claudePoolChanges.publish("claude"))
+
+        assertAccount2Unset(statePaths, "anthropic", pool, other = "acct-a")
+    }
+
+    private fun removeAccount2(rig: Rig, statePaths: StatePaths, head: String) {
+        rig.assembly.claudePoolChanges.withdraw(head, "account-2")
+        statePaths.stateDir.resolve("claude-accounts/$head/account-2").toFile().deleteRecursively()
+        rig.assembly.claudePoolChanges.completeWithdrawal(head, "account-2")
+    }
+
+    @Test
+    fun `an oauth login added under a removed login's label starts with no pin and no place in the order`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val statePaths = StatePaths(baseOverride = tmp.resolve("oauth-label-again"))
+        val authFile = statePaths.stateDir.resolve("auth.json")
+        Files.createDirectories(statePaths.stateDir)
+        Files.writeString(authFile, "{}")
+        val files = OAuthAccountFiles()
+        files.writeLabeled(AuthKind.ChatgptOAuth, authFile, "account-2", buildJsonObject {})
+        val rig = rig(statePaths, backgroundScope)
+        val headCtx = codexBuild(statePaths, key = "claudex", authFile = authFile)
+        val managed = rig.factory.assembleHead(headCtx, controlPort = 3098)
+        val pool = requireNotNull(managed.authSurface.accountPool)
+        preferAccount2(pool, other = "primary")
+
+        assertTrue(files.remove(AuthKind.ChatgptOAuth, authFile, "account-2"))
+        (pool as HeadAccountLoginSource).rereadLogins()
+        assertFalse(pool.view(null).accounts.any { it.label == "account-2" }, "the removed login left the pool")
+        files.writeLabeled(AuthKind.ChatgptOAuth, authFile, "account-2", buildJsonObject {})
+        pool.rereadLogins()
+
+        assertAccount2Unset(statePaths, "claudex", pool, other = "primary")
+    }
+
+    @Test
+    fun `a claude login's removal finishes when the disk refuses to save its pin and order`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val statePaths = StatePaths(baseOverride = tmp.resolve("claude-policy-refused"))
+        seedClaudeAccount(statePaths, head = "claude", label = "acct-a")
+        seedClaudeAccount(statePaths, head = "claude", label = "account-2")
+        val declared = DeclaredHeads { mapOf("claude" to DeclaredHead("anthropic", emptyList())) }
+        val rig = rig(statePaths, backgroundScope, declared)
+        val managed = rig.factory.assembleHead(claudeBuild(statePaths, key = "claude"), controlPort = 3098)
+        val pool = requireNotNull(managed.authSurface.accountPool)
+        preferAccount2(pool, other = "acct-a")
+        refusePolicySaves(statePaths)
+
+        rig.assembly.claudePoolChanges.withdraw("claude", "account-2")
+        assertAccount2Gone(statePaths, "claude", pool)
+        statePaths.stateDir.resolve("claude-accounts/claude/account-2").toFile().deleteRecursively()
+        rig.assembly.claudePoolChanges.completeWithdrawal("claude", "account-2")
+        seedClaudeAccount(statePaths, head = "claude", label = "account-2")
+        assertTrue(rig.assembly.claudePoolChanges.publish("claude"))
+
+        assertTrue(pool.view(null).accounts.any { it.label == "account-2" }, "the login added next is in the pool")
+        assertNull(pool.view(null).pinnedLabel, "nobody pinned the login added next")
+    }
+
+    @Test
+    fun `an oauth login leaves the pool when the disk refuses to save its pin and order`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val statePaths = StatePaths(baseOverride = tmp.resolve("oauth-policy-refused"))
+        val authFile = statePaths.stateDir.resolve("auth.json")
+        Files.createDirectories(statePaths.stateDir)
+        Files.writeString(authFile, "{}")
+        val files = OAuthAccountFiles()
+        files.writeLabeled(AuthKind.ChatgptOAuth, authFile, "account-2", buildJsonObject {})
+        val rig = rig(statePaths, backgroundScope)
+        val headCtx = codexBuild(statePaths, key = "claudex", authFile = authFile)
+        val managed = rig.factory.assembleHead(headCtx, controlPort = 3098)
+        val pool = requireNotNull(managed.authSurface.accountPool)
+        preferAccount2(pool, other = "primary")
+        refusePolicySaves(statePaths)
+
+        assertTrue(files.remove(AuthKind.ChatgptOAuth, authFile, "account-2"))
+        (pool as HeadAccountLoginSource).rereadLogins()
+
+        assertAccount2Gone(statePaths, "claudex", pool)
+    }
+
+    /** A folder where each policy file's backup goes refuses the next save of that file, whoever runs the test. */
+    private fun refusePolicySaves(statePaths: StatePaths) {
+        listOf(ACCOUNT_ORDER_FILE, ACCOUNT_PINS_FILE).forEach { name ->
+            val backup = statePaths.stateDir.resolve("$name.bak")
+            Files.deleteIfExists(backup)
+            Files.createDirectory(backup)
+        }
+    }
+
+    /** account-2 and its pins left the live pool, though the disk still holds the pin it would not drop. */
+    private fun assertAccount2Gone(statePaths: StatePaths, head: String, pool: HeadAccountPoolSource) {
+        assertFalse(pool.view(null).accounts.any { it.label == "account-2" }, "the removed login left the pool")
+        assertNull(pool.view(null).pinnedLabel, "no pin for the command")
+        assertNull(pool.view("sess-pinned").pinnedLabel, "no pin for the session")
+        assertEquals("account-2", AccountPinStore(statePaths.stateDir.resolve(ACCOUNT_PINS_FILE)).pins(head).head)
+    }
+
+    /** The person puts account-2 first and pins it, for the command and for one session. */
+    private fun preferAccount2(pool: HeadAccountPoolSource, other: String) {
+        assertTrue((pool as HeadAccountOrderSource).setOrder(listOf("account-2", other)))
+        assertTrue((pool as HeadAccountPinSource).pin("account-2", null))
+        assertTrue(pool.pin("account-2", "sess-pinned"))
+    }
+
+    /** The pool holds an account-2 nobody pinned or ordered, live and as the next daemon restart reads it. */
+    private fun assertAccount2Unset(
+        statePaths: StatePaths,
+        head: String,
+        pool: HeadAccountPoolSource,
+        other: String,
+    ) {
+        assertTrue(pool.view(null).accounts.any { it.label == "account-2" }, "the login added next is in the pool")
+        assertNull(pool.view(null).pinnedLabel, "no pin for the command")
+        assertNull(pool.view("sess-pinned").pinnedLabel, "no pin for the session")
+        assertEquals(listOf(other), (pool as HeadAccountOrderSource).order())
+        assertEquals(SavedPins(), AccountPinStore(statePaths.stateDir.resolve(ACCOUNT_PINS_FILE)).pins(head))
+        assertEquals(
+            listOf(other),
+            AccountOrderStore(statePaths.stateDir.resolve(ACCOUNT_ORDER_FILE)).order(head),
+        )
     }
 
     private suspend fun assertRestartPreservesSharedState(
@@ -428,7 +607,7 @@ class SharedPoolSyncTest {
         assembled,
         ProviderLogins(),
         ServedTarget(
-            managed(ctx, assembled.wired, assembled.books, assembled.runtime.head, launchSpec = null),
+            managed(ctx, assembled.prepared, assembled.runtime.head, launchSpec = null),
             "providers.anthropic",
         ),
     )

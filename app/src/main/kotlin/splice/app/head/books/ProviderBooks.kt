@@ -9,9 +9,10 @@ import splice.accounts.pool.HeadAccountPoolSource
 import splice.app.control.HeadSources
 import splice.app.head.HeadQuotaPolling
 import splice.app.head.HeadStores
-import splice.app.provider.Wired
+import splice.app.head.PreparedProvider
+import splice.auth.Wired
 import splice.head.ProviderRuntime
-import splice.head.compaction.FileCompactionRecordings
+import splice.head.compact.FileCompactionRecordings
 import splice.head.usage.QuotaTracker
 import splice.usage.quota.QuotaPoller
 
@@ -29,20 +30,23 @@ internal data class ProviderBooks(
  *  polling that started them (which also answers when a limit resets). */
 internal data class BooksQuota(
     val primary: QuotaTracker,
-    val accounts: Map<String, QuotaTracker>,
-    val pollers: List<QuotaPoller>,
+    val accounts: MutableMap<String, QuotaTracker>,
     val polling: HeadQuotaPolling,
-)
+) {
+    val pollers: List<QuotaPoller> get() = polling.pollers
+}
 
 /** One provider as the gateway serves it: [wired] (the provider and its credential), the [books] it accounts into, and
  *  the [runtime] a gateway turn runs through. */
 internal data class AssembledRoute(
-    val wired: Wired,
-    val books: ProviderBooks,
+    val prepared: PreparedProvider,
     val runtime: ProviderRuntime,
     /** What the control plane reads these books by: the same readers a head of the same key has (GatewayBooks). */
     val sources: HeadSources,
     /** A read of the books' account pool, null where they keep none: a view only, which sets no order or pin (a head
      *  keeps the policy it always had, and the gateway's choice of account is the pool's own). */
     val accounts: HeadAccountPoolSource? = null,
-)
+) {
+    val wired: Wired get() = prepared.wired
+    val books: ProviderBooks get() = prepared.books
+}

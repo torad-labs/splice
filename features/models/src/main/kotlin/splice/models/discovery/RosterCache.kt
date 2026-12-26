@@ -11,7 +11,7 @@ package splice.models.discovery
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import splice.core.config.StatePaths
+import splice.core.json.SpliceJson
 import splice.core.model.DiscoveredModel
 import splice.core.model.ModelListing
 import splice.core.model.ModelRates
@@ -19,13 +19,17 @@ import splice.core.model.ModelRuntimeMetadata
 import splice.core.model.ServiceTier
 import splice.core.topology.ProviderConfig
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.models.list.REQUEST_KEY_PREFIX
+import splice.storage.config.StatePaths
+import splice.storage.io.SecureFile
 import java.nio.file.Files
+import java.time.Instant
 
 public class RosterCache(
     private val statePaths: StatePaths,
-    private val json: Json = Json { ignoreUnknownKeys = true },
+    private val json: Json = SpliceJson.ignoreUnknown,
 ) {
 
     /** Keep [found] as [headKey]'s last answer. Throws what the write throws: the caller logs it. */
@@ -34,6 +38,27 @@ public class RosterCache(
             CachedRoster(found.url, found.models.map(::cached), found.metadata.map(::cached), MODEL_METADATA_VERSION)
         val text = json.encodeToString(CachedRoster.serializer(), roster)
         SecureFile.writeAtomic0600(statePaths.modelRosterFile(headKey), text)
+    }
+
+    /** Delete every list filed under a request key other than [current], the ones the configured providers are asked
+     *  with now: what a replaced API key or a removed provider left, and the file each token renewal used to add. */
+    public fun retain(current: Set<String>) {
+        val kept = current.map(statePaths::modelRosterFile).toSet()
+        val requestKeyed = statePaths.modelRosterFile("$REQUEST_KEY_PREFIX*").fileName.toString()
+        Files.newDirectoryStream(statePaths.stateDir, requestKeyed).use { files ->
+            files.filterNot { it in kept }.forEach { Files.deleteIfExists(it) }
+        }
+    }
+
+    /** When [headKey]'s kept list was last written, or null when none is kept: how old a list standing in for a silent
+     *  endpoint is. A run writes the first list it is answered and each change after it, so the endpoint answered with
+     *  this list then, and may have again since. */
+    public fun writtenAt(headKey: String): Instant? {
+        val file = statePaths.modelRosterFile(headKey)
+        if (!Files.isRegularFile(file)) return null
+        return Cancellables.runCatchingCancellable { Files.getLastModifiedTime(file).toInstant() }
+            .onFailure { HandledFailures.record("models.roster_cache.changed_at", it) }
+            .getOrNull()
     }
 
     /** What [headKey]'s endpoint last published for the URL [provider] is asked at now, or which of

@@ -3,26 +3,20 @@
 // and group by its ref, and a row written with an email before refs existed is found by that ref.
 package splice.app.control
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import splice.accounts.claude.ClaudeLoginPlacesSource
 import splice.accounts.pool.AccountKind
+import splice.accounts.pool.AccountNameKeys
 import splice.accounts.pool.AccountNameStore
 import splice.accounts.pool.SIGNED_OUT_WORD
 import splice.core.auth.AccountRef
+import splice.core.json.SpliceJson
 import splice.core.util.JsonScalars
+import splice.diagnostics.doctor.accounts.AccountRoster
 import splice.usage.perf.HeadAccountNames
 import splice.usage.perf.NamedAccount
 import splice.usage.perf.RecordedAccounts
-
-private const val SINGLE_LOGIN = "primary"
-private const val NATIVE_PREFIX = "native:"
-
-/** The Accounts roster as /api/accounts serves it: what every recorded login is named by. */
-internal fun interface AccountRoster {
-    suspend fun json(): String
-}
 
 internal class RosterAccountNames(
     /** The roster /api/accounts serves, read once per head per request. */
@@ -31,14 +25,19 @@ internal class RosterAccountNames(
     /** The numbers unnamed logins keep, so a signed-out one still reads its own; null reads every one as signed out. */
     private val names: AccountNameStore? = null,
 ) : RecordedAccounts {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val refShape = Regex("^[0-9a-f]{${AccountRef.CHARS}}$")
     private val uuidShape =
         Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", RegexOption.IGNORE_CASE)
 
     override suspend fun forHead(head: String): HeadAccountNames {
         val byValue = HashMap<String, NamedAccount>()
-        rows(head).forEach { row -> recordedAs(row, head).forEach { byValue.putIfAbsent(it, named(row)) } }
+        val keys = AccountNameKeys()
+        rows(head).forEach { row ->
+            val group = keys.group(row, head) ?: return@forEach
+            val name = NamedAccount(group, JsonScalars.str(row, "display_name").orEmpty())
+            keys.recordedAs(row, head).forEach { byValue.putIfAbsent(it, name) }
+        }
         val places = logins()
         // why: accountLabel reads and parses the login files from disk, and this is asked once per request row under
         // the perf file lock, so a week of rows starved every Usage and Requests read (seen in a jstack). Each
@@ -58,22 +57,9 @@ internal class RosterAccountNames(
         val body = JsonScalars.objectOrNull(json, roster.json())
         val all = body?.get("accounts") as? JsonArray ?: return emptyList()
         return all.mapNotNull { it as? JsonObject }.filter { row ->
-            JsonScalars.str(row, "ref") != null &&
-                (row["heads"] as? JsonArray).orEmpty().any { JsonScalars.str(it) == head }
+            (row["heads"] as? JsonArray).orEmpty().any { JsonScalars.str(it) == head }
         }
     }
-
-    /** Every value a request row may have recorded this login under: its ref, its pool label on [head], the first
-     *  login's `primary`, and a native place's word and selector. */
-    private fun recordedAs(row: JsonObject, head: String): List<String> {
-        val pool = JsonScalars.str(row["account_labels"] as? JsonObject, head)
-        val single = SINGLE_LOGIN.takeIf { JsonScalars.str(row, "single_login") == "true" && pool == null }
-        val place = JsonScalars.str(row["login_place"] as? JsonObject, "id")
-        return listOfNotNull(JsonScalars.str(row, "ref"), pool, single, place, place?.let { NATIVE_PREFIX + it })
-    }
-
-    private fun named(row: JsonObject) =
-        NamedAccount(JsonScalars.str(row, "ref").orEmpty(), JsonScalars.str(row, "display_name").orEmpty())
 
     /** A login the roster no longer holds still never shows its email or id, nor its ref: it reads the number it was
      *  given while signed in ("Max 2"), or one it takes now among signed-out logins ("Signed-out account 2"), and

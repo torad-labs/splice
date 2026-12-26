@@ -10,18 +10,31 @@ import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import splice.upstream.credentials.CredentialText
 import splice.upstream.credentials.RetainedCredentialWrite
 import java.nio.file.Files
 import java.nio.file.Path
 
 /** Runs immediately before the atomic credential write; the provider supplies ensureActive. */
-public fun interface MuseMintWriteGuard {
+internal fun interface MuseMintWriteGuard {
     public fun beforeWrite()
 }
 
-public class MuseMintPersistence {
+internal class MuseMintPersistence {
+    /** The fields a mint writes beside the account token it was asked with. They are that account's alone, so a
+     *  sign-in drops them ([splice.oauth.AuthJsonResult.Credential.drops]). */
+    val mintedFields: Set<String> = setOf(
+        "api_key",
+        "is_subs_active",
+        "require_payment",
+        "action_url",
+        "require_payment_action_url",
+        "subs_tier_id",
+        "subs_tier_name",
+        "subs_usage",
+    )
+
     /** The login's mint: the key is written to [authPath], or the login says it could not be stored. */
     public fun persistGranted(
         authPath: Path,
@@ -87,7 +100,7 @@ public class MuseMintPersistence {
         }
         val replacements = buildJsonObject {
             key.fields.forEach { (name, value) ->
-                if (name in persistedMintFields) put(name, value)
+                if (name in mintedFields) put(name, value)
             }
             put("api_key", JsonPrimitive(key.apiKey))
             put("access_token", JsonPrimitive(expectedAccessToken))
@@ -111,16 +124,4 @@ public class MuseMintPersistence {
                 null
             },
         )
-
-    private val persistedMintFields = setOf(
-        "api_key",
-        "access_token",
-        "is_subs_active",
-        "require_payment",
-        "action_url",
-        "require_payment_action_url",
-        "subs_tier_id",
-        "subs_tier_name",
-        "subs_usage",
-    )
 }

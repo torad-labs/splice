@@ -15,10 +15,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.TokenUrlRefreshCall
+import splice.auth.Wired
+import splice.auth.WiredAccount
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshAttempt
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.failure.FailureCause
 import splice.core.failure.FailureEvidence
 import splice.core.failure.Moment
@@ -41,6 +41,8 @@ import splice.core.turn.TurnOutcome
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ResponsesFunctionNamespace
 import splice.oauth.OAuthAccountFiles
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.upstream.BuiltTurn
 import splice.upstream.ReanchorRound
 import java.nio.file.Files

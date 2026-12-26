@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
 import kotlinx.serialization.json.JsonObject
 import splice.core.auth.Credentials
+import splice.core.client.LocalLaunchHeaders
 import splice.core.perf.OutcomeTag
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
@@ -40,6 +41,7 @@ import splice.dialect.responses.stream.HandshakeHeaders
 import splice.dialect.responses.stream.ResponsesRoundEnd
 import splice.upstream.NEVER_PINGED_MS
 import splice.upstream.WsPathPulse
+import splice.upstream.WsRequestRunner
 import splice.upstream.WsRound
 import splice.upstream.WsRoundAbort
 import splice.upstream.WsRoundRunner
@@ -55,7 +57,7 @@ internal class ResponsesWsRunner(
     private val webSocketPrefill: Boolean = false,
     private val webSocketPolicy: ResponsesWebSocketPolicy = ResponsesWebSocketPolicy(),
     private val log: LogSink = LogSink {},
-) : WsRoundRunner {
+) : WsRoundRunner, WsRequestRunner {
 
     /** The largest request frame the peer takes (WsFrameLimit). */
     internal val frameLimit = WsFrameLimit(log)
@@ -86,18 +88,29 @@ internal class ResponsesWsRunner(
         creds: Credentials,
         perf: TurnPerf?,
     ): WsRound? {
-        // No parseable body, or no isolation identity => ride SSE. The second is not a weaker key
-        // but NO key: without it, conversations sharing a first message would share a chain.
-        val request = identity.parseRequest(bodyJson)
-        val chain = identity.chainKey(meta)
-        if (request == null || chain == null) return null
+        // No parseable body => ride SSE.
+        val request = identity.parseRequest(bodyJson) ?: return null
+        return attempt(request, meta, turnHeaders, creds, perf)
+    }
+
+    override suspend fun attempt(
+        request: JsonObject,
+        meta: TurnMeta,
+        turnHeaders: Map<String, String>,
+        creds: Credentials,
+        perf: TurnPerf?,
+    ): WsRound? {
+        // No isolation identity => ride SSE. It is not a weaker key but NO key: without it, conversations sharing a
+        // first message would share a chain.
+        val chain = identity.chainKey(meta) ?: return null
         // Codex's x-client-request-id rides the per-turn set, as on its HTTP POST (CodexRoutingHeaders, fix 4 of the
         // Oct 27 Responses fixes): codex-rs names its thread with it on both transports.
-        val headers = handshakeHeaders(creds) + turnHeaders
+        val localFree = turnHeaders.filterKeys { !LocalLaunchHeaders.privateHeader(it) }
+        val headers = (handshakeHeaders(creds) + localFree).filterKeys { !LocalLaunchHeaders.privateHeader(it) }
         val key = identity.connectionKey(chain, meta, headers)
         val seed = ResponsesWsPrefiller.PrefillSeed(request, chain, key, headers, meta, perf)
         val prefillContext = if (webSocketPolicy.acceptsPrefill(request)) prefiller.context(seed) else null
-        return if (prefillContext == null || prefiller.run(prefillContext)) serve(seed, turnHeaders) else null
+        return if (prefillContext == null || prefiller.run(prefillContext)) serve(seed, localFree) else null
     }
 
     private suspend fun serve(
@@ -164,7 +177,8 @@ internal class ResponsesWsRunner(
             // window where a concurrent clear bumped the epoch after the frame was built on
             // now-stale context, and the post-bump epoch still matched at commit — resurrecting the
             // state the clear existed to bar.
-            val metadata = requestMetadata.forTurn(seed.request, turnHeaders, seed.meta.upstreamHeaders.snapshot())
+            val routing = seed.meta.upstreamHeaders.snapshot().filterKeys { !LocalLaunchHeaders.privateHeader(it) }
+            val metadata = requestMetadata.forTurn(seed.request, turnHeaders, routing)
             val built = session.frameAndEpoch(seed.chain, seed.request, conn.generation, metadata, seed.meta.compact)
             pending = ResponsesWsIdentity.PendingCommit(built.committed ?: seed.request, conn.generation, built.epoch)
             oversized = frameLimit.over(conn.label, built.frame.json)
@@ -175,6 +189,7 @@ internal class ResponsesWsRunner(
         // one logical event and, on the busy path, threw away a concurrent round's valid state
         // before its terminal could even be observed (review of #72).
         if (flow == null) {
+            if (oversized) timing?.declinedLocally()
             declined(seed.perf, pulse, oversized)
             return null
         }

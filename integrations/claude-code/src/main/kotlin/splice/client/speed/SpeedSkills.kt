@@ -22,7 +22,7 @@ import splice.core.model.ServiceTier
 import splice.core.speed.Speed
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException

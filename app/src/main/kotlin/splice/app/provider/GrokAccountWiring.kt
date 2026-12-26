@@ -4,9 +4,9 @@
 package splice.app.provider
 
 import kotlinx.coroutines.CoroutineScope
-import splice.core.auth.RefreshableAuthProvider
+import splice.app.provider.assembly.OAuthAccountWiring
+import splice.auth.WiredAccount
 import splice.core.topology.AuthKind
-import splice.core.util.HeadScopedLogs
 import splice.core.util.LogSink
 import splice.dialect.chat.ChatCapabilityQuirks
 import splice.dialect.chat.ChatQuirks
@@ -20,42 +20,27 @@ import java.nio.file.Path
 
 internal class GrokAccountWiring(
     private val probeScope: CoroutineScope,
-    private val log: LogSink,
+    log: LogSink,
     private val grokRefresh: GrokRefresh,
-    private val accountFiles: OAuthAccountFiles = OAuthAccountFiles(),
+    accountFiles: OAuthAccountFiles = OAuthAccountFiles(),
 ) {
-    private val owners = LoginOwners()
+    private val logins = OAuthAccountWiring(AuthKind.GrokOAuth, log, accountFiles)
 
-    /** Every Grok account of [primaryPath]'s pool, the primary first, each with its own refresher. */
-    fun accounts(ctx: ProviderBuild, primaryPath: Path): List<WiredAccount> {
+    /** Both dialects draw from the same sign-ins, even across different routes. */
+    fun accounts(ctx: ProviderBuild, primaryPath: Path = logins.primaryFile(ctx)): List<WiredAccount> {
         val tokenUrl = GrokOAuthEndpoints.tokenUrl(System::getenv)
-        return accountFiles.discover(
-            AuthKind.GrokOAuth,
-            primaryPath,
-            HeadScopedLogs.headScopedLog(ctx.key, log),
-        ).map { file ->
-            WiredAccount(
-                label = file.label,
-                primary = file.primary,
-                auth = auth(ctx, file.credentialFile, tokenUrl),
-                quota = WiredAccountQuota(file = file.quotaFile),
-                credential = WiredAccountCredential(present = file.credentialPresent, refusal = file.refusal),
-            )
+        return logins.discover(ctx, primaryPath).map { login ->
+            login.wire {
+                GrokAuthProvider(
+                    authPath = login.path,
+                    authCacheMs = ctx.cfg.authCacheMs,
+                    refreshCall = { refreshToken -> grokRefresh.refresh(tokenUrl, refreshToken) },
+                    prefetchScope = probeScope,
+                    log = login.headLog,
+                )
+            }
         }
     }
-
-    private fun auth(ctx: ProviderBuild, path: Path, tokenUrl: String): RefreshableAuthProvider =
-        owners.held(AuthKind.GrokOAuth.wire, path) { grokAuth(ctx, path, tokenUrl) }
-
-    private fun grokAuth(ctx: ProviderBuild, path: Path, tokenUrl: String): RefreshableAuthProvider =
-        GrokAuthProvider(
-            authPath = path,
-            authCacheMs = ctx.cfg.authCacheMs,
-            refreshCall = { refreshToken -> grokRefresh.refresh(tokenUrl, refreshToken) },
-            prefetchScope = probeScope,
-            // JW-03: [<headKey>] first, so [grok-auth] refresh lines reach the head's tail.
-            log = HeadScopedLogs.headScopedLog(ctx.key, log),
-        )
 }
 
 /** grok-oauth chat dialect profile — xAI floor, session cache prefix, usage frames, xhigh models. */

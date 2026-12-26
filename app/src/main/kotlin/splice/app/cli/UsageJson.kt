@@ -25,7 +25,7 @@ import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.core.util.LocalTimeText
 import splice.daemonclient.ControlPlaneClient
-import splice.daemonclient.MgmtKeyRead
+import splice.daemonclient.LocalDaemon
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.daemonclient.gateway.GatewayRead
@@ -45,9 +45,10 @@ internal class UsageJson(
     /** Asks the running daemon and prints its answer. False when it gave none, which one line on [errors] says, and
      *  then [output] gets nothing. */
     fun print(envReader: EnvReader): Boolean {
-        val port = AdminSupport.controlPort(envReader)
+        val daemon = LocalDaemon(envReader, errors)
+        val port = daemon.controlPort()
         val lineup = (gateway.read(port, envReader) as? GatewayRead.Read)?.lineup
-        val key = (AdminSupport.readMgmtKey(envReader) as? MgmtKeyRead.Present)?.key
+        val key = daemon.key()
         val reply = key?.takeIf { lineup != null }
             ?.let { ControlPlaneClient.send("http://127.0.0.1:$port/api/accounts", "GET", it) }
             ?.takeIf { it.status in ControlPlaneClient.OK_RANGE }

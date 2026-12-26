@@ -14,13 +14,13 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.AuthDescription
-import splice.core.auth.CredentialFileIdentity
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.failure.AccountBlock
 import splice.core.failure.OwnerStep
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
+import splice.storage.auth.CredentialFileIdentity
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialEvidence
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialFileEvidenceReader
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialPresence
@@ -108,6 +108,23 @@ class AccountCredentialEligibilityTest {
         val replacement = pool.chosen("replacement-probe")
         assertSame(primary, replacement.account, "cancellation/failure release makes the probe reusable")
         replacement.releaseCredentialProbe()
+    }
+
+    @Test
+    fun `a refused login reads unproven once its hold has run out, until a turn is served on it`() {
+        val fixture = AccountPoolTest.Fixture()
+        val pool = fixture.pool(fixture.account("primary", primary = true))
+        fun credential() = pool.view(null).accounts.single().credential
+        assertFalse(credential().unproven)
+        pool.chosen("refused").markCredentialUnavailable()
+        assertFalse(credential().unproven, "it is held, which says more")
+
+        fixture.advanceWall(3 * 3_600_000L)
+        assertTrue(credential().unproven)
+        assertNull(credential().excludedUntilEpochMillis)
+
+        pool.chosen("asks-again").markTurnSucceeded()
+        assertFalse(credential().unproven)
     }
 
     @Test

@@ -15,6 +15,15 @@ name = "splice-current-core-oracle"
 path = "main.rs"
 
 [dependencies]
+base64 = "=0.22.1"
 bm25 = "=2.3.2"
+jsonptr = { version = "=0.7.1", default-features = false }
+lru = "=0.18.2"
 serde = { version = "=1.0.228", features = ["derive"] }
-serde_json = { version = "=1.0.149", features = ["alloc", "preserve_order", "arbitrary_precision", "raw_value"] }
+serde_json = { version = "=1.0.157", features = ["alloc", "preserve_order", "arbitrary_precision", "raw_value"] }
+sha1 = "=0.10.6"
+symphonia = { version = "=0.6.0", default-features = false, features = ["isomp4", "mkv", "mp3", "ogg", "wav"] }
+symphonia-common = "=0.6.0"
+thiserror = "=2.0.18"
+tokio = { version = "=1.52.3", features = ["full"] }
+tracing = "=0.1.44"

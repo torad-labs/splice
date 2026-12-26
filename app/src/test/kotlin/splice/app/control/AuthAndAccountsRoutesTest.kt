@@ -60,15 +60,15 @@ import splice.accounts.signin.LoginState
 import splice.accounts.signin.LoginStatus
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.head.Head
 import splice.core.head.HeadHealth
 import splice.core.testing.TestPorts
 import splice.diagnostics.logs.HeadLogSource
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.RateLimitView
 import splice.usage.quota.UsageView
@@ -104,7 +104,7 @@ class AuthAndAccountsRoutesTest {
             config = ConfigService(paths),
             auth = ControlAuth(mgmtKey = mgmt, log = { }),
         )
-        control.ports.accounts = accounts
+        control.fixture.accounts = accounts
         runBlocking { control.start() }
     }
 
@@ -135,13 +135,13 @@ class AuthAndAccountsRoutesTest {
     @Test
     fun `startLogin on an unwired accounts port answers a named 503, never an empty login`() = runBlocking {
         awaitPort()
-        control.ports.accounts = null
+        control.fixture.accounts = null
         try {
             val response = post("/api/auth/$WIRED/login", "{}")
             assertEquals(HttpStatusCode.ServiceUnavailable, response.status, response.bodyAsText())
             assertTrue(response.bodyAsText().contains("wired no accounts port"), response.bodyAsText())
         } finally {
-            control.ports.accounts = accounts
+            control.fixture.accounts = accounts
         }
     }
 
@@ -396,7 +396,7 @@ class AuthAndAccountsRoutesTest {
             renames++
             AccountMutation.Ok
         }
-        control.ports.claudeLogins = object : ClaudeLoginPlaces {
+        control.fixture.claudeLogins = object : ClaudeLoginPlaces {
             override fun hasCarryingProof(head: String, session: String): Boolean = false
             override fun places(): List<ClaudeLoginPlaceView> = listOf(
                 ClaudeLoginPlaceView(
@@ -424,7 +424,7 @@ class AuthAndAccountsRoutesTest {
                 { assertEquals(0, renames, "a place label is not a pooled-login rename target") },
             )
         } finally {
-            control.ports.claudeLogins = null
+            control.fixture.claudeLogins = null
         }
     }
 
@@ -441,7 +441,7 @@ class AuthAndAccountsRoutesTest {
             poolEdits += "rename:$id:$name"
             AccountMutation.Ok
         }
-        control.ports.claudeLogins = object : ClaudeLoginPlaces {
+        control.fixture.claudeLogins = object : ClaudeLoginPlaces {
             override fun hasCarryingProof(head: String, session: String): Boolean = false
             override fun places(): List<ClaudeLoginPlaceView> = listOf(
                 ClaudeLoginPlaceView(
@@ -476,7 +476,7 @@ class AuthAndAccountsRoutesTest {
             assertTrue(poolEdits.isEmpty())
             assertEquals(HttpStatusCode.OK, delete("$base?target_kind=pool&target_id=claude").status)
             assertEquals(HttpStatusCode.OK, patch("$base?target_kind=pool&target_id=claude", body).status)
-            control.ports.accounts = null
+            control.fixture.accounts = null
             assertEquals(HttpStatusCode.OK, delete("$base?target_kind=native&target_id=claude").status)
             assertEquals(HttpStatusCode.OK, patch("$base?target_kind=native&target_id=claude", body).status)
             assertEquals(listOf("remove:claude", "rename:claude:new-name"), nativeEdits)
@@ -487,8 +487,8 @@ class AuthAndAccountsRoutesTest {
             assertEquals(2, nativeEdits.size)
             assertEquals(2, poolEdits.size)
         } finally {
-            control.ports.claudeLogins = null
-            control.ports.accounts = accounts
+            control.fixture.claudeLogins = null
+            control.fixture.accounts = accounts
         }
     }
 

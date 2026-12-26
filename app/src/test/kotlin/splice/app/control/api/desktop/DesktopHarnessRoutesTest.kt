@@ -41,15 +41,16 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.ClaudeLink
-import splice.app.control.ConsolePorts
 import splice.app.control.ControlAuth
 import splice.app.control.DaemonWrap
 import splice.app.control.DesktopRoutes
-import splice.app.desktop.harness.DesktopHarnessFile
-import splice.app.desktop.harness.DesktopHarnesses
-import splice.app.desktop.harness.HarnessTarget
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
+import splice.app.control.FixturePorts
+import splice.desktop.harness.DesktopHarnessFile
+import splice.desktop.harness.DesktopHarnesses
+import splice.desktop.harness.HarnessTarget
+import splice.desktop.harness.HarnessTargetSource
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -81,7 +82,7 @@ class DesktopHarnessRoutesTest {
         mgmtKey = keys.get()
         val guard = ControlAuth(keys, log = {}).guard()
         val routes = DesktopRoutes(
-            ConsolePorts(),
+            FixturePorts(),
             guard,
             ClaudeLink(DaemonWrap { null }),
             harnessTargets = HarnessTargetSource { target },
@@ -181,6 +182,8 @@ class DesktopHarnessRoutesTest {
         val wrong = listOf(
             """{}""" to "name at least one",
             """[]""" to "expected a JSON object",
+            """{"openai":null,"openai":{"harness":"codex"}}""" to "expected a JSON object",
+            """{"antigravity":{"enabled":false,"enabled":true}}""" to "expected a JSON object",
             """{"gemini":{"harness":"antigravity"}}""" to "gemini: not a Desktop harness family",
             """{"openai":{"harness":"antigravity"}}""" to "openai: `antigravity` is not a harness openai runs on",
             """{"openai":{"harness":"vim"}}""" to "openai: `vim` is not a harness",
@@ -220,6 +223,16 @@ class DesktopHarnessRoutesTest {
             val back = body(patch("""{"antigravity":{"enabled":true}}"""))
             assertFalse(back.getValue("restart_required").jsonPrimitive.boolean, "back to what the daemon runs")
         }
+
+    @Test
+    fun `duplicate JSON keys cannot turn a broken map into a writable one`() = runBlocking {
+        Files.createDirectories(file.parent)
+        val theirs = """{"version":99,"version":1,"families":[]}"""
+        Files.writeString(file, theirs)
+        assertEquals(HttpStatusCode.Conflict, patch("""{"openai":null}""").status)
+        target.harnesses.publish()
+        assertEquals(theirs, Files.readString(file))
+    }
 
     @Test
     fun `a file splice can't read is reported, refused with 409, and never written over`() = runBlocking {

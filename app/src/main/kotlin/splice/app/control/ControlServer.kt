@@ -18,6 +18,7 @@
 // ports and the guard is built in StandaloneMounts, beside the mount shape, for the same reason.
 package splice.app.control
 
+import io.ktor.server.application.Application
 import io.ktor.server.application.pluginOrNull
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.netty.NettyApplicationEngine
@@ -54,7 +55,6 @@ import splice.app.control.mount.StandaloneMounts
 import splice.app.control.mount.TeamsMount
 import splice.app.control.mount.TraceMount
 import splice.app.control.mount.TurnsMount
-import splice.app.control.peer.PeerServices
 import splice.app.control.peer.PeersMount
 import splice.app.control.usage.UsageMount
 import splice.app.head.HeadRemovalAssembly
@@ -62,14 +62,22 @@ import splice.app.peer.PeersWiring
 import splice.app.provider.ServedTargets
 import splice.app.retire.HeadRetirementAssembly
 import splice.app.retire.RetirementMount
-import splice.core.config.ConfigService
 import splice.core.util.LogSink
 import splice.core.version.ClientVersionTracker
+import splice.diagnostics.doctor.accounts.AccountRoster
 import splice.diagnostics.logs.LogFileSource
+import splice.harness.workers.GathererHead
+import splice.launch.recipe.HeadlessLaunch
 import splice.launch.recipe.LaunchService
-import splice.lifecycle.restart.DaemonSuccessor
 import splice.lifecycle.restart.ShutdownDaemon
+import splice.sessions.peercontrol.PeerServices
 import splice.sessions.registry.SessionSource
+import splice.share.server.SharePeers
+import splice.storage.config.ConfigService
+import splice.topology.TopologySnapshot
+import splice.usage.alerts.WebhookClient
+import splice.usage.perf.NoProjectTags
+import splice.usage.perf.RequestProjects
 
 /** What a control server reports about its heads: the /health body and the per-head signals (a silent runtime, a
  *  quota reset, a full window) the heads route and the doctor read. */
@@ -93,24 +101,28 @@ internal class ControlServer(
     /** The /health body served on the liveness row, read per request, and the per-head readings the heads route
      *  and the doctor read. */
     private val readings: ControlReadings,
+    val ports: ConsolePorts,
+    peerServices: PeerServices = PeerServices(),
+    snapshot: TopologySnapshot? = null,
     /** The runtime collaborators the mounts share: launch, shutdown, the session registry, shared MCP
      *  hosting (null keeps the control plane exactly as before) and the client version tracker. */
     private val runtime: ControlRuntime = ControlRuntime(),
+    /** Shared webhook client owned by [ControlPlane]; null lets standalone server instances own and close one. */
+    webhooks: WebhookClient? = null,
 ) {
     // Views over [runtime], never copies: a stored copy would fix the value at construction.
     private val launchService: LaunchService? get() = runtime.launchService
+    private val headless = launchService?.let(::HeadlessLaunch)
+    internal val catalogs get() = runtime.mcpHost?.catalogs
+
+    internal fun gatherer(key: String): GathererHead? {
+        val head = heads[key] ?: return null
+        return GathererHead(LaunchHeadAdapter.adapt(head), headless ?: return null)
+    }
+
     private val shutdownDaemon: ShutdownDaemon get() = runtime.shutdownDaemon
     private val sessions: SessionSource? get() = runtime.sessions
     private val clientVersions: ClientVersionTracker get() = runtime.clientVersions
-
-    /** The nine ports ControlPlane wires after construction — see [ConsolePorts], which carries the
-     *  discipline they share and why they left this file (V4-161). Read at CALL time, never captured. */
-    public val ports: ConsolePorts = ConsolePorts()
-
-    internal fun wirePerformance(performance: splice.app.observability.PerfTelemetry) {
-        projects.requestTags?.let { performance.inspection.projects = it }
-        performance.accounts(accounts.performanceNames())
-    }
 
     /** The roster /api/accounts serves, for the daemon's own reading of it (LoginAlerting). */
     internal fun accountRoster(): AccountRoster = AccountRoster { accounts.accountsJson() }
@@ -118,8 +130,6 @@ internal class ControlServer(
     private val resolver = readings.resolver(heads)
     private val audit = ControlAudit(log)
 
-    // One mount per capability. Every mount reads [ports] at CALL time, never at construction:
-    // ControlPlane assigns them after this server exists, so a captured port would be null forever.
     private val fleet = FleetMount(
         heads,
         resolver,
@@ -128,12 +138,7 @@ internal class ControlServer(
         ports,
         LogFileSource(config.statePaths.logsDir.resolve("daemon.log")),
     )
-    private val lifecycle = LifecycleMount(shutdownDaemon, ports, guard, heads, log)
-
-    /** The control plane arms the raw successor before binding; both Restart and add-save share it. */
-    public fun wireRestartSuccessor(successor: DaemonSuccessor) {
-        lifecycle.restarts.wireSuccessor(successor)
-    }
+    private val lifecycle = LifecycleMount(shutdownDaemon, ports, guard, heads, log, readings.health)
 
     // V4-220 item 3: the add's save restarts through lifecycle's own restarts, never a second path.
     private val add = AddMount(ports, guard, lifecycle.restarts, shutdownDaemon, log)
@@ -142,7 +147,6 @@ internal class ControlServer(
     // Nov 19, 2026: `splice claude retire`, `restore` and `check` (head-catalog), beside the removal.
     private val retirement = RetirementMount(HeadRetirementAssembly(config, ports, runtime, heads, log).build(), guard)
     private val configuration = ConfigurationMount(config, readings.health.staleness(), ports, guard, removal)
-    private val usage = UsageMount(heads, resolver, config, clientVersions, ports, guard, log)
     private val accounts = AccountsMount(heads, resolver, ports, guard, log, config.statePaths.stateDir, add.restart)
     private val turns = TurnsMount(heads, resolver, config, ports, guard)
     private val trace = TraceMount(resolver, config, ports, guard)
@@ -153,16 +157,25 @@ internal class ControlServer(
     private val sessionMount = SessionsMount(sessions, sessionWiring, heads, config, guard, ports, launchService)
     private val teams = TeamsMount(sessionWiring, sessions, heads, ports, guard)
     private val projects = ProjectsMount(sessionWiring, sessions, config, ports, guard)
+    internal val requestProjects: RequestProjects = projects.requestTags ?: RequestProjects { NoProjectTags }
+    internal val performanceNames = accounts.performanceNames()
+
+    private val ownedWebhooks: WebhookClient? = if (webhooks == null) WebhookClient() else null
+    private val usage = UsageMount(
+        heads,
+        resolver,
+        config,
+        clientVersions,
+        ports,
+        guard,
+        log,
+        projects = requestProjects,
+        accounts = accounts.recordedNames(),
+        webhooks = webhooks ?: requireNotNull(ownedWebhooks),
+    )
 
     // Oct 15, 2026: the splice manager the composer opens, started and moved through the same drive (ManagerMount).
     private val managerMount = ManagerMount(sessionWiring, sessions, heads, resolver, config, guard, usage.lines)
-
-    // Every request row names its project through the one resolver the session rows use.
-    init {
-        projects.requestTags?.let(usage::tagProjects)
-        // Requests and Usage name a login by the label Accounts shows, never by the email a row recorded.
-        usage.nameAccounts(accounts.recordedNames())
-    }
 
     // V4-230: the daemon's doctor reads these three answers in process; over loopback, from inside the
     // request it was serving, it read its own /health as "stopped" in 3 page loads of 6.
@@ -175,8 +188,6 @@ internal class ControlServer(
     )
 
     private val models = ModelsMount(heads, ports, guard)
-    private val launchSessions = LaunchSessions(sessions, ports, config.statePaths)
-    private val launch = LaunchMount(heads, resolver, launchService, audit, log, guard, launchSessions)
 
     // Oct 10, 2026: the console's pages at /, open rows that carry no data (ConsoleMount). Oct 26, 2026: and its
     // sign-in, a single-use code traded for the console key, so no address carries a key.
@@ -187,18 +198,28 @@ internal class ControlServer(
         guard.peers?.let { store ->
             // Claude Code's registry and the outbox sit under the home this daemon was selected with, the same one
             // the store the guard admits from was read with (ControlServerParts).
-            PeersWiring(config.statePaths.envReader).mount(store, source, guard, log) { peerServices }
+            PeersWiring(
+                config.statePaths.envReader,
+                ports.modePolicies,
+            ).mount(store, source, guard, log) { peerServices }
         }
     }
 
-    /** The helper supervisor and the journal behind the peer routes, which ControlPlane sets once it has started them;
-     *  read at each request, and empty (503) until then. */
-    @Volatile
-    internal var peerServices: PeerServices = PeerServices()
+    /** Peer messaging as the share listener reaches it (peers on the tailnet), or null with no peer routes here. */
+    internal val sharePeers: SharePeers? get() = peers?.sharePeers
 
-    init {
-        launchService?.peerLaunch = peers?.let { mount -> LaunchService.PeerLaunch(mount::launched) }
-    }
+    private val launchSessions = LaunchSessions(sessions, ports, config.statePaths)
+    private val launch = LaunchMount(
+        heads,
+        resolver,
+        launchService,
+        audit,
+        log,
+        guard,
+        launchSessions,
+        topology = ports.desktop?.topology,
+        peerLaunch = peers?.let { mount -> LaunchService.PeerLaunch(mount::launched) },
+    )
 
     // Nov 16, 2026: Claude Desktop's Code tab (docs/specs/desktop-door.md): its door and `splice desktop`.
     private val desktop = DesktopRoutes(ports, guard, ClaudeLink { launchService?.wrap })
@@ -217,17 +238,18 @@ internal class ControlServer(
             runtime.mcpServices,
             config.statePaths,
             log,
+            snapshot = snapshot,
         )
     }
 
     /** Shared lock serializing `/api/mcp/harnesses/{import,sync}` with daemon background harness auto-sync. */
     internal val mcpHarnessSyncLock: Mutex? get() = mcp?.harnessSyncLock
-    private val mounts: List<ControlMount> = listOf(
+    private fun mounts(app: Application?): List<ControlMount> = listOf(
         ControlMount(fleet::register),
         ControlMount(lifecycle::register),
         ControlMount(add::register),
         ControlMount(configuration::register),
-        ControlMount(usage::register),
+        ControlMount { usage.register(it, app) },
         ControlMount(accounts::register),
         ControlMount(turns::register),
         ControlMount(trace::register),
@@ -247,10 +269,9 @@ internal class ControlServer(
         listen,
         guard,
         readings,
-        mounts,
+        ::mounts,
         standalone.last,
         runtime.callDispatcher,
-        prepare = usage::prepare,
     )
 
     @Volatile
@@ -346,5 +367,6 @@ internal class ControlServer(
         if (resourcesStopped) return
         resourcesStopped = true
         resources.forEach { it.stop() }
+        ownedWebhooks?.close()
     }
 }

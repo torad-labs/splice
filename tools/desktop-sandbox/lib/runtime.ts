@@ -2,7 +2,7 @@
 // Starts an isolated X display (Xvfb or Xephyr), a fresh splice daemon on free loopback ports, and the installed
 // Claude Desktop under dbus-run-session + --password-store=basic with HOME/XDG_CONFIG_HOME inside the sandbox root.
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import {
   closeSync,
   existsSync,
@@ -16,6 +16,7 @@ import {
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { isErrno, recordHandledError } from "../../gate/src/lib/handled-error.ts";
+import { waitForDaemonHealth } from "../../e2e/src/lib/private-daemon.ts";
 import { assertSafeSandboxRoot } from "./paths.ts";
 
 export const DESKTOP_BIN = "/usr/lib/claude-desktop/claude-desktop";
@@ -233,7 +234,25 @@ export function runSpliceCli(
   return { code: r.status ?? -1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 
-async function startDaemon(
+/** Ends a child this process spawned. Waiting for its exit event reaps it: a zombie still answers signal 0, so
+ *  `stopProcess` alone would wait out its whole grace period on a child of this very process. */
+async function endOwnedChild(child: ChildProcess): Promise<void> {
+  if (child.pid && child.exitCode === null && child.signalCode === null) {
+    const exited = new Promise<void>((ok) => child.once("exit", () => ok()));
+    try {
+      process.kill(-child.pid, "SIGTERM");
+    } catch (err) {
+      if (!isErrno(err, "ESRCH", "EPERM")) recordHandledError("desktop-sandbox.sigtermOwnedChild", err);
+    }
+    await Promise.race([exited, sleep(5_000)]);
+  }
+  stopProcess(child.pid);
+}
+
+/** Starts the sandbox daemon in its own process group and returns its pid once its control port answers as that very
+ *  child. The port was released by freePort, so a stranger may hold it; the management key goes to that port later
+ *  (desktopOn), so a stranger's answer is never accepted. A child that does not get there is stopped here. */
+export async function startDaemon(
   root: string,
   jar: string,
   controlPort: number,
@@ -274,23 +293,13 @@ async function startDaemon(
   child.unref();
   if (!child.pid) throw new Error("failed to spawn splice daemon");
 
-  const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline) {
-    if (!alive(child.pid)) {
-      const log = existsSync(join(root, "logs", "daemon.log"))
-        ? readFileSync(join(root, "logs", "daemon.log"), "utf8").slice(-2000)
-        : "";
-      throw new Error(`splice daemon exited early:\n${log}`);
-    }
-    try {
-      const res = await fetch(`http://127.0.0.1:${controlPort}/health`);
-      if (res.ok) return child.pid;
-    } catch (err) {
-      recordHandledError("desktop-sandbox.daemonHealthPoll", err);
-    }
-    await sleep(150);
+  try {
+    await waitForDaemonHealth(child, controlPort, 30_000);
+  } catch (err) {
+    await endOwnedChild(child);
+    throw new Error(`${err instanceof Error ? err.message : "splice daemon did not start"} (log: ${join(root, "logs", "daemon.log")})`);
   }
-  throw new Error(`timed out waiting for splice daemon on :${controlPort}`);
+  return child.pid;
 }
 
 export function launchDesktop(root: string, display: string): number {
@@ -337,22 +346,31 @@ export async function startSandbox(opts: {
   const controlPort = await freePort();
   const headPort = await freePort();
   const disp = startDisplay(safeRoot, Boolean(opts.watch));
-  await waitForDisplay(disp.display, disp.pid);
-  const daemonPid = await startDaemon(safeRoot, jar, controlPort, headPort, opts.upstreamUrl);
-  const desktopPid = opts.launchApp === false ? null : launchDesktop(safeRoot, disp.display);
-  const state: SandboxState = {
-    root: safeRoot,
-    display: disp.display,
-    displayPid: disp.pid,
-    controlPort,
-    headPort,
-    daemonPid,
-    desktopPid,
-    jar,
-    watch: Boolean(opts.watch),
-  };
-  writeState(state);
-  return state;
+  // No state file names these processes until the start finishes, so `stop` could not find them: a start that fails
+  // takes down what it began.
+  const started = [disp.pid];
+  try {
+    await waitForDisplay(disp.display, disp.pid);
+    const daemonPid = await startDaemon(safeRoot, jar, controlPort, headPort, opts.upstreamUrl);
+    started.push(daemonPid);
+    const desktopPid = opts.launchApp === false ? null : launchDesktop(safeRoot, disp.display);
+    const state: SandboxState = {
+      root: safeRoot,
+      display: disp.display,
+      displayPid: disp.pid,
+      controlPort,
+      headPort,
+      daemonPid,
+      desktopPid,
+      jar,
+      watch: Boolean(opts.watch),
+    };
+    writeState(state);
+    return state;
+  } catch (err) {
+    for (const pid of started.reverse()) stopProcess(pid);
+    throw err;
+  }
 }
 
 export function captureShot(state: SandboxState, outPath: string): string {
@@ -393,14 +411,15 @@ export function stopSandbox(root: string, removeRoot = false): void {
   }
 }
 
-/** Put the sandbox's Desktop on splice through its own daemon's route, the way the CLI's "Continue without seatd" does.
- *  The CLI cannot do it here: it asks about seatd on a terminal, and a sandbox HOME has no seatd. */
+/** The sandbox uses the host runtime on PATH and its own daemon and management key. */
 export async function desktopOn(state: SandboxState, model: string): Promise<void> {
+  // The management key goes only to the daemon this sandbox started, never to whatever holds the port now.
+  await waitForDaemonHealth({ pid: state.daemonPid, exitCode: null, signalCode: null }, state.controlPort, 10_000);
   const key = readFileSync(join(state.root, "splice-state", "mgmt-key"), "utf8").trim();
   const res = await fetch(`http://127.0.0.1:${state.controlPort}/api/desktop/on`, {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model, allow_without_seatd: true, replace_default: true }),
+    body: JSON.stringify({ model, replace_default: true }),
   });
   if (!res.ok) throw new Error(`desktop on failed (${res.status}): ${await res.text()}`);
 }

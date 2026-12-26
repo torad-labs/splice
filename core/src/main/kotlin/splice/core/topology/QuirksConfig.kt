@@ -19,6 +19,21 @@ package splice.core.topology
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+// why: the heap one script is given when code_mode_heap is unset.
+public const val CODE_MODE_HEAP_MB: Int = 512
+
+// why: the budget for all scripts when code_mode_memory_mb is unset.
+public const val CODE_MODE_MEMORY_MB: Long = 24_576
+
+// why: protocol buffers, native metadata and thread stacks of the host process.
+public const val CODE_MODE_HOST_RESERVE_MB: Long = 128
+
+// why: one script is charged its heap and one more heap-sized collection or copy allocation.
+public const val CODE_MODE_HEAPS_PER_CELL: Long = 2
+
+// why: native metadata and execution stacks of one script, outside its heap.
+public const val CODE_MODE_CELL_RESERVE_MB: Long = 64
+
 /** The finite quirk surface of the openai dialects — everything a vendor varies without code. */
 @Serializable
 public data class QuirksConfig(
@@ -134,7 +149,8 @@ public data class QuirksConfig(
     /** Remap Anthropic thinking config into Kimi's adaptive-thinking + output_config.effort ladder.
      *  OFF forwards the client's `thinking` verbatim and leaves `output_config` to the client. */
     @SerialName("map_thinking_adaptive") val mapThinkingAdaptive: Boolean? = null,
-    /** Drop temperature/top_p/top_k when a live probe shows the endpoint rejects them. */
+    /** Drop temperature/top_p/top_k when a live probe shows the endpoint rejects them. Read by the passthrough and
+     *  chat dialects; a chat request never carries top_k. */
     @SerialName("strip_sampling_params") val stripSamplingParams: Boolean? = null,
     /** V4-41: may a mid-stream re-anchor resume this upstream by APPENDING the salvaged answer as a
      *  trailing assistant message? A VENDOR FACT, so it is measured per provider and never assumed:
@@ -149,10 +165,14 @@ public data class QuirksConfig(
      *  leave it off. The passthrough dialect retains its nullable overlay for vendor profiles.
      *  Absent keeps the provider's base value; an explicit value overrides Muse's built-in cap. */
     @SerialName("tool_name_cap") val toolNameCap: Int? = null,
-    /** Retired. The first LAN-share build (2026-10-22 to 24) wrote it on a node's relay to another machine's head. It
-     *  is read only so boot can name that relay with what replaces it (RetiredRelays), never acted on. */
-    @SerialName("forward_client_identity") val forwardClientIdentity: Boolean = false,
+    /** API-key Responses only. Absent preserves the profile selection of pre-existing tables. */
+    @SerialName("responses_profile") val responsesProfile: ApiKeyResponsesProfile? = null,
 ) {
+    /** Retired. Read only so [RetiredRelays] can name a first-generation LAN relay at boot. */
+    @SerialName("forward_client_identity")
+    public var forwardClientIdentity: Boolean = false
+        private set
+
     /** Wire compatibility only. The published 0.3.2 example used this key; rejecting it blocked upgrades.
      *  Responses providers apply their own ceilings, so the decoded value never enters the runtime policy. */
     @SerialName("effort_ceiling")
@@ -174,6 +194,21 @@ public data class QuirksConfig(
             throw TopologyRuleViolation(
                 "code_mode_memory_mb",
                 "[providers.*.quirks] code_mode_memory_mb must be positive",
+            )
+        }
+        if (codeModeWorkers != null && codeModeWorkers <= 0) {
+            throw TopologyRuleViolation("code_mode_workers", "[providers.*.quirks] code_mode_workers must be positive")
+        }
+        if (codeModeHeapMb != null && codeModeHeapMb <= 0) {
+            throw TopologyRuleViolation("code_mode_heap", "[providers.*.quirks] code_mode_heap must be positive")
+        }
+        val heapMb = codeModeHeapMb ?: CODE_MODE_HEAP_MB
+        val smallestMb = CODE_MODE_HOST_RESERVE_MB + CODE_MODE_HEAPS_PER_CELL * heapMb + CODE_MODE_CELL_RESERVE_MB
+        if ((codeModeMemoryMb ?: CODE_MODE_MEMORY_MB) < smallestMb) {
+            throw TopologyRuleViolation(
+                if (codeModeMemoryMb != null) "code_mode_memory_mb" else "code_mode_heap",
+                "[providers.*.quirks] code mode cannot run any script: code_mode_heap = $heapMb needs " +
+                    "code_mode_memory_mb of at least $smallestMb",
             )
         }
         if (compactEffort != null) {

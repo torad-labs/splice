@@ -24,14 +24,15 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.control.ConsolePorts
 import splice.app.control.ControlAuth
+import splice.app.control.FixturePorts
 import splice.app.mods.ModsMount
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.util.LogSink
-import splice.server.KeyRequest
-import splice.server.ServerKeys
+import splice.mods.install.InstalledMods
+import splice.server.profile.KeyRequest
+import splice.server.profile.ServerKeys
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -197,7 +198,7 @@ class ModInstallRouteTest {
             root.toString().takeIf { name == "HOME" }
         })
         val key = MgmtKey(paths, LogSink {})
-        val ports = ConsolePorts().apply { mods = InstalledMods(paths) }
+        val ports = FixturePorts().apply { mods = InstalledMods(paths) }
         return Rig(key.get(), ModsMount(ports, ControlAuth(key, LogSink {}).guard()))
     }
 

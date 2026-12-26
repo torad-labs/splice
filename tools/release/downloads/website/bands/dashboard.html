@@ -1,12 +1,21 @@
-<section class="pg-band" id="console" aria-labelledby="db-h">
-<div class="pg-in pg-split pg-words" data-reveal>
-<div class="pg-head"><h2 class="pg-h2" id="db-h"><span id="dashboard"></span>See and steer every session</h2><p class="pg-line">One page in your browser shows every running session, on every plan, grouped by team or project. You check on them and steer them there instead of going terminal by terminal.</p></div>
-<ul class="pg-cards" data-cols="4">
-<li class="pg-card" style="--c:var(--claude)"><h3>Which ones need you</h3><p>The page counts the sessions waiting on you and shows each one's question on its row. Pick an answer there and splice presses that key in the session's terminal.</p></li>
-<li class="pg-card" style="--c:var(--gpt)"><h3>Redirect or stop a session</h3><p>Send a session a message, stop its turn and tell it what to do instead, move it to another login on its plan, or stop it and keep the conversation.</p></li>
-<li class="pg-card" style="--c:var(--grok)"><h3>How much of each plan is left</h3><p>Each login's use against its limits, and when it resets, as the provider reports it.</p></li>
-<li class="pg-card" style="--c:var(--muse)"><h3>What the work would cost on a key</h3><p>Each session's use priced at the provider's API rates. It's an estimate, not a bill.</p></li>
-</ul>
+<section class="pg-band db-band" id="console" aria-labelledby="db-h">
+<div class="pg-in db-in" data-reveal>
+<div class="db-grid">
+<div class="db-text">
+<h2 class="pg-h2" id="db-h" data-rise style="--i:1"><span id="dashboard"></span>See what needs your attention</h2>
+<p class="pg-line" data-rise style="--i:2">The Splice console groups sessions by team or project. See which agents are working and which need a reply, then answer from your browser.</p>
+<ol class="db-rows" data-stagger>
+<li style="--c:var(--claude)"><h3>Which ones need you</h3><p>The page counts the sessions waiting on you and shows each one's question on its row. Pick an answer there and splice presses that key in the session's terminal.</p></li>
+<li style="--c:var(--gpt)"><h3>Redirect or stop a session</h3><p>Send a session a message, stop its turn and tell it what to do instead, move it to another login on its plan, or stop it and keep the conversation.</p></li>
+<li style="--c:var(--grok)"><h3>How much of each plan is left</h3><p>Each login's use against its limits, and when it resets, as the provider reports it.</p></li>
+<li style="--c:var(--muse)"><h3>What the work would cost on a key</h3><p>Each session's use priced at the provider's API rates. It's an estimate, not a bill.</p></li>
+</ol>
+</div>
+<figure class="db-shot" data-rise style="--i:2">
+<div class="db-frame"><img src="/console/previews/console-sessions.webp" width="1440" height="900" loading="lazy" decoding="async" alt="The splice console's Sessions page with example data. A heading says two sessions need you, teams are listed with how many of their sessions are working, stalled or idle, and a box at the bottom sends a message to a session."></div>
+<figcaption>The splice console · Sessions · example data</figcaption>
+</figure>
+</div>
 <p class="pg-note">You can answer, message and stop the sessions you start through splice. For any other session, the page shows what it's doing and points you to its own terminal.</p>
 </div>
 </section>

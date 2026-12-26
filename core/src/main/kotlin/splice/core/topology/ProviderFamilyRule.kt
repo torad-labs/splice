@@ -1,6 +1,6 @@
 // NEW: 2026-09-25 — which vendor a provider belongs to, so the console
 // colours a head by its family and not by where it sits in the registry. Keyed by the PROVIDER, never
-// the wire: claude-deepseek speaks the Anthropic dialect and is DeepSeek, and three bonsai providers
+// the wire: claude-deepseek speaks the Anthropic dialect and is DeepSeek, and three runtime providers
 // on the operator's own machine are one family, local.
 package splice.core.topology
 

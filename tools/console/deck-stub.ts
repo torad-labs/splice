@@ -2,10 +2,11 @@
 // and answers /api/* from made-up rows a test hands it (a value, or a function of the request), recording every call;
 // and Chromium. Every value a test gives it is made up. A page's providers are its
 // /api/gateway answer, which provider() and served() make.
-import { chromium, type Browser } from "@playwright/test";
+import type { Browser } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { layout } from "../gate/src/lib/repo.ts";
+import { launchBrowser } from "../lib/browser.ts";
 
 export const CONSOLE = join(layout().repoRoot, "app/src/main/resources/console");
 const ASSET = /^((fonts|brand)\/)?[a-z0-9][a-z0-9-]*\.(html|css|js|woff2|svg|png)$/;
@@ -24,7 +25,9 @@ type Provider = ReturnType<typeof provider>;
  *  the legacy heads splice.toml links to it, which /api/topology tells the console so it can reach a head-keyed route. */
 export function provider(key: string, label: string, family: string | null, models: [string, string][], more: Record<string, unknown> = {}, heads: string[] = []) {
   return {
-    key, label, family, auth_kind: "api-key", account_status: "ready", account_detail: null, desktop_only: false, mode: "gateway",
+    key, label, family, auth_kind: "api-key",
+    account_login: more.auth_kind === "client" || String(more.auth_kind).endsWith("-oauth") ? "add" : null,
+    account_status: "ready", account_detail: null, desktop_only: false, mode: "gateway",
     total_count: models.length, served_count: models.length, latest_ids: [],
     models: models.map(([id, l]) => ({ id, label: l, selector: `claude-${key}--${id}`, gateway_id: null, served: true, is_latest: false, context_window: null })),
     ...more, heads,
@@ -62,8 +65,7 @@ export function stub(answers: Record<string, Answer>): Stub {
   return s;
 }
 
-export const launch = (): Promise<Browser> =>
-  chromium.launch({ executablePath: process.env.SCREEN_REVIEW_BROWSER || undefined, args: ["--no-sandbox"] });
+export const launch = (): Promise<Browser> => launchBrowser();
 
 const LABELS: Record<string, string> = { anthropic: "Claude", openai: "ChatGPT", xai: "Grok", moonshot: "Kimi", deepseek: "DeepSeek", meta: "Muse", openrouter: "OpenRouter" };
 /** served() for one provider per family, keyed and labelled as the gateway keys and labels it, each with the heads that

@@ -42,11 +42,9 @@ import splice.core.turn.TurnReasoning
 import splice.core.turn.TurnRoute
 import splice.core.turn.Usage
 import splice.core.turn.WatchdogBudget
-import splice.core.util.AsyncFileIo
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.core.util.WallClock
-import splice.core.wire.NativeReply
 import splice.dialect.responses.ReasoningSettings
 import splice.head.HeadHealthCounters
 import splice.head.TestResponsesProvider
@@ -64,6 +62,7 @@ import splice.head.usage.UsageStore
 import splice.head.wire.ClientChannel
 import splice.head.wire.ImmediateSseWriter
 import splice.head.wire.TurnTerminal
+import splice.storage.io.AsyncFileIo
 import splice.upstream.BuiltTurn
 import splice.upstream.Provider
 import splice.upstream.ProviderLocations
@@ -201,7 +200,7 @@ class TurnEndingAccountingTest {
     @Test
     fun `accepted or committed work cannot move to another login`() = runBlocking {
         val fixture = HandoffFixture("committed")
-        val drive = EndingRig("committed").drive(clientGone = false).also { it.account = fixture.initial }
+        val drive = EndingRig("committed").drive(clientGone = false).also { it.adopt(fixture.initial, it.quota) }
         try {
             fixture.hold(0)
             fixture.route.commit()
@@ -216,7 +215,7 @@ class TurnEndingAccountingTest {
     @Test
     fun `handoff changes quota together and never revisits a refused login even after its hold lifts`() = runBlocking {
         val fixture = HandoffFixture("visited")
-        val drive = EndingRig("visited").drive(clientGone = false).also { it.account = fixture.initial }
+        val drive = EndingRig("visited").drive(clientGone = false).also { it.adopt(fixture.initial, it.quota) }
         try {
             fixture.hold(0)
             assertTrue(fixture.route.moveAwaitingEvidence(drive))
@@ -250,9 +249,7 @@ class TurnEndingAccountingTest {
         val route = TurnAccountHandoff(pool, TurnQuota(pool, quotas, null))
 
         fun hold(index: Int) {
-            val cooldown = accounts[index].cooldown
-            cooldown.rateLimitReply = NativeReply("synthetic refusal", emptyMap())
-            cooldown.arm(30_000L)
+            accounts[index].cooldown.markUnavailable(30_000L)
         }
     }
 

@@ -59,13 +59,12 @@
 // `.claude-` literal); a blank key (test shims) parks as `.from-head`.
 package splice.client.wrap
 
-import splice.client.wrap.projects.ProjectsMigrationPlan
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
-import splice.core.util.PathProbe
 import splice.core.util.SafeFailureText
+import splice.storage.io.PathProbe
 import java.nio.file.CopyOption
 import java.nio.file.FileSystemException
 import java.nio.file.Files

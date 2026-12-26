@@ -16,9 +16,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import java.nio.file.Path
 
 private const val HAND_OVER_TIMEOUT_MS = 10_000L
@@ -48,7 +48,7 @@ class HandOverRouteTest {
                     assertEquals(HttpStatusCode.ServiceUnavailable, unwired.status)
                     assertTrue("cannot hand over to another" in unwired.bodyAsText(), unwired.bodyAsText())
 
-                    control.ports.lifecycle.handOver = HandOver({}, { false })
+                    control.fixture.lifecycle.handOver = HandOver({}, { false })
                     val stale = client.post("$url?predecessor=0") { header("Authorization", "Bearer ${mgmt.get()}") }
                     assertEquals(HttpStatusCode.Conflict, stale.status)
                     val taken = client.post(url) { header("Authorization", "Bearer ${mgmt.get()}") }

@@ -40,14 +40,13 @@ import splice.core.turn.TurnRoute
 import splice.core.turn.TurnScope
 import splice.core.turn.Usage
 import splice.core.turn.WatchdogBudget
-import splice.core.util.AsyncFileIo
 import splice.core.util.ElapsedClock
 import splice.dialect.responses.ReasoningSettings
 import splice.head.HeadHealthCounters
 import splice.head.TestResponsesProvider
-import splice.head.compaction.CompactionRecordings
-import splice.head.compaction.CompactionReplay
-import splice.head.compaction.KeptAnswer
+import splice.head.compact.CompactionRecordings
+import splice.head.compact.CompactionReplay
+import splice.head.compact.KeptAnswer
 import splice.head.headDeps
 import splice.head.testHeadVoice
 import splice.head.testVoice
@@ -56,6 +55,7 @@ import splice.head.wire.ClientChannel
 import splice.head.wire.FrameRecording
 import splice.head.wire.ImmediateSseWriter
 import splice.head.wire.SseEmitterFactory
+import splice.storage.io.AsyncFileIo
 import splice.upstream.BuiltTurn
 import splice.upstream.LifecycleScope
 import splice.upstream.ProviderLocations

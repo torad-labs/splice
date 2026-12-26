@@ -10,15 +10,16 @@ import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import splice.core.auth.CredentialKey
 import splice.core.memory.HeapCapacityException
+import splice.core.perf.SESSION_TAG_CHARS
 import splice.core.turn.LiveWatchdogBudget
 import splice.core.util.Cancellables
 import splice.head.GatewayTurns
 import splice.head.HeadDeps
 import splice.head.hold.ClientWallHeader
 import splice.head.hold.ResendLedger
+import splice.head.observe.TurnLifecycleAdmission
 import splice.head.observe.TurnObserverAdmission
 import splice.head.turn.Preparation
-import splice.head.turn.SESSION_TAG_CHARS
 import splice.head.turn.TurnAccountQuota
 import splice.head.turn.TurnDriver
 import splice.head.turn.TurnInputs
@@ -39,6 +40,7 @@ internal class HeadAdmission(
 ) {
     private val keyAccounts = KeyAccount(preparation.provider.auth, deps.quotaBundle)
     private val observer = TurnObserverAdmission(deps.seams.reports.observers, preparation.provider.key, deps.log)
+    private val lifecycleAdmission = TurnLifecycleAdmission()
 
     private val refusals =
         preparation.provider.let { PreDriveRefusals(deps, admission, responses, driver, it.loginCommand, it.key) }
@@ -75,8 +77,9 @@ internal class HeadAdmission(
 
     private suspend fun handleObserved(call: ApplicationCall, arrivalAt: Long) {
         if (!admission.acceptingOrRespond(call)) return
-        // Fix 3 (Oct 27): before the turn takes a slot or is read, the head's model list follows the credential the
-        // turn is sent with, so a turn sent the moment after a sign-in is prepared from that sign-in's list.
+        // Fix 3 (Oct 27): before the turn takes a slot or is read, a head whose model list was asked with no credential
+        // and that holds one now is asked again, so a turn sent the moment after a sign-in is prepared from that
+        // sign-in's list.
         val modelsAt = deps.seams.clock()
         deps.traffic.models.await()
         val modelsWaitMs = deps.seams.clock() - modelsAt
@@ -136,6 +139,11 @@ internal class HeadAdmission(
         val meta = prepared.built.meta
         // A turn the dialect and the head admitted ends any run of refusals (2026-11-09 audit).
         refusals.streak.admitted()
+        // V4-165: the turn ends when its admission slot is released — here on a refusal or
+        // an attached drive, inside TurnStreamer for a detached one. One registration
+        // covers every exit, because the slot already has to be released on each of them. It comes
+        // before the first one, a compaction a restart's hold turns away.
+        prepared.built.onEnd?.let(admitted.slot::onRelease)
         RequestObservation.ready(admitted.perf, prepared)
         // Before describe: a compaction held for a restart is not yet one the restart's read waits for.
         if (meta.compact && !admission.compactionAdmittedOrRespond(call, TurnEnd(admitted::release))) return
@@ -144,10 +152,6 @@ internal class HeadAdmission(
             meta.compact,
             meta.scope.sessionId?.take(SESSION_TAG_CHARS),
         )
-        // V4-165: the turn ends when its admission slot is released — here on a refusal or
-        // an attached drive, inside TurnStreamer for a detached one. One registration
-        // covers every exit, because the slot already has to be released on each of them.
-        prepared.built.onEnd?.let(admitted.slot::onRelease)
         // V4-319: a streaming turn is listed, and the operator can stop it, from here until
         // the same release ends it. A collect has no open stream a stop could end with a frame.
         admitToLiveTurns(prepared, admitted)
@@ -159,10 +163,20 @@ internal class HeadAdmission(
         // (PreDriveRefusals.refusePrepared).
         deps.seams.events.turnStarted(meta.scope.sessionId)
         observer.begin(call, admitted.perf, meta)
+        admitted.perf.lifecycle = deps.seams.session.lifecycleSource?.let { source ->
+            lifecycleAdmission.begin(
+                call,
+                source,
+                deps.seams.session.modeHead,
+                meta.route.originalModel,
+                meta.scope.sessionId,
+            )
+        }
+        prepared.reply.surface?.reportTo(admitted.perf.lifecycle)
         // V4-174: the trace begins HERE, before the two local refusals, because a refused turn is a
         // request the head received and answered — a trace that skipped it would show a client
         // retrying for no visible reason. Null for every head whose trace is off.
-        val trace = prepared.takeInbound()?.let { deps.stores.captures.trace?.begin(prepared.built.meta, it) }
+        val trace = prepared.inbound?.let { deps.stores.captures.trace?.begin(prepared.built.meta, it) }
         RequestObservation.turn(admitted.perf, trace?.turnId)
         // reply-stream: begun beside the trace, so the turn's followers see it once its response begins.
         admitted.follow(deps.stores.captures.replies?.begin(prepared, preparation.provider.key))
@@ -254,6 +268,9 @@ internal class HeadAdmission(
         val otherLogin = hasOtherLogin(meta.route.relay.door)
         val request = admission.compactionPreflight.requestFacts(meta, prepared.hasPriorExchange, otherLogin)
         val voice = resends.voiceOf(driver.voice, meta.scope, request)
+        val leftOut = deps.seams.reports.leftOut
+        leftOut.sent(preparation.provider.key, prepared.leftOut, deps.log)
+        val surface = prepared.reply.surface?.observedBy(admitted.perf.lifecycle)
         val inputs = TurnInputs(
             prepared.built,
             TurnSlot(
@@ -262,7 +279,12 @@ internal class HeadAdmission(
                 pace = GatewayTurns.clientPace(call),
                 heapLease = admitted.heapLease,
                 harness = prepared.harness,
-                reply = TurnReply(prepared.reply.usage, admitted.live),
+                reply = TurnReply(
+                    prepared.reply.usage,
+                    admitted.live,
+                    surface,
+                    leftOut.notice(prepared, admitted.perf, voice),
+                ),
             ) { admitted.markHandedOff() },
             admitted.t0,
             admitted.perf,

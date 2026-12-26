@@ -13,6 +13,15 @@ import splice.core.util.JsonScalars
 import splice.head.wire.MESSAGE_STOP
 import splice.head.wire.Utf8Length
 
+internal data class DeliveredFrame(
+    val frame: String,
+    val bytes: Long,
+    val writeMs: Long,
+    val model: Boolean = true,
+    val knownDelta: Boolean = false,
+    val contentKind: String? = null,
+)
+
 internal data class DeliveredBody(
     val text: String,
     val bytes: Long,
@@ -23,19 +32,31 @@ internal data class DeliveredBody(
 
 /** Observes already-flushed output. Payloads are inspected locally; only numeric timings leave this seam. */
 internal object DeliveryObservation {
-    fun frame(request: PerfRequestRecorder?, frame: String, writeMs: Long, model: Boolean = true) {
+    fun frame(request: PerfRequestRecorder?, delivered: DeliveredFrame) {
         if (request == null) return
-        progress(request, Utf8Length.of(frame), writeMs)
-        if (model && frame.startsWith("event: content_block_")) {
-            val data = frame.substringAfter("data: ", "").trim()
+        progress(request, delivered.bytes, delivered.writeMs)
+        if (delivered.model) observeContent(request, delivered)
+        when {
+            delivered.frame.startsWith("event: $MESSAGE_STOP\n") -> request.finish(OutcomeTag.OK.wire)
+            delivered.frame.startsWith("event: error\n") -> request.finish(OutcomeTag.UPSTREAM_FAILED.wire)
+        }
+    }
+
+    fun frame(request: PerfRequestRecorder?, frame: String, writeMs: Long, model: Boolean = true) {
+        frame(request, DeliveredFrame(frame, Utf8Length.of(frame), writeMs, model))
+    }
+
+    private fun observeContent(request: PerfRequestRecorder, delivered: DeliveredFrame) {
+        if (delivered.knownDelta) {
+            delivered.contentKind?.let { recordContent(request, it) }
+            return
+        }
+        if (delivered.frame.startsWith("event: content_block_")) {
+            val data = delivered.frame.substringAfter("data: ", "").trim()
             objectOf(data)?.let { event ->
                 val block = event["delta"] as? JsonObject ?: event["content_block"] as? JsonObject
                 block?.let { content(request, it) }
             }
-        }
-        when {
-            frame.startsWith("event: $MESSAGE_STOP\n") -> request.finish(OutcomeTag.OK.wire)
-            frame.startsWith("event: error\n") -> request.finish(OutcomeTag.UPSTREAM_FAILED.wire)
         }
     }
 
@@ -84,6 +105,10 @@ internal object DeliveryObservation {
             "input_json_delta" -> "tool".takeIf { !JsonScalars.str(block["partial_json"]).isNullOrEmpty() }
             else -> null
         } ?: return
+        recordContent(request, field)
+    }
+
+    private fun recordContent(request: PerfRequestRecorder, field: String) {
         val elapsed = request.elapsedMs().toDouble()
         request.observe(
             PerfEventKind.CONTENT_PROGRESS,

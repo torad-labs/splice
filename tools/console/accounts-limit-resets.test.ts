@@ -40,7 +40,7 @@ beforeAll(async () => {
     "/api/heads": { heads: [{ key: "claude", label: "claude-splice", gate: {} }] },
     "/api/status": { registry: [{ key: "claude", label: "claude-splice", family: "anthropic" }] },
     "/api/models": { heads: [{ head: "claude", models: [{ id: "made-up-1", label: "Made up 1" }] }] },
-    "/api/accounts": { accounts: ROWS },
+    "/api/accounts": { accounts: ROWS, head_pools: { claude: { reset_labels: ["harbor", "pier", "dock"] } } },
     "/api/auth/claude/order": () => ({ order: ["harbor", "pier", "dock"], effective_order: ["harbor", "pier", "dock"], next_target: "dock" }),
     "/api/auth/claude/resets": (url: URL) => ({ head: "claude", logins: [KINDS[url.searchParams.get("label") ?? ""]].filter(Boolean) }),
     "POST /api/auth/claude/reset": () => ({ ok: true, label: "pier", kind: "weekly", outcome: "reset", said: "The weekly reset was used on this login. None left.", left: 0, cleared: ["seven_day"], read_again: true }),

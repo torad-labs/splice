@@ -69,6 +69,6 @@ class TerminalLimitCooldownTest {
     }
 
     private fun RateLimitCooldown.refused(limited: FailureCause.Provider.Limited) {
-        limitLeft(LimitLeft(limited.lift, null, null, null, false, limited), RetryNotice {})
+        limitLeft(LimitLeft(limited.lift, null, null, false, limited), RetryNotice {})
     }
 }

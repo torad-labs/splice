@@ -19,9 +19,11 @@ package splice.models.discovery
 import splice.core.model.DiscoveredModel
 import splice.core.topology.ProviderConfig
 import splice.core.util.EnvReader
+import splice.models.list.AskRound
 import splice.models.list.ModelCredentialSource
 import splice.models.list.ModelsProbe
 import splice.models.list.ProbedProvider
+import splice.models.list.RosterMiss
 import splice.models.list.UpstreamModel
 import splice.models.list.UpstreamRoster
 
@@ -34,27 +36,43 @@ public sealed class Discovery {
         val models: List<DiscoveredModel>,
         val ruledOut: Int = 0,
         val metadata: List<DiscoveredModel> = models,
+        val cacheKey: String? = null,
     ) : Discovery()
 
     /** No list this time: [reason], in the operator's terms. [url] is where it was asked, or null
-     *  when it was not asked at all. */
-    public data class Unavailable(val url: String?, val reason: String) : Discovery()
+     *  when it was not asked at all. [miss] says what can bring the list: only an endpoint that did
+     *  not answer ([RosterMiss.ENDPOINT]) is worth asking again before the next refresh. */
+    public data class Unavailable(val url: String?, val reason: String, val miss: RosterMiss) : Discovery()
 }
 
 public class ModelDiscovery(credentials: ModelCredentialSource) {
 
     private val probe = ModelsProbe(credentials = credentials)
 
-    /** Ask the endpoint behind [provider] as head [key] would authenticate to it. */
-    public fun discover(key: String, provider: ProviderConfig, env: EnvReader): Discovery {
+    /** Ask the endpoint behind [provider] as head [key] would authenticate to it, as one ask of [round]: a request
+     *  another key of the round sent already is answered by its exchange, and read here as this key's own. */
+    public fun discover(
+        key: String,
+        provider: ProviderConfig,
+        env: EnvReader,
+        round: AskRound = AskRound(),
+    ): Discovery {
         // Hosted pickers can exclude every row without disabling runtime facts such as Codex service tiers.
         if (provider.isLocal && !provider.discovery.enabled(provider)) {
-            return Discovery.Unavailable(null, LOCAL_NOT_ASKED)
+            return Discovery.Unavailable(null, LOCAL_NOT_ASKED, RosterMiss.NOT_ASKED)
         }
         if (provider.baseUrl.isBlank() && provider.modelsUrl.isNullOrBlank()) {
-            return Discovery.Unavailable(null, NO_STATIC_BASE_URL)
+            return Discovery.Unavailable(null, NO_STATIC_BASE_URL, RosterMiss.NOT_ASKED)
         }
-        return answer(probe.probe(key, provider, env))
+        return answer(probe.probe(key, provider, env, round))
+    }
+
+    /** The one-way key [discover] files [key]'s list under, so an offline start reads the single kept list shared by
+     *  every key that asks one endpoint as one account; none for a provider that is not asked. */
+    public fun cacheKeys(key: String, provider: ProviderConfig, env: EnvReader): List<String> {
+        if (provider.isLocal && !provider.discovery.enabled(provider)) return emptyList()
+        if (provider.baseUrl.isBlank() && provider.modelsUrl.isNullOrBlank()) return emptyList()
+        return listOf(probe.cacheKey(key, provider, env))
     }
 
     /** What one probe's answer means for a catalog — the whole decision, apart from the socket. */
@@ -65,10 +83,11 @@ public class ModelDiscovery(credentials: ModelCredentialSource) {
                 usable,
                 ruledOut = roster.models.size - usable.size,
                 metadata = roster.models.filter { it.id.isNotBlank() }.map(DiscoveryFacts::metadata),
+                cacheKey = probed.cacheKey,
             )
         }
-        is UpstreamRoster.Unpublished -> Discovery.Unavailable(probed.url, roster.reason)
-        is UpstreamRoster.Unreadable -> Discovery.Unavailable(probed.url, roster.detail)
+        is UpstreamRoster.Unpublished -> Discovery.Unavailable(probed.url, roster.reason, roster.miss)
+        is UpstreamRoster.Unreadable -> Discovery.Unavailable(probed.url, roster.detail, roster.miss)
     }
 }
 

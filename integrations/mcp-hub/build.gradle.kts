@@ -46,3 +46,9 @@ kotlin {
         }
     }
 }
+
+tasks.withType<org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeTest>().configureEach {
+    val contractFile = layout.projectDirectory.file("contract/mcp-hub-contract.json").asFile
+    inputs.file(contractFile)
+    environment("SPLICE_MCP_HUB_CONTRACT", contractFile.absolutePath)
+}

@@ -10,16 +10,23 @@ import java.nio.charset.CharacterCodingException
 internal data class ValidatedLaunchLabels(val settings: LaunchModSettings, val warnings: List<String>)
 
 /** The Mods v2 label contract: validate once before a label can enter daemon state or reach a reader. */
-internal object LaunchLabels {
+public object LaunchLabels {
     private val keyShape = Regex("[A-Z][A-Z0-9_]{0,31}")
+    private val rowKey = Regex(keyShape.pattern.lowercase())
     private val readableName = Regex("[A-Za-z0-9_]*")
 
-    fun jsonLabels(body: JsonObject?): List<String> = (body?.get("labels") as? JsonObject).orEmpty()
+    /** Mod rows use the normalized lowercase form of the same labels supplied at launch. */
+    public fun validRow(labels: JsonObject): Boolean = labels.size <= MAX_LABELS && labels.all { (key, value) ->
+        val text = (value as? JsonPrimitive)?.takeIf { it.isString }
+        rowKey.matches(key) && text != null && validValue(text.content)
+    }
+
+    internal fun jsonLabels(body: JsonObject?): List<String> = (body?.get("labels") as? JsonObject).orEmpty()
         .mapNotNull { (name, value) ->
             (value as? JsonPrimitive)?.takeIf { it.isString }?.let { "$name=${it.content}" }
         }
 
-    fun read(input: LaunchCallerAmbient): ValidatedLaunchLabels {
+    internal fun read(input: LaunchCallerAmbient): ValidatedLaunchLabels {
         val labels = mutableMapOf<String, String>()
         val warnings = input.labels.mapNotNull { offer(it, labels) }
         return ValidatedLaunchLabels(LaunchModSettings(labels.toMap(), modsOff(input.modsOff)), warnings)

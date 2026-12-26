@@ -11,10 +11,7 @@ dependencies {
     // The Kotlin PSI the unpack law parses initializers with. Konsist already puts this compiler on the test runtime
     // classpath (2.4.21 at konsist 0.18.1, the catalog's Kotlin), so compile against it and add nothing to the runtime.
     testCompileOnly(libs.kotlin.compiler.embeddable)
-    // Restructure PR 6 §4.3: the two ratchet laws (silent constants, public surface) read their
-    // recorded census off a JSON resource on the test classpath — the same document their checkers
-    // read off disk. The tree's own JSON reader, rather than a hand parser per law: a second reading
-    // of a format is a second set of ways to misread it.
+    // The public-surface and constant laws read their ledgers from JSON resources.
     testImplementation(libs.kotlinx.serialization.json)
 }
 
@@ -130,8 +127,13 @@ tasks.withType<Test>().configureEach {
     // was graded and never fingerprinted. The class is empty today; a fingerprint narrower than the
     // walk is the shape that comes back UP-TO-DATE-green over a law that did not run.
     inputs.files(
-        moduleDirectories.values.map { dir ->
-            repoRoot.dir("$dir/src/main").asFileTree.matching { include("**/*.kt") }
+        moduleDirectories.values.flatMap { dir ->
+            listOf(
+                repoRoot.dir("$dir/src/main").asFileTree.matching {
+                    include("**/*.kt", "**/*.kts", "**/resources/**/*.json")
+                },
+                repoRoot.dir("$dir/src/linuxX64Main").asFileTree.matching { include("**/*.kt", "**/*.kts") },
+            )
         },
     ).withPropertyName("scannedProductionSources")
     // The census: production Kotlin ANYWHERE under the root. A file that appears in a tree the
@@ -190,8 +192,10 @@ tasks.withType<Test>().configureEach {
     // (ArchitectureLawsTest.kt:325-330). None was an input, so a test-only edit left this task
     // UP-TO-DATE and those laws graded a tree they never re-read.
     inputs.files(
-        moduleDirectories.values.map { dir -> repoRoot.dir("$dir/src/test").asFileTree } +
-            listOf(repoRoot.dir("build-logic/src/test").asFileTree),
+        // NoSwallowedExceptions reads both native roots, even on hosts that cannot build the hub.
+        moduleDirectories.values.flatMap { dir ->
+            listOf(repoRoot.dir("$dir/src/test").asFileTree, repoRoot.dir("$dir/src/linuxX64Test").asFileTree)
+        } + listOf(repoRoot.dir("build-logic/src/test").asFileTree),
     ).withPropertyName("scannedTestSources")
     // The ratchets' recorded censuses, moved here from checks/config/ with their checkers. They are
     // the OTHER half of every one of those laws' verdicts: a baseline lowered by hand must re-run

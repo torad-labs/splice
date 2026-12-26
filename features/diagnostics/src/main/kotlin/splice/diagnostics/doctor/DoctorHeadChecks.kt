@@ -4,11 +4,12 @@
 // removed with heads; set up is what the gateway serves.
 package splice.diagnostics.doctor
 
-import splice.core.config.StatePaths
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
 import splice.daemonclient.gateway.GatewayLineup
+import splice.daemonclient.gateway.GatewayProvider
 import splice.daemonclient.gateway.GatewayRead
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -32,7 +33,10 @@ internal class DoctorHeadChecks(private val doctorRuntime: DoctorRuntime) {
      *  and has no heads. Each provider it leaves out is a row with the gateway's own reason, and each it could not
      *  start a warning with why. With the daemon not answering, what it serves is unknown, and the row says so rather
      *  than guessing from files. */
-    internal fun gatewayChecks(snapshot: DaemonSnapshot): List<DoctorCheck> = when (val read = snapshot.gateway) {
+    internal fun gatewayChecks(
+        snapshot: DaemonSnapshot,
+        hasRemote: Boolean = false,
+    ): List<DoctorCheck> = when (val read = snapshot.gateway) {
         null -> listOfNotNull(
             snapshot.unanswered?.let { DoctorCheck(gatewayCheckName, CheckStatus.INFO, "unknown: $it") },
         )
@@ -45,17 +49,31 @@ internal class DoctorHeadChecks(private val doctorRuntime: DoctorRuntime) {
                 fixKind = FixKind.COMMAND,
             ),
         )
-        is GatewayRead.Read -> lineupChecks(read.lineup)
+        is GatewayRead.Read -> lineupChecks(read.lineup, hasRemote)
     }
 
-    private fun lineupChecks(lineup: GatewayLineup): List<DoctorCheck> {
-        val served = lineup.served
+    private fun lineupChecks(lineup: GatewayLineup, hasRemote: Boolean): List<DoctorCheck> {
+        val served = lineup.served.filter { it.servedModels > 0 }
         val summary = when {
             served.isNotEmpty() -> {
                 val models = served.sumOf { it.servedModels }
                 val names = served.joinToString(", ") { it.key }
                 DoctorCheck(gatewayCheckName, CheckStatus.OK, "serves $models model(s) from ${served.size}: $names")
             }
+            lineup.providers.isNotEmpty() -> DoctorCheck(
+                gatewayCheckName,
+                CheckStatus.INFO,
+                "no local models available; check provider details",
+                "splice status",
+                fixKind = FixKind.COMMAND,
+            )
+            hasRemote && lineup.unbuilt.isEmpty() -> DoctorCheck(
+                gatewayCheckName,
+                CheckStatus.INFO,
+                "remote commands are separate from the local gateway",
+                "splice remote",
+                fixKind = FixKind.COMMAND,
+            )
             lineup.unbuilt.isEmpty() -> DoctorCheck(
                 gatewayCheckName,
                 CheckStatus.INFO,
@@ -77,7 +95,24 @@ internal class DoctorHeadChecks(private val doctorRuntime: DoctorRuntime) {
         val unbuilt = lineup.unbuilt.map { (key, why) ->
             DoctorCheck("provider $key", CheckStatus.WARN, "not running: $why", FIX_LOGS, fixKind = FixKind.COMMAND)
         }
-        return listOf(summary) + leftOut + unbuilt
+        return listOf(summary) + leftOut + unbuilt + lineup.providers.mapNotNull(::withoutFields)
+    }
+
+    /** A provider whose turns ran without part of what the client asked. A warning, never a failure: they ran. */
+    private fun withoutFields(provider: GatewayProvider): DoctorCheck? {
+        val fields = provider.leftOutFields.takeIf { it.isNotEmpty() } ?: return null
+        val named = fields.entries.joinToString(", ") { (field, turns) ->
+            "`$field` ($turns ${if (turns == 1L) "turn" else "turns"})"
+        }
+        return DoctorCheck(
+            "provider ${provider.key}",
+            CheckStatus.WARN,
+            "since splice started, turns ran without $named: this splice does not know these request fields or their " +
+                "values. A newer splice may. To refuse such turns instead, set leaveOutUnknownFields = \"false\" " +
+                "under [providers.${provider.key}.overrides] and run `splice restart`",
+            "splice upgrade",
+            fixKind = FixKind.COMMAND,
+        )
     }
 
     /** JW-04: is the file on disk still the one the daemon runs? Compared digest-to-digest (the

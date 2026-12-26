@@ -12,6 +12,8 @@ package splice.lifecycle.upgrade
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.ServerAddress
+import splice.core.topology.SwitchedOff
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
@@ -19,6 +21,8 @@ import splice.core.util.JsonScalars
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
+import splice.lifecycle.units.DAEMON_UNIT_NAME
+import splice.lifecycle.units.ListenerSockets
 import splice.lifecycle.upgrade.aftercare.AFTERCARE_AUTO_FLAG
 import splice.lifecycle.upgrade.aftercare.AFTERCARE_FLAG
 import java.io.IOException
@@ -58,7 +62,15 @@ public fun interface VersionedRestart {
 }
 
 /** What /health reports right now: the daemon's version and whether its heads are ready (/health's `ok`). */
-internal data class DaemonHealth(val version: String?, val ready: Boolean, val pid: Long? = null)
+internal data class DaemonHealth(
+    val version: String?,
+    val ready: Boolean,
+    val pid: Long? = null,
+    val launcher: String? = null,
+    /** The only launcher that daemon hands over under; one an upgrade left under an older launcher never does. */
+    val wantsLauncher: String? = launcher,
+    val switchedOff: List<SwitchedOff> = emptyList(),
+)
 
 internal data class RestartTarget(val version: String, val build: String? = null)
 
@@ -72,10 +84,19 @@ internal fun interface ServingBuildRead {
     operator fun invoke(pid: Long): String?
 }
 
-/** Reads /health and, when verifying a same-version rollback, the loaded build stamp for its PID. */
+/** The daemon's health, loaded build and socket ownership are independent evidence of recovery. [alive] says whether a
+ *  daemon that no longer answers /health still runs. */
 internal data class DaemonStatusRead(
     val health: DaemonHealthRead,
     val servingBuild: ServingBuildRead = ServingBuildRead { null },
+    val sockets: ListenerSockets? = null,
+    val alive: ProcessAlive = HostProcessAlive(),
+)
+
+/** Whether systemd supervised this install before activation, and any listener sockets it held then. */
+internal data class SupervisorBefore(
+    val supervised: Boolean,
+    val held: ListenerSockets.Held? = null,
 )
 
 /** The outcome of a restart, decided by what answers /health afterwards. */
@@ -94,6 +115,9 @@ internal sealed class DaemonRestarted {
 
     /** A version match without proof that the restored build is answering. */
     object UnverifiedBuild : DaemonRestarted()
+
+    /** The previously supervised installation could not be restored as it was. */
+    data class RecoveryFailed(val reason: String) : DaemonRestarted()
 }
 
 internal class UpgradeDaemon(
@@ -144,49 +168,131 @@ internal class UpgradeDaemon(
      *
      *  V4-220: the release activated AFTER [waitIdle], and a compaction that started meanwhile is the one
      *  turn a restart must not cut, so either path first takes the wait the console's restart and `splice
-     *  restart` take (CompactionWait). [now] skips it, as `--now` skips [waitIdle]. */
+     *  restart` take (CompactionWait). A unit restarts whole when its launcher is not the one just activated or the
+     *  next daemon does not take over, and that restart waits for every compaction. [now] skips it, as `--now` skips
+     *  [waitIdle]. */
     fun restart(liveJar: Path, target: RestartTarget, now: Boolean, waitAll: Boolean = false): DaemonRestarted {
         val supervises = unit.supervises(liveJar)
         if (!now) {
-            val mode = when {
-                waitAll -> CompactionWaitMode.ALL_REQUESTED
-                supervises -> CompactionWaitMode.STOPS_WHOLE_ONLY
-                else -> CompactionWaitMode.ALL_NO_UNIT
-            }
-            CompactionWait(output, inflight, pacing.pollMs).await(mode)
+            awaitCompactions(
+                when {
+                    waitAll -> CompactionWaitMode.ALL_REQUESTED
+                    !supervises -> CompactionWaitMode.ALL_NO_UNIT
+                    handsOver(liveJar, status.health()) -> CompactionWaitMode.STOPS_WHOLE_ONLY
+                    else -> CompactionWaitMode.ALL_REQUESTED
+                },
+            )
         }
-        val before = target.build?.let { status.health()?.pid }
-        if (supervises) {
-            unit.restart()
-        } else {
-            restartVerb(target.version)
-        }
-        return confirm(target, before)
+        return replace(liveJar, target, supervises, now)
     }
 
-    private fun confirm(target: RestartTarget, before: Long?): DaemonRestarted {
+    private fun awaitCompactions(mode: CompactionWaitMode) =
+        CompactionWait(output, inflight, pacing.pollMs).await(mode)
+
+    private fun replace(liveJar: Path, target: RestartTarget, supervised: Boolean, now: Boolean): DaemonRestarted {
+        val current = status.health()
+        if (!supervised) {
+            restartVerb(target.version)
+        } else {
+            if (handsOver(liveJar, current) && unit.roll()) {
+                val rolled = confirm(target, before = current?.pid, requireNewPid = true)
+                if (rolled is DaemonRestarted.Serving) return rolled
+            }
+            if (!now) awaitWhatTheUnitCuts(current?.pid)
+            unit.restart()
+        }
+        return confirm(target, target.build?.let { current?.pid })
+    }
+
+    /** The unit's restart stops every daemon under it: the one that serves now, and [before] when it handed over to
+     *  that one and is still finishing its answers. */
+    private fun awaitWhatTheUnitCuts(before: Long?) {
+        RetiredDaemonWait(output, status.alive, pacing.pollMs).await(before, status.health()?.pid)
+        awaitCompactions(CompactionWaitMode.ALL_REQUESTED)
+    }
+
+    /** Whether the unit's launcher can start the activated release beside the daemon [current] reports, and that daemon
+     *  gives way to it: only a launcher of both builds, the one beside [liveJar] and the daemon's own, can. */
+    private fun handsOver(liveJar: Path, current: DaemonHealth?): Boolean {
+        val launcher = current?.takeIf { it.pid != null }?.launcher ?: return false
+        return launcher == current.wantsLauncher && launcher == unit.shimVersion(liveJar)
+    }
+
+    /** Why no daemon started now would serve: systemd holds the team server's socket on another address than [listen],
+     *  which every boot refuses. Null when an upgrade may go on, as one always may for an install that splice.service
+     *  does not run: those sockets are another install's. */
+    fun movedServer(liveJar: Path, listen: ServerAddress?): String? = status.sockets?.movedServer(listen)
+        ?.takeIf { unit.userUnit == DAEMON_UNIT_NAME && unit.namesInstall(liveJar) }
+        ?.let { "$it, then this command again" }
+
+    fun supervisorBefore(liveJar: Path): SupervisorBefore {
+        val supervised = unit.supervises(liveJar)
+        val held = if (supervised && unit.userUnit == DAEMON_UNIT_NAME) status.sockets?.held() else null
+        return SupervisorBefore(supervised, held)
+    }
+
+    /** A refused candidate can take down its supervisor and every socket that started it. An ordinary
+     *  cold start would then leave systemd down or skip listener handover while a self-bound JVM passes /health. */
+    fun restore(liveJar: Path, target: RestartTarget, before: SupervisorBefore): DaemonRestarted {
+        if (!before.supervised) return restart(liveJar, target, now = true)
+        if (!unit.namesInstall(liveJar)) {
+            return DaemonRestarted.RecoveryFailed(
+                "could not confirm ${unit.userUnit} still runs this install; " +
+                    "left the service untouched. Check systemctl --user cat ${unit.userUnit} before restarting",
+            )
+        }
+        val restored = if (before.held?.prepare() == true) {
+            val current = status.health()
+            unit.start()
+            confirm(target, target.build?.let { current?.pid })
+        } else {
+            if (!unit.active()) unit.resetFailed()
+            replace(liveJar, target, supervised = true, now = true)
+        }
+        val missing = before.held?.missing().orEmpty()
+        return if (restored is DaemonRestarted.Serving && missing.isNotEmpty()) {
+            DaemonRestarted.RecoveryFailed(
+                "serves ${target.version}, but socket activation was not restored for ${missing.joinToString()}; " +
+                    "check systemctl --user status ${missing.first()}, then run splice restart from a terminal",
+            )
+        } else {
+            restored
+        }
+    }
+
+    private fun confirm(
+        target: RestartTarget,
+        before: Long?,
+        requireNewPid: Boolean = false,
+    ): DaemonRestarted {
         var seen: DaemonHealth? = null
         repeat(CONFIRM_POLLS) {
             seen = status.health()
-            val verdict = seen?.let { confirmedReady(it, target, before) }
+            val verdict = seen?.let { confirmedReady(it, target, before, requireNewPid) }
             if (verdict != null) return verdict
             pacing.confirmPause()
         }
         val last = seen?.version
         return when {
-            last == target.version && seen.ready -> DaemonRestarted.UnverifiedBuild
+            last == target.version && (seen.ready || target.build != null) -> DaemonRestarted.UnverifiedBuild
             last == target.version -> DaemonRestarted.NotReady
             last != null -> DaemonRestarted.StillOld(last)
             else -> DaemonRestarted.NotAnswering
         }
     }
 
-    private fun confirmedReady(seen: DaemonHealth, target: RestartTarget, before: Long?): DaemonRestarted? {
+    private fun confirmedReady(
+        seen: DaemonHealth,
+        target: RestartTarget,
+        before: Long?,
+        requireNewPid: Boolean,
+    ): DaemonRestarted? {
         val ready = seen.version == target.version && seen.ready
         val expectedBuild = target.build
         val pid = seen.pid?.takeIf { it != before }
         return when {
             !ready -> null
+            requireNewPid && pid == null -> null
             expectedBuild == null -> DaemonRestarted.Serving
             pid == null -> null
             status.servingBuild(pid) == expectedBuild -> DaemonRestarted.Serving
@@ -194,9 +300,7 @@ internal class UpgradeDaemon(
         }
     }
 
-    /** The release's own doctor, on the live jar: true only when it finds nothing red. */
-    fun doctor(java: String, jar: Path): Boolean =
-        process(listOf(java, "-jar", jar.toString(), "doctor"), true).code == 0
+    fun health(): DaemonHealth? = status.health()
 
     /** The release's own aftercare (UpgradeAftercare), on the live jar: its lines are said when it ran; a jar that has
      *  no aftercare (an older release, after `--to` went back) answers with its usage and nothing is said. */

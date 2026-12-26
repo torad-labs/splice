@@ -28,6 +28,7 @@ package splice.dialect.anthropic
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.parse.AnthropicTurnBody
+import splice.core.turn.ToolSurfaceRules
 import splice.core.util.DaemonLog
 import splice.core.util.LogSink
 import splice.upstream.ToolNameShortener
@@ -54,6 +55,7 @@ internal class PassthroughRequestBuilder(
         upstreamModel: String,
         originalModel: String,
         compact: Boolean,
+        policy: ToolSurfaceRules? = body.typed.tools as? ToolSurfaceRules,
     ): BuiltPassthroughRequest {
         val raw = body.raw
         val typed = body.typed
@@ -77,10 +79,10 @@ internal class PassthroughRequestBuilder(
             put(STREAM, true)
             raw[SYSTEM]?.let { put(SYSTEM, cache.stripCacheControl(it)) }
             raw[MESSAGES]?.let { put(MESSAGES, messages.scrubMessages(it, context)) }
-            tools.sanitizeTools(raw[TOOLS], clientStreams = typed.stream, conversation = raw[MESSAGES])
+            tools.sanitizeTools(raw[TOOLS], typed.stream, raw[MESSAGES], policy)
                 ?.let { put(TOOLS, it) }
             raw[TOOL_CHOICE]?.let { put(TOOL_CHOICE, cache.stripCacheControl(it)) }
-            thinking.putThinking(this, typed, raw[THINKING], effort)
+            thinking.putThinking(this, typed, raw, effort)
         }
 
         val meta = turnMeta.turnMeta(typed, compact, originalModel, upstreamModel, effort)

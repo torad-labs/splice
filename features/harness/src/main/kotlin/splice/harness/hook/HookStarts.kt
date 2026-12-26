@@ -2,11 +2,11 @@
 // byte for byte on the thread's later requests, or the reason one refused the turn.
 package splice.harness.hook
 
-import splice.harness.HOOK_CONTEXT
-import splice.harness.HOOK_MODEL
-import splice.harness.HookState
-import splice.harness.ThreadRecords
 import splice.harness.agent.AgentSession
+import splice.harness.threads.HOOK_CONTEXT
+import splice.harness.threads.HOOK_MODEL
+import splice.harness.threads.HookState
+import splice.harness.threads.ThreadRecords
 import splice.head.port.HarnessRequest
 import splice.head.port.HarnessTurn
 

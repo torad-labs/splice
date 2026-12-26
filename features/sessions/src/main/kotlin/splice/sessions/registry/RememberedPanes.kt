@@ -25,13 +25,13 @@
 // throw away every session the console could still have driven.
 package splice.sessions.registry
 
-import kotlinx.serialization.json.Json
+import splice.core.json.SpliceJson
 import splice.core.session.SessionPane
 import splice.core.session.SessionPanes
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
-import splice.core.util.PathProbe
-import splice.core.util.SecureFile
+import splice.storage.io.PathProbe
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -46,7 +46,7 @@ private const val SESSION_PANES_FILE = "session-panes.json"
  */
 public class RememberedPanes(stateDir: Path) : SessionPanes {
     private val file: Path = stateDir.resolve(SESSION_PANES_FILE)
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val lock = Any()
 
     private var panes: MutableMap<String, String> = mutableMapOf()

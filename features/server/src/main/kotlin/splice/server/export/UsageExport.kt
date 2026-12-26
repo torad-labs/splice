@@ -18,11 +18,12 @@ import kotlinx.serialization.json.put
 import splice.core.topology.ServerExport
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.server.ServerAnswer
 import splice.server.ledger.UsageLedger
+import splice.server.routes.ServerAnswer
 import splice.upstream.LifecycleScope
 import splice.upstream.Ticker
 import splice.upstream.Waiter
@@ -30,6 +31,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.ConcurrentHashMap
 
 /** How one export went: the rows and hours the ledger holds, the hours written this time, and why it stopped. */
@@ -48,7 +50,7 @@ public class UsageExport internal constructor(
     private val exporting = Mutex()
 
     // The rows each hour's file held when this daemon last wrote it; the ledger only grows, so a count is enough.
-    private val written = ConcurrentHashMap<String, Int>()
+    private val written = ConcurrentHashMap<Instant, Int>()
 
     @Volatile
     private var target: ExportTarget? = null
@@ -59,7 +61,13 @@ public class UsageExport internal constructor(
         val names = BucketKeyNames(config.accessKeyEnv.orEmpty(), config.secretKeyEnv.orEmpty())
         target = ExportTargets(runs.io).of(config, BucketReach(names, env, runs.clock, runs.waiter))
         val every = config.everyMs ?: return
-        scope.launch { while (runs.ticker.awaitTick(every)) tick() }
+        scope.launch {
+            while (runs.ticker.awaitTick(every)) {
+                Cancellables.runCatchingBestEffort { tick() }.onFailure { failure ->
+                    HandledFailures.record("usage_export.tick", failure)
+                }
+            }
+        }
     }
 
     /** `splice server usage export --now`: exports at once, and says how it went. */
@@ -93,18 +101,19 @@ public class UsageExport internal constructor(
     /** Writes each hour, oldest first, stopping at a failure; unless [everyHour], only those whose rows changed since
      *  this daemon last wrote them. */
     private suspend fun export(to: ExportTarget, everyHour: Boolean): ExportDone = exporting.withLock {
-        val rows = ledger.all()
-        val hours = rows.groupBy { HOUR_FILE.format(Instant.parse(it.at)) }.toSortedMap()
+        val hours = ledger.hours().toSortedMap()
+        val rows = hours.values.sum()
         var wrote = 0
-        for ((key, inHour) in hours) {
-            if (!everyHour && written[key] == inHour.size) continue
+        for ((hour, count) in hours) {
+            if (!everyHour && written[hour] == count) continue
+            val inHour = ledger.between(hour, hour.plus(1, ChronoUnit.HOURS))
             val bytes = inHour.joinToString("") { ledger.line(it) + "\n" }.toByteArray()
-            val why = to.put(key, bytes)
-            if (why != null) return@withLock ExportDone(rows.size, hours.size, wrote, why)
-            written[key] = inHour.size
+            val why = to.put(HOUR_FILE.format(hour), bytes)
+            if (why != null) return@withLock ExportDone(rows, hours.size, wrote, why)
+            written[hour] = inHour.size
             wrote++
         }
-        ExportDone(rows.size, hours.size, wrote)
+        ExportDone(rows, hours.size, wrote)
     }
 }
 

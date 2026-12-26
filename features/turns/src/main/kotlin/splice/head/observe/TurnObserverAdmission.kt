@@ -39,7 +39,7 @@ internal class TurnObserverAdmission(
             sessionId = session,
             launchOwner = owner,
             head = head,
-            model = gateway?.asked ?: meta.route.originalModel,
+            model = gateway?.read?.asked ?: meta.route.originalModel,
             compact = meta.compact,
             agent = call.request.headers[AGENT_HEADER]?.takeIf(String::isNotBlank),
             atEpochMs = clock(),

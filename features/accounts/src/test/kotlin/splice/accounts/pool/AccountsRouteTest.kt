@@ -8,6 +8,7 @@ package splice.accounts.pool
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -128,10 +129,68 @@ class AccountsRouteTest {
         val row = body["accounts"]!!.jsonArray.single().jsonObject
 
         assertEquals("api-key", row["kind"]!!.jsonPrimitive.content)
+        assertEquals("false", row.getValue("can_rename").jsonPrimitive.content)
+        assertEquals("false", row.getValue("can_remove").jsonPrimitive.content)
         assertEquals(true, row["credential_present"]!!.jsonPrimitive.content.toBoolean())
         assertEquals(listOf("keyed"), row["heads"]!!.jsonArray.map { it.jsonPrimitive.content })
         assertEquals(JsonNull, row["five_hour_used_percent"])
         assertEquals(JsonNull, row["seven_day_used_percent"])
+    }
+
+    @Test
+    fun `without a credential path a gateway row can only name a proved ref and cannot remove a file`() = runBlocking {
+        val accounts = listOf("primary", "work").map { HeadAccountView(it, it == "primary", false, true, null) }
+        val gateway = GatewayRoster(
+            provider = "provider",
+            pool = HeadAccountPoolView(null, accounts, null),
+            descriptions = mapOf(
+                "primary" to AuthDescription(true, "grok-oauth"),
+                "work" to AuthDescription(true, "grok-oauth", mapOf(splice.core.auth.ACCOUNT_REF_FIELD to "deadbeef")),
+            ),
+            singleLogin = false,
+        )
+        val body = AccountsRoute(emptyMap()).accountsJson(
+            emptyMap(),
+            emptyList(),
+            emptyMap(),
+            gateway = listOf(gateway),
+        )
+        val rows = json.parseToJsonElement(body).jsonObject.getValue("accounts").jsonArray.map { it.jsonObject }
+        assertEquals(listOf("false", "true"), rows.map { it.getValue("can_rename").jsonPrimitive.content })
+        rows.forEach {
+            assertEquals("false", it.getValue("can_remove").jsonPrimitive.content)
+            assertEquals(JsonNull, it["edit_target"])
+        }
+    }
+
+    @Test
+    fun `a gateway login needs one provider and a real selector for edits without a head`() = runBlocking {
+        val work = HeadAccountView("work", false, false, true, null)
+        val auth = AuthDescription(true, "grok-oauth", mapOf("auth_path" to "/pool/work.json"))
+        val roster = GatewayRoster(
+            provider = "first",
+            pool = HeadAccountPoolView(null, listOf(work), null),
+            descriptions = mapOf("work" to auth),
+            singleLogin = false,
+        )
+        suspend fun row(vararg sources: GatewayRoster): JsonObject {
+            val body = AccountsRoute(emptyMap()).accountsJson(
+                emptyMap(),
+                emptyList(),
+                emptyMap(),
+                gateway = sources.toList(),
+            )
+            return json.parseToJsonElement(body).jsonObject.getValue("accounts").jsonArray.single().jsonObject
+        }
+        val unique = row(roster)
+        assertEquals("work", unique.getValue("edit_target").jsonObject.getValue("id").jsonPrimitive.content)
+        assertEquals("true", unique.getValue("can_remove").jsonPrimitive.content)
+        val claude = roster.copy(descriptions = mapOf("work" to auth.copy(kind = "claude-account")))
+        assertEquals("true", row(claude).getValue("can_remove").jsonPrimitive.content)
+        assertEquals(JsonNull, row(claude, claude.copy(provider = "second"))["edit_target"])
+        val ambiguous = row(roster, roster.copy(provider = "second"))
+        assertEquals(JsonNull, ambiguous.getValue("edit_target"))
+        assertEquals("false", ambiguous.getValue("can_remove").jsonPrimitive.content)
     }
 
     @Test
@@ -155,13 +214,17 @@ class AccountsRouteTest {
             override fun name(kind: String, path: String) = "work".takeIf { path == "/own/codex.json" }
             override fun shared(kind: String, path: String) = path != "/own/codex.json"
         }
-        fun head(key: String, path: String) = base(key, "chatgpt-oauth").copy(
+        fun head(key: String, path: String, present: Boolean = true) = base(key, "chatgpt-oauth").copy(
             auth = object : AuthProvider {
                 override suspend fun credentials() = null
-                override suspend fun describe() = AuthDescription(true, "chatgpt-oauth", mapOf("auth_path" to path))
+                override suspend fun describe() = AuthDescription(present, "chatgpt-oauth", mapOf("auth_path" to path))
             },
         )
-        val heads = mapOf("own" to head("own", "/own/codex.json"), "shared" to head("shared", "/home/.codex/auth.json"))
+        val heads = mapOf(
+            "own" to head("own", "/own/codex.json"),
+            "shared" to head("shared", "/home/.codex/auth.json"),
+            "empty" to head("empty", "/own/empty.json", present = false),
+        )
 
         val rows = json.parseToJsonElement(AccountsRoute(heads, firsts).accountsJson()).jsonObject["accounts"]!!
             .jsonArray.associateBy { it.jsonObject["heads"]!!.jsonArray.single().jsonPrimitive.content }
@@ -177,6 +240,9 @@ class AccountsRouteTest {
         assertEquals("false", own["label_default"]!!.jsonPrimitive.content)
         assertEquals("true", shared["can_rename"]!!.jsonPrimitive.content)
         assertEquals("false", shared["can_remove"]!!.jsonPrimitive.content)
+        val empty = rows.getValue("empty").jsonObject
+        assertEquals("false", empty.getValue("can_rename").jsonPrimitive.content)
+        assertEquals("false", empty.getValue("can_remove").jsonPrimitive.content)
     }
 
     // console live evidence, 2026-09-24: claudex/claude-grok/claude-kimi/claude-muse all read

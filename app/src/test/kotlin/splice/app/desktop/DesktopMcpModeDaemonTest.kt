@@ -25,32 +25,41 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
-import splice.app.cli.mcp.McpStdioCommand
-import splice.app.cli.mcp.McpStdioPipes
-import splice.app.desktop.setup.DesktopManagedPolicy
-import splice.app.mcp.McpFrontCheck
-import splice.app.mcp.McpHarnessSyncSeams
-import splice.app.modes.ModeBoot
+import splice.app.DaemonStartup
+import splice.app.control.engine.ControlRouteClaims
 import splice.client.desktop.DesktopAppConfig
 import splice.client.mcp.McpAccessKey
 import splice.core.auth.RefreshAttempt
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
+import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
+import splice.lifecycle.seatd.RuntimeFixture
+import splice.mcp.harness.McpFrontCheck
+import splice.mcp.harness.McpHarnessSyncSeams
+import splice.modeshost.ModeBoot
+import splice.mods.testing.ModVerbs
+import splice.setup.testing.StdioBridge
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardWatchEventKinds.ENTRY_CREATE
+import java.nio.file.StandardWatchEventKinds.ENTRY_DELETE
+import java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** An Anthropic Messages provider whose `/v1/models` lists one model, so the door has something to serve. */
 private class ModeDesktopProvider {
@@ -80,7 +89,13 @@ private const val FEEDS_MODE = "[modes.visual]\non = true\nserver_routes = true"
 private const val FEED_PATH = "/api/visual/feeds/wire"
 
 /** The fixture's folders and the daemon's key, as a check reads them. */
-private data class ModeDesktopFixture(val tmp: Path, val env: EnvReader, val statePaths: StatePaths, val mgmt: String) {
+private data class ModeDesktopFixture(
+    val tmp: Path,
+    val env: EnvReader,
+    val statePaths: StatePaths,
+    val mgmt: String,
+    val handover: suspend () -> Unit,
+) {
     val home: Path get() = tmp.resolve("home")
 
     /** Desktop's isolated Claude (Splice) gateway profile, where its `claude_desktop_config.json` is written. */
@@ -130,6 +145,51 @@ class DesktopMcpModeDaemonTest {
             assertEquals(resource("splice-modes/visual/resources/reply.html"), page.str("text"))
         }
     }
+
+    // Dec 21, 2026: Desktop runs the program twice for each server, and each was a Java process of about 180 MB.
+    @Test
+    fun `the program Desktop runs for a mode's server answers it without Java, and leaves any other to the bridge`(
+        @TempDir tmp: Path,
+    ) {
+        assumeTrue(perl("-MJSON::PP", "-MTime::HiRes", "-e", "1").start().waitFor() == 0, "this machine has no Perl")
+        daemon(tmp, "[modes.visual]\non = true") { fixture ->
+            post(fixture.mgmt, "/api/desktop/on")
+            val state = fixture.statePaths.stateDir
+            val process = ProcessBuilder(state.resolve("desktop-mcp").toString(), "visual").start()
+            try {
+                val asked = process.outputStream.bufferedWriter()
+                val answers = process.inputStream.bufferedReader()
+                val ask = { line: String ->
+                    asked.write(line + "\n")
+                    asked.flush()
+                }
+                ask("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""")
+                val opened = answers.readLine().orEmpty()
+                assertTrue("\"visual\"" in opened, opened)
+                val program = process.info().command().orElse("")
+                assertTrue("perl" in program, "what Desktop's process runs now: $program")
+                ask("""{"jsonrpc":"2.0","method":"notifications/initialized"}""")
+                ask("""{"jsonrpc":"2.0","id":"tools","method":"tools/list"}""")
+                val tools = json.parseToJsonElement(answers.readLine()).jsonObject
+                assertEquals("tools", tools.str("id"))
+                assertTrue("show_widget" in tools.getValue("result").toString())
+                ask("""{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"no_such"}}""")
+                assertTrue("Unknown tool" in answers.readLine())
+                ask("not json")
+                assertTrue("-32700" in answers.readLine())
+                asked.close()
+                assertEquals(0, process.waitFor(), "it ends with Desktop's side")
+            } finally {
+                process.destroyForcibly()
+            }
+            val key = state.resolve("mcp-hub/access-key").toString()
+            val relay = state.resolve("desktop-mcp-relay").toString()
+            val other = perl(relay, "$controlPort", key, "elsewhere", "/bin/echo", "the bridge").start()
+            assertEquals("the bridge", other.inputStream.bufferedReader().readText().trim())
+        }
+    }
+
+    private fun perl(vararg words: String): ProcessBuilder = ProcessBuilder(listOf("/usr/bin/env", "perl") + words)
 
     @Test
     fun `HTTP and stdio refuse malformed feed JSON without replacing the feed`(@TempDir tmp: Path) {
@@ -192,6 +252,72 @@ class DesktopMcpModeDaemonTest {
         }
     }
 
+    @Test
+    fun `an open Desktop project bridge survives daemon handover without another launch`(@TempDir tmp: Path) {
+        daemon(tmp, "") { fixture ->
+            val project = Files.createDirectory(tmp.resolve("work")).toRealPath()
+            val mod = Files.createDirectories(project.resolve(".splice/mods/harbor"))
+            Files.setPosixFilePermissions(fixture.home, PosixFilePermissions.fromString("rwx------"))
+            val trust = fixture.home.resolve(".claude.json")
+            fun grant(value: Boolean) {
+                Files.writeString(trust, """{"projects":{"$project":{"hasTrustDialogAccepted":$value}}}""")
+            }
+            grant(true)
+            Files.setPosixFilePermissions(trust, PosixFilePermissions.fromString("rw-------"))
+            Files.writeString(
+                Files.createDirectory(mod.resolve(".splice-mod")).resolve("mod.json"),
+                """{"name":"harbor","version":"1.0.0","description":"Harbor","tools":["dock"]}""",
+            )
+            val tools = Files.createDirectory(mod.resolve("tools"))
+            Files.writeString(tools.resolve("dock.json"), """{"type":"object"}""")
+            Files.writeString(tools.resolve("dock.md"), "Dock a boat")
+            val hooks = Files.createDirectory(mod.resolve("hooks"))
+            Files.writeString(hooks.resolve("hooks.json"), """{"modules":["./register.ts"]}""")
+            Files.writeString(
+                hooks.resolve("register.ts"),
+                """
+                export function register(on) {
+                  on("tool.call", { server: "harbor", tool: "dock" }, async () =>
+                    ({ content: [{ type: "text", text: "docked" }] }));
+                }
+                """.trimIndent(),
+            )
+            post(fixture.mgmt, "/api/desktop/on")
+            launch(fixture, project)
+            awaitHarbor(fixture, present = true)
+
+            ProjectBridge(fixture).use { bridge ->
+                bridge.initialize()
+                bridge.dock()
+                fixture.handover()
+                bridge.dock()
+                assertTrue("harbor" in servers(fixture))
+                ProjectBridge(fixture).use { it.initialize() }
+                grant(false)
+                bridge.refused()
+                grant(true)
+                bridge.dock()
+                Files.move(mod, tmp.resolve("removed"))
+                awaitHarbor(fixture, present = false)
+                bridge.refused()
+            }
+        }
+    }
+
+    private fun awaitHarbor(fixture: ModeDesktopFixture, present: Boolean) {
+        fixture.profile.fileSystem.newWatchService().use { changes ->
+            fixture.profile.register(changes, ENTRY_CREATE, ENTRY_DELETE, ENTRY_MODIFY)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+            while (("harbor" in servers(fixture)) != present) {
+                val key = checkNotNull(changes.poll(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) {
+                    "Desktop did not publish harbor presence=$present"
+                }
+                key.pollEvents()
+                check(key.reset())
+            }
+        }
+    }
+
     private suspend fun malformedStdio(
         fixture: ModeDesktopFixture,
         server: String,
@@ -204,16 +330,16 @@ class DesktopMcpModeDaemonTest {
 
         val errors = mutableListOf<String>()
         val err = TerminalOutput { errors += it }
-        val badEncoding = McpStdioPipes(latin1.inputStream(), ByteArrayOutputStream())
-        assertEquals(1, bridge(fixture, err, badEncoding).run(listOf(server)))
+        assertEquals(1, bridge(fixture).run(server, latin1.inputStream(), ByteArrayOutputStream(), err))
         assertTrue(errors.any { "UTF-8" in it }, "$server: $errors")
     }
 
     private suspend fun feedStdio(fixture: ModeDesktopFixture, server: String, request: String): JsonObject {
         val stdout = ByteArrayOutputStream()
         val errors = mutableListOf<String>()
-        val pipes = McpStdioPipes((request + "\n").byteInputStream(), stdout)
-        assertEquals(0, bridge(fixture, TerminalOutput { errors += it }, pipes).run(listOf(server)), "$server: $errors")
+        val asked = (request + "\n").byteInputStream()
+        val ran = bridge(fixture).run(server, asked, stdout, TerminalOutput { errors += it })
+        assertEquals(0, ran, "$server: $errors")
         return json.parseToJsonElement(stdout.toString(Charsets.UTF_8).trim()).jsonObject
     }
 
@@ -245,7 +371,7 @@ class DesktopMcpModeDaemonTest {
         val reply = client.post("http://127.0.0.1:$controlPort/mcp/visual") {
             header("Authorization", "Bearer $key")
             header("Content-Type", "application/json")
-            header("Accept", "application/json, text/event-stream")
+            header("Accept", "application/json")
             setBody(bytes)
         }
         return reply.status.value to json.parseToJsonElement(reply.bodyAsText()).jsonObject
@@ -311,9 +437,11 @@ class DesktopMcpModeDaemonTest {
     ) {
         val provider = ModeDesktopProvider()
         val home = Files.createDirectories(tmp.resolve("home"))
+        RuntimeFixture.install(home)
         val config = tmp.resolve("splice.toml").also { Files.writeString(it, toml(tmp, provider.baseUrl, modes)) }
         val fixture = mapOf(
             "HOME" to home.toString(),
+            "SPLICE_BUN" to ModVerbs().bun()?.toString(),
             "XDG_CONFIG_HOME" to tmp.resolve("config").toString().takeIf { xdg },
             "SPLICE_STATE_DIR" to state.toString(),
             "SPLICE_CONFIG" to config.toString(),
@@ -323,22 +451,38 @@ class DesktopMcpModeDaemonTest {
         Files.createDirectories(DesktopAppConfig(env).library)
         try {
             UserHome.within(home) {
-                DesktopManagedPolicy.within(tmp.resolve("etc/managed-settings.json")) {
+                DesktopFixtures.within(tmp.resolve("etc/managed-settings.json")) {
                     runBlocking {
                         val statePaths = StatePaths(baseOverride = state, envReader = env)
                         val mgmt = MgmtKey(statePaths).get()
-                        val daemon = Daemon(
+                        fun boot() = Daemon(
                             topology = TopologyLoader.loadOrMaterialize(config),
                             statePaths = statePaths,
                             log = {},
                             refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
                             topologyPath = config,
+                            startup = DaemonStartup(
+                                modeBoot = ModeBoot(Thread.currentThread().contextClassLoader, ::ControlRouteClaims),
+                            ),
                         )
-                        daemon.modeBoot = ModeBoot(Thread.currentThread().contextClassLoader)
+                        var daemon = boot()
                         daemon.start()
                         try {
                             awaitListening(controlPort)
-                            check(ModeDesktopFixture(tmp, env, statePaths, mgmt))
+                            check(
+                                ModeDesktopFixture(tmp, env, statePaths, mgmt) {
+                                    val old = daemon
+                                    old.retire()
+                                    try {
+                                        daemon = boot()
+                                        daemon.start()
+                                        awaitListening(controlPort)
+                                        old.finish(5_000)
+                                    } finally {
+                                        old.stop()
+                                    }
+                                },
+                            )
                         } finally {
                             daemon.stop()
                         }
@@ -364,7 +508,7 @@ class DesktopMcpModeDaemonTest {
         val out = ByteArrayOutputStream()
         val err = mutableListOf<String>()
         val input = ByteArrayInputStream(lines.joinToString("\n", postfix = "\n").toByteArray())
-        val ran = bridge(fixture, TerminalOutput { err += it }, McpStdioPipes(input, out)).run(listOf("visual"))
+        val ran = bridge(fixture).run("visual", input, out, TerminalOutput { err += it })
         assertEquals(0, ran, err.toString())
         return out.toString(Charsets.UTF_8).lines().filter(String::isNotBlank).map { json.parseToJsonElement(it) }
             .associate { reply ->
@@ -377,17 +521,16 @@ class DesktopMcpModeDaemonTest {
     /** What the bridge says on stderr when it can't reach `visual`. */
     private suspend fun refusal(fixture: ModeDesktopFixture): String {
         val err = mutableListOf<String>()
-        val pipes = McpStdioPipes(ByteArrayInputStream(ByteArray(0)), ByteArrayOutputStream())
-        assertEquals(1, bridge(fixture, TerminalOutput { err += it }, pipes).run(listOf("visual")))
+        val nothing = ByteArrayInputStream(ByteArray(0))
+        val ran = bridge(fixture).run("visual", nothing, ByteArrayOutputStream(), TerminalOutput { err += it })
+        assertEquals(1, ran)
         return err.joinToString("\n")
     }
 
-    private fun bridge(fixture: ModeDesktopFixture, err: TerminalOutput, pipes: McpStdioPipes) = McpStdioCommand(
-        err = err,
+    private fun bridge(fixture: ModeDesktopFixture) = StdioBridge(
         env = fixture.env,
-        homeOverride = fixture.home,
+        home = fixture.home,
         seams = McpHarnessSyncSeams(frontLive = McpFrontCheck { _, _ -> false }, controlPortOverride = controlPort),
-        pipes = pipes,
     )
 
     private suspend fun get(mgmt: String, path: String): JsonObject {
@@ -398,11 +541,11 @@ class DesktopMcpModeDaemonTest {
     }
 
     /** The argv a launch of `claude` on the door answers, asked as the shim asks. */
-    private suspend fun launch(fixture: ModeDesktopFixture): List<String> {
+    private suspend fun launch(fixture: ModeDesktopFixture, cwd: Path = fixture.home): List<String> {
         val response = client.post("http://127.0.0.1:$controlPort/launch/claude") {
             header("Authorization", "Bearer ${fixture.mgmt}")
             header("Content-Type", "application/json")
-            setBody("""{"cwd":${JsonPrimitive(fixture.home.toString())}}""")
+            setBody("""{"cwd":${JsonPrimitive(cwd.toString())}}""")
         }
         val body = response.bodyAsText()
         assertEquals(200, response.status.value, body)
@@ -425,7 +568,7 @@ class DesktopMcpModeDaemonTest {
     }
 
     private suspend fun post(mgmt: String, path: String) {
-        val body = if (path == "/api/desktop/on") """{"allow_without_seatd":true}""" else "{}"
+        val body = "{}"
         val response = client.post("http://127.0.0.1:$controlPort$path") {
             header("Authorization", "Bearer $mgmt")
             setBody(body)
@@ -465,6 +608,70 @@ class DesktopMcpModeDaemonTest {
             |
             |$modes
         """.trimMargin()
+    }
+}
+
+/** The actual CLI subprocess, kept open exactly as Desktop keeps it across the daemon swap. */
+private class ProjectBridge(fixture: ModeDesktopFixture) : AutoCloseable {
+    private val process = ProcessBuilder(
+        Path.of(System.getProperty("java.home"), "bin/java").toString(),
+        "-Duser.home=${fixture.home}",
+        "-cp",
+        System.getProperty("java.class.path"),
+        "splice.app.MainKt",
+        "mcp",
+        "stdio",
+        "harbor",
+    ).apply {
+        directory(fixture.home.toFile())
+        environment().clear()
+        for (key in listOf("HOME", "XDG_CONFIG_HOME", "SPLICE_CONFIG", "SPLICE_CONTROL_PORT", "SPLICE_STATE_DIR")) {
+            environment()[key] = checkNotNull(fixture.env(key))
+        }
+        redirectError(ProcessBuilder.Redirect.INHERIT)
+    }.start()
+    private val input = process.outputStream.bufferedWriter()
+    private val output = process.inputStream.bufferedReader()
+    private val reading = Executors.newSingleThreadExecutor()
+    private var id = 0
+
+    fun initialize() {
+        val result = ask("initialize", """{"protocolVersion":"2025-06-18","capabilities":{}}""")
+        assertTrue("result" in result, result.toString())
+        input.write("""{"jsonrpc":"2.0","method":"notifications/initialized"}""" + "\n")
+        val list = ask("tools/list", "{}")
+        val tools = list["result"]?.jsonObject?.get("tools")?.jsonArray
+        assertEquals("dock", tools?.single()?.jsonObject?.get("name")?.jsonPrimitive?.content, list.toString())
+    }
+
+    fun dock() {
+        val answer = ask("tools/call", """{"name":"dock","arguments":{}}""")
+        val content = answer["result"]?.jsonObject?.get("content")?.jsonArray
+        assertEquals("docked", content?.single()?.jsonObject?.get("text")?.jsonPrimitive?.content, answer.toString())
+    }
+
+    fun refused() {
+        val answer = ask("tools/list", "{}")
+        assertTrue("error" in answer, answer.toString())
+    }
+
+    private fun ask(method: String, params: String): JsonObject {
+        input.write("""{"jsonrpc":"2.0","id":${++id},"method":"$method","params":$params}""" + "\n")
+        input.flush()
+        val line = reading.submit<String?> { output.readLine() }.get(30, TimeUnit.SECONDS)
+        val answer = Json.parseToJsonElement(checkNotNull(line) { "bridge exited" }).jsonObject
+        assertEquals(id.toString(), answer["id"].toString())
+        return answer
+    }
+
+    override fun close() {
+        try {
+            input.close()
+            if (!process.waitFor(5, TimeUnit.SECONDS)) process.destroyForcibly().waitFor()
+        } finally {
+            reading.shutdownNow()
+            output.close()
+        }
     }
 }
 

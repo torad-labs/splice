@@ -30,6 +30,9 @@ public object PublishedRates {
         RateTable(resource.bufferedReader().use { it.readText() })
     }
 
+    /** An explicit public vocabulary from this build, not refreshed, configured or discovered names. */
+    public fun shippedModelIds(): Set<String> = shipped.modelIds()
+
     private val taken = AtomicReference<RateTable?>()
 
     /** gpt-speed: the Fast and Ultrafast cards this build ships, beside the table ([SpeedRateTable]). */

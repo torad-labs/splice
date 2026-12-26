@@ -5,6 +5,10 @@ import {assertTokenizerCorpus}from"./current-tokenizer-fixtures";
 import {jsonCorpusFixtures,assertJsonCorpus}from"./current-json-fixtures";
 import {generatedProtoSymbols}from"./current-proto-scope";
 import {parseLosslessJson,assertObservableJsonKeyOrder}from"./current-witness";
+import {referenceSchemaSha256}from"./current-grpc-reference";
+import {readCurrentRecord}from"./current-records";
+import {sha256}from"./qualification";
+import type {CurrentInventory}from"./current-inventory";
 
 test("active gRPC client functions cannot be waived as transport context",()=>{
  expect(contextReason({id:"client",file:"codex-rs/code-mode/src/grpc_session/operations.rs",kind:"function_item",label:"wait",line:1,start:0,end:2,sha256:"a".repeat(64),ownership:"ported"})).toBeUndefined();
@@ -55,6 +59,16 @@ test("generated protobuf resolution requires exact include/build/schema paths an
  expect(names.has("fixture::grpc::Request::invented_helper")).toBe(false);
  expect(generatedProtoSymbols(files.filter(file=>!file.path.endsWith("build.rs")),()=> "fixture::grpc").size).toBe(0);
 });
+test("a second build system's import names the same generated messages only as the exact other half of the include",()=>{
+ const build={path:"codex-rs/protocol/build.rs",source:'glob::glob("src/grpc/*.proto"); tonic_prost_build::configure().compile_with_config();'};
+ const wire={path:"codex-rs/protocol/src/grpc/wire.proto",source:'syntax="proto3";package fixture.v1;message Request { string id=1; }'};
+ const names=(module:string)=>generatedProtoSymbols([{path:"codex-rs/protocol/src/grpc/mod.rs",source:module},build,wire],()=>"fixture::grpc");
+ const twin="fixture::grpc::made::fixture::v1::Request",include='#[cfg(not(other_build))] tonic::include_proto!("fixture.v1");';
+ const both=names('#[cfg(other_build)] pub use made::fixture::v1::*; '+include);
+ expect(both.get(twin)?.schema).toEqual(both.get("fixture::grpc::Request")!.schema);
+ expect(both.has("fixture::grpc::made::fixture::v1::Missing")).toBe(false);
+ for(const module of ['pub use made::fixture::v1::*; '+include,'#[cfg(third_build)] pub use made::fixture::v1::*; '+include,'#[cfg(other_build)] pub use made::fixture::v2::*; '+include,'#[cfg(other_build)] pub use made::fixture::v1::*; tonic::include_proto!("fixture.v1");'])expect(names(module).has(twin)).toBe(false);
+});
 test("identical control values cannot hide completion before held notification delivery",()=>{
  const input={fault_mode:"wait-missing-completed-notification"};
  const returned=(step_index:number)=>({type:"operation_returned",step_index});
@@ -70,6 +84,11 @@ test("a healthy bootstrap result cannot hide a leaked abandoned opening lease",(
  expect(()=>assertClientCausality({},input,[opened("bootstrap"),opened("target"),cancel,execute])).not.toThrow();
  expect(()=>assertClientCausality({},input,[opened("bootstrap"),opened("target"),execute])).toThrow("lease remained live");
  expect(()=>assertClientCausality({},input,[opened("bootstrap"),opened("target"),execute,cancel])).toThrow("lease remained live");
+ const close=(session_id:string)=>({direction:"received",method:"CloseSession",value:{session_id}});
+ expect(()=>assertClientCausality({},input,[opened("bootstrap"),opened("target"),close("target"),execute,cancel])).not.toThrow();
+ expect(()=>assertClientCausality({},input,[opened("bootstrap"),opened("target"),close("target"),execute])).toThrow("lease remained live");
+ expect(()=>assertClientCausality({},input,[opened("bootstrap"),opened("target"),close("bootstrap"),execute,cancel])).toThrow("lease remained live");
+ expect(()=>assertClientCausality({},input,[opened("bootstrap"),opened("target"),execute,close("target"),cancel])).toThrow("lease remained live");
 });
 test("constant peer errors cannot hide changed Execute source, caller id, options or tool descriptors",()=>{
  const tool={name:"plain",tool_name:{name:"plain"},description:"plain",kind:"function"};
@@ -82,3 +101,8 @@ test("constant peer errors cannot hide changed Execute source, caller id, option
  expect(()=>compareClientObservations(result,result,input,[],[])).toThrow("omitted its actual Execute");
 });
 
+test("the reference driver, the inventory and Splice pin one protobuf schema",async()=>{
+ const schema=readCurrentRecord<CurrentInventory>("inventory").files.filter(file=>file.path.endsWith("/codex.code_mode.v1.proto"));
+ expect(schema.map(file=>file.sha256)).toEqual([referenceSchemaSha256]);
+ expect(sha256(await Bun.file(new URL("../../integrations/codemode/src/main/resources/splice/codemode/native/grpc/codex.code_mode.v1.proto",import.meta.url)).bytes())).toBe(referenceSchemaSha256);
+});

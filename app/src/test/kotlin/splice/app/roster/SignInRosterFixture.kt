@@ -8,8 +8,6 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.job
 import splice.app.TokenUrlRefreshCall
-import splice.app.auth.EndpointModels
-import splice.app.auth.SignInPlanner
 import splice.app.control.ManagedHead
 import splice.app.daemon.HeadCatalogs
 import splice.app.daemon.TopologyWindows
@@ -17,15 +15,14 @@ import splice.app.head.HeadServerFactory
 import splice.app.head.HeadServing
 import splice.app.head.LaunchSpecFactory
 import splice.app.head.ManagedHeadFactory
-import splice.app.head.QuotaPollSeams
-import splice.app.head.StartQuotaPoller
+import splice.app.head.books.QuotaPollSeams
+import splice.app.head.books.StartQuotaPoller
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ModelRosters
 import splice.app.provider.ProviderAssembly
+import splice.auth.EndpointModels
+import splice.auth.SignInPlanner
 import splice.core.auth.RefreshAttempt
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.model.ModelEntry
 import splice.core.topology.AuthConfig
 import splice.core.topology.AuthKind
@@ -35,6 +32,9 @@ import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.upstream.LifecycleScope
 import splice.upstream.Ticker
 import java.net.URI
@@ -61,9 +61,10 @@ internal class HeldBeat : Ticker {
     /** The interval the loop asked to wait, once it waits. */
     suspend fun waiting(): Long = waiting.receive()
 
-    suspend fun beat() {
+    /** Beats once and returns the interval the loop asks to wait next, once it waits again. */
+    suspend fun beat(): Long {
         beats.send(true)
-        waiting.receive()
+        return waiting.receive()
     }
 }
 

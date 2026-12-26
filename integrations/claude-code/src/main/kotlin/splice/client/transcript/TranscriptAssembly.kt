@@ -8,13 +8,15 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import splice.core.util.HandledFailures
+import splice.core.client.ClientNotes
+import splice.core.session.transcript.KIND_TAKEN_BACK
+import splice.core.session.transcript.SKIPPED_SIDECHAIN
+import splice.core.session.transcript.SKIPPED_UNPARSEABLE
+import splice.core.session.transcript.TranscriptMessage
+import splice.core.session.transcript.TranscriptRole
 import splice.core.util.JsonScalars
-import splice.sessions.transcript.KIND_TAKEN_BACK
-import splice.sessions.transcript.SKIPPED_SIDECHAIN
-import splice.sessions.transcript.SKIPPED_UNPARSEABLE
-import splice.sessions.transcript.TranscriptMessage
-import splice.sessions.transcript.TranscriptRole
+import java.time.Instant
+import java.time.format.DateTimeParseException
 
 private const val API_ERROR = "API error"
 private const val UNTYPED = "untyped"
@@ -50,10 +52,6 @@ private object ClientReplies {
     }
 }
 
-/** How Claude Code opens the text it files when a turn is stopped or a tool call refused, whether or not it goes on to
- *  say "for tool use". */
-private const val INTERRUPTED_MARKER = "[Request interrupted by user"
-
 // why: the most messages one record may make; they share its offset and are told apart by this many slots.
 internal const val PER_RECORD: Long = 1024
 
@@ -75,6 +73,7 @@ internal class PageAssembly(
     private val records = TranscriptRecords()
     private val peers = PeerEnvelope()
     private val echoes = ClientEcho()
+    private val notes = ClientNotes()
     private val lineage = TranscriptLineage()
     private var pending: PendingAssistant? = null
 
@@ -100,8 +99,6 @@ internal class PageAssembly(
             if (message.index in taken) message.copy(source = message.source.copy(kind = KIND_TAKEN_BACK)) else message
         }
     }
-
-    val pendingOffset: Long? get() = pending?.at
 
     /** Completed messages only. An incremental metadata index can count them without flushing a split reply. */
     fun drain(): List<TranscriptMessage> = ledger.drain()
@@ -160,7 +157,7 @@ internal class PageAssembly(
             is EchoReading.Command -> person(record, ts, echo.line)
             is EchoReading.Output -> ledger.text(at, TranscriptRole.SYSTEM, ts, echo.text)
             is EchoReading.Plain ->
-                if (echo.text.startsWith(INTERRUPTED_MARKER)) {
+                if (notes.isInterruption(echo.text)) {
                     ledger.interrupted(at, ts, echo.text)
                 } else if (speaker == TranscriptRole.USER) {
                     person(record, ts, echo.text)
@@ -203,7 +200,7 @@ internal class PageAssembly(
             ?: "the client recorded an API error with no text"
         // Claude Code's own words often open with "API Error:" already, and the page must not say it twice
         val said = if (text.startsWith(API_ERROR, ignoreCase = true)) text else "$API_ERROR: $text"
-        ledger.text(at, TranscriptRole.SYSTEM, records.timestamp(record), said)
+        ledger.failed(at, records.timestamp(record), said, message?.let(records::model))
         return true
     }
 
@@ -242,13 +239,23 @@ internal class TranscriptRecords {
     private fun joinedTexts(blocks: JsonArray): String =
         blocks.mapNotNull { (it as? JsonObject)?.let { b -> JsonScalars.str(b, "text") } }.joinToString("\n")
 
-    fun timestamp(record: JsonObject): Long? = JsonScalars.str(record, "timestamp")?.let { raw ->
-        // ts is optional in the contract; a record whose timestamp does not parse simply carries none.
-        try {
-            java.time.Instant.parse(raw).toEpochMilli()
-        } catch (failure: java.time.format.DateTimeParseException) {
-            HandledFailures.record("transcript_assembly.parse_timestamp", failure)
-            null
-        }
+    fun timestamp(record: JsonObject): Long? = JsonScalars.str(record, "timestamp")?.let(::parseTimestamp)
+
+    /** ts is optional in the contract; a record whose timestamp does not parse simply carries none. */
+    private fun parseTimestamp(raw: String): Long? = when (val read = readTimestamp(raw)) {
+        is StampRead.Valid -> read.epochMs
+        is StampRead.Unparseable -> null
+    }
+
+    private fun readTimestamp(raw: String): StampRead = try {
+        StampRead.Valid(Instant.parse(raw).toEpochMilli())
+    } catch (failure: DateTimeParseException) {
+        StampRead.Unparseable(failure)
+    }
+
+    private sealed class StampRead {
+        data class Valid(val epochMs: Long) : StampRead()
+
+        data class Unparseable(val failure: DateTimeParseException) : StampRead()
     }
 }

@@ -60,6 +60,7 @@ function sandbox(gh: Gh) {
 case "$*" in
   -version) echo 'openjdk version "21.0.4" 2024-07-16' >&2 ;;
   *" shim-version") echo shim-test ;;
+  *" setup --next") echo "splice setup" ;;
   *" version") echo "splice 9.9.9" ;;
   *" install --all") mkdir -p "$SPLICE_BIN_DIR" && ln -sfn "$SPLICE_JAR" "$SPLICE_BIN_DIR/splice" ;;
   *) : ;;

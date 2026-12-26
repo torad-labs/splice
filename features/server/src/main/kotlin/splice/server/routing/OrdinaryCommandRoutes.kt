@@ -1,16 +1,15 @@
 package splice.server.routing
 
 import io.ktor.server.application.ApplicationCall
+import splice.core.server.SharedHead
 import splice.core.wire.HttpStatus
-import splice.server.HeadCommand
-import splice.server.HeadCommandRoute
-import splice.server.OpenAiRoute
-import splice.server.ServerKey
-import splice.server.ServerParts
-import splice.server.TeamDoorRoute
-import splice.share.RefusalVoice
-import splice.share.SharedHead
-
+import splice.http.RefusalVoice
+import splice.server.profile.ServerKey
+import splice.server.profile.ServerParts
+import splice.server.relay.HeadCommand
+import splice.server.routes.HeadCommandRoute
+import splice.server.routes.OpenAiRoute
+import splice.server.routes.TeamDoorRoute
 /** Sends an already admitted caller to the command's dialect. It never admits a key or accounts for the request. */
 internal class OrdinaryCommandRoutes(
     private val targets: ServerTargets,

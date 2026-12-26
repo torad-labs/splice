@@ -42,18 +42,32 @@ plugins {
     alias(libs.plugins.cyclonedx)
 }
 
-// :integrations-codemode's compiled runtime suite, rerun by codeModePackagedTest against the fat jar.
+// :integrations-codemode's compiled runtime suite, rerun by codeModeReferenceTest against the legacy reference jar.
 val codeModeRuntimeTests: Configuration = configurations.create("codeModeRuntimeTests") {
     isCanBeConsumed = false
     isCanBeResolved = true
 }
 
+// Production runs the bundled native Codex host; the legacy GraalJS worker is kept only for tests and the
+// reference qualification jar. Excluding GraalJS from the production runtime classpath removes its Truffle and
+// isolate artifacts from the shipped jar, the SBOM and the release license bundle together.
+configurations.named("runtimeClasspath") {
+    exclude(group = "org.graalvm.js")
+    exclude(group = "org.graalvm.polyglot")
+    exclude(group = "org.graalvm.truffle")
+    exclude(group = "org.graalvm.regex")
+    exclude(group = "org.graalvm.sdk")
+    exclude(group = "org.graalvm.shadowed")
+}
+
 dependencies {
     implementation(project(":core"))
+    implementation(project(":integrations-storage"))
     implementation(project(":integrations-claude-code"))
     implementation(project(":integrations-mcp"))
     implementation(project(":integrations-topology"))
     implementation(project(":integrations-codemode"))
+    implementation(project(":integrations-codemode-bridge"))
     implementation(project(":integrations-observability"))
     implementation(project(":integrations-oauth"))
     implementation(project(":integrations-terminal"))
@@ -76,13 +90,18 @@ dependencies {
     implementation(project(":features-usage"))
     implementation(project(":features-models"))
     implementation(project(":features-accounts"))
-    implementation(project(":features-heads"))
     implementation(project(":features-lifecycle"))
     implementation(project(":features-diagnostics"))
     implementation(project(":features-launch"))
     implementation(project(":features-configuration"))
+    implementation(project(":features-onboarding"))
     implementation(project(":features-share"))
     implementation(project(":features-server"))
+    implementation(project(":features-mods"))
+    implementation(project(":features-desktop"))
+    implementation(project(":features-modes"))
+    implementation(project(":features-auth"))
+    implementation(project(":features-setup"))
     implementation(project(":integrations-http"))
     // The modes: the catalog that finds them, and every mode settings.gradle.kts found under modes/, by the same
     // listing, so a mode ships in the jar the moment its folder is there (modes/README.md).
@@ -110,6 +129,13 @@ dependencies {
     testImplementation(libs.ktor.server.test.host) {
         exclude(group = "io.ktor", module = "ktor-client-apache5")
     }
+    testImplementation(testFixtures(project(":features-auth")))
+    testImplementation(testFixtures(project(":features-desktop")))
+    testImplementation(testFixtures(project(":features-mods")))
+    testImplementation(testFixtures(project(":features-sessions")))
+    testImplementation(testFixtures(project(":features-setup")))
+    testImplementation(testFixtures(project(":features-usage")))
+    testImplementation(testFixtures(project(":features-diagnostics")))
     testImplementation(testFixtures(project(":features-turns")))
     // TestPorts: a port a test must know before anything binds it, reserved below the ephemeral range.
     testImplementation(testFixtures(project(":core")))
@@ -149,7 +175,8 @@ tasks.named<ProcessResources>("processResources") {
         into("splice/plugin/skills/splice-mods/references")
         rename("index.ts", "contract.ts")
     }
-    from(layout.projectDirectory.file("src/main/resources/claude-code-desktop-policy/ccd-policy.json")) {
+    val desktopPolicy = "features/desktop/src/main/resources/claude-code-desktop-policy/ccd-policy.json"
+    from(rootProject.layout.projectDirectory.file(desktopPolicy)) {
         into("splice/plugin/skills/splice-desktop-policy/references")
     }
 }
@@ -165,9 +192,13 @@ val applicationIdentity = tasks.register<splice.release.ApplicationArtifactIdent
     javaSources.from(layout.projectDirectory.dir("src/main/java"))
     source.set(identitySources.map { it.file("splice/app/ApplicationArtifactFingerprint.java") })
 }
-// Do not mark this source root builtBy: Kotlin precedes generation, just like WorkerArchiveStamp.
-sourceSets.main { java.srcDir(identitySources) }
-tasks.named("compileJava") { dependsOn(applicationIdentity) }
+// Only compileJava reads the generated stamp, as in :integrations-codemode. Kotlin precedes generation and needs only
+// the checked-in bridge; as a main source directory the stamp was compileKotlin's input too, absent on its first run
+// and present on the next, so the Gradle call after any fresh build recompiled this module.
+tasks.named<JavaCompile>("compileJava") {
+    dependsOn(applicationIdentity)
+    source(identitySources)
+}
 
 // The example topology is a main RESOURCE (src/main/resources/splice.example.toml), so it is on
 // :app:test's classpath and an input to the task by itself: touch it, the tests that read it re-run.
@@ -197,8 +228,8 @@ tasks.test {
     // happen to assert the premise today.
     environment = environment.filterKeys { it != "XDG_CONFIG_HOME" && it != "SPLICE_CONFIG" }
 
-    // THE APP TESTS RUN IN FOUR JVMs AT ONCE, each with a home of its own. They write config and Graal worker files under
-    // their home, so forks sharing one would race on those files. The wrapper java gives every JVM
+    // THE APP TESTS RUN IN FOUR JVMs AT ONCE, each with a home of its own. They write config and legacy Graal test worker
+    // files under their home, so forks sharing one would race on those files. The wrapper java gives every JVM
     // a fresh `fork-<pid>` home under build/fork-homes, and the doFirst below clears the previous run's.
     maxParallelForks = 4
     // JUnit owns each temporary tree. On macOS the system temp path alone eats most of the Unix socket limit.
@@ -263,7 +294,6 @@ val runtimeLegalTexts = run {
             }
     }
 }
-val icuLicense = repositoryRoot.file("tools/release/licenses/icu-LICENSE.txt")
 // protobuf's own LICENSE, from github.com/protocolbuffers/protobuf at tag v25.9, the release that ships protobuf-java
 // 3.25.9. The jar carries no license file, so BSD-3-Clause's attribution reaches the bundle only from here.
 val protobufLicense = repositoryRoot.file("tools/release/licenses/protobuf-LICENSE.txt")
@@ -305,11 +335,6 @@ val allowedReleaseLicenses = setOf(
     "MIT",
     "MIT License",
     "The Apache Software License, Version 2.0",
-    // Bundled GraalJS community libraries: permissive copyright/patent grant with notice retention.
-    "Universal Permissive License, Version 1.0",
-    "UPL-1.0",
-    // ICU's permissive grant requires the included copyright and third-party notices.
-    "Unicode/ICU License",
 )
 
 tasks.cyclonedxDirectBom {
@@ -396,11 +421,9 @@ val generateThirdPartyNotices = tasks.register("generateThirdPartyNotices") {
 }
 
 val generateThirdPartyLicenses = tasks.register("generateThirdPartyLicenses") {
-    val icu = icuLicense
     val protobuf = protobufLicense
     val bundle = thirdPartyLicenses
     val legalTexts = runtimeLegalTexts
-    inputs.file(icuLicense).withPathSensitivity(PathSensitivity.NONE)
     inputs.file(protobufLicense).withPathSensitivity(PathSensitivity.NONE)
     // The license texts come from the CycloneDX plugin, so its version keys the cache: read from the one catalog entry
     // the plugins block applies, never a second literal a bump could miss.
@@ -413,7 +436,6 @@ val generateThirdPartyLicenses = tasks.register("generateThirdPartyLicenses") {
             "Apache-2.0" to "Apache License 2.0",
             "MIT" to "MIT License",
             "EPL-1.0" to "Eclipse Public License 1.0",
-            "UPL-1.0" to "Universal Permissive License 1.0",
         )
         val text = buildString {
             appendLine("Third-party license texts bundled with splice")
@@ -433,11 +455,6 @@ val generateThirdPartyLicenses = tasks.register("generateThirdPartyLicenses") {
                 append(licenseText.trimEnd())
                 appendLine()
             }
-            appendLine()
-            appendLine("================================================================================")
-            appendLine("ICU license and bundled third-party notices")
-            appendLine("================================================================================")
-            appendLine(icu.asFile.readText().trimEnd())
             appendLine()
             appendLine("================================================================================")
             appendLine("com.google.protobuf:protobuf-java / LICENSE (BSD-3-Clause, protobuf v25.9)")
@@ -543,10 +560,6 @@ val verifyReleaseCompliance = tasks.register("verifyReleaseCompliance") {
             "Apache License\nVersion 2.0",
             "MIT License",
             "Eclipse Public License - v 1.0",
-            "Universal Permissive License",
-            "UNICODE LICENSE V3",
-            "ICU License - ICU 1.8.1 to ICU 57.1",
-            "Chinese/Japanese Word Break Dictionary Data",
         ).forEach { marker -> check(marker in licenseTexts) { "third-party license bundle missing $marker" } }
         // BSD-3-Clause's attribution is the whole text, notice and disclaimer included, so the bundle holds it whole.
         check(protobuf.asFile.readText().trimEnd() in licenseTexts) {
@@ -576,11 +589,11 @@ val verifyReleaseCompliance = tasks.register("verifyReleaseCompliance") {
 // probed by path, so `:app:stageRelease` builds what it stages; the "expected fat jar missing"
 // refusal stays as the floor for a dist staged against a deleted artifact.
 //
-// ONE JAR PER PLATFORM BESIDE THE JAR OF ALL FOUR (Nov 12, 2026). splice.jar holds every platform's code-mode isolate
-// and native host, about 476 MB; a platform's own jar, splice-<platform>.jar, is that jar with the other three cut out
-// (PlatformJar), about 210 MB. install.sh and `splice upgrade` take their platform's jar when the release lists one
-// and splice.jar when it does not, so a release before this one, and a platform no isolate is published for, install
-// as they did. splice.jar stays: every install up to 0.4.0 upgrades by that name.
+// ONE JAR PER PLATFORM BESIDE THE JAR OF ALL FOUR (Nov 12, 2026). splice.jar holds every platform's pinned native
+// code-mode host; a platform's own jar, splice-<platform>.jar, is that jar with the other three platforms' hosts cut
+// out (PlatformJar). install.sh and `splice upgrade` take their platform's jar when the release lists one and
+// splice.jar when it does not, so a release before this one, and a platform no host exists for, install as they did.
+// splice.jar stays: every install up to 0.4.0 upgrades by that name.
 val platformJarAssets = IsolatePlatforms.every.associateWith { "splice-$it.jar" }
 val releaseAssets = listOf("splice.jar") + platformJarAssets.values + listOf(
     "splice-launch", "install.sh", "splice-mcp-holder", "splice-mcp-front",
@@ -691,15 +704,8 @@ tasks.register("stageRelease") {
 
         val jar = releaseJar.get().asFile
         check(jar.isFile) { "release stage: expected fat jar missing at $jar" }
-        // A release carries every code-mode isolate: an install on any of those hosts starts code mode's isolate
-        // from this jar, and a jar built without them (the default for a developer's own build) cannot.
-        val missingIsolates = ZipFile(jar).use { zip ->
-            IsolatePlatforms.every.filter { zip.getEntry(IsolatePlatforms.marker(it)) == null }
-        }
-        check(missingIsolates.isEmpty()) {
-            "release stage: the fat jar holds no code-mode isolate for ${missingIsolates.joinToString()}; " +
-                "build it with -Psplice.allPlatforms=true (tools/release gives it to every build it makes)"
-        }
+        // A release carries every native code-mode host: an install on any of those hosts runs code mode from
+        // this jar, and a jar built without them (the default for a developer's own build) cannot.
         val missingNativeHosts = ZipFile(jar).use { zip ->
             IsolatePlatforms.every.filter { platform ->
                 val root = "splice/codemode/native/$platform"
@@ -708,6 +714,16 @@ tasks.register("stageRelease") {
         }
         check(missingNativeHosts.isEmpty()) {
             "release stage: the fat jar lacks a pinned native code-mode host for ${missingNativeHosts.joinToString()}"
+        }
+        val graalEntries = ZipFile(jar).use { zip ->
+            zip.entries().asSequence().map { it.name }.filter { name ->
+                name.startsWith("org/graalvm/") || name.startsWith("com/oracle/truffle/") ||
+                    name.startsWith("META-INF/resources/engine/") ||
+                    name == "META-INF/services/com.oracle.truffle.api.provider.InternalResourceProvider"
+            }.toList()
+        }
+        check(graalEntries.isEmpty()) {
+            "release stage: the fat jar carries legacy GraalJS runtime entries: ${graalEntries.take(5)}"
         }
         listOf(bom, licenses).forEach { report ->
             val file = report.get().asFile
@@ -729,12 +745,11 @@ tasks.register("stageRelease") {
                 "release stage: package version $version does not match $name's '$jarOutput'"
             }
         }
-        // A platform's jar holds its own isolate and native host and no other platform's.
+        // A platform's jar holds its own native code-mode host and no other platform's.
         platformJars.forEach { (platform, file) ->
             val held = ZipFile(file.get().asFile).use { zip ->
                 IsolatePlatforms.every.filter { other ->
-                    zip.getEntry(IsolatePlatforms.marker(other)) != null ||
-                        zip.getEntry("splice/codemode/native/$other/host.properties") != null
+                    zip.getEntry("splice/codemode/native/$other/host.properties") != null
                 }
             }
             check(held == listOf(platform)) {
@@ -744,7 +759,9 @@ tasks.register("stageRelease") {
             }
         }
 
-        val companions = seatdAssets.orNull?.let { dir ->
+        val companions = checkNotNull(seatdAssets.orNull) {
+            "release stage requires the verified runtime archives in SPLICE_SEATD_ASSETS"
+        }.let { dir ->
             val pin = JsonSlurper().parse(seatdPin.asFile) as Map<*, *>
             val platforms = pin["platforms"] as Map<*, *>
             val names = platforms.values.map { (it as Map<*, *>)["asset"] as String }.toSortedSet()
@@ -754,7 +771,7 @@ tasks.register("stageRelease") {
                     "unexpected ${files.keys - names}"
             }
             names.associateWith(files::getValue)
-        }.orEmpty()
+        }
         val dist = distDir.get()
         dist.deleteRecursively()
         dist.mkdirs()
@@ -784,7 +801,7 @@ tasks.register("stageRelease") {
                 staged.toPath(),
                 PosixFilePermissions.fromString(if (asset in executable) "rwxr-xr-x" else "rw-r--r--"),
             )
-            // read in pieces: five jars of 210 to 476 MB each do not belong in the build's heap whole
+            // read in pieces: the release jars do not belong in the build's heap whole
             val sha = MessageDigest.getInstance("SHA-256")
             staged.inputStream().use { input ->
                 val piece = ByteArray(1 shl 20)
@@ -800,22 +817,15 @@ tasks.register("stageRelease") {
     }
 }
 
-// A classpath test cannot catch lost service registrations in the shipped fat JAR: the Truffle
-// languages, and the SLF4J provider whose absence prints warnings on a user's terminal.
+// A classpath test cannot catch lost resources or service registrations in the shipped fat JAR: the native
+// code-mode host, the SLF4J provider whose absence prints warnings on a user's terminal, and the absence of the
+// legacy GraalJS runtime from the production jar.
 val codeModePackagedTest = tasks.register<Test>("codeModePackagedTest") {
     dependsOn(tasks.named("shadowJar"))
-    testClassesDirs = sourceSets.test.get().output.classesDirs + codeModeRuntimeTests
-    classpath = sourceSets.test.get().runtimeClasspath + codeModeRuntimeTests
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
     filter {
-        includeTestsMatching("CodeModeLanguagesTest")
-        includeTestsMatching("CodeModeRuntimeTest")
-        includeTestsMatching("CodeModeStatementStreamingTest")
-        includeTestsMatching("CodeModeStatementBoundaryTest")
-        includeTestsMatching("CodeModeStatementCompilerTest")
-        includeTestsMatching("CodeModeScopeSealTest")
-        includeTestsMatching("CodeModeSharedHostTest")
-        includeTestsMatching("CodeModeWorkerBootTest")
-        includeTestsMatching("CodeModeBridgeRuntimeTest")
+        includeTestsMatching("PackagedCodeModeTest")
         includeTestsMatching("Slf4jProviderTest")
     }
     val packagedJar = tasks.named<ShadowJar>("shadowJar").flatMap { it.archiveFile }
@@ -824,26 +834,42 @@ val codeModePackagedTest = tasks.register<Test>("codeModePackagedTest") {
         val artifact = packagedJar.get().asFile
         val digest = MessageDigest.getInstance("SHA-256").digest(artifact.readBytes())
             .joinToString("") { byte -> "%02x".format(byte) }
-        logger.lifecycle("Code-mode packaged worker SHA-256: $digest")
+        logger.lifecycle("Code-mode packaged jar SHA-256: $digest")
         systemProperty("codeMode.testClasspath", artifact.absolutePath)
+        systemProperty("codeMode.packagedJar", artifact.absolutePath)
     }
 }
-tasks.named("check") { dependsOn(codeModePackagedTest) }
+
+// The legacy GraalJS worker remains the reference implementation for qualification. Its full suite runs against the
+// non-shipping reference jar assembled from :integrations-codemode's GraalJS runtime classpath.
+val codeModeReferenceTest = tasks.register<Test>("codeModeReferenceTest") {
+    dependsOn(":integrations-codemode:shadowJar")
+    testClassesDirs = sourceSets.test.get().output.classesDirs + codeModeRuntimeTests
+    classpath = sourceSets.test.get().runtimeClasspath + codeModeRuntimeTests
+    filter {
+        includeTestsMatching("CodeModeLanguagesTest")
+        includeTestsMatching("CodeModeRuntimeTest")
+        includeTestsMatching("CodeModeSharedHostTest")
+        includeTestsMatching("CodeModeWorkerBootTest")
+        includeTestsMatching("CodeModeBridgeRuntimeTest")
+    }
+    val referenceJar = project(":integrations-codemode").layout.buildDirectory
+        .file("reference-worker/codemode-reference-worker.jar")
+    inputs.file(referenceJar)
+    doFirst {
+        systemProperty("codeMode.testClasspath", referenceJar.get().asFile.absolutePath)
+    }
+}
+tasks.named("check") { dependsOn(codeModePackagedTest, codeModeReferenceTest) }
 
 tasks.withType<ShadowJar>().configureEach {
     // Never stored in Gradle's build cache. The jar is some 200 MB and a new one for every change to any module, and it
     // is put together again from the cached classes in seconds; stored, it was most of what the cache held on disk.
     outputs.doNotCacheIf("the fat jar is rebuilt from cached classes faster than it is worth keeping") { true }
-    // JS and regex are separate Truffle languages; both registrations must survive the single-JAR build.
+    // The SLF4J provider and any other merged service registrations must survive the single-JAR build.
     mergeServiceFiles()
     filesMatching(listOf("META-INF/services/**", "META-INF/*.kotlin_module")) {
         duplicatesStrategy = DuplicatesStrategy.INCLUDE
-    }
-    // Graal's community selectors are POM-only; keep their transitive runtime JARs, not ZIP inputs.
-    dependencies {
-        exclude(dependency("org.graalvm.js:js-community:.*"))
-        exclude(dependency("org.graalvm.js:js:.*"))
-        exclude(dependency("org.graalvm.polyglot:js-community:.*"))
     }
     archiveFileName.set("app-all.jar")
     val licenseBytes = licenseFile.asFile

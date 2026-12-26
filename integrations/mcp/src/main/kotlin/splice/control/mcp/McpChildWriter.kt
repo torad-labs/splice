@@ -7,24 +7,22 @@ import splice.core.util.JsonWire
 import java.io.BufferedWriter
 import java.util.Collections
 import java.util.IdentityHashMap
-import java.util.concurrent.ScheduledFuture
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
 
 // why: 64 slots bound per-direction exchange tracking when a child stops consuming stdin.
 internal const val WRITE_QUEUE_CAPACITY = 64
 
 // why: one MiB caps encoded writes retained while a child is not consuming stdin.
-private const val MAX_QUEUED_WRITE_BYTES = 1024L * 1024L
+internal const val MAX_QUEUED_WRITE_BYTES = 1024L * 1024L
 
 // why: reverse replies share the write ceiling so they cannot wait outside its byte bound.
-private const val MAX_RETAINED_REPLY_BYTES = MAX_QUEUED_WRITE_BYTES
+internal const val MAX_RETAINED_REPLY_BYTES = MAX_QUEUED_WRITE_BYTES
 
 // why: supported Linux/macOS runtimes add one newline byte to each JSON-RPC line.
 private const val WRITE_LINE_BYTES = 1L
 
 // why: a single quarter-second wakeup recovers capacity races without retaining a timer per reverse reply.
-private const val HOSTED_REPLY_RETRY_MS = 250L
+internal const val HOSTED_REPLY_RETRY_MS = 250L
 
 private data class McpWriteAddress(val request: Long? = null, val serverRequest: Long? = null)
 
@@ -81,141 +79,6 @@ internal class McpReplacementFence(
     fun <T> whileHeld(action: McpFenceAction<T>): T? = writer.publication.whileHeld(target, action)
 
     fun reopen(): Boolean = writer.reopen(target)
-}
-
-private fun interface McpWriteTargetAcceptance {
-    operator fun invoke(target: McpWriteTarget): Boolean
-}
-
-private data class McpReverseReply(
-    val requestId: Long,
-    val target: McpWriteTarget,
-    val encoded: String,
-    val bytes: Long,
-    val budget: Duration,
-    var retrying: Boolean = false,
-)
-
-private fun interface McpReverseReplyHeld {
-    operator fun invoke(requestId: Long, target: McpWriteTarget): Boolean
-}
-
-private fun interface McpReverseReplyAttempt {
-    operator fun invoke(reply: McpReverseReply): Boolean
-}
-
-/** Holds bounded never-queued reverse responses with one coalesced wakeup, independent of writer completion races. */
-private class McpReverseReplies<L : Any>(
-    private val lock: L,
-    private val held: McpReverseReplyHeld,
-    private val attempt: McpReverseReplyAttempt,
-    private val failures: McpWriteFailures,
-) {
-    private val replies = LinkedHashMap<Long, McpReverseReply>()
-    private var retainedBytes = 0L
-    private var wakeup: ScheduledFuture<*>? = null
-
-    fun retain(reply: McpReverseReply): Boolean = synchronized(lock) {
-        val byteRoom = reply.bytes <= MAX_RETAINED_REPLY_BYTES &&
-            retainedBytes <= MAX_RETAINED_REPLY_BYTES - reply.bytes
-        when {
-            !held(reply.requestId, reply.target) -> false
-            replies.containsKey(reply.requestId) -> false
-            !byteRoom -> false
-            else -> {
-                replies[reply.requestId] = reply
-                retainedBytes += reply.bytes
-                scheduleRetry()
-                true
-            }
-        }
-    }
-
-    fun retry() {
-        val reply = synchronized(lock) {
-            replies.values.firstOrNull { !it.retrying && held(it.requestId, it.target) }?.also { it.retrying = true }
-        } ?: return
-        val queued = attempt(reply)
-        synchronized(lock) {
-            val retained = replies[reply.requestId]
-            if (retained === reply) {
-                if (queued) {
-                    replies.remove(reply.requestId)
-                    retainedBytes -= reply.bytes
-                } else {
-                    retained.retrying = false
-                }
-            }
-            scheduleRetry()
-        }
-    }
-
-    private fun scheduleRetry() {
-        if (wakeup != null) return
-        if (replies.values.none { !it.retrying && held(it.requestId, it.target) }) return
-        wakeup = failures.schedule(HOSTED_REPLY_RETRY_MS.milliseconds, McpWriteExpired(::retryScheduled))
-    }
-
-    private fun retryScheduled() {
-        synchronized(lock) { wakeup = null }
-        retry()
-    }
-
-    fun close() = synchronized(lock) {
-        wakeup?.cancel(false)
-        wakeup = null
-        replies.clear()
-        retainedBytes = 0L
-    }
-
-    fun exited(target: McpWriteTarget) = synchronized(lock) {
-        replies.values.filter { it.target === target }.forEach { reply ->
-            replies.remove(reply.requestId)
-            retainedBytes -= reply.bytes
-        }
-    }
-}
-
-/** Atomically reserves retained wire bytes and the client request mapping before a write is encoded. */
-private class McpWriteAdmission<L : Any>(
-    private val lock: L,
-    private val requests: MutableMap<Long, McpWriteTarget>,
-    private val inFlight: MutableSet<McpWrite>,
-    private val accepting: McpWriteTargetAcceptance,
-) {
-    private var retainedBytes = 0L
-
-    fun reserve(
-        target: McpWriteTarget,
-        bytes: Long,
-        requestId: Long?,
-        serverRequestId: Long?,
-        observations: McpPerfInvocation? = null,
-    ): McpWrite? = synchronized(lock) {
-        val requestRoom = requestId == null || requests.size < WRITE_QUEUE_CAPACITY
-        val byteRoom = bytes <= MAX_QUEUED_WRITE_BYTES && retainedBytes <= MAX_QUEUED_WRITE_BYTES - bytes
-        val room = requestRoom && byteRoom
-        if (!accepting(target) || !room) {
-            null
-        } else {
-            McpWrite(target, bytes, requestId, serverRequestId, observations).also { delivery ->
-                requestId?.let { requests[it] = target }
-                inFlight += delivery
-                retainedBytes += bytes
-            }
-        }
-    }
-
-    /** Claims one terminal result while holding the same accounting lock that owns its retained bytes. */
-    fun claimTerminal(delivery: McpWrite): Boolean = synchronized(lock) {
-        if (delivery.terminal) false else true.also { delivery.terminal = true }
-    }
-
-    /** The caller holds [lock], so release stays atomic with terminal request cleanup. */
-    fun release(delivery: McpWrite) {
-        inFlight.remove(delivery)
-        retainedBytes -= delivery.bytes
-    }
 }
 
 /** Bounded writes and their accounting share one generation fence, so retirement cannot strand a pending call. */
@@ -359,6 +222,11 @@ internal class McpChildWriter(
 
     suspend fun notify(msg: JsonObject, expected: Process? = null, budget: Duration): Boolean =
         submit(msg, McpWriteAddress(), expected, budget)?.completed?.await() ?: false
+
+    /** Queues a notification without waiting for the child to read it; false when it was refused unsent. An accepted
+     *  one either reaches the child or fails this whole generation. */
+    fun post(msg: JsonObject, expected: Process, budget: Duration): Boolean =
+        submit(msg, McpWriteAddress(), expected, budget) != null
 
     /** A known unqueued reply stays retained for this exact live generation until a later stdin slot accepts it. */
     fun reply(msg: JsonObject, requestId: Long, child: Process, budget: Duration): Boolean {

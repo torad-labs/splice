@@ -8,8 +8,6 @@ import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.function.ThrowingSupplier
-import splice.app.cli.status.LocalRuntimeReach
-import splice.app.provider.local.LocalProbeInputs
 import splice.core.topology.AuthConfig
 import splice.core.topology.ClaudeWrapperConfig
 import splice.core.topology.Dialect
@@ -17,6 +15,12 @@ import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.LogSink
+import splice.diagnostics.probe.LocalProbeInputs
+import splice.diagnostics.probe.LocalRuntimeReach
+import splice.diagnostics.probe.LocalRuntimeWatch
+import splice.diagnostics.probe.LocalWindowRefresh
+import splice.diagnostics.testing.checkNow
+import splice.diagnostics.testing.watchJob
 import splice.upstream.transport.LocalHttp
 import splice.upstream.transport.LocalHttpReply
 import java.time.Duration
@@ -44,8 +48,8 @@ class LocalRuntimeWatchTest {
     )
 
     private val topology = Topology(
-        providers = mapOf("bonsai-rt" to local(8099), "glml-rt" to local(8101)),
-        heads = linkedMapOf("bonsai" to head("bonsai-rt", 3108), "glml53" to head("glml-rt", 3111)),
+        providers = mapOf("boreal-rt" to local(8099), "glml-rt" to local(8101)),
+        heads = linkedMapOf("boreal" to head("boreal-rt", 3108), "glml53" to head("glml-rt", 3111)),
     )
 
     private fun watch(http: LocalHttp) = LocalRuntimeWatch(
@@ -62,22 +66,22 @@ class LocalRuntimeWatchTest {
     @Test
     fun `a probe's answer is held, naming the silent runtime and not the one that answers`() {
         val watch = watch { _, url, _ -> LocalHttpReply(200, "{}").takeIf { url.contains(":8101") } }
-        watch.tick()
-        assertEquals(mapOf("bonsai" to ":8099"), watch.notAnswering())
+        watch.checkNow()
+        assertEquals(mapOf("boreal" to ":8099"), watch.notAnswering())
     }
 
     @Test
     fun `a runtime coming back is dropped at the next probe, and both changes are logged once`() {
         val up = AtomicBoolean(false)
         val watch = watch { _, _, _ -> LocalHttpReply(200, "{}").takeIf { up.get() } }
-        watch.tick()
-        watch.tick()
-        assertEquals(setOf("bonsai", "glml53"), watch.notAnswering().keys)
+        watch.checkNow()
+        watch.checkNow()
+        assertEquals(setOf("boreal", "glml53"), watch.notAnswering().keys)
         up.set(true)
-        watch.tick()
+        watch.checkNow()
         assertEquals(emptyMap<String, String>(), watch.notAnswering())
         assertEquals(1, logged.count { it.contains("runtime not answering on :8099") }, logged.toString())
-        assertEquals(1, logged.count { it.contains("bonsai") && it.contains("answering again") }, logged.toString())
+        assertEquals(1, logged.count { it.contains("boreal") && it.contains("answering again") }, logged.toString())
     }
 
     @Test
@@ -87,7 +91,7 @@ class LocalRuntimeWatchTest {
             wedged.await(WEDGE_S, TimeUnit.SECONDS)
             null
         }
-        val probing = thread { watch.tick() }
+        val probing = thread { watch.checkNow() }
         try {
             val bound = Duration.ofMillis(READ_BOUND_MS)
             val read = assertTimeoutPreemptively(bound, ThrowingSupplier { watch.notAnswering() })
@@ -101,9 +105,9 @@ class LocalRuntimeWatchTest {
     @Test
     fun `a watch that dies stops claiming what it can no longer measure, and says so`() {
         val watch = watch { _, _, _ -> null }
-        watch.tick()
-        assertEquals(setOf("bonsai", "glml53"), watch.notAnswering().keys)
-        watch.supervise(CompletableDeferred<Unit>().also { it.completeExceptionally(IllegalStateException("boom")) })
+        watch.checkNow()
+        assertEquals(setOf("boreal", "glml53"), watch.notAnswering().keys)
+        watch.watchJob(CompletableDeferred<Unit>().also { it.completeExceptionally(IllegalStateException("boom")) })
         assertEquals(emptyMap<String, String>(), watch.notAnswering())
         assertTrue(logged.any { it.contains("DIED") }, logged.toString())
     }
@@ -116,8 +120,8 @@ class LocalRuntimeWatchTest {
             local = true,
         )
         val mixed = Topology(
-            providers = mapOf("bonsai-rt" to local(8099), "remote-rt" to remoteProvider),
-            heads = linkedMapOf("bonsai" to head("bonsai-rt", 3108), "remote" to head("remote-rt", 3112)),
+            providers = mapOf("boreal-rt" to local(8099), "remote-rt" to remoteProvider),
+            heads = linkedMapOf("boreal" to head("boreal-rt", 3108), "remote" to head("remote-rt", 3112)),
         )
         val probeInputs = LocalProbeInputs(
             LocalHttp { method, url, _ ->
@@ -132,8 +136,10 @@ class LocalRuntimeWatchTest {
         return LocalRuntimeWatch(
             topology = mixed,
             log = LogSink { logged += it },
-            windows = LocalWindowRefresh { _, head, provider ->
-                probeInputs.check(provider, "secret", provider.catalogFor(head))
+            // Both the head (`remote`) and the gateway's provider (`remote-rt`) refresh against the same runtime;
+            // the tick's LocalProbeRound asks the endpoint once for both.
+            windows = LocalWindowRefresh { _, selection, provider, round ->
+                probeInputs.check(provider, "secret", provider.catalogFor(selection), round = round)
             },
             reach = LocalRuntimeReach(
                 http = LocalHttp { _, url, _ ->
@@ -151,7 +157,8 @@ class LocalRuntimeWatchTest {
         val refreshUrls = Collections.synchronizedList(mutableListOf<String>())
         val watch = remoteWatch(reachUrls, refreshUrls)
 
-        watch.tick()
+        watch.checkNow()
+        // One probe of the runtime answers for the head and the gateway's provider of it.
         assertEquals(1, reachUrls.count { it.contains("gateway.example.invalid") })
         assertEquals(
             listOf(
@@ -164,11 +171,11 @@ class LocalRuntimeWatchTest {
         )
 
         refreshUrls.clear()
-        repeat(REMOTE_SKIP_TICKS) { watch.tick() }
+        repeat(REMOTE_SKIP_TICKS) { watch.checkNow() }
         assertEquals(1, reachUrls.count { it.contains("gateway.example.invalid") })
         assertEquals(emptyList<String>(), refreshUrls.filter { it.contains("gateway.example.invalid") })
 
-        watch.tick()
+        watch.checkNow()
         assertEquals(2, reachUrls.count { it.contains("gateway.example.invalid") })
         assertEquals(
             listOf("GET https://gateway.example.invalid/props"),

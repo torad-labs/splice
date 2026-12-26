@@ -9,11 +9,12 @@ import splice.accounts.availability.AccountAvailabilityJson
 import splice.app.control.ControlAuth
 import splice.app.control.ManagedHead
 import splice.app.control.controlServerFor
+import splice.app.control.fixture
 import splice.app.desktop.DaemonDesktop
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.daemonclient.ControlPlaneClient
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 
 /** A disposable control listener sharing the same runtime as the synthetic gateway turn. */
 internal class GatewayAccountsHttp(
@@ -25,7 +26,7 @@ internal class GatewayAccountsHttp(
     private val control = controlServerFor(0, heads, ConfigService(paths), ControlAuth(key, log = {}))
 
     init {
-        control.ports.desktop = desktop
+        control.fixture.desktop = desktop
     }
 
     suspend fun start() = control.start()

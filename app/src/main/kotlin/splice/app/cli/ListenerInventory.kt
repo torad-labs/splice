@@ -8,20 +8,14 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.app.daemon.CONFIG_REFUSED_EXIT
+import splice.app.daemon.ConfigPreflight
 import splice.core.listen.LISTEN_FDNAMES
 import splice.core.listen.ListenerNames
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
-import splice.core.util.SafeFailureText
-import splice.core.util.TopologyRefusal
 import splice.daemonclient.DaemonSettings
 import splice.http.listen.DescriptorAdoption
-import splice.topology.BootSettings
-import splice.topology.ConfigFindings
-import splice.topology.ConfigRead
-import splice.topology.RetiredSettings
-import splice.topology.TopologyLoader
-import java.nio.file.Files
 
 /** Every address splice listens on is loopback; a socket manager binds exactly this and nothing wider. */
 private const val LISTEN_BIND = "127.0.0.1"
@@ -38,30 +32,13 @@ internal class ListenerInventory(
 
     /** 0 with the JSON on stdout; [CONFIG_REFUSED_EXIT] with the findings on stderr when boot would refuse. */
     fun print(): Int {
-        val path = TopologyLoader.configPath(env)
-        val text = if (!Files.exists(path)) {
-            null
-        } else {
-            try {
-                Files.readString(path)
-            } catch (failure: java.io.IOException) {
-                errors.line("splice: splice.toml cannot be read: ${SafeFailureText.render(failure)}")
-                return CONFIG_REFUSED_EXIT
-            }
+        val inspected = ConfigPreflight(env).inspect()
+        inspected.refusal?.let { refusal ->
+            errors.line("splice: $refusal")
+            return CONFIG_REFUSED_EXIT
         }
-        val topology = if (text == null) {
-            null
-        } else {
-            val dir = path.toAbsolutePath().parent ?: path
-            val beside = BootSettings(retired = RetiredSettings(env))
-            when (val read = ConfigFindings.read(text, dir, configDir = dir, beside = beside)) {
-                is ConfigRead.Ready -> read.topology
-                is ConfigRead.Refused -> {
-                    errors.line("splice: ${SafeFailureText.render(TopologyRefusal(read.findings))}")
-                    return CONFIG_REFUSED_EXIT
-                }
-            }
-        }
+        inspected.sayOff(errors)
+        val topology = inspected.topology
         val control = DaemonSettings(errors).controlPort(topology, env)
         out.line(
             buildJsonObject {

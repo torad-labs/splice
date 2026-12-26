@@ -23,14 +23,14 @@ import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.head.Head
 import splice.core.head.HeadHealth
 import splice.diagnostics.logs.HeadLogSource
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.usage.economics.EconomicsBytes
 import splice.usage.economics.EconomicsCost
 import splice.usage.economics.EconomicsRead
@@ -226,7 +226,7 @@ class WebuiContractTest {
         val payload = api("/api/claude-head")
         assertFields(
             payload,
-            listOf("mode", "shim_path"),
+            listOf("mode", "shim_path", "real_path", "settings_problem"),
             "ClaudeHeadPayload",
         )
         // The one VALUE this wall pins, because a name check could not have caught it: the webui's

@@ -1,6 +1,6 @@
 // NEW: Oct 13, 2026 (gaps 461/462) — the words Models' in-place fields offer, served beside the topology they edit, so no
 // control's options are typed by hand in the page: the sign-in kinds splice knows, the items a command can share with
-// Claude Code, and each quirk with its kind, its words and the dialects that read it.
+// Claude Code, and each quirk with its kind, its words and which dialects and credentials read it.
 package splice.configuration.topology
 
 import kotlinx.serialization.descriptors.PrimitiveKind
@@ -71,5 +71,7 @@ internal class TopologyVocab {
             out.putJsonArray("words") { for (w in 0 until field.elementsCount) add(field.getElementName(w)) }
         }
         out.putJsonArray("dialects") { readers.forEach { add(DialectWires.name(it)) } }
+        val excluded = QuirkReaders.excludedAuthKinds(name)
+        if (excluded.isNotEmpty()) out.putJsonArray("excluded_auth_kinds") { excluded.forEach { add(it) } }
     }
 }

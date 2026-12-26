@@ -1,12 +1,12 @@
 // NEW: desktop-policy-console. The control plane's routes for Claude Desktop's policy, behind the management key:
 //
-//   GET   /api/desktop/policy   the policy as Settings draws it (DesktopPolicyRouteOps.snapshot): each key the console
+//   GET   /api/desktop/policy   the policy as Settings draws it (DesktopPolicySettings.snapshot): each key the console
 //                               sets, in its group, with splice's default, the value Desktop is given and the
 //                               console's own; the keys splice holds itself; and whether Desktop has yet to read the
 //                               last change, which it does only at launch
 //   PATCH /api/desktop/policy   {"<key>": value | null, ...}: each value kept in the console's overrides, each null put
-//                               back to the default, then given to every Desktop on the door at once. Any key the
-//                               console does not set, or a value not of its kind, refuses the whole body with 400
+//                               back to the default. Name rejected keys alongside the applied ones. If none
+//                               are valid, return 400 without writing or publishing anything.
 //
 // One change at a time: the overrides file is read, changed, written and published under one lock, off the request
 // thread. No answer is kept by a cache.
@@ -20,16 +20,16 @@ import io.ktor.server.response.respondText
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.app.desktop.setup.DesktopPolicyTarget
-import splice.app.desktop.setup.PolicyOverridesRead
-import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
+import splice.desktop.setup.DesktopPolicySettings
+import splice.desktop.setup.DesktopPolicyTarget
+import splice.desktop.setup.PolicyOverridesRead
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.IOException
 
@@ -39,7 +39,7 @@ internal fun interface PolicyTargetSource {
 }
 
 internal class DesktopPolicyRoutes(private val target: PolicyTargetSource) {
-    private val ops = DesktopPolicyRouteOps()
+    private val settings = DesktopPolicySettings()
     private val mutation = Mutex()
     private val io = ProcessDispatchers().io()
 
@@ -51,47 +51,61 @@ internal class DesktopPolicyRoutes(private val target: PolicyTargetSource) {
 
     suspend fun patch(call: ApplicationCall) {
         val desktop = target() ?: return reply(call, HttpStatusCode.ServiceUnavailable, refused(POLICY_NOT_WIRED))
-        val body = JsonScalars.objectOrNull(Json, call.receiveText())
+        val patch = settings.patch(call.receiveText())
             ?: return reply(call, HttpStatusCode.BadRequest, refused("expected a JSON object of policy keys"))
-        when (val patch = ops.parse(body)) {
-            is PolicyPatch.Refused -> {
-                val keys = JsonObject(patch.keys.mapValues { JsonPrimitive(it.value) })
-                reply(call, HttpStatusCode.BadRequest, JsonObject(refused(patch.why) + ("keys" to keys)))
-            }
-            is PolicyPatch.Changes -> {
-                val answer = mutation.withLock { withContext(io) { changed(desktop, patch) } }
-                reply(call, answer.status, answer.body)
-            }
+        patch.refusal()?.let { why ->
+            val keys = JsonObject(patch.refused.mapValues { JsonPrimitive(it.value) })
+            return reply(call, HttpStatusCode.BadRequest, JsonObject(refused(why) + ("keys" to keys)))
         }
+        val answer = mutation.withLock { withContext(io) { changed(desktop, patch) } }
+        reply(call, answer.status, answer.body)
     }
 
     /** [patch] kept and published, answered with the policy after it; or refused with nothing changed. */
-    private suspend fun changed(desktop: DesktopPolicyTarget, patch: PolicyPatch.Changes): Answer {
+    private suspend fun changed(
+        desktop: DesktopPolicyTarget,
+        patch: DesktopPolicySettings.Edits,
+    ): Answer {
         val store = desktop.policyLayers.overrides
         return when (val read = store?.read()) {
             null -> Answer(HttpStatusCode.ServiceUnavailable, refused(POLICY_NOT_WIRED))
             is PolicyOverridesRead.Unreadable -> Answer(HttpStatusCode.Conflict, refused(read.why + UNREADABLE_FIX))
-            is PolicyOverridesRead.Held -> saved(desktop, ops.changed(read.values, patch), patch.reset)
+            is PolicyOverridesRead.Held -> saved(desktop, patch.applyTo(read.values), patch)
         }
     }
 
-    /** [values] written as the console's overrides and given to Desktop, [reset] put back to the default. */
-    private suspend fun saved(desktop: DesktopPolicyTarget, values: JsonObject, reset: Set<String>): Answer {
+    /** Save and publish only the accepted changes, including explicit resets. */
+    private suspend fun saved(
+        desktop: DesktopPolicyTarget,
+        values: JsonObject,
+        patch: DesktopPolicySettings.Edits,
+    ): Answer {
         try {
             desktop.policyLayers.overrides?.write(values)
         } catch (failure: IOException) {
             val why = "the Desktop policy was not saved: ${SafeFailureText.render(failure)}"
             return Answer(HttpStatusCode.InternalServerError, refused(why))
         }
-        val published = desktop.publishPolicy(reset)
+        val published = try {
+            desktop.publishPolicy(patch.reset)
+        } catch (failure: IOException) {
+            val why = "the policy is saved, but Claude Desktop was not given it: ${SafeFailureText.render(failure)}; " +
+                "splice tries again the next time it publishes the configuration"
+            return Answer(HttpStatusCode.InternalServerError, refused(why))
+        }
         val restart = (published ?: 0) > 0 || desktop.restartPending() == true
         val count = published?.let(::JsonPrimitive) ?: JsonNull
-        return Answer(HttpStatusCode.OK, JsonObject(snapshot(desktop, restart) + ("published" to count)))
+        val result = buildJsonObject {
+            put("published", count)
+            put("applied", JsonArray(patch.applied.map(::JsonPrimitive)))
+            if (patch.refused.isNotEmpty()) put("keys", JsonObject(patch.refused.mapValues { JsonPrimitive(it.value) }))
+        }
+        return Answer(HttpStatusCode.OK, JsonObject(snapshot(desktop, restart) + result))
     }
 
     private suspend fun snapshot(desktop: DesktopPolicyTarget, restart: Boolean): JsonObject {
         val read = desktop.policyLayers.overrides?.read() ?: PolicyOverridesRead.Held(JsonObject(emptyMap()), listOf())
-        return ops.snapshot(desktop.policyLayers, read, restart, desktop.gatewayModels())
+        return settings.snapshot(desktop.policyLayers, read, restart, desktop.gatewayModels())
     }
 
     /** A status and the body it is answered with. */

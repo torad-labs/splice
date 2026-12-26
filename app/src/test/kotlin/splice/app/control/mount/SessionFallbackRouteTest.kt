@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.control.ConsolePorts
+import splice.app.control.FixturePorts
 import splice.app.control.HeadSources
 import splice.app.control.ManagedHead
 import splice.app.control.StatuslineContext
@@ -113,7 +113,7 @@ class SessionFallbackRouteTest {
 
     private fun route(tmp: Path, registry: SessionSource = sessions): SessionFallbackRoute {
         val store = SessionFallbackStore(tmp.resolve(SESSION_FALLBACKS_FILE))
-        val ports = ConsolePorts().apply { sessionFallbacks = store }
+        val ports = FixturePorts().apply { sessionFallbacks = store }
         return SessionFallbackRoute(registry, mapOf("claude" to claudeHead()), ports)
     }
 

@@ -1,8 +1,6 @@
 // V4-179: the one tool_result image renderer, pinned on its own — the ordinary walk and the code-mode
 // bridge both read it, so its ORDER (image message, then the unsupported-source marker, then the floor
-// marker) and its per-image DISPOSITIONS are the contract, not an implementation detail. The png
-// builder is the same one ResponsesImageFloorTest carries; it stays duplicated on purpose (test source
-// sets do not share).
+// marker) and the per-image dispositions are the public contract.
 package splice.dialect.responses.request
 
 import kotlinx.serialization.json.jsonArray
@@ -16,15 +14,26 @@ import splice.core.parse.AnthropicParse
 import splice.core.wire.ToolResultBlock
 import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesQuirks
-import java.util.Base64
 
 class ResponsesToolResultMediaTest {
+
+    @Test
+    fun `a truncated image is never announced or delivered as a real tool photo`() {
+        val broken = TestResponsePhotos.partial
+        val block = toolResult(
+            """{"type":"image","source":{"type":"base64","media_type":"image/png","data":"$broken"}}""",
+        )
+        val rendered = ResponsesToolResultMedia(CODEX).followUps(block)
+        assertFalse(rendered.dispositions.single().delivered)
+        assertTrue("original file" in rendered.items.toString())
+        assertFalse("image_url" in rendered.items.toString())
+    }
 
     @Test
     fun `mixed readable, unreadable and undersized images keep the ordinary path's order`() {
         val block = toolResult(
             """{"type":"image","source":{"type":"base64","media_type":"image/png","data":"${png(8, 8)}"}},""" +
-                """{"type":"image","source":{"type":"base64","media_type":"image/png","data":""}},""" +
+                """{"type":"image","source":{"type":"binary","media_type":"image/png","data":""}},""" +
                 """{"type":"image","source":{"type":"base64","media_type":"image/png","data":"${png(1, 1)}"}}""",
         )
         val rendered = ResponsesToolResultMedia(FLOORED).followUps(block)
@@ -79,21 +88,7 @@ private val FLOORED = ResponsesQuirks(
 )
 private val CODEX = ResponsesQuirks(providerTag = "claudex", lite = ResponsesLiteQuirks())
 
-private fun png(w: Int, h: Int): String {
-    val bytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A) +
-        be32(IHDR_LEN) + "IHDR".toByteArray(Charsets.US_ASCII) + be32(w) + be32(h) +
-        byteArrayOf(PNG_BIT_DEPTH, PNG_COLOR_RGBA, 0, 0, 0)
-    return Base64.getEncoder().encodeToString(bytes)
-}
-
-private fun be32(v: Int): ByteArray =
-    byteArrayOf((v ushr BITS_24).toByte(), (v ushr BITS_16).toByte(), (v ushr BITS_8).toByte(), v.toByte())
+private fun png(w: Int, h: Int): String = TestResponsePhotos.encode("png", w, h)
 
 private const val XAI_FLOOR = 8
 private const val FLOOR_REASON = "image edge below this backend's 8px minimum"
-private const val IHDR_LEN = 13
-private const val PNG_BIT_DEPTH: Byte = 8
-private const val PNG_COLOR_RGBA: Byte = 6
-private const val BITS_8 = 8
-private const val BITS_16 = 16
-private const val BITS_24 = 24

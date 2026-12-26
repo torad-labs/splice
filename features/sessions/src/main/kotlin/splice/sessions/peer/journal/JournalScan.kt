@@ -6,6 +6,7 @@ package splice.sessions.peer.journal
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
+import splice.sessions.peer.store.DeliveryStatus
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -59,19 +60,15 @@ internal class JournalScan(private val live: Path, private val rolled: Path) {
         return PeerJournal.Counts(total, unread)
     }
 
-    /** The newest receipt that came back for the send [origMsgId], or null when none did. */
+    /** The newest receipt that came back for the send [origMsgId], or null when none did. A `held` one says only that
+     *  the end is still to come, and each receipt comes on a connection of its own, so one journaled after the end
+     *  never hides it. */
     fun receiptFor(origMsgId: String): PeerJournal.Receipt? {
-        var newest = 0L
-        var found: PeerJournal.Receipt? = null
+        val found = TreeMap<Long, PeerJournal.Receipt>()
         for (file in listOf(live, rolled)) {
-            each(file) { seq, record ->
-                if (seq > newest && matches(record, origMsgId)) {
-                    newest = seq
-                    found = receiptOf(record)
-                }
-            }
+            each(file) { seq, record -> if (matches(record, origMsgId)) found[seq] = receiptOf(record) }
         }
-        return found
+        return found.values.lastOrNull { it.status != DeliveryStatus.HELD.wire } ?: found.values.lastOrNull()
     }
 
     /** The highest seq on disk, or 0 when the journal is empty. */

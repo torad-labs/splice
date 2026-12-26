@@ -3,6 +3,7 @@ package splice.codemode.nativehost.grpc
 import com.google.protobuf.DynamicMessage
 import io.opentelemetry.context.Context
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -94,7 +95,7 @@ internal class NativeGrpcDelegates(
         }
     }
 
-    fun answer(frame: JsonObject) = completions.answer(frame)
+    fun answer(frame: JsonObject): Job? = completions.answer(frame)
 
     fun reject(
         session: NativeGrpcSession,
@@ -141,6 +142,6 @@ internal class NativeGrpcDelegates(
 
 internal interface NativeGrpcDelegateSink {
     fun emit(frame: JsonObject)
-    fun failed(session: NativeGrpcSession, error: Throwable)
+    fun invalidate(session: NativeGrpcSession, error: Throwable)
     fun settled(session: NativeGrpcSession, cell: String, id: String)
 }

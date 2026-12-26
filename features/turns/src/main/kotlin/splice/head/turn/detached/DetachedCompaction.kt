@@ -11,8 +11,8 @@ import kotlinx.coroutines.launch
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.head.compaction.CompactionReplay
-import splice.head.compaction.HeldReply
+import splice.head.compact.CompactionReplay
+import splice.head.compact.HeldReply
 import splice.head.turn.SealedDrive
 import splice.head.turn.TurnDrive
 import splice.head.turn.TurnInputs
@@ -98,9 +98,10 @@ internal class DetachedCompaction(
     /** The non-stream sibling of [launch], for every collect turn with a session (a compaction or not): a collect turn
      *  has no frames to record, so the drive settles its COLLECTED reply into [hold] under [key]'s answer ledger. A
      *  cleanly ended drive whose client left keeps it for the re-send; a delivered or failed one is told only to the
-     *  re-sends already waiting, a failure with its own status. The nesting mirrors [launch] exactly: the slot and the
+     *  re-sends already waiting, a failure with its own status. The nesting mirrors [launch]: the slot and the
      *  hold settle whichever way the drive ends, an abandoned launch or a cancelled drive settles null, and a crash
-     *  reports through the same safe handler. */
+     *  reports through the same safe handler. A drive whose client left also writes its perf row here, because the call
+     *  that would have written it after the delivery is over. */
     @OptIn(DelicateCoroutinesApi::class)
     fun launchCollected(
         drive: TurnDrive,
@@ -132,6 +133,7 @@ internal class DetachedCompaction(
                             Cancellables.withCleanup({
                                 kept = keepRecording(drive, completed)
                                 replay.answers.finish(key, hold, answer, keep = kept)
+                                if (drive.channel.detached.get()) drive.collectPerf.publish(drive)
                             }) {
                                 Cancellables.withCleanup({ drive.channel.flushQuietly() }) {
                                     Cancellables.withCleanup({ completed = true }) {

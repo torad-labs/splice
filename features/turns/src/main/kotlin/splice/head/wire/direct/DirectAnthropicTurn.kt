@@ -8,13 +8,13 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.respond
 import kotlinx.coroutines.CancellationException
-import splice.core.failure.FailureCause
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import splice.core.failure.HeadVoice
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelTierSuffix
 import splice.core.model.UsageSizing
-import splice.core.turn.Usage
-import splice.core.turn.UsageField
 import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.head.ClientWindowWitness
@@ -25,24 +25,12 @@ import splice.head.wire.SseEmitterFactory
 import splice.head.wire.TurnTerminal
 import splice.head.wire.TurnWiring
 import splice.head.wire.UsagePayloadBuilder
+import splice.http.ClientConnectionClose
 import splice.http.JsonReply
+import splice.http.SseFraming
 import splice.http.SseResponse
-import splice.upstream.sse.WireSink
 import java.io.IOException
 import java.io.Writer
-
-/** Terminal outcome of a turn driven directly into a [WireSink]. */
-public data class DirectTurnOutcome(
-    val hasToolUse: Boolean = false,
-    val incomplete: Boolean = false,
-    val usage: Usage = Usage(reported = UsageField.entries.toSet()),
-    val error: FailureCause? = null,
-)
-
-/** One turn driver emitting blocks into [sink] and returning its terminal outcome. */
-public fun interface DirectTurnDrive {
-    public suspend operator fun invoke(sink: WireSink): DirectTurnOutcome
-}
 
 /** Serves an Anthropic streaming or collected Messages turn via [SseEmitter] / [CollectingTerminal]. */
 public class DirectAnthropicTurn(
@@ -63,7 +51,7 @@ public class DirectAnthropicTurn(
         drive: DirectTurnDrive,
     ) {
         val usagePayload = wiring.usagePayloadBuilder(model, sizing(call, model, turn))
-        val replyModel = turn.asked?.let(ModelTierSuffix::strip) ?: model
+        val replyModel = turn.read.asked?.let(ModelTierSuffix::strip) ?: model
         if (stream) {
             serveStream(call, replyModel, usagePayload, drive)
         } else {
@@ -84,7 +72,20 @@ public class DirectAnthropicTurn(
         usagePayload: UsagePayloadBuilder,
         drive: DirectTurnDrive,
     ) {
-        val response = SseResponse { out -> writeStream(out, model, usagePayload, drive) }
+        val response = SseResponse { out ->
+            coroutineScope {
+                // A quiet ACP prompt has no next write on which to discover a lost reader.
+                val disconnect = launch {
+                    ClientConnectionClose.await(call)
+                    this@coroutineScope.cancel("Desktop client disconnected")
+                }
+                try {
+                    writeStream(out, model, usagePayload, drive)
+                } finally {
+                    disconnect.cancel()
+                }
+            }
+        }
         call.respond(response)
     }
 
@@ -105,6 +106,9 @@ public class DirectAnthropicTurn(
             voice = voice.anyTurn,
         )
         try {
+            // Flush the pending HTTP response before ACP startup or a slow first token can hit Netty’s
+            // write deadline. An SSE comment opens the transport without starting a model message.
+            write(SseFraming.PING_COMMENT)
             finish(emitter, drive(emitter))
         } catch (cancelled: CancellationException) {
             emitter.abandon()

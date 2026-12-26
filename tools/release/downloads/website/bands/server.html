@@ -1,15 +1,53 @@
-<section class="pg-band" id="server" aria-labelledby="sv-h">
-<div class="pg-in pg-split pg-words" data-reveal>
-<div class="pg-head"><h2 class="pg-h2" id="sv-h">Run splice for your team</h2><p class="pg-line">Run splice on one machine and give each person their own key. Their Claude Code, or any app that takes an API key and a base URL, connects with it. You set it up, start it and stop it from the Server page in the console.</p></div>
+<section class="pg-band sv-band" id="server" aria-labelledby="sv-h" data-tone="sunk">
+<div class="pg-in sv-in" data-reveal>
+<div class="pg-head sv-head">
+<h2 class="pg-h2" id="sv-h" data-rise style="--i:1">Give each developer their own key</h2>
+<p class="pg-line" data-rise style="--i:2">Your server forwards each prompt to a model you host or a provider you connect with an API key. Personal subscriptions can’t serve a team. Set each developer’s models, budget and access period.</p>
+</div>
+<p class="sv-eg">Example accounts, budgets and activity</p>
+<ul class="sv-cards" data-stagger>
+<li class="sv-card">
+<div class="sv-fig" aria-hidden="true">
+<span class="sv-row"><b>ana</b><span class="sv-st sv-live">Active</span></span>
+<span class="sv-row"><b>ben</b><span class="sv-st sv-live">Active</span></span>
+<span class="sv-row sv-off"><b>ci-runner</b><span class="sv-st sv-bad">Revoked</span></span>
+</div>
+<h3>Revoke access in one place</h3><p>Create and revoke keys on the Server page of the console. A revoked key stops working on its next request.</p>
+</li>
+<li class="sv-card">
+<div class="sv-fig" aria-hidden="true">
+<span class="sv-meter"><span class="sv-ml"><b>Frontend team</b><i>monthly, stops at $400</i></span><span class="sv-bar"><b style="--w:72%"></b></span><span class="sv-mv">$286</span></span>
+<span class="sv-meter"><span class="sv-ml"><b>ben</b><i>daily, warns at $15</i></span><span class="sv-bar sv-over"><b style="--w:100%"></b></span><span class="sv-mv">$15.40 <em>Warning</em></span></span>
+</div>
+<h3>Limits and budgets</h3><p>Set daily or monthly budgets for individuals and teams. Choose whether to warn at the limit or stop further use.</p>
+</li>
+<li class="sv-card">
+<div class="sv-fig sv-sso" aria-hidden="true">
+<span class="sv-chips"><span>Google</span><span>Okta</span><span>Entra ID</span><span>OpenID Connect</span></span>
+<span class="sv-arrow">&darr;</span>
+<span class="sv-key"><b>Laptop</b><i>gets a key of its own</i></span>
+</div>
+<h3>Sign in with your company account</h3><p>People can sign in through Google, Okta, Entra ID or another OpenID Connect provider, and their laptop gets a key of its own.</p>
+</li>
+<li class="sv-card">
+<div class="sv-fig sv-log" aria-hidden="true">
+<span class="sv-line"><time>09:12</time><b>Key created</b><i>ana</i></span>
+<span class="sv-line"><time>09:40</time><b>Limit changed</b><i>frontend</i></span>
+<span class="sv-line"><time>10:03</time><b>Key revoked</b><i>ci-runner</i></span>
+</div>
+<h3>Review access changes</h3><p>Every key made or revoked and every limit changed goes into an audit log you can read on the Server page.</p>
+</li>
+</ul>
+<div class="sv-hosting">
+<div>
+<h3>Hosting Splice for your team</h3>
+<p class="pg-line">Connect the models you want to offer. Your team gets one server address, and each developer signs in with their own key.</p>
+<a class="fr-link" href="https://github.com/torad-labs/splice/blob/main/docs/wiki/team-server-mode.md">Team server guide</a>
+</div>
 <aside class="sv-warn" role="note" aria-labelledby="sv-warn-h">
 <p class="sv-warn-h" id="sv-warn-h">On a hosted server, use API keys, not subscriptions</p>
 <p>If you run splice server in a data center, on AWS or on any other hosted machine, use API keys, not Claude, ChatGPT or Gemini subscriptions. Using subscriptions from data-center servers can get your accounts banned, and Torad is not responsible for what happens to your account.</p>
 </aside>
-<ul class="pg-cards" data-cols="4">
-<li class="pg-card" style="--c:var(--claude)"><h3>A key for each person</h3><p>Make and revoke keys on the Server page. A revoked key stops working on its next request.</p></li>
-<li class="pg-card" style="--c:var(--gpt)"><h3>Limits and budgets</h3><p>Cap how much each person can use, and set daily or monthly dollar budgets for a person or a team that stop them or only warn.</p></li>
-<li class="pg-card" style="--c:var(--grok)"><h3>Sign in with your company account</h3><p>People can sign in through Google, Okta, Entra ID or another OpenID Connect provider, and their laptop gets a key of its own.</p></li>
-<li class="pg-card" style="--c:var(--muse)"><h3>A log of every admin action</h3><p>Every key made or revoked and every limit changed goes into an audit log you can read on the Server page.</p></li>
-</ul>
+</div>
 </div>
 </section>

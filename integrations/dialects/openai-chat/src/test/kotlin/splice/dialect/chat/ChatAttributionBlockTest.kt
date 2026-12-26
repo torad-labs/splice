@@ -18,8 +18,8 @@ class ChatAttributionBlockTest {
                 {"type":"text","text":"You are a Claude agent. "},{"type":"text","text":"Be terse."}],
                "messages":[{"role":"user","content":"hi"}]}""",
         ).typed
-        val built = ChatRequestBuilder(ChatQuirks(providerTag = "bonsai"))
-            .build(body, upstreamModel = "bonsai", compact = false)
+        val built = ChatRequestBuilder(ChatQuirks(providerTag = "boreal"))
+            .build(body, upstreamModel = "boreal", compact = false)
         val first = built.req.getValue("messages").jsonArray.first().jsonObject
         assertEquals("system", first.getValue("role").jsonPrimitive.content)
         return first.getValue("content").jsonPrimitive.content

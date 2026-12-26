@@ -146,13 +146,14 @@
 .srow.is-stalled { box-shadow: inset var(--focus-w) 0 0 var(--vermilion); }
 .srow.is-dim, .srow.is-dragsrc { opacity: var(--dim); }
 
-.srow-top { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
+/* a narrow column whose name would be squeezed by what follows it puts that on a line of its own */
+.srow-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); min-width: 0; }
 .srow-lamp { flex: none; display: grid; place-items: center; width: var(--lamp-hit); height: var(--lamp-hit); }
 .srow-who { flex: 1 1 50%; display: grid; gap: 0; min-width: 0; }
 .srow-nm { font-size: var(--fs-name); font-weight: var(--w-med); line-height: var(--lh-tight); overflow-wrap: anywhere; }
 .srow-st { font-family: var(--font-data); font-size: var(--fs-small); color: var(--ink-quiet); overflow-wrap: anywhere; }
 .srow.is-needs .srow-st, .srow.is-stalled .srow-st { color: var(--vermilion); }
-.srow-meta { flex: none; display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.srow-meta { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; }
 .srow-pdot { flex: none; width: var(--pdot); height: var(--pdot); border-radius: 50%; background: var(--pc, var(--ink-faint)); }
 .srow-urg { flex: none; padding: 0 var(--sp-2); border-radius: var(--r-btn); background: var(--conv-need-bg); color: var(--vermilion-text); font-family: var(--font-data); font-size: var(--fs-micro); line-height: var(--srow-chip-h); white-space: nowrap; }
 .srow-age { flex: 0 1 auto; min-width: 0; font-size: var(--fs-micro); color: var(--ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -207,6 +208,7 @@ body.is-dragging { cursor: grabbing; user-select: none; }
 .cv-peer { position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--peer-h); padding: 0 var(--sp-3); border: var(--hair) solid var(--hairline); border-radius: var(--r-btn); background: transparent; color: var(--ink-quiet); font: inherit; font-size: var(--fs-small); font-weight: var(--w-med); cursor: pointer; transition: background var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast); }
 .cv-peer:hover { background: var(--fill); color: var(--ink); }
 .cv-peer.is-cur { background: var(--tab-on); border-color: var(--conv-border-strong); color: var(--ink); }
+.cv-peer-lamp, .lede-lamp { flex: none; display: inline-flex; }
 .cv-peer .lamp { width: var(--peer-lamp); height: var(--peer-lamp); }
 .cv-peer-nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -320,6 +322,9 @@ body.is-conv .comp-wrap .comp {
   .cv-peers, .cv-steer, .cv-redir, .cv-thread, .cv-end { max-width: var(--read-w); margin-left: var(--read-lead); }
   body.is-conv .comp-wrap { left: 50%; width: var(--read-w); transform: translateX(calc(-1 * 50%)); }
   .cv-jump { left: 50%; }
+}
+@media (max-width: 100rem) {
+  :root { --q-w: 21.5rem; }
 }
 @media (max-width: 70rem) {
   body.is-conv .comp-wrap { left: var(--edge); width: var(--conv-comp-w-tab); transform: none; }

@@ -1,5 +1,9 @@
 package splice.codemode
 
+import io.opentelemetry.sdk.common.CompletableResultCode
+import io.opentelemetry.sdk.trace.data.SpanData
+import io.opentelemetry.sdk.trace.export.SpanExporter
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.buildJsonObject
@@ -259,10 +263,110 @@ class NativeCodeModeRuntimeTest {
                 failure
             }
             assertNotNull(refused)
+            assertTrue("1/1 live cells" in refused?.message.orEmpty())
             cell.terminate()
             val resumed = runtime.startSession("capacity", "text('after release');", emptySet()).advance()
             assertEquals("after release", (resumed as CodeModeStep.Completed).output)
         }
+    }
+
+    @Test
+    fun `a stale yield while a client tool runs is absorbed and preserves prefix output`() = nativeProcessTest {
+        val yielded = InitialObservationSettled()
+        NativeCodeModeRuntime(traceExporter = yielded).use { runtime ->
+            val cell = runtime.startNativeSession(
+                "stale-yield-complete",
+                "text('before-tool'); const answer = await tools.Read({key:'slow'}); text('after-tool:' + answer);",
+                setOf("Read"),
+                emptyMap(),
+                NativeCodeModeOptions(),
+            )
+            val call = (cell.advance() as CodeModeStep.Calls).calls.single()
+            yielded.whileCallbackPending(cell)
+            cell.submitResults(listOf(CodeModeResult(call.id, "tool-value")))
+            val completed = cell.observe(1) as CodeModeStep.Completed
+            assertEquals(null, completed.error)
+            assertEquals("before-tool\nafter-tool:tool-value", completed.output)
+        }
+    }
+
+    @Test
+    fun `a genuine post-callback timeout still yields with preserved prefix output`() = nativeProcessTest {
+        val yielded = InitialObservationSettled()
+        NativeCodeModeRuntime(traceExporter = yielded).use { runtime ->
+            val cell = runtime.startNativeSession(
+                "stale-yield-still-running",
+                "text('before-tool'); const answer = await tools.Read({key:'slow'}); " +
+                    "text('after-tool:' + answer); await new Promise(() => {});",
+                setOf("Read"),
+                emptyMap(),
+                NativeCodeModeOptions(),
+            )
+            val call = (cell.advance() as CodeModeStep.Calls).calls.single()
+            yielded.whileCallbackPending(cell)
+            cell.submitResults(listOf(CodeModeResult(call.id, "tool-value")))
+            val running = cell.observe(1) as CodeModeStep.Yielded
+            assertEquals(cell.cellId, running.cellId)
+            assertEquals("before-tool\nafter-tool:tool-value", running.output)
+            assertTrue((cell.terminate() as CodeModeStep.Completed).terminated)
+        }
+    }
+
+    @Test
+    fun `an explicit yield after the callback is not mistaken for an expired observation`() = nativeProcessTest {
+        NativeCodeModeRuntime().use { runtime ->
+            val cell = runtime.startSession(
+                "explicit-after-tool",
+                "text(await tools.Read({})); yield_control(); text('after-yield');",
+                setOf("Read"),
+            )
+            val call = (cell.advance() as CodeModeStep.Calls).calls.single()
+            val yielded = cell.advance(listOf(CodeModeResult(call.id, "before-yield"))) as CodeModeStep.Yielded
+            assertEquals("before-yield", yielded.output)
+            assertEquals("after-yield", (cell.advance() as CodeModeStep.Completed).output)
+        }
+    }
+
+    @Test
+    fun `an expired observation preserves typed output through a second callback`() = nativeProcessTest {
+        val settled = InitialObservationSettled()
+        NativeCodeModeRuntime(traceExporter = settled).use { runtime ->
+            val cell = runtime.startNativeSession(
+                "stale-yield-chain",
+                "image('data:image/png;base64,YQ=='); text(await tools.Read({})); text(await tools.Edit({}));",
+                setOf("Read", "Edit"),
+                emptyMap(),
+                NativeCodeModeOptions(),
+            )
+            val read = (cell.advance() as CodeModeStep.Calls).calls.single()
+            settled.whileCallbackPending(cell)
+            cell.submitResults(listOf(CodeModeResult(read.id, "one")))
+            val edit = (cell.observe(1) as CodeModeStep.Calls).calls.single()
+            assertEquals("Edit", edit.name)
+            cell.submitResults(listOf(CodeModeResult(edit.id, "two")))
+            val done = cell.observe(NATIVE_TEST_WAIT_MS) as CodeModeStep.Completed
+            assertEquals("one\ntwo", done.output)
+            assertEquals("data:image/png;base64,YQ==", done.content.first()["image_url"]?.toString()?.trim('"'))
+            assertEquals(3, done.content.size)
+        }
+    }
+
+    private class InitialObservationSettled : SpanExporter {
+        private val ready = CompletableDeferred<Unit>()
+
+        // Force the real host response after the tool is issued, not a race with first dispatch on a busy JVM.
+        suspend fun whileCallbackPending(cell: splice.upstream.codemode.NativeCodeModeCell) {
+            cell.yieldObservation()
+            ready.await()
+        }
+
+        override fun export(spans: Collection<SpanData>): CompletableResultCode {
+            if (spans.any { it.name == "code_mode.grpc.execute" }) ready.complete(Unit)
+            return CompletableResultCode.ofSuccess()
+        }
+
+        override fun flush(): CompletableResultCode = CompletableResultCode.ofSuccess()
+        override fun shutdown(): CompletableResultCode = CompletableResultCode.ofSuccess()
     }
 }
 

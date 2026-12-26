@@ -8,12 +8,14 @@ package splice.app.provider
 import kotlinx.coroutines.CoroutineScope
 import splice.app.TokenUrlRefreshCall
 import splice.app.provider.muse.MuseResponsesArm
-import splice.app.server.UpstreamPools
-import splice.core.config.StatePaths
+import splice.auth.Wired
+import splice.auth.WiredAccount
 import splice.core.topology.AuthCompatibility
 import splice.core.topology.Dialect
 import splice.core.util.LogSink
 import splice.oauth.grok.GrokRefresh
+import splice.server.pool.UpstreamPools
+import splice.storage.config.StatePaths
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -28,13 +30,14 @@ internal class ProviderAssembly(
     private val refreshCall: TokenUrlRefreshCall,
     private val museArm: MuseResponsesArm = MuseResponsesArm(statePaths, log, probeScope),
     private val claudeAccounts: ClaudeAccountWiring = ClaudeAccountWiring(statePaths, log),
-    private val claudeChanges: splice.app.auth.claude.ClaudePoolChanges = splice.app.auth.claude.ClaudePoolChanges(),
+    private val claudeChanges: splice.auth.claude.ClaudePoolChanges = splice.auth.claude.ClaudePoolChanges(),
+    codeMode: CodexCodeModeAssembly = CodexCodeModeAssembly(statePaths, probeScope, log),
 ) {
     /** gpt-speed: each Claude Code session's speed, kept across restarts, read by every ChatGPT head's turns and set by
      *  the speed hook (the daemon's one record). */
-    internal val sessionSpeeds = splice.core.speed.SessionSpeeds(statePaths.sessionSpeedsFile, log)
+    internal val sessionSpeeds = splice.storage.speed.SessionSpeeds(statePaths.sessionSpeedsFile, log)
 
-    private val kimiArm = KimiPassthroughArm(statePaths, probeScope, log)
+    private val kimiArm = KimiPassthroughArm(probeScope, log)
     private val grokRefresh = GrokRefresh(log)
     private val grokAccounts = GrokAccountWiring(probeScope, log, grokRefresh)
     private val passthroughAssembly = PassthroughAssembly()
@@ -53,11 +56,15 @@ internal class ProviderAssembly(
     internal fun claudeServingHeads(head: String): Set<String> = claudeAccounts.servingHeads(head)
     private val grokResponsesArm = GrokResponsesArm(probeScope, log, grokRefresh, statePaths, grokAccounts)
     private val apiKeyResponsesArm = ApiKeyResponsesArm(statePaths)
-    private val codexResponsesArm = CodexResponsesArm(statePaths, probeScope, log, refreshCall, sessionSpeeds)
-    internal var performance: splice.app.observability.PerfTelemetry? = null
-        set(value) { field = value; codexResponsesArm.performance = value }
+    private val codexResponsesArm = CodexResponsesArm(
+        statePaths,
+        probeScope,
+        log,
+        refreshCall,
+        sessionSpeeds,
+        codeMode = codeMode,
+    )
     internal val codeModeControls get() = codexResponsesArm.codeModeControls
-    internal val codeModeCatalogs get() = codexResponsesArm.codeModeCatalogs
     private val responsesArm = ResponsesArm(grokResponsesArm, apiKeyResponsesArm, codexResponsesArm)
     private val legacyMuseDialectLogged = AtomicBoolean()
     private val legacyMuseBaseLogged = AtomicBoolean()

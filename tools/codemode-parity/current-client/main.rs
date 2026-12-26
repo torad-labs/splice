@@ -60,7 +60,7 @@ impl CodeModeSessionDelegate for Delegate {
                     if let Some(message) = config.get("callback_error").and_then(Value::as_str) {
                         Err(message.to_string())
                     } else {
-                        Ok(config.get("callback_result").cloned().unwrap_or_else(|| invocation.input.unwrap_or_else(|| json!({}))))
+                        Ok(config.get("callback_result").cloned().unwrap_or_else(|| invocation.input.unwrap_or_else(|| json!({}))).into())
                     }
                 }
             }
@@ -201,19 +201,19 @@ impl Harness {
         let first_session = session.clone();
         let first_cell = cell.clone();
         let first = tokio::spawn(async move {
-            first_session.wait(WaitRequest { cell_id:first_cell, yield_time_ms:10_000 },None).await
+            first_session.wait(WaitRequest { cell_id:first_cell, yield_time_ms:10_000, max_output_tokens:None },None).await
         });
         tokio::time::sleep(Duration::from_millis(30)).await;
-        let overlapping = response(session.wait(WaitRequest { cell_id:cell.clone(), yield_time_ms:10_000 },None).await);
+        let overlapping = response(session.wait(WaitRequest { cell_id:cell.clone(), yield_time_ms:10_000, max_output_tokens:None },None).await);
         first.abort();
         let _ = first.await;
         let replacement_session = session.clone();
         let replacement_cell = cell.clone();
         let replacement = tokio::spawn(async move {
-            replacement_session.wait(WaitRequest { cell_id:replacement_cell, yield_time_ms:10_000 },None).await
+            replacement_session.wait(WaitRequest { cell_id:replacement_cell, yield_time_ms:10_000, max_output_tokens:None },None).await
         });
         tokio::time::sleep(Duration::from_millis(30)).await;
-        let queued_overlap = response(session.wait(WaitRequest { cell_id:cell, yield_time_ms:10_000 },None).await);
+        let queued_overlap = response(session.wait(WaitRequest { cell_id:cell, yield_time_ms:10_000, max_output_tokens:None },None).await);
         let replaced = response(replacement.await.map_err(|e|e.to_string())?);
         Ok(json!({"ok":{"overlapping":overlapping,"queued_overlap":queued_overlap,"replacement":replaced}}))
     }
@@ -294,7 +294,7 @@ impl Harness {
             "shutdown_queued" => self.shutdown_queued(step,session).await,
             "wait" => {
                 let wait = session.wait(WaitRequest {
-                    cell_id:self.cell(step), yield_time_ms:unsigned(step,"yield_time_ms").unwrap_or(10_000),
+                    cell_id:self.cell(step), yield_time_ms:unsigned(step,"yield_time_ms").unwrap_or(10_000), max_output_tokens:None,
                 },token);
                 if let Some(ms) = unsigned(step,"cancel_after_ms") {
                     match tokio::time::timeout(Duration::from_millis(ms),wait).await {
@@ -303,7 +303,7 @@ impl Harness {
                     }
                 } else { Ok(response(wait.await)) }
             }
-            "terminate" => Ok(response(session.terminate(self.cell(step)).await)),
+            "terminate" => Ok(response(session.terminate(self.cell(step).into()).await)),
             "shutdown" => Ok(response(session.shutdown().await)),
             _ => Err(format!("unknown witness op: {op}")),
         }
@@ -316,13 +316,10 @@ async fn run(input: &Value, binary: &str) -> Result<Value, String> {
         (Box::new(actual_local_provider::ProcessOwnedGrpcCodeModeSessionProvider::with_host_program(binary.into())),None)
     } else {
         let host = Host::start(binary).await?;
-        let provider = if input["provider"].as_str() == Some("channel") {
-            let channel = tonic::transport::Endpoint::from_shared(host.endpoint.clone()).map_err(|error|error.to_string())?.connect_lazy();
-            GrpcCodeModeSessionProvider::with_channel(channel)
-        } else {
-            GrpcCodeModeSessionProvider::new(host.endpoint.clone())
-        };
-        (Box::new(provider),Some(host))
+        // Codex's local host is a caller-owned transport too. Its URL transport lets go of the connection, here the
+        // host's one pair of pipes, when the last session ends.
+        let channel = tonic::transport::Endpoint::from_shared(host.endpoint.clone()).map_err(|error|error.to_string())?.connect_lazy();
+        (Box::new(GrpcCodeModeSessionProvider::with_channel(channel)),Some(host))
     };
     let mut harness = Harness {
         provider,

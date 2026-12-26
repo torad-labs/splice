@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.prompt.SystemPromptMode
-import splice.core.topology.TopologyFindings
 import splice.core.topology.gateway.HeadFallbacks
 import java.nio.file.Path
 

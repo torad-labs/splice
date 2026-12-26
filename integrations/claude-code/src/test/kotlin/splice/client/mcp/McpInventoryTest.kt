@@ -11,12 +11,22 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import splice.core.mcp.DirectoryProbe
+import splice.core.mcp.McpDisposition
+import splice.core.mcp.McpDispositioned
+import splice.core.mcp.McpGlobalPlan
+import splice.core.mcp.McpInventory
+import splice.core.mcp.McpRegistration
+import splice.core.mcp.McpSharing
+import splice.core.mcp.McpSourceKind
+import splice.core.mcp.McpSourceReader
+import splice.core.mcp.McpSourceScan
 import java.nio.file.Path
 
 class McpInventoryTest {
 
     private val canonical: Path = Path.of("/home/.claude.json")
-    private val headHome: Path = Path.of("/home/.claude-bonsai")
+    private val headHome: Path = Path.of("/home/.claude-boreal")
 
     private fun entry(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject
 
@@ -126,6 +136,11 @@ class McpInventoryTest {
             "hosted, the copy carries an older bearer" to headCopy(
                 "exa",
                 written(hostedNow, "exa").replace("Bearer KEY", "Bearer OLD"),
+                hostedNow,
+            ),
+            "hosted, the copy predates the call timeout" to headCopy(
+                "exa",
+                JsonObject(entry(written(hostedNow, "exa")) - "timeout").toString(),
                 hostedNow,
             ),
         )

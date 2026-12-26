@@ -35,8 +35,7 @@ import splice.core.model.ModelTierSuffix
 import splice.core.perf.PerfKeys
 import splice.core.wire.SHOULD_RETRY_HEADER
 import splice.head.HeadDeps
-import splice.head.compaction.CompactionReplay
-import splice.head.turn.delivery.CollectedReply
+import splice.head.compact.CompactionReplay
 import splice.head.turn.detached.DetachedCompaction
 import splice.head.turn.detached.DetachedTurns
 import splice.head.turn.stream.PendingSse
@@ -45,6 +44,7 @@ import splice.head.wire.FrameRecording
 import splice.head.wire.SseEmitter
 import splice.head.wire.SseEmitterFactory
 import splice.head.wire.StreamWiring
+import splice.head.wire.ToolInputNotices
 import splice.head.wire.TurnWiring
 import splice.http.ClientConnectionClose
 import splice.http.SseResponse
@@ -100,6 +100,10 @@ internal class TurnStreamer(
                 retryWrite = pending::retryProgress,
                 ending = pending::ending,
                 observed = perf.observed,
+                toolInput = ToolInputNotices(deps.seams.clock, deps.policy.progressLine) {
+                    pending.channel.lastFrameOr(inputs.t0)
+                },
+                opening = inputs.slot.reply.opening,
             ),
             model = meta.route.relay.askedModel?.let(ModelTierSuffix::strip)
                 ?: meta.route.originalModel,
@@ -118,8 +122,9 @@ internal class TurnStreamer(
     suspend fun stream(call: ApplicationCall, inputs: TurnInputs): Boolean {
         val built = inputs.built
         val perf = inputs.perf
+        detachTurns.supersede(inputs, provider.key, deps.log)
         val replayKey = if (built.meta.compact) {
-            replay.key(built.meta, built.requestBody, inputs.slot.reply.usage)
+            replay.key(built.meta, built.requestBody, inputs.slot.reply.usage, inputs.policyDigest)
         } else {
             null
         }
@@ -134,8 +139,6 @@ internal class TurnStreamer(
             // Structural message_start/ping are staged, not counted as sent.
             val pending = pending(inputs, recording)
             val channel = pending.channel
-            // reply-stream: before the drive writes its first frame, the channel taps every frame into the live turn.
-            channel.live = inputs.live
             val emitter = streamingEmitter(inputs, pending)
             val drive = driveFactory.assembleDrive(inputs, emitter, channel)
             // Ktor's SseResponse body previously ran blocking Writer calls on its IO bridge.
@@ -175,6 +178,7 @@ internal class TurnStreamer(
         deps.seams.clock,
         inputs.trace,
         recording,
+        live = inputs.live,
         wall = deps.traffic.upstream.retryWall,
     )
 

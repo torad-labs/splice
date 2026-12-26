@@ -5,13 +5,15 @@
 // jar carries the same sidecars it ships beside; the launcher and the jar agree on a version; and
 // install.sh, driven against these exact bytes in a throwaway HOME, installs, refuses a corrupt or
 // incomplete bundle, verifies build provenance for both downloaded artifacts on every channel, and
-// puts the previous install back when the new one fails after it committed.
+// puts the previous install back when the new one fails after it committed, and refuses another machine's jar over a
+// splice.toml with code mode on (src/lib/other-machine.ts).
 //
 // DR-25 redo (codex catch, 2026-08-31): `-f` accepted zero-byte artifacts whose checksums were
 // computed AFTER truncation — `sha256sum -c` cannot defend a staged-empty file. Non-empty is the
 // floor for every published artifact, and the asset SET now comes from the staged manifest
 // (src/lib/dist.ts), not from a second hand copy of stage's list.
 import {
+  appendFileSync,
   chmodSync,
   copyFileSync,
   existsSync,
@@ -20,15 +22,22 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { createHash } from "node:crypto";
+import type { upgradeReceipt } from "../../../e2e/docker/upgrade_064_receipt.ts";
+import { jarFingerprint } from "../../../e2e/test/recut-rehearsal.ts";
+import { artifactHashes, fileDigest as sha256, readJourneyResults } from "../../../e2e/src/matrix/journey-results.ts";
+import { hostJar, inventory, verifyCases, type Platform, type StagedAssets } from "../../../gate/src/ci/journeys.ts";
+import { randomUUID } from "node:crypto";
+import { hash } from "../../../gate/src/ci/files.ts";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { isErrno, recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import { SUMS, readManifest } from "../lib/dist.ts";
+import { otherMachineJarProblem } from "../lib/other-machine.ts";
 import { readSeatdPin, requireSeatdAssets, type SeatdPin } from "../lib/seatd.ts";
 import { shimMarkers, stagedGatewayVersion } from "../lib/shim.ts";
 import {
@@ -45,7 +54,7 @@ import {
 import { zipEntry } from "../lib/zip.ts";
 
 export const usage =
-  "accept [distDir] [--version X] [--with-seatd] [--recut-from PUBLISHED_DIR]  accept a staged release bundle; --with-seatd requires the reviewed companion";
+  "accept [distDir] [--version X] [--with-seatd] [--recut-from PUBLISHED_DIR]  accept a staged release bundle with the required seatd archives";
 
 /** stageRelease snapshots the same task output provider that shadowJar packages. */
 
@@ -67,8 +76,50 @@ function fail(message: string): number {
   return 1;
 }
 
-function sha256(path: string): string {
-  return createHash("sha256").update(readFileSync(path)).digest("hex");
+// The release plan is made from the accepted manifest, not from whichever jars a CI
+// worker happens to build. Never substitute the universal jar for a missing platform asset.
+export function stagedJourneyJar(dir: string, assets: StagedAssets, platform: Platform): string {
+  const name = hostJar[platform];
+  const jar = join(dir, name);
+  if (!assets[name] || sha256(jar) !== assets[name]) throw new Error(`release accept: wrong or absent ${name}`);
+  return jar;
+}
+
+async function acceptJourneys(repoRoot: string, distDir: string, jar: string, task: ":accountJourneys" | ":publishedUpgrade"): Promise<StagedAssets | null> {
+  const tasks = [task];
+  const worker = "release" + task;
+  const platform = process.platform === "darwin" ? "darwin" : "linux";
+  const cases = inventory(tasks, platform);
+  const candidate = process.env.GITHUB_SHA ?? "local";
+  const plan = hash(JSON.stringify({ cases, candidate, manifest: sha256(join(distDir, SUMS)), attempt: randomUUID() }));
+  const scratch = mkdtempSync(join(tmpdir(), "release-journeys-"));
+  const context = { worker, plan, candidate, cases, file: join(scratch, "cases.jsonl"), jar: resolve(jar),
+    launcher: resolve(distDir, "splice-launch"), installer: resolve(distDir, "install.sh") };
+  const upgradeFile = join(scratch, "upgrade.json");
+  const command = task === ":accountJourneys" ? ["bun", "tools/e2e", "signin", "--jar", context.jar] : [
+    "bash", "-euo", "pipefail", "-c", `
+      source tools/e2e/docker/release-assets.sh
+      from=$(previous_stable "$1")
+      exec tools/e2e/docker/run.sh --scenario upgrade-064 --upgrade-from "$from" --shim "$1" --jar "$2" --upgrade-receipt "$3"
+    `, "upgrade", context.launcher, context.jar, upgradeFile,
+  ];
+  try {
+    const run = Bun.spawnSync(command, {
+      cwd: repoRoot, env: { ...Bun.env, SPLICE_CI_JOURNEYS: JSON.stringify(context) }, stdout: "inherit", stderr: "inherit",
+    });
+    const results = readJourneyResults(context.file);
+    const buildFingerprint = await jarFingerprint(context.jar);
+    console.log(JSON.stringify({ worker, buildFingerprint, results }));
+    if (run.exitCode !== 0) return null;
+    verifyCases({ id: worker, cases, tasks, direct: [] }, {
+      worker, plan, candidate, tasks, direct: [], ok: true, results, buildFingerprint, artifacts: artifactHashes(context),
+    });
+    if (task === ":accountJourneys") return { buildFingerprint };
+    const upgrade = JSON.parse(readFileSync(upgradeFile, "utf8")) as ReturnType<typeof upgradeReceipt>;
+    return { buildFingerprint, previousManifest: upgrade.prior.manifestSha256 };
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 /** `java -jar <jar> version`, stdout only, as the command substitution captured it. */
@@ -79,7 +130,6 @@ function jarVersionOf(jar: string): string {
 // The off-line rehearsal supplies a fixture pin in-process; the CLI always uses the checked-in pin.
 export async function accept(argv: readonly string[], repoRoot: string, rehearsalPin?: SeatdPin): Promise<number> {
   let dist: string | undefined;
-  let withSeatd = false;
   let publishedDir: string | undefined;
   let expected = Bun.env.SPLICE_EXPECTED_VERSION ?? "";
   for (let i = 0; i < argv.length; i++) {
@@ -92,9 +142,9 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
       const value = argv[++i];
       if (!value || value.startsWith("-")) return fail("release accept: --recut-from needs the published bundle directory");
       publishedDir = resolve(value);
-      withSeatd = true;
     } else if (arg === "--with-seatd") {
-      withSeatd = true;
+      // Older callers pass this explicitly. Every bundle requires the runtime.
+      continue;
     } else if (arg.startsWith("-")) {
       return fail(`release accept: unknown argument ${arg}`);
     } else if (dist === undefined) {
@@ -110,13 +160,6 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
   // refusal is the same line the asset loop would have printed for it.
   const manifest = readManifest(distDir);
   if (manifest instanceof Error) return fail(manifest.message);
-  if (withSeatd) {
-    try {
-      requireSeatdAssets(distDir, manifest, rehearsalPin ?? readSeatdPin(repoRoot));
-    } catch (error) {
-      return fail(`release accept: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
   for (const asset of [...manifest.assets, SUMS]) {
     const path = join(distDir, asset);
     let size = -1;
@@ -191,19 +234,16 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
       return fail(`release accept: ${sidecar} differs from ${entry} in splice.jar`);
     }
   }
+  try {
+    requireSeatdAssets(distDir, manifest, rehearsalPin ?? readSeatdPin(repoRoot));
+  } catch (error) {
+    return fail(`release accept: ${error instanceof Error ? error.message : String(error)}`);
+  }
+
   // ── sign-in check over this exact jar, before the install rehearsal ──────────────────────────
   const e2eCli = join(repoRoot, "tools", "e2e", "index.ts");
-  if (existsSync(e2eCli)) {
-    const signInRun = Bun.spawnSync(["bun", e2eCli, "signin", "--jar", jar], {
-      cwd: repoRoot,
-      env: Bun.env,
-      stdout: "inherit",
-      stderr: "inherit",
-    });
-    if (signInRun.exitCode !== 0) {
-      return fail("release accept: the sign-in check failed");
-    }
-  }
+  const signIn = existsSync(e2eCli) ? await acceptJourneys(repoRoot, distDir, jar, ":accountJourneys") : undefined;
+  if (signIn === null) return fail("release accept: the sign-in check failed");
 
   // ── install.sh, against these exact bytes ────────────────────────────────────────────────────
   const first = makeSandbox();
@@ -212,6 +252,11 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
     SPLICE_RELEASE_BASE_URL: `file://${distDir}`,
     PATH: `${first.bin}:${Bun.env.PATH ?? ""}`,
   };
+  if (rehearsalPin) {
+    const pinPath = join(first.dir, "rehearsal-pin.json");
+    writeFileSync(pinPath, JSON.stringify(rehearsalPin));
+    Object.assign(localEnv, { JAVA_TOOL_OPTIONS: sandboxEnv(first).JAVA_TOOL_OPTIONS + " -Dsplice.seatdPinFile=" + pinPath });
+  }
   const installed = runInstall(distDir, first, localEnv);
   if (!installed.ok) return fail(installed.output);
   const command = join(first.bin, "splice");
@@ -230,7 +275,13 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
   if (expected !== "" && version !== `splice ${expected}`) {
     return fail(`release accept: expected 'splice ${expected}', got '${version}'`);
   }
-  rmSync(first.dir, { recursive: true, force: true });
+  // The remote URL tests intercept curl only. Reuse the runtime from the file install so the JVM
+  // never attempts a real network download while these cases exercise the shell's channel selection.
+  const runtime = Bun.which("seatd", { PATH: localEnv.PATH });
+  if (!runtime || !existsSync(join(dirname(realpathSync(runtime)), "seatd-pipe"))) {
+    return fail("release accept: installed seatd runtime is incomplete");
+  }
+  const runtimeDir = dirname(realpathSync(runtime));
 
   // Exercise the genuine remote-release path without network access. The fake downloader serves the
   // staged assets, while the fake GitHub CLI records any unexpected runtime calls.
@@ -241,7 +292,7 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
     SPLICE_FAKE_RELEASE_ASSETS: distDir,
     SPLICE_FAKE_CURL_LOG: network.curlLog,
     SPLICE_FAKE_GH_LOG: network.ghLog,
-    PATH: `${network.dir}:${sandbox.bin}:${Bun.env.PATH ?? ""}`,
+    PATH: `${network.dir}:${sandbox.bin}:${runtimeDir}:${Bun.env.PATH ?? ""}`,
   });
   // The MCP hub's pair is fetched only where install.sh installs it: Linux x86_64, from a bundle that carries it.
   const hubAssets =
@@ -325,6 +376,11 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
   rmSync(network.dir, { recursive: true, force: true });
   rmSync(remote.dir, { recursive: true, force: true });
 
+  // ── a jar made for another machine ───────────────────────────────────────────────────────────
+  const otherMachine = otherMachineJarProblem(distDir, manifest.assets, runtimeDir);
+  rmSync(first.dir, { recursive: true, force: true });
+  if (otherMachine) return fail(otherMachine);
+
   // ── bundles that must NOT install ────────────────────────────────────────────────────────────
   const corrupt = mkdtempSync(join(tmpdir(), "release-accept-corrupt-"));
   copyBundle(distDir, corrupt);
@@ -390,6 +446,15 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
       env: { ...Bun.env, SPLICE_RECUT_FROM: publishedDir, SPLICE_RECUT_DIST: resolve(distDir) },
     });
     if (result.exitCode !== 0) return fail("release accept: published-install recut failed");
+  }
+  if (process.env.SPLICE_RELEASE_EVIDENCE === "1") {
+    if (!process.env.GITHUB_OUTPUT || !signIn) return fail("release accept: missing release evidence output or sign-in suite");
+    const assets = { ...Object.fromEntries(manifest.sums), [SUMS]: sha256(join(distDir, SUMS)) };
+    const upgrade = await acceptJourneys(repoRoot, distDir, stagedJourneyJar(distDir, assets, "linux"), ":publishedUpgrade");
+    if (!upgrade || upgrade.buildFingerprint !== signIn.buildFingerprint) {
+      return fail("release accept: published upgrade did not exercise the accepted build");
+    }
+    appendFileSync(process.env.GITHUB_OUTPUT, `assets=${JSON.stringify({ ...assets, ...upgrade })}\nmanifest=${assets[SUMS]}\n`);
   }
   console.log(`release accept: OK (${version})`);
   return 0;

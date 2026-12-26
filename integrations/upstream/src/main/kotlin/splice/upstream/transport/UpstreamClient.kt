@@ -1,5 +1,5 @@
 // PORT-OF: server/src/upstream/{fetch,gate}.mjs retry loop @ pre-public-port-baseline — invariants: one shared
-// HTTP/1.1 client (undici allowH2:false → Ktor CIO); the request's WRITE is bounded by the long
+// HTTP/1.1 client (engine choice lives in UpstreamTransport); the request's WRITE is bounded by the long
 // firstByteTimeout (V4-272, RequestWriteBound: a request the upstream acknowledges no more of for that
 // long is cut, named RequestWriteStalled and retried here on a new connection, V4-289), while the wait
 // for headers after a whole request is bounded only by the turn cap (a near-window prompt / compaction prefills
@@ -17,7 +17,7 @@
 // RetrySteps.kt and the post's endings → RetryEndings.kt; the reading of a failed reply → the head's Replies, asked
 // once in UpstreamRequest.kt; the Retry-After parse → RetryAfter.kt; the shared 429 horizon → RateLimitCooldown.kt;
 // request assembly and the execute round-trip → UpstreamRequest.kt; one attempt's inputs, outcome, and the perf/auth
-// marks → UpstreamAttempt.kt; the role declarations → UpstreamPorts.kt; the thrown vocabulary → UpstreamErrors.kt;
+// marks → UpstreamAttempt.kt; the handoff notification → StreamStart.kt; the thrown vocabulary → UpstreamErrors.kt;
 // the clock adapter → ProcessRuntime.kt; what post answers → UpstreamPost.kt.
 //
 // Transport lessons from Grok Build / Codex CLI that still bind this file:
@@ -45,6 +45,7 @@ import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessElapsedNow
 import splice.upstream.retry.CredentialCooldowns
 import splice.upstream.retry.MAX_ATTEMPTS_OUTSIDE_HOLDS
+import splice.upstream.retry.OwnLoginBlock
 import splice.upstream.retry.ProviderHoldStore
 import splice.upstream.retry.RateLimitCooldown
 import splice.upstream.retry.RetryLedger
@@ -89,6 +90,9 @@ public class UpstreamClient(
     private val sharedCooldowns = cooldowns ?: UpstreamCooldowns(clock, pacing.wall, holdStore)
     private val cooldown: RateLimitCooldown get() = sharedCooldowns.cooldown
     private val credentialCooldowns: CredentialCooldowns get() = sharedCooldowns.credentials
+
+    /** The block its provider put on the head's own login, for a head that holds no pool (UpstreamCooldowns.ownLogin). */
+    public val ownLogin: OwnLoginBlock get() = sharedCooldowns.ownLogin
 
     /** True when another route shares this client's live cooldowns, so restarting one head must not clear them. */
     public val sharedAcrossRoutes: Boolean get() = sharedCooldowns.sharedAcrossRoutes

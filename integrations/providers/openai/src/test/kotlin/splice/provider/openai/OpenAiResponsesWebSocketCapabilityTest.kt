@@ -1,5 +1,4 @@
 package splice.provider.openai
-
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
@@ -12,6 +11,7 @@ import splice.dialect.responses.ResponsesBackendQuirks
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
+import splice.upstream.credentials.ApiKeyAuthProvider
 import kotlin.time.Duration.Companion.seconds
 
 class OpenAiResponsesWebSocketCapabilityTest {

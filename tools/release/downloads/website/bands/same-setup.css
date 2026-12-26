@@ -32,6 +32,7 @@
 .ss-stage:has(.ss-r3:focus-visible) .ss-tab:nth-child(3),
 .ss-stage:has(.ss-r4:focus-visible) .ss-tab:nth-child(4) { outline: .14rem solid var(--text); outline-offset: .18rem; }
 
+.ss-cols > .pg-note { margin: 0; }
 .ss-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--pg-sp-5); align-items: start; }
 @container ss-stage (max-width: 44rem) {
   .ss-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -211,4 +212,19 @@
 /* reduced motion: nothing moves, the open command is there at once */
 @media (prefers-reduced-motion: reduce) {
   #same-setup *, #same-setup *::before, #same-setup *::after { transition: none !important; }
+}
+
+/* ---------- the narrowest phones (320 px): Torad's type is a little wider than the console's was, so the four model tabs stack, and the
+   Claude Code header and status line may wrap instead of running past the card ---------- */
+@container ss-stage (max-width: 26rem) {
+  .ss-tabs { grid-template-columns: minmax(0, 1fr); }
+  .ss-tab .top .chip { min-width: 0; white-space: normal; }
+}
+@container ss-win (max-width: 24rem) {
+  .ss-tl { overflow-wrap: anywhere; }
+  .ss-cct mark { display: inline-block; white-space: normal; }
+  .ss-lf, .ss-lf > .ss-f, .ss-lm { min-width: 0; }
+  .ss-fv { flex-wrap: wrap; white-space: normal; }
+  .ss-fv.ss-big { font-size: var(--fig-focal); }
+  .ss-s { white-space: normal; }
 }

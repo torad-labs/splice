@@ -31,7 +31,10 @@ import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.perf.TurnPerf
 import splice.core.prompt.HeadSystemPrompt
+import splice.core.prompt.SLOT_PROMPT_CHANGED
 import splice.core.prompt.SYSTEM_PROMPT_LAYERS
+import splice.core.prompt.SlotInstructions
+import splice.core.prompt.SlotPrompt
 import splice.core.prompt.SystemPromptLayers
 import splice.core.prompt.SystemPromptMode
 import splice.core.turn.WatchdogBudget
@@ -46,11 +49,6 @@ import splice.head.headDeps
 import splice.head.turn.review.AUTO_MODE_REVIEW
 import splice.head.turn.review.AUTO_MODE_REVIEW_NEAR_MISS
 import splice.head.turn.review.SIDE_REQUEST
-import splice.sessions.prompt.SLOT_PROMPT_CHANGED
-import splice.sessions.prompt.SlotInstructions
-import splice.sessions.teams.Team
-import splice.sessions.teams.TeamSlot
-import splice.sessions.teams.TeamStore
 import splice.upstream.BuiltTurn
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
@@ -93,6 +91,48 @@ private fun sideRequest(instruction: String): String =
     """{"model":"claude-kimi--$MODEL","stream":false,"max_tokens":64,""" +
         """"system":[{"type":"text","text":"$instruction"}],"messages":[{"role":"user","content":"Tool: Bash"}]}"""
 
+/** The team slot the turn reads each request: one live binding under a team id, editable and clearable. */
+private class SlotBinding {
+    private var teamId: String? = null
+    private var instructions: String? = null
+    private val lastApplied = HashMap<String, Int>()
+
+    fun bind(text: String): String {
+        teamId = TEAM_ID
+        instructions = text
+        return TEAM_ID
+    }
+
+    fun edit(id: String, text: String) {
+        check(id == teamId)
+        instructions = text
+    }
+
+    fun unbind(id: String) {
+        check(id == teamId)
+        instructions = null
+    }
+
+    fun instructions(): SlotInstructions = object : SlotInstructions {
+        override fun forSession(session: String?): SlotPrompt? {
+            val id = teamId ?: return null
+            val text = instructions ?: return null
+            return SlotPrompt(block(text), "slot:$id/b1")
+        }
+
+        override fun changed(session: String, prompt: SlotPrompt?): Boolean {
+            val now = prompt?.text?.hashCode() ?: 0
+            val before = lastApplied.put(session, now)
+            return before != null && before != now
+        }
+    }
+
+    private fun block(text: String): String =
+        "[splice team \"atlas\", slot b1]\nYour role: builder. The team has no lead slot.\n\n$text"
+}
+
+private const val TEAM_ID = "atlas-team"
+
 private class SlotTestAuth : RefreshableAuthProvider {
     override suspend fun credentials(): Credentials = Credentials.Bearer("token", "account")
     override suspend fun refresh(): Credentials = credentials()
@@ -110,20 +150,11 @@ class SlotPromptTurnTest {
     @TempDir
     lateinit var tmp: Path
 
-    private val store by lazy { TeamStore(tmp.resolve("teams.json")) }
-    private val slots by lazy { SlotInstructions(store) }
+    private val boundSlot = SlotBinding()
+    private val slots = boundSlot.instructions()
     private val parser = AnthropicBodyParse()
 
-    private fun bindBuilder(instructions: String): String {
-        val id = store.upsert(
-            Team(
-                name = "atlas",
-                slots = listOf(TeamSlot(id = "b1", role = "builder", head = "kimi", instructions = instructions)),
-            ),
-        ).id
-        store.bind(id, mapOf("b1" to SESSION))
-        return id
-    }
+    private fun bindBuilder(instructions: String): String = boundSlot.bind(instructions)
 
     private fun block(instructions: String) =
         "[splice team \"atlas\", slot b1]\nYour role: builder. The team has no lead slot.\n\n$instructions"
@@ -142,12 +173,12 @@ class SlotPromptTurnTest {
     fun `an edit lands on the next turn, and only the turn that changed is marked cold`() {
         val id = bindBuilder("run the gate")
         turn(SystemPromptMode.APPEND)
-        store.instruct(id, "b1", "stop and report")
+        boundSlot.edit(id, "stop and report")
         val (edited, changed) = turn(SystemPromptMode.APPEND)
         assertEquals(listOf("house rules", "N", block("stop and report")), systemTexts(edited))
         assertEquals(1L, changed[SLOT_PROMPT_CHANGED])
         assertNull(turn(SystemPromptMode.APPEND).second[SLOT_PROMPT_CHANGED], "an unchanged turn is not marked")
-        store.bind(id, mapOf("b1" to null))
+        boundSlot.unbind(id)
         val (unbound, cold) = turn(SystemPromptMode.APPEND)
         assertEquals(listOf("house rules", "N"), systemTexts(unbound), "unbound: the head's layers only")
         assertEquals("head:kimi append", unbound.meta.standingPrompt.source)

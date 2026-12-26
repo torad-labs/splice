@@ -8,11 +8,11 @@ package splice.client.transcript
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.session.transcript.SessionFiles
+import splice.core.session.transcript.SessionHistoryEntry
+import splice.core.session.transcript.SessionHistoryRoot
+import splice.core.session.transcript.SessionHistoryScan
 import splice.core.util.WallClock
-import splice.sessions.transcript.SessionFiles
-import splice.sessions.transcript.SessionHistoryEntry
-import splice.sessions.transcript.SessionHistoryRoot
-import splice.sessions.transcript.SessionHistoryScan
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption

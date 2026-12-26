@@ -10,6 +10,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.capability.CapabilityWorker
+import splice.harness.capabilities.WorkerMcpServers
+import splice.harness.workers.McpToolCall
+import splice.harness.workers.McpWorker
+import splice.harness.workers.WorkerEnd
+import splice.harness.workers.WorkerProgress
 import java.net.http.HttpClient
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch

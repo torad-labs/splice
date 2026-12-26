@@ -6,6 +6,7 @@ package splice.server
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -22,6 +23,8 @@ import splice.core.server.ServedTurn
 import splice.core.server.TurnPace
 import splice.core.topology.ServerLimits
 import splice.core.turn.SERVED_TURN_HEADER
+import splice.server.profile.ServerMode
+import splice.server.routes.ServerAnswer
 import java.net.InetSocketAddress
 import java.net.URI
 import java.net.http.HttpClient
@@ -132,6 +135,24 @@ internal class ServerTokenCapTest {
         setPerson(mode, "dee@team.example", tpm(100_000))
         val dee = rig.keyFor("dee@team.example")
         repeat(3) { assertEquals(200, turn(dee).statusCode()) }
+    }
+
+    @Test
+    fun `a cap taken back leaves the person to the server's, and their other settings as they were`() {
+        val mode = serve()
+        val own = buildJsonObject {
+            put("tpm", 100_000)
+            put("inflight", 3)
+        }
+        assertInstanceOf(ServerAnswer.Done::class.java, setPerson(mode, "hal@team.example", own))
+        val cleared = setPerson(mode, "hal@team.example", buildJsonObject { put("tpm", JsonNull) })
+        val body = assertInstanceOf(ServerAnswer.Done::class.java, cleared).body
+        assertEquals(JsonNull, body.getValue("tpm"))
+        assertEquals("3", body.getValue("inflight").jsonPrimitive.content)
+
+        val hal = rig.keyFor("hal@team.example")
+        repeat(2) { assertEquals(200, turn(hal).statusCode()) }
+        assertHeld(turn(hal), reached.get())
     }
 
     @Test

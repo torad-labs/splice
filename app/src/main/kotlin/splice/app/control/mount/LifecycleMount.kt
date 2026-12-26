@@ -15,9 +15,11 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import splice.app.cli.ConfigPreflight
-import splice.app.control.ConsolePorts
 import splice.app.control.ManagedHead
+import splice.app.control.SetupPorts
+import splice.app.control.api.ControlHealthReport
+import splice.app.daemon.ConfigPreflight
+import splice.app.daemon.Generations
 import splice.app.daemon.RETIRE_PREDECESSOR_PARAM
 import splice.core.head.TurnRouteLifetime
 import splice.core.util.EnvReader
@@ -28,6 +30,7 @@ import splice.lifecycle.restart.DaemonRestarts
 import splice.lifecycle.restart.DaemonRoutes
 import splice.lifecycle.restart.RestartAfterCompactions
 import splice.lifecycle.restart.RestartConfigCheck
+import splice.lifecycle.restart.STANDALONE_STOP_PARAM
 import splice.lifecycle.restart.ShutdownDaemon
 import splice.lifecycle.upgrade.CompactionSlot
 import splice.lifecycle.upgrade.UpgradeCheckRoutes
@@ -38,14 +41,13 @@ import splice.lifecycle.upgrade.UpgradeRunsSource
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
 
-/** [ports] is read at CALL time: ControlPlane assigns [LifecyclePorts.supervised] and
- *  [LifecyclePorts.upgrade] after the server is constructed. */
 internal class LifecycleMount(
     private val shutdownDaemon: ShutdownDaemon,
-    private val ports: ConsolePorts,
+    private val ports: SetupPorts,
     private val guard: ControlGuard,
     private val heads: Map<String, ManagedHead>,
     log: LogSink,
+    health: ControlHealthReport,
 ) {
     /** Every route this daemon would stop: the heads and the gateway's provider routes, read per call. */
     private fun routes(): List<TurnRouteLifetime> =
@@ -66,27 +68,21 @@ internal class LifecycleMount(
     private val restart = RestartAfterCompactions(compactions, LifecycleScope(ProcessDispatchers().background()), log)
 
     /** The daemon's ONE restart decision and wait; AddMount's save takes its restart through it too. */
-    internal val restarts = DaemonRestarts(restart)
+    internal val restarts = DaemonRestarts(
+        restart,
+        ports.lifecycle.successor,
+        RestartConfigCheck { agreed -> ConfigPreflight(EnvReader(System::getenv)).restart(health.off(), agreed) },
+    )
 
     // the drain cap the commands themselves stop with (HeadServerFactory builds every head on HeadPolicy's default)
-    private val daemonRoutes = DaemonRoutes(
-        restarts,
-        HeadDeps.HeadPolicy().stopDrainMs,
-        RestartConfigCheck { ConfigPreflight(EnvReader(System::getenv)).refusal() },
-    )
+    private val daemonRoutes = DaemonRoutes(restarts, HeadDeps.HeadPolicy().stopDrainMs)
     private val upgradeRoute = UpgradeRoute()
     private val upgradeRuns = UpgradeRunRoutes(UpgradeRunsSource { ports.lifecycle.upgradeRuns }, log)
     private val upgradeChecks =
         UpgradeCheckRoutes(UpgradeChecksSource { ports.lifecycle.upgradeChecks }, ProcessDispatchers().io())
 
     fun register(route: Route) {
-        route.post("/api/daemon/shutdown") {
-            guard.guarded(call) {
-                // An empty body: the launcher and `splice stop` read only the 202.
-                call.respondText("{}", ContentType.Application.Json, HttpStatusCode.Accepted)
-                shutdownDaemon()
-            }
-        }
+        route.post("/api/daemon/shutdown") { guard.guarded(call) { shutdown(call) } }
         // The same drain as shutdown: the unit or the armed detached successor brings it back.
         // A failed successor arm refuses before this daemon drains. #523: where the launcher runs daemons side by
         // side, the restart asks it for the next one instead, and this daemon hands over to it.
@@ -116,6 +112,26 @@ internal class LifecycleMount(
         route.post("/api/upgrade") { guard.guarded(call) { upgradeRuns.start(call) } }
         route.get("/api/upgrade/run") { guard.guarded(call) { upgradeRuns.status(call) } }
         route.post("/api/upgrade/check") { guard.guarded(call) { upgradeChecks.check(call) } }
+    }
+
+    private suspend fun shutdown(call: ApplicationCall) {
+        // Check at acceptance: the CLI's last health probe and this POST can reach different generations.
+        // An unqualified stop (including the launcher's) still means to stop the service itself.
+        val expected = call.request.queryParameters[STANDALONE_STOP_PARAM]
+        if (expected != null) {
+            val supervised = ports.lifecycle.handOver != null || Generations().launcher() != null
+            val replaced = expected.isNotEmpty() && expected.toLongOrNull() != ProcessHandle.current().pid()
+            if (supervised || replaced) {
+                call.respondText(
+                    """{"error":"not the requested standalone daemon"}""",
+                    ContentType.Application.Json,
+                    HttpStatusCode.Conflict,
+                )
+                return
+            }
+        }
+        call.respondText("{}", ContentType.Application.Json, HttpStatusCode.Accepted)
+        shutdownDaemon()
     }
 
     private suspend fun retire(call: ApplicationCall) {

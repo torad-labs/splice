@@ -28,7 +28,7 @@ public class PerfAttemptRecorder internal constructor(
     public fun finish(outcome: String, values: Map<String, Double> = emptyMap()): Boolean = synchronized(lock) {
         if (finished) return false
         finished = true
-        recorder.emit(
+        recorder.record(
             scope,
             PerfEventKind.ATTEMPT_FINISHED,
             values + ("attempt_duration_ms" to recorder.elapsedSince(startedAt).toDouble()),
@@ -38,11 +38,14 @@ public class PerfAttemptRecorder internal constructor(
     }
 
     private fun progress(kind: PerfEventKind, values: Map<String, Double>, outcome: String?): Boolean {
+        if (values.keys.none(PerfMetricRegistry::isAttemptMilestone)) {
+            return recorder.record(scope, kind, values, links, outcome)
+        }
         val unique = values.filter { (metric, value) ->
             !PerfMetricRegistry.isAttemptMilestone(metric) ||
                 !PerfMetricRegistry.accepts(metric, kind, value) || milestones.add(metric)
         }
-        val recorded = recorder.emit(scope, kind, unique, links, outcome)
+        val recorded = recorder.record(scope, kind, unique, links, outcome)
         return recorded && unique.size == values.size
     }
 }

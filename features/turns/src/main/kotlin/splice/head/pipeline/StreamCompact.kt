@@ -4,6 +4,7 @@
 package splice.head.pipeline
 
 import splice.core.turn.TurnMeta
+import splice.head.compact.CompactOutcome
 import splice.head.compact.CompactStats
 
 internal class StreamCompact(private val compactStats: CompactStats) {
@@ -13,13 +14,13 @@ internal class StreamCompact(private val compactStats: CompactStats) {
 
     fun record(meta: TurnMeta, outcome: String, elapsedMs: Long, chars: Int? = null, error: String? = null) {
         compactStats.record(
-            buildMap {
-                put("outcome", outcome)
-                put("ms", elapsedMs)
-                chars?.let { put("chars", it) }
-                error?.let { put("error", it) }
-                meta.compaction.source?.let { put("instructions_source", it) }
-            },
+            CompactOutcome(
+                outcome = outcome,
+                elapsedMs = elapsedMs,
+                chars = chars,
+                error = error,
+                instructionsSource = meta.compaction.source,
+            ),
         )
     }
 }

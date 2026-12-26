@@ -12,9 +12,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.cli.CommandParser
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
-import splice.core.process.LaunchOwners
+import splice.storage.config.StatePaths
+import splice.storage.process.LaunchOwners
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path

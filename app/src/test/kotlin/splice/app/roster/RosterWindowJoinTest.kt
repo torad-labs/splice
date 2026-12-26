@@ -11,13 +11,13 @@ import splice.app.daemon.TopologyWindows
 import splice.app.provider.ProviderBuild
 import splice.app.provider.PublishedRoster
 import splice.app.provider.UpstreamFaultPlan
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.model.DiscoveredModel
 import splice.core.model.HeadDiscoveredModels
 import splice.core.model.ModelRates
 import splice.core.topology.Topology
 import splice.core.turn.WatchdogBudget
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path

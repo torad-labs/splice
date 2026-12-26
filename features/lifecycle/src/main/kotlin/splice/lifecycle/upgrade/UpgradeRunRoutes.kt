@@ -39,9 +39,10 @@ public class UpgradeRunRoutes(private val runs: UpgradeRunsSource, private val l
     /** POST /api/upgrade: an empty body is the latest release. */
     public suspend fun start(call: ApplicationCall) {
         val upgrades = runs() ?: return refuse(call, UPGRADE_RUNS_UNWIRED, HttpStatusCode.ServiceUnavailable)
-        val request = request(body(call)) ?: return refuse(
+        val request = body(call)?.let(::request) ?: return refuse(
             call,
-            "The version must be a release number like v0.4.1, and rollback true or false.",
+            "The version must be a release number like v0.4.1, and rollback true or false. " +
+                "with must be one of: ${UpgradeOption.entries.joinToString { it.wire }}.",
             HttpStatusCode.BadRequest,
         )
         when (val started = upgrades.start(request)) {
@@ -82,22 +83,31 @@ public class UpgradeRunRoutes(private val runs: UpgradeRunsSource, private val l
 
     /** Null for a body that is not an object or whose fields are the wrong type: `to` a string,
      *  `rollback` a boolean. */
-    private fun request(body: JsonObject?): UpgradeRequest? {
-        if (body == null) return null
+    private fun boolean(value: JsonPrimitive?): Boolean? =
+        value?.takeUnless { it.isString }?.content?.toBooleanStrictOrNull()
+
+    private fun string(value: JsonPrimitive?): String? = value?.takeIf { it.isString }?.content
+
+    private fun request(body: JsonObject): UpgradeRequest? {
+        val option = UpgradeOption.entries.singleOrNull { body["with"] == JsonPrimitive(it.wire) }
+        if ("with" in body && option == null) return null
         val to = body["to"]
         val rollback = body["rollback"]
-        val version = (to as? JsonPrimitive)?.takeIf { it.isString }?.content
-        val back = (rollback as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toBooleanStrictOrNull()
+        val version = string(to as? JsonPrimitive)
+        val back = boolean(rollback as? JsonPrimitive)
         return when {
             to != null && to !is JsonNull && version == null -> null
             rollback != null && back == null -> null
-            else -> UpgradeRequest(version, back == true)
+            else -> UpgradeRequest(version, back == true, option = option)
         }
     }
 
     private fun view(run: UpgradeRunView): JsonObject = buildJsonObject {
         putJsonArray("args") { run.args.forEach { add(JsonPrimitive(it)) } }
         put("state", run.state.wire)
+        put("started_at_epoch_millis", run.startedAt)
+        put("said", run.said)
+        put("choice", run.choice?.wire)
         putJsonArray("output") { run.output.forEach { add(JsonPrimitive(it)) } }
     }
 

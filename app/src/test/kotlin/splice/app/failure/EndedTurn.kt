@@ -8,8 +8,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
-import splice.app.sources.PerfRowsFileSource
-import splice.app.sources.PerfTurnsRoute
 import splice.core.util.WallClock
 import splice.head.awaitPerfRow
 import splice.head.perfRows
@@ -19,6 +17,8 @@ import splice.usage.UsageHeadSinks
 import splice.usage.UsageHeadWarn
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
+import splice.usage.sources.PerfTurnsRoute
+import splice.usage.testing.PerfRowsFixture
 
 /** How long a turn's row may take to land after its answer ended: it is written on a server thread with no signal. */
 private const val ROW_WAIT_MS = 30_000L
@@ -64,7 +64,7 @@ internal class HeadRecords(private val head: ScriptedHead) {
         label = USAGE_KEY,
         usage = HeadUsageSource { UsageView(0, 0, null) },
         warn = UsageHeadWarn(warnPct = WARN_PCT, warnTokens5h = 0),
-        sinks = UsageHeadSinks(perfRows = PerfRowsFileSource(head.perfFile)),
+        sinks = UsageHeadSinks(perfRows = PerfRowsFixture.open(head.perfFile)),
     )
 
     private fun parse(line: String): JsonObject = Json.parseToJsonElement(line).jsonObject

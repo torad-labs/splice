@@ -152,7 +152,7 @@ public class DescriptorAdoption {
     private fun nativeUnavailable(): String {
         val cause = Epoll.unavailabilityCause()?.toString()?.lineSequence()?.firstOrNull().orEmpty()
         return "native_unavailable: the netty epoll transport did not load ($cause), and a socket this daemon " +
-            "did not open can only be served through it. Install the netty-transport-native-epoll linux-x86_64 " +
-            "artifact, or stop passing descriptors to this daemon so every listener binds its own port"
+            "did not open can only be served through it. Install netty-transport-native-epoll for this machine " +
+            "(linux-x86_64 or linux-aarch_64), or stop passing descriptors so each listener binds its own port"
     }
 }

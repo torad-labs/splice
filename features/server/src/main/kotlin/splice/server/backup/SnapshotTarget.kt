@@ -1,10 +1,11 @@
-// NEW: server mode (docs/specs/server-mode.md, F14). Durable state snapshots: one bundle holding the server's state
-// files (`keys.json`, `people.json`, `budgets.json`, `ledger.jsonl`, `audit.jsonl`) written on a schedule to a folder
-// or S3-compatible bucket and restored fail-closed on a fresh disk.
+// NEW: server mode (docs/specs/server-mode.md, F14). Durable state snapshots: one bundle of the server's state files
+// ([snapshotStateFiles]) written on a schedule to a folder or S3-compatible bucket and restored fail-closed on a fresh
+// disk. The bundle holds the files that only grow from their last stored segment on (BackupJournals).
 package splice.server.backup
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import splice.server.audit.DELEGATED_TURNS_FILE
 import splice.server.ledger.COST_METER_FILE
 
 /** What reading a snapshot key came to. */
@@ -34,10 +35,13 @@ internal data class ServerSnapshot(
     val version: Int = BACKUP_SNAPSHOT_VERSION,
     @SerialName("taken_at") val takenAt: String,
     val files: Map<String, String> = emptyMap(),
+    /** The hashes of the stored segments that come before a file's text in [files], oldest first. */
+    val segments: Map<String, List<String>> = emptyMap(),
 )
 
-// why: snapshot format version 1 holds a plain UTF-8 map of allowed `<state>/server` filenames to their exact text.
-internal const val BACKUP_SNAPSHOT_VERSION: Int = 1
+// why: version 1 held a plain UTF-8 map of allowed `<state>/server` filenames to their exact text, which reads as
+// version 2's files with no segments before them.
+internal const val BACKUP_SNAPSHOT_VERSION: Int = 2
 
 /** Exact allowlist of server state files included in snapshots and permitted during restore (no path traversal). */
 internal val snapshotStateFiles: List<String> = listOf(
@@ -46,8 +50,12 @@ internal val snapshotStateFiles: List<String> = listOf(
     "budgets.json",
     "ledger.jsonl",
     "audit.jsonl",
+    DELEGATED_TURNS_FILE,
     COST_METER_FILE,
 )
+
+/** The ones that only grow, which backups carry in segments. */
+internal val journalStateFiles: List<String> = snapshotStateFiles.filter { it.endsWith(".jsonl") }
 
 internal const val LATEST_SNAPSHOT_KEY: String = "splice-state/latest.json"
 

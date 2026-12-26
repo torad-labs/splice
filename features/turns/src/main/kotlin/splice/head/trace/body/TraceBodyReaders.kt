@@ -5,9 +5,9 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.core.memory.HeapReservations
-import splice.core.storage.DayBodyBudget
 import splice.core.util.Cancellables
 import splice.core.util.JsonScalars
+import splice.storage.DayBodyBudget
 import splice.upstream.memory.JvmHeap
 import java.io.IOException
 import java.io.Reader
@@ -37,6 +37,9 @@ internal class TraceBodyReaders(private val heap: HeapReservations = JvmHeap.bud
         val parts = reference["parts"] as? JsonArray ?: throw IOException("invalid trace body chunk parts")
         return of(format.pack(day), format).open(parts)
     }
+
+    /** True while this reader holds at least one open pack descriptor or cached open failure. */
+    fun isOpen(): Boolean = readers.isNotEmpty()
 
     /** Keep pack indexes and cached open failures, but stop owning the last record's hydrated bodies. */
     fun clearLiterals() {

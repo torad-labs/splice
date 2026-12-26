@@ -3,7 +3,7 @@
 // full jar goes up in parts and is kept byte for byte, and the list still lands only after every file is whole.
 //
 // R2 is a third party's network, so a small S3-speaking server stands in for it here: path-style objects, the
-// multipart calls, and NoSuchKey for a missing key, the way R2 answers them.
+// multipart calls, NoSuchKey for a missing key and the conditions on a PUT, the way R2 answers them.
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -67,12 +67,17 @@ function fakeR2() {
         return new Response(null, { status: 204 });
       }
       if (request.method === "PUT") {
+        const current = kept.has(key) ? `"${sha(kept.get(key)!)}"` : null;
+        const match = request.headers.get("if-match");
+        if ((match !== null && match !== current) || (request.headers.get("if-none-match") === "*" && current !== null)) {
+          return xml("<Error><Code>PreconditionFailed</Code></Error>", 412);
+        }
         keep(key, new Uint8Array(await request.arrayBuffer()));
         return new Response(null, { headers: { etag: `"${sha(kept.get(key)!)}"` } });
       }
       const found = kept.get(key);
       if (request.method === "HEAD") return new Response(null, { status: found ? 200 : 404, headers: found ? { "content-length": String(found.length) } : {} });
-      if (request.method === "GET") return found ? new Response(found) : xml(`<Error><Code>NoSuchKey</Code><Key>${key}</Key></Error>`, 404);
+      if (request.method === "GET") return found ? new Response(found, { headers: { etag: `"${sha(found)}"` } }) : xml(`<Error><Code>NoSuchKey</Code><Key>${key}</Key></Error>`, 404);
       return xml("<Error><Code>MethodNotAllowed</Code></Error>", 405);
     },
   });
@@ -125,7 +130,23 @@ describe("release publish through R2's S3 API", () => {
       expect(await publish(r2.store, { version: "0.4.1-beta.1", dist: dist(MiB).dir, now })).toBeUndefined();
       const list = JSON.parse(new TextDecoder().decode(r2.kept.get("releases.json")));
       expect(list.map((r: { tag_name: string }) => r.tag_name)).toEqual(["v0.4.1-beta.1", "v0.4.0"]);
-      expect(String(await publish(r2.store, { version: "0.4.0", dist: dist(MiB).dir, now }))).toContain("v0.4.0 is already published");
+      expect(String(await publish(r2.store, { version: "0.4.0", dist: dist(2 * MiB).dir, now }))).toContain("v0.4.0 is already published");
+    } finally {
+      r2.stop();
+    }
+  });
+
+  test("the list is replaced only while it is the one that was read", async () => {
+    const r2 = fakeR2();
+    try {
+      const write = (text: string, etag: string | null) =>
+        r2.store.replace("releases.json", new TextEncoder().encode(text), { contentType: "application/json" }, etag);
+      expect(await write("[1]", null)).toBe(true);
+      expect(await write("[2]", null)).toBe(false);
+      const { etag } = (await r2.store.get("releases.json"))!;
+      expect(await write("[3]", etag)).toBe(true);
+      expect(await write("[4]", etag)).toBe(false);
+      expect(new TextDecoder().decode((await r2.store.get("releases.json"))!.bytes)).toBe("[3]");
     } finally {
       r2.stop();
     }

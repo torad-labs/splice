@@ -9,7 +9,6 @@ import splice.dialect.responses.ResponsesTurnState
 import splice.dialect.responses.reasoning.ResponsesMessageDelivery
 import splice.dialect.responses.reasoning.ResponsesReasoningFold
 import splice.dialect.responses.reasoning.ResponsesReasoningReplay
-import splice.dialect.responses.request.BlockState
 import splice.dialect.responses.tools.ResponsesToolSearchParse
 import splice.upstream.SyntheticToolIds
 import splice.upstream.ToolNameShortener
@@ -43,7 +42,7 @@ internal class ResponsesItemFold(
         state.streamedItemTypes.add(JsonScalars.strOrEmpty(item["type"]).ifEmpty { "?" })
         val oi = messages.index(
             JsonScalars.str(item, "id"),
-            frames.intOr(evt[OUTPUT_INDEX]) ?: frames.intOr(item["index"]),
+            JsonScalars.int(evt, OUTPUT_INDEX) ?: JsonScalars.int(item, "index"),
         ) ?: state.blocks.size
         messages.added(item, oi)
         state.nativePrefix?.delivered?.added(oi, item)
@@ -83,7 +82,7 @@ internal class ResponsesItemFold(
         val item = evt["item"] as? JsonObject
         val oi = messages.index(
             JsonScalars.str(item, "id"),
-            frames.intOr(evt[OUTPUT_INDEX]) ?: frames.intOr(item?.get("index")),
+            JsonScalars.int(evt, OUTPUT_INDEX) ?: JsonScalars.int(item, "index"),
         )
         state.nativeOutput.collect(item, oi, enabled = state.nativePrefix != null)
         // codex parity: OutputItemDone takes the active item — a summary done-event arriving
@@ -204,7 +203,7 @@ internal class ResponsesItemFold(
     suspend fun onTextDelta(evt: JsonObject, sink: WireSink) {
         val offered = JsonScalars.strOrEmpty(evt[DELTA])
         if (offered.isEmpty()) return
-        val key = messages.index(JsonScalars.str(evt, "item_id"), frames.intOr(evt[OUTPUT_INDEX])) ?: 0
+        val key = messages.index(JsonScalars.str(evt, "item_id"), JsonScalars.int(evt, OUTPUT_INDEX)) ?: 0
         val existing = state.blocks[key]
         // DR-108: an output_index does not cross block TYPES — a text delta aimed at an open
         // function_call block would emit text_delta INSIDE tool_use on the wire (protocol-
@@ -226,10 +225,10 @@ internal class ResponsesItemFold(
     suspend fun onTextDone(evt: JsonObject, sink: WireSink) {
         val offered = JsonScalars.strOrEmpty(evt["text"])
         if (offered.isEmpty()) return
-        val key = messages.index(JsonScalars.str(evt, "item_id"), frames.intOr(evt[OUTPUT_INDEX])) ?: 0
+        val key = messages.index(JsonScalars.str(evt, "item_id"), JsonScalars.int(evt, OUTPUT_INDEX)) ?: 0
         val existing = state.blocks[key]
         if (existing?.tool == true) return
-        val contentIndex = frames.intOr(evt["content_index"]) ?: 0
+        val contentIndex = JsonScalars.int(evt, "content_index") ?: 0
         val suffix = messages.completedPart(evt, key, contentIndex, offered)
         if (suffix.isEmpty()) return
         if (outputToolName != null) {
@@ -255,7 +254,7 @@ internal class ResponsesItemFold(
     // When the backend sends complete args only on .done (no .delta frames — valid for small tools),
     // harvest `arguments` once before close so the client does not get tool_use with empty input {}.
     suspend fun onArgs(evt: JsonObject, sink: WireSink) {
-        val oi = frames.intOr(evt[OUTPUT_INDEX]) ?: return
+        val oi = JsonScalars.int(evt, OUTPUT_INDEX) ?: return
         val b = state.blocks[oi] ?: return
         // DR-108 mirror: an args frame aimed at an open TEXT block would emit input_json_delta
         // inside a text block, and the .done shape would even CLOSE it through the args path.

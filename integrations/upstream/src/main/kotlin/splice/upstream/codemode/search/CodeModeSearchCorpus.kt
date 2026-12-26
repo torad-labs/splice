@@ -1,4 +1,4 @@
-// PORT-OF: codex-rs/tools/src/tool_search.rs @ rust-v0.164.0.
+// PORT-OF: codex-rs/tools/src/tool_search.rs @ rust-v0.179.0.
 package splice.upstream.codemode.search
 
 import kotlinx.serialization.json.JsonArray

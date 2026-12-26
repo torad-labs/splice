@@ -15,7 +15,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.client.transcript.TranscriptReader
 import splice.sessions.http.SessionsRoutes
 import splice.sessions.http.TranscriptRoots
-import splice.sessions.query.SessionHead
+import splice.sessions.projects.SessionHead
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
 import java.nio.file.Files

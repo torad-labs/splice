@@ -24,16 +24,17 @@ package splice.head.wire
 import io.ktor.http.HttpStatusCode
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.core.config.ConfigService
 import splice.core.config.Knob
+import splice.core.config.KnobSource
+import splice.core.config.PROVIDER_LAYER_PREFIX
+import splice.core.json.SpliceJson
+import splice.core.topology.TRACE_FOLLOW_HISTORY
 import splice.core.topology.Topology
+import splice.core.topology.TopologyKnobLayer
 import splice.core.topology.TopologyWriteResult
-import splice.core.topology.TopologyWriter
-import splice.core.topology.TopologyWriterSource
 import splice.core.topology.gateway.BooksKeys
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
@@ -42,6 +43,9 @@ import splice.core.util.SafeFailureText
 import splice.head.TurnsHead
 import splice.head.TurnsHeadLookup
 import splice.http.JsonReply
+import splice.storage.config.ConfigService
+import splice.topology.TopologyWriter
+import splice.topology.TopologyWriterSource
 
 internal const val CAPTURE_UNWIRED =
     "the topology writer is not wired into this control plane; /api/heads/{head}/capture cannot write it"
@@ -54,19 +58,86 @@ private data class CaptureWrite(
     val enabled: Boolean,
     @SerialName("retention_days") val retentionDays: Int? = null,
     @SerialName("max_body_chars") val maxBodyChars: Long? = null,
-)
+) {
+    fun settings(): Map<String, String> = buildMap {
+        put(Knob.TRACE.key, enabled.toString())
+        retentionDays?.let { put(Knob.TRACE_RETENTION_DAYS.key, it.toString()) }
+        maxBodyChars?.let { put(Knob.TRACE_MAX_BODY_CHARS.key, it.toString()) }
+    }
+}
+
+/** A shared switch writes the provider default. Once there are two stores, changing one must
+ *  not change the other on the next boot, even when its setting used to come from the first. */
+private class CaptureEdit(
+    private val current: Topology,
+    private val provider: String,
+    private val key: String,
+    private val heads: TurnsHeadLookup,
+    private val config: ConfigService,
+) {
+    private val direct = "$PROVIDER_LAYER_PREFIX$provider"
+    private val gateway = heads.byName(direct).firstOrNull { it.key == direct }
+    private val split = gateway != null && current.heads[provider]?.provider == provider
+    private val table = current.providers.getValue(provider)
+    private val serving = current.heads.filterValues { it.provider == provider }
+    private val listener = split && key == provider
+
+    private fun localChanges(changes: Map<String, String>): Map<String, String> {
+        val command = serving[key] ?: return emptyMap()
+        // Once split, a sibling's required enabled field must not replace the gateway's inherited opt-out.
+        return when {
+            split -> changes
+            key == provider -> emptyMap()
+            else -> changes.filterKeys { it in command.overrides }
+        }
+    }
+
+    fun requested(changes: Map<String, String>): Topology {
+        val local = localChanges(changes)
+        val defaults = if (listener) preserved(direct, table.overrides, changes) else changes - local.keys
+        val updated = table.copy(overrides = table.overrides + defaults)
+        val commands = serving.mapValues { (name, command) ->
+            val edits = when {
+                name == key -> local
+                listener || (split && name == provider) -> preserved(name, command.overrides, defaults)
+                else -> emptyMap()
+            }
+            command.copy(overrides = command.overrides + edits)
+        }
+        return current.copy(providers = current.providers + (provider to updated), heads = current.heads + commands)
+    }
+
+    private fun preserved(name: String, own: Map<String, String>, changes: Map<String, String>): Map<String, String> {
+        if (changes.isEmpty()) return emptyMap()
+        val before = config.getConfig(name)
+        val currentValues = buildMap {
+            put(Knob.TRACE.key, before.trace.toString())
+            val followsHistory = before.source(Knob.TRACE_RETENTION_DAYS) == KnobSource.DEFAULT
+            val days = if (followsHistory) TRACE_FOLLOW_HISTORY else before.traceRetentionDays.toString()
+            put(Knob.TRACE_RETENTION_DAYS.key, days)
+            put(Knob.TRACE_MAX_BODY_CHARS.key, before.traceMaxBodyChars.toString())
+        }
+        return currentValues.filter { (field, value) -> field !in own && field in changes && changes[field] != value }
+    }
+
+    fun publish(requested: Topology) {
+        TopologyKnobLayer(requested).publishProvider(provider, config.headLayer)
+        serving.keys.forEach { name ->
+            heads.byName(name).firstOrNull()?.trace?.set(config.getConfig(name).trace)
+        }
+        val route = gateway ?: heads.byName(BooksKeys(current).forProvider(provider)).firstOrNull()
+        route?.trace?.set(config.getConfig(direct).trace)
+    }
+}
 
 public class CaptureRoutes(
     private val heads: TurnsHeadLookup,
     private val config: ConfigService,
     private val topology: TopologyWriterSource,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
-    /** GET: the head's EFFECTIVE trace settings, in the layering GET /api/config reports: `trace` from
-     *  that head's overrides only (a head-only knob), retention from every layer
-     *  (env/state/PATCH included) — what the daemon is actually doing right now. A provider the gateway serves reads
-     *  its own layer, `providers.<name>`, so that is the one reported for it. */
+    /** GET reports the live switch and effective retention of the named route. */
     public fun read(head: String): JsonReply {
         val found = heads.byName(head).firstOrNull() ?: return unknownHead(head)
         val cfg = config.getConfig(found.configKey)
@@ -76,13 +147,13 @@ public class CaptureRoutes(
         return JsonReply(HttpStatusCode.OK, body)
     }
 
-    /** PUT: writes `[heads.<key>.overrides]` on splice.toml through the ONE writer /api/topology
+    /** PUT: writes the owning route's overrides in splice.toml through the ONE writer /api/topology
      *  uses. [retentionDays]/[maxBodyChars] left out keep whatever the head already had (env/state
      *  still win at the next boot exactly as they do for any other knob); only `enabled` is
      *  required, because a capture toggle with no state to change makes no sense. */
     public fun write(head: String, body: String): JsonReply {
         val writer = topology() ?: return refuse(HttpStatusCode.ServiceUnavailable, CAPTURE_UNWIRED)
-        return writeWith(writer, head, body)
+        return synchronized(config.headLayer) { writeWith(writer, head, body) }
     }
 
     // Split out of write() (ReturnCount: max 3 per function) — the unwired-writer guard lives in
@@ -110,42 +181,24 @@ public class CaptureRoutes(
                 val why = SafeFailureText.render(failure)
                 return refuse(HttpStatusCode.InternalServerError, "splice.toml does not parse: $why")
             }
-        // Every turn is recorded by its PROVIDER's store, under the provider's books key, so the switch is the provider's
-        // and its opt-out lives in [providers.<p>.overrides]: a head's own table is never read by the turn path.
-        val provider = providerOf(current, key) ?: return unknownHead(key)
-        val table = current.providers.getValue(provider)
-        val overrides = table.overrides.toMutableMap()
-        // Absence now inherits the on-by-default policy; Off must persist an explicit false.
-        overrides[Knob.TRACE.key] = parsed.enabled.toString()
-        parsed.retentionDays?.let { overrides[Knob.TRACE_RETENTION_DAYS.key] = it.toString() }
-        parsed.maxBodyChars?.let { overrides[Knob.TRACE_MAX_BODY_CHARS.key] = it.toString() }
-        val requested = current.copy(providers = current.providers + (provider to table.copy(overrides = overrides)))
+        val provider = current.heads[key]?.provider ?: key.removePrefix(PROVIDER_LAYER_PREFIX)
+        if (provider !in current.providers) return unknownHead(key)
+        val edit = CaptureEdit(current, provider, key, heads, config)
+        val requested = edit.requested(parsed.settings())
         return when (val result = writer.write(requested, base)) {
             is TopologyWriteResult.Written -> {
                 // Persist first; refused writes change neither held config nor capture state.
-                val serving = current.heads.filterValues { it.provider == provider }.keys
-                config.headLayer.setProvider(provider, serving, overrides)
-                // The switch the turn path reads is the provider's books', not the head's own.
-                val route = heads.byName(BooksKeys(current).forProvider(provider)).firstOrNull() ?: found
-                route.trace?.set(parsed.enabled)
-                // GET by a head's own name reads the head's switch: keep it telling the same truth.
-                found.trace?.set(parsed.enabled)
-                JsonReply(HttpStatusCode.OK, writtenJson(key, parsed))
+                edit.publish(requested)
+                JsonReply(HttpStatusCode.OK, writtenJson(found.configKey, parsed))
             }
             is TopologyWriteResult.Refused -> refuse(HttpStatusCode.BadRequest, refusalMessage(result))
         }
     }
 
-    /** The provider [key] names: a head's provider, else the provider's own key, else a provider whose books moved off the
-     *  name of a head that serves another (`providers.<name>`, BooksKeys). Null when it names none in the file. */
-    private fun providerOf(topology: Topology, key: String): String? =
-        (topology.heads[key]?.provider ?: key.removePrefix("providers.")).takeIf { it in topology.providers }
-
     private fun writtenJson(key: String, parsed: CaptureWrite): String {
         val effective = config.getConfig(key)
-        val retentionDays = parsed.retentionDays ?: effective.traceKeptDays
         val sizing = parsed.retentionDays != null || parsed.maxBodyChars != null
-        return captureJson(parsed.enabled, retentionDays, sizing)
+        return captureJson(effective.trace, effective.traceKeptDays, sizing)
     }
 
     private fun refusalMessage(result: TopologyWriteResult.Refused): String =

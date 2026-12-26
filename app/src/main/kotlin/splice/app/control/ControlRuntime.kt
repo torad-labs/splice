@@ -20,9 +20,10 @@ public data class ControlRuntime(
     val mcpHost: McpHost? = null,
     val clientVersions: ClientVersionTracker = ClientVersionTracker(),
     val mcpServices: McpServiceRefresh? = null,
+) {
     /** Blocking management handlers never occupy Netty's connection-affine application executors. */
-    val callDispatcher: CoroutineDispatcher = ProcessDispatchers().io(),
-)
+    public val callDispatcher: CoroutineDispatcher = ProcessDispatchers().io()
+}
 
 /** App-owned service installation, separate from the transport host's process and session lifecycle. */
 public fun interface McpServiceRefresh {

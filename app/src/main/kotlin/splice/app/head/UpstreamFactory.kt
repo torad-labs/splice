@@ -4,17 +4,16 @@
 package splice.app.head
 
 import splice.app.provider.ProviderBuild
-import splice.app.provider.tls.ProviderTrust
 import splice.core.config.SpliceConfig
 import splice.core.util.LogSink
+import splice.upstream.tls.ProviderTrust
 import splice.upstream.transport.RetryPacing
 import splice.upstream.transport.UpstreamClient
 import splice.upstream.transport.UpstreamTransport
 import splice.upstream.transport.WriteBoundMs
 import java.nio.file.Path
 
-internal class UpstreamFactory {
-    internal var performance: splice.app.observability.PerfTelemetry? = null
+internal class UpstreamFactory(private val performance: splice.usage.observability.PerfTelemetry? = null) {
     internal fun upstreamFor(
         ctx: ProviderBuild,
         cfg: SpliceConfig,

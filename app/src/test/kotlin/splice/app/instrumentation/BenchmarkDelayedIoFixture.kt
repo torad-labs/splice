@@ -8,10 +8,10 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.app.ApplicationArtifactStamp
-import splice.core.util.AsyncFileIo
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
+import splice.storage.io.AsyncFileIo
 import splice.topology.TopologyLoader
 import java.io.FileDescriptor
 import java.io.FileInputStream
@@ -406,9 +406,9 @@ object BenchmarkDelayedIoFixture {
         "nonce",
     )
     private val PRODUCTION_CLASSES = listOf(
-        "splice.app.MainKt", "splice.core.util.AsyncFileIo", "splice.app.ApplicationArtifactStamp",
-        "splice.app.observability.PerfTelemetry", "splice.head.perf.RequestEvidenceFiles",
-        "splice.app.sources.observability.PerfAggregateStore", "kotlin.Unit", "kotlinx.coroutines.BuildersKt",
+        "splice.app.MainKt", "splice.storage.io.AsyncFileIo", "splice.app.ApplicationArtifactStamp",
+        "splice.usage.observability.PerfTelemetry", "splice.head.perf.RequestEvidenceFiles",
+        "splice.usage.sources.observability.PerfAggregateStore", "kotlin.Unit", "kotlinx.coroutines.BuildersKt",
         "kotlinx.serialization.json.Json", "splice.topology.TopologyLoader",
     )
     private const val FIXTURE_CLASS = "splice/app/instrumentation/BenchmarkDelayedIoFixture"

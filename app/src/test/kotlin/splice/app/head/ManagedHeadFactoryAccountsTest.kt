@@ -14,15 +14,9 @@ import org.junit.jupiter.api.io.TempDir
 import splice.accounts.availability.AccountCounts
 import splice.accounts.availability.AvailabilityStatus
 import splice.app.TokenUrlRefreshCall
-import splice.app.auth.EndpointModels
-import splice.app.auth.SignInPlanner
 import splice.app.desktop.DaemonDesktop
-import splice.app.desktop.DoorAsk
-import splice.app.desktop.DoorRouting
-import splice.app.desktop.catalog.GatewayModelPolicy
-import splice.app.desktop.catalog.ModelServeMode
-import splice.app.desktop.catalog.ProviderModelPolicy
-import splice.app.desktop.setup.DesktopAppLibrary
+import splice.app.head.books.QuotaPollSeams
+import splice.app.head.books.StartQuotaPoller
 import splice.app.models.PoolCatalogRosters
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ModelRosters
@@ -32,10 +26,9 @@ import splice.app.provider.ProviderLogins
 import splice.app.provider.ServedTarget
 import splice.app.provider.ServingProviders
 import splice.app.provider.UpstreamFaultPlan
+import splice.auth.EndpointModels
+import splice.auth.SignInPlanner
 import splice.client.desktop.DesktopAppConfig
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.topology.AuthConfig
@@ -52,8 +45,17 @@ import splice.core.usage.QuotaWindow
 import splice.core.usage.SEVEN_DAY_CLAIM
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.desktop.DoorAsk
+import splice.desktop.setup.DesktopAppLibrary
+import splice.desktop.testing.DoorRoutingFixture
 import splice.head.usage.QuotaTracker
+import splice.models.catalog.GatewayModelPolicy
+import splice.models.catalog.ModelServeMode
+import splice.models.catalog.ProviderModelPolicy
 import splice.oauth.OAuthAccountFiles
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.upstream.credentials.Selection
 import splice.upstream.retry.RateLimitCooldown
 import java.nio.file.Files
@@ -114,7 +116,7 @@ class ManagedHeadFactoryAccountsTest {
         seed(authFile)
         val factory = factory(paths, backgroundScope)
         val route = factory.assembleRoute(ctx, "providers.codex")
-        val managed = factory.managed(ctx, route.wired, route.books, route.runtime.head, launchSpec = null)
+        val managed = factory.managed(ctx, route.prepared, route.runtime.head, launchSpec = null)
         val target = ServedTarget(managed, "providers.codex")
         val served = ServedProviderRoute("codex", ctx, route, ProviderLogins(), target)
         val pool = requireNotNull(route.books.stores.accounts.pool)
@@ -129,7 +131,7 @@ class ManagedHeadFactoryAccountsTest {
         val desktop = gateway(paths, env, served)
         val selector = "claude-codex--gpt-6.2-astra"
         val ask = DoorAsk(buildJsonObject { put("model", selector) }, selector, "session")
-        val routed = requireNotNull(DoorRouting().of(requireNotNull(desktop.opened).lineup(), ask, null, true))
+        val routed = requireNotNull(DoorRoutingFixture().of(requireNotNull(desktop.opened).lineup(), ask, null, true))
         assertEquals("codex", routed.provider.key)
         assertEquals("gpt-6.2-astra", routed.upstream)
         val selection = pool.select("session", emptySet(), callerCredentialKey = null, model = routed.upstream)

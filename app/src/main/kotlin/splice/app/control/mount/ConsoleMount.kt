@@ -24,9 +24,9 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.head
 import io.ktor.server.routing.post
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.json.SpliceJson
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.http.JsonReply
@@ -58,7 +58,7 @@ internal class ConsoleMount(
      *  always gets the version that matches this splice's feed. */
     private val asset = Regex("""((fonts|brand)/)?[a-z0-9][a-z0-9-]*\.(html|css|js|woff2|svg|png)""")
     private val readerAsset = Regex("""$READER_DIR/[a-z0-9][a-z0-9-]*\.(html|css|js)""")
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** The control port's root: a browser (it asks for HTML) lands on the console's first page; any other client gets
      *  a short answer that says it reached splice. Claude Desktop asks its gateway's root before it uses it
@@ -70,8 +70,8 @@ internal class ConsoleMount(
 
     /** Nov 2026 (the Night Deck console): the pages whose content moved into another page, and where it went. An old
      *  link or bookmark lands on the same thing there, its query kept: Requests and Usage on Activity, which reads the
-     *  same session, project, account, model and win names; Models on Providers, which opens ?cmd=<command>; Compare on
-     *  Providers' Compare models. */
+     *  same session, project, account, model and win names; Models on Providers; Compare on Providers' Compare
+     *  models. */
     private val moved = mapOf(
         "requests.html" to "activity.html",
         "usage.html" to "activity.html",

@@ -45,6 +45,7 @@ mirror_reasoning = false     # operator-locked off; TOML, state, env, and runtim
 #                                # run in your home directory, so list any that reads its cwd unnamed
 # mcp_share = true               # setup asks once and writes this: true (absent reads as true) runs one shared
 #                                # copy of each server, false one copy per session; the daemon re-reads it live
+# client_scripts = false         # Claude Code sessions run GPT's scripts themselves unless this switches it off
 # Auto-update (absent reads as off). When on, the daemon checks hourly for a newer release on update_channel and
 # installs it as `splice upgrade` would, checking each asset against the release's sha256sums.txt. It restarts once no
 # turn is in flight, or after 30 minutes. Only an install that install.sh or `splice upgrade` laid down is replaced.
@@ -186,6 +187,7 @@ mirror_reasoning = false     # operator-locked off; TOML, state, env, and runtim
 # code_window_1m = 1000000   # a model picked as its 1M variant; never below code_window
 # code_config_dir = "~/.claude-door"  # Claude Code's config folder for Code sessions on the door, in place of an
 #                                       inherited CLAUDE_CONFIG_DIR (a managed machine's); other launches keep theirs
+# seat_group = "agents"     # the seatd group Desktop Code sessions' seats start in; unset, seatd's own placement
 
 # ── terminal launch profiles: `splice launch claude --profile <name>` ──
 # A Claude folder of the profile's own, rebuilt from your ~/.claude before each launch (never written there), so the
@@ -233,7 +235,7 @@ model_slots = { opus = "gpt-6-sol", sonnet = "gpt-5.6-terra", haiku = "gpt-6-lun
 maxInflight = "100"            # the concurrency this account has tolerated in daily use (fan-outs included)
 # Code Mode controls go here and require a restart. Omitted keys retain Codex's defaults.
 # codeModeDefaultExecYieldTimeMs = "30000" # ordinary exec observation; a first-line pragma overrides it
-# codeModeToolDescriptionFirst = "false" # tool instructions precede namespace guidance when true
+# codeModeToolDescriptionFirst = "true" # tool instructions precede namespace guidance; false puts them after
 # codeModeShowCellOverhead = "false" # show handler, host and overhead timing in native tool output
 # codeModeToolInputSchemaMaxBytes = "16000" # optional larger declaration budget; the bundled minimum still applies
 # codeModeUnifiedImageBudget = "false" # hide legacy detail guidance for a selected lite/original-capable model
@@ -300,20 +302,20 @@ zstd_request_body = true
 # summary_delivery = "off"
 # code_mode (default TRUE for chatgpt-oauth + openai-responses providers, off everywhere else):
 # an eligible turn declares one tool, exec, as Codex does for a model its catalog runs code-mode-only:
-# splice's JAR-bundled JavaScript runner, whose description declares every Claude Code tool, plus
+# splice's JAR-bundled native JavaScript host, whose description declares every Claude Code tool, plus
 # orchestration instructions. Eligible: every model the Codex backend marks code_mode_only in its own
 # model list, or the ids in code_mode_models. Claude Code's permission-checked client handlers
 # still execute the real operations. Code mode requires neither Codex nor Node. Only chatgpt-oauth +
 # openai-responses providers may enable it; code_mode = false turns it off. Toolless and forced-
 # tool turns retain the ordinary path; a single tool result over 64 KiB is truncated at admission
-# behind a "[truncated N chars]" marker. Bounded host JVMs run session-owned GraalJS engines
-# and deny guest host/I/O access.
+# behind a "[truncated N chars]" marker. The bundled native host runs session-owned JavaScript cells
+# and denies guest host/I/O access.
 # This setting is read only at boot: finish ongoing
 # work before editing, then run `splice restart` for a FULL daemon restart. Nothing short of it
 # reloads TOML. Finish code-mode work first: restart discards pending execution and splice never
 # reruns the lost JavaScript source automatically.
 # code_mode = false
-# The JAR-bundled runner fills existing host JVMs to four session engines before starting another.
+# The JAR-bundled native host admits four concurrent session cells per worker budget before waiting.
 # These code-mode-only overrides retain the defaults shown when omitted (chatgpt-oauth + responses).
 #   code_mode_workers = 6      admission budgets, with four concurrent native cells per budget
 # retired: code_mode_timeout_ms — remove this key; native exec/wait yield_time_ms observes cells without cancelling them.
@@ -380,6 +382,9 @@ base_url = "https://api.x.ai/v1"
 # The browser login uses the Grok CLI's public OAuth client identity.
 # The credential file is password-equivalent; splice reads and refreshes it in place.
 # API-key access instead uses kind = "api-key", env = "XAI_API_KEY", with a key from xAI.
+# For a custom OpenAI-compatible API key, keep OpenAI's schema and effort rules with session caching:
+# quirks = { responses_profile = "openai", cache_key = "session-id" }
+# A custom xAI endpoint can instead set responses_profile = "xai".
 # The credential is splice's OWN: ~/.config/splice/auth/grok.json, written by `splice login grok`.
 # Set file = "~/.grok/auth.json" ONLY to share the Grok CLI's session (see the codex note above).
 auth = { kind = "grok-oauth" }  # browser login: `splice login grok`
@@ -422,9 +427,10 @@ context_window = 256000
 # computer (discovery is where splice finds and places a provider: its models and its machine family).
 # A loopback base_url on the openai-chat dialect is local by default (local = true|false overrides).
 # splice never downloads a model or starts the runtime; at boot and in `splice doctor` it asks the
-# runtime what it serves and REFUSES a row the runtime does not list, that declares more context than
-# the runtime serves, or whose model cannot call tools. A refusal stops boot and is listed with the
-# file's other findings; a runtime that is down does not block boot. Ollama: /api/ps reports the window
+# runtime what it serves and reports any row the runtime does not list, that declares more context
+# than the runtime serves, or whose model cannot call tools as a warning. A mismatch never blocks
+# boot: context windows are capped to what the runtime serves and follow live runtime restarts.
+# Ollama: /api/ps reports the window
 # a LOADED model was given (the model card is only a ceiling); LM Studio: loaded_context_length;
 # vLLM: max_model_len. `splice doctor --live` proves streaming + one tool call per configured model
 # the runtime lists.
@@ -576,9 +582,9 @@ base_url = "https://api.kimi.com/coding"
 # The device login uses the Kimi CLI's public OAuth client identity.
 # The credential file is password-equivalent; splice reads and refreshes it in place.
 # API-key access instead uses kind = "api-key", env = "MOONSHOT_API_KEY".
-# The credential is splice's OWN: ~/.config/splice/auth/kimi.json plus a device_id beside it, written
-# by `splice login kimi`. Set file = "~/.kimi/credentials/kimi-code.json" ONLY to share the Kimi
-# CLI's session and device identity (see the codex note above).
+# The credential is splice's OWN: ~/.config/splice/auth/kimi.json, written by `splice login kimi`.
+# Set file = "~/.kimi/credentials/kimi-code.json" ONLY to share the Kimi CLI's session (see the
+# codex note above).
 auth = { kind = "kimi-oauth" }
 pinned_model = "k3[1m]"
 model_slots = { opus = "k3[1m]", sonnet = "k3-256k", haiku = "kimi-for-coding" }
@@ -604,7 +610,8 @@ model_slots = { opus = "k3[1m]", sonnet = "k3-256k", haiku = "kimi-for-coding" }
 quirks = { mfjs = true, strip_cache_control = true, synthesize_signatures = true, map_thinking_adaptive = true, block_allowlist = ["text", "image", "thinking", "tool_use", "tool_result", "server_tool_use", "web_search_tool_result"] }
 # strip_sampling_params (default absent — the sampling knobs ride): drop temperature/top_p/top_k
 # from the request when a live probe shows the endpoint rejects them. Kimi accepts them, so it is
-# NOT set here; declare it for a passthrough upstream that 400s on the shape.
+# NOT set here; declare it for a passthrough or Chat Completions upstream that
+# 400s on the shape.
 # strip_sampling_params = true
 # Static vendor headers, pure TOML. Kimi's /coding endpoint 403s unrecognized user agents (this
 # exact UA is proven-accepted), and the Anthropic wire needs its version header on every request.
@@ -707,6 +714,11 @@ context_window = 1000000
 #               system_prompt_mode = "strip"
 #               system_prompt = "some or all of the current context is summarized"
 #   system_prompt_mode = "append"
+#
+# To strip AND append from one table, give the pattern list its own key. It rides in front of the
+# prompt above, whatever that is (your append, a replace, or the prompt splice ships for the
+# provider when you set none), and a head that sets neither key takes its provider's:
+#   system_prompt_strip_file = "~/.config/splice/prompts/claude-only.strip"   # or inline: system_prompt_strip = "..."
 
 # ── per-project system prompt ──
 # One more layer keyed by the repo a session works in (its cwd, from Claude Code's session
@@ -854,26 +866,30 @@ context_window = 1000000
 # X-Splice-Lane-Branch = { attribute = "work.branch", values = ["main", "release/stable"] }
 
 # ── KNOB REFERENCE: every key the config layers accept ──────────────────────────
-# Set a serving knob in `[defaults]` (all routes), or in `[providers.<key>.overrides]` for its provider.
-# Precedence, lowest to highest: built-in defaults, `[defaults]`, state config.json, env, a runtime PATCH,
-# provider overrides. The daemon snapshots nearly every knob at start,
-# so a changed knob needs a restart except where marked HOT. HOT means the RUNNING daemon re-reads it: a
-# PATCH to /api/config or an edit of the state config.json reaches it at the next use, and the marker says at
-# what cadence it is re-read. THIS file is not re-read — its layers are parsed once at start — so a knob changed HERE
-# needs a restart whatever its marking, which is also why a `[providers.<key>.overrides]` example below
-# carries no marker even for a HOT knob. The marker is not a habit: KnobLivenessDocumentedLawTest
-# pairs every knob here against its restart flag in Knob.kt and fails on either mismatch, so
-# what you read below is what /api/config will answer.
-# `[daemon]` spells these with underscores (`show_reasoning`);
-# everywhere else a key is spelled as the name shown below. Both name the same knob. Defaults sit
-# beside each key; nothing below is live (the whole block is commented), so copying this file keeps
-# today's behaviour.
+# Set shared defaults in [defaults]. [providers.<key>.overrides] controls the direct gateway route.
+# Commands inherit shared settings, timing bounds, trace settings and display defaults, not wireTap
+# or Code Mode controls. Set command overrides in [heads.<key>.overrides]. A same-key gateway keeps
+# the command's trace switch and limits where the provider leaves them unset.
+# The four provider timing bounds below also accept global defaults, but never a command's own value.
+# Lowest to highest: built-in defaults, [defaults] and [daemon], state config.json, env, runtime PATCH,
+# provider overrides, then accepted head overrides. A head value still wins when it matches the default.
+# Use the quoted values below in the string maps; [daemon] has its own fields such as show_reasoning.
+#
+# Manual edits to this file take effect on restart. HOT marks settings re-read by the running daemon
+# after a PATCH or state file change. PATCH /api/config?head=<key> writes a shared setting to the provider,
+# not just the named command. It cannot set the provider timing bounds; edit the provider table instead.
+# GET /api/config?head=<key> shows built-in values in layers.defaults. In knobs.<key>, source identifies
+# the winning layer, env_names lists aliases in order, min/max give bounds where applicable, per_provider
+# and per_head describe allowed overrides, and command_target names the destination of a command PATCH.
+# A null target means that PATCH cannot set the knob. The disposition is live (HOT) or restart.
 #
 # chatgptApiBase = "https://chatgpt.com/backend-api/codex"  # base URL of the ChatGPT/Codex backend
 # retired: codexAuthPath and grokAuthPath — since 0.4.0 a command signs in with its provider's auth.file in
 #     [providers.<key>.auth], where splice login writes it; boot refuses these keys, their CODEX_AUTH_PATH and
 #     GROK_AUTH_PATH variables and a saved value of either
 # progressLine = "true"                                     # bool; splice's own status line on a quiet wire (HOT, per heartbeat)
+# leaveOutUnknownFields = "true"                            # bool; run a turn without the request fields splice does not know (HOT, per request)
+#     and name them in the session, `splice doctor` and the console. "false" refuses such a turn. For one provider only, set it under [providers.<key>.overrides].
 # retired: foldReasoningModels, foldMaxContinue, foldMarkerText and foldMaxTier — since 0.4.0 splice continues on its
 #     own a codex answer whose reasoning the backend cut short, on the models that cut it; boot refuses these keys,
 #     their [daemon] fold_* spellings, their CLAUDEX_FOLD_* variables and a saved value of any of them
@@ -891,6 +907,13 @@ context_window = 1000000
 # quotaPollIntervalMs = "300000"                            # ms; how often a subscription provider re-polls usage (HOT, per wait)
 # maxInflight = "12"                                        # requests; concurrent turns per provider, 0 = unlimited (HOT, per admission)
 # maxQueued = "512"                                         # requests; admission queue cap, 0 = unlimited (HOT, per admission)
+# sessionWake = "list"                                      # HOT, global: sessions a plan limit stopped go on by
+#                                                           #     themselves at a new login and at their stated reset.
+#                                                           #     "on" also wakes them once another login has room or
+#                                                           #     other sessions are answered again; "list" only
+#                                                           #     writes those down; "off" wakes nobody.
+#                                                           #     Better set in the console: an older release refuses
+#                                                           #     this file while it names sessionWake
 # transcriptView = "true"                                  # HOT, global: read Claude Code's already-written
 #                                                           #     redacted conversation. The console switch sets
 #                                                           #     this false live; full request/response tracing
@@ -900,9 +923,9 @@ context_window = 1000000
 #                                                           #     becomes one-way. Delete now clears the held ones.
 # transcriptCopyDays = "30"                                 # days; (HOT, global) a transcript copy is kept this long, at least 1,
 #                                                           #     apart from the history window; each new copy removes older ones.
-# keepCompactionSummaries = "true"                          # HOT, global: park a finished compaction answer for Claude Code's
+# keepCompactionSummaries = "true"                          # HOT, provider: park a finished compaction answer for Claude Code's
 #                                                           #     retry; false parks none, and a retried compaction runs again.
-# keepCodeModeWork = "true"                                 # HOT, global: write code mode's journal to disk; false keeps it in
+# keepCodeModeWork = "true"                                 # HOT, provider: write code mode's journal to disk; false keeps it in
 #                                                           #     memory only, so a restart ends running scripts.
 #                                                           #     No env alias can override the console's off switch.
 # retired: upstreamRetries — since 0.4.0 splice decides how often a failed request is sent again from what failed;
@@ -916,9 +939,8 @@ context_window = 1000000
 #                                                           #     layer, a compaction tail, a dialect's shape), read
 #                                                           #     it, then remove it. Nothing is written to disk, a
 #                                                           #     restart forgets it, and `splice doctor` names the
-#                                                           #     provider on every run while it is on. PER PROVIDER ONLY:
-#                                                           #     in [defaults], env or a PATCH it is refused.
-# trace = "false"                                           # opt this provider OUT of its FULL request/response trace:
+#                                                           #     head on every run while it is on. Set per route only.
+# trace = "false"                                           # opt OUT of FULL request/response traces:
 #                                                           #     by default, every request it receives, every upstream
 #                                                           #     attempt with the exact body it sent (credentials
 #                                                           #     redacted) and the raw response, and every frame
@@ -926,14 +948,14 @@ context_window = 1000000
 #                                                           #     per UTC day under <state>/trace/. A record carries
 #                                                           #     whole conversations; false disables new writes.
 #                                                           #     Read with `splice trace <provider>`; `--purge` deletes.
-#                                                           #     PER PROVIDER ONLY, like wireTap.
-# traceRetentionDays = "7"                                  # days; whole day files older than this are deleted
-# traceMaxBodyChars = "16777216"                            # chars; a longer body is cut and the record says so
+#                                                           #     Set in the provider or head override table, never globally.
+# traceRetentionDays = "7"                                  # days, at least 1; unset follows history. Global or per route.
+# traceMaxBodyChars = "16777216"                            # chars, at least 1; longer bodies are marked cut. Global or per route.
 # retired: retryBackoffBaseMs, retryBackoffCapMs and retryBackoffJitterPct — since 0.4.0 splice decides how soon a
 #     failed request is sent again from what failed; boot refuses the keys, SPLICE_RETRY_BACKOFF_* and a saved value
-# upstreamTimeoutMs = "1800000"                            # ms; (RESTART, daemon-wide) progress renews the cap;
+# upstreamTimeoutMs = "1800000"                            # ms, min 30000; (RESTART, provider) progress renews the cap;
 #                                                           #     a live connection is held to its session's wall.
-# firstByteTimeoutMs = "90000"                              # ms; (HOT, daemon-wide; through WatchdogBudget) the watchdog's
+# firstByteTimeoutMs = "90000"                              # ms, min 10000; (HOT, provider) the watchdog's
 #                                                           #     FIRST-OUTPUT tier: silence before the first frame
 #                                                           #     past this is a PROBE, like streamIdleMs below.
 #                                                           #     Not a socket timeout: a read waits up to
@@ -944,7 +966,7 @@ context_window = 1000000
 #                                                           #     before the backend ends every socket at 60 minutes;
 #                                                           #     held at 3540000 or less. The conversation's next round
 #                                                           #     opens a new socket and sends its whole input
-# streamIdleMs = "90000"                                    # ms; (HOT, daemon-wide) stream silence before the stall watchdog ASKS.
+# streamIdleMs = "90000"                                    # ms, min 30000; (HOT, provider) silence before the watchdog ASKS.
 #                                                           #     A breach is a PROBE, not a verdict:
 #                                                           #     the round's path is asked whether it is alive, a live
 #                                                           #     path is HELD to its session's wall and only a path that cannot answer
@@ -955,7 +977,7 @@ context_window = 1000000
 #                                                           #     after the idle tier ended 129 compactions in one day
 #                                                           #     (2026-09-01) at 180s; it was safe then because a
 #                                                           #     breach was fatal. It no longer is.
-# stallReanchorMs = "20000"                                 # ms; (HOT, daemon-wide) mid-output silence (content already delivered)
+# stallReanchorMs = "20000"                                 # ms; (HOT, provider) mid-output silence (content already delivered)
 #                                                           #     before splice CANCELS the round and re-anchors it
 #                                                           #     itself (re-POST from the salvage). Only arm it for a
 #                                                           #     provider whose upstream is MEASURED to continue from an
@@ -966,8 +988,8 @@ context_window = 1000000
 # authCacheMs = "60000"                                     # ms; how long an OAuth snapshot is reused
 # debug = "false"                                           # bool; verbose logging
 # contextWindowOverride = "200000"                          # tokens; unset by default, pins the client window
-# grokPort = "3100"                                         # TCP port; the grok provider's listener
-# grokModel = "grok-4.6"                                    # the grok model id the provider pins
+# grokPort = "3100"                                         # TCP port; the grok head's listener
+# grokModel = "grok-4.7"                                    # the grok model id the head pins
 # xaiApiBase = "https://api.x.ai/v1"                        # base URL of the xAI backend
 # usageWarnPct = "80"                                       # percent; plan-window usage that triggers the warning (HOT, per ask)
 # usageWarnTokens5h = "0"                                   # tokens; absolute 5h threshold, 0 disables the warning (HOT, per ask)
@@ -1024,8 +1046,8 @@ context_window = 1000000
 #   CLAUDEX_UPSTREAM_TIMEOUT_MS upstreamTimeoutMs
 #   SPLICE_TRACE_RETENTION_DAYS traceRetentionDays
 #   SPLICE_TRACE_MAX_BODY_CHARS traceMaxBodyChars
-# retired: SPLICE_WIRE_TAP — wireTap keeps conversations, so it is set per provider in [providers.KEY.overrides] only
-# retired: SPLICE_TRACE — trace writes whole conversations to disk, so it is set per provider in [providers.KEY.overrides] only
+# retired: SPLICE_WIRE_TAP — wireTap keeps conversations, so set it under [providers.KEY.overrides] or [heads.KEY.overrides], never globally
+# retired: SPLICE_TRACE — set trace under [providers.KEY.overrides] or [heads.KEY.overrides], never globally
 # retired: CLAUDEX_UPSTREAM_RETRIES, SPLICE_RETRY_BACKOFF_BASE_MS, SPLICE_RETRY_BACKOFF_CAP_MS,
 #     SPLICE_RETRY_BACKOFF_JITTER_PCT and the four CLAUDEX_FOLD_* variables — their knobs retired in 0.4.0, and
 #     splice refuses to start while any of them is set
@@ -1090,10 +1112,14 @@ context_window = 1000000
 #                           the launch's own (the session's client wall, its window, its proof) after them.
 #                           It has no TOML key.
 #   SPLICE_CONFIG           the config file to load, overriding the default lookup
+#   SPLICE_JAR              the launcher and its standalone daemon use this jar instead of the installed jar
+#   SPLICE_UNIT_WAIT_SECONDS seconds a launcher waits for a service start or restart to answer (default 30)
 #   SPLICE_STATE_DIR        the state directory, overriding both the default root and the
 #                           pre-0.4 one it adopts; CLAUDEX_STATE_DIR is the older spelling
 #                           and still works, with SPLICE_STATE_DIR winning when both are set
 #   SPLICE_BIN_DIR          the install bin directory        SPLICE_SHARE_DIR the install share directory
+#   SPLICE_SEATD           yes installs seatd, no goes on without it; overrides the remembered choice
+#   SPLICE_NONINTERACTIVE  1 skips the installer and seatd questions
 #   SPLICE_RELEASE_BASE_URL the base URL `splice upgrade` downloads a release from
 #   SPLICE_UPGRADE_JAVA     a TEST SEAM, not an operator setting: the java that runs a candidate release's `version`
 #                           and `doctor` during `splice upgrade`. Unset, it is the JVM running the upgrade; a
@@ -1122,6 +1148,8 @@ context_window = 1000000
 #                           SPLICE_PEER_KEY_FILE are unset; exported by `splice desktop acp` and `splice peer attach --env`
 #   CLAUDE_ENV_FILE         session export file supplied by the harness at SessionStart; peer attach --hook
 #                           appends the registered peer's name and key file path, never the key itself
+#   SPLICE_CURRENT_WORK      1 in a seat-bound peer MCP process opts into read-only Fleet current_work.
+#   SEATD_SEAT_TOKEN         seatd-inherited credential. Only presence is checked; never set or copy it yourself.
 #   SPLICE_PEER_HARNESS_PROGRAMS  comma-separated extra harness executable names recognized as peer owners
 #                           by `splice peer register` and `splice peer attach` alongside `claude`, `codex` and `agy`
 #   CODEX_THREAD_ID / CODEX_SESSION_ID  optional. Codex does not set either in a hook's environment (codex-cli 0.159):
@@ -1180,15 +1208,9 @@ context_window = 1000000
 #                           depth: NO_COLOR at any value, the empty string included, turns colour
 #                           off (no-color.org); a dumb or empty TERM is no colour; a 256color TERM
 #                           or any COLORTERM is the extended palette
-#   A registered local MCP service is found by its saved registration, then a declared Claude MCP entry, then:
-#   TEMPLE_TOOLS_SERVER  script path of the service; wins over the path derived from TEMPLE_ROOT
-#   TEMPLE_ROOT          fallback root when TEMPLE_TOOLS_SERVER is unset; appends slices/screen/bin/tools-server.ts
-#   TEMPLE_URL           optional URL forwarded to the service; used when nonblank, and a saved registration
-#                        keeps its own explicit value
-#   Native Codex home: a choice made at registration wins, then saved codex_home, then TEMPLE_CODEX_HOME, then
-#                        CODEX_HOME.
-#   TEMPLE_CODEX_HOME    preferred environment fallback Codex home; takes precedence over CODEX_HOME
-#   CODEX_HOME           last environment fallback; the selected home is passed to the native Codex process
+#   A registered local MCP service is found by its saved registration:
+#   Native Codex home: a choice made at registration wins, then saved codex_home, then CODEX_HOME.
+#   CODEX_HOME           environment fallback; the selected home is passed to the native Codex process
 #   CODEX_OAUTH_AUTHORIZE_URL / CODEX_OAUTH_TOKEN_URL / CODEX_OAUTH_CLIENT_ID / CODEX_OAUTH_ISSUER /
 #   CODEX_OAUTH_ORIGINATOR  override the Codex login endpoints and the originator header
 #   GROK_OAUTH_AUTHORIZE_URL / GROK_OAUTH_TOKEN_URL / GROK_OAUTH_CLIENT_ID / GROK_OAUTH_ISSUER
@@ -1210,3 +1232,15 @@ context_window = 1000000
 #                           Setting it by hand does not create a unit; it only makes the route
 #                           believe one will restart it — which is why it is documented here
 #                           rather than offered as a knob.
+#   SYSTEMD_EXEC_PID        SET BY SYSTEMD (248 and later), never by an operator: the process it started for the
+#                           unit. INVOCATION_ID counts only when this names the daemon itself, or the launcher that
+#                           runs it, so a daemon started from a desktop terminal, which inherits both, is not taken
+#                           for one its unit brings back. Unset, INVOCATION_ID alone answers
+#   SPLICE_MCP_HUB_PORT     overrides the loopback MCP hub front port (default 3095; valid 1..65535)
+#   SPLICE_PRICES_URL       overrides the URL fetched for published-rates.tsv (HTTPS, or HTTP on loopback only)
+#   SPLICE_RELEASE_URL      overrides the download site root for `splice upgrade` and `releases.json` (HTTPS, or HTTP on loopback only; SPLICE_RELEASE_BASE_URL overrides the exact release directory and takes precedence)
+#   SPLICE_LOCAL_CONNECT_TIMEOUT_S  overrides local-runtime HTTP connect timeout in seconds (default 2, range 1..600)
+#   SPLICE_LOCAL_PROBE_TIMEOUT_S    overrides local-runtime HTTP probe timeout in seconds (default 5, range 1..600)
+#   SPLICE_LOCAL_LIVE_TIMEOUT_S     overrides local-runtime live-turn probe timeout in seconds (default 120, range 1..600)
+#   SPLICE_LOCAL_WATCH_INTERVAL_MS  overrides loopback local-runtime watch cadence in ms (default 5000, range 1000..300000)
+#   SPLICE_PLAN_HOLD_MS     overrides the hold threshold in ms before a session falls back to another model (default 600000, range 1000..604800000)

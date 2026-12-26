@@ -5,20 +5,20 @@
 # user-reported outages into an early-morning CI signal by running a cheap, provider-billed,
 # seconds-per-head wire probe against the live daemon.
 #
-# The scheduled trigger is intentionally commented out until operator-provisioned provider
-# API-key repo secrets are available; until then the workflow runs only on workflow_dispatch
-# and degrades every secret-dependent step to a logged skip with exit 0.
+# The scheduled trigger is intentionally commented out: the probe runs only when someone
+# dispatches it. Without the OPENROUTER_API_KEY repo secret every step that needs it is a
+# logged skip with exit 0.
 # The ci-live-probe label is the recurrence key for the open-OR-update issue below; the
 # workflow self-provisions it on every run (gh label create --force, idempotent), so no repo
 # settings step is needed — the operator MAY pre-create it alongside the provider secrets.
-# First real dispatch builds the fat jar cold (install.sh runs ./gradlew :app:shadowJar); a
-# first-run timeout is resolved by re-dispatching once a build has completed (gradle cache).
+# It is opened only for a probe that ran: a build or install that failed first says nothing
+# about a provider, and turns the run red by itself.
 name: live-probe
 
 on:
   workflow_dispatch:
   # schedule:
-  #   - cron: '43 4 * * *'  # 04:43 UTC — uncomment when provider secrets are provisioned
+  #   - cron: '43 4 * * *'  # 04:43 UTC
 
 permissions: {}
 
@@ -37,11 +37,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: gradle
       - name: Provider secrets presence gate
         id: gate
         run: |
@@ -51,9 +46,21 @@ jobs:
             exit 0
           fi
           echo "should_skip=false" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/ci-setup
+        if: steps.gate.outputs.should_skip == 'false'
+      - name: Build the fat jar
+        if: steps.gate.outputs.should_skip == 'false'
+        run: ./gradlew -q :app:shadowJar
       - name: Install splice
         if: steps.gate.outputs.should_skip == 'false'
-        run: ./install.sh
+        run: |
+          # This commit isn't published, so its seatd comes from seatd's own release; the jar verifies the pinned archive.
+          SPLICE_RELEASE_BASE_URL="$(jq -er '.repository + "/releases/download/v" + .version' tools/release/seatd.json)"
+          export SPLICE_RELEASE_BASE_URL
+          SPLICE_JAR="$PWD/app/build/libs/app-all.jar" SPLICE_SHIM="$PWD/app/src/main/dist/bin/splice-launch" ./install.sh
+          # The probe asks the installed `splice` for its target, and looks for a leftover tmux server when it ends.
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends tmux
       - name: Write splice configuration
         if: steps.gate.outputs.should_skip == 'false'
         run: |
@@ -102,7 +109,7 @@ jobs:
         if: steps.gate.outputs.should_skip == 'false'
         run: bun tools/e2e heads --tier 1
       - name: Update live-probe issue
-        if: always() && steps.gate.outputs.should_skip == 'false'
+        if: always() && (steps.tier1.outcome == 'success' || steps.tier1.outcome == 'failure')
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           TIER1_OUTCOME: ${{ steps.tier1.outcome }}

@@ -14,22 +14,23 @@ import splice.app.control.ManagedHead
 import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
 import splice.app.control.controlServerFor
+import splice.app.control.fixture
 import splice.app.provider.codex.HeadCodeModeControls
 import splice.codemode.NativeCodeModeRuntime
+import splice.codemode.bridge.CodeModeBridgeConfig
+import splice.codemode.bridge.CodeModeStateLocation
+import splice.codemode.bridge.CodexCodeModeBridge
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
-import splice.core.config.TurnKey
 import splice.core.head.Head
 import splice.core.head.HeadHealth
 import splice.diagnostics.logs.HeadLogSource
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
-import splice.provider.codex.CodeModeBridgeConfig
-import splice.provider.codex.CodeModeStateLocation
-import splice.provider.codex.CodexCodeModeBridge
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.config.TurnKey
 import splice.upstream.codemode.NativeCodeModeLifecycle
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.RateLimitView
@@ -60,7 +61,7 @@ internal class InterruptControlFixture(
     val sessionKey: String get() = TurnKey(management).get()
 
     suspend fun start() {
-        server.ports.turns.codeMode = controls
+        server.fixture.turns.codeMode = controls
         server.start()
     }
 

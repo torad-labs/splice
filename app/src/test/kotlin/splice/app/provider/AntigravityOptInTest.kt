@@ -9,9 +9,9 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.util.LogSink
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.nio.file.Path
 
@@ -28,7 +28,7 @@ class AntigravityOptInTest(@param:TempDir private val tmp: Path) {
         val said = mutableListOf<String>()
         val config = ConfigService(StatePaths(baseOverride = tmp.resolve("state")))
         val join = AntigravityJoin(config, LogSink { said += it }, enabled = false)
-        assertFalse(join.join(this, ServingProviders { emptyList() }))
+        assertFalse(join.join(this))
         assertTrue(join().isEmpty())
         assertEquals(1, said.size, said.toString())
         assertTrue(said.single().startsWith("[antigravity] off (Desktop harnesses"), said[0])

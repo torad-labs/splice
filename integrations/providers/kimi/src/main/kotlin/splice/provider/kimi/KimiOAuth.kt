@@ -17,6 +17,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import splice.core.auth.CredentialExpiry
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.FormEncoding
@@ -82,7 +83,7 @@ private const val F_ACCESS_TOKEN = "access_token"
 private const val F_EXPIRES_IN = "expires_in"
 
 /** Parsed device_authorization response (expires_in default 1800; interval default 5, clamp >= 1). */
-public data class KimiDeviceAuthorization(
+internal data class KimiDeviceAuthorization(
     val userCode: String,
     val deviceCode: String,
     val verificationUri: String,
@@ -92,7 +93,7 @@ public data class KimiDeviceAuthorization(
 )
 
 /** The kimi device-flow wire builders and response parsers. Collaborators construct one; it holds no state. */
-public class KimiOAuth {
+internal class KimiOAuth {
     /** Device-authorization request body: `client_id=<id>` — NO scope param. */
     public fun kimiDeviceAuthorizationForm(clientId: String = KimiOAuthEndpoints.CLIENT_ID): String =
         FormEncoding.formEncode(F_CLIENT_ID to clientId)
@@ -128,26 +129,30 @@ public class KimiOAuth {
         )
     }
 
-    /**
-     * Build the flat kimi-cli-compatible auth-file JSON from a token-endpoint response. access_token,
-     * refresh_token and expires_in are REQUIRED — a missing field is a hard error (rotation is
-     * mandatory, so refresh_token must always be present). `scope` is persisted verbatim.
-     */
+    /** Parse a Kimi token-endpoint success body (login or refresh); null when a required rotation field is absent. */
+    public fun parseKimiTokens(responseBody: String): KimiRefreshedTokens? {
+        return decodeTokens(responseBody) { return null }
+    }
+
+    /** The original throwing API keeps its field-specific error; login and refresh refuse incomplete rotations. */
     public fun kimiAuthJsonFromTokenResponse(responseBody: String, nowMs: Long): JsonObject {
-        val obj = jsonObjectOrEmpty(kimiJson.parseToJsonElement(responseBody))
-        val tokens = KimiRefreshedTokens(
-            accessToken = JsonScalars.str(obj, F_ACCESS_TOKEN) ?: error("kimi token response missing access_token"),
-            refreshToken = JsonScalars.str(obj, F_REFRESH_TOKEN)
-                ?: error("kimi token response missing refresh_token"),
-            expiresIn = JsonScalars.long(obj, F_EXPIRES_IN) ?: error("kimi token response missing expires_in"),
-            scope = JsonScalars.str(obj, "scope").orEmpty(),
-            tokenType = JsonScalars.str(obj, "token_type") ?: "Bearer",
-        )
+        val tokens = decodeTokens(responseBody) { field -> error("kimi token response missing $field") }
         return kimiAuthJson(tokens, nowMs)
     }
 
+    private inline fun decodeTokens(responseBody: String, missing: (String) -> Nothing): KimiRefreshedTokens {
+        val obj = jsonObjectOrEmpty(kimiJson.parseToJsonElement(responseBody))
+        return KimiRefreshedTokens(
+            accessToken = JsonScalars.str(obj, F_ACCESS_TOKEN) ?: missing(F_ACCESS_TOKEN),
+            refreshToken = JsonScalars.str(obj, F_REFRESH_TOKEN) ?: missing(F_REFRESH_TOKEN),
+            expiresIn = JsonScalars.long(obj, F_EXPIRES_IN) ?: missing(F_EXPIRES_IN),
+            scope = JsonScalars.str(obj, "scope").orEmpty(),
+            tokenType = JsonScalars.str(obj, "token_type") ?: "Bearer",
+        )
+    }
+
     /** The flat auth-file shape (expires_at = now/1000 + expires_in, unix SECONDS). */
-    internal fun kimiAuthJson(tokens: KimiRefreshedTokens, nowMs: Long): JsonObject = buildJsonObject {
+    public fun kimiAuthJson(tokens: KimiRefreshedTokens, nowMs: Long): JsonObject = buildJsonObject {
         put(F_ACCESS_TOKEN, JsonPrimitive(tokens.accessToken))
         put(F_REFRESH_TOKEN, JsonPrimitive(tokens.refreshToken))
         // DR-177: the file's unit is unix SECONDS, so the shared millisecond conversion is
@@ -207,4 +212,4 @@ internal const val MS_PER_S: Long = 1000
 
 // FILE SCOPE ON PURPOSE: one configured Json parser shared by every call. As a member it would be
 // rebuilt per KimiOAuth construction, and the device-flow callers construct one per poll tick.
-internal val kimiJson: Json = Json { ignoreUnknownKeys = true }
+internal val kimiJson: Json = SpliceJson.ignoreUnknown

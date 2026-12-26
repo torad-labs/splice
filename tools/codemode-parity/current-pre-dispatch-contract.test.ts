@@ -5,6 +5,7 @@ function observedFacts(): PreDispatchFacts {
   const nonce = "a".repeat(32), cell = "native-generation:2", call = `pre-ready-exec-1-${nonce}`, session = `pre-ready-session-${nonce}`, conversation = `pre-ready-conversation-${nonce}`;
   return { runId: nonce, inputSha256: preDispatchInputSha256, sourcePid: 4312, profilePid: 4312, sourceStartTicks: "34567",
     sourceCliSha256: preDispatchControl.sourceCliSha256, candidateJarSha256: "b".repeat(64), expectedCandidateJarSha256: "b".repeat(64),
+    probeRunnerSha256: "d".repeat(64), expectedProbeRunnerSha256: "d".repeat(64),
     sourceUnit: { id: preDispatchControl.sourceUnit.id, sha256: preDispatchControl.sourceUnit.sha256 }, sourceCount: 1,
     sourceEvents: [
       { kind: "attested_inferior", at: 1, value: { pid: 4312, startTicks: "34567" } },
@@ -42,6 +43,7 @@ describe("dedicated pre-dispatch evidence boundary", () => {
     ["qualified source name belongs to another namespace", facts => { facts.sourceUnit.id = facts.sourceUnit.id.replace("code_mode", "other_namespace"); }],
     ["source binary differs", facts => { facts.sourceCliSha256 = "0".repeat(64); }],
     ["candidate jar differs", facts => { facts.candidateJarSha256 = "0".repeat(64); }],
+    ["probe runner differs", facts => { facts.probeRunnerSha256 = "0".repeat(64); }],
     ["the source function was never entered", facts => { facts.sourceCount = 0; }],
     ["source control happened in the wrong order", facts => { facts.sourceEvents[3]!.at = 2; }],
     ["same-timestamp control rows were reordered", facts => { facts.sourceEvents[2]!.at = facts.sourceEvents[3]!.at; [facts.sourceEvents[2], facts.sourceEvents[3]] = [facts.sourceEvents[3]!, facts.sourceEvents[2]!]; }],

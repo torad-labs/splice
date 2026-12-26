@@ -48,11 +48,9 @@ import splice.app.control.ManagedHead
 import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
 import splice.app.control.controlServerFor
+import splice.app.control.fixture
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.head.Head
 import splice.core.head.HeadHealth
 import splice.core.model.ModelEntry
@@ -62,14 +60,16 @@ import splice.core.topology.Dialect
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
-import splice.core.topology.TopologyParse
-import splice.core.topology.TopologyWriter
 import splice.diagnostics.logs.HeadLogSource
-import splice.diagnostics.playground.PlaygroundFailure
 import splice.diagnostics.playground.PlaygroundProbe
-import splice.diagnostics.playground.PlaygroundResult
+import splice.diagnostics.testing.PlaygroundFixture
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.topology.TopologyParse
+import splice.topology.TopologyWriter
 import splice.usage.alerts.AlertStore
 import splice.usage.budgets.BudgetStore
 import splice.usage.quota.HeadUsageSource
@@ -119,7 +119,7 @@ class ConsoleV4133RoutesTest {
     @Test
     fun `an unwired budget store answers a named 503, never an empty list`() = runBlocking {
         awaitPort()
-        control.ports.budgets = null
+        control.fixture.budgets = null
         val response = req { get("$url/api/budgets") { auth() } }
         assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
         assertTrue(response.bodyAsText().contains("no budget store"), response.bodyAsText())
@@ -130,7 +130,7 @@ class ConsoleV4133RoutesTest {
         @TempDir tempDir: Path,
     ) = runBlocking {
         awaitPort()
-        control.ports.budgets = BudgetStore(tempDir.resolve("budgets.json"))
+        control.fixture.budgets = BudgetStore(tempDir.resolve("budgets.json"))
         val put = req {
             put("$url/api/budgets") {
                 auth()
@@ -150,7 +150,7 @@ class ConsoleV4133RoutesTest {
     @Test
     fun `a refused budget write is a 400 naming why, and unauthorized is 401`(@TempDir tempDir: Path) = runBlocking {
         awaitPort()
-        control.ports.budgets = BudgetStore(tempDir.resolve("budgets.json"))
+        control.fixture.budgets = BudgetStore(tempDir.resolve("budgets.json"))
         val bad = req {
             put("$url/api/budgets") {
                 auth()
@@ -168,7 +168,7 @@ class ConsoleV4133RoutesTest {
     @Test
     fun `an unwired alert store answers a named 503`() = runBlocking {
         awaitPort()
-        control.ports.alerts = null
+        control.fixture.alerts = null
         val response = req { get("$url/api/alerts") { auth() } }
         assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
         assertTrue(response.bodyAsText().contains("no alert store"), response.bodyAsText())
@@ -177,7 +177,7 @@ class ConsoleV4133RoutesTest {
     @Test
     fun `alerts round-trip, and a bad webhook_url is refused with the reason`(@TempDir tempDir: Path) = runBlocking {
         awaitPort()
-        control.ports.alerts = AlertStore(tempDir.resolve("alerts.json"))
+        control.fixture.alerts = AlertStore(tempDir.resolve("alerts.json"))
         val put = req {
             put("$url/api/alerts") {
                 auth()
@@ -207,7 +207,7 @@ class ConsoleV4133RoutesTest {
     ) = runBlocking {
         awaitPort()
         val store = AlertStore(tempDir.resolve("alerts.json"))
-        control.ports.alerts = store
+        control.fixture.alerts = store
 
         val noHook = req { post("$url/api/alerts/test") { auth() } }
         assertEquals(HttpStatusCode.Conflict, noHook.status)
@@ -261,7 +261,7 @@ class ConsoleV4133RoutesTest {
     @Test
     fun `capture PUT is a named 503 when no topology writer is wired`() = runBlocking {
         awaitPort()
-        control.ports.topology = null
+        control.fixture.topology = null
         val response = req {
             put("$url/api/heads/$HEAD_KEY/capture") {
                 auth()
@@ -302,7 +302,7 @@ class ConsoleV4133RoutesTest {
                 heads = mapOf(HEAD_KEY to HeadConfig("p", 9001, "$HEAD_KEY/", "m1")),
             )
             val file = tmp.resolve("splice.toml").also { Files.writeString(it, captureFile) }
-            control.ports.topology = TopologyWriter(
+            control.fixture.topology = TopologyWriter(
                 file,
                 tmp.resolve("backups"),
                 TopologyParse { text ->
@@ -328,7 +328,7 @@ class ConsoleV4133RoutesTest {
     @Test
     fun `playground is a named 503 when no probe is wired`() = runBlocking {
         awaitPort()
-        control.ports.playground = null
+        control.fixture.playground = null
         val unwired = req { post("$url/api/playground") { playgroundBody(HEAD_KEY, "hi") } }
         assertEquals(HttpStatusCode.ServiceUnavailable, unwired.status)
     }
@@ -336,7 +336,7 @@ class ConsoleV4133RoutesTest {
     @Test
     fun `playground is 400 on an unknown head, and on a blank prompt before the probe ever runs`() = runBlocking {
         awaitPort()
-        control.ports.playground = echoProbe()
+        control.fixture.playground = echoProbe()
         val unknownHead = req { post("$url/api/playground") { playgroundBody("no-such-head", "hi") } }
         assertEquals(HttpStatusCode.BadRequest, unknownHead.status)
         val blank = req { post("$url/api/playground") { playgroundBody(HEAD_KEY, "") } }
@@ -346,7 +346,7 @@ class ConsoleV4133RoutesTest {
     @Test
     fun `playground maps a successful probe result to 200, and a probe failure to 502`() = runBlocking {
         awaitPort()
-        control.ports.playground = echoProbe()
+        control.fixture.playground = echoProbe()
         val ok = req { post("$url/api/playground") { playgroundBody(HEAD_KEY, "hello") } }
         assertEquals(HttpStatusCode.OK, ok.status, ok.bodyAsText())
         val okBody = json.parseToJsonElement(ok.bodyAsText()).jsonObject
@@ -361,7 +361,7 @@ class ConsoleV4133RoutesTest {
     /** V4-444: the Playground runs a model the operator picks; a body that names none runs the head's pinned model. */
     @Test
     fun `playground hands the probe the model the body names, and none for none or a blank one`() = runBlocking {
-        control.ports.playground = echoProbe()
+        control.fixture.playground = echoProbe()
         suspend fun modelOf(model: String?): String {
             val reply = req { post("$url/api/playground") { playgroundBody(HEAD_KEY, "hello", model) } }
             assertEquals(HttpStatusCode.OK, reply.status)
@@ -375,17 +375,17 @@ class ConsoleV4133RoutesTest {
 
     // ---- shared rig ----------------------------------------------------------------------------
 
-    /** A fake probe: "fail" answers a [PlaygroundFailure], anything else echoes the prompt back. */
+    /** A fake probe: "fail" answers a named failure, anything else echoes the prompt back. */
     private fun echoProbe() = PlaygroundProbe { _, prompt, model ->
         if (prompt == "fail") {
-            PlaygroundFailure("upstream rejected it")
+            PlaygroundFixture.rejected("upstream rejected it")
         } else {
             val request = buildJsonObject {
                 put("prompt", prompt)
                 put("model", model ?: "pinned")
             }
             val response = buildJsonObject { put("text", "echo: $prompt") }
-            PlaygroundResult(request, response)
+            PlaygroundFixture.echoed(request, response)
         }
     }
 

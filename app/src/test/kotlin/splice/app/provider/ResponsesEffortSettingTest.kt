@@ -31,8 +31,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.TokenUrlRefreshCall
 import splice.core.auth.RefreshAttempt
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.topology.Topology
 import splice.core.topology.TopologyKnobLayer
 import splice.core.turn.WatchdogBudget
@@ -44,6 +42,8 @@ import splice.head.headDeps
 import splice.head.scripted.ScriptedProvider
 import splice.head.scripted.VirtualTime
 import splice.head.scripted.reply
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import splice.upstream.Provider
 import splice.upstream.transport.UpstreamClient

@@ -6,7 +6,7 @@
 //   1. quality/detekt/detekt.yml keeps SwallowedException (active, ignoredExceptionTypes: [],
 //      allowedExceptionNameRegex: '^$'), EmptyCatchBlock (active, allowedExceptionNameRegex: '^$'),
 //      and both rules inside style.ForbiddenSuppress.rules.
-//   2. Every catch clause across main, test, testFixtures, build-logic, and quality names and
+//   2. Every catch clause across JVM and native main/test, testFixtures, build-logic, and quality names and
 //      genuinely consumes its caught throwable — rejecting `_`/`ignore*`/`expected*` names, empty
 //      or comment-only bodies, and disguised no-ops (`val _ = e`, `e.let {}`, `Unit.also { e }`,
 //      `run { e }`, bare discarded `e`/`e.message`/`e.toString()`/`e.hashCode()`/`e.javaClass`,
@@ -84,7 +84,7 @@ internal object NoSwallowedExceptions {
         "getStackTrace",
     )
     private val NOOP_SCOPE_CALLS = setOf("let", "also")
-    private val SOURCE_SETS = listOf("src/main", "src/test", "src/testFixtures")
+    private val SOURCE_SETS = listOf("src/main", "src/test", "src/testFixtures", "src/linuxX64Main", "src/linuxX64Test")
 
     @OptIn(ExperimentalCompilerApi::class, CoreEnvironmentDeprecation::class, CompilerConfiguration.Internals::class)
     private val psi: KtPsiFactory by lazy {
@@ -99,7 +99,7 @@ internal object NoSwallowedExceptions {
         KtPsiFactory(environment.project, markGenerated = false)
     }
 
-    /** Every Kotlin source file across all mapped modules (main/test/testFixtures) and build-logic. */
+    /** Every Kotlin source file across all mapped modules (including Kotlin/Native) and build-logic. */
     fun allKotlinFiles(map: ProjectMap): List<File> {
         val roots = mutableListOf<File>()
         for (module in map.modules.sorted()) {

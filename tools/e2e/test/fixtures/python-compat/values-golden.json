@@ -1,0 +1,193 @@
+{
+  "pyInt": [
+    {
+      "input": "42",
+      "expected": 42
+    },
+    {
+      "input": "  -4_2\n",
+      "expected": -42
+    },
+    {
+      "input": "+0",
+      "expected": 0
+    },
+    {
+      "input": "١٢",
+      "expected": 12
+    },
+    {
+      "input": "१२३",
+      "expected": 123
+    }
+  ],
+  "pyIntErrors": [
+    {
+      "input": "",
+      "message": "invalid literal for int() with base 10: ''"
+    },
+    {
+      "input": "1.0",
+      "message": "invalid literal for int() with base 10: '1.0'"
+    },
+    {
+      "input": "1__2",
+      "message": "invalid literal for int() with base 10: '1__2'"
+    },
+    {
+      "input": "--1",
+      "message": "invalid literal for int() with base 10: '--1'"
+    },
+    {
+      "input": "0x10",
+      "message": "invalid literal for int() with base 10: '0x10'"
+    }
+  ],
+  "pyFloat": [
+    {
+      "input": "  -2.5 ",
+      "expected": -2.5
+    },
+    {
+      "input": "1_0.5e1",
+      "expected": 105
+    },
+    {
+      "input": "1.",
+      "expected": 1
+    },
+    {
+      "input": ".5",
+      "expected": 0.5
+    },
+    {
+      "input": "١.٥",
+      "expected": 1.5
+    },
+    {
+      "input": "inf",
+      "special": "Infinity"
+    },
+    {
+      "input": "-INF",
+      "special": "-Infinity"
+    },
+    {
+      "input": "NaN",
+      "special": "NaN"
+    }
+  ],
+  "pyFloatErrors": [
+    {
+      "input": "",
+      "message": "could not convert string to float: ''"
+    },
+    {
+      "input": ".",
+      "message": "could not convert string to float: '.'"
+    },
+    {
+      "input": "1__0",
+      "message": "could not convert string to float: '1__0'"
+    },
+    {
+      "input": "1e",
+      "message": "could not convert string to float: '1e'"
+    }
+  ],
+  "pyRoundInt": [
+    {
+      "input": 0.5,
+      "expected": 0
+    },
+    {
+      "input": 1.5,
+      "expected": 2
+    },
+    {
+      "input": 2.5,
+      "expected": 2
+    },
+    {
+      "input": -0.5,
+      "expected": 0
+    },
+    {
+      "input": -1.5,
+      "expected": -2
+    },
+    {
+      "input": -2.5,
+      "expected": -2
+    },
+    {
+      "input": 3.5,
+      "expected": 4
+    }
+  ],
+  "pyRepr": [
+    {
+      "input": "a'b",
+      "expected": "\"a'b\""
+    },
+    {
+      "input": "a\"b",
+      "expected": "'a\"b'"
+    },
+    {
+      "input": "a'\"b",
+      "expected": "'a\\'\"b'"
+    },
+    {
+      "input": "a\nb\tc\u000b\u0000",
+      "expected": "'a\\nb\\tc\\x0b\\x00\\x7f'"
+    },
+    {
+      "input": "é😀",
+      "expected": "'é😀'"
+    }
+  ],
+  "pySplitlines": [
+    {
+      "input": "a\nb",
+      "expected": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": "a\r\nb",
+      "expected": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": "a\rb",
+      "expected": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": "a\u000bb\fc\u001cd\u001de\u001efg h i",
+      "expected": [
+        "a",
+        "b",
+        "c",
+        "d",
+        "e",
+        "f",
+        "g",
+        "h",
+        "i"
+      ]
+    },
+    {
+      "input": "a\n",
+      "expected": [
+        "a"
+      ]
+    }
+  ]
+}

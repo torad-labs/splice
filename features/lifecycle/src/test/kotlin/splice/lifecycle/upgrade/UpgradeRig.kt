@@ -28,13 +28,20 @@ internal abstract class UpgradeRig {
 
     // Each line through println, so `captured` reads the verb's output off System.out as before.
     protected val out = TerminalOutput(::println)
+    protected var duringWait: () -> Unit = {}
     protected var inflightAnswers = ArrayDeque<InflightRead>()
     protected var inflightAfter: InflightRead = InflightRead.NoDaemon
     protected var reportedVersion = "9.9.9"
     protected var unitActive = true
 
-    /** The exit of the doctor the upgrade runs AFTER activation (the preflight one carries --json). */
-    protected var postUpgradeDoctor = 0
+    protected var beforeRed = false
+    protected var afterRed = false
+    protected var beforeReady = true
+    protected var afterReady = true
+    protected var offlineVersion: String? = null
+    protected var confirm: UpgradeConfirm? = null
+    protected var draftCheck: ((Path) -> UpgradeExit)? = null
+    protected var noReport = false
 
     /** How long the daemon wait may spend on an in-flight count before it gives up. */
     protected var maxWaitMs = 60_000L
@@ -57,8 +64,23 @@ internal abstract class UpgradeRig {
             "gh" -> gh.exit(cmd)
             "diff" -> UpgradeExit(1, "--- release\n+++ live\n-echo stock\n+echo patched\n")
             "systemctl" -> systemctl(cmd, unitJar)
+            "env" -> if (cmd.last() == "check-config") {
+                checkNotNull(draftCheck)(Path.of(cmd[1].substringAfter("=")))
+            } else {
+                checkBoot(cmd)
+            }
             else -> java(cmd)
         }
+    }
+
+    /** Whether the candidate's `check-boot` writes the class archive it is asked for: the path of the jar it ran from,
+     *  which Java 21 requires to stay. */
+    protected var recordsArchive = false
+
+    private fun checkBoot(cmd: List<String>): UpgradeExit {
+        val asked = cmd.single { it.startsWith("SPLICE_BOOT_ARCHIVE=") }.substringAfter("=")
+        if (recordsArchive) Files.writeString(Path.of(asked), cmd[cmd.indexOf("-jar") + 1])
+        return UpgradeExit(0, "")
     }
 
     protected fun systemctl(cmd: List<String>, unitJar: Path?): UpgradeExit = when (cmd[2]) {
@@ -83,8 +105,17 @@ internal abstract class UpgradeRig {
             UpgradeExit(0, "")
         }
         cmd.last() == "version" -> UpgradeExit(0, "splice ${versionOf(Path.of(cmd[cmd.indexOf("-jar") + 1]))}\n")
-        cmd.contains("doctor") -> UpgradeExit(if ("--json" in cmd) 0 else postUpgradeDoctor, "{}")
+        cmd.contains("doctor") -> doctor(cmd)
+
         else -> UpgradeExit(0, "")
+    }
+
+    private fun doctor(cmd: List<String>): UpgradeExit {
+        if (noReport) return UpgradeExit(2, "no doctor")
+        val live = Path.of(cmd[cmd.indexOf("-jar") + 1]).parent.fileName.toString() == "share"
+        val red = if (live) afterRed else beforeRed
+        val row = """{"id":"installation/PATH","status":"fail","detail":"behind","fix":"edit PATH"}"""
+        return UpgradeExit(if (red) 1 else 0, """{"checks":[${if (red) row else ""}]}""")
     }
 
     private fun versionOf(jar: Path): String =
@@ -116,7 +147,10 @@ internal abstract class UpgradeRig {
         val daemon = UpgradeDaemon(
             out,
             process(unitJar = unitJar),
-            { inflightAnswers.removeFirstOrNull() ?: inflightAfter },
+            {
+                duringWait()
+                inflightAnswers.removeFirstOrNull() ?: inflightAfter
+            },
             restartVerb = {
                 verbRestarts++
                 true
@@ -124,7 +158,14 @@ internal abstract class UpgradeRig {
             status = DaemonStatusRead(
                 health = {
                     val pid = fixedServingPid ?: (1L + unitRestarts + verbRestarts)
-                    DaemonHealth(servingVersion?.invoke(home) ?: link(home, "current"), ready = true, pid = pid)
+                    val slot = home.resolve("share/releases/current")
+                    val version = if (Files.isSymbolicLink(slot)) {
+                        servingVersion?.invoke(home) ?: link(home, "current")
+                    } else {
+                        INSTALLED
+                    }
+                    val ready = if (unitRestarts + verbRestarts == 0) beforeReady else afterReady
+                    DaemonHealth(version, ready, pid).takeUnless { version == offlineVersion }
                 },
                 servingBuild = { servingBuild },
             ),
@@ -135,7 +176,13 @@ internal abstract class UpgradeRig {
             output = out,
             env = env,
             java = "java",
-            release = UpgradeRelease(out, fetch, process(gh), "java", terminal = atTerminal),
+            release = UpgradeRelease(
+                out,
+                fetch,
+                process(gh),
+                "java",
+                ask = confirm ?: if (atTerminal) UpgradeConfirm { _, default -> default } else null,
+            ),
             wrapper = UpgradeWrapper(out, process()),
             daemon = daemon,
             layout = UpgradeLayout(env),
@@ -173,7 +220,11 @@ internal abstract class UpgradeRig {
         return dir.toUri().toString().trimEnd('/')
     }
 
-    protected fun captured(block: () -> Boolean): Pair<Boolean, String> {
+    protected fun captured(block: () -> Int): Pair<Boolean, String> = exit(block).let { (code, said) ->
+        (code == 0) to said
+    }
+
+    protected fun exit(block: () -> Int): Pair<Int, String> {
         val buffer = ByteArrayOutputStream()
         val prev = System.out
         System.setOut(PrintStream(buffer, true))

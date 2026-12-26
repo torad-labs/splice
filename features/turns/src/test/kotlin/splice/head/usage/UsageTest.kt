@@ -654,16 +654,17 @@ class UsageScalingTest {
         val writable = PosixFilePermissions.fromString("rwx------")
         Files.setPosixFilePermissions(dir, denied)
         try {
-            ring.persistSnapshot(listOf(kotlinx.serialization.json.buildJsonObject { }), version = 1)
-            ring.persistSnapshot(listOf(kotlinx.serialization.json.buildJsonObject { }), version = 2)
+            val sample = listOf(splice.head.usage.UsageBucket(timestampMs = 60_000L, outputTokens = 1L))
+            ring.persistSnapshot(sample, version = 1)
+            ring.persistSnapshot(sample, version = 2)
             assertEquals(1, log.count { it.contains("persist FAILED") }, "one warning in first streak: $log")
 
             Files.setPosixFilePermissions(dir, writable)
-            ring.persistSnapshot(listOf(kotlinx.serialization.json.buildJsonObject { }), version = 3)
+            ring.persistSnapshot(sample, version = 3)
             assertTrue(Files.exists(usageFile), "the recovery write must succeed before the next streak")
 
             Files.setPosixFilePermissions(dir, denied)
-            ring.persistSnapshot(listOf(kotlinx.serialization.json.buildJsonObject { }), version = 4)
+            ring.persistSnapshot(sample, version = 4)
         } finally {
             Files.setPosixFilePermissions(dir, writable)
         }

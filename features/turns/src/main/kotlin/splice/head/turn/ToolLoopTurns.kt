@@ -14,9 +14,9 @@
 // The prompt is the person's words, wherever Claude Code puts them: a user message that answers no tool call, and also
 // one that answers a tool call and carries words beside it, which is how the client sends text a person types while a
 // tool runs (the same trace: 29 distinct user messages carried a tool result and then a text
-// block). The notes the client writes for the model — system reminders, a background task's notification, the caveat
-// before a command — ride as text blocks too and are never a message (ClientEcho.kt in integrations/claude-code), so
-// a result with one beside it continues its turn.
+// block). The notes the client writes for the model ride as text blocks too and are never a message (ClientNotes), so a
+// result with one beside it continues its turn. So does the answer to a call that loaded a skill, with the skill's
+// instructions beside it.
 //
 // A request with no session, no conversation key or no prompt joins nothing (a bare curl, a head whose dialect keys no
 // conversation). Nothing is dropped while it can still be continued, so the live turns grow with the conversations a
@@ -24,23 +24,19 @@
 // conversations of that trace's 2 hours 42 minutes of heavy use.
 package splice.head.turn
 
-import kotlinx.serialization.json.JsonArray
+import splice.core.client.ClientNotes
+import splice.core.client.SKILL_TOOL
 import splice.core.parse.AnthropicTurnBody
 import splice.core.turn.TurnMeta
 import splice.core.turn.TurnUpstreamHeaders
-import splice.core.util.JsonWire
 import splice.core.wire.AnthropicMessage
 import splice.core.wire.ContentBlock
-import java.io.OutputStream
-import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.HexFormat
 
-/** What the client opens its own notes with, as ClientEcho reads them: text beginning with one of these is Claude
- *  Code writing to the model, not a person writing a prompt. */
-private val CLIENT_NOTES = listOf("<system-reminder>", "<local-command-caveat>", "<task-notification>")
-
 internal class ToolLoopTurns {
+    private val notes = ClientNotes()
+
     /** Each conversation's live turn, by the digest of who owns it. */
     private val live = HashMap<String, LiveTurn>()
 
@@ -61,29 +57,42 @@ internal class ToolLoopTurns {
     /** A digest of the session, the conversation and the subagent; null when the request names no conversation. */
     private fun ownerOf(meta: TurnMeta, agent: String?): String? {
         val ids = listOf(meta.scope.sessionId, meta.scope.conversationKey)
-        if (ids.any { it.isNullOrEmpty() }) return null
-        val digest = MessageDigest.getInstance("SHA-256")
-        digest.update((ids + agent.orEmpty()).joinToString("\u0000").toByteArray(Charsets.UTF_8))
-        return HexFormat.of().formatHex(digest.digest())
+        return if (ids.any { it.isNullOrEmpty() }) null else digest(ids + agent.orEmpty())
     }
 
     /** A digest of the person's prompt and where it sits: kept in memory only, and never the words. */
     private fun promptOf(body: AnthropicTurnBody): String? {
-        val at = body.typed.messages.indexOfLast { it.role == "user" && opensATurn(it) }
-        val prompt = (body.raw["messages"] as? JsonArray)?.getOrNull(at) ?: return null
-        val digest = MessageDigest.getInstance("SHA-256")
-        digest.update("$at\u0000".toByteArray(Charsets.UTF_8))
-        DigestOutputStream(OutputStream.nullOutputStream(), digest).use { JsonWire.write(prompt, it) }
-        return HexFormat.of().formatHex(digest.digest())
+        val messages = body.typed.messages
+        val at = (messages.lastIndex downTo 0).firstOrNull { messages[it].role == "user" && opensATurn(messages, it) }
+        return at?.let { digest(listOf("$it") + textsAndFiles(messages[it])) }
     }
 
-    /** Whether this user message is a prompt: it answers no tool call, or it carries the person's words beside one. */
-    private fun opensATurn(message: AnthropicMessage): Boolean =
-        message.content.none { it is ContentBlock.ToolResultBlock } || message.content.any { block -> words(block) }
+    private fun digest(parts: List<String?>): String = HexFormat.of().formatHex(
+        MessageDigest.getInstance("SHA-256").digest(parts.joinToString("\u0000").toByteArray(Charsets.UTF_8)),
+    )
 
-    /** A text block the person wrote: blank text and the client's own notes are not. */
-    private fun words(block: ContentBlock): Boolean {
-        val text = (block as? ContentBlock.TextBlock)?.text?.trimStart() ?: return false
-        return text.isNotEmpty() && CLIENT_NOTES.none { text.startsWith(it) }
+    /** What tells one prompt from another. Its JSON does not, since Claude Code writes one message in two ways: with
+     *  its cache mark on the last block while the message is the newest, and from the next request on without it, a
+     *  lone text then as a bare string. */
+    private fun textsAndFiles(message: AnthropicMessage): List<String> = message.content.mapNotNull {
+        when (it) {
+            is ContentBlock.TextBlock -> it.text
+            is ContentBlock.ImageBlock -> "${it.source}"
+            is ContentBlock.DocumentBlock -> "${it.source}"
+            is ContentBlock.ThinkingBlock, is ContentBlock.RedactedThinkingBlock, is ContentBlock.ToolUseBlock,
+            is ContentBlock.ToolResultBlock, is ContentBlock.UnknownBlock,
+            -> null
+        }
+    }
+
+    /** Whether the user message at [at] is a prompt: it answers no tool call, or it carries the person's words beside
+     *  one. Blank text and the client's own notes are no words of theirs, and neither are a skill's instructions. */
+    private fun opensATurn(messages: List<AnthropicMessage>, at: Int): Boolean {
+        val content = messages[at].content
+        val answered = content.filterIsInstance<ContentBlock.ToolResultBlock>().map { it.toolUseId }
+        val loadsSkill = messages.getOrNull(at - 1)?.content.orEmpty()
+            .any { it is ContentBlock.ToolUseBlock && it.name == SKILL_TOOL && it.id in answered }
+        return answered.isEmpty() || content.filterIsInstance<ContentBlock.TextBlock>()
+            .any { if (loadsSkill) notes.isFromPerson(it.text) else !notes.only(it.text) }
     }
 }

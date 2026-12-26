@@ -1,58 +1,30 @@
-# checks/config/role-registry.toml — the DISPOSITIONS for checks/role-registry.ts (V4-89,
-# ARCH-AUDIT 2026-09-17, audit B row 5).
-#
-# ONE ROLE, ONE INTERFACE. Several hundred `fun interface` declarations in main sources normalise to
-# far fewer single-abstract-method signatures, and dozens of those signatures are carried by two or
-# more NAMES. The exact three numbers are NOT written here, deliberately: this header claimed "200
-# declarations over 132 signatures, 26 shared" from the Sept 17 audit and was never recounted, and by
-# Oct 10 the tree held 458 declarations — a census in prose goes stale silently, which is the failure
-# this whole file exists to prevent. The live count is RoleRegistryLawTest's own, printed with every
-# group when the law fails, and kept honest by its second test, which recounts the denominator through
-# Konsist's AST and fails when the two disagree. Read it from a run, never from a line here.
-# Sharing a shape is not a defect — kt-no-lambda-seam.yml's header is explicit that collapsing
-# distinct roles into a shared `BooleanSupplier` would be STRICTLY WORSE than the lambdas it
-# replaced, and its canonical example lives in this file: ClientGone (the client hung up — abandon
-# the turn) and ClientFrameEmitted (the client already saw output — too late to retry) are read a
-# few lines apart on the same retry path and drive OPPOSITE decisions. Swapping them compiled
-# before that wave and produced either an abandoned healthy turn or duplicate output on the wire.
-#
-# So the wall cannot decide; it can only insist the decision be WRITTEN. Every name in a shared
-# group must appear in this file under its signature, with a non-empty reason. Absence is not a
-# disposition: an unlisted name fails BY NAME, which is how ADDING a lambda-shaped port costs one
-# sentence, and a name listed here that no longer exists fails as STALE, which is how a fix is
-# detected.
-#
-# THREE NAMES WERE DELIBERATELY ABSENT, and V4-122 RECONCILED ALL THREE rather than disposing of
-# them — which is what this file said the fix row would have to do:
-#   ElapsedNow    (upstream/RuntimeSeams.kt)          -> typealias of ElapsedClock  (core/util/RuntimePorts.kt)
-#   AccountNow    (upstream/credentials/AccountSelection.kt) -> typealias of WallClock     (core/util/RuntimePorts.kt)
-#   HeaderLookup  (gateway/usage/RateLimitHeaders.kt) -> typealias of QuotaHeaderRead (core/usage/QuotaHeaders.kt)
-# They were never distinct roles, and the evidence was in the declarations rather than the audit:
-# ElapsedNow's KDoc said "a monotonic now-reading in milliseconds … retry deadlines and the shared
-# 429 cooldown", which is ElapsedClock's contract verbatim; AccountNow's said "epoch time seam used to
-# compare provider reset timestamps", exactly WallClock's "compared against a foreign epoch"; and
-# QuotaHeaderRead's KDoc ADMITTED the duplication — "the gateway's own HeaderLookup lives a module
-# above this one". The honest fix was to make each pair ONE declaration, not to write a reason for
-# two names of one role: listing them here would have closed the wall without merging anything, which
-# is what the note above meant by calling that a lie. A typealias merges them and keeps every call
-# site and SAM conversion compiling, so the names are gone from this file because they are gone from
-# the tree — a disposition may not outlive its subject, and these subjects were fixed.
-#
-# WHAT IS STILL LISTED, AND WHY: every remaining name in a shared group is a role that genuinely
-# differs from its siblings, and each carries a reason saying what it IS. The wall stays useful
-# because ADDING a lambda-shaped port still costs one sentence.
-#
-# HOW TO ADD AN ENTRY. The census comes from the law itself — `./gradlew :quality-architecture:test
-# --tests 'splice.quality.RoleRegistryLawTest'` computes it on every run and prints it under the
-# failure that sent you here. (Until 2026-09-21 this line named `bun checks/role-registry.ts report
-# .`; that script was deleted with the port to Kotlin, so the remedy named a command nobody could
-# run, which is an absence wearing a label.) Then write the signature verbatim, today's date, the
-# names, and a reason that says what each role IS. A reason a reviewer cannot check is worse than
-# none, because it looks like work.
+# RoleRegistryLawTest (V4-89): one entry per signature shared by distinct fun interface names.
+# Copy the signature from the failure, list every name, and explain why the roles differ.
+# For example, ClientGone means abandon the turn; ClientFrameEmitted means do not retry it.
+# Git records when a disposition changed. A hand-maintained date says nothing about the seam.
+
+[[groups]]
+signature = "(Path)->Path"
+names = ["ConfigBackup", "RealPath"]
+reason = """ConfigBackup (app ConfigFixSession.kt) copies a config file before the fix session's first change to it and returns where the copy was kept, so a refused or abandoned edit can be restored. RealPath (core LaunchProfileConfig.kt) resolves a folder through every symlink on the way, so a profile folder is compared against ~/.claude and ~/.gemini where those folders really are. Wiring one as the other would keep a copy of a profile folder as if it were a config edit, or compare a config backup path through symlinks as though it were the folder being refused."""
+
+[[groups]]
+signature = "(Path)->Unit"
+names = ["ProjectServed", "RotationArchive"]
+reason = """ProjectServed (app ModProjects.kt) is told once, the first time a session in a folder Claude Code trusts asks for that folder's extensions; the mod runner answers by watching the folder's .splice/mods so its packages start. RotationArchive (core JsonlSink.kt) is handed a log segment that is about to be replaced and moves it out first. Wiring the archive as ProjectServed would move a project's folder away as if it were a rolled log; wiring the project watch as RotationArchive would start mod packages from a log segment path."""
+
+[[groups]]
+signature = "()->PerfAggregateSnapshot"
+names = ["PerfAggregateSource", "PerfTotalsSource"]
+reason = """PerfAggregateSource answers minute windows: each point is one metric, scope and minute, a cumulative replacement of that minute that a reader must not add to the same minute read earlier. PerfTotalsSource answers process-lifetime totals: one point per series since the accumulator started, plus each gauge's latest reading. Until Dec 16, 2026 the exporter took minute windows and rebuilt totals with a ledger of every (series, minute) it had read; that ledger held about 5 MB of the shared work budget, starved history checkpoints and cost 90% of the day's perf data. The exporter now takes PerfTotalsSource. Wiring a minute source in its place would publish one minute as a lifetime counter, and wiring totals into history or the query side would write lifetime sums into every minute. PerfCollection implements both, so only the type keeps a caller from taking the wrong one."""
+
+[[groups]]
+signature = "suspend ()->JsonObject?"
+names = ["HeadModels", "UsageFields"]
+reason = """HeadModels (features/turns HeadModels.kt) reads the daemon's published model catalog page for a legacy head's GET /v1/models route, returning null before the door opens or for a client-auth head outside the door's catalog so the head falls back to its own live catalog. UsageFields (features/usage MuseQuota.kt) fetches a provider account's quota usage payload for rate-limit and quota tracking. The two live in unrelated modules and serve opposite planes: wiring UsageFields into HeadModels would serve quota telemetry as a model catalog list, and wiring HeadModels into UsageFields would feed a model list into quota parsing."""
 
 [[groups]]
 signature = "()->JsonObject"
-dated = "2026-11-06"
 names = [
     "GlobalMcpServers",
     "RawMessageFragmentBuild",
@@ -68,38 +40,32 @@ PerfJsonRead supplies a performance HTTP response on the I/O dispatcher; PerfHtt
 
 [[groups]]
 signature = "(Usage?)->Unit"
-dated = "2026-10-04"
 names = ["RowRelease", "RowWrite"]
 reason = """RowRelease ends ONE hold a source round has on its posting turn's perf row: the provider calls it once per round, it writes nothing, and only the last release lets the row go. RowWrite writes the row itself, once, with the usage every settled round left. A RowWrite passed as a release would write one row per round; a RowRelease passed as the write would never write the row."""
 
 [[groups]]
 signature = "suspend (WireSink)->Unit"
-dated = "2026-10-04"
 names = ["BufferedSinkWrite", "SourceFrameAction"]
 reason = """BufferedSinkWrite retains tentative client output until certification releases it. SourceFrameAction delivers one validated native event immediately inside an opaque-field scope that always unwinds; delaying that scope would lose source ordering."""
 
 [[groups]]
 signature = "(Path)->Boolean"
-dated = "2026-11-29"
-names = ["AgyLoginRunner", "DayFileRemoval", "DirectWritableProbe", "PluginFileMatch"]
-reason = """DayFileRemoval performs filesystem deletion and reports whether a file existed; its IOException refuses a purge. PluginFileMatch only classifies a path for plugin discovery and never deletes it. DirectWritableProbe (app/cli/desktop ManagedSettingsTypes.kt) checks whether this process can write the managed settings target without sudo, never modifying the path. AgyLoginRunner (app/cli/setup SetupAgyProbe.kt) executes the interactive `agy acp --login` subprocess for the given binary path and returns whether login succeeded. A read-only permission check, a file matcher, a destructive deletion, and an interactive login command cannot substitute for one another."""
+names = ["AgyLoginRunner", "ClaudeCodeLoginProbe", "DayFileRemoval", "DirectWritableProbe", "PluginFileMatch"]
+reason = """DayFileRemoval performs filesystem deletion and reports whether a file existed; its IOException refuses a purge. PluginFileMatch only classifies a path for plugin discovery and never deletes it. DirectWritableProbe (app/cli/desktop ManagedSettingsTypes.kt) checks whether this process can write the managed settings target without sudo, never modifying the path. AgyLoginRunner (app/cli/setup SetupAgyProbe.kt) executes the interactive `agy acp --login` subprocess for the given binary path and returns whether login succeeded. ClaudeCodeLoginProbe (app/cli/setup SetupDetection.kt) reads whether Claude Code's native credential file holds a live login, without copying, refreshing, or logging it. A read-only permission check, a file matcher, a destructive deletion, an interactive login command, and a read-only native-login check cannot substitute for one another."""
 
 [[groups]]
 signature = "suspend (Long)->Unit"
-dated = "2026-10-19"
 names = ["Wait", "Waiter"]
 reason = """Waiter pauses an upstream retry or probe loop for a number of milliseconds, inside integrations-upstream. Wait pauses the peer webhook pusher between two attempts of one push, from 5 seconds to 30 minutes, and the peer helper wires it to its own Waiter at the one place it builds the pusher. Both only suspend the caller, so the shape is the same and this sentence says why there are two types: features-sessions has no dependency on integrations-upstream and cannot import Waiter, so the pusher names the pause it needs as its own port."""
 
 # ── Nullary effects, () -> Unit ───────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->Unit"
-dated = "2026-11-06"
 names = [
     "FollowerOverflow",
     "AccountMembershipRefresh",
     "AuthRefreshObserver",
     "ClaudePoolChange",
-    "CodeModeCleanup",
     "ConfigRevisionChanged",
     "FileIoTask",
     "FirstMintGate",
@@ -125,7 +91,6 @@ names = [
     "StreamStart",
     "TurnEnd",
     "UpstreamBytes",
-    "WorkerExited",
     "WsRoundAbort",
     "NativeGrpcProtocolEvent",
     "NativeGrpcWaitReleased",
@@ -137,6 +102,7 @@ names = [
     "WorkerPosted",
     "AgyMcpSyncHook",
     "DesktopPublication",
+    "HeadAccountLoginSource",
 ]
 reason = """FollowerOverflow (reply-stream, Nov 19, 2026) is what a follower of a live reply whose queue filled asks of its own writer: stop, and end that one response without draining it. It ends a reader that fell behind and never the turn it was reading, so a TurnEnd, a StopControl or a ShutdownDaemon wired in its place would end a turn or the daemon because a browser tab was slow. \
 A nullary effect is the widest shape in the language and the one that says the least: \
@@ -153,14 +119,14 @@ FragmentReleased returns one fragment's retained-byte and entry capacity only af
 temporary-reader or escaped-output owner releases; unlike TurnEnd, it is not tied to one built turn's \
 provider lifecycle, and eviction alone does not return capacity still held by escaped outputs. \
 Notifications the caller only observes: AuthRefreshObserver (a credential \
-refresh happened mid-attempt), WorkerExited (the code-mode worker process died), ProtocolAnomaly \
+refresh happened mid-attempt), ProtocolAnomaly \
 (a WS frame arrived that the protocol does not allow), StreamStart (the upstream began emitting), \
 PulseTick (the spinner's next frame is due), UpstreamBytes (a provider body chunk or WebSocket JSON \
 event arrived; stamp the live turn's silence clock before parsing or client output, never on \
 headers, watchdog touch, socket pings or client keep-alives), TurnEnd (a built turn is over, on whatever path — the \
 provider gives back what it held for it, a llama-server slot lease since V4-165). Actions the caller commands: StopControl (shut the control plane down), ShutdownDaemon \
-(the daemon's own stop path), WsRoundAbort (abandon the in-flight WS round), CodeModeCleanup \
-(release the worker's cell), RawSseFlush (push buffered bytes to the client socket), RecordingCompleted (FrameRecording.complete returned \
+(the daemon's own stop path), WsRoundAbort (abandon the in-flight WS round), \
+RawSseFlush (push buffered bytes to the client socket), RecordingCompleted (FrameRecording.complete returned \
 successfully, so the detached drive may keep its recording only if its terminal also ended cleanly; \
 this acknowledgement never runs after failed completion, unlike the earlier HandoffMark or the \
 provider resource release at TurnEnd, proved by TurnStreamerCleanupTest), RestoreStep \
@@ -175,23 +141,22 @@ decoded; wired where FileIoTask or a release was meant it would count nothing wh
 Substituting any for any other is not a type error and would be silent: RestoreStep \
 for WsRoundAbort unwinds an upgrade in the middle of a turn. McpWriteAvailable signals that a bounded stdin slot opened for retained reverse replies. McpWriteFailureDrain is the asynchronous stop-and-reap action returned after the exact transport failure has already been synchronously fenced and published. NotificationEnqueue requests dispatch of a hosted child notification only after the host confirms ownership. McpWriteExpired records that one queued child write timed out; substituting slot availability for failure draining would leave the failed child unreaped, while using the drain as an availability signal would stop a child when capacity opens. Expiring a notification would discard a reply the client still awaits. These roles need MORE naming than a shared shape, not less. NativeGrpcProtocolEvent delivers one inbound native gRPC frame to its session, and the router invalidates that session alone when the delivery throws. NativeGrpcWaitReleased is a closed wait claim's one notice that its slot's permit is back, so the next queued wait may run; a delivery wired there would run a frame on every release, and a release wired as a delivery would free a slot no claim gave back. McpIdleSweep runs the host's scheduled idle maintenance; stopping its scheduler is separate from executing a turn or stopping the control plane, so it cannot replace StreamStart, TurnEnd, StopControl or a transport abort. HoldListing (features/turns HeldTurn.kt, 2026-11-02, PR 450 review round 2) lists one turn as held where the console reads it, called by HeldTurn.hold once the turn is among its login's holds, the first instant a try-now can reach it; wired where HoldChange was meant it would list a turn as held on a refusal-state change that holds nothing, and HoldChange wired here would mutate refusal state each time a turn is listed, while any observer above in its place would leave the console showing the turn as running through its whole hold.
 
-PerfCloseAction is one phase in PerfCleanup's ordered telemetry shutdown, including final checkpoints, flushes and dependent-owner release; later cleanup actions still run if an earlier phase fails. PerfConfigSignal wakes the configuration tracking worker after a publication has either been queued or recorded as lost; it does not invalidate ConfigService snapshots as ConfigRevisionChanged does, and it fires even when no change could be queued. ProfileCapturePhase performs one start, finish or close operation under BoundedProfileCapture's abort deadline, cancelled in finally; it is not an entire shutdown sequence. TailObservation records the logical reader's final idle gap before the current upstream attempt closes, outside TurnPerf's lock; a new attempt discards the previous tail, and the implementation records at most once. It observes bounded numeric data, unlike resource cleanup, and it is the final gap rather than UpstreamBytes' arrival signal. LiveCount (features/turns RetiredRows.kt, 2026-11-12, issue 523) is what a serving head adds to its books for one request row it has just recorded, its session's ending and running total, run by RetiredRows.settle under its read lock and only while the head has not retired; a retired head runs none of it and leaves the row for the next daemon. A FileIoTask wired here would run a row's file work inside that lock, and a LiveCount wired as the row's FileIoTask would count on the file lane after the books were handed over, so two daemons would count one turn. WorkerPosted (added 2026-11-18, the harness's agent call, PostedBody.kt) hears that the HTTP client has taken the last byte of a capability worker's request body, which is when a call made beside the client's own tool calls lets the client have its calls, so the worker runs while the client runs them. It fires once per request and acts on nothing. Wired where TurnEnd or StreamStart was meant it would end or open a turn the moment a worker was asked; a turn's ending wired here would hand the client its calls before the worker had been asked at all. AgyMcpSyncHook (app DesktopOnRecovery.kt, 2026-12-01) runs the post-enable Antigravity (`agy`) MCP sync once `splice desktop on` succeeds so matching-source servers compact into `mcp_config.json`; it is a CLI lifecycle hook rather than a turn observer, daemon shutdown action, or file-IO task, and substituting any other nullary effect would either leave `agy` uncompacted after Desktop enablement or run an unrelated lifecycle action. DesktopPublication publishes the replacement Linux desktop entry without overwriting a claimant after the old entry has been isolated."""
+PerfCloseAction is one phase in PerfCleanup's ordered telemetry shutdown, including final checkpoints, flushes and dependent-owner release; later cleanup actions still run if an earlier phase fails. PerfConfigSignal wakes the configuration tracking worker after a publication has either been queued or recorded as lost; it does not invalidate ConfigService snapshots as ConfigRevisionChanged does, and it fires even when no change could be queued. ProfileCapturePhase performs one start, finish or close operation under BoundedProfileCapture's abort deadline, cancelled in finally; it is not an entire shutdown sequence. TailObservation records the logical reader's final idle gap before the current upstream attempt closes, outside TurnPerf's lock; a new attempt discards the previous tail, and the implementation records at most once. It observes bounded numeric data, unlike resource cleanup, and it is the final gap rather than UpstreamBytes' arrival signal. LiveCount (features/turns RetiredRows.kt, 2026-11-12, issue 523) is what a serving head adds to its books for one request row it has just recorded, its session's ending and running total, run by RetiredRows.settle under its read lock and only while the head has not retired; a retired head runs none of it and leaves the row for the next daemon. A FileIoTask wired here would run a row's file work inside that lock, and a LiveCount wired as the row's FileIoTask would count on the file lane after the books were handed over, so two daemons would count one turn. WorkerPosted (added 2026-11-18, the harness's agent call, PostedBody.kt) hears that the HTTP client has taken the last byte of a capability worker's request body, which is when a call made beside the client's own tool calls lets the client have its calls, so the worker runs while the client runs them. It fires once per request and acts on nothing. Wired where TurnEnd or StreamStart was meant it would end or open a turn the moment a worker was asked; a turn's ending wired here would hand the client its calls before the worker had been asked at all. AgyMcpSyncHook (app DesktopOnRecovery.kt, 2026-12-01) runs the post-enable Antigravity (`agy`) MCP sync once `splice desktop on` succeeds so matching-source servers compact into `mcp_config.json`; it is a CLI lifecycle hook rather than a turn observer, daemon shutdown action, or file-IO task, and substituting any other nullary effect would either leave `agy` uncompacted after Desktop enablement or run an unrelated lifecycle action. DesktopPublication publishes the replacement Linux desktop entry without overwriting a claimant after the old entry has been isolated. HeadAccountLoginSource (added 2026-12-18, provider-login-edits, HeadAccountPool.kt) is the app-side capability found on an AccountPool by a checked cast that re-reads a provider's login files into its live pool when a control operation adds, removes or renames a login, so the next turn follows the change without a restart; it is not AccountMembershipRefresh, which is the pool's own upstream refresh port, and it neither publishes a Claude pool change nor ends a turn, stops a daemon or performs any other nullary action."""
 
 [[groups]]
 signature = "(PerfWorkPhase.Lease)->Unit"
-dated = "2026-11-08"
-names = ["PerfSamplingWork", "PerfPhaseClose", "PerfCheckpointPass"]
-reason = """PerfSamplingWork executes one admitted periodic telemetry sample while producers remain live: configuration persistence, runtime/gate observations, coverage, alert evaluation and an aggregate checkpoint. PerfPhaseClose performs final checkpoints and closes dependent owners only after those producers and alert delivery have stopped. PerfCheckpointPass submits one admitted page during the bounded final drain; it neither samples live producers nor closes the owner graph. Each receives an exclusive performance-work phase, whose caller releases it unless persistence takes ownership. Exchanging these roles could close sources while draining a page, or leave shutdown resources alive after one extra sample."""
+names = ["PerfSamplingWork", "PerfCheckpointPass"]
+reason = """PerfSamplingWork executes one admitted periodic telemetry sample while producers remain live: configuration persistence, runtime/gate observations, coverage, alert evaluation and an aggregate checkpoint. PerfCheckpointPass submits one admitted page during the bounded final drain; it neither samples live producers nor closes the owner graph. Each receives an exclusive performance-work phase, whose caller releases it unless persistence takes ownership. Exchanging these roles would sample stopped producers while draining a page, or skip a live sample for a page alone."""
 
-# ── 31 names, () -> Boolean ───────────────────────────────────────────────────────────────────────
+# ── 35 names, () -> Boolean ───────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->Boolean"
-dated = "2026-11-07"
 names = [
     "ClientFrameEmitted",
     "ClientGone",
     "ConfigRepair",
     "CodeModeJournaling",
+    "CodeModeOwnerExit",
     "CodeModeReplayReasoning",
     "CodeModeSweepOwnership",
     "ConsolePresence",
@@ -220,14 +185,18 @@ names = [
     "RequestEvidenceAdmission",
     "NextDaemon",
     "ClaudeHeadHere",
-    "SeatdPresence",
+    "DesktopSeatdPresence",
     "ProvidersConfiguredProbe",
+    "CodeModeServed",
 ]
 reason = """THE CANONICAL GROUP, documented in kt-no-lambda-seam.yml's own header. ClientGone (the \
 client hung up, so abandon the turn) and ClientFrameEmitted (the client already saw output, so a \
 retry would duplicate it) are read a few lines apart on the same retry path and drive OPPOSITE \
 decisions; swapping them compiled before HD-22 and produced either an abandoned healthy turn or \
-duplicate bytes on the wire. The remaining names describe distinct decisions about different \
+duplicate bytes on the wire. CodeModeOwnerExit confirms that every process witnessed at a parked \
+callback has exited and no replacement is registered. ClientGone only signals a disconnected \
+request; using it here would destroy a live program between requests. The remaining names describe \
+distinct decisions about different \
 subjects: ContentReached (has any content frame left the emitter yet — the question the pre-content \
 wire-type rule turns on), WatchdogTripped (did the turn watchdog fire), TerminalSeen (has the WS \
 stream produced its terminal event), TopologyStale (has splice.toml changed under the running \
@@ -278,13 +247,13 @@ not taken as a running front. It answers whether the hub serves, not what the op
 would point a session at a dead hub whenever sharing is on, and McpShareChoice read here would plan per-session copies \
 while the hub serves. Readiness asks whether a just-started hosted child reached the point where it can receive work; it is neither the hub's availability nor a client or daemon state probe, and wiring either in would direct a request to an unready child or make a ready child disappear. StreamTerminal (2026-10-27 as StdinTerminal, for stdin alone; any one stream since Nov 2026) asks specifically whether one of this process's own file descriptors is a terminal: stdin before a harness-hook command reads its JSON payload, stdout before `splice desktop credential` prints a key, stdin again before `splice desktop on` asks its question. ConsolePresence asks whether the process has a console, which may be absent merely because stdout is piped. Substituting it could make an operator command wait for terminal input or skip a real hook payload; neither transport-terminal detection nor client/daemon liveness answers this stdin question.
 
-FileIoWrite runs on AsyncFileIo's file lane and returns true only after the persistence operation succeeds; FileIoSink uses that result to settle a write ticket, separately from queue acceptance. ObjectivePublication commits bounded local alert lifecycle state while PerfObjectiveStore holds its settings revision check and publication lock; it must not query, send, or re-enter configuration. RequestEvidenceAdmission runs validation, immutable-copy reservation and enqueue inside RequestEvidenceFiles' producer/checkpoint boundary; true means accepted for writing, not durably written. ExportPhaseWork reports whether one admitted exporter phase completed successfully; it does not mean a client is connected, an observation was accepted, or bytes were durably persisted. Swapping these callbacks would conflate admission with persistence or move lifecycle publication outside the checked settings generation. NextDaemon (app LifecyclePorts.kt, 2026-11-12, issue 523) asks the launcher that supervises this daemon to start the next daemon beside it, and answers whether it was asked; false sends the restart down the ordinary stop. It ACTS where DaemonSupervised only asks, and it is not DaemonSuccessor, which arms a detached CLI for a daemon nobody supervises: wired as DaemonSuccessor it would arm that CLI under a launcher that is starting a daemon too, and the CLI would stop the launcher's daemon when the retired one exits. A probe wired here would report a next daemon nobody started and leave the restart undone. ClaudeHeadHere (app ClaudeLane.kt, 2026-11-17, door-default) asks whether splice.toml has a head whose command is `claude`, read at each use: with no lane chosen it decides whether the terminal's `claude` runs on that head or on splice's door, and `splice claude head` refuses without one. It reads the configuration, not the daemon or a client: wired as TopologyStale it would put an upgraded `claude` on the door whenever splice.toml had not changed, and a probe wired here would move a person's `claude` off the head they run on. SeatdPresence (app DesktopSwitch.kt, 2026-11-29) asks whether the local `seatd` companion binary is currently installed before `POST /api/desktop/on` enables full Claude Desktop mode; it gates Desktop enablement on companion presence rather than daemon liveness, client state, or config topology, and swapping it with a daemon or config probe would either admit Desktop without seatd or block it when seatd is installed. ProvidersConfiguredProbe (app DesktopOfferCommand.kt, 2026-12-01) asks whether `splice.toml` already declares at least one provider or head before offering to enable Claude Desktop directly versus handing off to `splice setup`; swapping it with a daemon or companion probe would either run `splice desktop on` with no provider configured or force a full setup wizard on an already-configured install."""
+FileIoWrite runs on AsyncFileIo's file lane and returns true only after the persistence operation succeeds; FileIoSink uses that result to settle a write ticket, separately from queue acceptance. ObjectivePublication commits bounded local alert lifecycle state while PerfObjectiveStore holds its settings revision check and publication lock; it must not query, send, or re-enter configuration. RequestEvidenceAdmission runs validation, immutable-copy reservation and enqueue inside RequestEvidenceFiles' producer/checkpoint boundary; true means accepted for writing, not durably written. ExportPhaseWork reports whether one admitted exporter phase completed successfully; it does not mean a client is connected, an observation was accepted, or bytes were durably persisted. Swapping these callbacks would conflate admission with persistence or move lifecycle publication outside the checked settings generation. NextDaemon (app LifecyclePorts.kt, 2026-11-12, issue 523) asks the launcher that supervises this daemon to start the next daemon beside it, and answers whether it was asked; false sends the restart down the ordinary stop. It ACTS where DaemonSupervised only asks, and it is not DaemonSuccessor, which arms a detached CLI for a daemon nobody supervises: wired as DaemonSuccessor it would arm that CLI under a launcher that is starting a daemon too, and the CLI would stop the launcher's daemon when the retired one exits. A probe wired here would report a next daemon nobody started and leave the restart undone. ClaudeHeadHere (app ClaudeLane.kt, 2026-11-17, door-default) asks whether splice.toml has a head whose command is `claude`, read at each use: with no lane chosen it decides whether the terminal's `claude` runs on that head or on splice's door, and `splice claude head` refuses without one. It reads the configuration, not the daemon or a client: wired as TopologyStale it would put an upgraded `claude` on the door whenever splice.toml had not changed, and a probe wired here would move a person's `claude` off the head they run on. DesktopSeatdPresence (features-desktop DesktopSwitch.kt, 2026-11-29) asks whether the local `seatd` companion binary is currently installed before `POST /api/desktop/on` enables full Claude Desktop mode; it gates Desktop enablement on companion presence rather than daemon liveness, client state, or config topology, and swapping it with a daemon or config probe would either admit Desktop without seatd or block it when seatd is installed. ProvidersConfiguredProbe (app DesktopOfferCommand.kt, 2026-12-01) asks whether `splice.toml` already declares at least one provider or head before offering to enable Claude Desktop directly versus handing off to `splice setup`; swapping it with a daemon or companion probe would either run `splice desktop on` with no provider configured or force a full setup wizard on an already-configured install. CodeModeServed (app ClientScriptLaunch.kt, 2026-12-22) asks, at a terminal launch, whether any provider here has a Code Mode bridge now, so a session loads the script mod only where a script can reach it; a provider-configured or client-state probe there would load the mod on installs that never send one."""
 
-# ── 13 names, () -> Long (TWO MORE ARE DUPLICATES AND ARE NOT LISTED) ─────────────────────────────
+# ── 16 names, () -> Long (TWO MORE ARE DUPLICATES AND ARE NOT LISTED) ─────────────────────────────
 [[groups]]
 signature = "()->Long"
-dated = "2026-10-27"
 names = [
+    "ProbeTokenSequence",
     "ElapsedClock",
     "HeadPerfSkipSource",
     "HostClock",
@@ -292,6 +261,7 @@ names = [
     "KeptBytes",
     "MaterializationBudgetBytes",
     "MaterializedByteCap",
+    "McpCallTimeout",
     "QuotaIntervalMs",
     "RemainingTurnWait",
     "RequestReadBudgetMs",
@@ -348,12 +318,11 @@ budget nor its effective ingress ceiling is that reading. A clock substituted he
 instant as memory, and a byte ceiling would report capacity instead of retained request size. \
 ServerRequestId (added 2026-10-21) allocates the numeric identifier passed to the hosted child's reply writer for each reverse request; it identifies an exchange, not a time or budget, so a clock-shaped substitute would silently change the protocol identifier. DELIBERATELY ABSENT: ElapsedNow (upstream/RuntimeSeams.kt:40) is ElapsedClock's role in a \
 second module, and AccountNow (upstream/credentials/AccountSelection.kt:22) is WallClock's. Both are red \
-by name until the fix row reconciles them; listing them here would be a lie that closes the wall."""
+by name until the fix row reconciles them; listing them here would be a lie that closes the wall. ProbeTokenSequence (AccountCredentialEligibility.kt) supplies the monotonic probe token that one recovery check owns, so every new probe is distinct from the one in flight. Wiring it as a clock would make probe ownership repeat the same token, and wiring a clock as this would turn time into a unique id. McpCallTimeout (core McpEndpoint.kt, 2026-12-24) is the milliseconds a client is told to wait for one MCP tool call, written into each entry as the operator's mcpRequestTimeoutMs stands then. It is a value handed to another program, not a deadline splice enforces, so a clock, a byte cap or a read budget wired here would tell Claude Code to give up at a meaningless time."""
 
 # ── 3 names, () -> Duration ───────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->Duration"
-dated = "2026-10-10"
 names = [
     "McpHandshakeBudget",
     "McpIdleBudget",
@@ -376,7 +345,6 @@ needs its own sentence here before it compiles into the tree."""
 # ── 15 names, () -> String ────────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->String"
-dated = "2026-11-12"
 names = [
     "PriceFetch",
     "ClaudeVersionRead",
@@ -395,13 +363,13 @@ names = [
     "CredentialText",
     "AcpLoginOpener",
     "BackupTimestamp",
+    "SessionWakeSetting",
 ]
-reason = """Fifteen distinct string roles. PriceFetch (added 2026-11-12) is the TEXT of splice's price table as the project's main branch serves it, fetched over the network once an hour and read by RateTable, which refuses anything that is not the table. It keeps its own port because every other name here answers from this machine: wiring CredentialText, McpBearer or PeerStdin in its place hands a secret or a message to the price reader, and wiring PriceFetch where a version, a unit name or a digest is read puts a network request and a hundred lines of prices there. SupervisorUnitName (added 2026-09-26, V4-243) is the NAME of the systemd unit a cold start sends `systemctl restart` to: the operator's SPLICE_SUPERVISOR_UNIT, splice.service by default, read when a route is asked for. It is an ADDRESS FOR A SIDE EFFECT, which is why it keeps its own port: wiring TopologyDigest or ClaudeVersionRead where the unit is wanted compiles and sends `systemctl restart` a hash or a version, and a name read from the wrong seam can restart another service on the host, while the reverse prints a unit name where a status, a page or a bearer is expected. (TurnIdMint added 2026-09-20, V4-174: it MINTS the id every record of one traced turn carries — a fresh random value per call, injectable so a test can pin it; sharing it with any of the eight below would let a version string or a bearer become a turn id with both compiling). Eight remaining roles, and the pair that proves the UNIT is part of the role. WallClockIso renders wall time as an ISO-8601 instant, and its KDoc records why it is not a String alias for WallClock: both call sites are `put(FIELD_LAST_REFRESH, JsonPrimitive(nowIso()))`, where a WallClock would also compile and would silently persist `1755400000000` where an operator, and every `last_refresh` ever written, expects `2026-08-17T…Z`. The remaining roles share only the return type: McpBearer is a SECRET — "the MCP-scoped bearer at plan time; generated client configs must not carry management authority"; ClaudeVersionRead is the client's reported version; TopologyDigest (V4-162, 2026-09-19) is the sha-256 of the splice.toml version the daemon RUNS, read per /health request because a window-only edit moves it with no restart, and `splice doctor` compares it byte-for-byte with its own hash of the file. UpgradeStatus (V4-127) is a VERSION question about the artifact on disk (installed, latest, whether a rollback is available), assembled by the upgrade surface. Its closest twin, DoctorReport, a DIAGNOSIS of the running daemon, left this group on 2026-09-25 (V4-230): it now takes the daemon's in-process answers, (DaemonAnswers)->String, so wiring the upgrade payload into the doctor route no longer compiles, and the healthy-looking report about the wrong subject this group kept visible is now a type error. ProgressLine, the client-visible status line composed at the instant the wire takes it, left this group on 2026-10-01 (V4-451): it is told whether a notice block is open and may stay silent, (Boolean)->String?, so no string read here can be wired in as a status line. NoteIds (added 2026-09-30, V4-444) mints the id of ONE peer note the console writes to another session's inbox socket: a fresh random value per call, injectable so a test can fix it, and returned to the console as the note's message_id. It keeps its own port because wiring TurnIdMint or TopologyDigest in its place compiles, and then a turn id or a file hash becomes the id of a note sent to another session. PeerStdin (added 2026-10-19, peer messaging) reads the TEXT of a message `splice peer send <to> -` sends, whole, from standard input: what it returns is delivered into another session as a peer's words. It keeps its own port because wiring ClaudeVersionRead, McpBearer or TopologyDigest in its place compiles and sends a version, a secret or a hash to another session as a message. FailureDescription renders the cause of one hosted-child transport failure before its retry or release path acts; it is neither a credential, a version nor an operator-facing status read, and a substituted string would name the wrong failure while the host changes lifecycle state. Current (added 2026-10-26, key rotation, HeadDeps.HeadTokens.Current) is one of a head's two bearer credentials AS IT IS NOW, the turn key or the management key, read on every request the head checks, so a key replaced while the head runs (`splice rotate-key`) is refused from that moment. It is a SECRET compared against what a client presents: wiring McpBearer in its place compiles and admits turns and operator routes with the MCP-scoped key, and wiring TopologyDigest or ClaudeVersionRead makes a hash or a version the bearer every request must carry. HookStdin (2026-10-27) reads one harness-owned JSON hook event after the stdin-terminal check; its session_id, cwd and event name select the current hook invocation. PeerStdin reads the operator-authored message body delivered to another session. Sharing the role would make a hook event become peer message text or make message prose become hook session identity; credentials and version/status strings are likewise not hook payloads. OwnCgroup (added 2026-10-29, socket activation) reads the cgroup membership of the process running `splice restart`, as /proc/self/cgroup prints it, so a restart started inside splice.service leaves the ports alone rather than stop the daemon it runs under. It keeps its own port because wiring SupervisorUnitName in its place compiles and always reads as "inside splice.service", so a restart from a terminal would never hand the ports to systemd, and wiring any other string here makes the restart stop the daemon it runs under. CredentialText (added 2026-11-10, audit of Nov 9, RetainedCredentialWrite) is a login's credential DOCUMENT as it stands now: the file's text, or the write that failed and is kept in the file's place until it lands, read where a provider used to read its file. It is a SECRET the provider parses for its tokens. It keeps its own port because wiring McpBearer or Current in its place compiles and hands the provider a bare bearer to parse as its credential file, and wiring PeerStdin, HookStdin or TopologyDigest makes a message, a hook event or a hash the document a login is read from; the reverse puts a whole credential file where a version, a status or a message is printed. AcpLoginOpener (added 2026-11-23, AcpSessionHooks.kt) ACTS when a user sends `/login` inside an Antigravity ACP pipe session, opening Splice Console's Accounts page and returning the human-facing confirmation sentence rendered back to Desktop; it is neither a secret nor a stdin reader, so swapping it with CredentialText or McpBearer would echo raw secrets into the chat transcript, while wiring it where a bearer or digest is read would open the console on every auth check. BackupTimestamp (added 2026-11-29, ManagedSettingsTypes.kt) formats a filesystem-safe UTC suffix (`yyyyMMdd-HHmmss`) for sibling backups and staged files written while merging Claude Code managed settings; it holds no secret and performs no I/O, unlike credentials, stdin readers, or ISO wall-clock stamps with colons that fail as portable filename suffixes."""
+reason = """Fifteen distinct string roles. PriceFetch (added 2026-11-12) is the TEXT of splice's price table as the project's main branch serves it, fetched over the network once an hour and read by RateTable, which refuses anything that is not the table. It keeps its own port because every other name here answers from this machine: wiring CredentialText, McpBearer or PeerStdin in its place hands a secret or a message to the price reader, and wiring PriceFetch where a version, a unit name or a digest is read puts a network request and a hundred lines of prices there. SupervisorUnitName (added 2026-09-26, V4-243) is the NAME of the systemd unit a cold start sends `systemctl restart` to: the operator's SPLICE_SUPERVISOR_UNIT, splice.service by default, read when a route is asked for. It is an ADDRESS FOR A SIDE EFFECT, which is why it keeps its own port: wiring TopologyDigest or ClaudeVersionRead where the unit is wanted compiles and sends `systemctl restart` a hash or a version, and a name read from the wrong seam can restart another service on the host, while the reverse prints a unit name where a status, a page or a bearer is expected. (TurnIdMint added 2026-09-20, V4-174: it MINTS the id every record of one traced turn carries — a fresh random value per call, injectable so a test can pin it; sharing it with any of the eight below would let a version string or a bearer become a turn id with both compiling). Eight remaining roles, and the pair that proves the UNIT is part of the role. WallClockIso renders wall time as an ISO-8601 instant, and its KDoc records why it is not a String alias for WallClock: both call sites are `put(FIELD_LAST_REFRESH, JsonPrimitive(nowIso()))`, where a WallClock would also compile and would silently persist `1755400000000` where an operator, and every `last_refresh` ever written, expects `2026-08-17T…Z`. The remaining roles share only the return type: McpBearer is a SECRET — "the MCP-scoped bearer at plan time; generated client configs must not carry management authority"; ClaudeVersionRead is the client's reported version; TopologyDigest (V4-162, 2026-09-19) is the sha-256 of the splice.toml version the daemon RUNS, read per /health request because a window-only edit moves it with no restart, and `splice doctor` compares it byte-for-byte with its own hash of the file. UpgradeStatus (V4-127) is a VERSION question about the artifact on disk (installed, latest, whether a rollback is available), assembled by the upgrade surface. Its closest twin, DoctorReport, a DIAGNOSIS of the running daemon, left this group on 2026-09-25 (V4-230): it now takes the daemon's in-process answers, (DaemonAnswers)->String, so wiring the upgrade payload into the doctor route no longer compiles, and the healthy-looking report about the wrong subject this group kept visible is now a type error. ProgressLine, the client-visible status line composed at the instant the wire takes it, left this group on 2026-10-01 (V4-451): it is told whether a notice block is open and may stay silent, (Boolean)->String?, so no string read here can be wired in as a status line. NoteIds (added 2026-09-30, V4-444) mints the id of ONE peer note the console writes to another session's inbox socket: a fresh random value per call, injectable so a test can fix it, and returned to the console as the note's message_id. It keeps its own port because wiring TurnIdMint or TopologyDigest in its place compiles, and then a turn id or a file hash becomes the id of a note sent to another session. PeerStdin (added 2026-10-19, peer messaging) reads the TEXT of a message `splice peer send <to> -` sends, whole, from standard input: what it returns is delivered into another session as a peer's words. It keeps its own port because wiring ClaudeVersionRead, McpBearer or TopologyDigest in its place compiles and sends a version, a secret or a hash to another session as a message. FailureDescription renders the cause of one hosted-child transport failure before its retry or release path acts; it is neither a credential, a version nor an operator-facing status read, and a substituted string would name the wrong failure while the host changes lifecycle state. Current (added 2026-10-26, key rotation, HeadDeps.HeadTokens.Current) is one of a head's two bearer credentials AS IT IS NOW, the turn key or the management key, read on every request the head checks, so a key replaced while the head runs (`splice rotate-key`) is refused from that moment. It is a SECRET compared against what a client presents: wiring McpBearer in its place compiles and admits turns and operator routes with the MCP-scoped key, and wiring TopologyDigest or ClaudeVersionRead makes a hash or a version the bearer every request must carry. HookStdin (2026-10-27) reads one harness-owned JSON hook event after the stdin-terminal check; its session_id, cwd and event name select the current hook invocation. PeerStdin reads the operator-authored message body delivered to another session. Sharing the role would make a hook event become peer message text or make message prose become hook session identity; credentials and version/status strings are likewise not hook payloads. OwnCgroup (added 2026-10-29, socket activation) reads the cgroup membership of the process running `splice restart`, as /proc/self/cgroup prints it, so a restart started inside splice.service leaves the ports alone rather than stop the daemon it runs under. It keeps its own port because wiring SupervisorUnitName in its place compiles and always reads as "inside splice.service", so a restart from a terminal would never hand the ports to systemd, and wiring any other string here makes the restart stop the daemon it runs under. CredentialText (added 2026-11-10, audit of Nov 9, RetainedCredentialWrite) is a login's credential DOCUMENT as it stands now: the file's text, or the write that failed and is kept in the file's place until it lands, read where a provider used to read its file. It is a SECRET the provider parses for its tokens. It keeps its own port because wiring McpBearer or Current in its place compiles and hands the provider a bare bearer to parse as its credential file, and wiring PeerStdin, HookStdin or TopologyDigest makes a message, a hook event or a hash the document a login is read from; the reverse puts a whole credential file where a version, a status or a message is printed. AcpLoginOpener (added 2026-11-23, AcpSessionHooks.kt) ACTS when a user sends `/login` inside an Antigravity ACP pipe session, opening Splice Console's Accounts page and returning the human-facing confirmation sentence rendered back to Desktop; it is neither a secret nor a stdin reader, so swapping it with CredentialText or McpBearer would echo raw secrets into the chat transcript, while wiring it where a bearer or digest is read would open the console on every auth check. BackupTimestamp (added 2026-11-29, ManagedSettingsTypes.kt) formats a filesystem-safe UTC suffix (`yyyyMMdd-HHmmss`) for sibling backups and staged files written while merging Claude Code managed settings; it holds no secret and performs no I/O, unlike credentials, stdin readers, or ISO wall-clock stamps with colons that fail as portable filename suffixes. SessionWakeSetting (added 2026-12-24) is the live word of the sessionWake setting: list, on or off. Only "on" lets splice write into stopped sessions, so wiring any other string here reads as "not on" and silently wakes nobody, while wiring it where a unit name, a version or a digest is read puts the word "list" there."""
 
 # ── 17 names, (String) -> Boolean ──────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(String)->Boolean"
-dated = "2026-11-06"
 names = [
     "BrowserOpener",
     "CodeModeSessionIdle",
@@ -420,13 +388,11 @@ names = [
     "ShimLinked",
     "VersionedRestart",
     "SessionHeadPooled",
-    "TelemetryValueValidator",
     "TextFits",
     "DesktopConfirm",
 ]
 reason = """OwnedHookCommand identifies generated hooks so relaunch replaces only Splice’s own commands, not the caller’s. Two ask and two ACT, which is the distinction that matters when the answer is a bare Boolean. DirectoryProbe asks whether a path is a directory; CredentialPresenceProbe asks whether a head's credential is configured. BrowserOpener LAUNCHES a browser at a URL and reports whether the launch succeeded; VersionedRestart "restarts the daemon the plain way (stop, then cold start from this shell), waiting for a daemon that reports [expectedVersion]" — a multi-second side effect whose false means "it did not come back", not "no". A probe's double wired where an actor was meant reports a clean skip for work that never ran, which is the shape of a green upgrade that never upgraded. (HeadAccountPinSource sat here from 2026-09-20, V4-132, until 2026-09-24, when it gained unpin() and stopped being a fun interface. LineVisit sat here on 2026-09-26, from V4-338 until V4-343 the same day, when it began taking a DayLine that its reader reads only as far as it needs.) (DayLineKeep, added 2026-10-10, is the only one here whose String is not a name, a path or a URL but one STORED LINE, and the only one whose false DELETES: the cut on Settings > Your data asks it per row and drops every row it refuses. Wiring any of the others in its place would read a record as a path or a command and answer about the filesystem instead of about the row, which with this role's consequence means deleting history the person never asked to lose, or keeping history they did; and wiring DayLineKeep where a probe was meant would answer a question about a path from whatever that path's text happens to contain.) (LocalListAuthority, added 2026-10-12, is the only one whose String is a provider's BASE URL and whose answer decides what `splice models` calls unserved: true when the runtime at that address publishes a list it serves from (Ollama, LM Studio, vLLM), so a row it does not list reads unserved as boot refuses it, and false for a generic OpenAI-compatible server or nothing answering. Wiring CredentialPresenceProbe or DirectoryProbe there would read the URL as a head or a path and call every local row trusted or every row unserved; wiring it where BrowserOpener was meant would ask a runtime about a command or treat a probe of a server as a launch.) PluginFlagHolds (integrations/claude-code McpHubLaunch.kt, 2026-10-13) asks whether `--plugin-dir-no-mcp` holds on one Claude Code version, as the daemon's own per-version check recorded it. CodeModeSessionIdle asks whether a live session is at its prompt with no turn in flight, as Claude Code's own status reports. When true, the client cannot be running tool calls that a parked cell is waiting on, so that cell's quiet is not evidence of active work. (CodeModeStatementSyntax sat here from 2026-09-17 until 2026-10-23, when whole-item exec deleted the streamed statement path whose syntax it certified.) ShimLinked (app RemoteAdd.kt, 2026-10-25) asks whether a COMMAND NAME's link in this machine's bin runs splice's launch shim, which is what makes that command ask splice where to run; `splice remote add --as claude` refuses an address on a node whose `claude` is Claude Code itself, where the address would change nothing. Wiring DirectoryProbe there would ask whether a folder named `claude` exists and add a remote that never runs; wiring ShimLinked where CredentialPresenceProbe was meant would answer about a link and call a head without a credential configured. Retired (added 2026-10-26, PR #247 review round 4, HeadDeps.HeadTokens.Retired) asks whether a value a client PRESENTS is one of splice's keys that a rotation retired, known by its SHA-256 beside the management key, and its true REFUSES a turn on a head that forwards the caller's own login, so the old key never reaches the vendor. Wiring CredentialPresenceProbe or DirectoryProbe in its place compiles and reads a bearer as a head name or a path, so a retired key rides upstream again or every login is refused; wiring Retired where DayLineKeep belongs keeps or deletes history by whether a line happens to be a retired key. CredentialMatch (added 2026-10-26, PR #247 review round 4, ProcessEnvironment.CredentialMatch) is handed the VALUE of a running process's environment variable, a credential kept nowhere, and answers whether it is the one its caller looks for: `splice sessions relaunch` asks it whether a session's ANTHROPIC_AUTH_TOKEN is one of splice's keys and relaunches the session when it is. Wiring Retired in its place compiles and relaunches only sessions holding a retired key, stranding those that hold a current one; wiring CredentialPresenceProbe or DirectoryProbe reads the credential as a head or a path, so sessions are relaunched by accident or never. SessionHeadPooled (2026-10-27) asks whether the named head has a credential pool whose short client recheck already notices a newly joined login. Session wake uses it to leave that retry path alone while waking a single-login client from its longer sleep. CredentialPresenceProbe asks whether any credential exists and would wrongly suppress a single-login wake; a session-idleness, URL or filesystem predicate cannot answer this head-pool policy.
 
-TelemetryValueValidator accepts or rejects one trimmed operator telemetry setting according to its endpoint, protocol, headers or signals grammar. Empty endpoints or signals have an explicit disabled meaning. It is a configuration parser decision with no browser launch, filesystem probe, credential lookup or session-lifecycle effect; substituting another String predicate would change which telemetry settings can be published.
 
 DoorSelectors (added 2026-11-16, desktop-door, DesktopSettings.withoutDoor) is handed the MODEL ID in the `model` key of the person's own `~/.claude/settings.json` and answers whether it is a selector of one of splice's heads, which only Claude Desktop's door serves and no terminal session can run. Its true REMOVES the person's `model` from that file, which every terminal session reads. Wiring CredentialMatch, Retired or DirectoryProbe in its place compiles and reads a model as a credential or a path, so the person's own pick is deleted by accident or a door selector stays and breaks every terminal session; wiring DoorSelectors where DayLineKeep belongs keeps or deletes history by whether a line starts like a head's model prefix.
 
@@ -436,28 +402,25 @@ HeldLogins (added 2026-11-17, door-default, OtherHeads.kt) is given a login's la
 
 [[groups]]
 signature = "(String)->Boolean?"
-dated = "2026-10-27"
 names = ["CodeModeSessionAlive", "ResponsesListedLite"]
 reason = """CodeModeSessionAlive is given a Claude Code session id and answers whether that session's process is alive, so a parked code-mode cell outlives timer sweeps; null is unknown, as for a headless client. ResponsesListedLite is given a model id and answers whether the backend's model list marks it use_responses_lite, so the request takes the lite shape, the lite header and the lite verbosity; null is no list known, and the name pattern decides. Substituting one for the other would read a model id as a session or a session id as a model: a cell's lease would follow a model list, and a request's shape would follow whether some session is alive."""
 
-# ── 5 names, (String) -> String ───────────────────────────────────────────────────────────────────
+# ── 6 names, (String) -> String ───────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(String)->String"
-dated = "2026-09-17"
 names = [
-    "AuthJsonFromResponse",
     "ClaudeLoginKeys",
+    "DeltaSliceRenderer",
     "DeviceAuthForm",
     "ExchangeForm",
     "GitBranchReader",
     "TomlTextPatch",
 ]
-reason = """TomlTextPatch (core/topology, Nov 19, 2026, modes) is handed splice.toml's text as it is under the writer's lock and gives the text to write, the same text when nothing changes; it runs inside TopologyWriter's backup and rename, and wired where a codec belongs it would post or store a whole config file, while a codec in its place would replace splice.toml with a form body or a credential. Three codecs on different sides of the OAuth wire, plus one unrelated reader. ExchangeForm builds the x-www-form-urlencoded token-EXCHANGE body for a real authorization code, per-provider because codex and grok disagree on which of client_id, code_verifier and redirect_uri they require, and the ENCODING happens inside it — an unencoded `code` on the wire is an opaque 400 to the operator. DeviceAuthForm builds the RFC 8628 device-authorization REQUEST body. AuthJsonFromResponse runs the other way entirely: a token RESPONSE in, the credential JSON out, and the result is written through SecureFile.writeAtomic0600 — what comes out of one of these is a credential at rest. Two request builders and one response parser sharing a type would let a credential-shaped string be posted upstream, or a form body be written to auth.json. GitBranchReader reads the current git branch for a working directory and shares this shape by coincidence, which is the hazard the naming answers. ClaudeLoginKeys (Nov 30, 2026, control-acts-by-provider, ClaudeLoginRoutes.kt) is given the name a route carries (`claude`, a provider's key, a head's command) and answers the key that name reaches, so a Claude sign-in's poll and pasted code match the sign-in by the key it is kept under; it reads the control plane's resolver and never a file, a form or a credential. A codec wired in its place would compare a sign-in against an encoded body and never match, so a pasted code would answer 404 and the sign-in would wait forever, and it wired where a codec belongs would post a key where a form or a credential was due."""
+reason = """TomlTextPatch (core/topology, Nov 19, 2026, modes) is handed splice.toml's text as it is under the writer's lock and gives the text to write, the same text when nothing changes; it runs inside TopologyWriter's backup and rename, and wired where a codec belongs it would post or store a whole config file, while a codec in its place would replace splice.toml with a form body or an SSE frame. ExchangeForm builds the x-www-form-urlencoded token-EXCHANGE body for a real authorization code, per-provider because codex and grok disagree on which of client_id, code_verifier and redirect_uri they require, and the ENCODING happens inside it — an unencoded `code` on the wire is an opaque 400 to the operator. DeviceAuthForm builds the RFC 8628 device-authorization REQUEST body. DeltaSliceRenderer renders one sliced text or thinking chunk back into a complete Anthropic SSE delta frame inside VisibleDeltaSlices (either by updating a preserved JSON payload or formatting a hand-built delta directly); swapping it with a form body, branch reader, or config patch would emit garbage onto the live client SSE stream. GitBranchReader reads the current git branch for a working directory and shares this shape by coincidence, which is the hazard the naming answers. ClaudeLoginKeys (Nov 30, 2026, control-acts-by-provider, ClaudeLoginRoutes.kt) is given the name a route carries (`claude`, a provider's key, a head's command) and answers the key that name reaches, so a Claude sign-in's poll and pasted code match the sign-in by the key it is kept under; it reads the control plane's resolver and never a file, a form or an SSE frame."""
 
 # ── 20 names, (String) -> Unit ─────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(String)->Unit"
-dated = "2026-11-06"
 names = [
     "CodeModeJsonFieldEncounter",
     "CodeModeJsonField",
@@ -468,7 +431,6 @@ names = [
     "RawSseWrite",
     "ReasoningTextEmitter",
     "RetryNotice",
-    "RigProgress",
     "TerminalOutput",
     "CodeModeSessionEnd",
     "PendingFailure",
@@ -480,7 +442,7 @@ names = [
     "WorkerProgress",
     "ManifestFault",
 ]
-reason = """ManifestFault (modes-api, Nov 19, 2026) collects one finding of a mode the catalog is checking, the sentence after "mode <name>: "; it is a boot finding that refuses the daemon, so wired where a sink belongs it would turn a diagnostic into a refusal, and a sink in its place would log a broken mode and boot past it. CodeModeJsonFieldEncounter checks a JSON field name before its colon/value, preserving serde duplicate-field error positions. CodeModeJsonField consumes that field value after its colon. Swapping them would read a value before its colon or delay the duplicate refusal until after its value; neither reports text or acts on an identifier. ReasoningTextEmitter forwards readable model reasoning through Responses summary folding. It does not log diagnostics, commit executable source or write raw SSE frames. A diagnostic sink would lose model reasoning, a source commit would persist prose as executable source, and a raw wire sink would bypass reasoning-block framing. CodeModeQueryPreparation sweeps and saves exactly the conversation a query is about to read while holding its key. It neither reports text nor releases that conversation. A diagnostic sink here would leave stale owners available to a retry, and a session-end callback would dispose the engine during an ownership query. CodeModeSourceCommit makes an accumulated executable source prefix durable before a cursor can hand it to the worker. It is a persistence ordering boundary, not a diagnostic or wire sink. Wiring LogSink there would let uncommitted bytes execute, and wiring the commit where a text report belongs would persist diagnostic text as source. CodeModeSessionEnd releases the native engine for one expired conversation key, never renders or logs that key; wiring a diagnostic sink there would leak engines and wiring a release callback where LogSink belongs would close active guest state. Six text destinations plus that lifecycle command share the string shape, and the split that must not compile is diagnostic plane versus client wire. TerminalOutput (core/terminal, 2026-09-23, LAYOUT-01) writes one operator-facing line to the terminal a CLI verb runs in — model listings and the sign-in flows' progress both leave through it, which is why it replaced the two per-feature copies (ModelReportOutput, LoginOutput) that had the same role under two names; it is not daemon diagnostics and not client protocol frames. LogSink writes a DIAGNOSTIC to the daemon log and stderr, head-scoped so every line carries its `[<headKey>]` prefix. MalformedLine reports one unparseable upstream SSE line, and its contract is that it is "a REPORT and not a throw" — a malformed frame must never crash the stream. RawSseWrite puts BYTES ON THE CLIENT SOCKET (the bottom rung of the write-port ladder). RetryNotice is client- and operator-facing text about a retry already decided — "a NOTICE, not a decision", and the only account an operator gets of a 429 cooldown or a stream re-issue. A LogSink wired where RawSseWrite was meant sends the client nothing and the turn hangs; the inverse writes daemon diagnostics into a transcript. RigProgress (app/cli/setup, 2026-09-24) carries one line `rig up` wrote to its stderr into the setup wizard's spinner as the line arrives — PROGRESS for a redraw, never a result, never logged, never written to a client; wired where TerminalOutput was meant it would print rig's whole build log over the wizard, and wired where LogSink was meant it would bury the only sign a 7 GB download is moving in a daemon log nobody is reading during setup. LoginJoined (caec32f94) tells the daemon a login joined the named head, so the sessions a plan limit stopped can be woken; SessionActed (019b7a320) records that a person acted on the named session from a card. Both take an identifier, never text to show, and they act on different subjects: wiring one for the other would wake sessions when he answers a card, or mark a session handled when a login is added. Neither is a sink, so a LogSink or TerminalOutput in either place would drop the event silently. HostedSpawnTearDown disposes a spawned child when its handshake is cancelled or refused; it owns process teardown, not a client request. PendingFailure resolves one pending hosted request with its own failure text; sending that text to a general sink would leave the request pending, while a pending-failure callback in a sink would answer a request that never failed.
+reason = """ManifestFault (modes-api, Nov 19, 2026) collects one finding of a mode the catalog is checking, the sentence after "mode <name>: "; it is a boot finding that refuses the daemon, so wired where a sink belongs it would turn a diagnostic into a refusal, and a sink in its place would log a broken mode and boot past it. CodeModeJsonFieldEncounter checks a JSON field name before its colon/value, preserving serde duplicate-field error positions. CodeModeJsonField consumes that field value after its colon. Swapping them would read a value before its colon or delay the duplicate refusal until after its value; neither reports text or acts on an identifier. ReasoningTextEmitter forwards readable model reasoning through Responses summary folding. It does not log diagnostics, commit executable source or write raw SSE frames. A diagnostic sink would lose model reasoning, a source commit would persist prose as executable source, and a raw wire sink would bypass reasoning-block framing. CodeModeQueryPreparation sweeps and saves exactly the conversation a query is about to read while holding its key. It neither reports text nor releases that conversation. A diagnostic sink here would leave stale owners available to a retry, and a session-end callback would dispose the engine during an ownership query. CodeModeSourceCommit makes an accumulated executable source prefix durable before a cursor can hand it to the worker. It is a persistence ordering boundary, not a diagnostic or wire sink. Wiring LogSink there would let uncommitted bytes execute, and wiring the commit where a text report belongs would persist diagnostic text as source. CodeModeSessionEnd releases the native engine for one expired conversation key, never renders or logs that key; wiring a diagnostic sink there would leak engines and wiring a release callback where LogSink belongs would close active guest state. Six text destinations plus that lifecycle command share the string shape, and the split that must not compile is diagnostic plane versus client wire. TerminalOutput (core/terminal, 2026-09-23, LAYOUT-01) writes one operator-facing line to the terminal a CLI verb runs in — model listings and the sign-in flows' progress both leave through it, which is why it replaced the two per-feature copies (ModelReportOutput, LoginOutput) that had the same role under two names; it is not daemon diagnostics and not client protocol frames. LogSink writes a DIAGNOSTIC to the daemon log and stderr, head-scoped so every line carries its `[<headKey>]` prefix. MalformedLine reports one unparseable upstream SSE line, and its contract is that it is "a REPORT and not a throw" — a malformed frame must never crash the stream. RawSseWrite puts BYTES ON THE CLIENT SOCKET (the bottom rung of the write-port ladder). RetryNotice is client- and operator-facing text about a retry already decided — "a NOTICE, not a decision", and the only account an operator gets of a 429 cooldown or a stream re-issue. A LogSink wired where RawSseWrite was meant sends the client nothing and the turn hangs; the inverse writes daemon diagnostics into a transcript. LoginJoined (caec32f94) tells the daemon a login joined the named head, so the sessions a plan limit stopped can be woken; SessionActed (019b7a320) records that a person acted on the named session from a card. Both take an identifier, never text to show, and they act on different subjects: wiring one for the other would wake sessions when he answers a card, or mark a session handled when a login is added. Neither is a sink, so a LogSink or TerminalOutput in either place would drop the event silently. HostedSpawnTearDown disposes a spawned child when its handshake is cancelled or refused; it owns process teardown, not a client request. PendingFailure resolves one pending hosted request with its own failure text; sending that text to a general sink would leave the request pending, while a pending-failure callback in a sink would answer a request that never failed.
 
 PerfLoss receives a head identifier when a live observation fanout rejects or fails an event. PerfTelemetry wires it to RequestEvidenceFiles.faultCoverage so the affected head's coverage cannot remain complete; an unknown head faults the broader coverage. This is a completeness invalidation on the observation path, not a log line, streamed text, session teardown or source-commit notification.
 
@@ -489,7 +451,6 @@ Unlinks (added 2026-11-16, server-profile, RemoteRefresh.refresh) is handed the 
 # ── 4 names, suspend () -> T ──────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "suspend ()->#1"
-dated = "2026-09-17"
 names = [
     "CoalescedWork",
     "CredentialRefresh",
@@ -499,13 +460,14 @@ names = [
     "CodeModeInvocationAction",
     "NativeGrpcObservation",
     "HeadWait",
+    "ModeSuspendWork",
+    "HeldWork",
 ]
-reason = """Four generic suspend producers whose contracts are about DUPLICATION and OWNERSHIP, which a type parameter cannot say. CoalescedWork "runs EXACTLY ONCE per wave however many callers pile up and however many of them are cancelled mid-wait", in a scope SingleFlight owns rather than any caller's — so it must not close over one caller's cancellation or deadline. CredentialRefresh is "the whole indivisible unit" run under the credential-file lock, where anything split out leaves the race open, and it may deliberately run WITHOUT the lock once the bounded wait expires (SH-06: bounded beats hung). MaterializedRequest produces the turn's request body under the materialization gate and must NOT hold its lease across the upstream call, or it starves every other head; its `T : Any` bound makes null mean CONTENTION and nothing else. TimedWork is the body TurnPerf wraps to measure, charged to its counter even when it throws, and deliberately not inlined. Collapsing any two would make "run this at most once" and "run this and time it" the same seam. NativeCodexMcpDialog is one request or notification operation run under the RPC session's timeout and cancellation boundary, unlike coalesced work, credential refresh, request materialization, or performance timing. CodeModeInvocationAction is callback delivery or its continuation, run under a code-mode cell invocation's live trace context when one exists; it is resumed work, never coalesced or timed. NativeGrpcObservation is one native RPC's awaited response, which NativeGrpcDeadlines bounds by the transport or yield deadline and whose timeout invalidates the session; run as invocation work it would wait with no deadline. HeadWait is what a relay waits on from its head, the answer or the next bytes of it, while the client it keeps alive hears nothing: QuietWire runs it beside the relay's clock and writes the client a keepalive each interval it has not ended, so it ends with the turn that asked for it and is never coalesced across callers, run under a lock, held behind a gate or timed for a counter."""
+reason = """Four generic suspend producers whose contracts are about DUPLICATION and OWNERSHIP, which a type parameter cannot say. CoalescedWork "runs EXACTLY ONCE per wave however many callers pile up and however many of them are cancelled mid-wait", in a scope SingleFlight owns rather than any caller's — so it must not close over one caller's cancellation or deadline. CredentialRefresh is "the whole indivisible unit" run under the credential-file lock, where anything split out leaves the race open, and it may deliberately run WITHOUT the lock once the bounded wait expires (SH-06: bounded beats hung). MaterializedRequest produces the turn's request body under the materialization gate and must NOT hold its lease across the upstream call, or it starves every other head; its `T : Any` bound makes null mean CONTENTION and nothing else. TimedWork is the body TurnPerf wraps to measure, charged to its counter even when it throws, and deliberately not inlined. Collapsing any two would make "run this at most once" and "run this and time it" the same seam. NativeCodexMcpDialog is one request or notification operation run under the RPC session's timeout and cancellation boundary, unlike coalesced work, credential refresh, request materialization, or performance timing. CodeModeInvocationAction is callback delivery or its continuation, run under a code-mode cell invocation's live trace context when one exists; it is resumed work, never coalesced or timed. NativeGrpcObservation is one native RPC's awaited response, which NativeGrpcDeadlines bounds by the transport or yield deadline and whose timeout invalidates the session; run as invocation work it would wait with no deadline. HeadWait is what a relay waits on from its head, the answer or the next bytes of it, while the client it keeps alive hears nothing: QuietWire runs it beside the relay's clock and writes the client a keepalive each interval it has not ended, so it ends with the turn that asked for it and is never coalesced across callers, run under a lock, held behind a gate or timed for a counter. ADDED 2026-12-19 (generic mode APIs): ModeSuspendWork is one piece of a suspending mode handler, a raw or streamed route's work, wrapped by ModeFailure.suspend so the mode's exception is answered to its caller as a sentence. It runs once for the calling route and is neither coalesced, timed, a credential refresh nor request materialization. HeldWork (added 2026-12-22, the harness, AgentAnswers.held) is what a held turn waits for: it runs while the turn's response is pinged and its place in the head's queue is given back, and its end releases the hold, so wired where CoalescedWork or CredentialRefresh is expected it would run once per turn instead of once per wave, or outside the credential file's lock."""
 
 # ── 7 names, () -> Int ────────────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->Int"
-dated = "2026-09-17"
 names = [
     "FailedHeads",
     "LiveLimit",
@@ -521,7 +483,6 @@ reason = """Two GAUGES and a CAP, and InflightGate's own KDoc draws the line: Li
 # ── 2 names, (Path) -> Long ───────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Path)->Long"
-dated = "2026-10-10"
 names = [
     "DayVolumeSpace",
     "FileStamp",
@@ -532,7 +493,6 @@ reason = """Two measures of a path that no caller may swap. DayVolumeSpace answe
 # Oct 1: original-copy failure injection requires forced bytes, never a link activation or claim.
 [[groups]]
 signature = "(Path,Path)->Unit"
-dated = "2026-10-01"
 names = [
     "LinkPointer",
     "SymlinkOp",
@@ -541,16 +501,19 @@ names = [
 ]
 reason = """Three link operations at three levels, each a seam for a DIFFERENT safety property that only a fault-injecting test can reach. SymlinkOp creates one symbolic link, and is a seam because "the swap's whole safety property — that a failure NEVER destroys the operator's pre-existing file — is only testable on the production path if the create can be made to fail on demand", the ENOSPC/LSM-EPERM case DR-11 was opened for. LinkPointer "repoints one symlink atomically" (UpgradeLayout.point), which is the upgrade ACTIVATION: its failure must leave the previous release live. WrapperClaim is "the one wrapper name-claiming primitive", whose DR-67 property is that a foreign file appearing AFTER the precheck wins and never gets eaten. One shared port would let the claim's refuse-on-conflict semantics be served by the primitive's plain create, which is how an unrelated binary on PATH gets clobbered. TranscriptOriginalCopy streams and forces transcript bytes into an already private staged file; its failure must prevent every live rewrite. It neither creates a symbolic pointer nor claims an executable name, so serving it with a link operation would retain mutable live history instead of an immutable copy."""
 
-# ── 4 names, (String) -> String? (ONE MORE IS A DUPLICATE AND IS NOT LISTED) ─────────────────────
+[[groups]]
+signature = "(String,Boolean)->Boolean"
+names = ["ConfirmPrompt", "UpgradeConfirm"]
+reason = """ConfirmPrompt reads a terminal answer and returns the default without a console. UpgradeConfirm is present only when a person can answer: its absence tells UpgradeQuestions to offer an explicit command option instead. Installing a default-returning prompt unconditionally would turn a noninteractive upgrade into an apparent cancellation."""
 [[groups]]
 signature = "(String)->String?"
-dated = "2026-09-17"
 names = [
     "ChatGptHeads",
     "CredentialAccountNames",
     "EnvReader",
     "HeadOfSession",
     "HistoryWindowStore",
+    "LaunchField",
     "McpScopeLookup",
     "QuotaHeaderRead",
     "SessionAddress",
@@ -562,7 +525,8 @@ names = [
     "WorkerKeys",
     "LineReader",
 ]
-reason = """CredentialAccountNames resolves a PRIVATE EFFECTIVE-CREDENTIAL DIGEST to a proved account name. \
+reason = """LaunchField reads one named answer from a launch request. Null means the caller omitted that field; using EnvReader instead could substitute the daemon's environment for the caller's path or Claude settings. \
+CredentialAccountNames resolves a PRIVATE EFFECTIVE-CREDENTIAL DIGEST to a proved account name. \
 Its miss means no account identity was proved, not a missing environment variable or response header. \
 Substituting another lookup would attribute a turn to an unrelated string and leak the join key. \
 EnvReader reads a PROCESS ENVIRONMENT VARIABLE by name; QuotaHeaderRead reads one \
@@ -646,10 +610,8 @@ path, or a blank, would be read as a state that is not at rest, so a daemon outs
 through a unit that does not run it. Served by EnvReader, a variable's value would decide whose daemon is stopped. \
 LineReader (Nov 29, 2026, SetupRecovery.kt) is an INTERACTIVE TERMINAL INPUT reader: handed a prompt string, it displays the prompt on the controlling console and reads one user-entered line (null on EOF or no console). Unlike every environment, header, registry, or systemd lookup in this group, it blocks for human input; wiring a lookup here would treat an env var or header as a menu choice, and wiring LineReader where a lookup belongs would hang a daemon path waiting on console stdin."""
 
-# ── 5 names, () -> T ──────────────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->#1"
-dated = "2026-10-21"
 names = [
     "CodeModeConversationBorrower",
     "DayDirectoryAction",
@@ -661,29 +623,28 @@ names = [
     "NativeCodexMcpBlockingOperation",
     "NativeTraceHandoff",
     "ModeWork",
+    "WrapAction",
 ]
-reason = """ModeWork (app/modes, Nov 19, 2026) is one piece of a mode's own code, its handler answering a call or a route, run so that an exception it throws is said as "mode <name> failed: <class>" and never thrown through the daemon; it holds no lock and owns no resource, so wired where a fenced body belongs it would run that body outside its fence, and a fenced body in its place would let a mode's exception escape. RawBlock is "the work done while the terminal is in raw mode — run exactly once, raw or not"; it is the BODY the raw-mode bracket wraps, and the bracket's own ShutdownHookAdd / ShutdownHookRemove pair is what guarantees the restore. StoreEdit is "one read-modify-write of `keys.toml`, performed while the sibling `.lock` is held", and its KDoc is explicit that the type IS the boundary of the lost-update fix rather than a formatting of braces: a `set` that read outside the section and wrote inside it would still lose an update. It is also `private`, because the lock is KeyStore's own and nothing outside that file may claim to run under it. DayDirectoryAction is "one operation under the directory-wide day mutation fence", held before a head's lock through body admission, eviction and index publication. Confusing it with a store edit would allow cross-head eviction between a trace body's append and its metadata publication. The three scoped bodies protect a TTY, one key store and the shared trace directory, respectively. NativeCodexMcpBlockingOperation wraps a Codex RPC process-stream read or write dispatched to the RPC I/O worker; its role is transport I/O, not a shared-file mutation fence. HubLifecycleAction runs one holder start or cleanup action while that socket's lifecycle lock is held; its scope is one generation-specific holder, not a directory-wide trace mutation, key-store edit, TTY bracket or RPC worker. McpResultFileAction runs one retained MCP receipt transaction while its directory-wide JVM mutex and POSIX fcntl lock are both held; the native front shares that lock, so splitting a read and write across actions can lose a conflict tombstone or admit mismatched callback data. It protects the raw-result directory, not the child writer, holder lifecycle, key store, trace store, terminal or RPC worker. McpFenceAction runs one replacement-plan action while the MCP child writer's ownership fence is held; it protects a child handoff, not a holder lifecycle lock, terminal bracket, key-store mutation, trace directory or RPC worker. NativeTraceHandoff is a body whose returned value takes over an open native trace span: the span closes only when the body throws, so the result carries the span on, unlike a bracket's body, which leaves its resource with the bracket. CodeModeConversationBorrower reads or admits work while every model key of one code-mode conversation is pinned in the record cache. The pin starts before restoring cold journals and ends after the lookup or admission, preventing concurrent eviction from losing native-cell ownership; it protects replay residency rather than any file lock, terminal mode or transport lifetime."""
+reason = """WrapAction changes the wrapped command and its state while excluding both installer and guard. Running it under StoreEdit would lock only keys.toml, leaving the guard free to replace the command mid-change. \
+ModeWork (app/modes, Nov 19, 2026) is one piece of a mode's own code, its handler answering a call or a route, run so that an exception it throws is said as "mode <name> failed: <class>" and never thrown through the daemon; it holds no lock and owns no resource, so wired where a fenced body belongs it would run that body outside its fence, and a fenced body in its place would let a mode's exception escape. RawBlock is "the work done while the terminal is in raw mode — run exactly once, raw or not"; it is the BODY the raw-mode bracket wraps, and the bracket's own ShutdownHookAdd / ShutdownHookRemove pair is what guarantees the restore. StoreEdit is "one read-modify-write of `keys.toml`, performed while the sibling `.lock` is held", and its KDoc is explicit that the type IS the boundary of the lost-update fix rather than a formatting of braces: a `set` that read outside the section and wrote inside it would still lose an update. It is also `private`, because the lock is KeyStore's own and nothing outside that file may claim to run under it. DayDirectoryAction is "one operation under the directory-wide day mutation fence", held before a head's lock through body admission, eviction and index publication. Confusing it with a store edit would allow cross-head eviction between a trace body's append and its metadata publication. The three scoped bodies protect a TTY, one key store and the shared trace directory, respectively. NativeCodexMcpBlockingOperation wraps a Codex RPC process-stream read or write dispatched to the RPC I/O worker; its role is transport I/O, not a shared-file mutation fence. HubLifecycleAction runs one holder start or cleanup action while that socket's lifecycle lock is held; its scope is one generation-specific holder, not a directory-wide trace mutation, key-store edit, TTY bracket or RPC worker. McpResultFileAction runs one retained MCP receipt transaction while its directory-wide JVM mutex and POSIX fcntl lock are both held; the native front shares that lock, so splitting a read and write across actions can lose a conflict tombstone or admit mismatched callback data. It protects the raw-result directory, not the child writer, holder lifecycle, key store, trace store, terminal or RPC worker. McpFenceAction runs one replacement-plan action while the MCP child writer's ownership fence is held; it protects a child handoff, not a holder lifecycle lock, terminal bracket, key-store mutation, trace directory or RPC worker. NativeTraceHandoff is a body whose returned value takes over an open native trace span: the span closes only when the body throws, so the result carries the span on, unlike a bracket's body, which leaves its resource with the bracket. CodeModeConversationBorrower reads or admits work while every model key of one code-mode conversation is pinned in the record cache. The pin starts before restoring cold journals and ends after the lookup or admission, preventing concurrent eviction from losing native-cell ownership; it protects replay residency rather than any file lock, terminal mode or transport lifetime."""
 
-# ── 6 names, () -> String? ────────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->String?"
-dated = "2026-09-17"
 names = [
     "ClientUserAgent",
     "HeadQuotaPlan",
     "LastChosenModel",
     "LaunchEffort",
     "ManagerEnvironmentBlock",
-    "RestartConfigCheck",
+    "StdioMgmtKey",
 ]
 reason = """(DaemonVersionRead, the running daemon's version, left on 2026-10-13, when the upgrade's \
 confirm began reading version and readiness together as DaemonHealthRead; ClasspathHtml, the bundled \
-dashboard read, left with the console UI on 2026-10-07.) ADDED 2026-09-28 (V4-395): ManagerEnvironmentBlock is the systemd user manager's environment block as text (`systemctl --user show-environment`), which SystemdUnitDaemon parses to learn the HOME and control port a supervisor unit's daemon runs under, so `splice restart` never acts on another home's unit. Null there means \"no manager answered\", and the restart refuses on it. ClientUserAgent (added 2026-10-04) is the whole User-Agent header splice has SEEN this daemon's Claude Code send, read at probe time and presented to Anthropic's subscription usage endpoint, which buckets that endpoint's rate limit by User-Agent and answers a caller that sends none with a 429 that does not recover (anthropics/claude-code#30930). It keeps its own port because the read above is a unit manager environment block: wiring it here would present the vendor an identity that never spoke to splice. HeadQuotaPlan (added 2026-10-11) is the plan name a command's own quota file reports, e.g. max or pro, which a command's accounts fall back to when its pool does not name them, so a request is filed as a plan's or a key's. It is null when the quota names none. It reads a billing plan; neither of the two above can answer it, and handing it to the User-Agent read would send a vendor a plan name as the identity of a client. LaunchEffort (added 2026-10-28) is the effort a head's launch starts its Claude Code session at, read from the head's own config at each launch, so a console change reaches the next session. Null means splice names no effort, as for a command another machine serves. It is a reasoning setting for the client the person runs; none of the reads above can answer it, and none of them may carry it. LastChosenModel (added 2026-11-17, door-default) is the model a door session was last told to start on, read from splice's own record of `splice desktop on --model` or `splice claude door --model` at each ask, so StartingModel checks it against the door's lineup of the moment. Null means none was chosen. It is a pick the person made in splice; none of the reads above can answer it, and none of them may carry it. RestartConfigCheck (added 2026-11-22, restart-at-once) runs the daemon's own config preflight before `POST /api/daemon/restart` asks the launcher for a handover, returning null when splice.toml can boot or a refusal sentence when it would fail at boot. It validates topology before restart; none of the reads above validates config or may stand in for it."""
+dashboard read, left with the console UI on 2026-10-07.) ADDED 2026-09-28 (V4-395): ManagerEnvironmentBlock is the systemd user manager's environment block as text (`systemctl --user show-environment`), which SystemdUnitDaemon parses to learn the HOME and control port a supervisor unit's daemon runs under, so `splice restart` never acts on another home's unit. Null there means \"no manager answered\", and the restart refuses on it. ClientUserAgent (added 2026-10-04) is the whole User-Agent header splice has SEEN this daemon's Claude Code send, read at probe time and presented to Anthropic's subscription usage endpoint, which buckets that endpoint's rate limit by User-Agent and answers a caller that sends none with a 429 that does not recover (anthropics/claude-code#30930). It keeps its own port because the read above is a unit manager environment block: wiring it here would present the vendor an identity that never spoke to splice. HeadQuotaPlan (added 2026-10-11) is the plan name a command's own quota file reports, e.g. max or pro, which a command's accounts fall back to when its pool does not name them, so a request is filed as a plan's or a key's. It is null when the quota names none. It reads a billing plan; neither of the two above can answer it, and handing it to the User-Agent read would send a vendor a plan name as the identity of a client. LaunchEffort (added 2026-10-28) is the effort a head's launch starts its Claude Code session at, read from the head's own config at each launch, so a console change reaches the next session. Null means splice names no effort, as for a command another machine serves. It is a reasoning setting for the client the person runs; none of the reads above can answer it, and none of them may carry it. LastChosenModel (added 2026-11-17, door-default) is the model a door session was last told to start on, read from splice's own record of `splice desktop on --model` or `splice claude door --model` at each ask, so StartingModel checks it against the door's lineup of the moment. Null means none was chosen. It is a pick the person made in splice; none of the reads above can answer it, and none of them may carry it. StdioMgmtKey (added 2026-12-16, peer MCP relay) is the management key a splice-peers stdio bridge registers an unattached agy or Desktop owner with: read from the key file in a bridge of its own, and handed over by the daemon itself when it answers a session's relay. Null means no key is there, and the bridge registers nothing. It is a credential; none of the reads above is one, and none may carry it."""
 
 # ── 2 names, () -> TurnOutcome ────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->TurnOutcome"
-dated = "2026-09-17"
 names = [
     "FinishedOutcome",
     "UnfinishedOutcome",
@@ -693,7 +654,6 @@ reason = """Declared twenty-two lines apart in TerminalStates.kt, and the split 
 # ── 2 names, (Credentials) -> Map<String, String> ─────────────────────────────────────────────────
 [[groups]]
 signature = "(Credentials)->Map<String,String>"
-dated = "2026-09-17"
 names = [
     "HandshakeHeaders",
     "WsExtraHeaders",
@@ -703,7 +663,6 @@ reason = """Both build headers for the responses-WebSocket handshake, and they a
 # ── 4 names, (Int) -> Boolean ─────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Int)->Boolean"
-dated = "2026-09-28"
 names = [
     "DaemonUp",
     "DaemonUpProbe",
@@ -715,7 +674,6 @@ reason = """All take a PORT and answer Boolean, but their roles differ: DaemonUp
 # ── 3 names, (Int) -> Unit ────────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Int)->Unit"
-dated = "2026-09-17"
 names = [
     "CodeModeJsonElement",
     "BytesRead",
@@ -727,18 +685,16 @@ reason = """CodeModeJsonElement consumes one JSON tuple element at the given zer
 # ── 3 names, (JsonObject) -> String? ──────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(JsonObject)->String?"
-dated = "2026-09-17"
 names = [
     "OAuthAccountIdentity",
-    "PeerLine",
+    "ControlLine",
     "ReasoningEnvelopeEncoder",
 ]
-reason = """OAuthAccountIdentity is the "stable provider identity used only to recognize an existing credential, never printed" — it reads a secret-bearing auth.json and its null means the file's shape carries no identity. It has a sibling in the same file, OAuthAccountLabel, for the operator-visible label, which is exactly why the identity must not double as one. ReasoningEnvelopeEncoder mints a `redacted_thinking` envelope FOR THE WIRE; its KDoc makes the separateness deliberate — it is the inverse of ReasoningEnvelopeDecoder, the two are wired at different seams by different components, and "only the stream translator is entitled to mint an envelope". One reads credential material, the other writes a value that goes upstream: a shared port is the shape that puts the first into the second. PeerLine (added 2026-10-19, peer messaging) is the line `splice peer` PRINTS to the operator's terminal from the daemon's answer to one verb, or null to print nothing. Wiring OAuthAccountIdentity in its place would print a credential identity the KDoc says is never printed, and wiring the encoder would print a wire envelope, so it keeps a port of its own."""
+reason = """OAuthAccountIdentity is the "stable provider identity used only to recognize an existing credential, never printed" — it reads a secret-bearing auth.json and its null means the file's shape carries no identity. It has a sibling in the same file, OAuthAccountLabel, for the operator-visible label, which is exactly why the identity must not double as one. ReasoningEnvelopeEncoder mints a `redacted_thinking` envelope FOR THE WIRE; its KDoc makes the separateness deliberate — it is the inverse of ReasoningEnvelopeDecoder, the two are wired at different seams by different components, and "only the stream translator is entitled to mint an envelope". One reads credential material, the other writes a value that goes upstream: a shared port is the shape that puts the first into the second. ControlLine is the line a command such as `splice peer` or `splice accounts` PRINTS to the operator's terminal from the daemon's answer to one verb, or null to print nothing. Wiring OAuthAccountIdentity in its place would print a credential identity the KDoc says is never printed, and wiring the encoder would print a wire envelope, so it keeps a port of its own."""
 
 # ── 2 names, (Long) -> Long ───────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Long)->Long"
-dated = "2026-09-17"
 names = [
     "OutputClamp",
     "SynthesizeExpiry",
@@ -748,7 +704,6 @@ reason = """OutputClamp clamps a turn's output-token figure to what the client a
 # ── 2 names, (Path) -> String ─────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Path)->String"
-dated = "2026-09-17"
 names = [
     "CompactionFileRead",
     "SystemPromptFileRead",
@@ -762,7 +717,6 @@ prompt, silently busting every session's cache prefix while both reads still \"s
 # ── 2 names, (String, String) -> String ───────────────────────────────────────────────────────────
 [[groups]]
 signature = "(String,String)->String"
-dated = "2026-10-03"
 names = [
     "AddPrompter",
     "TokenPollForm",
@@ -772,14 +726,13 @@ reason = """AddPrompter is INTERACTIVE and has a terminal-absent contract: it "a
 # ── 2 names, (String, String) -> Unit ─────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(String,String)->Unit"
-dated = "2026-09-24"
 names = [
     "BudgetAlert",
     "HeadAudit",
     "AcpSessionStart",
 ]
 reason = """Three records of distinct events for different audiences. HeadAudit \
-(features/heads HeadContracts.kt) records a lifecycle request that already SUCCEEDED — (name, action) \
+(features/lifecycle HeadContracts.kt) records a lifecycle request that already SUCCEEDED — (name, action) \
 is the head the caller named and what was done to it — as the control plane's audit line \
 (ControlAudit.headAction: `[control] head <key> -> <action>` in the daemon log). BudgetAlert \
 (features/usage budgets, V4-133) tells the OPERATOR that a `warn` budget was reached — (head, text) \
@@ -793,7 +746,6 @@ webhook, while an audit or alert line would attempt to bind a Teams rule to a fa
 # ── 2 names, (Thread) -> Unit ─────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Thread)->Unit"
-dated = "2026-09-17"
 names = [
     "ShutdownHookAdd",
     "ShutdownHookRemove",
@@ -807,7 +759,6 @@ prompt. Two names is the only thing keeping the pair readable at the call site."
 # ── 6 names, suspend () -> Unit ───────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "suspend ()->Boolean"
-dated = "2026-11-23"
 names = [
     "ProviderProbe",
     "DesktopOn",
@@ -817,7 +768,6 @@ reason = """Three suspend yes-or-no answers with distinct roles. ProviderProbe (
 
 [[groups]]
 signature = "suspend ()->Unit"
-dated = "2026-11-06"
 names = [
     "AntigravityChanged",
     "CurrentModels",
@@ -829,6 +779,8 @@ names = [
     "Teardown",
     "PerfControlWork",
     "RelayedTurn",
+    "CredentialBeat",
+    "ModeDisconnect",
 ]
 reason = """Heartbeat is "the one frame the pinger may write for the turn: a `ping` event, after message_start only" — a PERIODIC write, bounded to a single legal frame type because the wire must stay legal, and it exists against the client's 600 s stream watchdog (two 11-12 minute compactions on 2026-09-05 hung at exactly 600 s without it). MgmtRoute is "the body of one authenticated `/mgmt` route, run only AFTER the bearer key matched", and its KDoc says that ordering IS the type's content: everything mutating on the control plane is wrapped in one, so a route responding outside one would be reachable without the management key. A repeating one-frame-only writer and an authorization-gated route body are the two seams whose confusion either breaks the wire or removes the auth gate. ADDED 2026-09-20 (V4-132): HeadRestart restarts ONE head so a switched account takes effect, and its failure means the operator's switch silently did not apply. Heartbeat is a periodic liveness tick whose individual failure is tolerable by design; MgmtRoute serves a request. Collapsing HeadRestart into either would put an account switch on a best-effort path. ADDED 2026-10-08: Teardown is the daemon's ordered stop body, suspend now that main owns the stop path, run once under the halt watchdog with the process halted if it overruns. It is neither a tick nor a route nor a head restart; a Teardown run as a Heartbeat would stop the daemon on a ping, and a HeadRestart run as a Teardown would restart one head where the whole stop was meant. ADDED 2026-10-09: RouteBody is the work of one HEAD route (a turn, a models answer, GET /wire), run by ClientAuth.guarded only AFTER the route's door opened and a refused call was already answered. MgmtRoute is the same promise for the control plane's /mgmt key, in another module that turns cannot see; RouteBody is the head listener's, and its three doors (caller, upstream credential, operator key) are the head's own. It is not a tick, a stop or a restart: a RouteBody run as a Heartbeat would serve a request on a timer, and a Heartbeat passed as a RouteBody would let a route answer with a ping frame. ADDED 2026-10-27: CurrentModels is what a turn waits on before the gate admits it, so that a turn sent the moment after a sign-in is prepared from the list of the credential it will be sent with, not the previous one (code mode is marked on that list). It runs once per turn, before admission, and returns at once while the list already follows the credential. It is not a tick, a route, a restart or a stop: a CurrentModels run as a Heartbeat would re-ask a model list on every ping, a Heartbeat passed as CurrentModels would admit the turn on a stale list with nothing asked, and a HeadRestart or Teardown passed as one would restart or stop a head just to admit a turn.
 
@@ -836,12 +788,15 @@ PerfControlWork executes one performance control operation only after PerfHttpWo
 
 ADDED 2026-11-15 (server mode, F4): RelayedTurn is one key holder's request as the server listener relays it, a turn handed to a head or an OpenAI-style client's request handed to the provider's own server. WatchedRelay runs it beside a watch on the client's connection, and cancels it and gives its person's slot back the moment that client hangs up. It is not a tick, a stop, a restart or a route body behind a door: a Heartbeat or a Teardown run as one would be cut off by a client leaving, and a RelayedTurn passed as a RouteBody or a MgmtRoute would relay with nothing watching its client, so a person's slot would stay held by an answer nobody is waiting for.
 
-ADDED 2026-12-11 (live model discovery): AntigravityChanged is the callback AntigravityJoin invokes only when a periodic agy probe returns a different offered model list, so Daemon republishes Desktop's catalog without polling on every unchanged tick. DesktopRosterRefresh is the on-demand hook Daemon wires into DaemonDesktop so POST /api/gateway/refresh re-queries Desktop-only providers (Antigravity) alongside ModelRosters before republishing. Neither is a turn gate (CurrentModels), a route body, a head restart, or daemon teardown."""
+ADDED 2026-12-11 (live model discovery): AntigravityChanged is the callback AntigravityJoin invokes only when a periodic agy probe returns a different offered model list, so Daemon republishes Desktop's catalog without polling on every unchanged tick. DesktopRosterRefresh is the on-demand hook Daemon wires into DaemonDesktop so POST /api/gateway/refresh re-queries Desktop-only providers (Antigravity) alongside ModelRosters before republishing. Neither is a turn gate (CurrentModels), a route body, a head restart, or daemon teardown.
+
+ADDED 2026-12-15 (catalog drift on an idle door): CredentialBeat is what runs on ModelRosters' credential recheck beat once every head's credential was reread; the daemon checks there whether the providers signed in still match those the published catalog was built for, so a login that drifts on a door nothing reads is published all the same. It is periodic like Heartbeat but writes no frame and belongs to no turn, and it is not a refresh someone asked for (DesktopRosterRefresh), a list a turn waits on (CurrentModels) or a callback on a changed list (AntigravityChanged): run as any of those, the check would run once where it must run on every beat, or a turn would wait on every provider's login.
+
+ADDED 2026-12-19 (generic mode APIs): ModeDisconnect suspends until the client disconnects from a streamed mode response, letting the stream pump end with its caller. It waits on one client's connection, not a periodic tick (Heartbeat, CredentialBeat), a route body (RouteBody, MgmtRoute, RelayedTurn), a head restart (HeadRestart) or daemon teardown (Teardown); wiring one of those here would tie it to that client or end the stream early."""
 
 # ── 2 names, suspend (String) -> Boolean ──────────────────────────────────────────────────────────
 [[groups]]
 signature = "suspend (String)->Boolean"
-dated = "2026-09-17"
 names = [
     "HeadSignIn",
     "ProfileAdd",
@@ -851,7 +806,6 @@ reason = """Both are wizard steps taking a name and reporting success, and they 
 # ── 2 names, suspend (String) -> Unit ─────────────────────────────────────────────────────────────
 [[groups]]
 signature = "suspend (String)->Unit"
-dated = "2026-09-17"
 names = [
     "FrameWrite",
     "SseWrite",
@@ -862,20 +816,17 @@ reason = """Two frame writers on two different planes. FrameWrite "writes one al
 # ── 4 names, () -> List<String> ───────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->List<String>"
-dated = "2026-09-24"
 names = [
-    "GpuProbe",
     "NetstatRun",
     "ProjectFolders",
     "TurnPathStalled",
     "AftercareGaps",
 ]
-reason = """Three reads that answer with names, where the EMPTY list means opposite things. ProjectFolders (sessions/http) lists the saved Projects folders, and empty is the default that makes a project the git repo. TurnPathStalled (app/control) names the heads whose turn path is wedged, and empty is the healthy answer `/health` reports as ok. GpuProbe (app/cli/setup) names the NVIDIA cards nvidia-smi sees, and empty is the reason the local-model question is never asked. Wired the wrong way round, a healthy daemon would read as "no card" and a machine's card list as a wedge report on /health, so they stay two roles. WrapperBinSource (app/head HeadRemoval) is the claude wrapper directory the console was handed, null when none was, which Remove reads to unlink a command's link; a jar or a trace directory in its place would have Remove unlink files from the wrong folder. NetstatRun (upstream/transport MacNetstat, 2026-10-13) is one raw run of macOS netstat's TCP listing, line by line, which MacNetstat parses for a socket's unacknowledged bytes; it throws when the run fails, and its lines are netstat's columns, never names, so handed in for a name list it would put whole table rows on /health or the setup question. AftercareGaps reports incomplete setup as checklist lines, not paths, GPU names or stalled heads. It reads only and is used for interactive upgrades; the maintenance callback is a different signature because a step can run in either mode and decides which of its results should be printed."""
+reason = """Two reads that answer with names, where the EMPTY list means opposite things. ProjectFolders (sessions/http) lists the saved Projects folders, and empty is the default that makes a project the git repo. TurnPathStalled (app/control) names the heads whose turn path is wedged, and empty is the healthy answer `/health` reports as ok. Wired the wrong way round, a healthy daemon would report its saved folders as a wedge on /health, so they stay two roles. WrapperBinSource (app/head HeadRemoval) is the claude wrapper directory the console was handed, null when none was, which Remove reads to unlink a command's link; a jar or a trace directory in its place would have Remove unlink files from the wrong folder. NetstatRun (upstream/transport MacNetstat, 2026-10-13) is one raw run of macOS netstat's TCP listing, line by line, which MacNetstat parses for a socket's unacknowledged bytes; it throws when the run fails, and its lines are netstat's columns, never names, so handed in for a name list it would put whole table rows on /health. AftercareGaps reports incomplete setup as checklist lines, not paths or stalled heads. It reads only and is used for interactive upgrades; the maintenance callback is a different signature because a step can run in either mode and decides which of its results should be printed."""
 
 # ── 2 names, () -> Path? ──────────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->Path?"
-dated = "2026-09-26"
 names = [
     "RunningJar",
     "TraceDirPort",
@@ -885,20 +836,17 @@ reason = """Two paths whose null means different things and that no caller may s
 
 [[groups]]
 signature = "(String)->ProjectRef?"
-dated = "2026-10-12"
 names = ["ProjectAt", "SessionProjectOf"]
 reason = """ProjectAt answers for a working directory, a team's repo or a request row's cwd; SessionProjectOf answers for a session id, a Teams slot's bound session. Both return the one resolver's project, but a directory path and a session id are different keys that no caller may swap."""
 
 [[groups]]
 signature = "(ProcessBuilder)->Process"
-dated = "2026-10-03"
 names = ["NativeAuthStart", "WorkerSpawn"]
 reason = """NativeAuthStart starts an interactive native Claude browser login with destination-local credentials and open fallback-code stdin. WorkerSpawn starts the daemon-archive code-mode worker with framed protocol pipes. Swapping them would run authentication in a worker protocol or an executable worker under the native account replacement lease."""
 
 # ── 2 names, () -> Map<String,String> ─────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->Map<String,String>"
-dated = "2026-09-28"
 names = [
     "IdentityHeaders",
     "McpLaunchEnv",
@@ -910,7 +858,6 @@ reason = """Three maps of strings that are never interchangeable. IdentityHeader
 # ── 2 names, (Path,String) -> Unit ────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Path,String)->Unit"
-dated = "2026-09-30"
 names = [
     "CodeModeStateWrite",
     "ProbeWrite",
@@ -920,26 +867,22 @@ reason = """CodeModeStateWrite durably appends an immutable changed-cell snapsho
 # ── 4 names, (Long) -> Boolean ────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Long)->Boolean"
-dated = "2026-11-07"
-names = ["CurrentUpstreamAttempt", "FinalExportSample", "PerfExportStop", "PidAlive"]
-reason = """CurrentUpstreamAttempt takes a turn's upstream ATTEMPT number and answers whether that attempt is still the live one, so a read or hold interval reported by a retired attempt's late callback is dropped instead of overwriting the current attempt's perf maxima. PidAlive takes an operating-system PROCESS id and answers whether that process still runs, for the session registry's liveness. PerfExportStop takes a bounded timeout in milliseconds and reports whether the exporter completed its final flush and close within that bound. FinalExportSample takes the same bounded timeout and runs the worker's one final engine tick before the separately queued engine close; it neither owns exporter shutdown nor reports SDK close completion. These roles are distinct from attempt freshness, process liveness, and each other: a swap could ask the kernel about attempt 2, confuse a sample with final SDK shutdown, or treat a live process as a completed exporter close, and all compile in silence."""
+names = ["FinalExportSample", "PerfExportStop", "PidAlive", "ProcessAlive"]
+reason = """PidAlive takes an operating-system PROCESS id and answers whether that process still runs, for the session registry's liveness. ProcessAlive (features/lifecycle RetiredDaemonWait.kt, 2026-12-25) asks the same of the daemon an upgrade is replacing, in a feature that does not depend on the sessions feature. PerfExportStop takes a bounded timeout in milliseconds and reports whether the exporter completed its final flush and close within that bound. FinalExportSample takes the same bounded timeout and runs the worker's one final engine tick before the separately queued engine close; it neither owns exporter shutdown nor reports SDK close completion. These roles are distinct from process liveness and from each other: a swap could confuse a sample with final SDK shutdown, or treat a live process as a completed exporter close, and all compile in silence."""
 
 [[groups]]
 signature = "(Boolean)->Unit"
-dated = "2026-11-08"
 names = ["ReanchorSpentHook", "WsRoundAnswer", "PerfCheckpointSettlement"]
 reason = """ReanchorSpentHook stamps one spent re-anchor on the turn's perf row, with a flag saying whether the re-anchor restarted the request from scratch; it is called once per continuation the loop spends and writes only a count. WsRoundAnswer reports whether the upstream accepted one websocket round without exposing a credential. PerfCheckpointSettlement reports whether an asynchronously persisted aggregate page became durable, so its dirty generation is acknowledged only on success. Exchanging these roles could charge a healthy round as a restart, hide a rejected round, or acknowledge history that never reached disk."""
 
 [[groups]]
 signature = "(SessionRecord)->String?"
-dated = "2026-10-11"
 names = ["MovingSessionModel", "SessionRepoNameOf", "SessionTitleOf"]
 reason = """MovingSessionModel reads the MODEL the session's row reported, at the one moment Continue on needs it: before the move ends that client, because afterwards the row reports the model it moved to and the mark would name its destination as its origin. SessionRepoNameOf reads the FOLDER a session's row belongs to, for the history route's rows, and is read whenever a row is written. SessionTitleOf reads the first line of a session's first message, for the card heading of an unnamed session, on session rows and request rows. Passing the title where the model belongs would write a sentence of the person's into the transcript's move mark; passing the model where the title belongs would head a card with a model id. Passing the repo name where the model belongs would write a folder into the transcript's move mark; passing the model where the repo name belongs would group a session's history under its model."""
 
 # ── 4 names, (String?) -> Boolean ────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(String?)->Boolean"
-dated = "2026-10-11"
 names = [
     "AccountOnPlan",
     "BudgetPlans",
@@ -951,7 +894,6 @@ reason = """Three seams for ONE plan question and one unrelated question, all ov
 # ── 2 names, (String) -> JsonObject? ─────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(String)->JsonObject?"
-dated = "2026-10-13"
 names = [
     "OllamaModelCard",
     "ReasoningEnvelopeDecoder",
@@ -961,92 +903,78 @@ reason = """Two unrelated reads that both answer a JSON object for a string. Oll
 # ── 2 names, () -> McpWriteTarget? ────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->McpWriteTarget?"
-dated = "2026-10-22"
 names = ["Target", "ReadyWriteTarget"]
 reason = """Target selects the writer that receives one hosted client call. ReadyWriteTarget exposes a writer only after its replacement fence has established readiness. Both may answer null, but one chooses delivery and the other certifies handoff; substituting them can send a client call to an unready generation or make a ready replacement disappear."""
 
 # ── 2 names, (Long) -> Unit ───────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Long)->Unit"
-dated = "2026-10-22"
 names = ["CompactionHold", "McpSettled"]
 reason = """CompactionHold receives a duration for which a head holds compaction work. McpSettled receives the numeric identifier of a settled MCP child write. A duration handed to settlement would settle an unrelated write, while a write identifier used as a hold duration would retain compaction work for an arbitrary interval."""
 
 # ── 2 names, (Process) -> Boolean ─────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Process)->Boolean"
-dated = "2026-10-22"
 names = ["ChildReaped", "Generation"]
 reason = """ChildReaped observes whether one child process has been reaped. Generation checks whether a decoded stdout message still belongs to the hosted server's active child generation. A reaped child is not necessarily current, and a current child is not necessarily reaped; substituting them would make cleanup retire a live generation or keep a dead one."""
 
 # ── 2 names, (Process,McpProcessGeneration) -> Boolean ────────────────────────────────────────────
 [[groups]]
 signature = "(Process,McpProcessGeneration)->Boolean"
-dated = "2026-10-22"
 names = ["FailureRelease", "LaunchAdoption"]
 reason = """LaunchAdoption attaches a newly launched child and its generation to hosted ownership. FailureRelease releases that same pair after a hosted transport failure. The first makes a generation eligible to serve and the second removes it after failure; confusing them either retains a failed child or drops a successful launch."""
 
 # ── 2 names, (McpWriteTarget) -> Boolean ───────────────────────────────────────────────────────────
 [[groups]]
 signature = "(McpWriteTarget)->Boolean"
-dated = "2026-10-22"
 names = ["McpFenceHeld", "McpWriteTargetAcceptance"]
 reason = """McpFenceHeld recognizes an already sealed, live generation so replacement-owned reverse work can publish only under that exact fence. McpWriteTargetAcceptance admits new writes only to an open, unretired target. Their Boolean answers describe opposite states, so swapping them would accept writes after sealing or reject work protected by the held fence."""
 
 [[groups]]
 signature = "()->Collection<String>"
-dated = "2026-10-25"
 names = ["CodeModeOnlyModels", "CodeModeOriginalImageModels"]
 reason = """CodeModeOnlyModels selects backend models whose tool_mode requires the exec surface. CodeModeOriginalImageModels selects models that permit original image detail. Surface eligibility and image-detail capability are independent published model facts; substituting these roles would enable exec for an image-capable model or allow unsupported original images. Both ports read the current roster on each turn."""
 
-# ── 2 names, (Throwable) -> Unit ─────────────────────────────────────────────────────────────────────────────
+# ── 3 names, (Throwable) -> Unit ─────────────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Throwable)->Unit"
-dated = "2026-10-25"
-names = ["NativeGrpcSessionFailure", "NativeGrpcTransportFailure"]
-reason = """NativeGrpcTransportFailure reports a broken byte connection, which invalidates the native host process and every session using it. NativeGrpcSessionFailure reports a failed lease or subscription, which invalidates only its owning session. Swapped, a dead connection would leave its other sessions waiting on it, and one session's failed lease would end every session on a healthy process."""
+names = ["NativeGrpcSessionFailure", "NativeGrpcTransportFailure", "RenewalLockFailure"]
+reason = """NativeGrpcTransportFailure reports a broken byte connection, which invalidates the native host process and every session using it. NativeGrpcSessionFailure reports a failed lease or subscription, which invalidates only its owning session. Swapped, a dead connection would leave its other sessions waiting on it, and one session's failed lease would end every session on a healthy process. RenewalLockFailure (TokenRenewal.kt) reports that a credential lock could not be taken so the provider can log its own lock-unavailable line while the renewal returns ReadFailed; treating it as a session failure would kill unrelated sessions on a read-only credential folder, and treating a session failure as a lock warning would silently swallow a dead native channel."""
 
 # ── 2 names, suspend () -> JsonObject ────────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "suspend ()->JsonObject"
-dated = "2026-10-25"
 names = ["ListingAsk", "NativeGrpcCommand"]
 reason = """ListingAsk is the tools/list request the MCP listing cache sends a hosted child when it holds no listing, and the cache keeps its answer. NativeGrpcCommand is one native gRPC operation's body, whose JSON result the bridge sends back as the response frame for that request id. A command wired as the cache's ask would keep an operation's result as a tool listing, and an ask wired as a command would answer a native request with a listing."""
 
 
 [[groups]]
 signature = "(String,SessionEnding)->Unit"
-dated = "2026-10-27"
 names = ["SessionEndingChanged", "SessionWakeEvent"]
 reason = """These are different parameter types whose package names the signature census intentionally omits. SessionEndingChanged publishes a newly retained splice.head.perf.SessionEnding from one head after state publication; its fields include outcome, account, resetEpochSeconds and ts. SessionWakeEvent carries splice.sessions.http.SessionEnding after app-owned SessionPerfFacts resolves head identity, display account and reset/resume milliseconds for session wake scheduling. A raw per-head perf event cannot be passed where the interpreted session-ending event is required: Kotlin rejects the different DTO types. The app adapter performs that conversion and supplies the head name, keeping sessions independent of turns rather than collapsing the two domains onto one event port."""
 
 [[groups]]
 signature = "(JsonObject)->Boolean"
-dated = "2026-11-06"
 names = ["PerfAlertDelivery", "TerminalEvent"]
 reason = """PerfAlertDelivery enqueues an alert into a bounded nonblocking delivery queue; true means queue acceptance only, and destination delivery is checked separately by deduplication key. TerminalEvent classifies whether an upstream WebSocket event ends the current round, allowing the transport to return its socket to the pool. Enqueue acceptance is an effect on an alert outbox, while terminal classification controls an upstream round's lifetime. Reusing either role would treat rejected alerts as nonterminal frames or finish rounds according to delivery capacity."""
 
 [[groups]]
 signature = "(PerfObservation)->Boolean"
-dated = "2026-11-06"
 names = ["PerfObservationConsumer", "PerfObservationPredicate", "PerfObserver"]
 reason = """PerfObserver accepts live producer observations under a bounded, nonthrowing inference-path contract; false records collection loss while the producer continues. PerfObservationConsumer synchronously consumes deduplicated retained evidence for a query; false stops traversal and produces an incomplete receipt, and observations must not escape the callback without a memory charge. PerfObservationPredicate decides membership once when a cursor population is frozen; false excludes that event while traversal continues, and continuation does not evaluate it again. False therefore means collection loss, end of consumption, or nonmembership, respectively; these callbacks cannot be substituted without changing coverage or the frozen population."""
 
 [[groups]]
 signature = "suspend ()->McpReply"
-dated = "2026-11-06"
-names = ["McpPerfAction", "McpServiceRefresh"]
-reason = """McpPerfAction is the body of one observed MCP transport invocation. McpPerfInvocation installs its performance coroutine context and finishes the tool observation on return, failure or cancellation unless ownership has transferred to the pending request. McpServiceRefresh is the app-owned service installation operation reused at daemon boot and the installer management call; it starts the registered local MCP service and installs its native client entry without restarting existing sessions. A transport invocation's observation lifetime is not the service registration and installation lifecycle, even though both return an McpReply."""
+names = ["McpAsk", "McpPerfAction", "McpServiceRefresh"]
+reason = """McpAsk (integrations/mcp McpRoutes.kt, 2026-12-25) is one admitted POST asked of the host, run by the route either for a JSON answer or beside an event stream it keeps alive. McpPerfAction is the body of one observed MCP transport invocation. McpPerfInvocation installs its performance coroutine context and finishes the tool observation on return, failure or cancellation unless ownership has transferred to the pending request. McpServiceRefresh is the app-owned service installation operation reused at daemon boot and the installer management call; it starts the registered local MCP service and installs its native client entry without restarting existing sessions. A transport invocation's observation lifetime is not the service registration and installation lifecycle, even though both return an McpReply."""
 
 [[groups]]
 signature = "(FailureCause)->Boolean"
-dated = "2026-11-17"
 names = ["OtherLoginFree", "OtherModelRoom"]
 reason = """OtherLoginFree says whether another login of the head can take the uncommitted turn now, so the turn moves to it under the same model. OtherModelRoom says whether no login serves the model the turn asks for while another model has room, so the turn ends as Outlast.MOVES and its re-send goes on under that model. Each is told the cause the turn just met. True means "re-send on this model elsewhere" for the first and "re-send under another model" for the second: a login check passed as the model check would hand a session another model while one of its own logins was free."""
 
 [[groups]]
 signature = "suspend (JsonObject)->Unit"
-dated = "2026-11-18"
 names = ["McpHeard", "PerfBodyRead"]
 reason = """PerfBodyRead (PerfBody.consume) is handed the one JSON document an authenticated control request posted, \
 once, after its bytes were bounded and parsed, and acts on it under the route's memory lease. McpHeard (the harness, \
@@ -1057,7 +985,6 @@ control route's handler stand where a server's mid-call messages go, or the reve
 
 [[groups]]
 signature = "(Long)->String?"
-dated = "2026-12-05"
 names = ["HistoryStores", "ServingBuildRead"]
 reason = """HistoryStores (features/turns HistoryRoutes.kt) maps a conversation or turn history key to its retained \
 serialized store payload on the turns performance plane. ServingBuildRead (features/lifecycle UpgradeDaemon.kt) \
@@ -1069,6 +996,20 @@ build stamp or ask the instrumentation endpoint for turn history."""
 
 [[groups]]
 signature = "(JsonElement)->Unit"
-dated = "2026-12-06"
 names = ["HybridRecovery", "SchemaChildVisitor"]
 reason = """HybridRecovery saves Desktop's selection before removing its live pointer. SchemaChildVisitor traverses child JSON schemas for tool definitions; visiting a selection would not persist it for Desktop to restore."""
+
+[[groups]]
+signature = "(String)->#1?"
+names = ["BodyReader", "TokenBodyParser"]
+reason = """BodyReader (features/share ShareHttp.kt) decodes a 200 HTTP response body from a Splice server-mode control endpoint into a typed share response, living in the share feature layer. TokenBodyParser (integrations/oauth TokenEndpointReply.kt) decodes a 2xx OAuth token-refresh response body into provider-specific credential tokens (Codex, Grok, Kimi) inside the OAuth layer. They live in separate modules with unrelated trust boundaries and failure semantics: substituting one for the other would decode an OAuth refresh response as a share API reply or parse a share control payload as a refreshed OAuth credential."""
+
+[[groups]]
+signature = "()->Set<String>"
+names = ["RuntimeUnread", "ReservedProjectNames", "ModeServerNames", "McpNames", "LiveSessions"]
+reason = """RuntimeUnread (app ControlPorts.kt) names the local heads the runtime watch holds no reading for before its first probe lands or after it died, which the console reports as checking. ReservedProjectNames (app mods ModProjects.kt) names the global mods, mode servers and person MCP servers a new project package must not collide with; ModeServerNames (app ControlStores.kt) supplies the mode server names folded into that reserved set. McpNames (features/modes DaemonModes.kt) supplies only the person's configured MCP server names so a mode can yield to a server the person owns. Substituting the combined reserved set would cause a mode to collide with its own name. LiveSessions reports session IDs with turns in progress; these are activity evidence, not server names or unread runtime keys."""
+
+[[groups]]
+signature = "(List<String>)->Int"
+names = ["DesktopBeside", "Systemctl"]
+reason = """DesktopBeside opens a second Claude Desktop with the person's arguments and returns that launch's exit code. Systemctl asks the user's service manager and returns its answer, where 0 is yes. Swapped, a launch would hand its arguments to systemctl, and a question about a unit would open an application."""

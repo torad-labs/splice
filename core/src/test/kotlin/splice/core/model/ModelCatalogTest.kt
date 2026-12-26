@@ -90,10 +90,10 @@ class ModelCatalogTest {
     }
 
     @Test
-    fun `discovery rows are wrapped with display names - allowlist stays unwrapped`() {
-        val rows = catalog.discoveryRows()
-        assertEquals("claude-codex--gpt-5.6-sol", rows.first().id)
-        assertEquals("Codex 5.6 Sol", rows.first().displayName)
+    fun `wrapped ids keep the discovery prefix and display names - allowlist stays unwrapped`() {
+        val first = catalog.models.first()
+        assertEquals("claude-codex--gpt-5.6-sol", catalog.wrap(first.id))
+        assertEquals("Codex 5.6 Sol", first.shownName())
         assertEquals(listOf("gpt-5.6-sol", "gpt-5.3-codex-spark"), catalog.availableModelIds())
         assertEquals("gpt-5.6-sol", catalog.defaultModel)
     }
@@ -116,7 +116,7 @@ class ModelCatalogTest {
         assertEquals("Muse Spark 1.3", muse.labelFor("muse-spark-1.3[1m]"))
         assertEquals(
             listOf("Muse Spark 1.3", "muse-spark-1.3-contributor"),
-            muse.discoveryRows().map { it.displayName },
+            muse.models.map { it.shownName() },
         )
     }
 

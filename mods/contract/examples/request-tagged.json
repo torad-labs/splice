@@ -1,0 +1,16 @@
+{
+  "event_id": "158ab4b5-5238-44ca-b731-bb29b9e9b9fe",
+  "episode_id": "487d29fc-3979-4022-926b-ba35cc9ca1c4",
+  "session_id": "a5ed9bed-60eb-4cae-aefd-bfa3c1c742d4",
+  "turn_id": "e95877f3-e6a7-4eb0-b4ee-1cf37b544419",
+  "request_id": "34f869a1-5ad8-4f4a-befd-623215778ed7",
+  "timestamp_ms": 1796999999000,
+  "kind": "attempt",
+  "round": 1,
+  "attempt": 1,
+  "transport": "http",
+  "task": "code",
+  "phase": "implement",
+  "role": "worker",
+  "model": "other"
+}

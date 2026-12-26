@@ -22,13 +22,13 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import splice.app.Daemon
-import splice.app.desktop.setup.DesktopManagedPolicy
 import splice.core.auth.RefreshAttempt
-import splice.core.config.FileHeldKey
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
+import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
+import splice.storage.config.FileHeldKey
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -48,7 +48,7 @@ internal class UpgradeFrom064MultiHeadRig(private val tmp: Path) {
 
     /** [checks] against a live daemon on [toml], over the fixture home and Desktop's managed policy under [tmp]. */
     fun <T> live(toml: String, checks: suspend () -> T): T = UserHome.within(home) {
-        DesktopManagedPolicy.within(tmp.resolve("etc/managed-settings.json")) {
+        DesktopFixtures.within(tmp.resolve("etc/managed-settings.json")) {
             runBlocking {
                 val daemon = Daemon(
                     topology = TopologyLoader.parse(toml),

@@ -31,9 +31,8 @@ class SeatdRecutTest(@TempDir scratch: Path) {
             }
         },
     )
-    private val platform = SeatdPlatform()
+    private val platform = SeatdPlatform(procRoot = Files.createDirectory(home.resolve("proc")))
     private val target = share.resolve("seatd/3.0.0/seatd")
-    private val retry = "splice desktop on"
     private val readOnly = PosixFilePermissions.fromString("r-x------")
     private val fullAccess = PosixFilePermissions.fromString("rwx------")
     private val pin = requireNotNull(SeatdPins.bundled).copy(
@@ -71,7 +70,6 @@ class SeatdRecutTest(@TempDir scratch: Path) {
                 SeatdInstaller.Failure.ATOMIC_ACTIVATION_FAILED,
                 "existing installation was not changed",
                 "refused the directory exchange",
-                retry,
                 "The temporary seatd download could not be removed from $stuck.",
             )
             assertEquals("original", launch(target))
@@ -130,6 +128,39 @@ class SeatdRecutTest(@TempDir scratch: Path) {
         assertEquals(listOf("second"), saved(root).map { launch(it.resolve("seatd")) })
     }
 
+    @Test
+    fun `a rebuilt version does not ask again for the backup its first install asked for`() = inHome {
+        val old = Files.createDirectories(share.resolve("seatd/0.2.0")).resolve("seatd")
+        Files.writeString(old, "#!/bin/sh\necho old\n").toFile().setExecutable(true)
+        Files.createSymbolicLink(old.resolveSibling("seatd-pipe"), Path.of("seatd"))
+
+        val first = assertInstanceOf(SeatdInstaller.Result.Installed::class.java, installFrom(build("first")))
+        assertTrue("0.2.0 can no longer open it" in first.daemonNotice.orEmpty(), first.daemonNotice)
+        val second = assertInstanceOf(SeatdInstaller.Result.Installed::class.java, installFrom(build("second")))
+        assertNull(second.daemonNotice)
+        assertEquals("old", launch(old))
+    }
+
+    @Test
+    fun `a companion whose executable is hidden keeps even the older rollback runnable`() = inHome {
+        assumeTrue(platform.linux)
+        val root = share.resolve("seatd")
+        val process = Files.createDirectory(platform.procRoot.resolve("123"))
+        Files.writeString(process.resolve("comm"), "seatd\n")
+        // A non-link makes readSymbolicLink fail without simulating an exited (missing) process.
+        Files.createFile(process.resolve("exe"))
+
+        assertInstanceOf(SeatdInstaller.Result.Installed::class.java, installFrom(build("first")))
+        assertInstanceOf(SeatdInstaller.Result.Installed::class.java, installFrom(build("second")))
+        val third = assertInstanceOf(SeatdInstaller.Result.Installed::class.java, installFrom(build("third")))
+        assertEquals("third", launch(target))
+        val backups = saved(root).associateBy { launch(it.resolve("seatd")) }
+        assertEquals(setOf("first", "second"), backups.keys)
+        val notice = requireNotNull(third.cleanupNotice)
+        assertTrue(notice.contains("${backups.getValue("first")} (could not verify whether it is in use)"), notice)
+        assertFalse(notice.contains(backups.getValue("second").toString()), notice)
+    }
+
     private class Build(val pin: SeatdPin, private val bytes: ByteArray) {
         fun archive(): ByteArray = bytes.copyOf()
     }
@@ -145,7 +176,6 @@ class SeatdRecutTest(@TempDir scratch: Path) {
         installer.install(
             build.pin,
             platform,
-            retry,
             UpgradeFetch {
                 afterStaging()
                 build.archive()

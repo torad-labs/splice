@@ -3,15 +3,16 @@
 // budgeted admission never waits on file I/O.
 package splice.app
 
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
-import splice.core.util.AsyncFileIo
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.io.AsyncFileIo
 import splice.usage.budgets.Budget
 import splice.usage.budgets.BudgetRoutes
 import java.nio.file.Path
@@ -55,6 +56,7 @@ class BudgetEnforcementTest {
             release.countDown()
             assertTrue(AsyncFileIo.awaitFile(file), "the owned file writer is released before fixture cleanup")
             plane.cancelProbes()
+            runBlocking { plane.performance.close() }
         }
     }
 
@@ -74,6 +76,7 @@ class BudgetEnforcementTest {
             )
         } finally {
             plane.cancelProbes()
+            runBlocking { plane.performance.close() }
         }
     }
 }

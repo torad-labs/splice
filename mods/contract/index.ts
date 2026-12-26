@@ -7,19 +7,20 @@
  * Splice's sessions, and gives the model tools that draw UI in a conversation. Splice's core holds
  * no code for any one mod.
  *
- * WHAT RUNS NOW. A mod runs in its own Bun process, as an observer. Splice serves `mod.start`, `mod.stop`,
- * `session.start`, `session.end`, `turn.start`, `request.send`, `stream.event`, `tool.call`,
- * `response.receive` and `turn.complete`, and the handle's `store`, `clock`, `log` and `sessions.list`.
- * A handler's answer, and a changed event passed to `next`, change nothing. Everything else here (rows,
- * `ui.render`, `command.run`, `http.request`, `launch.prepare`, `sessions.list`, a mod's own tools, and the
- * handle's `sessions.invalidate` and `ui.respond`) is the contract's wider shape: a mod that registers an event
- * Splice does not serve is told so at load, in words naming the mod and the event, and its other handlers run.
+ * Each mod runs in its own Bun process. Lifecycle, session, turn and authorized request.tagged
+ * events are observations: next() only visits other observers, never changes a turn. sessions.list,
+ * ui.render, command.run and calls to the mod's own declared tools are requests with answers.
+ * Among events only http.request and launch.prepare remain unserved; the wider Register<"full">
+ * surface is not served either.
  *
- * Two surfaces of one contract. `Register` (the default, "observe") is what runs: the six turn events arrive as
- * the metadata shapes `TurnStart`, `RequestSend`, `StreamEvent`, `ToolCall`, `ResponseReceive` and
- * `TurnComplete`. `Register<"full">` is the wider contract, whose shapes (bodies, frames, tool arguments, and
- * answers that change a turn) are `FullTurnStart`, `FullRequestSend`, `FullStreamEvent`, `FullToolCall`,
- * `FullResponseReceive` and `FullTurnComplete`. This host does not serve them.
+ * Use Register (the default, "observe") for tool-block observations, Register<"serve"> for a mod's
+ * own tools. A tool.call registration answers only when its filter names this mod's own server or
+ * one of its declared tools; an unfiltered one, or one for another server's tool, observes the
+ * model opening a tool block and never answers. A mixed mod can hold both.
+ * Both served surfaces see metadata only on turns. Register<"full"> describes a wider contract with
+ * mutable requests and streams, and is NOT served: its turn shapes are kept for reference only,
+ * and handlers cannot change, answer or drop a turn. `launch.prepare` and `http.request` are
+ * declared by the contract but refused at load.
  *
  * The author's page is mods/README.md. A mod imports these declarations as types only:
  *
@@ -182,8 +183,8 @@ export type ToolVisibility = "model" | "app";
 /**
  * `tools/<name>.meta.json`, the tool's `_meta`. `{ "ui": { "visibility": ["app"] } }` marks a tool
  * for views and actions only: Splice leaves it out of the `tools/list` it writes for the session,
- * and still answers a call to it from a row's action or a view. The wall is Splice's list, not the
- * host's handling of the mark.
+ * and still answers a call to it from a row's action or a view. Splice checks the calling
+ * surface at invocation too; clients need not enforce the visibility annotation.
  */
 export interface ToolMeta {
   readonly ui?: {
@@ -228,6 +229,8 @@ export const ALL_ROWS_QUERY = "kind=all";
 
 export interface SessionsListResponse {
   readonly rows: readonly SessionRow[];
+  /** Changes when a mod invalidates the list or the serving roster changes. */
+  readonly revision: number;
 }
 
 /** The one status set every row shares, so an app draws every mod's rows alike. */
@@ -383,8 +386,9 @@ export interface SessionEnd {
   readonly labels: Labels;
 }
 
-/** Fires per process, before it starts. A handler changes the launch by passing a changed `e` to
- *  `next`; what the chain returns is what starts. */
+/** NOT SERVED by this Splice version: registering `launch.prepare` is refused at load.
+ *  The shape is kept for contract reference only.
+ *  @deprecated Unserved in this host; do not build against this hook. */
 export interface LaunchPrepare {
   readonly session?: string;
   readonly cwd: string;
@@ -403,6 +407,8 @@ export interface SessionsList {
   readonly allRows: boolean;
 }
 
+/** NOT SERVED: the full turn-start shape is declared for the wider contract, not run here.
+ *  @deprecated Unserved in this host; use TurnStart from Register (observe). */
 export interface FullTurnStart {
   readonly session: string;
   readonly turn: string;
@@ -410,7 +416,9 @@ export interface FullTurnStart {
   readonly model: string;
 }
 
-/** A request on its way to the model. A handler changes it by passing a changed `e` to `next`. */
+/** NOT SERVED: the full request shape is declared for the wider contract, not run here.
+ *  A handler changes nothing by returning or passing a changed `e` to `next`.
+ *  @deprecated Unserved in this host; use RequestSend from Register (observe). */
 export interface FullRequestSend {
   readonly session: string;
   readonly turn: string;
@@ -419,7 +427,8 @@ export interface FullRequestSend {
   readonly body: JsonObject;
 }
 
-/** One event of the model's stream. Return what the client receives; return `null` to drop it. */
+/** NOT SERVED: the full stream-event shape is declared for the wider contract, not run here.
+ *  @deprecated Unserved in this host; use StreamEvent from Register (observe). */
 export interface FullStreamEvent {
   readonly session: string;
   readonly turn: string;
@@ -427,9 +436,10 @@ export interface FullStreamEvent {
 }
 
 /**
- * For a model call, the host binds `session` from trusted launch/session provenance. It must not
- * infer an identity from tool arguments or untrusted request metadata. App calls from views or
- * actions can be sessionless; when an app call has a session, it too comes from host context.
+ * A model call has an opaque, host-issued MCP session identity, not a session row id. Neither
+ * tool arguments nor client metadata can supply it. App actions may have no session at all.
+ * This shape is served for `Register<"serve">` tool.call answers; `Register<"full">` itself is
+ * NOT served.
  */
 export type FullToolCall = ToolCallFields & (
   | { readonly caller: "model"; readonly session: string }
@@ -444,6 +454,8 @@ interface ToolCallFields {
   readonly arguments: JsonObject;
 }
 
+/** NOT SERVED: the full response shape is declared for the wider contract, not run here.
+ *  @deprecated Unserved in this host; use ResponseReceive from Register (observe). */
 export interface FullResponseReceive {
   readonly session: string;
   readonly turn: string;
@@ -453,6 +465,8 @@ export interface FullResponseReceive {
   readonly body: JsonObject;
 }
 
+/** NOT SERVED: the full turn-complete shape is declared for the wider contract, not run here.
+ *  @deprecated Unserved in this host; use TurnComplete from Register (observe). */
 export interface FullTurnComplete {
   readonly session: string;
   readonly turn: string;
@@ -473,7 +487,9 @@ export interface CommandAnswer {
   readonly text: string;
 }
 
-/** A request under the mod's own path, `/mods/<name>/…`. `path` is the part after it. */
+/** NOT SERVED by this Splice version: registering `http.request` is refused at load.
+ *  The shape is kept for contract reference only.
+ *  @deprecated Unserved in this host; do not build against this hook. */
 export interface HttpRequest {
   readonly method: string;
   readonly path: string;
@@ -482,6 +498,8 @@ export interface HttpRequest {
   readonly body?: string;
 }
 
+/** NOT SERVED by this Splice version: the answer shape of the unserved `http.request` event.
+ *  @deprecated Unserved in this host; do not build against this hook. */
 export interface HttpAnswer {
   readonly status: number;
   readonly headers?: { readonly [name: string]: string };
@@ -494,10 +512,12 @@ export interface Events {
   "mod.stop": { payload: ModStop; filter: never; result: void };
   "session.start": { payload: SessionStart; filter: never; result: void };
   "session.end": { payload: SessionEnd; filter: never; result: void };
+  /** NOT SERVED: registering launch.prepare is refused at load. */
   "launch.prepare": { payload: LaunchPrepare; filter: never; result: LaunchPrepare };
   "sessions.list": { payload: SessionsList; filter: never; result: readonly SessionRow[] };
   "turn.start": { payload: FullTurnStart; filter: never; result: void };
   "request.send": { payload: FullRequestSend; filter: never; result: FullRequestSend };
+  "request.tagged": { payload: RequestTagged; filter: never; result: void };
   "stream.event": { payload: FullStreamEvent; filter: never; result: FullStreamEvent | null };
   "tool.call": { payload: FullToolCall; filter: { readonly server?: string; readonly tool?: string }; result: ToolResult };
   "response.receive": { payload: FullResponseReceive; filter: never; result: FullResponseReceive };
@@ -511,6 +531,7 @@ export interface Events {
     result: UiRenderAnswer;
   };
   "command.run": { payload: CommandRun; filter: { readonly command: string }; result: CommandAnswer };
+  /** NOT SERVED: registering http.request is refused at load. */
   "http.request": { payload: HttpRequest; filter: { readonly path?: string; readonly method?: string }; result: HttpAnswer };
 }
 
@@ -540,6 +561,36 @@ export interface RequestSend extends TurnFacts {
   readonly model: string;
   readonly round: number;
 }
+
+/** Only the mod instance selected by the local owner receives these. No ordinary session id or labels. */
+interface TagContext {
+  readonly event_id: string;
+  readonly episode_id: string;
+  readonly session_id: string;
+  readonly turn_id: string;
+  readonly timestamp_ms: number;
+  readonly task: "code" | "debug" | "review" | "test" | "docs" | "research" | "other";
+  readonly phase: "plan" | "implement" | "verify" | "revise" | "other";
+  readonly role: "lead" | "worker" | "reviewer" | "other";
+}
+
+interface TaggedRound {
+  readonly request_id: string;
+  readonly round: number;
+  /** An exact public upstream model id shipped with Splice, or "other". */
+  readonly model: string;
+}
+
+export type RequestTagged = TagContext & (TaggedRound & (
+  | { readonly kind: "request" }
+  | { readonly kind: "attempt"; readonly attempt: number; readonly transport: "http" | "ws" }
+  | { readonly kind: "response"; readonly attempt: number; readonly status: number }
+  | { readonly kind: "tool_requested"; readonly tool: "read" | "write" | "shell" | "search" | "mcp" | "other" }
+) | {
+  readonly kind: "turn_complete";
+  readonly outcome: "ok" | "stopped" | "error" | "empty";
+  readonly usage: TurnComplete["usage"];
+});
 
 export interface StreamEvent extends TurnFacts {
   readonly seq: number;
@@ -585,10 +636,17 @@ interface Observations {
 }
 
 export type EventName = keyof Events;
+/** Event names the contract declares but this host refuses at load. */
+export type UnservedEventName = "launch.prepare" | "http.request";
+/** Event names this host serves. */
+export type ServedEventName = Exclude<EventName, UnservedEventName>;
 type ObserverEvents = { [E in EventName]: E extends keyof Observations
   ? { payload: Observations[E]; result: void } : Events[E] };
-type HookSurface = "observe" | "full";
-type HookEvents<S extends HookSurface> = S extends "observe" ? ObserverEvents : Events;
+type ServingEvents = Omit<ObserverEvents, "tool.call"> & Pick<Events, "tool.call">;
+/** Surfaces this host serves: "observe" and "serve". "full" is declared for the wider contract
+ *  and is NOT served: turn handlers receive metadata only and cannot change a turn. */
+type HookSurface = "observe" | "serve" | "full";
+type HookEvents<S extends HookSurface> = S extends "full" ? Events : S extends "serve" ? ServingEvents : ObserverEvents;
 
 export type Payload<E extends EventName, S extends HookSurface = "observe"> = HookEvents<S>[E]["payload"];
 type KeysOfUnion<T> = T extends unknown ? keyof T : never;
@@ -599,7 +657,8 @@ type EventFilter<F> = F extends object ? F & { readonly [K in Exclude<FilterKey,
 export type Filter<E extends EventName> = EventFilter<Events[E]["filter"]>;
 export type Result<E extends EventName, S extends HookSurface = "observe"> = HookEvents<S>[E]["result"];
 
-/** The rest of the chain. In the observation host it only calls the mod's other handlers. */
+/** Visits the next matching handler. sessions.list ends at $.sessions.list(); other requests
+ * require an answer. Calling next again during recovery reuses the same downstream result. */
 export type Next<E extends EventName, S extends HookSurface = "observe"> = (e: Payload<E, S>) => Promise<Result<E, S>>;
 
 export type Handler<E extends EventName, S extends HookSurface = "observe"> = (
@@ -641,7 +700,8 @@ export interface On<S extends HookSurface = "observe"> {
   ): Registration<E, S>;
 }
 
-/** The installed runner calls `register: Register` once. `Register<"full">` describes the wider contract, not this host. */
+/** The runner calls register once. "serve" types local tool requests without implying access to turn bodies.
+ *  "full" is NOT served by this host; use Register (observe) or Register<"serve">. */
 export type Register<S extends HookSurface = "observe"> = (on: On<S>) => void;
 
 // ---------------------------------------------------------------------------------------------
@@ -665,8 +725,8 @@ export interface Handle {
   /** A line in Splice's log, under the mod's name. */
   log(msg: string): void;
   readonly sessions: {
-    /** The `rows` from the current normalized listing, as in `GET /api/sessions?kind=all`. */
-    list(): Promise<readonly SessionRow[]>;
+    /** Host sessions visible to this mod, never mod rows. This cannot recurse into sessions.list. */
+    list(): Promise<readonly HostSessionRow[]>;
     /** Tells every reader the rows changed, so they ask again and `sessions.list` runs again. */
     invalidate(): void;
   };

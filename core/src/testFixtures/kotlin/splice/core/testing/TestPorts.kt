@@ -11,9 +11,16 @@
 // A port BELOW the ephemeral range is never handed out by the kernel: no bind(0) and no outbound
 // connection can land on it. The only thing that can take it is a process binding that exact number,
 // which among tests means another reservation, and those are serialised by a lock file per port in a
-// directory every JVM on this machine shares. A reservation is held until the JVM exits, so no two
+// directory every JVM on this machine shares, whichever user runs it: a port belongs to the machine, so two
+// accounts that both run tests reserve in the same place. The directory is made like /tmp itself (every user
+// may add files, none may delete another's) and each lock file writable by every user, so neither depends on
+// who ran first or on permissions added by hand that a reboot clears. A reservation is held until the JVM exits, so no two
 // tests anywhere on the machine are ever handed the same port, and a port reserved to stay DEAD (a
 // connection-refused probe) stays dead.
+//
+// The band is 20000 up to the ephemeral range's start. A machine whose range was widened down
+// (one build machine runs 10240-65535) leaves too little room there, so its band starts at 4000 instead,
+// still below the range; a development port inside it that is listening fails the bind check.
 //
 // A server a test CONSTRUCTS still binds port 0 and reads back what it bound (kt-tests-bind-port-zero).
 // This is for what cannot: a daemon that renders its ports into launch specs before it binds, a login
@@ -29,9 +36,12 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.channels.FileChannel
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.random.Random
 
 /** Ports reserved for tests, below the kernel's ephemeral range and locked across every JVM. */
@@ -41,12 +51,16 @@ object TestPorts {
      *  (3096-3110), 5432, 6379, 8080 — which a test must never collide with. */
     private const val FLOOR = 20_000
 
+    /** The floor where the ephemeral range starts too low to leave [MIN_RANGE] ports above [FLOOR]:
+     *  above splice's own daemon (3096-3110) and the 3000s where development servers crowd. */
+    private const val LOW_FLOOR = 4_000
+
     /** Where the ephemeral range starts when the kernel does not say: Linux's default, and below
      *  macOS's and Windows' 49152. */
     private const val DEFAULT_EPHEMERAL_START = 32_768
 
     /** The smallest reservable range worth having: below it, a machine whose ephemeral range was
-     *  widened down to FLOOR has no safe ports, and pretending otherwise reopens the race. */
+     *  widened down to LOW_FLOOR has no safe ports, and pretending otherwise reopens the race. */
     private const val MIN_RANGE = 1_000
 
     private const val ATTEMPTS = 200
@@ -58,6 +72,15 @@ object TestPorts {
 
     private val lockDir: Path = Path.of(System.getProperty("java.io.tmpdir"), "splice-test-ports")
 
+    /** The lock directory's mode, as /tmp's: every user reads, adds and searches; the sticky bit keeps
+     *  each user's files theirs to delete. Octal 1777. */
+    private const val SHARED_DIR_MODE = 0b1_111_111_111
+
+    /** A lock file's permissions: any user's JVM may open it to lock it. */
+    private val SHARED_FILE = PosixFilePermissions.fromString("rw-rw-rw-")
+
+    private val posix = "posix" in FileSystems.getDefault().supportedFileAttributeViews()
+
     /** Open channels whose locks are this JVM's reservations. Never closed: a lock lives exactly as
      *  long as its channel, and the reservation must outlive the test that took it. */
     private val held = HashMap<Int, FileChannel>()
@@ -67,7 +90,8 @@ object TestPorts {
     @Synchronized
     fun reserve(): Int {
         val ceiling = ceiling()
-        return reserveFrom(generateSequence { Random.nextInt(FLOOR, ceiling) }.take(ATTEMPTS).iterator())
+        val floor = floor(ceiling)
+        return reserveFrom(generateSequence { Random.nextInt(floor, ceiling) }.take(ATTEMPTS).iterator())
     }
 
     /** The first of [count] consecutive ports, each reserved the way [reserve] reserves one, for a test
@@ -78,7 +102,8 @@ object TestPorts {
     fun reserveRun(count: Int): Int {
         require(count > 0) { "a run holds at least one port; count=$count" }
         val ceiling = ceiling()
-        val firsts = generateSequence { Random.nextInt(FLOOR, ceiling - count) }.take(ATTEMPTS)
+        val floor = floor(ceiling)
+        val firsts = generateSequence { Random.nextInt(floor, ceiling - count) }.take(ATTEMPTS)
         return reserveRunFrom(firsts.iterator(), count)
     }
 
@@ -109,14 +134,48 @@ object TestPorts {
      *  found bound stays locked: it is in use, and holding it keeps the next draw from re-probing it. */
     private fun lock(port: Int): Boolean {
         val file = lockFile(port)
-        Files.createDirectories(file.parent)
-        val channel = FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+        shareDir(file.parent)
+        createShared(file)
+        // A lock file another user made and kept to themselves (before files here were shared, or in the
+        // instant between making one and sharing it) is theirs: the port counts as taken, like a held lock.
+        if (!Files.isWritable(file)) return false
+        val channel = FileChannel.open(file, StandardOpenOption.WRITE)
         if (channel.tryLock() == null) {
             channel.close()
             return false
         }
         held[port] = channel
         return true
+    }
+
+    /** [dir], made when missing with [SHARED_DIR_MODE]. One another user made and kept to themselves stops
+     *  here, saying what to do, rather than turning every draw into a taken port. */
+    private fun shareDir(dir: Path) {
+        if (Files.notExists(dir)) {
+            Files.createDirectories(dir.parent)
+            try {
+                Files.createDirectory(dir)
+                if (posix) Files.setAttribute(dir, "unix:mode", SHARED_DIR_MODE)
+            } catch (raced: FileAlreadyExistsException) {
+                HandledFailures.record("test_ports.dir_made_by_another", raced, LogSink {})
+            }
+        }
+        check(Files.isWritable(dir)) {
+            "test port locks at $dir are not writable by ${System.getProperty("user.name")}: another user " +
+                "made the directory before it was shared. Its owner can share it with `chmod 1777 $dir`."
+        }
+    }
+
+    /** [file] made, when missing, with [SHARED_FILE], so another user's JVM can lock it later. One another
+     *  JVM made first is left as it is. */
+    private fun createShared(file: Path) {
+        if (Files.exists(file)) return
+        try {
+            Files.createFile(file)
+            if (posix) Files.setPosixFilePermissions(file, SHARED_FILE)
+        } catch (raced: FileAlreadyExistsException) {
+            HandledFailures.record("test_ports.lock_made_by_another", raced, LogSink {})
+        }
     }
 
     /** The file whose lock is [port]'s reservation, shared by every JVM on this machine. */
@@ -146,11 +205,14 @@ object TestPorts {
 
     /** The ephemeral range's start, refusing a machine that leaves too few test ports below it. */
     private fun ceiling(): Int = ephemeralStart().also { ceiling ->
-        check(ceiling - FLOOR >= MIN_RANGE) {
+        check(ceiling - floor(ceiling) >= MIN_RANGE) {
             "no test ports below the ephemeral range: it starts at $ceiling " +
-                "(net.ipv4.ip_local_port_range), which leaves fewer than $MIN_RANGE ports above $FLOOR"
+                "(net.ipv4.ip_local_port_range), which leaves fewer than $MIN_RANGE ports above $LOW_FLOOR"
         }
     }
+
+    /** Where the band below [ceiling] starts: [FLOOR] where that leaves [MIN_RANGE] ports, else [LOW_FLOOR]. */
+    private fun floor(ceiling: Int): Int = if (ceiling - FLOOR >= MIN_RANGE) FLOOR else LOW_FLOOR
 
     private fun ephemeralStart(): Int {
         if (!EPHEMERAL_RANGE_FILE.isFile) return DEFAULT_EPHEMERAL_START

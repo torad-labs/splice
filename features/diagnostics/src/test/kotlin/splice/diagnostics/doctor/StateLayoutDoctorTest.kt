@@ -10,9 +10,9 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.StatePaths
 import splice.core.testing.LawReadSet
 import splice.core.util.EnvReader
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -31,12 +31,9 @@ private const val LEGACY_STATE_DIR_ENV = "CLAUDEX_STATE_DIR"
 
 /** The copies that must EXIST, by path. Walking the tree finds a copy someone adds; only this finds
  *  one someone deletes, renames, or edits out of the shape the walk recognises — and an enumeration
- *  that silently shrinks to one file still satisfies `isNotEmpty`. `console/tools/src/lib/cdp.ts`
- *  carries the rule too and is driven when present, but it is dev-only tooling outside the shipped
- *  tree, so it is not required here. */
+ *  that silently shrinks to one file still satisfies `isNotEmpty`. */
 private val REQUIRED = setOf(
     "app/src/main/dist/bin/splice-launch",
-    "tools/e2e/src/commands/heads.ts",
     "tools/e2e/docker/lib.sh",
 )
 
@@ -155,8 +152,8 @@ class StateLayoutDoctorTest {
 /**
  * THE OTHER IMPLEMENTATIONS OF THE STATE-ROOT RULE, pinned against the Kotlin one.
  *
- * `app/src/main/dist/bin/splice-launch` reads the mgmt-key and `config.json` that the daemon WRITES; the two e2e
- * harnesses read the daemon's logs and key the same way. So the rule exists in Node, in bash AND in TypeScript, and
+ * The shim's warm discovery and the private Docker harness read the files the daemon WRITES. The live
+ * heads probe instead asks the installed CLI for the state root and control port as a pair. In either case,
  * a copy that picks the other root reports "mgmt-key not found" on a healthy install, or
  * cold-starts a second daemon against an empty state dir while the real one is serving.
  *
@@ -187,8 +184,7 @@ class StateDirAgreementTest {
     /** A read that fails is a failure, never `false`: the files walked are regular files the build declared. */
     private fun declaresResolver(file: Path, read: (Path) -> String): Boolean {
         val text = read(file)
-        return "\nresolve_state_dir() {" in text || "export function liveStateDir(" in text ||
-            "\nlive_state_dir() {" in text
+        return "\nresolve_state_dir() {" in text || "\nlive_state_dir() {" in text
     }
 
     /** The launch shim is a POSIX sh script with no extension (its installed name is the contract), so
@@ -196,21 +192,11 @@ class StateDirAgreementTest {
     private fun isPosixShScript(script: Path, read: (Path) -> String): Boolean =
         read(script).startsWith("#!/bin/sh")
 
-    /** A bash copy is sourced out of its file; a TS copy is imported and called; the sh shim is
-     *  sourced with its functions only and called. Same contract, three runtimes — which is the point: the rule is not
-     *  bash's, it is splice's. */
+    /** A bash copy is sourced out of its file; the sh shim is sourced with its functions only and called. Same
+     *  contract, two shells — which is the point: the rule is not bash's, it is splice's. */
     private fun resolveWith(script: Path, home: Path, env: Map<String, String>, read: (Path) -> String): String {
         val absolute = script.toAbsolutePath().toString()
-        val command = if (script.name.endsWith(".ts") || script.name.endsWith(".mjs")) {
-            // Through the ENVIRONMENT, not argv: `bun -e` does not shift argv the way a file
-            // invocation does, and an off-by-one silently imported the HOME path as a module.
-            listOf(
-                "bun",
-                "-e",
-                "const m = await import(process.env.PIN_MODULE); " +
-                    "console.log(m.liveStateDir(process.env.PIN_HOME, JSON.parse(process.env.PIN_ENV)))",
-            )
-        } else if (isPosixShScript(script, read)) {
+        val command = if (isPosixShScript(script, read)) {
             // SPLICE_LAUNCH_FUNCTIONS_ONLY loads the shim's functions and stops before main(), so sourcing launches
             // nothing. Plain sh, not bash: the shim is what a machine without bash would run.
             listOf(
@@ -230,7 +216,6 @@ class StateDirAgreementTest {
             put("HOME", home.toString())
             put("PIN_MODULE", absolute)
             put("PIN_HOME", home.toString())
-            put("PIN_ENV", jsonOf(env))
             putAll(env)
         }
         builder.redirectErrorStream(true)
@@ -241,8 +226,13 @@ class StateDirAgreementTest {
         return output
     }
 
-    private fun jsonOf(env: Map<String, String>): String =
-        env.entries.joinToString(",", "{", "}") { (k, v) -> "\"$k\":\"$v\"" }
+    @Test
+    fun `the live heads probe asks the CLI instead of adopting a root or starting the service`() {
+        val probe = readSet.readText(repo.resolve("tools/e2e/src/commands/heads.ts"))
+        val live = probe.substringBefore("// REASONING-CACHE PROBE")
+        assertTrue("\"target\", \"--json\"" in live)
+        assertTrue("liveStateDir" !in live && "\"daemon\"" !in live)
+    }
 
     @Test
     fun `every copy of the state-root rule answers exactly what StatePaths answers`(@TempDir root: Path) {

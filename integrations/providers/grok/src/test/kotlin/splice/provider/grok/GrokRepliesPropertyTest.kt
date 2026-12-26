@@ -8,8 +8,10 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import splice.core.failure.AccountBlock
 import splice.core.failure.FailureCause
 import splice.core.failure.LoginOwner
+import splice.core.failure.OwnerStep
 import splice.upstream.failure.ErrorMessage
 import splice.upstream.failure.FailedReply
 import splice.upstream.failure.SentKey
@@ -33,6 +35,17 @@ private val OTHER = listOf(
     """{"error":{"message":"You need a Grok subscription to use this model","code":"forbidden"}}""",
     """{"error":{"message":"Internal server error","code":"server_error"}}""",
 )
+
+/** The 429 of Dec 17, 2026: a team xAI grants no requests at all, which no wait or re-send changes. */
+private const val ZERO_LIMIT_429 =
+    """{"code":"resource-exhausted","error":"Too many requests for team T and model grok-4.7. """ +
+        """Your team's rate limit is — Requests per Minute (actual/limit): 0/0. """ +
+        """Your rate limit tier is determined based on your cumulative spend."}"""
+
+/** A real burst: the team sent more than its limit allows, and a wait lets it send again. */
+private const val BURST_429 =
+    """{"code":"resource-exhausted","error":"Too many requests for team T and model grok-4.7. """ +
+        """Your team's rate limit is — Requests per Minute (actual/limit): 481/480."}"""
 
 private val STATUSES = listOf(400, 401, 402, 403, 404, 429, 500, 502, 503)
 
@@ -75,6 +88,28 @@ class GrokRepliesPropertyTest {
             assertFalse(GrokReplies.deadCredential(reply), "$status $body")
             assertNull(GrokReplies.http(reply), "$status $body")
         }
+    }
+
+    @Test
+    fun `a 429 that states a zero limit blocks the account until its owner changes the plan`() {
+        val owner = LoginOwner.SPLICE
+        val reply = reply(429, ZERO_LIMIT_429, owner, Instant.ofEpochSecond(1_797_000_000L))
+
+        assertEquals(
+            FailureCause.Provider.Forbidden(
+                ErrorMessage.said(ZERO_LIMIT_429),
+                AccountBlock(OwnerStep.CHANGE_PLAN, "console.x.ai"),
+            ),
+            GrokReplies.http(reply),
+        )
+        assertFalse(GrokReplies.deadCredential(reply))
+    }
+
+    @Test
+    fun `a 429 over a limit above zero stays the standard's rate limit`() {
+        val reply = reply(429, BURST_429, LoginOwner.SPLICE, Instant.ofEpochSecond(1_797_000_000L))
+
+        assertNull(GrokReplies.http(reply))
     }
 
     @Test

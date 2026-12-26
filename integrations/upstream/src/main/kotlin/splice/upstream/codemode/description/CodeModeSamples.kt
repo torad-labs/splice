@@ -1,4 +1,4 @@
-// PORT-OF: codex-rs/code-mode-protocol/src/description.rs @ rust-v0.164.0.
+// PORT-OF: codex-rs/code-mode-protocol/src/description.rs @ rust-v0.179.0.
 package splice.upstream.codemode.description
 
 import kotlinx.serialization.json.JsonElement

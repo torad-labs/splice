@@ -2,9 +2,8 @@
 // TranscriptHistoryIndex.kt: what is in each folder, which files are trusted, and what each one holds.
 package splice.client.transcript
 
-import splice.core.util.HandledFailures
+import splice.core.session.transcript.SessionHistoryRoot
 import splice.core.util.SafeFailureText
-import splice.sessions.transcript.SessionHistoryRoot
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -31,32 +30,62 @@ internal class TranscriptTreeReader(
 
     private fun transcripts(root: SessionHistoryRoot) {
         val projects = root.dir.resolve("projects")
-        try {
-            val canonical = projects.toRealPath()
-            if (!seenProjects.add(canonical)) return
-            Files.newDirectoryStream(projects).use { folders ->
-                folders.forEach { inspectFolder(it, canonical, root.head) }
-            }
-        } catch (failure: NoSuchFileException) {
+        when (val read = readProjects(projects, root.head)) {
             // An uncreated projects tree is no evidence of a lost history file.
-            HandledFailures.record("transcript_tree_reader.projects_absent", failure)
-        } catch (error: IOException) {
-            state.errors += "$projects: ${SafeFailureText.render(error)}"
+            is TreeRead.Absent -> Unit
+            is TreeRead.Failed -> state.errors += "$projects: ${SafeFailureText.render(read.error)}"
+            is TreeRead.Done -> Unit
         }
     }
 
-    private fun inspectFolder(folder: Path, projects: Path, head: String?) {
-        try {
-            if (!insideProjects(folder, projects)) return
-            Files.newDirectoryStream(folder).use { entries ->
-                entries.forEach { inspectFile(it, projects, head) }
-            }
-        } catch (failure: NotDirectoryException) {
-            // A file at the top of projects is no project folder.
-            HandledFailures.record("transcript_tree_reader.not_directory", failure)
-        } catch (error: IOException) {
-            state.errors += "$folder: ${SafeFailureText.render(error)}"
+    private fun readProjects(projects: Path, head: String?): TreeRead = try {
+        val canonical = projects.toRealPath()
+        if (!seenProjects.add(canonical)) return TreeRead.Done
+        Files.newDirectoryStream(projects).use { folders ->
+            folders.forEach { inspectFolder(it, canonical, head) }
         }
+        TreeRead.Done
+    } catch (failure: NoSuchFileException) {
+        TreeRead.Absent(failure)
+    } catch (error: IOException) {
+        TreeRead.Failed(error)
+    }
+
+    private fun inspectFolder(folder: Path, projects: Path, head: String?) {
+        when (val read = readFolder(folder, projects, head)) {
+            // A file at the top of projects is no project folder.
+            is FolderRead.NotDirectory -> Unit
+            is FolderRead.Failed -> state.errors += "$folder: ${SafeFailureText.render(read.error)}"
+            is FolderRead.Done -> Unit
+        }
+    }
+
+    private fun readFolder(folder: Path, projects: Path, head: String?): FolderRead = try {
+        if (!insideProjects(folder, projects)) return FolderRead.Done
+        Files.newDirectoryStream(folder).use { entries ->
+            entries.forEach { inspectFile(it, projects, head) }
+        }
+        FolderRead.Done
+    } catch (failure: NotDirectoryException) {
+        FolderRead.NotDirectory(failure)
+    } catch (error: IOException) {
+        FolderRead.Failed(error)
+    }
+
+    private sealed class TreeRead {
+        data object Done : TreeRead()
+
+        data class Absent(val failure: NoSuchFileException) : TreeRead()
+
+        data class Failed(val error: IOException) : TreeRead()
+    }
+
+    private sealed class FolderRead {
+        data object Done : FolderRead()
+
+        data class NotDirectory(val failure: NotDirectoryException) : FolderRead()
+
+        data class Failed(val error: IOException) : FolderRead()
     }
 
     /** A real directory directly under projects is inside it without resolving; a link is resolved. */

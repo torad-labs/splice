@@ -7,28 +7,39 @@ import splice.app.control.ControlServer
 import splice.app.daemon.BootedTopology
 import splice.app.head.SESSION_FALLBACKS_FILE
 import splice.app.head.SessionFallbackStore
-import splice.app.mods.events.ModEventText
-import splice.app.mods.events.ModSecretSources
-import splice.app.mods.events.ModTurns
-import splice.app.mods.run.ModRunner
-import splice.app.mods.sessions.ModLaunches
-import splice.app.mods.sessions.ModSessionLedger
-import splice.app.mods.sessions.ModSessionTracker
-import splice.app.probe.PlaygroundProviders
-import splice.app.probe.UpstreamPlaygroundProbe
-import splice.app.sources.PerfSourceFiles
+import splice.app.modes.PersonMcpNames
 import splice.core.perf.KeptHistory
-import splice.core.topology.ProviderConfig
-import splice.sessions.prompt.SlotInstructions
+import splice.diagnostics.doctor.accounts.LOGIN_ALERTS_FILE
+import splice.diagnostics.doctor.accounts.LoginAlerting
+import splice.diagnostics.probe.PlaygroundProviders
+import splice.diagnostics.probe.UpstreamPlaygroundProbe
+import splice.mods.ReservedProjectNames
+import splice.mods.events.ModEventText
+import splice.mods.events.ModSecretSources
+import splice.mods.events.ModTurns
+import splice.mods.run.ModRunner
+import splice.mods.sessions.ModLaunches
+import splice.mods.sessions.ModSessionLedger
+import splice.mods.sessions.ModSessionTracker
+import splice.sessions.prompt.TeamSlotInstructions
 import splice.sessions.registry.ForegroundTools
 import splice.upstream.LifecycleScope
 import splice.usage.alerts.AlertCommand
 import splice.usage.alerts.AlertDelivery
+import splice.usage.alerts.WebhookClient
+import splice.usage.sources.PerfSourceFiles
+
+/** The JAR modes' MCP server names, held so a project package yields them. */
+internal fun interface ModeServerNames {
+    operator fun invoke(): Set<String>
+}
 
 internal class ControlStores(
     /** The daemon's shared environment: its state, its settings, its management key and its log sink. */
     private val daemon: DaemonEnvironment,
     private val probeScope: LifecycleScope,
+    modSecrets: ModSecretSources,
+    private val modeServers: ModeServerNames = ModeServerNames { emptySet() },
 ) {
     /** V4-131: the daemon's ONE team store: the routes edit it and every head's slot resolver reads it. */
     val teams = ConsoleWiring.teamStore(daemon.statePaths, daemon.log)
@@ -37,13 +48,22 @@ internal class ControlStores(
     val budgets = ConsoleWiring.budgetStore(daemon.statePaths)
     val alerts = ConsoleWiring.alertStore(daemon.statePaths)
 
+    /** One shared webhook transport reused across budget/login alert deliveries and `/api/alerts/test`. */
+    val webhooks = WebhookClient()
+
     // The window a person set on Settings > Your data, read at every use so shortening it needs no
     // restart: this one reader is what every head's perf, archive and economics store asks.
     val perfRows = PerfSourceFiles(daemon.statePaths, KeptHistory { daemon.config.getConfig().historyWindow })
     val foregroundTools = ForegroundTools()
-    val mods = splice.app.mods.install.InstalledMods(daemon.statePaths)
-    val modRunner = ModRunner(daemon.statePaths, mods, daemon.log)
-    private val modSecrets = ModSecretSources(daemon.statePaths.envReader)
+    val mods = splice.mods.install.InstalledMods(daemon.statePaths)
+    val personMcpNames = PersonMcpNames(daemon.statePaths.homeDir, daemon.statePaths)
+    val modProjects = splice.mods.ModProjects(
+        daemon.statePaths,
+        daemon.log,
+        registration = splice.desktop.ProjectRegistration(daemon.statePaths.homeDir),
+        reserved = ReservedProjectNames { mods.globalNames() + modeServers() + personMcpNames.names() },
+    )
+    val modRunner = ModRunner(daemon.statePaths, mods, daemon.log, projects = modProjects)
     val modText = ModEventText(modSecrets)
     private val modLedger = ModSessionLedger(
         daemon.statePaths.modsDir,
@@ -52,12 +72,14 @@ internal class ControlStores(
         KeptHistory { daemon.config.getConfig().historyWindow },
     )
     val modSessions = ModSessionTracker(modRunner.events, modLedger, modText)
-    val modLaunches = ModLaunches(daemon.statePaths.modsDir, daemon.log, installed = mods, sessionEvents = modSessions)
+    val modLaunches = ModLaunches(
+        daemon.statePaths.modsDir,
+        daemon.log,
+        installed = mods,
+        sessionEvents = modSessions,
+        projects = modProjects,
+    )
     val modTurns = ModTurns(modRunner.events, modLaunches, modSessions, modText, daemon.log)
-
-    fun rememberModCredentials(providers: Map<String, ProviderConfig>) {
-        modSecrets.providers = providers
-    }
 
     /** Nov 13, 2026: the model each session named to fall back to while the one it asks for is held on every login: the
      *  Sessions routes set it, and every head's turns read it. */
@@ -77,17 +99,20 @@ internal class ControlStores(
     fun loginAlerting(srv: ControlServer, booted: BootedTopology): LoginAlerting = LoginAlerting(
         srv.accountRoster(),
         AlertCommand(booted.alertCommand),
-        AlertDelivery(alerts, daemon.log, probeScope),
+        AlertDelivery(alerts, daemon.log, probeScope, webhooks),
         daemon.statePaths.stateDir.resolve(LOGIN_ALERTS_FILE),
         daemon.log,
     )
 
+    val activity = ConsoleWiring.activityStores(daemon.statePaths, daemon.config)
+    val spending = ConsoleWiring.budgetEnforcement(perfRows, budgets, alerts, probeScope, daemon.log, webhooks)
+
     /** V4-134: the daemon's ONE console publisher, which every head reports through. */
     val console = ConsoleEventPublisher(
-        ConsoleWiring.activityStores(daemon.statePaths, daemon.config),
-        slots = SlotInstructions(teams, ConsoleWiring.sessionAddress(daemon.statePaths)),
+        activity,
+        slots = TeamSlotInstructions(teams, ConsoleWiring.sessionAddress(daemon.statePaths)),
         // V4-133 review: the budgets and alerts above, enforced on every head's turns (BudgetWiringPinTest).
-        budgets = ConsoleWiring.budgetEnforcement(perfRows, budgets, alerts, probeScope, daemon.log),
+        budgets = spending,
         // V4-252: a SendMessage name is stored with the session holding it then (ConsoleActivityPublishTest).
         names = ConsoleWiring.nameHolders(daemon.statePaths),
         // 2026-10-19: the tools a session is inside, read from the wire, feed the registry's heard-from time.

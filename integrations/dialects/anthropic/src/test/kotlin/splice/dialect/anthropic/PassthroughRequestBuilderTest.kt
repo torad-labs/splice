@@ -261,6 +261,25 @@ class PassthroughRequestBuilderTest {
         assertNull(req["output_config"])
     }
 
+    // The effort in output_config is the head's to write; the JSON schema the client asks its answer in is not, and it
+    // used to vanish with the client's effort, so a client that asked for JSON got prose.
+    @Test
+    fun `the client's output format rides beside the mapped effort, and without thinking on its own`() {
+        val format = """{"type":"json_schema","schema":{"type":"object","properties":{"title":{"type":"string"}}}}"""
+        fun sent(thinking: String) = build(
+            """{"model":"m","messages":[{"role":"user","content":"hi"}]$thinking,
+                "output_config":{"effort":"low","format":$format}}""",
+        )
+        val thinks = sent(""","thinking":{"type":"enabled","budget_tokens":30000}""")
+        assertEquals("low", thinks.effort())
+        for (req in listOf(thinks, sent(""","thinking":{"type":"disabled"}"""), sent(""))) {
+            val carried = req["output_config"]!!.jsonObject["format"]!!.jsonObject
+            assertEquals("json_schema", carried["type"]?.jsonPrimitive?.content)
+            assertEquals(setOf("title"), carried["schema"]!!.jsonObject["properties"]!!.jsonObject.keys)
+        }
+        assertNull(sent("").effort(), "an effort is sent only with the thinking it steers")
+    }
+
     // --- tools + compaction ----------------------------------------------------------------------
 
     @Test

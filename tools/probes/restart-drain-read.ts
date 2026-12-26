@@ -10,9 +10,8 @@
 //   cut at the budget error:restarted turns that were running when it began and were cut when the 45 s drain ran out
 //   empty_retries     the sum of the empty-answer retries the window's turns made
 // The key is read from SPLICE_MGMT_KEY, else from the mgmt-key file in the state root, and is never printed.
-import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { mgmtKey } from "../lib/state";
 
 const RESTARTED = "error:restarted";
 // why: HeadDeps' DEFAULT_STOP_DRAIN_MS; a turn still running when the drain began and cut near it was cut by the budget.
@@ -66,14 +65,11 @@ export function report(counts: Record<string, Counts>, drainStart: number): stri
   return lines.join("\n");
 }
 
-function managementKey(): string {
-  const fromEnv = process.env.SPLICE_MGMT_KEY?.trim();
-  if (fromEnv) return fromEnv;
-  // the state root the daemon reads its key from: SPLICE_STATE_DIR, else ~/.splice/state, else the pre-0.4 root
-  const roots = [process.env.SPLICE_STATE_DIR?.trim(), join(homedir(), ".splice", "state"), join(homedir(), ".claude-codex", "state")];
-  const file = roots.filter((root): root is string => Boolean(root)).map((root) => join(root, "mgmt-key")).find((path) => existsSync(path));
-  if (!file) throw new Error("no management key: set SPLICE_MGMT_KEY or SPLICE_STATE_DIR");
-  return readFileSync(file, "utf8").trim();
+export function managementKey(
+  env: Record<string, string | undefined> = process.env,
+  home: string = homedir(),
+): string {
+  return mgmtKey(env, home);
 }
 
 async function main(argv: string[]): Promise<number> {

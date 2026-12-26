@@ -24,12 +24,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.configuration.topology.TopologyStale
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
-import splice.core.retired.RetiredHeads
-import splice.core.topology.TopologyParse
-import splice.core.topology.TopologyWriter
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionClient
 import splice.sessions.registry.SessionListing
@@ -38,7 +32,13 @@ import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRoute
 import splice.sessions.registry.SessionSource
 import splice.sessions.registry.SessionStatus
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.retired.RetiredHeads
 import splice.topology.TopologyLoader
+import splice.topology.TopologyParse
+import splice.topology.TopologyWriter
 import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
@@ -228,8 +228,8 @@ class HeadRemovalTest {
             auth = ControlAuth(mgmtKey = mgmt, log = { }),
             runtime = ControlRuntime(sessions = sessions),
         )
-        control.ports.topology = TopologyWriter(file, tmp.resolve("backups"), TopologyParse(TopologyLoader::parse))
-        control.ports.wrapperBin = bin
+        control.fixture.topology = TopologyWriter(file, tmp.resolve("backups"), TopologyParse(TopologyLoader::parse))
+        control.fixture.wrapperBin = bin
         runBlocking { control.start() }
         val port = control.listeningPort
         val client = HttpClient(CIO) { expectSuccess = false }
@@ -258,7 +258,7 @@ class HeadRemovalTest {
             .getValue(field).jsonPrimitive.content
 
     private fun link(command: String): Path = bin.resolve(command).also {
-        Files.createSymbolicLink(it, tmp.resolve("splice-launch"))
+        Files.createSymbolicLink(it, splice.storage.config.InstallPaths().shareDir.resolve("splice-launch"))
     }
 
     @Test
@@ -312,6 +312,15 @@ class HeadRemovalTest {
         assertEquals(listOf("gamma"), RetiredHeads(paths.stateDir).all().map { it.key })
         assertTrue(Files.list(tmp.resolve("backups")).use { it.count() } >= 1, "the topology writer took a backup")
         assertTrue(Files.exists(paths.perfStatsFile("gamma")), "the store stays in place")
+    }
+
+    @Test
+    fun `removing a head does not remove a foreign symlink of the same name`() {
+        val other = Files.createSymbolicLink(bin.resolve("claude-gamma"), tmp.resolve("other-launcher"))
+        serve { call ->
+            assertEquals(200, call(HttpMethod.Delete, "/api/heads/gamma").status.value)
+        }
+        assertEquals(tmp.resolve("other-launcher"), Files.readSymbolicLink(other))
     }
 
     @Test

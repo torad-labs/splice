@@ -1,5 +1,6 @@
 package splice.dialect.responses.request
 
+import splice.core.turn.ToolSurfaceRules
 import splice.core.wire.AnthropicRequest
 import splice.core.wire.ContentBlock
 import splice.core.wire.DocumentBlock
@@ -45,8 +46,11 @@ public object ResponsesDynamicToolChanges {
      * knowledge retains native deferred definitions separately, and reference snapshots never acquire
      * a schema from a later addition. This state selects no transport, executor or provider strategy.
      */
-    public fun availability(body: AnthropicRequest): Availability {
-        val state = SourceState(body.tools)
+    public fun availability(
+        body: AnthropicRequest,
+        policy: ToolSurfaceRules? = body.tools as? ToolSurfaceRules,
+    ): Availability {
+        val state = SourceState(body.tools, policy)
         body.messages.forEach { message ->
             message.content.forEach { block -> state.accept(message.role, block) }
         }
@@ -54,7 +58,7 @@ public object ResponsesDynamicToolChanges {
     }
 
     /** One source-ordered walk owns schemas, direct offers, withdrawals and loaded-reference provenance. */
-    private class SourceState(tools: List<ToolDefinition>) {
+    private class SourceState(tools: List<ToolDefinition>, private val policy: ToolSurfaceRules?) {
         private val known = tools.associateByTo(linkedMapOf()) { it.name }
         private val initial = initiallyAvailable(tools)
         private val current = initial.mapTo(linkedSetOf()) { it.name }
@@ -79,6 +83,7 @@ public object ResponsesDynamicToolChanges {
         private fun applyChange(block: UnknownBlock) {
             when (block.type) {
                 SOURCE_TOOL_ADDITION -> ResponsesSourceToolDefinitions.fromAddition(block, known)?.let { tool ->
+                    if (policy?.isToolAllowed(tool.name) == false) return
                     known[tool.name] = tool
                     offer(tool)
                 }
@@ -104,6 +109,7 @@ public object ResponsesDynamicToolChanges {
         private fun loadReferences(block: ToolResultBlock) {
             block.content.filterIsInstance<UnknownBlock>().forEach { reference ->
                 val tool = reference.loadedTool?.let(known::get) ?: return@forEach
+                if (policy?.isToolAllowed(tool.name) == false) return@forEach
                 loaded.add(LoadedDefinition(reference, tool))
                 offer(tool)
             }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { appendFileSync, existsSync, readFileSync, readdirSync, readlinkSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { freePort } from "../../../console-own/splice.ts";
+import { modApps } from "../mods/apps.ts";
 import type { Answer } from "../mods/fake-claude.ts";
 import { BASIC, CWD_PROBE, LABEL_PROBE, MANAGEMENT, MODEL_PROBE, ModRun, PROVIDER, SECRET_HEADERS, step, until, type ClientReport, type Event } from "../mods/run.ts";
 
@@ -105,25 +106,28 @@ async function recordings(run: ModRun, baseline: Answer): Promise<void> {
   }
   await Promise.all([second.close(), resumed.close()]);
 
-  console.log("1b. Unserved hooks and declarations are named; the same mod still receives session.start");
+  console.log("1b. Unsupported hooks stay visible without disabling the mod's commands or observations");
   const mod = await run.install("unserved", "unserved", {
+    capabilities: ["watch-sessions", "run-commands"],
     commands: [{ name: "probe", description: "Scratch command declaration." }],
   });
-  assert.deepEqual(mod.served, ["session.start"]);
-  for (const hook of ["ui.render", "launch.prepare"]) {
-    assert.ok(mod.refused?.some(reason => reason.includes(`${hook} is not served yet`)), `missing refusal for ${hook}`);
-  }
-  assert.ok(mod.declaredNotServed?.some(reason => reason.includes("commands: probe is declared but not served yet")));
-  const list = await run.command("mod", "list");
-  for (const phrase of ["ui.render is not served yet", "launch.prepare is not served yet", "commands: probe is declared but not served yet"]) {
-    assert.ok(list.includes(phrase), `splice mod list omitted ${phrase}`);
-  }
+  assert.deepEqual(mod.served, ["command.run", "session.start"]);
+  const refusal = "launch.prepare is not served yet";
+  assert.ok(mod.refused?.some(reason => reason.includes(refusal)));
+  assert.deepEqual(mod.declaredNotServed, []);
+  assert.ok((await run.command("mod", "list")).includes(refusal));
+  const probe = await run.daemon.api("/api/mods/unserved/command", {
+    method: "POST", body: JSON.stringify({ command: "probe", args: "hello" }),
+  });
+  assert.equal(probe.status, 200);
+  assert.deepEqual(await probe.json(), { text: "Probe: hello" });
   answer(await run.client("unserved-probe", ["ordinary turn"]).report, BASIC, baseline);
   const seen = "observed session.start: unserved-probe";
   await until(seen, () => run.log("unserved").includes(seen) ? true : undefined);
   console.log(`  unserved.log: ${seen}`);
   assert.equal((await run.mod("unserved")).lastError, undefined);
   await run.command("mod", "remove", "unserved");
+  await modApps(run);
 }
 
 async function misbehaving(run: ModRun, baseline: Answer, burst: Answer): Promise<void> {

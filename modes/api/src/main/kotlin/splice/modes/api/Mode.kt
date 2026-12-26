@@ -1,7 +1,10 @@
-// NEW: the service every mode implements (modes/README.md, "The contract"). splice finds each mode's class through
-// java.util.ServiceLoader, from the META-INF/services entry the splice.mode plugin writes from the manifest's handler.
+// NEW: the service every mode implements and the types of its call, session, answer and management routes
+// (modes/README.md, "The contract"). splice finds each mode's class through java.util.ServiceLoader, from the
+// META-INF/services entry the splice.mode plugin writes from the manifest's handler.
 package splice.modes.api
 
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import splice.core.server.ModRequest
 import splice.core.server.ModResponse
 
@@ -27,3 +30,82 @@ public interface Mode {
      *  answered for it, 500 "mode <name> failed: <exception class>". */
     public fun serve(request: ModRequest): ModResponse? = null
 }
+
+/** One call: the tool's name as the manifest writes it (`say_back`, never the offered `mcp__…` name), its input as
+ *  the model wrote it, the session it is for, and the mode's own store. */
+public data class ModeCall(
+    val tool: String,
+    val input: JsonObject,
+    val session: ModeSession,
+    val store: ModeStore,
+)
+
+/** A call's answer: a [Text] the model reads as the tool's result, or an [Error] it reads as a failed one. */
+public sealed class ModeAnswer {
+    /** What the model reads. */
+    public abstract val text: String
+
+    /** The tool's result. */
+    public data class Text(override val text: String) : ModeAnswer()
+
+    /** A failed call, which the model reads as an error result. */
+    public data class Error(override val text: String) : ModeAnswer()
+}
+
+/** One mode's text per session, by the session's id. Each mode has a store of its own. */
+public interface ModeStore {
+    /** What this mode last wrote for [session], or null when it wrote nothing. */
+    public fun read(session: String): String?
+
+    /** Keeps [text] for [session], in place of what was there; it is on disk when this returns. */
+    public fun write(session: String, text: String)
+}
+
+/** The session: [id] is the id `/api/sessions` gives it, [folder] its working folder when splice knows it, [head]
+ *  the head it runs on, [model] the model its request names, and [caller] the claimed source, never an identity.
+ *  A missing or unrecognized caller is null. For MCP, [id] is the client's session id, [folder] is null, and
+ *  [model] and any missing [id] or [head] are empty. */
+public data class ModeSession(
+    val id: String,
+    val folder: String?,
+    val head: String,
+    val model: String,
+    val caller: ModeCaller?,
+)
+
+/** Who sends a session's requests. [wire] is the word a manifest's `[callers] off` and `GET /api/modes` use. */
+public enum class ModeCaller(public val wire: String) {
+    /** Claude Code on splice's door: plain `claude`, here or through another machine's door. */
+    DOOR("door"),
+
+    /** A head's own command, e.g. `claude-astra`. */
+    HEAD("head"),
+
+    /** Claude Desktop's own sessions, whose requests carry Desktop's key. */
+    DESKTOP("desktop"),
+}
+
+/** A route: its [method] (`GET`, `PUT`, ...), its exact [path] (under `/api/`), and what answers it. */
+public data class ModeRoute(
+    val method: String,
+    val path: String,
+    val handler: ModeRouteHandler,
+)
+
+/** What answers a route's request. A handler that throws is answered with a 500 that names the exception's class. */
+public fun interface ModeRouteHandler {
+    public fun handle(request: ModeRequest): ModeResponse
+}
+
+/** One request: its method and path, its query parameters (the first value of each), its JSON body or null when it
+ *  has none, and the mode's store. */
+public data class ModeRequest(
+    val method: String,
+    val path: String,
+    val query: Map<String, String>,
+    val body: JsonElement?,
+    val store: ModeStore,
+)
+
+/** The answer: an HTTP status and a JSON body. */
+public data class ModeResponse(val status: Int, val body: JsonElement)

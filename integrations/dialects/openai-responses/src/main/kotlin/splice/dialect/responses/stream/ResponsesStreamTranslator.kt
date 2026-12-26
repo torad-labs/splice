@@ -2,13 +2,13 @@
 // are the spec; every rule below pins a shipped bug:
 //   - tool_use opens EAGERLY on output_item.added; text/reasoning open LAZILY on first delta
 //     (empty thinking widgets otherwise);
-//   - reasoning summary PARTS join with "\n\n" into ONE thinking block; closing per part was
-//     v24's truncation bug — blocks close only on output_item.done / the end sweep;
-//   - outside sequential_cutoff, *_text.done / *_part.done are IGNORED (fire per part); cutoff
-//     renders reasoning_summary_text.done atomically and ignores its deltas;
+//   - reasoning prose parts join with "\n\n" in one block. A completed standalone status can
+//     close early; later parts reopen on a fresh index, never the stopped one (v24 truncation);
+//   - completed summaries can supply a missing suffix; sequential_cutoff renders only the active
+//     item's reasoning_summary_text.done atomically and ignores its summary deltas;
 //   - tool args stream as input_json_delta on the SAME wire block index;
 //   - response completion ends the read immediately; failure events remain captured while reading;
-//   - replay (gated) emits redacted_thinking IN POSITION right after its item closes;
+//   - encrypted replay items stay in server-owned history, not client thinking blocks;
 //   - harvest fallback merges the terminal object's text/thinking when deltas were sparse
 //     (weak-text preference rules);
 //   - honest failures: upstreamFailure -> read by the head's reader; watchdog-fired -> overloaded; stream end
@@ -48,6 +48,7 @@ import splice.dialect.responses.reasoning.ResponsesReasoningFold
 import splice.dialect.responses.reasoning.ResponsesReasoningReplay
 import splice.upstream.StreamTranslator
 import splice.upstream.ToolNameShortener
+import splice.upstream.failure.StreamFailures
 import splice.upstream.sse.StopSequenceCut
 import splice.upstream.sse.WireSink
 import java.io.IOException
@@ -70,11 +71,8 @@ internal class ResponsesStreamTranslator(
 ) : StreamTranslator {
 
     private val bufferBudget = ResponsesBufferBudget()
-
-    /** V4-116: the unrecognised throwable the generic catch swallowed, if any — see [relabelUnrecognised]
-     *  for why this dialect records it and rewrites the sentence afterwards instead of branching
-     *  inside its own terminal decision the way the chat and passthrough twins do. */
-    private var unexpected: RuntimeException? = null
+    private val payload = ResponsesOutcomePayload(ctx)
+    private val schema = ResponsesSchemaOutput(outputToolName, answerSchema)
 
     /** V4-242: the read error that ended the stream, if one did, so the truncated ending can say what
      *  the upstream did instead of only that the stream stopped. */
@@ -99,7 +97,7 @@ internal class ResponsesStreamTranslator(
             Cancellables.runCatchingCleanup { reduceRound(upstream, sink, summaryParts, state) }
         } catch (cancelled: CancellationException) {
             if (!terminalSeen(state)) throw cancelled
-            return billedOutcome(state)
+            return interruptedOutcome(state)
         }
         return attempt.getOrElse { cleanupFailure(state, it) }
     }
@@ -123,39 +121,39 @@ internal class ResponsesStreamTranslator(
             replay,
             names,
             outputToolName,
-            snapshot = CompletedItemSnapshot { ResponsesOutcomePayload(ctx).successOutcome(state) },
+            snapshot = CompletedItemSnapshot { payload.successOutcome(state) },
             codeMode = ctx.codeMode,
         )
         val reducer = ResponsesEventReducer(state, itemFold, reasoningFold)
         val cleanup = ResponsesRoundCleanup(state, replay, bufferBudget, reasoningFold)
-        // Stream read errors surface via the terminal decision, never a crash; only a genuine
-        // cancellation (no watchdog fire) is allowed to propagate.
-        val streamAttempt = try {
-            Cancellables.runCatchingBestEffort {
-                upstream
-                    .takeWhile {
-                        bufferBudget.within(state, reasoningFold.pendingChars)
-                    }
-                    .firstOrNull { evt ->
-                        reducer.onEvent(evt, orderedSink)
-                        // Protocol completion releases callbacks and usage without awaiting transport EOF.
-                        state.finalResponse != null
-                    }
-            }
-        } catch (e: CancellationException) {
-            if (cancellationMustEscape(state)) throw e
-            Result.success(null)
-        } finally {
-            cleanup.close(itemFold, sink, terminalSeen(state))
+        val unexpected = StreamFailures.read(
+            canSettleCancellation = { ctx.signals.watchdogFired() != null || terminalSeen(state) },
+            canSalvage = { state.emittedText || state.emittedThinking || state.reasoningEnvelopes.isNotEmpty() },
+            onIo = { tear = it },
+            cleanup = {
+                try {
+                    cleanup.close(itemFold, sink, terminalSeen(state))
+                } finally {
+                    // Even interrupted cleanup must reject malformed arguments before billing a completion.
+                    latchSweptToolBlocks(state)
+                }
+            },
+        ) {
+            upstream
+                .takeWhile { bufferBudget.within(state, reasoningFold.pendingChars) }
+                .firstOrNull { evt ->
+                    reducer.onEvent(evt, orderedSink)
+                    // Protocol completion releases callbacks and usage without awaiting transport EOF.
+                    state.finalResponse != null
+                }
         }
-        streamAttempt.exceptionOrNull()?.let { recordStreamFailure(state, it) }
 
         // The cleanup's harvest has read the final snapshot: its text past the stream is read on from what the cut
         // holds, so a stop split between the two is found, and what is held with no stop after it is the answer's end.
         cut?.let { state.terminalTextSuffix = it.finish(state.terminalTextSuffix) }
         reasoningFold.finishLeadingText(sink)
         // A parsed terminal owns real usage. Late reader cancellation cannot interrupt its cleanup or accounting.
-        return finishPreservingTerminal(state, sink)
+        return relabelUnrecognised(finishPreservingTerminal(state, sink), unexpected)
     }
 
     private suspend fun finishPreservingTerminal(
@@ -170,21 +168,15 @@ internal class ResponsesStreamTranslator(
     private fun terminalSeen(state: ResponsesTurnState): Boolean =
         state.finalResponse != null || state.upstreamFailure != null
 
-    private fun recordStreamFailure(state: ResponsesTurnState, failure: Throwable) {
-        val recoverable = clientSawContent(state) || state.reasoningEnvelopes.isNotEmpty()
-        when {
-            failure is IOException -> tear = failure
-            failure is RuntimeException && recoverable -> unexpected = failure
-            else -> throw failure
-        }
+    /** Interrupted cleanup may not have reached the terminal harvest in ResponsesRoundCleanup. */
+    private fun interruptedOutcome(state: ResponsesTurnState): TurnOutcome {
+        ResponsesTerminalBackfill().harvestFallback(state)
+        return billedOutcome(state)
     }
-
-    private fun cancellationMustEscape(state: ResponsesTurnState): Boolean =
-        ctx.signals.watchdogFired() == null && !terminalSeen(state)
 
     private fun cleanupFailure(state: ResponsesTurnState, error: Throwable): TurnOutcome {
         if (!terminalSeen(state)) throw error
-        val terminal = billedOutcome(state)
+        val terminal = interruptedOutcome(state)
         if (terminal is TurnOutcome.Failure) {
             val partial = terminal.partial ?: return terminal
             return terminal.copy(partial = null, salvagedUsage = partial.usage + terminal.salvagedUsage)
@@ -193,16 +185,13 @@ internal class ResponsesStreamTranslator(
             cause = FailureCause.Splice.Internal(),
             at = Position(Moment.MID_CONTENT, streamBegan = true),
             evidence = FailureEvidence("splice: response cleanup failed (${SafeFailureText.render(error)})"),
-            salvagedUsage = ResponsesOutcomePayload(ctx).usageOf(state),
+            salvagedUsage = payload.usageOf(state),
         )
     }
 
     private fun billedOutcome(state: ResponsesTurnState): TurnOutcome {
-        latchSweptToolBlocks(state)
-        ResponsesTerminalBackfill().harvestFallback(state)
         bufferBudget.within(state, heldChars = 0)
-        ResponsesSchemaOutput(outputToolName, answerSchema).latchUndelivered(state)
-        val payload = ResponsesOutcomePayload(ctx)
+        schema.latchUndelivered(state)
         val outcome = ResponsesTerminalDecision(ctx, payload, reading)
             .terminalOutcome(state, bufferBudget.failure, tear)
         return if (outcome is TurnOutcome.Failure && outcome.partial == null) {
@@ -216,45 +205,21 @@ internal class ResponsesStreamTranslator(
         state: ResponsesTurnState,
         sink: WireSink,
     ): TurnOutcome {
-        latchSweptToolBlocks(state)
         sink.closeAll()
         state.terminalTextSuffix?.let { (state.stopCut ?: sink).addTextBlock(it) }
-        ResponsesSchemaOutput(outputToolName, answerSchema).emit(state, sink)
+        schema.emit(state, sink)
         val outcome = billedOutcome(state)
         state.ending?.let { log("upstream round ended on $it") }
         captureTurnReasoning(state, outcome)
-        return relabelUnrecognised(outcome)
+        return outcome
     }
 
-    /** V4-116: an unrecognised throwable says so in its own words.
-     *
-     *  The chat and passthrough twins branch inside their own `unfinishedOutcome`, which they own.
-     *  This dialect does not own its version of that sentence — the terminal decision lives in
-     *  ResponsesTerminalDecision — so the same correction is applied here, one step later and
-     *  WITHOUT moving the decision: the round's states, precedence and salvage are untouched, and
-     *  only the words the client reads are repaired.
-     *
-     *  "truncated" is a DIAGNOSIS, and reporting an undiagnosed failure under one is exactly the
-     *  mislabelling the generic arm exists to avoid. The gate is [ctx.signals.watchdogFired] being null: a
-     *  fired watchdog owns its own verdict and its own sentence (see the idle/total-cap split in
-     *  ResponsesTerminalDecision.watchdogOutcome), and rewriting that one would hide why the turn
-     *  really ended. `Throwable.toString()` is the repo's own diagnostic rendering (TurnEnding uses
-     *  the same form), so a bug of ours stays tellable from an upstream failure we have never seen.
-     *
-     *  Two guard clauses rather than one joined condition: each names a single way the sentence must
-     *  be left alone, which is also what keeps the condition under the complexity wall. */
-
-    /** V4-116: has the client already been shown content this round? The generic catch is
-     *  mid-stream-only, so this is the gate that decides whether a failure is OURS to
-     *  salvage or the upper layers' to retry. Mirrors what the partial carries. */
-    private fun clientSawContent(state: ResponsesTurnState): Boolean =
-        state.emittedText || state.emittedThinking
-
-    private fun relabelUnrecognised(outcome: TurnOutcome): TurnOutcome {
+    /** Keep Responses' cause and salvage. Only the evidence changes, and never over a watchdog verdict. */
+    private fun relabelUnrecognised(outcome: TurnOutcome, unexpected: RuntimeException?): TurnOutcome {
         val failure = outcome as? TurnOutcome.Failure ?: return outcome
         val e = unexpected ?: return outcome
         return if (ctx.signals.watchdogFired() == null) {
-            failure.copy(evidence = failure.evidence.copy(message = "splice: upstream stream failed ($e); retry"))
+            failure.copy(evidence = failure.evidence.copy(message = StreamFailures.unexpectedMessage("splice", e)))
         } else {
             outcome
         }
@@ -268,16 +233,20 @@ internal class ResponsesStreamTranslator(
      *  each pinned by a neighbor: a stream with no completed response is the TEAR path
      *  (ToolSalvage owns it — latching here nulled the poison-tear partial), and a completed
      *  block that never saw an args event keeps its pre-fix Success (the undeclared-tool capture
-     *  pin; the .done paths still latch {} when a done event arrives). */
+     *  pin; the .done paths still latch {} when a done event arrives).
+     *
+     *  A response that stopped on max_output_tokens cut its arguments: they are not the backend's corrupt
+     *  JSON, whichever close path met them first, and a re-send meets the same cap. The turn ends on the
+     *  cap instead, as the passthrough twin's does. */
     private fun latchSweptToolBlocks(state: ResponsesTurnState) {
         if (state.finalResponse == null) return
+        val capped = state.incomplete && !state.contentFiltered
         val frames = ResponsesFrameParse()
-        for (open in state.blocks.values) {
-            val sweptWithArgs = open.tool && open.sawDelta
-            if (sweptWithArgs && state.toolArgsInvalid == null) {
-                state.toolArgsInvalid = frames.invalidToolArgsReason(open.args.toString())
-            }
-        }
+        val invalid = state.toolArgsInvalid ?: state.blocks.values
+            .filter { it.tool && (it.sawDelta || capped) }
+            .firstNotNullOfOrNull { frames.invalidToolArgsReason(it.args.toString()) }
+        state.callCut = capped && invalid != null
+        state.toolArgsInvalid = invalid.takeUnless { capped }
     }
 
     /** RC-1 capture: only a SUCCESSFUL tool-use round seeds the reasoning cache — the client

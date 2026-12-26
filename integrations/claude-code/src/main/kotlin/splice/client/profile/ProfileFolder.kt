@@ -7,7 +7,8 @@ package splice.client.profile
 
 import splice.core.topology.LaunchProfileConfig
 import splice.core.topology.profile.PROFILE_MARK
-import splice.core.util.SecureFile
+import splice.storage.io.PathProbe
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -17,7 +18,10 @@ internal class ProfileFolder(private val home: Path) {
     /** [folder] made ready for profile [name]: created owner-only when missing and marked; null when it is ready, or
      *  why it can't be the profile's. */
     fun prepare(folder: Path, name: String, profile: LaunchProfileConfig): String? {
-        val refusal = profile.refusal(folder, home)?.let { "$folder $it" } ?: foreign(folder, name)
+        val refusal = profile.refusal(
+            folder,
+            home,
+        ) { PathProbe.real(it) }?.let { "$folder $it" } ?: foreign(folder, name)
         if (refusal == null) {
             Files.createDirectories(folder)
             SecureFile.ownerOnlyDirectory(folder)?.let { throw IOException("$folder can't be made owner-only: $it") }

@@ -5,20 +5,15 @@
 // backups and named as the fix session names its copies, and one log line per key. A file it cannot copy is left whole.
 package splice.topology
 
-import splice.core.config.SavedSettings
-import splice.core.topology.TopologyBackupName
 import splice.core.topology.TopologyFinding
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
+import splice.storage.config.SavedSettings
 import java.io.IOException
-import java.nio.file.Files
 import java.nio.file.Path
-import java.time.Instant
 
-// why: the same twelve hex characters the console writer and the fix session name their backups with.
-private const val PRUNE_HASH_LENGTH = 12
+public class SavedSettingsPrune(backups: Path) {
+    private val backup = TopologyBackup(backups)
 
-public class SavedSettingsPrune(private val backups: Path) {
     /** Clears every saved setting [warnings] names (TopologyFinding.Origin.Saved), each file copied once first; the
      *  lines say what was copied and cleared, by file and key and never a value. */
     public fun prune(warnings: List<TopologyFinding>): List<String> =
@@ -38,12 +33,7 @@ public class SavedSettingsPrune(private val backups: Path) {
     }
 
     private fun copied(file: Path): Path? = try {
-        val bytes = Files.readAllBytes(file)
-        val hash = TopologyLoader.sha256Hex(bytes).take(PRUNE_HASH_LENGTH)
-        val _ = SecureFile.ownerOnlyDirectory(backups)
-        backups.resolve(TopologyBackupName.of(file, Instant.now(), hash)).also { copy ->
-            SecureFile.writeAtomic0600(copy, bytes.toString(Charsets.UTF_8))
-        }
+        backup.of(file)
     } catch (failure: IOException) {
         HandledFailures.record("topology.savedSettingsPrune.copy", failure)
         null

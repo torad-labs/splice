@@ -156,6 +156,17 @@ test("unresolved project imports produce blocking diagnostics", async () => {
   expect(result.unresolved.some(issue => issue.expression === "ToolName::new" && issue.paths.includes("codex_protocol::missing::ToolName::new"))).toBe(true);
 });
 
+test("a derived deserialize call requires the type that derives it, and one without the derive stays unresolved", async () => {
+  const sources = (derive: string) => ({
+    "codex-rs/code-mode/src/lib.rs": "use codex_protocol::models::Body; pub fn exec<'de, D: serde::Deserializer<'de>>(input: D) { let _ = Body::deserialize(input); }",
+    "codex-rs/protocol/src/models.rs": `#[derive(Debug${derive})]\n#[serde(untagged)]\npub enum Body { Text(String) }`,
+  });
+  const derived = await scope(sources(", Deserialize"));
+  expect(derived.unresolved).toEqual([]);
+  expect([...derived.selections].some(([id, value]) => id.startsWith("codex-rs/protocol/src/models.rs#enum_item@") && value.state === "required")).toBe(true);
+  expect((await scope(sources(""))).unresolved.some(issue => issue.expression === "Body::deserialize")).toBe(true);
+});
+
 test("external imports and prelude types are not unresolved project references", async () => {
   const result = await scope({ "codex-rs/code-mode/src/lib.rs": "use std::sync::Arc; use serde_json::Value; pub fn exec(input: Value) { let _ = Arc::new(input); }" });
   expect(result.unresolved).toEqual([]);

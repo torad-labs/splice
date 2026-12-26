@@ -22,16 +22,16 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
-import splice.app.desktop.setup.DesktopManagedPolicy
 import splice.core.auth.RefreshAttempt
 import splice.core.client.LAUNCH_OWNER_HEADER
 import splice.core.client.SESSION_HEADER
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
+import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.net.URLEncoder
 import java.nio.file.Files
@@ -70,7 +70,10 @@ class HeadlessDoorLaunchDaemonTest {
         assertEquals(pid.toString(), row.field("pid"))
         assertEquals(home.toString(), row.field("cwd"))
         assertEquals("""{"role":"worker"}""", row.getValue("labels").toString())
-        assertEquals(row, sessionRows(mgmt, "?kind=all").single())
+        val normalized = sessionRows(mgmt, "?kind=all").single()
+        assertEquals(SESSION, normalized.field("id"))
+        assertEquals("session", normalized.field("kind"))
+        assertEquals(row.getValue("labels"), normalized.getValue("labels"))
         assertTrue(Files.notExists(home.resolve(".splice/state/mods/sessions")), "a session row needs no mod ledger")
     }
 
@@ -120,7 +123,7 @@ class HeadlessDoorLaunchDaemonTest {
         val fixture = mapOf("XDG_CONFIG_HOME" to tmp.resolve("config").toString())
         try {
             UserHome.within(home) {
-                DesktopManagedPolicy.within(tmp.resolve("etc/managed-settings.json")) {
+                DesktopFixtures.within(tmp.resolve("etc/managed-settings.json")) {
                     runBlocking {
                         val statePaths = StatePaths(
                             baseOverride = home.resolve(".splice").resolve("state"),
@@ -226,7 +229,8 @@ class HeadlessDoorLaunchDaemonTest {
         }
         val body = response.bodyAsText()
         assertEquals(200, response.status.value, body)
-        return json.parseToJsonElement(body).jsonObject.getValue("sessions").jsonArray.map { it.jsonObject }
+        val key = if (query == "?kind=all") "rows" else "sessions"
+        return json.parseToJsonElement(body).jsonObject.getValue(key).jsonArray.map { it.jsonObject }
     }
 
     private fun JsonObject.field(key: String) = getValue(key).jsonPrimitive.content

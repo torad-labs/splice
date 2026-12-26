@@ -8,6 +8,7 @@ package splice.app.provider
 import splice.core.config.SpliceConfig
 import splice.core.topology.ChatEffortVocabularyConfig
 import splice.core.topology.ProviderConfig
+import splice.core.topology.QuirksConfig
 import splice.core.topology.SummaryDelivery
 import splice.core.topology.ToolSurfaceConfig
 import splice.dialect.anthropic.PassthroughQuirks
@@ -15,6 +16,8 @@ import splice.dialect.anthropic.PassthroughRequestQuirks
 import splice.dialect.chat.ChatEffortVocabulary
 import splice.dialect.chat.ChatQuirks
 import splice.dialect.chat.ChatReasoningQuirks
+import splice.dialect.responses.CacheKeyStrategy
+import splice.dialect.responses.ResponsesBackendQuirks
 import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.tools.ToolDeferralPolicy
 import splice.dialect.responses.tools.ToolSearchMode
@@ -31,27 +34,51 @@ private const val MAX_TOOL_SEARCH_ROUNDS = 5
  */
 internal class QuirksOverlay {
 
-    /** Overlay the head's TOML [providers.*.quirks] onto a provider's base quirk profile. */
-    // quirks.effortCeiling is intentionally not passed: the effort ladder clamps per provider.
+    /** Resolve each setting against the original profile. Only a missing value inherits; false and off win.
+     *  The provider's effort vocabulary and schema policy are not cache settings and stay on the profile. */
     internal fun responsesQuirks(
         providerCfg: ProviderConfig,
         base: ResponsesQuirks,
         cfg: SpliceConfig,
-    ): ResponsesQuirks = base.withToml(
-        store = providerCfg.quirks.store,
-        cacheKey = providerCfg.quirks.cacheKey,
-        summaryField = providerCfg.quirks.summaryField,
-        toolChoice = providerCfg.quirks.toolChoice,
-    ).withReasoningCacheToml(providerCfg.quirks.reasoningCache)
-        .withParallelToolCallsToml(providerCfg.quirks.parallelToolCalls)
-        .withWebSocketToml(providerCfg.quirks.webSocket)
-        .withWebSocketPrefillToml(providerCfg.quirks.webSocketPrefill)
-        .withWebSocketLifetime(cfg.wsIdleCloseMs, cfg.wsMaxAgeMs)
-        .withSummaryDelivery(summaryDeliveryWire(providerCfg.quirks.summaryDelivery, base.reasoning.summaryDelivery))
-        .withToolSurfaceToml(
-            toolDeferralPolicy(providerCfg.quirks.toolSurface, cfg.toolSurfaceOff, base.tools.toolSurface),
+    ): ResponsesQuirks {
+        val quirks = providerCfg.quirks
+        return base.copy(
+            backend = responsesBackend(quirks, base.backend, cfg),
+            lite = base.lite.copy(
+                liteParallelToolCalls = quirks.parallelToolCalls ?: base.lite.liteParallelToolCalls,
+            ),
+            reasoning = base.reasoning.copy(
+                supportsSummary = quirks.summaryField ?: base.reasoning.supportsSummary,
+                summaryDelivery = summaryDeliveryWire(quirks.summaryDelivery, base.reasoning.summaryDelivery),
+            ),
+            tools = base.tools.copy(
+                emitToolChoice = quirks.toolChoice ?: base.tools.emitToolChoice,
+                toolSurface = toolDeferralPolicy(quirks.toolSurface, cfg.toolSurfaceOff, base.tools.toolSurface),
+            ),
+            roundTrip = base.roundTrip.copy(reasoningCache = quirks.reasoningCache ?: base.roundTrip.reasoningCache),
+            request = base.request.copy(textVerbosity = cfg.verbosity ?: base.request.textVerbosity),
         )
-        .withTextVerbosity(cfg.verbosity)
+    }
+
+    private fun responsesBackend(
+        quirks: QuirksConfig,
+        base: ResponsesBackendQuirks,
+        cfg: SpliceConfig,
+    ): ResponsesBackendQuirks = base.copy(
+        store = quirks.store ?: base.store,
+        promptCache = base.promptCache.copy(
+            key = when (quirks.cacheKey) {
+                "session-id" -> CacheKeyStrategy.SESSION_ID
+                "off" -> CacheKeyStrategy.OFF
+                "first-message-hash" -> CacheKeyStrategy.FIRST_MESSAGE_HASH
+                else -> base.promptCache.key
+            },
+        ),
+        webSocket = quirks.webSocket ?: base.webSocket,
+        webSocketPrefill = quirks.webSocketPrefill ?: base.webSocketPrefill,
+        webSocketIdleCloseMs = cfg.wsIdleCloseMs,
+        webSocketMaxAgeMs = cfg.wsMaxAgeMs,
+    )
 
     /** summary_delivery: absent keeps the provider default, `off` omits the field, a mode is sent as
      *  written. Exhaustive, so a mode added to [SummaryDelivery] cannot reach the wire unmapped. */
@@ -112,6 +139,10 @@ internal class QuirksOverlay {
         val overlaid = base.withReasoningEffortToml(providerCfg.quirks.reasoningEffort).withStreamUsageToml(usage)
             .withReplayReasoning(replay)
         return overlaid.copy(
+            capabilities = overlaid.capabilities.copy(
+                supportsSampling = providerCfg.quirks.stripSamplingParams?.not()
+                    ?: overlaid.capabilities.supportsSampling,
+            ),
             reasoning = overlaid.reasoning.copy(effortVocabulary = vocabulary ?: base.reasoning.effortVocabulary),
         )
     }
@@ -155,9 +186,7 @@ internal class QuirksOverlay {
         providerCfg.quirks.toolNameCap ?: base.request.toolNameCap
 
     /** TOML table -> dialect policy. Muse inherits its hosted default when the table is absent;
-     *  an explicit disabled table or the daemon-wide kill switch turns it off. The mapping lives HERE,
-     *  at the assembly point, so the dialect never
-     *  imports a topology config type — the same reason withToml takes primitives.
+     *  an explicit disabled table or the daemon-wide kill switch turns it off.
      *
      *  Clamped (review 2026-07-24): ToolSurfaceConfig does no validation of its own, so an operator
      *  TOML typo (e.g. `search_limit = 0`) reached `coerceIn(1, policy.searchLimit)` in

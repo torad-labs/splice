@@ -7,10 +7,10 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.RunningJar
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonSettings
@@ -24,6 +24,7 @@ import splice.lifecycle.start.SystemdUnitDaemon
 import splice.lifecycle.start.UnitDaemon
 import splice.lifecycle.start.UnitDaemonReader
 import splice.lifecycle.start.UnitOwnership
+import splice.storage.config.RunningJar
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
@@ -110,7 +111,7 @@ class ForeignUnitRestartRefusalTest {
         val ctl = FakeSystemctl()
         try {
             val restarted = command(home, daemon.port, ctl) { UnitDaemon(home, daemon.port + 1) }
-                .restart(NEW, waitForCompactions = false)
+                .restart(NEW, waitForCompactions = false) == RestartResult.DONE
             assertFalse(restarted, "a restart of another home's unit is a failed restart:\n${said()}")
             assertNothingSignalled(ctl, daemon)
             val unitAndPorts = UNIT in said() && ":${daemon.port + 1}" in said() && ":${daemon.port}" in said()
@@ -128,7 +129,7 @@ class ForeignUnitRestartRefusalTest {
         val ctl = FakeSystemctl()
         try {
             val restarted = command(home, daemon.port, ctl) { UnitDaemon(Path.of(EVERYDAY_HOME), EVERYDAY_PORT) }
-                .restart(NEW, waitForCompactions = false)
+                .restart(NEW, waitForCompactions = false) == RestartResult.DONE
             assertFalse(restarted, "the everyday unit must not be restarted for walk-desk:\n${said()}")
             assertNothingSignalled(ctl, daemon)
             val named = UNIT in said() && EVERYDAY_HOME in said() && home.toString() in said()
@@ -145,7 +146,7 @@ class ForeignUnitRestartRefusalTest {
         try {
             val restarted = command(tmp.resolve("walk-desk"), daemon.port, ctl) {
                 UnitDaemon(Path.of(EVERYDAY_HOME), daemon.port)
-            }.restart(NEW, waitForCompactions = false)
+            }.restart(NEW, waitForCompactions = false) == RestartResult.DONE
             assertFalse(restarted, "the same port under another home is still another home's unit:\n${said()}")
             assertNothingSignalled(ctl, daemon)
             assertTrue(EVERYDAY_HOME in said(), "the refusal must name the unit's home:\n${said()}")
@@ -160,7 +161,7 @@ class ForeignUnitRestartRefusalTest {
         val ctl = FakeSystemctl()
         try {
             val restarted = command(tmp.resolve("walk-desk"), daemon.port, ctl) { null }
-                .restart(NEW, waitForCompactions = false)
+                .restart(NEW, waitForCompactions = false) == RestartResult.DONE
             assertFalse(restarted, "an unproven owner must not be restarted:\n${said()}")
             assertNothingSignalled(ctl, daemon)
             assertTrue(UNIT in said() && "could not be read" in said(), "the refusal must say why:\n${said()}")
@@ -176,7 +177,7 @@ class ForeignUnitRestartRefusalTest {
         val home = tmp.resolve("everyday")
         try {
             val restarted = command(home, daemon.port, ctl) { UnitDaemon(home, daemon.port) }
-                .restart(NEW, waitForCompactions = false)
+                .restart(NEW, waitForCompactions = false) == RestartResult.DONE
             assertTrue(restarted, "the unit's own home must restart through it:\n${said()}")
             assertTrue(listOf("restart", UNIT) in ctl.calls, "systemd was never asked to restart: ${ctl.calls}")
             assertEquals(0, daemon.shutdowns.get(), "systemd stops the unit's daemon; the verb must not")
@@ -199,7 +200,7 @@ class ForeignUnitRestartRefusalTest {
 
     /** The reader over a manager whose environment block is [block]: no host manager, no host home. */
     private fun readerOver(block: String?): UnitDaemonReader =
-        SystemdUnitDaemon(DaemonSettings(TerminalOutput { lines += it }), ManagerEnvironmentBlock { block })
+        SystemdUnitDaemon(ManagerEnvironmentBlock { block })
 
     @Test
     fun `a unit's daemon is read from the manager's HOME and that home's splice toml`(@TempDir tmp: Path) {
@@ -207,6 +208,12 @@ class ForeignUnitRestartRefusalTest {
         val config = Files.createDirectories(home.resolve(".config").resolve("splice")).resolve("splice.toml")
         Files.writeString(config, "[daemon]\ncontrol_port = 4321\n")
         assertEquals(UnitDaemon(home, 4321), readerOver("HOME=$home\nPATH=/usr/bin\n")(UNIT))
+    }
+
+    @Test
+    fun `a manager config that is a directory cannot prove ownership of the default port`(@TempDir tmp: Path) {
+        val directory = Files.createDirectory(tmp.resolve("not-a-file"))
+        assertNull(readerOver("HOME=$tmp\nSPLICE_CONFIG=$directory\n")(UNIT))
     }
 
     @Test

@@ -25,6 +25,11 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.accounts.claude.ClaudeAccountIdentity
 import splice.app.provider.ClaudeAccountWiring
+import splice.auth.claude.ClaudeCredentialProfiles
+import splice.auth.claude.ClaudeIdentityRefresh
+import splice.auth.claude.ClaudeProfileCall
+import splice.auth.claude.ClaudeRefreshedTokens
+import splice.auth.claude.ClaudeTokenRefresh
 import splice.core.auth.ACCOUNT_REF_FIELD
 import splice.core.auth.AccountRef
 import splice.core.auth.AuthDescription
@@ -33,8 +38,8 @@ import splice.core.auth.CredentialKey
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshAttempt
 import splice.core.auth.RefreshableAuthProvider
-import splice.core.config.StatePaths
 import splice.core.util.LogSink
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.random.Random
@@ -228,8 +233,8 @@ private fun key(token: String): String =
 
 /** The login's folder as a sign-in files it: its record, then its credential, expiring [expiresInMs] from now. */
 private fun fileLogin(paths: StatePaths, token: String, expiresInMs: Long) {
-    val folder = Files.createDirectories(ClaudeAccountPaths(paths.stateDir).account(HEAD, LABEL))
-    Files.writeString(folder.resolve(".splice-account.json"), ClaudeAccountRecord(1L).wire())
+    val folder = Files.createDirectories(paths.stateDir.resolve("claude-accounts/$HEAD/$LABEL"))
+    Files.writeString(folder.resolve(".splice-account.json"), """{"added_at":1}""")
     Files.writeString(
         folder.resolve(".credentials.json"),
         """{"claudeAiOauth":{"accessToken":"$token","refreshToken":"refresh-$token",""" +

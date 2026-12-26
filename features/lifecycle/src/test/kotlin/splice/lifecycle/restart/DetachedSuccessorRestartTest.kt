@@ -7,35 +7,33 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.RunningJar
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.storage.config.RunningJar
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
 class DetachedSuccessorRestartTest {
-    private fun restarts(): DaemonRestarts = DaemonRestarts(
+    private fun restarts(successor: DaemonSuccessor): DaemonRestarts = DaemonRestarts(
         RestartAfterCompactions(
             CompactionsInFlight { emptyList() },
             CoroutineScope(Dispatchers.Default),
             LogSink {},
         ),
+        successor,
     )
 
     @Test
     fun `an unsupervised restart is taken on rather than refused`() {
         var drains = 0
         var launches = 0
-        val restarts = restarts()
-        restarts.wireSuccessor(
-            DaemonSuccessor {
-                launches++
-                true
-            },
-        )
+        val restarts = restarts {
+            launches++
+            true
+        }
         val shutdown = ShutdownDaemon { drains++ }
         val taken = restarts.take(now = false, shutdown, DaemonSupervised { false })
         assertInstanceOf(RestartTaken.Accepted::class.java, taken)
@@ -51,19 +49,46 @@ class DetachedSuccessorRestartTest {
 
     @Test
     fun `supervised restarts never arm a competing successor and failed launches never drain`() {
-        val restarts = restarts()
         var launches = 0
-        restarts.wireSuccessor(
-            DaemonSuccessor {
-                launches++
-                false
-            },
-        )
+        val restarts = restarts {
+            launches++
+            false
+        }
         val shutdown = ShutdownDaemon { error("a refused restart must not drain") }
         assertInstanceOf(RestartTaken.Refused::class.java, restarts.take(false, shutdown, DaemonSupervised { false }))
         assertEquals(1, launches)
         assertInstanceOf(RestartTaken.Accepted::class.java, restarts.take(false, shutdown, DaemonSupervised { true }))
         assertEquals(1, launches, "systemd is the only supervisor of its daemon")
+    }
+
+    /** A console save takes its restart here, never through POST /api/daemon/restart. */
+    @Test
+    fun `a restart the next daemon could not boot after is refused before a successor is armed or a drain asked`() {
+        var launches = 0
+        val restarts = DaemonRestarts(
+            RestartAfterCompactions(
+                CompactionsInFlight { emptyList() },
+                CoroutineScope(Dispatchers.Default),
+                LogSink {},
+            ),
+            DaemonSuccessor {
+                launches++
+                true
+            },
+            configCheck = RestartConfigCheck {
+                RestartTaken.Refused("the next daemon would refuse the sockets", RestartRefusal.NEXT_WOULD_NOT_BOOT)
+            },
+        )
+        for (supervised in listOf(true, false)) {
+            val shutdown = ShutdownDaemon { error("a refused restart must not drain") }
+            val taken = restarts.take(false, shutdown, DaemonSupervised { supervised })
+            assertEquals(
+                RestartTaken.Refused("the next daemon would refuse the sockets", RestartRefusal.NEXT_WOULD_NOT_BOOT),
+                taken,
+            )
+        }
+        assertEquals(0, launches)
+        assertEquals(RestartPhase.Idle, restarts.phase())
     }
 
     @Test
@@ -83,6 +108,24 @@ class DetachedSuccessorRestartTest {
     }
 
     @Test
+    fun `the successor runs on this daemon's own Java, not the one on PATH`(@TempDir home: Path) {
+        val bin = Files.createDirectories(home.resolve("bin"))
+        val other = Files.writeString(bin.resolve("java"), "#!/bin/sh\necho the java on PATH\n")
+        assertTrue(other.toFile().setExecutable(true))
+        val jar = Files.writeString(home.resolve("fake.jar"), "not a jar")
+        val install = SuccessorInstall(home, null, home.resolve("state"), TestPorts.reserve())
+        val successor = DetachedDaemonSuccessor(jar, install, home.resolve("logs"), LogSink {}, Long.MAX_VALUE)
+        val shell = ProcessBuilder(successor.command(jar)).redirectErrorStream(true)
+            .apply { environment()["PATH"] = "$bin:/usr/bin:/bin" }
+            .start()
+
+        val said = shell.inputStream.bufferedReader().use { it.readText() }
+
+        assertTrue(jar.toString() in said, "a real Java must have opened the jar: $said")
+        assertTrue("the java on PATH" !in said, said)
+    }
+
+    @Test
     fun `a malformed config without a running daemon says it cannot start`(@TempDir home: Path) {
         val config = home.resolve("splice.toml")
         Files.writeString(config, "[heads\n")
@@ -97,7 +140,7 @@ class DetachedSuccessorRestartTest {
             }
         }
         val command = RestartCommand(output, output, env, RunningJar { null })
-        assertEquals(false, command.restart(waitForCompactions = false))
+        assertEquals(false, command.restart(waitForCompactions = false) == RestartResult.DONE)
         assertTrue(lines.any { it.contains("splice.toml has") && it.contains("problem(s)") }, lines.toString())
         assertTrue(lines.any { it.contains("nothing was stopped") }, lines.toString())
         assertTrue(lines.none { it.contains("falling back to the running daemon") }, lines.toString())
@@ -117,7 +160,7 @@ class DetachedSuccessorRestartTest {
             }
         }
         val command = RestartCommand(output, output, env, RunningJar { null })
-        assertEquals(false, command.restart(waitForCompactions = false))
+        assertEquals(false, command.restart(waitForCompactions = false) == RestartResult.DONE)
         assertTrue(lines.any { it.contains("nothing was stopped") && it.contains(config.toString()) }, lines.toString())
         assertTrue(lines.none { it.contains("falling back to the running daemon") }, lines.toString())
         assertTrue(Files.isSymbolicLink(config) && !Files.exists(config), "the starter must not be written through")

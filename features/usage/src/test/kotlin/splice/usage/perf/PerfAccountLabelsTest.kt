@@ -63,7 +63,6 @@ class PerfAccountLabelsTest {
         WallClock {
             5_000
         },
-    ).apply {
         accounts = RecordedAccounts {
             HeadAccountNames { recorded ->
                 NamedAccount(
@@ -71,8 +70,8 @@ class PerfAccountLabelsTest {
                     "Work",
                 ).takeIf { recorded == OLD_EMAIL || recorded == REF }
             }
-        }
-    }
+        },
+    )
 
     private suspend fun HttpClient.answer(query: String): Pair<String, JsonObject> {
         val body = get("/api/perf/turns?head=claude&since=0&$query").bodyAsText()

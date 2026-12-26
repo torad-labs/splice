@@ -15,18 +15,19 @@
 //   2. the SAME tear, head WITHOUT the quirk -> exactly today's ending, an honest error event and
 //      no continuation request. NEVER BELOW STATUS QUO is a test, not a promise: muse rejects
 //      assistant prefill, so its honest error must survive every change made for deepseek/kimi.
-//   3. a tear BEFORE any content frame -> recovers through the G5 stream reissue inside
-//      UpstreamClient, which sits BELOW this seam and must keep its case. A conversion at the
-//      round boundary cannot divert G5 (G5 decides first, and only what it declines is ever
-//      thrown), so what this arm pins is that the pre-content case still ends where it ends today.
+//   3. a tear BEFORE any content frame -> recovers through the post's own fresh re-send inside
+//      UpstreamClient, which sits BELOW this seam and must keep its case. The round boundary sees
+//      only a tear whose re-sends are spent, so what this arm pins is that the pre-content case
+//      recovers there.
 //   4. a client that hangs up mid-stream is not a tear: the turn must not manufacture a
 //      continuation round for a reader that has gone, and the upstream must see no second POST.
-//   5. a tear before content that the G5 interlock REFUSES (its allowlist has six transport names
-//      in it and a torn chunk stream is none of them) — the case that had no retry at all, and the
-//      one the operator measured. See SseRoundDriver.tearOutcome.
-//   6. the same refused tear on the head without the quirk: it recovers by a VERBATIM restart, so
-//      a vendor that rejects assistant prefill can never be handed one by this path -- and the ROW
-//      counts that restart as one (V4-444), where ARM 11's continuation from a partial does not.
+//   5. a tear before content that is no socket error: a chunk stream cut inside a chunk. Until Dec
+//      24, 2026 the post re-sent only the socket's own error classes, so this was the case that had
+//      no retry of its own, and the one the operator measured. The post asks RetryEngine for it like
+//      any other tear now (RetrySteps.torn).
+//   6. the same torn chunk stream on the head without the quirk: the re-send is the request
+//      VERBATIM, so a vendor that rejects assistant prefill can never be handed one by this path --
+//      and the ROW counts it as a retry of the post, never as a re-anchor.
 //
 // ARMS 1-4 PASSED BEFORE SseRoundDriver.tearOutcome EXISTED, and that is a finding, not an
 // accident: the row that opened this work said a post-content tear escapes the re-anchor loop,
@@ -89,7 +90,7 @@ private enum class Act {
     RESET_BEFORE_CONTENT,
 
     /** 200 + message_start, then a torn chunk stream — a tear before content whose exception class
-     *  is NOT one the G5 interlock re-issues on. */
+     *  is no socket error. */
     TRUNCATE_BEFORE_CONTENT,
 
     /** A complete, well-formed answer ending in message_stop. */
@@ -137,6 +138,9 @@ private const val QUOTE = "\""
 // pass this arm while leaving the operator grepping for a key that no longer exists.
 private const val REANCHORS_FIELD = "\"reanchors\":"
 private const val FROM_SCRATCH_FIELD = "\"reanchors_from_scratch\":"
+
+/** The re-sends the post made itself, below the round. */
+private const val RETRIES_FIELD = "\"retries\":"
 
 /** An Anthropic-shaped upstream that can die mid-response. [acts] is consumed by request index within
  *  the scenario marker carried by that turn, the last entry repeating, so an authorized retry from an
@@ -591,7 +595,7 @@ class MidStreamTearContinuesTest {
         )
     }
 
-    // ARM 3 — a tear BEFORE any content frame belongs to G5, which lives one layer below this seam.
+    // ARM 3 — a tear BEFORE any content frame belongs to the post, one layer below this seam.
     // message_start is structural, never content, so the client has seen nothing it could be shown
     // twice and the request is safely re-issued whole.
     @Test
@@ -614,14 +618,14 @@ class MidStreamTearContinuesTest {
         )
     }
 
-    // ARM 5 — THE OPERATOR'S TURN. A tear before the first content frame whose exception class the
-    // G5 interlock refuses to re-issue on: measured against unmodified code, this ended the turn at
-    // attempts=1 with `turn ERROR conn-reset ... : stream torn before first client frame`, one
-    // upstream request, and every retry budget unspent — the same shape as claude-deepseek session
-    // 4b09e038 on 2026-09-16. Nothing was ever shown to the client, so the restart duplicates
-    // nothing.
+    // ARM 5 — THE OPERATOR'S TURN. A tear before the first content frame whose exception class is
+    // no socket error: measured against unmodified code, this ended the turn at attempts=1 with
+    // `turn ERROR conn-reset ... : stream torn before first client frame`, one upstream request, and
+    // every retry budget unspent — the same shape as claude-deepseek session 4b09e038 on 2026-09-16.
+    // The post sends it fresh, as it sends any stream torn before the client saw a frame. Nothing
+    // was ever shown to the client, so the re-send duplicates nothing.
     @Test
-    fun `a tear the reissue interlock refuses is continued instead of ending the turn`() {
+    fun `a chunk stream torn before any content frame is sent fresh instead of ending the turn`() {
         reset(Act.TRUNCATE_BEFORE_CONTENT, Act.FULL)
         val received = drainTurn(prefillPort)
 
@@ -639,12 +643,12 @@ class MidStreamTearContinuesTest {
     }
 
     // ARM 6 — the same tear on the head that REJECTS assistant prefill. It recovers too, and it
-    // must recover by a VERBATIM restart: the request the upstream receives the second time has to
+    // must recover by a VERBATIM re-send: the request the upstream receives the second time has to
     // be byte-identical to the first, or muse answers the recovery with a 400 invalid_request_error
     // that Claude Code will not retry — strictly worse than the honest error this row may not go
     // below.
     @Test
-    fun `the refused tear restarts verbatim on a head that rejects prefill`() {
+    fun `the torn chunk stream is sent again verbatim on a head that rejects prefill`() {
         reset(Act.TRUNCATE_BEFORE_CONTENT, Act.FULL)
         val before = perfRowsBefore(honestPort)
         val received = drainTurn(honestPort)
@@ -657,15 +661,12 @@ class MidStreamTearContinuesTest {
             upstream.requestBodies[1],
             "an unmeasured vendor gets its OWN request back, never a prefill" + diagnostics(received),
         )
-        // V4-444: and the ROW says which kind of re-POST that was. A surface reading the row (the
-        // console's Requests list) draws "Started over" for this turn and "Resumed" for ARM 11's,
-        // and before this counter existed the two rows were identical.
+        // V4-444: and the ROW says which kind of re-POST that was: the post's own retry, which no
+        // round controller made and no re-anchor budget paid for.
         val row = perfRow(honestPort, before, received)
-        assertTrue(row.contains(REANCHORS_FIELD + "1"), "the restart is a spent re-anchor, got: " + row)
-        assertTrue(
-            row.contains(FROM_SCRATCH_FIELD + "1"),
-            "a round the upstream received VERBATIM is a round started over, got: " + row,
-        )
+        assertTrue(row.contains(RETRIES_FIELD + "1"), "the re-send is one retry of the post, got: " + row)
+        assertFalse(row.contains(REANCHORS_FIELD), "no round was started for it, got: " + row)
+        assertFalse(row.contains(FROM_SCRATCH_FIELD), "and none was started over, got: " + row)
     }
 
     // ARM 7 — THE TAG. A converted tear that never recovers (every re-send tears too, until the

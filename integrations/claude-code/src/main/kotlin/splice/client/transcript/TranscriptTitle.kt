@@ -3,10 +3,10 @@
 // its person sent, cut to a readable length and held by file stamp.
 package splice.client.transcript
 
-import splice.core.util.FileIdentity
-import splice.core.util.FileStat
-import splice.sessions.transcript.KIND_TAKEN_BACK
-import splice.sessions.transcript.TranscriptRole
+import splice.core.session.transcript.KIND_TAKEN_BACK
+import splice.core.session.transcript.TranscriptRole
+import splice.storage.io.FileIdentity
+import splice.storage.io.FileStat
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 

@@ -16,20 +16,30 @@
   const pc = cmd => (SP.providerOf(cmd) || {}).color || 'var(--ink-faint)';
   // some settings are still kept per legacy head (a key, never shown): each row reads as the provider that head serves
   const provName = cmd => { const p = SP.providerOf(cmd); return p ? SP.label(p) : 'Another provider'; };
+  const providerKey = cmd => S.topology?.heads?.[cmd]?.provider;
+  const targetHint = (key, cmd) => {
+    const target = S.knob(key).target;
+    if (target === null) return 'Set in splice.toml';
+    if (target === 'head') return 'Edits this command only';
+    if (target !== 'provider') return '';
+    const name = providerKey(cmd);
+    return `Edits provider${name ? ' ' + name : ''} · shared by its commands`;
+  };
   const days = d => (d === 'forever' ? 'Forever' : d === 0 ? 'Today' : d === 365 ? '1 year' : d === 1 ? '1 day' : `${d} d`);
-  const optLabel = (opts, v) => (opts.find(o => o.v === v) || {}).label || (v == null ? 'Default' : String(v));
+  const unread = 'Settings did not load';
+  const optLabel = (opts, v, loaded = true) => (opts.find(o => o.v === v) || {}).label || (v == null ? (loaded ? 'Default' : '—') : String(v));
   const n0 = n => (n == null ? '—' : Math.round(n).toLocaleString('en-US'));
   const READ_MS = 30000;
   const pctOf = n => (n == null ? '—' : `${n}%`);
 
   /* ---------- which settings each part holds ---------- */
   const PARTS = {
-    cc: ['effort', 'progressLine', 'verbosity'],
+    cc: ['effort', 'progressLine', 'leaveOutUnknownFields', 'verbosity'],
     reasoning: ['reasoning', 'replayReasoning'],
     gates: ['maxInflight', 'maxQueued', 'maxRequestBytes', 'requestReadTimeoutMs', 'ingressReadIdleMs', 'materializationHeapBytes'],
     watch: ['stallLine'],
-    limits: ['planPoll', 'usageWarnPct', 'budgetDefaultAction', 'alerts', 'usageWarnTokens5h'],
-    mcp: ['mcpShare', 'mcpHarnesses', 'mcpImport', 'mcpIdleTimeoutMs', 'mcpUnshared', 'mcpMaxServers', 'mcpRequestTimeoutMs', 'mcpInitializeTimeoutMs'],
+    limits: ['planPoll', 'usageWarnPct', 'budgetDefaultAction', 'sessionWake', 'alerts', 'usageWarnTokens5h'],
+    mcp: ['mcpShare', 'mcpMove', 'mcpHarnesses', 'mcpImport', 'mcpIdleTimeoutMs', 'mcpUnshared', 'mcpMaxServers', 'mcpRequestTimeoutMs', 'mcpInitializeTimeoutMs'],
     modes: [],   // no setting of /api/config: its cards are the Splice Mods GET /api/modes lists (openModsModal)
     desktop: [], // no setting of /api/config: its rows are Claude Code Desktop Policy, GET /api/desktop/policy (deck-desktop-policy.js)
     harnesses: [], // no setting of /api/config: its rows are the Desktop harness map, GET /api/desktop/harnesses (deck-desktop-harnesses.js)
@@ -50,7 +60,7 @@
   /** the rare settings: the Advanced part holds them, grouped by where they belong */
   const rareKey = key => S.deck.some(sec => sec.items.some(it => (it.adv && keysOf(it).includes(key)) || (it.rows || []).some(r => r.adv && keysOf({ rows: [r] }).includes(key))));
   const partKeys = p => (p === 'internals' ? S.knobs.filter(k => rareKey(k.key)).map(k => k.key) : PARTS[p].flatMap(id => keysOf(S.item(id))));
-  const changed = p => partKeys(p).some(k => !S.isDefault(k) || Object.keys(S.knob(k).own).length);
+  const changed = p => partKeys(p).some(k => S.isDefault(k) === false || Object.keys(S.knob(k).own).length);
   const waiting = p => S.pending().some(c => partKeys(p).includes(c.key));
 
   /* ---------- the parts on the field ---------- */
@@ -90,11 +100,12 @@
   }
   function draw() {
     const v = S.valueOf, eff = S.item('effort'), pair = S.item('reasoning');
-    fill($('[data-part="cc"]'), { part: 'cc', name: NAME.cc, fig: String(S.running.sessions), unit: 'running', cap: `Default effort: ${optLabel(eff.options, v('effort'))}` });
-    fill($('[data-part="reasoning"]'), { part: 'reasoning', name: NAME.reasoning, fig: `${optLabel(pair.parts[0].options, v('summary'))} · ${optLabel(pair.parts[1].options, v('showReasoning'))}` });
+    fill($('[data-part="cc"]'), { part: 'cc', name: NAME.cc, fig: String(S.running.sessions), unit: 'running', cap: `Default effort: ${optLabel(eff.options, v('effort'), !!S.knob('effort'))}` });
+    fill($('[data-part="reasoning"]'), { part: 'reasoning', name: NAME.reasoning, fig: `${optLabel(pair.parts[0].options, v('summary'), !!S.knob('summary'))} · ${optLabel(pair.parts[1].options, v('showReasoning'), !!S.knob('showReasoning'))}` });
     drawGates();
-    const sl = S.item('stallLine');
-    fill($('[data-part="watch"]'), { part: 'watch', name: NAME.watch, fig: n0(sl.silent), unit: 'this week', cap: `Stalled over ${F.dur(v('streamIdleMs'))} · ${n0(sl.gaveUp)} gave up`, vis: stallVis() });
+    const sl = S.item('stallLine'), tier = v('streamIdleMs');
+    fill($('[data-part="watch"]'), { part: 'watch', name: NAME.watch, fig: n0(sl.silent), unit: 'this week',
+      cap: (tier == null ? '' : `Stalled over ${F.dur(tier)} · `) + `${n0(sl.gaveUp)} gave up`, vis: tier == null ? null : stallVis() });
     const lv = h('div'), outs = h('div', 'outs');
     if (v('usageWarnPct') != null) lv.append(meterRow(pctOf(v('usageWarnPct')), 0, null, v('usageWarnPct') / 100));
     [['Command', !!S.alerts.command], ['Desktop', !!S.alerts.desktop], ['Webhook', !!S.alerts.webhook]].forEach(([w, on]) => { const o = h('span'); o.append(Deck.lamp(on ? 'ready' : 'next', on ? 'var(--verdigris)' : 'var(--ink-faint)'), w); outs.append(o); });
@@ -119,11 +130,12 @@
     fill($('[data-part="desktop"]'), { part: 'desktop', name: NAME.desktop, fig: dp.fig, unit: dp.unit, cap: dp.cap, wait: dp.waiting, dot: dp.changed });
     const dh = DH.summary();
     fill($('[data-part="harnesses"]'), { part: 'harnesses', name: NAME.harnesses, fig: dh.fig, unit: dh.unit, cap: dh.cap, wait: dh.waiting, dot: dh.changed });
-    const st = S.data.stores, total = st.length ? st.reduce((n, s) => n + (s.bytes || 0), 0) : null;
+    const st = S.data.stores.filter(s => s.bytes != null), total = st.length ? st.reduce((n, s) => n + s.bytes, 0) : null;
+    const history = v('historyRetentionDays');
     const sv = h('div');
     if (total) {
       const stk = h('div', 'stk'), keys = h('div', 'stk-k');
-      const big = [['transcript_copies', 'Backups', S.knob('keepTranscriptCopies') ? S.comboValue(['keepTranscriptCopies', 'transcriptCopyDays']) : null, 'var(--seg-a)'], ['history', 'History', v('historyRetentionDays'), 'var(--seg-b)']];
+      const big = [['transcript_copies', 'Backups', S.knob('keepTranscriptCopies') ? S.comboValue(['keepTranscriptCopies', 'transcriptCopyDays']) : null, 'var(--seg-a)'], ['history', 'History', history, 'var(--seg-b)']];
       let rest = total;
       big.forEach(([id, word, keep, a]) => {
         const s = st.find(x => x.id === id); if (!s) return; rest -= s.bytes || 0;
@@ -133,15 +145,21 @@
       const r = h('i'); r.style.setProperty('--share', Math.max(rest / total, 0.004)); r.style.setProperty('--a', 'var(--seg-d)'); stk.append(r);
       sv.append(stk, keys);
     }
-    fill($('[data-part="storage"]'), { part: 'storage', name: NAME.storage, fig: F.bytes(total), unit: 'on disk', vis: sv });
+    const windowOnly = history != null && !st.some(s => s.id === 'history');
+    fill($('[data-part="storage"]'), { part: 'storage', name: NAME.storage, fig: F.bytes(total), unit: 'on disk', vis: sv,
+      cap: windowOnly ? 'History ' + days(history) : null });
     const folders = S.folders('projectsFolders');
-    fill($('[data-part="projects"]'), { part: 'projects', name: NAME.projects, fig: String(S.projects.list.length), cap: folders.length ? `Project folders: ${folders.length}` : 'Detected from git repos' });
+    fill($('[data-part="projects"]'), { part: 'projects', name: NAME.projects, fig: S.projects.read ? String(S.projects.list.length) : '—', cap: !S.projects.read ? 'Not read' : !S.knob('projectsFolders') ? 'Project folders not read' : folders.length ? `Project folders: ${folders.length}` : 'Detected from git repos' });
     const pend = S.pending().length;
     fill($('[data-part="splice"]'), { part: 'splice', name: NAME.splice, fig: S.version.installed || '—', cap: pend ? `${pend} waiting for restart` : S.version.previous ? `Rollback: ${S.version.previous}` : '' });
     const rare = S.knobs.filter(k => rareKey(k.key)).length;
-    fill($('[data-part="internals"]'), { part: 'internals', name: NAME.internals, fig: String(rare), unit: 'settings', cap: 'Queue, uploads, memory, logs, metrics' });
+    fill($('[data-part="internals"]'), { part: 'internals', name: NAME.internals, fig: S.configRead ? String(rare) : '—', unit: 'settings', cap: 'Queue, uploads, memory, logs, metrics' });
     $('#mcEyebrow').textContent = S.version.installed ? `Splice ${S.version.installed}` : 'Splice';
-    $('#mcRunning').textContent = `${Deck.count(S.running.requests, 'request')} running`;
+    const status = $('#mcRunning'), lamp = status.previousElementSibling;
+    lamp.classList.toggle('live', !!S.configRead);
+    lamp.classList.toggle('ring', !S.configRead);
+    lamp.style.setProperty('--c', S.configRead ? 'var(--verdigris)' : 'var(--vermilion)');
+    status.textContent = S.configRead ? `${Deck.count(S.running.requests, 'request')} running` : S.configRead == null ? 'Not answering' : unread;
     Deck.setNeed(pend, 'Restart · {n}', () => open('splice'));
     requestAnimationFrame(wires);
   }
@@ -152,10 +170,10 @@
     const byProv = new Map();
     for (const r of S.item('maxInflight').rows) {
       const k = (SP.providerOf(r.cmd) || { key: r.cmd }).key, lim = S.valueOf('maxInflight', r.cmd), was = byProv.get(k);
-      if (!was) byProv.set(k, { cmd: r.cmd, peak: r.peak, lim: lim || 0, open: !lim });
-      else { was.peak += r.peak; was.lim += lim || 0; was.open = was.open || !lim; }
+      if (!was) byProv.set(k, { cmd: r.cmd, peak: r.peak, lim: lim || 0, open: lim === 0, unknown: lim == null });
+      else { was.peak += r.peak; was.lim += lim || 0; was.open ||= lim === 0; was.unknown ||= lim == null; }
     }
-    const rows = [...byProv.values()].map(r => ({ ...r, lim: r.open ? null : r.lim })).sort((a, b) => b.peak - a.peak), read = Object.keys(S.week).length > 0;
+    const rows = [...byProv.values()].map(r => ({ ...r, lim: r.unknown ? null : r.open ? 0 : r.lim })).sort((a, b) => b.peak - a.peak), read = Object.keys(S.week).length > 0;
     const busy = rows.filter(r => r.peak > 0), shown = busy.length ? busy : rows.slice(0, 3), idle = rows.length - shown.length;
     const top = busy[0];
     fill(head, { part: 'gates', name: NAME.gates, fig: read ? String(top ? top.peak : 0) : '—', unit: 'peak today', cap: 'Peak today / limit, per provider' });
@@ -164,7 +182,7 @@
       const lim = r.lim, b = h('button', 'gl press'); b.type = 'button'; b.dataset.gate = r.cmd; b.style.setProperty('--pc', pc(r.cmd));
       const nm = h('span', 'gl-nm'); nm.append(h('i'), provName(r.cmd));
       const bar = h('span', 'gl-bar'), fillI = h('i'); fillI.style.setProperty('--u', lim ? Math.max(0.015, r.peak / lim) : 0.015); bar.append(fillI);
-      const val = h('span', 'gl-val'); val.append(h('b', '', read ? String(r.peak) : '—'), ` of ${lim || 'no limit'}`);
+      const val = h('span', 'gl-val'); val.append(h('b', '', read ? String(r.peak) : '—'), lim == null ? ' peak' : ` of ${lim || 'no limit'}`);
       const go = h('span', 'pt-go'); go.innerHTML = GO;
       b.append(nm, bar, val, go); box.append(b);
     });
@@ -264,6 +282,7 @@
       el.append(hd);
       const body = h('div'); el.append(body);
       if (gate) gateLens(body, gate); else lensFor(part, body);
+      if (!body.childElementCount) body.append(h('div', 'lr', unread));
     }, mc, { quiet });
     if (focusItem) { const row = ins.el.querySelector(`[data-item="${CSS.escape(focusItem)}"]`); if (row) { row.classList.add('is-flash'); setTimeout(() => row.classList.remove('is-flash'), Deck.px('--dur') * 6); } }
   }
@@ -542,9 +561,14 @@
   /** render the scrollable mod groups inside [bodyEl], filtered by modsQuery */
   function paintModsBody(bodyEl, syncExpandBtn) {
     bodyEl.replaceChildren();
+    const blocked = SP.off.filter(p => /^(mods|modes)\./.test(p.part));
+    bodyEl.append(...blocked.map(SP.offRow));
     const list = S.modes;
     if (!list) { bodyEl.append(h('div', 'mods-empty faint', 'Not read')); return; }
-    if (!list.length) { bodyEl.append(h('div', 'mods-empty faint', 'This Splice carries no mods')); return; }
+    if (!list.length) {
+      if (!blocked.length) bodyEl.append(h('div', 'mods-empty faint', 'This Splice carries no mods'));
+      return;
+    }
     const { real, templates } = visibleMods();
     if (!real.length && !templates.length) {
       bodyEl.append(h('div', 'mods-empty faint', `No Splice Mods match "${modsQuery.trim()}"`));
@@ -683,9 +707,8 @@
   function internalsLens(body) {
     for (const sec of S.deck) {
       const items = sec.items.filter(i => i.adv || (i.rows || []).some(r => r.adv));
-      if (!items.length) continue;
-      body.append(h('div', 'eyebrow lr-sec', sec.title));
-      items.forEach(i => body.append(...render(i, i.adv ? 'all' : 'rare')));
+      const rows = items.flatMap(i => render(i, i.adv ? 'all' : 'rare'));
+      if (rows.length) body.append(h('div', 'eyebrow lr-sec', sec.title), ...rows);
     }
   }
   const keepRow = (mode, r) => mode === 'all' || (mode === 'rare' ? !!r.adv : !r.adv);
@@ -695,9 +718,14 @@
     const r = h('div', 'lr'); r.dataset.item = id;
     const nm = h('div', 'lr-nm', name); if (sub) nm.append(h('small', '', sub));
     const sv = Deck.saveState({ rest: () => (key ? S.sourceWord(key, cmd) : '') });
-    const t = told.get(id);
+    if (key && S.knob(key)?.envName && !(cmd && cmd in S.knob(key).own)) {
+      sv.classList.add('lr-sub');
+      sv.style.maxWidth = 'none';
+    }
+    if (cmd) r.dataset.feedback = id + ':' + cmd;
+    const t = told.get(r.dataset.feedback || id);
     if (t && Date.now() - t.at < Deck.px('--dur') * 8) sv.set(t.state, t.word);
-    else if (key) { const k = S.knob(key); if (k && !k.editable) sv.set('idle', k.readOnlyWhy || 'Set in splice.toml'); else if (k && S.pending().some(c => c.key === key && (c.cmd || null) === (cmd || null))) sv.set('restart'); }
+    else if (key) { const k = S.knob(key); const prov = cmd && k?.sources[cmd] === 'provider' ? providerKey(cmd) : null; if (k && !k.editable) sv.set('idle', k.readOnlyWhy || 'Set in splice.toml'); else if (k && S.pending().some(c => c.key === key && ((c.cmd || null) === (cmd || null) || (prov && c.provider === prov)))) sv.set('restart'); }
     const ctl = h('div', 'lr-ctl');
     r.append(nm, sv, ctl);
     return { r, sv, ctl };
@@ -707,13 +735,15 @@
   /** run a save, say on the row what splice answered, put the control back where it refused */
   async function commit(r, sv, run, revert) {
     r.querySelector('.lr-why')?.remove();
+    const snapshot = S.knobs;
     sv.set('saving'); busy++;
     let res;
     try { res = await run(); } finally { busy--; }
     sv.set(res.state, res.word);
-    if (r.dataset.item && (res.state === 'applied' || res.state === 'saved')) told.set(r.dataset.item, { state: res.state, word: res.word, at: Date.now() });
+    if (r.dataset.item && (res.state === 'applied' || res.state === 'saved')) told.set(r.dataset.feedback || r.dataset.item, { state: res.state, word: res.word, at: Date.now() });
     if (res.state === 'refused') { revert && revert(); r.append(h('div', 'lr-why', res.why || 'Not saved')); }
     draw();
+    if (snapshot !== S.knobs && res.state !== 'refused') reopen();
     return res;
   }
   const choice = (opts, v, on) => Deck.choice(opts, v, on);
@@ -739,7 +769,7 @@
         };
         ctl.append(make(null, sv, r));
         out.push(r);
-        if (item.perCommand) out.push(perCommand(item, make));
+        if (item.perCommand && S.knob(item.key).target !== null) out.push(perCommand(item, make));
         break;
       }
       case 'pair': {
@@ -757,7 +787,8 @@
           dim(); return wrap;
         };
         const w = build(null, sv, r); ctl.replaceWith(w);
-        out.push(r, perCommand({ ...item, key: parts[0].key, keys: parts.map(p => p.key) }, build));
+        out.push(r);
+        if (parts.every(p => S.knob(p.key).target !== null)) out.push(perCommand({ ...item, key: parts[0].key, keys: parts.map(p => p.key) }, build));
         break;
       }
       case 'combo': {
@@ -795,13 +826,14 @@
         }
         break;
       }
-      case 'stores': item.rows.filter(s => keepRow(mode, s) && keysOf({ rows: [s] }).length).forEach(s => out.push(storeRow(s))); break;
+      case 'stores': item.rows.filter(s => keepRow(mode, s) && (s.combo ? s.combo.keys.every(k => S.knob(k)) : S.knob(s.key || s.toggle))).forEach(s => out.push(storeRow(s))); break;
       case 'outlets': out.push(...outlets(item)); break;
       case 'share': {
         const { r, sv, ctl } = row(item.id, item.label);
         let c; c = choice(item.options, S.mcp.shared, v => commit(r, sv, () => S.setShare(v), () => c.set(S.mcp.shared)));
         ctl.append(c); out.push(r); break;
       }
+      case 'mcpMove': out.push(...mcpMoveRows(item)); break;
       case 'mcpHarnesses': out.push(...mcpHarnessesRows(item)); break;
       case 'mcpImport': out.push(...mcpImportRows(item)); break;
       case 'folders': if (S.knob(item.key)) out.push(folders(item)); break;
@@ -829,30 +861,63 @@
     const keys = item.keys || [item.key];
     const box = h('div', 'lr'); box.dataset.item = item.id + ':cmds';
     const sub = h('div', 'lr-sub');
-    const cmds = [...new Set(keys.flatMap(k => Object.keys(S.knob(k) ? S.knob(k).own : {})))];
+    const cmds = [...new Set(keys.flatMap(k => Object.keys(S.knob(k).own)))];
+    const shared = S.knob(item.key).target === 'provider';
+    const shown = new Set();
     cmds.forEach(cmd => {
-      const line = h('div', 'lr-cmd'), nm = h('span'), dot = h('i'); dot.style.setProperty('--pc', pc(cmd)); nm.append(dot, provName(cmd));
-      const sv = Deck.saveState({ rest: () => '' });
+      const provider = shared && providerKey(cmd);
+      const ownKeys = keys.filter(k => cmd in S.knob(k).own);
+      const inherited = provider && ownKeys.length > 0 && ownKeys.every(k => S.knob(k).sources[cmd] === 'provider');
+      if (inherited && shown.has(provider)) return;
+      if (inherited) shown.add(provider);
+      const leadKey = ownKeys[0] || item.key;
+      const { r: line, sv, ctl } = row(item.id + ':' + cmd, inherited ? provider : provName(cmd),
+        inherited ? 'Shared by its commands' : targetHint(leadKey, cmd), leadKey, cmd);
       const back = h('button', 'btn quiet press', 'Back to default'); back.type = 'button';
-      back.addEventListener('click', () => commit(box, sv, async () => {
+      back.addEventListener('click', () => commit(line, sv, async () => {
         let st = { state: 'applied' };
         for (const k of keys) if (cmd in S.knob(k).own) { const res = await S.save(k, null, cmd); if (res.state === 'refused') return res; if (res.state === 'restart') st = res; }
         return st;
-      }).then(() => reopen(true)));
-      const ctl = make(cmd, sv, box), right = h('span', 'lr-acts'); right.append(back, sv);
-      line.append(nm, ctl, right); sub.append(line);
+      }).then(result => { if (result.state !== 'refused') reopen(true); }));
+      ctl.append(make(cmd, sv, line), back);
+      sub.append(line);
     });
-    const add = h('button', 'btn quiet press', 'Add provider'); add.type = 'button';
-    add.addEventListener('click', () => Deck.openMenu(add, S.commands.filter(c => !cmds.includes(c.key)).map(c => ({ label: provName(c.key), run: async () => {
-      for (const k of keys) await S.save(k, S.valueOf(k), c.key);
-      draw(); reopen();
-    } })), 'down'));
-    const acts = h('div', 'lr-acts'); acts.append(add); sub.append(acts);
+    const available = S.commands.filter(c => {
+      if (cmds.includes(c.key)) return false;
+      const provider = shared && providerKey(c.key);
+      if (!provider) return true;
+      if (shown.has(provider)) return false;
+      shown.add(provider);
+      return true;
+    });
+    if (available.length) {
+      const add = h('button', 'btn quiet press', S.knob(item.key).target === 'head' ? 'Add command' : 'Add provider');
+      const sv = Deck.saveState();
+      add.type = 'button';
+      add.addEventListener('click', () => Deck.openMenu(add, available.map(c => ({
+        label: shared && providerKey(c.key) || provName(c.key), sub: shared ? 'Shared by its commands' : targetHint(item.key, c.key),
+        run: () => commit(box, sv, async () => {
+          let st = { state: 'applied' };
+          for (const k of keys) {
+            const opts = item.parts ? item.parts.find(p => p.key === k)?.options : item.options;
+            const current = S.valueOf(k);
+            const seed = current != null ? current : (k === 'effort' ? 'high' : opts?.find(o => o.v != null)?.v);
+            if (seed == null) continue;
+            const result = await S.save(k, seed, c.key);
+            if (result.state === 'refused') return result;
+            if (result.state === 'restart') st = result;
+          }
+          return st;
+        }).then(result => { if (result.state !== 'refused') reopen(); }),
+      })), 'down'));
+      const acts = h('div', 'lr-acts'); acts.append(add, sv); sub.append(acts);
+    }
     box.append(sub); return box;
   }
 
   function gateLens(body, cmd) {
     const item = S.item('maxInflight');
+    if (!S.knob('maxInflight')) { body.append(h('div', 'lr', unread)); return; }
     if (cmd === '*') {
       const list = h('div', 'kvs');
       item.rows.filter(r => !r.peak).forEach(r => { const d = h('div'); d.append(h('span', '', provName(r.cmd)), h('b', '', `limit ${S.valueOf('maxInflight', r.cmd) || 'none'}`)); list.append(d); });
@@ -860,7 +925,12 @@
     }
     const r0 = item.rows.find(r => r.cmd === cmd) || { peak: 0 };
     const own = cmd in S.knob('maxInflight').own;
-    const { r, sv, ctl } = row('maxInflight', item.label, own ? 'Custom limit' : 'Default limit', 'maxInflight', cmd);
+    const { r, sv, ctl } = row('maxInflight', item.label, targetHint(item.key, cmd) || (own ? 'Custom limit' : 'Default limit'), item.key, cmd);
+    if (S.knob(item.key).target === null) {
+      ctl.append(String(S.valueOf(item.key, cmd) || 'No limit'));
+      body.append(r);
+      return;
+    }
     const cons = h('div', 'lr-cons');
     // the consequence, in this command's own figures: today's peak against the limit
     const say = lim => { cons.replaceChildren(h('span', '', lim ? `Limit ${lim}` : 'No limit'), h('span', '', lim && lim < r0.peak ? `Peak today: ${r0.peak}, so ${r0.peak - lim} would have queued` : `Peak today: ${r0.peak}, within the limit`)); };
@@ -877,7 +947,10 @@
     const key = s.key || s.toggle || s.combo.keys[1];
     const { r, sv, ctl } = row(s.id, s.label, s.size == null ? '' : F.bytes(s.size), key);
     let c;
-    const cur = () => (s.combo ? S.comboValue(s.combo.keys) : S.valueOf(s.key || s.toggle));
+    const cur = () => {
+      if (s.follows && S.isDefault(key)) return null;
+      return s.combo ? S.comboValue(s.combo.keys) : S.valueOf(key);
+    };
     const save = v => (s.combo ? S.saveCombo(s.combo.keys, v) : s.key === 'historyRetentionDays' ? S.shortenHistory(v, null) : S.save(s.key || s.toggle, v));
     // a shorter keep asks first, saying what it deletes, and saves only on the yes
     const ask = async v => {
@@ -888,11 +961,21 @@
       const a = h('div', 'lr-ask');
       a.append(h('span', '', `Deletes ${F.bytes(d.bytes)} · ${Deck.count(d.items, d.word.replace(/s$/, ''), d.word)}${d.estimated ? ', about' : ''}`));
       const del = h('button', 'btn primary press', 'Delete'), no = h('button', 'btn quiet press', 'Cancel'); del.type = no.type = 'button';
-      del.addEventListener('click', () => { a.remove(); commit(r, sv, () => (s.key === 'historyRetentionDays' ? S.shortenHistory(v, d.cutoff) : save(v)), () => c.set(cur())).then(() => S.read().then(() => { draw(); reopen(); })); });
+      del.addEventListener('click', () => {
+        a.remove();
+        if (s.key === 'historyRetentionDays') return commit(r, sv, () => S.shortenHistory(v, d.cutoff), () => c.set(cur()));
+        commit(r, sv, () => save(v), () => c.set(cur())).then(() => S.read().then(() => { draw(); reopen(); }));
+      });
       no.addEventListener('click', () => { a.remove(); c.set(cur()); });
       a.append(no, del); r.append(a);
     };
-    c = s.toggle ? choice([{ v: false, label: 'Off' }, { v: true, label: 'On' }], cur(), v => commit(r, sv, () => save(v), () => c.set(cur()))) : notch(s.stops, cur(), ask);
+    if (s.follows) {
+      const options = s.stops.slice();
+      if (cur() != null && !options.some(o => o.v === cur())) options.push({ v: cur(), label: `${cur()} days` });
+      c = Deck.choice(options, cur(), ask, { max: 0, empty: s.follows });
+    } else if (s.toggle) {
+      c = choice([{ v: false, label: 'Off' }, { v: true, label: 'On' }], cur(), ask);
+    } else c = notch(s.stops, cur(), ask);
     ctl.append(c); return r;
   }
 
@@ -927,12 +1010,28 @@
     });
   }
 
+  function mcpMoveRows(item) {
+    if (!S.mcp.harnesses) return [];
+    const { servers, open, held } = S.mcpToMove();
+    if (!held && !servers.length) return [];
+    const names = [...new Set(servers.map(x => x.source_label || x.source))];
+    const what = servers.length ? `${Deck.count(servers.length, 'server')} from ${names.join(' and ')}`
+      : open.length ? `${open.map(x => x.label || x.id).join(' and ')} still ${open.length > 1 ? 'start copies' : 'starts copies'} of their own` : '';
+    const { r, sv, ctl } = row(item.id, item.label, what ? `${what} · changed files are backed up` : 'Every app here uses the servers in Splice');
+    if (what) {
+      const b = h('button', 'btn primary press', 'Move all to Splice'); b.type = 'button';
+      b.addEventListener('click', () => runMcpAction(b, r, sv, () => S.moveMcp()));
+      ctl.append(b);
+    }
+    return [r];
+  }
+
   function mcpHarnessesRows(item) {
     const data = S.mcp.harnesses;
     if (!data || !Array.isArray(data.harnesses)) return [];
     const detectedIds = data.harnesses.filter(x => x.detected).map(x => x.id);
     const { r, sv, ctl } = row(item.id, item.label, 'Sync Splice MCP servers to each harness');
-    const syncAll = h('button', 'btn primary press', 'Sync all detected'); syncAll.type = 'button';
+    const syncAll = h('button', 'btn quiet press', 'Sync all detected'); syncAll.type = 'button';
     syncAll.disabled = !detectedIds.length;
     syncAll.addEventListener('click', () => runMcpAction(syncAll, r, sv, () => S.syncMcp(detectedIds, false)));
     ctl.append(syncAll);
@@ -967,7 +1066,7 @@
     const { r, sv, ctl } = row(item.id, item.label, subText);
     if (avail.length) {
       const availNames = avail.map(s => s.name);
-      const allBtn = h('button', 'btn primary press', `Import all (${avail.length})`); allBtn.type = 'button';
+      const allBtn = h('button', 'btn quiet press', `Import all (${avail.length})`); allBtn.type = 'button';
       allBtn.addEventListener('click', () => runMcpAction(allBtn, r, sv, () => S.importMcp([], availNames)));
       ctl.append(allBtn);
       const list = h('div', 'kvs fill lr-sub');
@@ -1017,8 +1116,9 @@
     if (!cut) { go(); return; }
     const b = (cls, w, f) => { const x = h('button', cls + ' press', w); x.type = 'button'; x.addEventListener('click', f); return x; };
     const a = h('div', 'lr-ask');
-    a.append(h('span', '', `Restarts splice · ${Deck.count(cut, 'request')} running ${cut === 1 ? 'is' : 'are'} cut`), b('btn quiet', 'Cancel', () => a.remove()), b('btn primary', word, () => { a.remove(); go(); }));
+    a.append(h('span', '', `Restarting will interrupt ${Deck.count(cut, 'request')}.`), b('btn quiet', 'Cancel', () => a.remove()), b('btn primary', word, () => { a.remove(); go(); }));
     r.append(a);
+    ins.el.scrollIntoView({ block: 'nearest' });
   }
   function upgradeSteps(run) {
     const out = (run && Array.isArray(run.output) ? run.output : []).join('\n');
@@ -1035,6 +1135,34 @@
     });
     return list;
   }
+  function runResult(run, retry) {
+    const back = run.args.includes('--rollback'), lost = run.state === 'lost';
+    const title = lost ? (back ? 'Rollback ended without an answer' : 'Upgrade ended without an answer')
+      : (back ? 'Did not roll back' : 'Did not upgrade');
+    const panel = h('div', 'lr-sub run-result span-all');
+    panel.append(h('strong', '', title));
+    const time = run.started_at_epoch_millis ? new Date(run.started_at_epoch_millis).toLocaleString() : '';
+    panel.append(h('span', 'small faint', [time, S.version.installed && 'Now on ' + S.version.installed].filter(Boolean).join(' · ')));
+    const output = run.output || [];
+    const reason = run.said || output.slice(-5).join('\n');
+    if (reason) panel.append(h('div', 'run-feedback', reason));
+    const actions = {
+      set_aside: back ? 'Set aside and roll back' : 'Set aside and upgrade',
+      unchecked: 'Go on without the check',
+      leave_out_broken: 'Restart without these parts',
+    };
+    const word = actions[run.choice] || 'Try again';
+    const button = h('button', 'btn press', word);
+    button.type = 'button';
+    button.addEventListener('click', () => retry(word));
+    panel.append(button);
+    if (output.length) {
+      const details = h('details', 'small');
+      details.append(h('summary', '', 'Show output'), h('pre', 'run-feedback', output.join('\n')));
+      panel.append(details);
+    }
+    return panel;
+  }
   function versionRow(item) {
     const { r, sv, ctl } = row('version', item.label);
     const paint = () => {
@@ -1046,26 +1174,45 @@
       if (S.version.latest && S.version.latest !== S.version.installed) ctl.append(btn('btn', `Upgrade to ${S.version.latest}`, () => askThen('Upgrade', () => commit(r, sv, () => S.upgrade()))), run);
       else ctl.append(btn('btn quiet', 'Check', () => commit(r, sv, () => S.checkVersion()).then(paint)));
       if (S.version.previous) ctl.append(btn('btn quiet', `Rollback to ${S.version.previous}`, () => askThen('Rollback', () => commit(r, sv, () => S.goBack()))));
-      if (S.upgradeRun && S.upgradeRun.state) r.append(upgradeSteps(S.upgradeRun));
+      const last = S.upgradeRun;
+      if (last && (last.state === 'lost' || last.state === 'failed')) {
+        r.append(runResult(last, word => askThen(word, () => commit(r, sv, () => S.runAgain(last)))));
+      } else if (last && last.state) {
+        r.append(upgradeSteps(last));
+        if (last.said) r.append(h('div', 'lr-sub run-feedback span-all', last.said));
+      }
     };
     paint(); return r;
   }
 
   function restartRows() {
     const out = [], pend = S.pending();
-    const hint = pend.length ? `${pend.length} waiting` : S.restartState.handsOver ? 'Answers in progress finish' : '';
+    const seamless = S.restartState.handsOver && !S.running.cutRequests;
+    const hint = pend.length ? `${pend.length} waiting` : seamless ? 'Answers in progress finish' : '';
     const { r, sv, ctl } = row('restart', 'Restart', hint);
-    pend.forEach(c => { const d = h('div', 'ch span-all'); d.append(h('span', '', labelOf(c.key) + (c.cmd ? ` · ${provName(c.cmd)}` : '')), h('b', '', show(c.key, c.to)), h('span')); r.append(d); });
+    pend.forEach(c => { const d = h('div', 'ch span-all'); d.append(h('span', '', labelOf(c.key) + (c.provider ? ` · Provider ${c.provider}` : c.cmd ? ` · ${provName(c.cmd)}` : '')), h('b', '', show(c.key, c.to)), h('span')); r.append(d); });
     const now = h('button', 'btn' + (pend.length ? ' primary' : '') + ' press', 'Restart now'), idle = h('button', 'btn quiet press', 'Restart when idle'); now.type = idle.type = 'button';
     const run = h('span', 'faint small mono', `${n0(S.running.requests)} running`);
     // the row keeps saying Back once splice answers again; what waited for the restart has gone from it
     const back = res => { if (res.state !== 'refused') r.querySelectorAll('.ch').forEach(x => x.remove()); };
-    const startNow = () => {
-      if (S.restartState.handsOver) sv.set('saving', 'Answers in progress finish');
-      return S.restart(S.restartState.handsOver ? 'default' : 'now');
+    const restart = async (mode, leave = []) => {
+      r.querySelector('.lr-ask')?.remove();
+      const result = await commit(r, sv, () => S.restart(mode, leave));
+      back(result);
+      if (!result.losing?.length) return;
+      const ask = h('div', 'lr-ask');
+      const parts = result.losing.map(part => part.part);
+      const no = h('button', 'btn quiet press', 'Cancel');
+      const yes = h('button', 'btn primary press', 'Restart without ' + (parts.length === 1 ? parts[0] : 'these parts'));
+      no.type = yes.type = 'button';
+      no.addEventListener('click', () => { ask.remove(); r.querySelector('.lr-why')?.remove(); sv.set('idle'); });
+      yes.addEventListener('click', () => restart(mode, parts));
+      ask.append(...result.losing.map(part => h('span', '', part.part + ': ' + part.reason)), no, yes);
+      r.append(ask);
+      no.focus();
     };
-    now.addEventListener('click', () => askIfRunning(r, 'Restart now', () => commit(r, sv, startNow).then(back)));
-    idle.addEventListener('click', () => commit(r, sv, () => S.restart('wait')).then(back));
+    now.addEventListener('click', () => askIfRunning(r, 'Restart now', () => restart(S.restartState.handsOver ? 'default' : 'now')));
+    idle.addEventListener('click', () => restart('wait'));
     ctl.append(now, idle, run); out.push(r);
     return out;
   }
@@ -1153,20 +1300,25 @@
   clock(); setInterval(clock, 30000);
   S.onWeek(() => { if (!busy) { draw(); reopen(); } });
   /* an address names a part to open (other pages' doors: #data, #projects), and only a part this page has */
-  const HASH = { data: 'storage', storage: 'storage', projects: 'projects', mcp: 'mcp', modes: 'modes', mods: 'modes', 'splice-mods': 'modes', desktop: 'desktop', 'desktop-policy': 'desktop', 'claude-code-desktop-policy': 'desktop', harnesses: 'harnesses', 'desktop-harnesses': 'harnesses', limits: 'limits', alerts: 'limits', version: 'splice', splice: 'splice', reasoning: 'reasoning', stalls: 'watch', gates: 'gates', advanced: 'internals' };
+  const HASH = { sessions: 'cc', data: 'storage', storage: 'storage', projects: 'projects', mcp: 'mcp', modes: 'modes', mods: 'modes', 'splice-mods': 'modes', desktop: 'desktop', 'desktop-policy': 'desktop', 'claude-code-desktop-policy': 'desktop', harnesses: 'harnesses', 'desktop-harnesses': 'harnesses', limits: 'limits', alerts: 'limits', version: 'splice', splice: 'splice', reasoning: 'reasoning', stalls: 'watch', gates: 'gates', advanced: 'internals' };
   let hashDone = false;
   const openFromHash = () => {
     if (hashDone) return; hashDone = true;
     const k = decodeURIComponent(location.hash.slice(1));
     if (Object.hasOwn(HASH, k)) open(HASH[k]);
   };
+  document.addEventListener('click', event => {
+    if (!event.target.closest('#configOff a')) return;
+    event.preventDefault();
+    open('splice');
+  });
   let reading = false;
   const readNow = async () => {
     if (reading || busy || typing() || document.hidden || document.body.classList.contains('locked')) return;
     reading = true;
     try {
       const [ok] = await Promise.all([S.read(), DP.read(), DH.read()]);
-      if (ok) { draw(); reopen(); openFromHash(); } else $('#mcRunning').textContent = 'Not answering';
+      draw(); reopen(); if (ok) openFromHash();
     } finally { reading = false; }
   };
   SP.ready.then(readNow);

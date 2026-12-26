@@ -6,7 +6,6 @@
 package splice.app.head
 
 import io.ktor.http.HttpStatusCode
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
@@ -18,17 +17,20 @@ import splice.accounts.order.ACCOUNT_PINS_FILE
 import splice.accounts.order.AccountOrderStore
 import splice.accounts.order.AccountPinStore
 import splice.core.auth.SavedPins
-import splice.core.config.StatePaths
-import splice.core.retired.RetiredHead
-import splice.core.retired.RetiredHeads
+import splice.core.json.SpliceJson
 import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
 import splice.core.topology.TopologyWriteResult
-import splice.core.topology.TopologyWriterSource
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.http.JsonReply
+import splice.launch.install.WrapperBinSource
+import splice.launch.install.WrapperLinks
+import splice.storage.config.StatePaths
+import splice.storage.retired.RetiredHead
+import splice.storage.retired.RetiredHeads
+import splice.topology.TopologyWriterSource
 
 // why: the writer's own file-level refusals are filed under the file's name, and this phrase is its drift refusal.
 private const val TOPOLOGY_FILE_KEY = "splice.toml"
@@ -41,7 +43,7 @@ internal class HeadRemoval(
     private val facts: HeadRemovalFacts,
     private val log: LogSink,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val retired = RetiredHeads(statePaths.stateDir)
     private val links = WrapperLinks(wrapperBin, log)
 

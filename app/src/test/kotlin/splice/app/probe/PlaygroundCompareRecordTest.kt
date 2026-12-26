@@ -14,13 +14,12 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.provider.Wired
+import splice.auth.Wired
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
@@ -28,11 +27,11 @@ import splice.core.budget.BudgetAmounts
 import splice.core.budget.BudgetBlock
 import splice.core.perf.OutcomeTag
 import splice.core.perf.PerfKeys
-import splice.core.util.AsyncFileIo
-import splice.diagnostics.playground.PlaygroundBlocked
-import splice.diagnostics.playground.PlaygroundResult
+import splice.diagnostics.probe.UpstreamPlaygroundProbe
+import splice.diagnostics.testing.PlaygroundFixture
 import splice.head.usage.CompareAnswer
 import splice.head.usage.CompareSends
+import splice.storage.io.AsyncFileIo
 import java.nio.file.Path
 import java.time.Instant
 
@@ -67,7 +66,7 @@ class PlaygroundCompareRecordTest {
             sseClient(sse(completed())).use { client ->
                 val sent = UpstreamPlaygroundProbe(fixture.second, client)
                     .run(playgroundHead("claudex"), "synthetic prompt", null)
-                assertTrue(sent is PlaygroundResult, sent.toString())
+                assertTrue(PlaygroundFixture.sent(sent), sent.toString())
             }
             val row = rowsOf(fixture.first).single()
             assertEquals(1L, row.fields[PerfKeys.COMPARE])
@@ -85,7 +84,7 @@ class PlaygroundCompareRecordTest {
         val sent = sseClient(sse(completed())).use { client ->
             UpstreamPlaygroundProbe(fixture.second, client).run(playgroundHead("claudex"), "synthetic prompt", null)
         }
-        val reply = assertInstanceOf(PlaygroundResult::class.java, sent)
+        val reply = PlaygroundFixture.reply(sent)
         val named = reply.request.jsonObject["turn_id"]?.jsonPrimitive?.content
         val row = rowsOf(fixture.first).single()
         assertNotNull(named)
@@ -132,7 +131,7 @@ class PlaygroundCompareRecordTest {
         HttpClient(MockEngine { error("a refused send never reaches the upstream") }).use { client ->
             val probe = UpstreamPlaygroundProbe(registry, client)
             val outcome = probe.run(playgroundHead("claudex"), "synthetic prompt", null)
-            assertEquals(PlaygroundBlocked("claudex", block.message, spent), outcome)
+            assertEquals(PlaygroundFixture.blocked("claudex", block.message, spent), outcome)
         }
         fixture.first.head.stop()
     }

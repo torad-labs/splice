@@ -37,7 +37,7 @@ internal class TurnUsageStamp(
     }
 
     suspend fun stampSuccess(drive: TurnDrive, success: TurnOutcome.Success) = withContext(NonCancellable) {
-        drive.speed = success.usage.speed ?: drive.speed
+        success.usage.speed?.let(drive::recordSpeed)
         if (!drive.claimUsageStamp()) return@withContext
         // The posting drive owns its raw rounds, even when a durable script claim returns a local step.
         val raw = drive.rawRoundUsage()
@@ -60,9 +60,10 @@ internal class TurnUsageStamp(
         }
     }
 
-    /** A cancellation has no aggregate outcome. Stamp the returned raw-post prefix and nothing from
-     *  the interrupted post; [claimUsageStamp] makes repeated stream/collect/disconnect cleanup safe. */
-    suspend fun stampKnownOnCancellation(drive: TurnDrive) = withContext(NonCancellable) {
+    /** A turn that ended before its finish (an ending, a connection that threw, a cancellation) has no aggregate
+     *  outcome. Stamp the returned raw-post prefix and nothing from the interrupted post; [claimUsageStamp] makes
+     *  repeated cleanup safe. */
+    suspend fun stampKnown(drive: TurnDrive) = withContext(NonCancellable) {
         val known = drive.rawRoundUsage() ?: return@withContext
         if (!drive.claimUsageStamp()) return@withContext
         setKnownCounters(drive, known)

@@ -17,6 +17,8 @@ import splice.core.client.SPLICE_CLIENT_HEADER
 import splice.core.topology.ServerClient
 import splice.core.topology.ServerConfig
 import splice.core.topology.ServerLimits
+import splice.server.relay.ChatServer
+import splice.server.relay.HeadUpstreams
 import java.net.http.HttpResponse
 import java.nio.file.Path
 
@@ -62,9 +64,10 @@ internal class ServerAliasClientTest {
         assertEquals("/v1/chat/completions", box.asked.single().path)
         val listed = rig.ask("/v1/models", key)
         assertEquals(200, listed.statusCode(), listed.body())
-        assertEquals(BOX_MODELS, listed.body())
+        val rows = Json.parseToJsonElement(listed.body()).jsonObject.getValue("data").jsonArray
+        assertEquals(catalogRows, rows.map { it.jsonObject })
         val looked = rig.ask("/v1/models/team-model", key)
-        assertEquals(Json.parseToJsonElement(TEAM_MODEL), Json.parseToJsonElement(looked.body()))
+        assertEquals(Json.parseToJsonElement(CATALOG_MODEL), Json.parseToJsonElement(looked.body()))
     }
 
     @Test
@@ -236,10 +239,10 @@ internal class ServerAliasClientTest {
     fun `an alias that stands for the door reaches the team's door, not a command`() {
         val rig = serve { it.copy(aliases = mapOf("/v1" to "door")) }
         val key = rig.keyFor("ola@example.com")
-        // The rig opens no gateway, so the door answers that it is shut: the path reached the door.
+        // The rig's gateway is the catalog's stand-in, which serves no turn and says so: the path reached the door.
         val turn = rig.ask("/v1/messages", key, TURN, listOf("anthropic-version" to "1"))
         assertEquals(404, turn.statusCode(), turn.body())
-        assertTrue("door is not open" in turn.body(), turn.body())
+        assertTrue(NO_TEAM_DOOR in turn.body(), turn.body())
         assertTrue(box.asked.isEmpty())
     }
 }

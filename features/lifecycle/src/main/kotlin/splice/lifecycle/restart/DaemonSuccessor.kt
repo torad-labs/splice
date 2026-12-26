@@ -3,11 +3,14 @@ package splice.lifecycle.restart
 
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
-import splice.core.util.FileTightening
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.storage.io.FileTightening
+import splice.storage.io.SecureFile
+import splice.storage.process.ProcessContext
+import splice.storage.process.ProcessRunner
+import splice.storage.process.SpawnRequest
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -45,12 +48,14 @@ public class DetachedDaemonSuccessor(
             val _ = Cancellables.runCatchingBestEffort {
                 if (!Files.exists(bootLog)) SecureFile.createNew0600(bootLog, ByteArray(0))
             }
-            val builder = ProcessBuilder(command(jar))
-                .directory(install.home.toFile())
-                .redirectOutput(ProcessBuilder.Redirect.appendTo(bootLog.toFile()))
-                .redirectErrorStream(true)
-            builder.environment().putAll(selectors(jar))
-            val _ = builder.start()
+            val _ = ProcessRunner().spawn(
+                SpawnRequest(
+                    command = command(jar),
+                    context = ProcessContext(install.home, selectors(jar)),
+                    output = ProcessBuilder.Redirect.appendTo(bootLog.toFile()),
+                    error = null,
+                ),
+            )
             // Tightened once the start has opened it, so a boot log the append had to create itself (the create above
             // failed) is held too; the successor writes nothing until this daemon has exited. One that cannot be held
             // is said, never dropped.
@@ -66,6 +71,8 @@ public class DetachedDaemonSuccessor(
         )
     }
 
+    /** The successor runs on this daemon's own Java: the one the launcher chose need not be on PATH, and one that is
+     *  there may be too old for splice or only macOS's stub. */
     internal fun command(jar: Path): List<String> = listOf(
         "sh",
         "-c",
@@ -73,6 +80,7 @@ public class DetachedDaemonSuccessor(
         "sh",
         parentPid.toString(),
         jar.toString(),
+        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
     )
 
     internal fun selectors(jar: Path): Map<String, String> = buildMap {
@@ -109,7 +117,7 @@ public class DetachedDaemonSuccessor(
 private const val WAIT_FOR_EXIT =
     "while kill -0 \"\$1\" 2>/dev/null; do " +
         "case \$(ps -o stat= -p \"\$1\" 2>/dev/null) in *Z*) break;; esac; " +
-        "sleep 0.25; done; exec java -jar \"\$2\" restart --now"
+        "sleep 0.25; done; exec \"\$3\" -jar \"\$2\" restart --now"
 
 /** The install the successor starts in: this daemon's home, config, state directory and bound control port. They
  *  select one install together, so the successor reads them as one answer. */

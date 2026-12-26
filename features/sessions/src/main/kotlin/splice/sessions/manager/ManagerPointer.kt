@@ -4,10 +4,10 @@ package splice.sessions.manager
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -27,7 +27,7 @@ public data class ManagerPointer(
 /** manager.json beside the daemon's other state. */
 public class ManagerPointerStore(stateDir: Path) {
     private val file: Path = stateDir.resolve(MANAGER_FILE)
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** The pointer, or null when none was written. One that does not parse reads as none: the session it named is
      *  still found by its folder and its transcripts (ManagerLookup), and the next write replaces the file whole. */

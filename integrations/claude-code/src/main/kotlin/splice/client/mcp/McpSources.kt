@@ -2,8 +2,8 @@
 // file, McpGlobalRead (splice.app) read exactly one file, `<home>/.claude.json`'s top-level
 // `mcpServers` — kind GLOBAL, one home. Measured on a development box (2026-09-18, confirmed here):
 // the operator has 15 `~/.claude*` roots — Claude Code relocates `.claude.json`
-// itself under CLAUDE_CONFIG_DIR, so `~/.claude-bonsai/.claude.json`, `~/.claude-claude-grok/
-// .claude.json`, … are real, independent files, never symlinks — plus PROJECT overrides nested
+// itself under CLAUDE_CONFIG_DIR, so `~/.claude-<suffix>/.claude.json` files
+// are real, independent files, never symlinks — plus PROJECT overrides nested
 // inside every one of those files (`projects.<path>.mcpServers`), REPO manifests the operator's own
 // repos carry (`.mcp.json`), and two plugin-owned kinds neither reader ever opened: a plugin's own
 // `.mcp.json` and the inline `mcpServers` some plugins declare in `plugin.json`. This is LAW 24 in
@@ -26,48 +26,15 @@
 // decides what that visibility is worth per kind (migrated / excluded-with-a-reason / pending).
 package splice.client.mcp
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.client.JsonStateReads
 import splice.client.Keys
+import splice.core.json.SpliceJson
+import splice.core.mcp.McpRegistration
+import splice.core.mcp.McpSourceKind
 import splice.core.util.LogSink
 import java.nio.file.Path
-
-/** The five structurally different places an MCP server can be declared on this box. */
-public enum class McpSourceKind {
-    GLOBAL, PROJECT, REPO, PLUGIN_MCP_JSON, PLUGIN_INLINE,
-}
-
-/** One server NAME found in one FILE — the unit the census counts (the ledger's "139
- *  registrations" against "28 distinct servers": the same name legitimately repeats across kinds
- *  and files). [scope] is the project directory for PROJECT/REPO, the plugin's own directory for
- *  PLUGIN_*, null for GLOBAL. */
-public data class McpRegistration(
-    val kind: McpSourceKind,
-    val name: String,
-    val sourceFile: Path,
-    val scope: Path?,
-    val entry: JsonObject,
-)
-
-/** What one kind's reader looked at — [rootsScanned] is never empty by construction for a reader
- *  that was WIRED, so an empty one here is the wiring bug the row's mutation test proves: "was
- *  never given anywhere to look", never confused with [filesScanned] finding nothing there (a
- *  legitimate, silent zero — LAW [2026-09-18] EVERY INSTRUMENT DISTINGUISHES PASSED, FAILED AND
- *  DID NOT RUN). */
-public data class McpSourceScan(
-    val kind: McpSourceKind,
-    val rootsScanned: List<Path>,
-    val filesScanned: List<Path>,
-    val registrations: List<McpRegistration>,
-)
-
-/** Reads one kind, once, never cached (matching McpGlobalRead's own tolerant-global-read ethos: an
- *  edit to the operator's files is visible on the next census). */
-public fun interface McpSourceReader {
-    public operator fun invoke(): McpSourceScan
-}
 
 // Shared across the reader files below (ClaudeHomes.kt, McpRepoReader.kt, McpPluginReaders.kt) —
 // internal, not private, and declared ONCE here so no two files can drift on the same name
@@ -91,7 +58,7 @@ private val EMPTY_SERVERS = JsonObject(emptyMap())
  *  materializer's own global read — a corrupt file the operator has not touched never breaks the
  *  census) and self-contained (no cross-module type leaks through a reader's public ctor). */
 internal class SourceJson {
-    private val jsonReads = JsonStateReads(Json { ignoreUnknownKeys = true }, LogSink { })
+    private val jsonReads = JsonStateReads(SpliceJson.ignoreUnknown, LogSink { })
 
     fun mcpServers(file: Path): JsonObject = jsonReads.tolerant(file)[Keys.MCP_SERVERS] as? JsonObject ?: EMPTY_SERVERS
 

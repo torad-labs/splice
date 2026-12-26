@@ -1,10 +1,10 @@
 // NEW: V4-444 — bounded positioned tail reads and immutable per-file activity snapshots.
 package splice.client.transcript
 
-import splice.core.util.FileIdentity
-import splice.core.util.FileStat
-import splice.sessions.transcript.TranscriptMessage
-import splice.sessions.transcript.TranscriptRole
+import splice.core.session.transcript.TranscriptMessage
+import splice.core.session.transcript.TranscriptRole
+import splice.storage.io.FileIdentity
+import splice.storage.io.FileStat
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 

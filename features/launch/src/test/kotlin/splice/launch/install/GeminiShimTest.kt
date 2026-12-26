@@ -7,9 +7,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.client.wrap.WrapStateStore
 import splice.client.wrap.WrappedHead
-import splice.core.config.InstallPaths
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
+import splice.storage.config.InstallPaths
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -98,7 +98,7 @@ class GeminiShimTest {
                 }.start()
             assertEquals("", child.inputStream.bufferedReader().readText())
             assertEquals(0, child.waitFor())
-            val expected = if (installed) listOf("--acp") + words else words
+            val expected = if (installed) listOf("--agy") + words else words
             assertEquals(expected, Files.readAllLines(home.resolve("argv")))
             assertEquals("test-door", Files.readString(home.resolve("credential")))
         }

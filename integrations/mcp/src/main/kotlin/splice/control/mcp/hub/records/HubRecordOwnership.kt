@@ -98,13 +98,6 @@ internal class HubRecordOwnership(private val files: HubRecordFiles) {
                 claim(current) == claim(record.body)
         } == true
 
-    fun currentLaunchExit(record: HubHolderRecord): Boolean =
-        files.read(record.path)?.let { current ->
-            JsonScalars.str(current, HubFields.STATE) == HOLDER_EXITED &&
-                JsonScalars.long(current, HOLDER_EXIT_CONFIRMED_AT) != null &&
-                launch(current) == launch(record.body)
-        } == true
-
     private fun owner(body: JsonObject): HubHolderOwner? = launch(body)?.let { launch ->
         JsonScalars.long(body, HubFields.CHILD_PID)?.let { child ->
             HubHolderOwner(

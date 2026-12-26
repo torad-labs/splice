@@ -18,9 +18,6 @@ package splice.control.mcp
 
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.serialization.json.JsonObject
-import splice.client.mcp.McpInventory
-import splice.client.mcp.McpServerInput
-import splice.client.mcp.McpSharing
 import splice.control.mcp.catalog.McpSearchCatalogs
 import splice.control.mcp.compact.McpCompactHost
 import splice.control.mcp.hosted.McpPostHandler
@@ -28,6 +25,10 @@ import splice.control.mcp.hosted.McpSweeper
 import splice.control.mcp.hub.McpHubCalls
 import splice.control.mcp.inprocess.InProcessMcp
 import splice.control.mcp.inprocess.InProcessMcpHost
+import splice.core.mcp.McpInventory
+import splice.core.mcp.McpServerInput
+import splice.core.mcp.McpSharing
+import splice.core.turn.ActiveToolSurface
 import splice.core.util.LogSink
 
 internal const val RPC_SERVER_ERROR = -32000
@@ -37,7 +38,12 @@ public data class McpReply(val status: Int, val body: String?, val sessionId: St
 
 /** What a client's entry names about the client: the [head] it is on and who it is ([caller], a mode's word for its
  *  caller), each null where the entry says nothing. Only a server the daemon answers itself is told the caller. */
-public data class McpEntryNames(val head: String? = null, val caller: String? = null)
+public data class McpEntryNames(
+    val head: String? = null,
+    val caller: String? = null,
+    /** Local authorization only; never forwarded to the tool server. */
+    val activeSurface: ActiveToolSurface? = null,
+)
 
 /** Reads the operator's global `mcpServers` object as it is on disk NOW; a seam for tests and for
  *  keeping ~/.claude.json parsing where it already lives (the app wires a tolerant read). */
@@ -61,14 +67,12 @@ public class McpHost(
     /** MCP hub steps 3 and 4: the daemon half the hub front calls (resolve, start, listing); null when the daemon
      *  serves no front. Its per-session holders are stopped by this host's sweep once their session ends. */
     public val hub: McpHubCalls? = null,
+    /** Owned modes answer here without starting a child process. */
+    private val inProcess: InProcessMcp? = null,
 ) {
+    internal val policyResolver: McpPolicyLookup? get() = config.runtime.policyResolver
+    internal val requestTimeout: McpRequestBudget get() = config.requestTimeout
     private val codec = JsonRpcCodec()
-
-    /** The servers the daemon answers itself (a mode whose kind is mcp), assigned by the daemon before routes serve
-     *  requests; null answers none. A name one of them holds for the asking client is answered here, and is never
-     *  started, listed or reaped as a process is. */
-    @Volatile
-    public var inProcess: InProcessMcp? = null
 
     // V4-147: the default launcher is built HERE because containment reports in words, and the log
     // sink is a constructor argument — a default argument could not have named it.
@@ -121,8 +125,8 @@ public class McpHost(
         body: String,
         protocolVersion: String? = null,
         entry: McpEntryNames = McpEntryNames(),
-    ): McpReply = own()?.post(name, sessionId, body, entry.head, entry.caller)
-        ?: posts.post(name, sessionId, body, protocolVersion, entry.head)
+    ): McpReply = own(entry.activeSurface)?.post(name, sessionId, body, entry.head, entry.caller)
+        ?: posts.post(name, sessionId, body, protocolVersion, entry)
 
     internal fun requiresUtf8(name: String, entry: McpEntryNames): Boolean =
         inProcess?.server(name, entry.head, entry.caller)?.requiresUtf8 == true
@@ -134,7 +138,8 @@ public class McpHost(
         own()?.answers(name, head, caller) == true
 
     /** The protocol side of [inProcess] as it stands now: it keeps nothing between requests. */
-    private fun own(): InProcessMcpHost? = inProcess?.let { InProcessMcpHost(it) }
+    private fun own(surface: ActiveToolSurface? = null): InProcessMcpHost? =
+        inProcess?.let { InProcessMcpHost(surface, it) }
 
     /** GET and DELETE validate the same server-negotiated protocol as POST, including adopted sessions. */
     public fun protocolAccepted(name: String, sessionId: String?, protocolVersion: String?): Boolean =
@@ -166,7 +171,7 @@ public class McpHost(
     /** DELETE: the client is done with this session. */
     public fun endSession(name: String, sessionId: String?): Boolean {
         val session = sessions.end(name, sessionId) ?: return false
-        servers.get(name)?.failPending("session ended", session.id)
+        servers.get(name)?.endSession(session.id)
         return true
     }
 

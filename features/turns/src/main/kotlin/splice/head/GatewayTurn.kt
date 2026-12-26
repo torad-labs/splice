@@ -7,8 +7,10 @@ package splice.head
 import io.ktor.http.HttpHeaders
 import io.ktor.server.application.ApplicationCall
 import io.ktor.util.AttributeKey
+import kotlinx.serialization.json.JsonObject
 import splice.core.model.ClientWindow
 import splice.head.hold.ClientWallHeader
+import splice.head.port.ProjectWitness
 import splice.head.turn.ClientPace
 import splice.head.wire.NATIVE_CLIENT_PING_MS
 
@@ -24,22 +26,14 @@ import splice.head.wire.NATIVE_CLIENT_PING_MS
  *  [withheldHeaders] are the lowercase names of the caller's headers the gateway found carrying one of its own keys: a
  *  provider's `forward_headers` may name them, and they must never ride upstream with a key in them.
  *
- *  [asked] is the model Claude Code named, which [body] no longer says once it asks for the provider's own id; the live
- *  route's turn names it (reply-stream). Null where the gateway was not told.
- *
- *  [requestWindow] is the window the gateway read off THIS request — Claude Desktop's app mode, where the door has
- *  already weighed the request's beta and model against the windows splice.toml's `[desktop]` states. It outranks
- *  what the request's beta alone would say (ClientWindowWitness), which is the client's own million, not this
- *  install's. A bound describes the largest window the gateway's client might use, not a stated divisor;
- *  null means the gateway did not interpret the request's window. */
+ *  [read] is what the gateway read of the request to route it. */
 public class GatewayTurn(
     public val body: ByteArray,
     public val door: String,
     public val clientWindow: Long?,
     public val listener: ListenerSays = ListenerSays(),
     public val withheldHeaders: Set<String> = emptySet(),
-    public val asked: String? = null,
-    public val requestWindow: ClientWindow? = null,
+    public val read: GatewayRead = GatewayRead(),
 ) {
     /** [body] as a bounded read of it, the same answer a head's own read of a call's body gives: the body, or the cap
      *  it exceeded. */
@@ -50,6 +44,27 @@ public class GatewayTurn(
             BodyRead.Received(ReceivedBody(body.decodeToString(), body.size))
         }
 }
+
+/** What the gateway read of a request to route it.
+ *
+ *  [asked] is the model Claude Code named, which the turn's body no longer says once it asks for the provider's own
+ *  id; the live route's turn names it (reply-stream). Null where the gateway was not told.
+ *
+ *  [window] is the window the gateway read off THIS request — Claude Desktop's app mode, where the door has
+ *  already weighed the request's beta and model against the windows splice.toml's `[desktop]` states. It outranks
+ *  what the request's beta alone would say (ClientWindowWitness), which is the client's own million, not this
+ *  install's. A bound describes the largest window the gateway's client might use, not a stated divisor;
+ *  null means the gateway did not interpret the request's window.
+ *
+ *  [request] is the turn's body as the JSON object it was written from. The head decodes that object rather than
+ *  parsing the same bytes again, which kept a second copy of every history string alive for the whole turn. Null
+ *  where the gateway handed bytes alone. */
+public data class GatewayRead(
+    val asked: String? = null,
+    val window: ClientWindow? = null,
+    val request: JsonObject? = null,
+    val project: ProjectWitness? = null,
+)
 
 /** What the authenticated listener in front of the gateway says of a turn: the server its person prefers, the id it named
  *  the turn by, the notice it sends in place of the turn, [keepaliveMs], how often it asks a streamed turn's client

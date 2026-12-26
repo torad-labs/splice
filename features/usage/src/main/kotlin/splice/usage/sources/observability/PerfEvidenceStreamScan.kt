@@ -1,0 +1,72 @@
+package splice.usage.sources.observability
+
+import splice.core.perf.observation.PerfIssue
+import splice.core.perf.observation.PerfObservation
+import splice.usage.perf.history.PerfEvidenceQuery
+import splice.usage.perf.history.PerfObservationConsumer
+import splice.usage.perf.history.PerfPartitionedObservationConsumer
+import splice.usage.perf.history.PerfRequestPartitions
+import splice.usage.sources.PerfLineReader
+import splice.usage.sources.observability.cursor.PERF_CURSOR_MAX_LINE_BYTES
+import splice.usage.sources.observability.cursor.PerfReadIssue
+import splice.usage.sources.observability.cursor.PerfReadRefusal
+
+/** Reads an opened population once per partition. Dedup/conflicts precede event-time filtering. */
+internal class PerfEvidenceStreamScan(
+    private val query: PerfEvidenceQuery,
+    private val population: PerfEvidencePopulation,
+    private val consumer: PerfObservationConsumer,
+) {
+    val issues = ArrayList<PerfIssue>()
+    var scannedRows = 0L
+        private set
+    val partitions = if (consumer is PerfPartitionedObservationConsumer) PerfRequestPartitions.COUNT else 1
+    private var partition = 0
+
+    fun scan(seen: PerfEvidenceDedup, selectedPartition: Int = 0) {
+        partition = selectedPartition
+        population.segments.forEach { read(it, seen) }
+        (consumer as? PerfPartitionedObservationConsumer)?.partitionFinished()
+    }
+
+    private fun read(segment: PerfEvidenceSegment, seen: PerfEvidenceDedup) {
+        val reader = PerfLineReader(segment.channel, 0L, segment.end, PERF_CURSOR_MAX_LINE_BYTES)
+        var raw = reader.next()
+        while (raw != null) {
+            population.work.charge(raw.toByteArray(Charsets.UTF_8).size.toLong())
+            if (reader.terminated) record(raw, segment.head, seen) else issue("evidence_uncommitted_tail")
+            raw = reader.next()
+        }
+    }
+
+    private fun record(raw: String, head: String, seen: PerfEvidenceDedup) {
+        scannedRows++
+        val value = PerfEvidenceCodec.decode(raw)
+        if (value == null || value.scope.head != head) {
+            issue("evidence_malformed")
+            return
+        }
+        when (seen.add(PerfEvidenceCodec.identity(value), PerfEvidenceCodec.fingerprint(value))) {
+            PerfEvidenceDuplicate.CONFLICT -> issue("evidence_duplicate_conflict")
+            PerfEvidenceDuplicate.SAME -> Unit
+            PerfEvidenceDuplicate.NEW -> if (selected(value) && !consumer.accept(value)) {
+                throw PerfReadRefusal(PerfReadIssue.EVIDENCE_CONSUMER_LIMIT)
+            }
+        }
+    }
+
+    private fun selected(value: PerfObservation): Boolean =
+        (partitions == 1 || PerfRequestPartitions.matches(value, partition)) && PerfEvidenceCodec.matches(value, query)
+
+    fun issue(code: String) {
+        val at = issues.indexOfFirst { it.code == code }
+        if (at >= 0 && partition == 0) {
+            issues[at] = issues[at].copy(count = issues[at].count + 1)
+        } else if (at < 0 && issues.size < MAX_STREAM_ISSUES) {
+            issues += PerfIssue(code, EVIDENCE_SOURCE)
+        }
+    }
+}
+
+// Keep sixty-four distinct streaming issue codes while repeated failures increment their existing counters.
+private const val MAX_STREAM_ISSUES = 64

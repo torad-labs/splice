@@ -3,15 +3,15 @@ package splice.provider.muse
 
 import kotlinx.serialization.json.JsonObject
 import splice.core.auth.AuthDescription
-import splice.core.auth.CredentialFileIdentity
 import splice.core.auth.CredentialKey
 import splice.core.auth.Credentials
-import splice.core.auth.InvalidGrantLatch
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.storage.auth.CredentialFileIdentity
+import splice.storage.auth.InvalidGrantLatch
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialFileEvidenceReader
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialPresence
 import splice.upstream.credentials.CredentialText
@@ -55,7 +55,8 @@ internal class MuseCredentialStore(
     fun describe(holds: MuseMintHolds, poll: MusePollBackoff, invalidAccountLatch: InvalidGrantLatch): AuthDescription {
         val snapshot = read()
         return AuthDescription(
-            present = snapshot?.apiKey != null,
+            // An account token alone is a login too: the next lookup mints its key.
+            present = snapshot != null && (snapshot.apiKey != null || snapshot.accessToken != null),
             kind = "muse-oauth",
             fields = buildMap {
                 put("login", "device")

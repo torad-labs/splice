@@ -9,18 +9,17 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.client.mcp.McpLaunchPlan
 import splice.client.mcp.McpLaunchPlanner
-import splice.client.mcp.McpPlan
 import splice.client.mcp.McpPlanScope
-import splice.client.mcp.McpServerInput
-import splice.client.mcp.TempleMcpEntry
-import splice.core.config.StatePaths
-import splice.core.config.UserHome
-import splice.core.mcp.McpUserRegistry
+import splice.client.mcp.McpServiceRegistry
+import splice.core.mcp.McpPlan
+import splice.core.mcp.McpServerInput
 import splice.core.util.JsonScalars
-import splice.core.util.PathProbe
 import splice.sessions.registry.ProcessEnvironment
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionSource
+import splice.storage.config.StatePaths
+import splice.storage.io.PathProbe
+import splice.storage.mcp.McpUserRegistry
 import java.nio.file.Path
 
 /** One launch the plan covers: the config home a session runs under and the folder it started in. */
@@ -50,14 +49,16 @@ internal class McpLaunchFolders(
     private val sessions: SessionSource?,
     /** Classes every planned server, whatever its source, beside its scope; null leaves the plans unclassed. */
     private val classes: McpServerClasses? = null,
-    statePaths: StatePaths = StatePaths(),
+    statePaths: StatePaths,
     private val planner: McpLaunchPlanner = McpLaunchPlanner(
-        UserHome.dir(),
-        temple = TempleMcpEntry(UserHome.dir(), paths = statePaths),
+        statePaths.homeDir,
+        services = McpServiceRegistry(statePaths.homeDir, statePaths.envReader, statePaths),
         registry = McpUserRegistry(statePaths),
     ),
     private val environment: ProcessEnvironment = ProcessEnvironment(),
 ) {
+    private val vanilla = statePaths.claudeDir
+
     /** The plan scope each census row kind is declared under: Claude Code calls a project record's servers local and
      *  a repo .mcp.json's project. */
     private val plannedAs = mapOf(
@@ -119,7 +120,6 @@ internal class McpLaunchFolders(
 
     /** Every launch with the number of sessions it covers, ordered by folder then config home. */
     fun read(): List<CountedPlan> {
-        val vanilla = UserHome.claudeDir()
         val launches = sessions?.read().orEmpty()
             .filter { it.availability != SessionAvailability.GONE }
             .mapNotNull { record ->
@@ -139,7 +139,7 @@ internal class McpLaunchFolders(
         val json = plan.json()
         val decided = classes?.plan(
             plan.servers.map { server ->
-                splice.client.mcp.McpServerInput(server.name, server.entry, server.provenance)
+                splice.core.mcp.McpServerInput(server.name, server.entry, server.provenance)
             },
         ) ?: return json
         val servers = (json[SERVERS_KEY] as? JsonArray).orEmpty().map { server ->

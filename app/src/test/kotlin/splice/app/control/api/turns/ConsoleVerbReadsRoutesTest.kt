@@ -38,12 +38,9 @@ import splice.app.control.ManagedHead
 import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
 import splice.app.control.controlServerFor
-import splice.app.sources.PerfRowsFileSource
+import splice.app.control.fixture
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.head.Head
 import splice.core.head.HeadHealth
 import splice.core.testing.TestPorts
@@ -57,9 +54,13 @@ import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
 import splice.head.wire.WireTap
 import splice.head.wire.WireTaps
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.RateLimitView
 import splice.usage.quota.UsageView
+import splice.usage.testing.PerfRowsFixture
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -170,7 +171,7 @@ class ConsoleVerbReadsRoutesTest {
 
         val unknown = req { get("$url/api/heads/nope/trace") { auth() } }
         assertEquals(HttpStatusCode.BadRequest, unknown.status)
-        control.ports.wires = WireTaps()
+        control.fixture.wires = WireTaps()
         val off = req { get("$url/api/heads/$HEAD_KEY/wire") { auth() } }
         assertEquals(HttpStatusCode.Conflict, off.status)
         assertTrue(off.bodyAsText().contains("wire tap is off for head $HEAD_KEY"), off.bodyAsText())
@@ -179,8 +180,8 @@ class ConsoleVerbReadsRoutesTest {
     @Test
     fun `an unwired port answers a named 503, never an empty payload`() = runBlocking {
         awaitPort()
-        control.ports.traceDir = null
-        control.ports.wires = null
+        control.fixture.traceDir = null
+        control.fixture.wires = null
         reads.forEach { read ->
             val response = req { get(read) { auth() } }
             assertEquals(HttpStatusCode.ServiceUnavailable, response.status, read)
@@ -193,10 +194,10 @@ class ConsoleVerbReadsRoutesTest {
     /** The three ports, as ConsoleWiring.wireVerbReads assigns them: a provider that needs no network
      *  (the client's own login publishes no list), an empty trace dir, and a tap holding two bodies. */
     private fun wireAll() {
-        control.ports.traceDir = traceDir
+        control.fixture.traceDir = traceDir
         val tap = WireTap(keep = 4)
         listOf("""{"n":0}""", """{"n":1}""").forEach { tap.record(meta(), it, null) }
-        control.ports.wires = WireTaps().apply { put(HEAD_KEY, tap) }
+        control.fixture.wires = WireTaps().apply { put(HEAD_KEY, tap) }
     }
 
     private fun meta() = TurnMeta(
@@ -240,7 +241,7 @@ class ConsoleVerbReadsRoutesTest {
                 override fun tail(lines: Int): String = ""
                 override fun path(): String = ""
             },
-            perfRows = PerfRowsFileSource(perfFile),
+            perfRows = PerfRowsFixture.open(perfFile),
         ),
         usageWarning = UsageWarningSource { UsageWarning(warnPct = 80, warnTokens5h = 0) },
     )

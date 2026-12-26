@@ -16,9 +16,11 @@ import splice.core.util.Cancellables
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
 import splice.upstream.codemode.NativeCodeModeOptions
+import splice.upstream.codemode.NativeCodeModeTiming
 import splice.upstream.failure.CODE_MODE_RUNTIME_REPLACED_ERROR
 import splice.upstream.failure.CODE_MODE_SESSION_CLOSED_ERROR
 import splice.upstream.failure.CodeModeToolException
+import java.time.Duration
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -84,6 +86,69 @@ class NativeCodeModeRecoveryTest {
             assertTrue(stillFailed.exceptionOrNull() is CodeModeToolException)
             assertEquals("cell belongs to a stale code-mode host generation", stillFailed.exceptionOrNull()?.message)
             assertEquals("undefined\nundefined\nnew module", (fresh.advance() as CodeModeStep.Completed).output)
+        }
+    }
+
+    @Test
+    fun `an id that nobody gave out names no cell, until the host was replaced`() = nativeProcessTest {
+        val process = AtomicReference<Process>()
+        NativeCodeModeRuntime(spawn = WorkerSpawn { builder -> builder.start().also(process::set) }).use { runtime ->
+            val unknown = runtime.controlNativeSession("session", "no-such-cell")
+            val hostTime = NativeCodeModeTiming(Duration.ZERO, Duration.ZERO)
+            val missing = CodeModeStep.Completed("", error = "exec cell no-such-cell not found", timing = hostTime)
+            assertEquals(missing, unknown.observe(1))
+            assertEquals(missing, unknown.terminate())
+
+            process.get().destroyForcibly().waitFor()
+            val replaced = Cancellables.runCatchingBestEffort { unknown.observe(1) }
+            assertEquals(CODE_MODE_RUNTIME_REPLACED_ERROR, replaced.exceptionOrNull()?.message)
+            val stale = Cancellables.runCatchingBestEffort { unknown.observe(1) }
+            assertEquals("cell belongs to a stale code-mode host generation", stale.exceptionOrNull()?.message)
+        }
+    }
+
+    @Test
+    fun `a finished cell is missing under the id the model was given, not the host's own`() = nativeProcessTest {
+        NativeCodeModeRuntime().use { runtime ->
+            val cell = runtime.startNativeSession(
+                "session",
+                "text('done');",
+                emptySet(),
+                emptyMap(),
+                NativeCodeModeOptions(),
+            )
+            assertEquals("done", (cell.observe(RECOVERY_WAIT_MS) as CodeModeStep.Completed).output)
+
+            val finished = runtime.controlNativeSession("session", cell.cellId)
+            val message = "exec cell ${cell.cellId} not found"
+            assertEquals(message, (finished.observe(1) as CodeModeStep.Completed).error)
+            assertEquals(message, (finished.terminate() as CodeModeStep.Completed).error)
+        }
+    }
+
+    @Test
+    fun `handles from a retired runtime cannot wait on or terminate a new execution`() = nativeProcessTest {
+        val oldId = NativeCodeModeRuntime().use { runtime ->
+            val cell = runtime.startSession("reopened", "text('prior');", emptySet())
+            assertEquals("prior", (cell.advance() as CodeModeStep.Completed).output)
+            (cell as splice.upstream.codemode.NativeCodeModeCell).cellId
+        }
+        NativeCodeModeRuntime().use { runtime ->
+            val live = runtime.startNativeSession(
+                "reopened",
+                "yield_control(); text('still-live');",
+                emptySet(),
+                emptyMap(),
+                NativeCodeModeOptions(),
+            )
+            assertTrue(live.advance() is CodeModeStep.Yielded)
+            assertNotEquals(oldId, live.cellId)
+            val stale = runtime.controlNativeSession("reopened", oldId)
+            val wait = Cancellables.runCatchingBestEffort { stale.observe(1) }
+            val stop = Cancellables.runCatchingBestEffort { stale.terminate() }
+            assertTrue(wait.exceptionOrNull() is CodeModeToolException)
+            assertTrue(stop.exceptionOrNull() is CodeModeToolException)
+            assertEquals("still-live", (live.advance() as CodeModeStep.Completed).output)
         }
     }
 

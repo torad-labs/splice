@@ -48,9 +48,9 @@ import splice.accounts.pool.HeadAccountPoolSource
 import splice.accounts.pool.SwitchRoute
 import splice.accounts.signin.HeadRestart
 import splice.app.ReadOnlyFolder
+import splice.auth.HeadAccountPools
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
-import splice.core.auth.CredentialFileIdentity
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.failure.AccountBlock
@@ -62,6 +62,7 @@ import splice.core.util.ElapsedClock
 import splice.core.util.LocalTimeText
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.storage.auth.CredentialFileIdentity
 import splice.upstream.credentials.AccountCredentialIdentitySource
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialEvidence
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialPresence

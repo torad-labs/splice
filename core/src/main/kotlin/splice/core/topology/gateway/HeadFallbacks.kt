@@ -21,11 +21,20 @@ public class HeadFallbacks(private val topology: Topology) {
     public fun providers(): Map<String, ProviderConfig> =
         topology.providers.mapValues { (key, provider) -> filled(key, provider) }
 
+    /** Boot and serving must select the same roster, including when a pool owns publication. */
+    public fun routes(): Map<String, GatewayProviderRoute> = topology.providers.mapValues { (key, provider) ->
+        GatewayProviderRoute(key, filled(key, provider), publishedOnly = key in topology.server.upstreams)
+    }
+
     /** [key]'s provider filled, or [provider] itself when no head runs it. */
     public fun filled(key: String, provider: ProviderConfig): ProviderConfig {
         val heads = topology.heads.values.filter { it.provider == key }
         if (heads.isEmpty()) return provider
         val prompt = prompt(provider, heads)
+        // Before separate stores the same-key listener owned capture for both routes. Its old
+        // opt-out and limits must survive an upgrade, but never supply defaults to sibling heads.
+        val sharedTrace = topology.heads[key]?.takeIf { it.provider == key }
+            ?.overrides.orEmpty().filterKeys { it in tracePolicyKeys }
         return provider.copy(
             contextWindow = provider.contextWindow ?: agreed(heads.mapNotNull { it.contextWindow }),
             modelSlots = provider.modelSlots.ifEmpty {
@@ -34,7 +43,7 @@ public class HeadFallbacks(private val topology: Topology) {
             systemPrompt = prompt.text,
             systemPromptFile = prompt.file,
             systemPromptMode = prompt.mode,
-            overrides = overrides(heads) + provider.overrides,
+            overrides = overrides(heads) + sharedTrace + provider.overrides,
         )
     }
 

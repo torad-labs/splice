@@ -14,6 +14,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -63,7 +65,7 @@ class OAuthLoginObserverTest {
             exchange = TokenExchange(
                 url = "http://127.0.0.1:${tokenServer.address.port}/token",
                 form = { code -> "code=$code" },
-                toAuthJson = { body -> body },
+                toAuthJson = { body -> AuthJsonResult.Credential(Json.parseToJsonElement(body).jsonObject) },
             ),
             authPath = tmp.resolve("auth.json"),
         )

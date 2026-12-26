@@ -2,7 +2,7 @@ package splice.usage.perf.objectives
 
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonObject
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.query.PerfQuery
 import splice.usage.perf.query.PerfQueryService
 
@@ -64,10 +64,12 @@ internal class AlertRuleEvaluation(private val query: PerfQueryService, private 
             return AlertMeasurements.measured(null, 0, JsonObject(emptyMap()), rule.windowMs, window.reason)
                 .copy(timing = AlertMeasurementTime(window, null))
         }
+        val from = requireNotNull(window.from)
+        val until = requireNotNull(window.until)
         val result = query.summary(
             PerfQuery(
-                requireNotNull(window.from),
-                requireNotNull(window.until),
+                from,
+                until,
                 context.cohort,
                 context.objective?.objective(),
                 source = when (window.basis) {
@@ -78,7 +80,7 @@ internal class AlertRuleEvaluation(private val query: PerfQueryService, private 
             ),
         )
         return try {
-            val measurement = AlertMeasurements.read(rule, result, now)
+            val measurement = AlertMeasurements.read(rule.copy(windowMs = until - from), result, now)
             val coverage = ObjectiveJson.codec.parseToJsonElement(measurement.coverage) as JsonObject
             val asOf = if (window.basis == "current_sink_snapshot") now else ObjectiveJson.long(coverage, "as_of_ms")
             measurement.copy(timing = AlertMeasurementTime(window, asOf))

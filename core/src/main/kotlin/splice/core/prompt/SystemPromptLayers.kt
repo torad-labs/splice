@@ -14,11 +14,14 @@
 // there at its point, the client's field and every earlier append alike. The result
 // is the list of layers the dialect seam applies one after another, so each append stays its own
 // trailing block and the client's cache breakpoints are never moved.
+//
+// THE HEAD'S STRIP KEY (`system_prompt_strip` / `system_prompt_strip_file`, 2026-12-15) rides FIRST, in front of
+// the head layer: it edits the client's field before any append lands, so a table can delete paragraphs AND keep an
+// append (its own or the shipped one), which one `system_prompt_mode` cannot say. A later replace still drops it.
 package splice.core.prompt
 
 import splice.core.config.UserHome
 import splice.core.topology.ProjectConfig
-import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 
@@ -34,8 +37,13 @@ public class SystemPromptLayers(
     projects: Map<String, ProjectConfig> = emptyMap(),
     headKey: String = "",
     home: String = UserHome.dir().toString(),
-    readFile: SystemPromptFileRead = SystemPromptFileRead { Files.readString(it) },
+    readFile: SystemPromptFileRead = SystemPromptFileRead {
+        throw IllegalStateException("a prompt file reader is required")
+    },
+    /** The head's strip key, applied before [head]'s layer (see the header); null when it sets none. */
+    strip: HeadSystemPrompt? = null,
 ) {
+    private val stripLayer: EffectiveSystemPrompt? = strip?.resolve()
     private val headLayer: EffectiveSystemPrompt? = head.resolve()
 
     /** Deepest first, so the first ancestor match is the deepest configured root (nested repos). */
@@ -52,7 +60,7 @@ public class SystemPromptLayers(
     public fun resolve(cwd: Path?): List<EffectiveSystemPrompt> {
         val dir = cwd?.normalize()
         val project = dir?.let { path -> roots.firstOrNull { path.startsWith(it.root) } }
-        val stack = listOfNotNull(headLayer, project?.project, project?.projectHead)
+        val stack = listOfNotNull(stripLayer, headLayer, project?.project, project?.projectHead)
         return stack.fold(emptyList()) { kept, layer ->
             if (layer.mode == SystemPromptMode.REPLACE) listOf(layer) else kept + layer
         }

@@ -11,12 +11,30 @@
 // features/usage and could not reach :app.
 package splice.core.topology.gateway
 
+import splice.core.config.Knob
+import splice.core.config.PROVIDER_LAYER_PREFIX
 import splice.core.topology.Topology
 
 public class BooksKeys(private val topology: Topology) {
     /** The key the gateway keeps provider [provider]'s books under. */
     public fun forProvider(provider: String): String =
-        if (headNamedLikeServingAnother(provider)) "$MOVED_PREFIX$provider" else provider
+        if (headNamedLikeServingAnother(provider)) "$PROVIDER_LAYER_PREFIX$provider" else provider
+
+    /** Keep an established split store even after a purge or the removal of its listener or policy.
+     *  A same-key listener still shares accounting, never a different trace policy. */
+    public fun traceForProvider(provider: String, retained: Set<String> = emptySet()): String {
+        val direct = "$PROVIDER_LAYER_PREFIX$provider"
+        if (direct in retained) return direct
+        val listener = topology.heads[provider] ?: return forProvider(provider)
+        val route = topology.providers.getValue(provider)
+        val split = listener.provider != provider ||
+            tracePolicyKeys.any { it in route.overrides || it in listener.overrides }
+        return if (split) direct else provider
+    }
+
+    /** Both the accounting key's original days and a live provider's separate days have an owner. */
+    public fun traceKeys(): Set<String> =
+        topology.heads.keys + all() + topology.providers.keys.map { "$PROVIDER_LAYER_PREFIX$it" }
 
     /** Every key the gateway keeps books under, one per provider: the keys every reader of turns lists, since every turn
      *  runs through the gateway (usage-gateway-turns). A start that sweeps the kept files of heads no longer
@@ -37,9 +55,11 @@ public class BooksKeys(private val topology: Topology) {
         }
     }
 
-    private fun headNamedLikeServingAnother(provider: String): Boolean =
-        topology.heads[provider]?.let { head -> head.provider != provider } == true
+    /** A head that is off still owns the files it wrote. */
+    private fun headNamedLikeServingAnother(provider: String): Boolean {
+        val served = topology.heads[provider]?.provider ?: topology.switchedOff("heads.$provider")?.runsOn
+        return served != null && served != provider
+    }
 }
 
-// A provider's books that moved off a head's name: dotted, as no head of splice.toml's own is.
-private const val MOVED_PREFIX = "providers."
+internal val tracePolicyKeys = setOf(Knob.TRACE.key, Knob.TRACE_RETENTION_DAYS.key, Knob.TRACE_MAX_BODY_CHARS.key)

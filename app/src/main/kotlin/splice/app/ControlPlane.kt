@@ -11,48 +11,87 @@ package splice.app
 
 import kotlinx.coroutines.cancel
 import splice.accounts.signin.ConsoleAccounts
-import splice.app.auth.EndpointModels
-import splice.app.auth.SignInPlanner
-import splice.app.auth.claude.AddedLoginHeaders
-import splice.app.auth.claude.ClaudeAccountsArm
-import splice.app.auth.claude.ClaudeAccountsSource
-import splice.app.auth.claude.LoginJoined
+import splice.app.control.AccountPortsWiring
+import splice.app.control.ConsolePortsWiring
+import splice.app.control.ConsoleTurnPortsWiring
 import splice.app.control.ControlOwnership
 import splice.app.control.ControlReadings
 import splice.app.control.ControlRuntime
 import splice.app.control.ControlServer
 import splice.app.control.FailedHeads
+import splice.app.control.GatewayBooksSource
+import splice.app.control.GatewayPortsWiring
 import splice.app.control.GatewayRoutes
 import splice.app.control.HandOver
 import splice.app.control.KeyRotation
+import splice.app.control.LiveConsoleWiring
 import splice.app.control.ManagedHead
+import splice.app.control.ModPortsWiring
+import splice.app.control.ObservationPortsWiring
 import splice.app.control.ProcessReads
 import splice.app.control.ServerModeSource
+import splice.app.control.SessionPortsWiring
+import splice.app.control.UsagePortsWiring
+import splice.app.control.codemode.ClientScriptLaunch
 import splice.app.daemon.BootedTopology
 import splice.app.head.HeadProbeReadings
 import splice.app.head.LaunchSpeedWiring
 import splice.app.models.PoolAwareHeadModels
 import splice.app.models.PoolCatalogRosters
 import splice.app.models.PoolModelSnapshots
-import splice.app.modes.DaemonModes
-import splice.app.modes.ModesNow
-import splice.app.mods.run.ModCallRows
+import splice.app.mods.mcp.ModMcp
+import splice.app.mods.mcp.ModMcpLaunch
 import splice.app.provider.ClaudeAccountWiring
+import splice.app.provider.CodexCodeModeAssembly
+import splice.app.provider.CredentialChanged
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ModelRosters
 import splice.app.provider.ProviderAssembly
 import splice.app.provider.ServedTargets
-import splice.core.compaction.CompactionInstructions
+import splice.auth.EndpointModels
+import splice.auth.SignInPlanner
+import splice.auth.claude.AddedLoginHeaders
+import splice.auth.claude.ClaudeAccountsArm
+import splice.auth.claude.ClaudeAccountsSource
+import splice.auth.claude.ClaudeLoginWiring
+import splice.auth.claude.ClaudePoolChanges
+import splice.auth.claude.LoginJoined
+import splice.client.wrap.WrapProfile
 import splice.core.topology.LaunchDoors
 import splice.core.usage.QuotaReadFailures
 import splice.core.version.ClientVersionTracker
+import splice.desktop.setup.ClientScriptMod
+import splice.harness.workers.GathererHeads
 import splice.head.HeadDeps
 import splice.launch.RemoteCommands
+import splice.launch.recipe.LaunchPlugins
+import splice.launch.recipe.LaunchService
 import splice.lifecycle.restart.ShutdownDaemon
+import splice.modes.api.ModeCaller
+import splice.modeshost.DaemonModes
+import splice.mods.events.ModSecretSources
+import splice.mods.run.ModCallRows
 import splice.oauth.codex.CodexRefresh
+import splice.sessions.registry.SessionSource
+import splice.storage.compaction.CompactionInstructions
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
 import java.nio.file.Path
+
+internal fun interface ControlModes {
+    fun create(stores: ControlStores): DaemonModes?
+}
+
+internal data class ControlStart(
+    val adopted: AdoptedServing = AdoptedServing(),
+    val handOver: HandOver? = null,
+    val routes: GatewayRoutes? = null,
+    val remotes: RemoteCommands? = null,
+    val server: ServerModeSource? = null,
+    val desktop: splice.app.desktop.DaemonDesktop? = null,
+    val accounts: ConsoleAccounts? = null,
+    val books: GatewayBooksSource = GatewayBooksSource { desktop?.books().orEmpty() },
+)
 
 internal class ControlPlane(
     /** The daemon's shared environment: its state, its settings, its management key and its log sink. */
@@ -71,7 +110,10 @@ internal class ControlPlane(
     /** V4-136: the daemon's ONE compaction resolver, handed on to the control server so
      *  /api/compaction/instructions reports the resolver the daemon actually compacts with. */
     private val compactionInstructions: CompactionInstructions = CompactionInstructions(),
-    /** The control listener a socket manager handed this process, when it did. */
+    performanceHeads: Set<String> = emptySet(),
+    modeFactory: ControlModes = ControlModes { null },
+    modSecrets: ModSecretSources = ModSecretSources(daemon.statePaths.envReader),
+    rosterChanged: CredentialChanged? = null,
 ) {
     // Views over [daemon], never copies: a stored copy would fix the value at construction.
     private val statePaths get() = daemon.statePaths
@@ -80,41 +122,6 @@ internal class ControlPlane(
     private val boundary = DaemonBoundary()
     private val sessionWiring = ControlSessions(daemon)
     private val parts = ControlServerParts(daemon, topology)
-    private val claudeLogin = ClaudeLoginSlot()
-
-    /** LAN share: the commands this machine runs on another's heads, assigned by Daemon before [start] (the launch
-     *  service asks them for a name no head here has). Null runs none. */
-    internal var remoteCommands: RemoteCommands? = null
-
-    /** The modes the daemon carries (modes/README.md), assigned by Daemon before [start]. Null serves none. */
-    internal var modes: DaemonModes? = null
-
-    /** Server mode (docs/specs/server-mode.md), assigned by Daemon before [start]; null answers its routes 409. */
-    internal var serverMode: ServerModeSource? = null
-
-    /** Claude Desktop's door (docs/specs/desktop-door.md), assigned by Daemon before [start]. */
-    internal var desktop: splice.app.desktop.DaemonDesktop? = null
-
-    /** The heads the Context Getter starts its gatherer on (docs/specs/harness.md, decision 9): handed to every head's
-     *  harness before [start], and given the launch service [start] makes. */
-    internal val gatherers = splice.app.head.LaunchedGatherers()
-
-    /** Captures the owner only at send time, after launch composition has wired the live native places. */
-    internal val credentialAccountNames = HeadDeps.CredentialAccountNames { key ->
-        // The row records the account's ref, never its email or id (labels only, 2026-10-12).
-        claudeLogin.owner?.accountForCredential(key)?.ref
-    }
-
-    /** Each head's sent credential digest, read by the same late-wired owner: which login carries that head, and
-     *  which carries each session the request named. */
-    internal val sentCredentials = HeadSentCredentials { head, session, key ->
-        claudeLogin.owner?.sent(head, session, key)
-    }
-
-    /** The MCP host wiring: its planner and host, and the census, sharing, attached sessions and hub verdict it
-     *  keeps. */
-    private val mcp = ControlMcpWiring(daemon, mcpHosting).also { it.modes = ModesNow { modes } }
-    private val health = ControlHealth(topology, clientVersions, mcp)
 
     /** 2026-09-22: every head's DISCOVERED models — Daemon.start() resolves them before any head is
      *  assembled, and each head's catalog reads its own through [buildInputs]. */
@@ -126,9 +133,17 @@ internal class ControlPlane(
         statePaths,
         log,
         PoolAwareHeadModels(
-            EndpointModels(log = log, added = AddedLoginHeaders(statePaths.stateDir, topology.declaredHeads)),
+            EndpointModels(
+                log = log,
+                added = AddedLoginHeaders(
+                    statePaths.stateDir,
+                    topology.declaredHeads,
+                    nativeConfigDir = statePaths.claudeDir,
+                ),
+            ),
             poolCatalogRosters,
         ),
+        credentialChanged = rosterChanged,
     )
 
     // Held here so Daemon can drop the app.provider + spi imports (concentration, 2026-08-19).
@@ -147,21 +162,79 @@ internal class ControlPlane(
 
     /** The control server's owner from construction to the stop: see [ControlOwnership]. */
     internal val ownership = ControlOwnership(boundary, log, shutdownDaemon)
-    private val claudeIdentities = splice.app.auth.claude.ClaudeIdentityRefresh(
+    internal val gatherers = GathererHeads(ownership::gatherer)
+    private val userAgent = splice.usage.quota.ClientUserAgent(clientVersions::newestClaudeCodeUserAgent)
+    private val claudeIdentities = splice.auth.claude.ClaudeIdentityRefresh(
         probeScope,
         ProcessDispatchers().io(),
-        splice.app.auth.claude.ClaudeCredentialProfiles(statePaths.stateDir, log),
-        splice.app.auth.claude.ClaudeProfileProbe(
-            splice.usage.quota.ClientUserAgent(clientVersions::newestClaudeCodeUserAgent),
-            log,
-        ),
+        splice.auth.claude.ClaudeCredentialProfiles(statePaths.stateDir, log),
+        splice.auth.claude.ClaudeProfileProbe(userAgent, log),
         log,
     )
+
+    private val wrap = WrapProfile(statePaths).head()
+    private val loginChanges = ClaudePoolChanges(LoginJoined(ownership::joined))
+    private val claudeLogin = ClaudeLoginWiring(
+        statePaths,
+        probeScope,
+        wrap,
+        log,
+        userAgent,
+        claudeIdentities,
+        loginChanges,
+    ).create(topology.launches.logins)
+
+    /** Record only the account reference, never the login email or id. */
+    internal val credentialAccountNames = HeadDeps.CredentialAccountNames { key ->
+        claudeLogin.owner.accountForCredential(key)?.ref
+    }
+    internal val sentCredentials = HeadSentCredentials(claudeLogin.owner::sent)
+
+    /** The console's stores and its one publisher (ControlStores): Daemon hands [console] to HeadServerFactory before
+     *  any head exists, and [start] hands the stores to the ControlServer. */
+    private val stores = ControlStores(
+        daemon,
+        probeScope,
+        modSecrets,
+        modeServers = ModeServerNames(::modeServers),
+    )
+    private fun modeServers() = modes?.catalog?.modes?.map { it.manifest.server }?.toSet().orEmpty()
+
+    internal val modes: DaemonModes? = modeFactory.create(stores)
+    internal val teams = stores.teams
+    internal val budgets = stores.budgets
+    internal val alerts = stores.alerts
+    internal val perfRows = stores.perfRows
+    internal val foregroundTools = stores.foregroundTools
+    internal val modLaunches = stores.modLaunches
+    internal val installedMods = stores.mods
+    internal val modRunner = stores.modRunner
+    internal val modProjects = stores.modProjects
+
+    internal val performance = splice.usage.observability.PerfTelemetry(
+        config,
+        performanceHeads,
+        perfRows,
+        alerts,
+        log,
+        attribution = splice.usage.observability.PerfAttribution(ownership::projects, ownership::accountNames),
+        createIdentity = splice.app.observability.PerfBuildIdentity::create,
+    )
+
     internal val providerAssembly = ProviderAssembly(
         statePaths,
         probeScope,
         log,
         refreshCall,
+        codeMode = CodexCodeModeAssembly(
+            statePaths,
+            probeScope,
+            log,
+            performance = performance,
+            served = splice.mods.sessions.HeadlessSessionRows { modLaunches },
+            catalogs = ownership::catalogs,
+        ),
+        claudeChanges = loginChanges,
         claudeAccounts = ClaudeAccountWiring(
             statePaths,
             log,
@@ -171,80 +244,60 @@ internal class ControlPlane(
         ),
     )
 
-    /** The console's stores and its one publisher (ControlStores): Daemon hands [console] to HeadServerFactory before
-     *  any head exists, and [start] hands the stores to the ControlServer. */
-    private val stores = ControlStores(daemon, probeScope)
-    internal val teams = stores.teams
-    internal val budgets = stores.budgets
-    internal val alerts = stores.alerts
-    internal val perfRows = stores.perfRows
-    internal val foregroundTools = stores.foregroundTools
-    internal val modLaunches = stores.modLaunches
-    internal val modRunner = stores.modRunner
+    /** One view of name ownership and live servers for launches, Desktop and requests to /mcp. */
+    internal val personMcpNames = stores.personMcpNames
+    internal val ownMcp = ModMcp(modRunner, personMcpNames) { modes }
+    private val modeHost = splice.modeshost.ModeHostServices(modLaunches)
+    internal val modePolicies = splice.modeshost.ModePolicyResolver(splice.modeshost.ModesNow { modes }, log = log)
+    internal val modeLifecycle = splice.modeshost.ModeLifecycleSource(
+        splice.modeshost.ModesNow {
+            modes
+        },
+        splice.modeshost.ModeLaunchLookup(modeHost::launch),
+        log,
+    )
+    internal val modeLaunchClaims = splice.modeshost.ModeLaunchClaimer(splice.modeshost.ModesNow { modes }, log)
+    private val mcp = ControlMcpWiring(daemon, mcpHosting, ownMcp, modePolicies, topology.snapshot) { head ->
+        performance.recorder.takeIf { head in performance.sources.heads() }
+    }
+
     internal val modSessions = stores.modSessions
-    internal val modTurns = splice.app.mods.events.ModObservationGate(modSessions, stores.modTurns)
-    internal val modTracking = splice.app.mods.ModSessionTracking(
+    internal val modTurns = splice.mods.events.ModObservationGate(modSessions, stores.modTurns)
+    internal val modTracking = splice.mods.ModSessionTracking(
         probeScope,
         stores.mods.presence,
         modSessions,
         modLaunches,
         statePaths.envReader(splice.app.daemon.SPLICE_SUCCEEDS).let { predecessor ->
-            splice.app.mods.handover.ModHandoverStarts(predecessor != null, predecessor?.toLongOrNull())
+            splice.mods.handover.ModHandoverStarts(predecessor != null, predecessor?.toLongOrNull())
         },
-    ).also { modRunner.handoverStarts = it.starts }
+    )
 
-    internal fun prepareModObservations(providers: Map<String, splice.core.topology.ProviderConfig>) {
-        stores.rememberModCredentials(providers)
-        modRunner.start(recoveredSessions = modTracking.ready)
+    internal fun sessions(heads: Map<String, ManagedHead>, controlPort: Int): SessionSource =
+        sessionWiring.source(heads, LaunchDoors(topology.launches.remote, controlPort), console, foregroundTools)
+
+    internal fun prepareModObservations(sessions: SessionSource) {
+        modRunner.start(
+            ModCallRows(sessions, modLaunches, stores.modText, modSessions),
+            recoveredSessions = modTracking.ready,
+            handoverStarts = modTracking.starts,
+        )
     }
+
     internal val sessionFallbacks = stores.sessionFallbacks
     internal val playgroundProviders = stores.playgroundProviders
     internal val playground = stores.playground
     internal val console = stores.console
 
-    internal var performance: splice.app.observability.PerfTelemetry? = null
-        set(value) {
-            field = value
-            providerAssembly.performance = value
-            mcp.observations = splice.control.mcp.observation.McpPerfRecorders { head ->
-                value?.recorder?.takeIf { head in value.sources.heads() }
-            }
-        }
-
     /** gpt-speed: /fast and /ultrafast over the speeds every head's turns read ([ProviderAssembly.sessionSpeeds]). */
     private val speeds = LaunchSpeedWiring(providerAssembly.sessionSpeeds, modelRosters)
 
-    /** The daemon's one LaunchService, built at [start]: it fills [claudeLogin] as it wires the Claude login arm. */
-    private val launch = ControlLaunchWiring(
-        daemon,
-        topology,
-        pluginFlags.holds,
-        ClaudeLoginInputs(
-            probeScope,
-            splice.usage.quota.ClientUserAgent(clientVersions::newestClaudeCodeUserAgent),
-            claudeIdentities,
-            providerAssembly.claudePoolChanges,
-            claudeLogin,
-        ),
-    ).also { it.modes = ModesNow { modes } }
+    private val launch = ControlLaunchWiring(daemon, wrap, pluginFlags.holds, claudeLogin.owner, ownMcp.jars)
 
     internal fun cancelProbes() {
         probeScope.cancel()
+        stores.webhooks.close()
     }
-
-    /** The sockets a manager handed the daemon, assigned by Daemon before [start] (see [AdoptedServing]). The
-     *  default binds the control port itself, which is every start without a socket manager. */
-    internal var adopted: AdoptedServing = AdoptedServing()
-
-    /** #523: the hand-over's two requests, assigned by Daemon before [start] and published to the lifecycle routes. */
-    internal var handOver: HandOver? = null
-
-    /** The console's sign-in and account edits in place of the daemon's own, assigned by Daemon before [start]; null
-     *  keeps the daemon's own. */
-    internal var accounts: ConsoleAccounts? = null
-
-    /** The gateway's provider routes, assigned by Daemon before [start] and published to the lifecycle routes. */
-    internal var gatewayRoutes: GatewayRoutes? = null
 
     /** Constructs and binds the control plane. Returns null (having already called
      *  [shutdownDaemon] and logged) when the bind fails — defense in depth for the
@@ -265,119 +318,154 @@ internal class ControlPlane(
         // ASSEMBLE (it never enters `heads`) — review 2026-07-23.
         headCount: Int,
         probes: HeadProbeReadings,
+        services: ControlStart = ControlStart(),
+        sessions: SessionSource = sessions(heads, controlPort),
     ): ControlServer? {
         // Knob.DEBUG is the daemon-wide verbose-logging switch (env CLAUDEX_DEBUG / CODEX_PROXY_DEBUG):
         // when it is on, the daemon marks its own log so the extra verbosity can be told apart. This
         // is the one production read of the knob — the accessor had no consumer before V4-110.
         if (config.getConfig().debug) log("[daemon] debug logging enabled\n")
-        val home = statePaths.rootDir.parent ?: statePaths.rootDir
         val sharing = mcp.planner(controlPort)
-        val mcpHost = mcp.host(home, sharing, heads.values.mapNotNull { it.launchSpec })
-        providerAssembly.codeModeCatalogs.attach(mcpHost)
-        val mcpServices = mcp.services(mcpHost, home)
-        // One session source serves the sessions routes and the heads route's client pids. A session launched on a
-        // door (this machine's, on this control port, or a `[remote.*]` one) is placed on it (door-sessions).
-        val doors = LaunchDoors(topology.launches.remote, controlPort)
-        val sessions = sessionWiring.source(home, heads, doors, console, foregroundTools)
-        modRunner.attachSessions(ModCallRows(sessions, modLaunches, stores.modText, modSessions))
-        val signals = health.signals(heads, sessions, probes, home)
+        val bound = mcp.host(sharing, heads.values.mapNotNull { it.launchSpec })
+        val mcpServices = mcp.services(bound)
+        val health = ControlHealth(topology, clientVersions, bound.verdict)
+        val signals = health.signals(heads, sessions, probes, wrap)
         val guard = parts.guard()
-        val listen = adopted.control(controlPort)
+        val listen = services.adopted.control(controlPort)
+        val launcher = launcher(bound, controlPort, heads, services)
         val srv = ControlServer(
             listen,
             heads,
             config,
             guard,
             log,
+            ports = consolePorts(services, bound, controlPort),
+            peerServices = parts.peers(guard, probeScope),
+            snapshot = topology.snapshot,
             readings = ControlReadings(
                 health.report(heads, failedHeads, headCount, probes, signals),
                 signals,
                 // a provider served with no head is acted on by its key as a head is (control-acts-by-provider)
-                ServedTargets { desktop?.servedProviders?.invoke().orEmpty().mapNotNull { it.target } },
+                ServedTargets { services.desktop?.servedProviders?.invoke().orEmpty().mapNotNull { it.target } },
             ),
             runtime = ControlRuntime(
-                launchService = launch.service(home, sharing, controlPort, mcp.hubLive, modLaunches)
-                    .also {
-                        it.remotes = remoteCommands
-                        it.speeds = speeds.of(heads, desktop?.servedProviders)
-                        it.door = desktop?.claude
-                        gatherers.attach(it, heads)
-                    },
+                launchService = launcher,
                 shutdownDaemon = shutdownDaemon,
                 sessions = sessions,
-                mcpHost = mcpHost,
+                mcpHost = bound.host,
                 mcpServices = mcpServices,
                 clientVersions = clientVersions,
             ),
+            webhooks = stores.webhooks,
         )
-        wireConsolePorts(srv)
-        // Oct 19, 2026: the peer helpers and their journals, over the same store the guard admits peer keys from.
-        parts.wirePeers(srv, guard, probeScope)
-        parts.wireRestartSuccessor(srv, controlPort)
+        providerAssembly.claudePoolChanges.watch(probeScope, log)
+        stores.loginAlerting(srv, topology).watch(probeScope)
         return if (ownership.bind(srv, controlPort, listen.handOn(guard))) {
             modTracking.start()
-            srv.also { mcp.onControlBound(mcpServices, probeScope, home, it.listeningPort, it.mcpHarnessSyncLock) }
+            srv.also { mcp.onControlBound(mcpServices, probeScope, it.listeningPort, it.mcpHarnessSyncLock) }
         } else {
             null
         }
     }
 
-    /** Every port [srv] takes after construction, extracted out of [start] (LongMethod — the same
-     *  reason ControlServer's own route table split into [ControlServer.consoleRoutes]).
-     *
-     *  V4-136: [compactionInstructions] is assigned HERE, immediately after construction, because a
-     *  constructor parameter would widen ControlServer to 18 and the width ratchet forbids it. The
-     *  compiler therefore cannot check this line, which is exactly why a pin exists: removing it
-     *  must fail a test, not just leave the route answering its named 5xx in production.
-     *
-     *  V4-127/V4-137: [ConsoleWiring.wire]'s four ports carry the same hazard and the same pin
-     *  (ConsoleWiringPinTest). V4-130/V4-131: the SAME stores/team store the heads already write through. V4-133:
-     *  [ConsoleWiring.wireV4133] carries the same hazard for the budget/alert stores and the
-     *  playground probe, and V4-239's [ConsoleWiring.wireVerbReads] for the models, trace and wire reads. */
-
-    private fun wireConsolePorts(srv: ControlServer) {
-        srv.ports.performance = performance
-        performance?.let { srv.wirePerformance(it) }
-        srv.ports.turns.codeMode = providerAssembly.codeModeControls
-        srv.ports.turns.foreground = foregroundTools
-        srv.ports.modLaunches = modLaunches
-        srv.ports.compaction = compactionInstructions
-        srv.ports.claudeLogins = claudeLogin.owner
-        srv.ports.serverMode = serverMode
-        srv.ports.desktop = desktop
-        srv.ports.gatewayBooks = splice.app.control.GatewayBooksSource { desktop?.books().orEmpty() }
-        srv.ports.modes = modes
-        srv.ports.mods = stores.mods
-        srv.ports.modRunner = modRunner
-        srv.ports.quotaReadFailures = quotaReadFailures
-        srv.ports.sessionFallbacks = sessionFallbacks
-        srv.ports.lifecycle.keyRotation = KeyRotation(daemon.mgmtKey, daemon.mcpAccess, statePaths, log)
-        srv.ports.lifecycle.handOver = handOver
-        srv.ports.lifecycle.gatewayRoutes = gatewayRoutes
-        providerAssembly.claudePoolChanges.onJoined = LoginJoined { head -> srv.sessionWake?.joined(head) }
-        providerAssembly.claudePoolChanges.watch(probeScope, log)
-        srv.ports.budgetSpending = console.budgets
-        srv.ports.mcpInventory = mcp.inventory
-        srv.ports.mcpSharing = mcp.sharing
-        srv.ports.mcpAttached = mcp.attached
-        ConsoleWiring.wire(srv, topology, modelRosters, statePaths.configBackupsDir, log)
-        accounts?.let { srv.ports.accounts = it }
-        srv.ports.activity = console.stores
-        srv.ports.teams = teams
-        srv.ports.sessionDriver = sessionWiring.driver()
-        srv.ports.processes = ProcessReads { sessionWiring.processes() }
-        ConsoleWiring.wireV4133(srv, budgets, alerts, playground)
-        stores.loginAlerting(srv, topology).watch(probeScope)
-        ConsoleWiring.wireVerbReads(srv, topology, statePaths, console)
-        // A Claude head's add and remove go through folders splice owns, which the generic accounts port refuses
-        // by kind. Wrapped AFTER ConsoleWiring.wire assigns that port, and reading the arm per call, so a daemon
-        // with no Claude head wraps a port that simply never answers "client".
-        srv.ports.accounts = srv.ports.accounts?.let { generic ->
-            ClaudeAccountsArm(generic, ClaudeAccountsSource { claudeLogin.accounts })
-        }
+    private fun launcher(
+        bound: ControlMcp,
+        port: Int,
+        heads: Map<String, ManagedHead>,
+        services: ControlStart,
+    ): LaunchService {
+        val sharing = bound.host.sharing
+        val modMcp = ModMcpLaunch(ownMcp, modLaunches, sharing, statePaths.stateDir, log)
+        val scripts = ClientScriptLaunch(
+            ClientScriptMod(statePaths),
+            port,
+            on = topology.launches.clientScripts,
+            codeMode = providerAssembly.codeModeControls::any,
+            log,
+        )
+        claudeLogin.owner.places().map { it.head }.distinct().forEach(loginChanges::publish)
+        return launch.service(
+            sharing,
+            port,
+            bound.live,
+            modLaunches,
+            plugins = LaunchPlugins(
+                peerLaunch = LaunchService.PeerLaunch { caller, recipe ->
+                    // the wrapped `claude` is the door's caller though it runs a head
+                    val door = caller.head.isEmpty() || caller.wrapped != null
+                    val asking = if (door) ModeCaller.DOOR else ModeCaller.HEAD
+                    scripts.added(modMcp.added(recipe, caller.head, asking))
+                },
+                remotes = services.remotes,
+                speeds = speeds.of(heads, services.desktop?.servedProviders),
+                door = services.desktop?.claude,
+            ),
+        )
     }
 
-    /** Pin the environment override to the live state directory, not its parent: the wrong parent
-     *  mints a second management key and strands the daemon's prior history after restart. */
+    private fun consolePorts(
+        services: ControlStart,
+        bound: ControlMcp,
+        controlPort: Int,
+    ): LiveConsoleWiring {
+        val wiring = ConsolePortsWiring(topology, modelRosters, statePaths.configBackupsDir, log)
+        val generic = services.accounts ?: wiring.accounts()
+        return LiveConsoleWiring(
+            mod = ModPortsWiring(installedMods, modRunner, modLaunches, modes?.projectCalls),
+            session = SessionPortsWiring(
+                stores.activity,
+                teams,
+                sessionWiring.driver(),
+                ProcessReads { sessionWiring.processes() },
+                sessionFallbacks,
+                compactionInstructions,
+            ),
+            observation = ObservationPortsWiring(
+                performance,
+                ConsoleTurnPortsWiring(
+                    console.providerTraces,
+                    providerAssembly.codeModeControls,
+                    foregroundTools,
+                    console.liveTurns,
+                    console.replies,
+                ),
+                console.wires,
+                statePaths.traceDir,
+                statePaths,
+                services.books,
+            ),
+            usage = UsagePortsWiring(
+                budgets,
+                alerts,
+                stores.spending,
+                bound.inventory,
+                bound.host.sharing,
+                bound.attached,
+            ),
+            account = AccountPortsWiring(
+                ClaudeAccountsArm(generic, ClaudeAccountsSource { claudeLogin.accounts }),
+                claudeLogin.owner,
+                wiring.keys(),
+                quotaReadFailures,
+                topology.declaredHeads,
+                topology.snapshot?.let(ModelsWiring::localRuntimes),
+            ),
+            setup = wiring.setup(
+                KeyRotation(daemon.mgmtKey, daemon.mcpAccess, statePaths, log),
+                services.handOver,
+                services.routes,
+                parts.successor(controlPort),
+                playground,
+            ),
+            gateway = GatewayPortsWiring(
+                modePolicies,
+                modeLaunchClaims,
+                modes,
+                services.desktop,
+                services.server,
+            ),
+        )
+    }
+
     internal fun successorStateDir(): Path = parts.successorStateDir()
 }

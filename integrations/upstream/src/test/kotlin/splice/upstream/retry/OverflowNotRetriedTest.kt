@@ -1,6 +1,6 @@
 // NEW: V4-164 — a context overflow is sent once. The same bytes are the same token count against the
 // same window, so a re-send cannot succeed; the remedy is the client's compaction, and every retry
-// only delays it. Found by the row's own live proof: at upstreamRetries = 10 the bonsai head re-sent
+// only delays it. Found by the row's own live proof: at upstreamRetries = 10 the boreal head re-sent
 // a 1.4 MB request ten times over 43 s, each one re-tokenized by llama-server, before Claude Code saw
 // the "prompt is too long" line it compacts on.
 package splice.upstream.retry

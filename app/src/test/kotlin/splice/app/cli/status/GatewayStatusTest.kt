@@ -1,6 +1,6 @@
 // Nov 30, 2026 (0.7.0): `splice status` prints what the gateway serves. Each case here goes the whole way a person's
 // screen does: the daemon's own GET /api/gateway answer (GatewaySnapshot, over a DaemonDesktop opened on the providers
-// given), read by the CLI's GatewayLineupJson, drawn by StatusTable. Before, status walked splice.toml's heads: it
+// given), read by the CLI's GatewayLineupJson, drawn by the status table. Before, status walked splice.toml's heads: it
 // printed a row per head and missed a provider the gateway served with no head.
 package splice.app.cli.status
 
@@ -12,24 +12,18 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.auth.EndpointModels
 import splice.app.control.gateway.GatewaySnapshot
 import splice.app.desktop.DaemonDesktop
-import splice.app.desktop.setup.DesktopAppLibrary
 import splice.app.models.PoolCatalogRosters
 import splice.app.provider.ModelRosters
-import splice.app.provider.ProviderLogin
 import splice.app.provider.ServedProvider
 import splice.app.provider.ServingProviders
+import splice.auth.EndpointModels
 import splice.client.desktop.DesktopAppConfig
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.head.GateHealth
 import splice.core.head.RateLimitHealth
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
-import splice.core.terminal.CliPalette
-import splice.core.terminal.ColorDepth
 import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
 import splice.core.topology.ProviderConfig
@@ -39,8 +33,13 @@ import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayLineupJson
+import splice.desktop.ProviderLogin
+import splice.desktop.setup.DesktopAppLibrary
 import splice.head.GatewayTurn
 import splice.head.ProviderHealth
+import splice.setup.testing.StatusRows
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
 import java.nio.file.Files
@@ -62,7 +61,7 @@ class GatewayStatusTest {
         StubProvider(
             "codex",
             listOf("gpt-6.2", "gpt-6.2-codex"),
-            health = ProviderHealth(0, 2, RateLimitHealth(1, 0), GateHealth()),
+            health = ProviderHealth(0, 2, RateLimitHealth(1, 0), GateHealth(), mapOf("tone" to 1L, "seed" to 12L)),
         ),
         StubProvider("deepseek", listOf("deepseek-v4")),
         StubProvider("kimi", listOf("kimi-k3"), ProviderLogin.Missing(signedOut)),
@@ -72,7 +71,7 @@ class GatewayStatusTest {
      *  build [unbuilt]. */
     private fun status(tmp: Path, topology: Topology, unbuilt: Map<String, String> = emptyMap()): List<String> {
         val lineup = checkNotNull(GatewayLineupJson().parse(gatewayAnswer(tmp, topology, unbuilt)))
-        return StatusTable(CliPalette(ColorDepth.NONE)).lines(lineup)
+        return StatusRows().lines(lineup)
     }
 
     private fun gatewayAnswer(tmp: Path, topology: Topology, unbuilt: Map<String, String> = emptyMap()): String {
@@ -140,6 +139,20 @@ class GatewayStatusTest {
 
         assertEquals(listOf("codex", "deepseek"), lineup.served.map { it.key })
         assertEquals(listOf(signedOut), lineup.providers.mapNotNull { it.leftOut })
+    }
+
+    /** Doctor and the console name what a provider's turns ran without from this list. */
+    @Test
+    fun `the lineup carries the request fields each provider's turns ran without`(@TempDir tmp: Path) {
+        val answer = gatewayAnswer(tmp, Topology(providers = providers))
+        val lineup = checkNotNull(GatewayLineupJson().parse(answer))
+
+        assertTrue(
+            """"left_out_fields":[{"field":"seed","turns":12},{"field":"tone","turns":1}]""" in answer,
+            "most turns first: $answer",
+        )
+        assertEquals(mapOf("seed" to 12L, "tone" to 1L), lineup.owning("codex")?.leftOutFields)
+        assertEquals(emptyMap<String, Long>(), lineup.owning("deepseek")?.leftOutFields)
     }
 
     /** Doctor reports a provider's errors from these counters, which only a head's /api/heads entry carried. */

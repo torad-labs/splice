@@ -5,19 +5,67 @@ import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.perf.export.PerfExportConfig
-import splice.core.perf.observation.PerfAggregateSource
-import splice.core.util.PerfWorkPhase
+import splice.core.perf.observation.PerfTotalsSource
+import splice.observability.runtime.PerfWorkPhase
 import java.net.InetSocketAddress
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 class ExportCheckpointAdmissionTest {
+    /**
+     * Dec 17, 2026: a sample that met a checkpoint was skipped, every later sample met the same checkpoint, and the
+     * live scrape answered 503 stale from 25 minutes after start. A sample that meets a checkpoint now waits for it.
+     */
+    @Test
+    fun `a sample that meets a checkpoint waits for it and the scrape becomes ready`() {
+        val checkpoint = requireNotNull(PerfWorkPhase.tryCheckpoint())
+        val exports = PerfExports(
+            PerfExportConfig(prometheus = true),
+            ExportFixtures.identity,
+            PerfTotalsSource { ExportFixtures.snapshot(count = 3) },
+        )
+        try {
+            // The first sample starts at once, finds the checkpoint holding the phase, and the worker parks.
+            awaitUntil(System.nanoTime() + TimeUnit.SECONDS.toNanos(1)) { exportWorkerParked() }
+            exports.scrape().use { assertEquals("unsampled", it.state) }
+            checkpoint.close()
+            // Well before the next five-second sample.
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            assertTrue(
+                awaitUntil(deadline) { exports.scrape().use { it.available } },
+                "the scrape was not ready after the checkpoint released the phase",
+            )
+        } finally {
+            checkpoint.close()
+            exports.close()
+        }
+    }
+
+    @Test
+    fun `an explicit flush waits for the checkpoint that holds the phase`() {
+        PerfExports(
+            PerfExportConfig(prometheus = true),
+            ExportFixtures.identity,
+            PerfTotalsSource { ExportFixtures.snapshot(count = 3) },
+        ).use { exports ->
+            assertTrue(exports.flush())
+            requireNotNull(PerfWorkPhase.tryCheckpoint()).use { checkpoint ->
+                val flushed = CompletableFuture.supplyAsync { exports.flush() }
+                assertThrows(TimeoutException::class.java) { flushed.get(250, TimeUnit.MILLISECONDS) }
+                checkpoint.close()
+                assertTrue(flushed.get(5, TimeUnit.SECONDS))
+            }
+        }
+    }
+
     @Test
     fun `final export reports incomplete while checkpoint owns phase`() {
         val requests = ConcurrentLinkedQueue<String>()
@@ -30,7 +78,7 @@ class ExportCheckpointAdmissionTest {
                 signals = setOf("metrics"),
             ),
             ExportFixtures.identity,
-            PerfAggregateSource { ExportFixtures.snapshot() },
+            PerfTotalsSource { ExportFixtures.snapshot() },
         )
         try {
             assertFalse(exports.closeAndFlushWithin(250))
@@ -64,7 +112,7 @@ class ExportCheckpointAdmissionTest {
                 signals = setOf("metrics"),
             ),
             ExportFixtures.identity,
-            PerfAggregateSource {
+            PerfTotalsSource {
                 val selected = sourceSnapshot.get()
                 if (firstSample.compareAndSet(false, true)) {
                     sampleStarted.countDown()
@@ -112,6 +160,10 @@ class ExportCheckpointAdmissionTest {
             finalized,
             "worker_finalized did not become true before the deadline",
         )
+    }
+
+    private fun exportWorkerParked(): Boolean = Thread.getAllStackTraces().keys.any {
+        it.name == "splice-telemetry-export" && it.state == Thread.State.TIMED_WAITING
     }
 
     private inline fun awaitUntil(deadlineNanos: Long, condition: () -> Boolean): Boolean {

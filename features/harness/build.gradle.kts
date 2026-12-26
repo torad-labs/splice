@@ -6,18 +6,13 @@ plugins {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":integrations-storage"))
     // The port the harness implements is the turn's: the harness depends on the turn, never the other way
     // (docs/specs/harness.md, decision 11).
     api(project(":features-turns"))
-    // The edges below are the harness's by the module law (gradle/module-law.txt): its session's folder and its
-    // threads (sessions), the Context Getter's Claude Code session (launch, claude-code) and the MCP worker's hub
-    // (mcp), for the items of this feature that build them.
-    implementation(project(":features-sessions"))
     implementation(project(":features-launch"))
-    implementation(project(":integrations-claude-code"))
     implementation(project(":integrations-http"))
     implementation(project(":integrations-upstream"))
-    implementation(project(":integrations-mcp"))
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.ktor.client.cio)
     testImplementation(libs.junit.platform.launcher)

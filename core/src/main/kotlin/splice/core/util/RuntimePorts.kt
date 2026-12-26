@@ -77,6 +77,9 @@ public fun interface EnvReader {
     public operator fun invoke(name: String): String?
 }
 
+/** Process variables are fixed for the VM lifetime; injected readers may change. */
+public object ProcessEnv : EnvReader by EnvReader(System::getenv)
+
 /**
  * Reads UNIX epoch milliseconds — a real point in calendar time, comparable across processes,
  * across restarts, and with timestamps this daemon did not produce.

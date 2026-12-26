@@ -6,26 +6,33 @@ package splice.lifecycle.seatd
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import splice.core.process.ProcessTree
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
-import java.io.IOException
+import splice.storage.process.ProcessOutcome
+import splice.storage.process.ProcessRequest
+import splice.storage.process.ProcessRunner
+import splice.storage.process.ProcessStdin
 import java.nio.file.Path
-import java.util.concurrent.ExecutionException
-import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 
 /** [version] and [commit] name the build and [protocol] the wire it speaks. [capabilities] is null when neither the
- *  build nor a running daemon listed any. */
+ *  build nor a running daemon listed any. [daemonCapabilities] is what the running daemon offers, null
+ *  when none answered. */
 public data class SeatdAnswer(
     val version: String,
     val commit: String?,
     val protocol: Int?,
     val capabilities: Set<String>?,
+    val daemonCapabilities: Set<String>? = null,
 ) {
     /** What splice uses that this seatd did not list; empty when it has it all, and when it listed nothing. */
     public fun lacking(): List<String> = capabilities?.let { has -> SEATD_USED.filterNot(has::contains) }.orEmpty()
+
+    /** The daemon still running is from before seatd 0.3.0 while the program is not, so its sessions start Gemini with a
+     *  flag the program refuses. Read from what each can do, never from a version: a build of seatd's main branch keeps
+     *  the last release's number, and a 0.2.0 daemon names none. */
+    public val daemonBehind: Boolean
+        get() = capabilities.orEmpty().contains(SEATD_030_MARK) && daemonCapabilities?.contains(SEATD_030_MARK) == false
 }
 
 /** Asks one seatd program about itself. */
@@ -36,46 +43,39 @@ public fun interface SeatdAsking {
 
 /** Runs `seatd version --json`, which answers with no daemon running and never changes anything. */
 public class SeatdAsk : SeatdAsking {
-    override fun ask(seatd: Path): SeatdAnswer? = try {
-        val process = ProcessBuilder(seatd.toString(), "version", "--json")
-            .redirectError(ProcessBuilder.Redirect.DISCARD)
-            .start()
-        process.outputStream.close()
-        said(process)?.let(::read)
-    } catch (failure: IOException) {
-        HandledFailures.record("seatd_ask.run", failure)
-        null
-    }
+    private val runner = ProcessRunner()
 
-    /** What the program wrote, or null when it did not end in time. The read has its own bound and its own thread: a
-     *  program that leaves something running behind it holds the pipe open past its own exit. Whatever is still alive
-     *  at the end is ended, the program's children with it. */
-    private fun said(process: Process): String? {
-        val reading = FutureTask { process.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() } }
-        Thread.ofVirtual().start(reading)
-        return try {
-            val ended = process.waitFor(ANSWER_WAIT_SECONDS, TimeUnit.SECONDS)
-            if (ended) reading.get(ANSWER_READ_MS, TimeUnit.MILLISECONDS) else null
-        } catch (failure: TimeoutException) {
-            HandledFailures.record("seatd_ask.drain", failure)
-            null
-        } catch (failure: ExecutionException) {
-            HandledFailures.record("seatd_ask.read_answer", failure)
-            null
-        } finally {
-            if (process.isAlive) ProcessTree(process).kill()
-            reading.cancel(true)
+    override fun ask(seatd: Path): SeatdAnswer? {
+        val request = ProcessRequest(
+            command = listOf(seatd.toString(), "version", "--json"),
+            timeoutMs = TimeUnit.SECONDS.toMillis(ANSWER_WAIT_SECONDS),
+            stdin = ProcessStdin.CLOSE,
+            killProcessTree = true,
+            drainTimeoutMs = ANSWER_READ_MS,
+        )
+        return when (val outcome = runner.run(request)) {
+            is ProcessOutcome.Exited -> read(outcome.stdout)
+            is ProcessOutcome.TimedOut -> {
+                outcome.cause?.let { HandledFailures.record("seatd_ask.drain", it) }
+                null
+            }
+            is ProcessOutcome.Failed -> {
+                HandledFailures.record("seatd_ask.run", outcome.cause)
+                null
+            }
         }
     }
 
     private fun read(said: String): SeatdAnswer? {
         val result = JsonScalars.objectOrNull(Json, said)?.get("result") as? JsonObject
         val version = JsonScalars.str(result, "version") ?: return null
+        val daemon = names(result?.get("daemon") as? JsonObject, "capabilities")
         return SeatdAnswer(
             version = version,
             commit = JsonScalars.str(result, "commit"),
             protocol = JsonScalars.int(result, "protocol"),
-            capabilities = names(result, "capabilities") ?: names(result?.get("daemon") as? JsonObject, "capabilities"),
+            capabilities = names(result, "capabilities") ?: daemon,
+            daemonCapabilities = daemon,
         )
     }
 
@@ -87,6 +87,9 @@ public class SeatdAsk : SeatdAsking {
 // (`splice session`, `splice launch claude`), reading their state, and the Code tab's sessions with their live model
 // switch (`seatd-pipe`).
 private val SEATD_USED = listOf("seat-lifecycle", "seat-status", "pipe-seats", "pipe-control")
+
+// seatd 0.3.0 lists this and 0.2.0 does not.
+private const val SEATD_030_MARK = "managed-launch-restore-v1"
 
 // A seatd answers in well under a second; one that has not by now is not going to.
 private const val ANSWER_WAIT_SECONDS = 5L

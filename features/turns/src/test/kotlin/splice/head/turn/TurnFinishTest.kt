@@ -57,7 +57,6 @@ import splice.core.turn.TurnRoute
 import splice.core.turn.Usage
 import splice.core.turn.UsageOrigin
 import splice.core.turn.WatchdogBudget
-import splice.core.util.AsyncFileIo
 import splice.core.util.ElapsedClock
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
@@ -73,7 +72,6 @@ import splice.head.round.RunnerSignals
 import splice.head.round.testRoundSteps
 import splice.head.testVoice
 import splice.head.transport.UpstreamEventTiming
-import splice.head.turn.delivery.CollectedReply
 import splice.head.usage.OutputClamp
 import splice.head.usage.UsageStore
 import splice.head.wire.ClientChannel
@@ -81,6 +79,7 @@ import splice.head.wire.CollectingTerminal
 import splice.head.wire.ImmediateSseWriter
 import splice.head.wire.TurnTerminal
 import splice.head.wire.UsagePayloadBuilder
+import splice.storage.io.AsyncFileIo
 import splice.upstream.BuiltTurn
 import splice.upstream.ClientFrameEmitted
 import splice.upstream.ReanchorPolicy
@@ -854,8 +853,8 @@ class TurnFinishTest {
                 ),
             )
 
-            rig.usageStamp.stampKnownOnCancellation(drive)
-            rig.usageStamp.stampKnownOnCancellation(drive)
+            rig.usageStamp.stampKnown(drive)
+            rig.usageStamp.stampKnown(drive)
 
             val counters = drive.perf.snapshot().counters
             assertEquals(200L, counters["in_tokens"], "input is the latest completed raw round")
@@ -899,7 +898,7 @@ class TurnFinishTest {
         val emitter = CollectingTerminal("gpt-5.6-sol", UsagePayloadBuilder { buildJsonObject { } }, voice = testVoice)
         val drive = rig.drive(emitter)
         try {
-            rig.usageStamp.stampKnownOnCancellation(drive)
+            rig.usageStamp.stampKnown(drive)
 
             val counters = drive.perf.snapshot().counters
             assertTrue("in_tokens" !in counters)

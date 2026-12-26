@@ -4,7 +4,7 @@ package splice.dialect.responses.stream
 
 import splice.core.util.LogSink
 import splice.dialect.responses.ResponsesQuirks
-import splice.dialect.responses.failure.ResponsesReplies
+import splice.dialect.responses.ResponsesReplies
 import splice.dialect.responses.reasoning.ReasoningCache
 import splice.dialect.responses.reasoning.ReasoningCachePolicy
 import splice.dialect.responses.tools.ToolSearchMode

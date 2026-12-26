@@ -9,8 +9,8 @@ package splice.control.mcp.hub
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import splice.client.mcp.McpServerProvenance
-import splice.client.mcp.McpServerSpec
+import splice.core.mcp.McpServerProvenance
+import splice.core.mcp.McpServerSpec
 import java.nio.file.Path
 import java.security.MessageDigest
 

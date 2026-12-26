@@ -1,0 +1,48 @@
+// NEW: desktop-antigravity (door chat). Which conversation a pooled agy session holds. Desktop Chat resends the whole
+// conversation with every message, and agy keeps its own copy, so a session may answer a request only when the
+// request says exactly what that session already heard and answered, plus one new message. Two chats that open with
+// the same words, or one chat taken up again on an earlier branch, differ here and get a session of their own.
+package splice.provider.antigravity.door
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import splice.core.util.JsonScalars
+import splice.core.util.JsonWire
+import java.security.MessageDigest
+
+/** The conversation a request carries: the opening prompt prefix (system/Project instructions + prior history), and
+ *  [said], a digest of the system prompt and of each message in turn ([DoorDigests]). */
+internal data class DoorAgyTranscript(val openingPrefix: String?, val said: List<String>) {
+    /** True when the last message is all of it that a session which has [heard] this much has not seen. */
+    fun continues(heard: List<String>): Boolean = said.dropLast(1) == heard
+}
+
+/** Digests what was said, so that the same words give the same digest however the client wraps them: as a string or as
+ *  text blocks, with its thinking kept or dropped, and wherever it puts its cache marks. */
+internal class DoorDigests {
+    fun message(message: JsonObject): String {
+        val content = message[ASK_CONTENT]
+        val blocks = (content as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+            .filterNot { JsonScalars.str(it, ASK_TYPE) in thinkingBlocks }
+        val (texts, others) = blocks.partition { JsonScalars.str(it, ASK_TYPE) == ASK_TEXT }
+        val text = JsonScalars.str(content) ?: texts.joinToString("") { JsonScalars.str(it, ASK_TEXT).orEmpty() }
+        val rest = others.map { JsonWire.string(JsonObject(it - "cache_control")) }
+        return of(listOf(JsonScalars.str(message, ASK_ROLE).orEmpty(), spaced(text)) + rest)
+    }
+
+    /** The message in which the client sends agy's own answer [text] back. */
+    fun answer(text: String): String = of(listOf(ASK_ASSISTANT, spaced(text)))
+
+    fun of(parts: List<String>): String =
+        MessageDigest.getInstance("SHA-256").digest(parts.joinToString("|").toByteArray(Charsets.UTF_8))
+            .take(KEY_HASH_BYTES).joinToString("") { "%02x".format(it) }
+
+    /** [text] with every run of white space as one space: a client may trim or rejoin the text it was streamed. */
+    private fun spaced(text: String): String = text.trim().replace(whiteSpace, " ")
+
+    private val whiteSpace = Regex("""\s+""")
+    private val thinkingBlocks = setOf("thinking", "redacted_thinking")
+}
+
+// why: 128-bit prefix of SHA-256 matches prompt_cache_key's 32-hex-char conversation key width.
+private const val KEY_HASH_BYTES = 16

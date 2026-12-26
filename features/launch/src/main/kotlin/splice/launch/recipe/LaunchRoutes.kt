@@ -38,9 +38,14 @@ private data class LaunchRequest(
     val ambient: LaunchCallerAmbient,
 ) {
     /** Who is launching, as this request says: through [wrapped] when it came through the wrapped `claude`, on
-     *  [gateway] for a head's command that starts on the Splice gateway, [command] the one typed. */
-    fun caller(wrapped: WrappedLaunch? = null, gateway: GatewayAt? = null, command: String? = null): LaunchCaller =
-        LaunchCaller(cwd, wrapped, inheritedConfigDir, launch, gateway, command, ambient)
+     *  [gateway] for a head's command that starts on the Splice gateway, [command] the one typed, [head] the one it
+     *  runs. */
+    fun caller(
+        wrapped: WrappedLaunch? = null,
+        gateway: GatewayAt? = null,
+        command: String? = null,
+        head: String = "",
+    ): LaunchCaller = LaunchCaller(cwd, wrapped, inheritedConfigDir, launch, gateway, command, ambient, head)
 }
 
 /** The head one launch runs, and [wrapped] when it came through the wrapped `claude` (V4-129). */
@@ -51,6 +56,8 @@ public class LaunchRoutes(
     private val launchService: LaunchService?,
     private val audit: LaunchAudit,
     private val jsonBody: JsonBody,
+    private val proof: LaunchProof? = launchService?.plugins?.proof,
+    private val peerLaunch: LaunchService.PeerLaunch? = null,
 ) {
     private val launchResponse = LaunchResponse()
 
@@ -132,7 +139,7 @@ public class LaunchRoutes(
         // head-catalog: every head's command starts on the Splice gateway but one that forwards the person's own Claude
         // login, which the gateway never carries
         val gateway = service.door?.takeIf { launched.startsOnGateway }?.gateway(launched.signIn.headKey)
-        val caller = request.caller(resolved.wrapped, gateway, key)
+        val caller = request.caller(resolved.wrapped, gateway, key, launched.signIn.headKey)
         val outcome = when (val launch = launchFor(target, launched, request, caller, service)) {
             is LaunchOutcome.Ready ->
                 LaunchOutcome.Ready(launchResponse.withAuthWarning(target, launched, launch.recipe))
@@ -156,7 +163,7 @@ public class LaunchRoutes(
         }
         val door = ready.spec
         val request = received.copy(extraArgs = ready.args)
-        val caller = request.caller()
+        val caller = request.caller(command = key)
         val headDirs = heads.all().mapNotNull { it.spec?.trees?.own }
         val skip = request.dangerouslySkipPermissions
         val notices = listOfNotNull(door.notice, inHeadFolder(request.inheritedConfigDir, service))
@@ -189,7 +196,7 @@ public class LaunchRoutes(
         val wrapped = service.wrap.launchThrough(key)
         val refusal = service.loginGuard?.refusal(wrapped?.configDir ?: spec.trees.own)
         if (refusal != null) return refuse(call, key, refusal, HttpStatusCode.Conflict)
-        val caller = request.caller(wrapped)
+        val caller = request.caller(wrapped, head = spec.signIn.headKey)
         val skip = request.dangerouslySkipPermissions
         val outcome = service.launchOutcome(spec, request.extraArgs, skip, caller = caller)
         answer(call, key, outcome, caller)
@@ -197,22 +204,30 @@ public class LaunchRoutes(
 
     /** A launch splice does not give, answered [status] in the words the shim prints. It is written to the log too:
      *  a launch that never started was otherwise nowhere to be found afterwards. */
-    public suspend fun refuse(call: ApplicationCall, key: String, reason: String, status: HttpStatusCode) {
+    public suspend fun refuse(
+        call: ApplicationCall,
+        key: String,
+        reason: String,
+        status: HttpStatusCode,
+        choices: LaunchChoices? = null,
+    ) {
         audit.refused(key, reason)
         val lineForm = LaunchRecipeLines.RECIPE_MEDIA_TYPE
         if (call.request.headers[HttpHeaders.Accept]?.contains(lineForm) == true) {
-            call.respondText(LaunchRecipeLines.renderError(reason), ContentType.parse(lineForm), status)
+            call.respondText(LaunchRecipeLines.renderError(reason, choices), ContentType.parse(lineForm), status)
         } else {
-            call.respondText(LaunchReplies.errorJson(reason), ContentType.Application.Json, status)
+            call.respondText(LaunchReplies.errorJson(reason, choices), ContentType.Application.Json, status)
         }
     }
 
     /** [outcome] as the shim reads it: a refusal in words, or its recipe, audited. */
     private suspend fun answer(call: ApplicationCall, key: String, outcome: LaunchOutcome, caller: LaunchCaller) {
         when (outcome) {
-            is LaunchOutcome.Refused -> refuse(call, key, outcome.reason, HttpStatusCode.Conflict)
+            is LaunchOutcome.Refused -> refuse(call, key, outcome.reason, HttpStatusCode.Conflict, outcome.choices)
             is LaunchOutcome.Ready -> {
-                val recipe = launchService?.peerLaunch?.attach(caller, outcome.recipe) ?: outcome.recipe
+                val serviceLaunch = launchService?.peerLaunch?.attach(caller, outcome.recipe) ?: outcome.recipe
+                val launch = peerLaunch?.attach(caller, serviceLaunch) ?: serviceLaunch
+                val recipe = proof?.attach(call, launch) ?: launch
                 audit.launched(key, recipe.argv)
                 recipe.warning?.let(audit::warned)
                 // A shim that names the line form in Accept is answered in it; everything else keeps the JSON body.
@@ -260,6 +275,17 @@ public class LaunchRoutes(
 
     /** The same request, in the form a POSIX shim can write without JSON escaping: curl --data-urlencode puts each
      *  field on the wire byte for byte, and every `arg` is one argv word, in order, empty ones included. */
+    private fun interface LaunchField {
+        operator fun invoke(name: String): String?
+    }
+
+    private fun answers(field: LaunchField): LaunchAnswers = LaunchAnswers(
+        field("path"),
+        field("terminal") == "true",
+        field("claudeSettings"),
+        field("claude"),
+    )
+
     private suspend fun receiveFormRequest(call: ApplicationCall): LaunchRequest {
         val fields = call.receiveParameters()
         return LaunchRequest(
@@ -273,6 +299,7 @@ public class LaunchRoutes(
                 labels = fields.getAll("label").orEmpty(),
                 modsOff = fields["modsOff"],
                 noHold = LaunchClientTimers.noHold(fields["noHold"]),
+                choices = answers { fields[it] },
             ),
         )
     }
@@ -296,6 +323,7 @@ public class LaunchRoutes(
                 LaunchLabels.jsonLabels(body),
                 JsonScalars.str(body, "modsOff"),
                 LaunchClientTimers.noHold(JsonScalars.str(body, "noHold")),
+                answers { JsonScalars.str(body, it) },
             ),
         )
     }

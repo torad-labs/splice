@@ -1,23 +1,23 @@
 {
   "repository": "https://github.com/torad-labs/seatd",
-  "version": "0.1.2",
+  "version": "0.3.0",
   "urlTemplate": "{repository}/releases/download/v{version}/{asset}",
   "platforms": {
     "linux-x86_64": {
-      "asset": "seatd-0.1.2-linux-x86_64.tar.gz",
-      "sha256": "32ade2fe2a6577c93cbc82862ef2632fa48e173799aa13e8c41169e6d420f73c"
+      "asset": "seatd-0.3.0-linux-x86_64.tar.gz",
+      "sha256": "c32e6319366938f32c4f5233e37c5a83490bc0771e2823ebd52e5c2b5a2ebad5"
     },
     "linux-aarch64": {
-      "asset": "seatd-0.1.2-linux-aarch64.tar.gz",
-      "sha256": "6ec3cbd7f1a8771b8c21310896dcf3a0ea8ebf35f493de954c6eedd1862c3e89"
+      "asset": "seatd-0.3.0-linux-aarch64.tar.gz",
+      "sha256": "566ebb4246ab26c1e187a9d493fc74cdcb773088e667b7d4f8b1974c4ac6245b"
     },
     "darwin-arm64": {
-      "asset": "seatd-0.1.2-darwin-arm64.tar.gz",
-      "sha256": "318a9629660841a70964aa6dd048e42ee64fa15da88e3bcad000039915ddf74e"
+      "asset": "seatd-0.3.0-darwin-arm64.tar.gz",
+      "sha256": "30fd2bfedbb4840063040513c1f66f8c26195f806df80983f14106588914f632"
     },
     "darwin-x86_64": {
-      "asset": "seatd-0.1.2-darwin-x86_64.tar.gz",
-      "sha256": "7d73598a87288ca412b6f938597e5e9d4851ebc24cfe99b4bf99ed83264cadf4"
+      "asset": "seatd-0.3.0-darwin-x86_64.tar.gz",
+      "sha256": "7763ec758403599072eccc6562d2fb9e1c7a49f9c2ef5ad95d251d593a61fb34"
     }
   }
 }

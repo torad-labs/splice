@@ -11,7 +11,7 @@ internal object ArchiveBootProbe {
     fun main(args: Array<String>) {
         check(args.isEmpty() || args.contentEquals(arrayOf("eager")))
         Class.forName("splice.codemode.CodeModeWorker")
-        if (args.isNotEmpty()) WorkerArtifacts.pinAtBoot()
+        if (args.isNotEmpty()) referenceWorker.pinAtBoot()
         println("loaded original")
         check(System.`in`.read() >= 0)
         val spawned = AtomicInteger()

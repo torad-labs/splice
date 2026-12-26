@@ -19,7 +19,8 @@ public data class ModeCatalog(val modes: List<FoundMode>, val findings: List<Str
     public fun mode(name: String): FoundMode? = modes.firstOrNull { it.name == name }
 }
 
-/** Reads every mode [loader] can see. */
+/** Catalog discovery for the host and mode tests, not part of the external handler contract.
+ *  With [requireLocalProviders], every service registration must resolve to a provider defined by [loader]. */
 public class ModeCatalogReader(
     private val loader: ClassLoader,
     private val requireLocalProviders: Boolean = false,
@@ -42,7 +43,6 @@ public class ModeCatalogReader(
      *  registrations of its own, and must not name a provider from the parent classpath. */
     private fun handlers(findings: MutableList<String>): Map<String, Mode> {
         val found = LinkedHashMap<String, Mode>()
-        // ast-grep-ignore: kt-no-reflection-in-production
         val providers = ServiceLoader.load(Mode::class.java, loader).stream().iterator()
         var more = true
         var failures = 0

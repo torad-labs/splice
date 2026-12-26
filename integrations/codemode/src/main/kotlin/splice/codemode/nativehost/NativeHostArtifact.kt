@@ -9,24 +9,30 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 
-internal const val NATIVE_HOST_RELEASE: String = "0.165.0"
-internal const val NATIVE_HOST_SOURCE_REVISION: String = "360319d8dee62d87e2d59fc0c21805d79519cfed"
+internal const val NATIVE_HOST_RELEASE: String = "0.179.0"
+internal const val NATIVE_HOST_SOURCE_REVISION: String = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
-/** A verified bundled host. It never searches PATH, a Codex installation, or a user-controlled cache. */
-public class NativeHostArtifact : AutoCloseable {
-    private val readiness = NativeHostReadiness()
+/** A verified bundled host, unpacked into a folder of its own under [parent]. It never searches PATH, a Codex
+ *  installation, or a user-controlled cache. */
+public class NativeHostArtifact(
+    resources: ClassLoader? = Thread.currentThread().contextClassLoader,
+    private val parent: Path = Path.of(System.getProperty("java.io.tmpdir")),
+) : AutoCloseable {
+    private val readiness = NativeHostReadiness(resources)
     private var directory: Path? = null
     private var executable: Path? = null
 
     /** Checks only the pinned platform manifest and payload presence, without unpacking or spawning a host. */
     public fun availability(): CodeModeAvailability = readiness.availability()
 
+    /** For a report of an unavailable host: whether a build made for this machine would hold one. */
+    public fun pinnedForThisMachine(): Boolean = readiness.pinnedForThisMachine()
+
     @Synchronized
     public fun resolve(): Path {
         executable?.let { return it }
         val bundle = readiness.bundle()
         val temporary = createDirectory()
-        directory = temporary
         val name = if (bundle.platform.startsWith("windows")) "codex-code-mode-host.exe" else "codex-code-mode-host"
         val target = temporary.resolve(name)
         // Oct 29, 2026: the daemon never reaches close(), so every restart left its unpacked host in /tmp (246
@@ -34,7 +40,15 @@ public class NativeHostArtifact : AutoCloseable {
         // registration: the host first, then its folder. A JVM killed outright still leaves them.
         temporary.toFile().deleteOnExit()
         target.toFile().deleteOnExit()
-        unpack(bundle.payload, target, bundle.sha256)
+        try {
+            unpack(bundle.payload, target, bundle.sha256)
+        } catch (error: IOException) {
+            // Every later script tries again, so a partial copy left here would fill the space each retry needs.
+            Files.deleteIfExists(target)
+            Files.delete(temporary)
+            throw error
+        }
+        directory = temporary
         executable = target
         return target
     }
@@ -56,15 +70,14 @@ public class NativeHostArtifact : AutoCloseable {
         if (!target.toFile().setExecutable(true, true)) throw IOException("Cannot make bundled native host executable")
     }
 
-    private fun createDirectory(): Path = if (
-        Files.getFileStore(Path.of(System.getProperty("java.io.tmpdir"))).supportsFileAttributeView("posix")
-    ) {
+    private fun createDirectory(): Path = if (Files.getFileStore(parent).supportsFileAttributeView("posix")) {
         Files.createTempDirectory(
+            parent,
             "splice-native-",
             PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")),
         )
     } else {
-        Files.createTempDirectory("splice-native-")
+        Files.createTempDirectory(parent, "splice-native-")
     }
 
     @Synchronized

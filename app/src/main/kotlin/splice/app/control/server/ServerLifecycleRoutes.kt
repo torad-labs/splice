@@ -11,23 +11,22 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
-import splice.app.control.ConsolePorts
 import splice.app.control.ServerLifecycleOutcome
+import splice.app.control.ServerMountPorts
 import splice.app.control.mount.ControlGuard
 import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
-import splice.core.topology.TopologyFindings
 import splice.core.topology.TopologyWriteResult
-import splice.core.topology.TopologyWriter
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
 import splice.http.JsonBody
+import splice.topology.TopologyFindings
 import splice.topology.TopologyLoader
-import java.nio.file.Files
+import splice.topology.TopologyWriter
 import java.nio.file.Path
 
 internal class ServerLifecycleRoutes(
-    private val ports: ConsolePorts,
+    private val ports: ServerMountPorts,
     private val guard: ControlGuard,
 ) {
     private val jsonBody = JsonBody()
@@ -64,7 +63,7 @@ internal class ServerLifecycleRoutes(
 
     private suspend fun applyConfigure(call: ApplicationCall, writer: TopologyWriter, input: ServerConfigureInput) {
         val stored = Cancellables.runCatchingCancellable {
-            TopologyLoader.parse(Files.readString(writer.path))
+            writer.read()
         }.fold(
             onSuccess = { it },
             onFailure = { failure ->
@@ -91,9 +90,11 @@ internal class ServerLifecycleRoutes(
     private suspend fun start(call: ApplicationCall) {
         val loaded = readTopology()
         val topology = loaded.topology
+        val off = topology.switchedOff(SERVER_SECTION)
         when {
             loaded.readError != null ->
                 ServerLifecycleBodies.error(HttpStatusCode.InternalServerError, loaded.readError).send(call)
+            off != null -> ServerLifecycleBodies.error(HttpStatusCode.UnprocessableEntity, off.text()).send(call)
             topology.share.enabled -> ServerLifecycleBodies.shareConflict(SHARE_CONFLICT_MESSAGE).send(call)
             !topology.server.declared || topology.server.address == null ->
                 ServerLifecycleBodies.error(HttpStatusCode.BadRequest, NO_LISTEN_CONFIGURED).send(call)
@@ -143,7 +144,7 @@ internal class ServerLifecycleRoutes(
         val writer = ports.topology
             ?: return LoadedTopology(ports.serverMode?.configuredTopology() ?: Topology(), readError = null)
         return Cancellables.runCatchingCancellable {
-            TopologyLoader.parse(Files.readString(writer.path))
+            TopologyLoader.inspect(writer.path).topology
         }.fold(
             onSuccess = { LoadedTopology(it, readError = null) },
             onFailure = { failure ->
@@ -166,6 +167,7 @@ internal class ServerLifecycleRoutes(
     private fun offReason(running: Boolean, topology: Topology, readError: String?, absent: String?): String? = when {
         running -> null
         readError != null -> readError
+        topology.switchedOff(SERVER_SECTION) != null -> topology.switchedOff(SERVER_SECTION)?.text()
         topology.share.enabled -> SHARE_CONFLICT_MESSAGE
         topology.server.declared -> absent?.takeIf(String::isNotBlank) ?: CONFIGURED_BUT_STOPPED
         else -> NOT_CONFIGURED_REASON

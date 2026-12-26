@@ -8,7 +8,7 @@
 //   verify-OSS-I  bun audit --audit-level=critical, x3     -> `bun tools/gate audit`
 //   verify-OSS-J  the JDK 21 resolver probe                -> tools/gate/test/jdk.test.ts
 //                 --dependency-verification=strict         -> gradle/verification-metadata.xml, every build
-//   verify-OSS-K  npm run test:hooks                       -> the ladder's hookTests leg
+//   verify-OSS-K  npm run test:hooks                       -> the ladder's gateTests leg
 //
 // THE CLASS. A public release that ships without something a public release must carry — a health
 // file, a license notice, the fork record, a pinned action, a checksummed wrapper, a README that
@@ -383,8 +383,8 @@ private const val INSTALL_HOME = "run_jar() {\n  $INSTALL_RUN_JAR\n}\n" +
 private const val PORT_HIGH = "39"
 private const val PORT_LOW = "100"
 private const val A_SLEEP_MS = 1100
-private const val SETUP_TEST = "app/src/test/kotlin/splice/app/cli/setup/SetupCommandTest.kt"
-private const val SETUP_MAIN = "app/src/main/kotlin/splice/app/cli/setup/SetupSignIn.kt"
+private const val SETUP_TEST = "features/setup/src/test/kotlin/splice/setup/wizard/SetupCommandTest.kt"
+private const val SETUP_MAIN = "features/setup/src/main/kotlin/splice/setup/wizard/SetupSignIn.kt"
 
 /** A synthetic checkout: every file it writes is "tracked", every .kt it writes is a Kotlin source. */
 private class Tree(val root: File) {

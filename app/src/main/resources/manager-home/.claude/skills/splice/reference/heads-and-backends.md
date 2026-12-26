@@ -98,7 +98,7 @@ All three dialects send `"stream": true` and read server-sent events. The model 
 | A browser or device login | no, unless it is ChatGPT, Grok, Kimi or Muse | code: a new OAuth kind |
 | Claude Code's own Anthropic login, forwarded | yes | `auth = { kind = "client" }`, Anthropic upstream only |
 
-Which auth kind each dialect accepts. A pairing outside this table refuses boot.
+Which auth kind each dialect accepts. A pairing outside this table leaves that provider off.
 
 | auth.kind | dialects | other limit |
 |---|---|---|
@@ -127,7 +127,7 @@ Which auth kind each dialect accepts. A pairing outside this table refuses boot.
 `Authorization`, a new path or body, or a stream frame that is not server-sent events.
 
 Source: integrations/dialects/anthropic/src/main/kotlin/splice/dialect/anthropic/PassthroughProvider.kt (line 48,
-lines 99-103); integrations/providers/openai/src/main/kotlin/splice/provider/openai/OpenAiChatProvider.kt (line 40);
+lines 99-103); integrations/dialects/openai-chat/src/main/kotlin/splice/dialect/chat/OpenAiChatProvider.kt (line 26);
 integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/ResponsesProvider.kt (line 53);
 core/src/main/kotlin/splice/core/topology/Topology.kt (rosterUrl, lines 183-193; client header rule, lines 204-213);
 core/src/main/kotlin/splice/core/auth/Credentials.kt (lines 19-22, the Bearer default);
@@ -197,7 +197,7 @@ Each recipe below ends with these checks. Steps 3 to 5 need the person's yes.
    ```
 
 Source: app/src/main/kotlin/splice/app/cli/ConfigPreflight.kt; features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/DoctorCommand.kt
-(lines 64-67); app/src/main/kotlin/splice/app/cli/auth/KeyCommand.kt; `docs/wiki/providers-and-accounts.md#credential-locations` (keys.toml is read on every request); app/src/main/kotlin/splice/app/provider/ModelRosters.kt (lines 102-140, the models log line).
+(lines 64-67); features/setup/src/main/kotlin/splice/setup/auth/KeyCommand.kt; `docs/wiki/providers-and-accounts.md#credential-locations` (keys.toml is read on every request); app/src/main/kotlin/splice/app/provider/ModelRosters.kt (lines 102-140, the models log line).
 Details of each verb: `cli.md`.
 
 ## 6. Recipes
@@ -222,11 +222,9 @@ Use it for a second account or key, another default model, or other knobs on the
    command = "claude-orcheap"
    ```
 
-3. `splice add <profile> --name <head> --key provider|new --command <cmd>` writes the same thing and checks it.
-   It is the person's to run.
-4. Verify with section 5.
+3. Verify with section 5.
 
-Source: app/src/main/resources/splice.example.toml (lines 491-501, 571-632); `docs/wiki/providers-and-accounts.md#a-second-head-on-the-same-provider`; features/configuration/src/main/kotlin/splice/configuration/add/AddArgs.kt (usage line).
+Source: app/src/main/resources/splice.example.toml (lines 491-501, 571-632); `docs/wiki/providers-and-accounts.md#a-second-head-on-the-same-provider`.
 
 ### 6.2 An OpenAI-compatible vendor with an API key (move 1, maybe 3)
 
@@ -305,14 +303,15 @@ Source: app/src/main/resources/splice.example.toml (lines 255-260, 369-381, 620-
 Source: app/src/main/resources/splice.example.toml (lines 674-730, 399-427);
 app/src/main/kotlin/splice/app/provider/PassthroughArm.kt (lines 50-62, the neutral profile);
 features/turns/src/main/kotlin/splice/head/turn/TurnPreparation.kt (lines 234-241, client headers forwarded only on
-`client` heads); features/configuration/src/main/kotlin/splice/configuration/add/AddProfileCatalog.kt (lines 509-524).
+`client` heads); features/onboarding/src/main/kotlin/splice/onboarding/AddProfileCatalog.kt (lines 509-524).
 
 ### 6.4 A local runtime: Ollama, LM Studio, vLLM, llama-server
 
 1. The person runs `splice add local`, or you copy the commented `[providers.ollama]` and `[heads.ollama]` blocks
-   in the example file. The dialect is `openai-chat`, the base URL is on loopback, and any `env` name works.
+   in the example file. Run again with the same `--name` and a new `--model`, it adds that model to the provider. The
+   dialect is `openai-chat`, the base URL is on loopback, and any `env` name works.
 2. Row ids are spelled exactly as the runtime lists them. A row the runtime does not list, a window above what it
-   serves, or a model it says cannot call tools refuses boot while the runtime is up.
+   serves, or a model it says cannot call tools gives a warning while the runtime is up.
 3. Verify with section 5. Here `splice doctor --live` does call the runtime: one streamed tool call per row.
 
 Source: app/src/main/resources/splice.example.toml (lines 242-282); `docs/wiki/providers-and-accounts.md#local-models`.

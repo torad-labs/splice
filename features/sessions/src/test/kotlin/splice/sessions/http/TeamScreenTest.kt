@@ -13,6 +13,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.session.SessionPane
+import splice.sessions.http.teams.SessionDriver
+import splice.sessions.http.teams.TeamScreen
+import splice.sessions.http.teams.TeamSource
+import splice.sessions.http.teams.TerminalSource
 import splice.sessions.teams.Team
 import splice.sessions.teams.TeamSlot
 import java.nio.file.Path

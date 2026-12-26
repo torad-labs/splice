@@ -22,13 +22,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
-import splice.app.cli.server.ServerCommand
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.auth.Credentials
-import splice.core.config.FileHeldKey
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.topology.AuthConfig
@@ -40,6 +36,12 @@ import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.dialect.chat.ChatReadinessProbe
 import splice.head.awaitListening
+import splice.server.command.ServerCommand
+import splice.server.pool.PoolReadiness
+import splice.server.pool.UpstreamPools
+import splice.storage.config.FileHeldKey
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
 import java.net.URI

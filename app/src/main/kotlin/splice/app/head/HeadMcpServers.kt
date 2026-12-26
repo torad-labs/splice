@@ -6,18 +6,18 @@ package splice.app.head
 
 import kotlinx.serialization.json.JsonObject
 import splice.client.mcp.McpLaunchPlanner
-import splice.client.mcp.TempleMcpEntry
-import splice.core.config.StatePaths
+import splice.client.mcp.McpServiceRegistry
 import splice.core.config.UserHome
-import splice.harness.WorkerMcpServers
+import splice.harness.capabilities.WorkerMcpServers
+import splice.storage.config.StatePaths
 import java.nio.file.Path
 
 /** [configDirs] are the heads' config homes, by head key; [statePaths] is where the planner reads its registrations. */
 internal class HeadMcpServers(private val configDirs: Map<String, Path>, statePaths: StatePaths) : WorkerMcpServers {
     private val planner = McpLaunchPlanner(
         UserHome.dir(),
-        temple = TempleMcpEntry(UserHome.dir(), paths = statePaths),
-        registry = splice.core.mcp.McpUserRegistry(statePaths),
+        services = McpServiceRegistry(UserHome.dir(), statePaths.envReader, statePaths),
+        registry = splice.storage.mcp.McpUserRegistry(statePaths),
     )
 
     override fun servers(head: String, folder: Path): Map<String, JsonObject> {

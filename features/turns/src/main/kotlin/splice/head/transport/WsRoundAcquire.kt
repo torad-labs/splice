@@ -3,12 +3,15 @@
 // its plan hold outlived the turns ChatGPT answered again until an HTTP request at 01:46 CT ended it.
 package splice.head.transport
 
+import kotlinx.serialization.json.JsonObject
 import splice.core.auth.AuthProvider
 import splice.core.auth.CredentialKey
 import splice.core.auth.Credentials
 import splice.core.util.WallClock
 import splice.head.turn.TurnDrive
 import splice.upstream.Provider
+import splice.upstream.RoundBody
+import splice.upstream.WsRequestRunner
 import splice.upstream.WsRound
 import splice.upstream.WsRoundRunner
 import splice.upstream.retry.RateLimitCooldown
@@ -37,7 +40,7 @@ internal class WsRoundAcquire(
     private val clock: WallClock,
     private val holds: CredentialHolds,
 ) {
-    suspend fun acquire(runner: WsRoundRunner, drive: TurnDrive, bodyJson: String): WsAcquiredRound? {
+    suspend fun acquire(runner: WsRoundRunner, drive: TurnDrive, body: RoundBody): WsAcquiredRound? {
         val sender = drive.account?.account?.auth ?: provider.auth
         val credentials = sender.credentials() ?: return null
         val carrier = (credentials as? Credentials.ApiKey)?.header
@@ -51,11 +54,26 @@ internal class WsRoundAcquire(
             if (accepted) receipt?.invoke()
         }
         val postedAtMs = drive.perf.elapsedMs()
-        val round = runner.attempt(bodyJson, drive.meta, drive.turnHeaders, credentials, drive.perf) ?: return null
+        val round = send(runner, drive, body, credentials) ?: return null
         drive.observeAccount(key)
         return WsAcquiredRound(
             round.copy(events = UpstreamEventTiming(drive.perf, postedAtMs).observe(round.events)),
             answer,
         )
+    }
+
+    /** A tree goes to a runner that reads trees as that tree; text is rendered only for a runner that reads text. */
+    private suspend fun send(
+        runner: WsRoundRunner,
+        drive: TurnDrive,
+        body: RoundBody,
+        credentials: Credentials,
+    ): WsRound? {
+        val request = (body as? RoundBody.Tree)?.element as? JsonObject
+        return if (request != null && runner is WsRequestRunner) {
+            runner.attempt(request, drive.meta, drive.turnHeaders, credentials, drive.perf)
+        } else {
+            runner.attempt(body.text, drive.meta, drive.turnHeaders, credentials, drive.perf)
+        }
     }
 }

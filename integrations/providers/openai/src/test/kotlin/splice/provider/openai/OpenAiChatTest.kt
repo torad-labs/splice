@@ -2,7 +2,6 @@
 // Chat Completions upstream serves a real turn (text + reasoning_content + tool_calls + finish),
 // proving "any OpenAI-compatible vendor, zero new translator code". Request-builder shape pinned.
 package splice.provider.openai
-
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
@@ -25,7 +24,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
 import splice.core.budget.NoHeadBudget
-import splice.core.model.ClientWindows
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicParse
@@ -33,18 +31,21 @@ import splice.core.turn.WatchdogBudget
 import splice.core.util.HandledFailures
 import splice.dialect.chat.ChatQuirks
 import splice.dialect.chat.ChatRequestBuilder
+import splice.dialect.chat.OpenAiChatProvider
 import splice.head.HeadDeps
 import splice.head.HeadServer
 import splice.head.awaitListening
 import splice.head.compact.CompactStats
+import splice.head.compact.FileCompactionRecordings
 import splice.head.compact.ShadowClassifier
-import splice.head.compaction.FileCompactionRecordings
 import splice.head.perf.PerfStats
 import splice.head.turn.LiveTurns
 import splice.head.usage.UsageStore
+import splice.storage.model.ClientWindows
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
+import splice.upstream.credentials.ApiKeyAuthProvider
 import splice.upstream.retry.InflightGate
 import splice.upstream.transport.UpstreamClient
 import java.net.InetSocketAddress

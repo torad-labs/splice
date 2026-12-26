@@ -1,9 +1,9 @@
 // NEW: Muse mint backoff and inactive-subscription verdicts keyed to credential revisions.
 package splice.provider.muse
 
-import splice.core.auth.CredentialFileIdentity
 import splice.core.failure.FailureCause
 import splice.core.util.WallClock
+import splice.storage.auth.CredentialFileIdentity
 
 internal data class MuseMintHold(
     val identity: CredentialFileIdentity?,
@@ -58,26 +58,27 @@ internal class MuseMintHolds(private val clock: WallClock) {
         return snapshot.isRevision(current.identity, current.accessToken) && clock() < current.untilMs
     }
 
+    /** Whether the stored key is one a mint refused for an inactive subscription. It stands until a mint grants a key:
+     *  while the hold does, the login is refused ([refusal]); after it, the next lookup asks the mint again. */
     fun blocksCredentials(snapshot: MuseCredentialSnapshot): Boolean {
         val current = inactive ?: return false
         return snapshot.isRevision(current.identity, current.accessToken)
     }
 
+    /** An inactive subscription, for as long as its hold stands. After that the verdict is due to be asked again, and
+     *  the usage poll's own mint says what the account is now ([MusePollBackoff.description]). */
     fun description(snapshot: MuseCredentialSnapshot): Map<String, String> {
-        val verdict = inactive?.takeIf {
-            snapshot.isRevision(it.identity, it.accessToken)
-        } ?: return emptyMap()
+        val verdict = inactive?.takeIf { blocksCredentials(snapshot) && suppresses(snapshot) } ?: return emptyMap()
         return buildMap {
             put("subscription", "inactive")
             verdict.actionUrl?.let { put("action_url", it) }
         }
     }
 
-    /** The cause a login lookup is refused with now, or null when no verdict of this account's holds the login:
-     *  either its subscription is inactive, which blocks the credential outright, or its retry hold still stands. */
+    /** The cause a login lookup is refused with now, or null when no retry hold of this account's stands. */
     fun refusal(snapshot: MuseCredentialSnapshot): FailureCause.Provider? = refusal
         ?.takeIf { snapshot.isRevision(it.identity, it.accessToken) }
-        ?.takeIf { blocksCredentials(snapshot) || suppresses(snapshot) }
+        ?.takeIf { suppresses(snapshot) }
         ?.cause
 
     fun recordRefusal(snapshot: MuseCredentialSnapshot, cause: FailureCause.Provider) {

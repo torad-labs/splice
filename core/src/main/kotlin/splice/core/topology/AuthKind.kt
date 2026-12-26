@@ -17,6 +17,9 @@
 // the operator chooses — the split lets the native apps and the splice heads use different accounts.
 package splice.core.topology
 
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
 /** The wire spelling of the one scheme that is deliberately NOT a registered [AuthKind]: a key
  *  splice holds, named by env var, with no credential file and no refresh to model. It is still a
  *  domain fact, and it was being re-typed as a bare "api-key" literal at each call site — which
@@ -31,10 +34,23 @@ public const val API_KEY_WIRE: String = "api-key"
  *  api-key's rides. Compare through [AuthConfig.isCommand]. */
 internal const val COMMAND_AUTH_WIRE: String = "command"
 
+/** How Add is filed. The Console needs only the offered action, not the credential storage scheme. */
+public enum class AccountLogin(public val action: String) {
+    /** The first login occupies a fixed slot; later logins need a new selector. */
+    PRIMARY_AND_POOL("add"),
+
+    /** The sign-in owner allocates its own slots. */
+    OWNER_ALLOCATED("add"),
+
+    /** A configured external command signs in the single existing login. */
+    SINGLE("sign_in"),
+}
+
 public sealed class AuthKind(
     public val wire: String,
     public val defaultAuthFile: String?,
     public val isOAuth: Boolean,
+    public val accountLogin: AccountLogin,
     public val signInLabel: String,
     /** The dialect on which code mode is available for this kind; null means never. */
     public val codeModeDialect: Dialect?,
@@ -51,7 +67,7 @@ public sealed class AuthKind(
         public val nativeApp: String,
         signInLabel: String,
         codeModeDialect: Dialect? = null,
-    ) : AuthKind(wire, authFile, isOAuth = true, signInLabel, codeModeDialect)
+    ) : AuthKind(wire, authFile, true, AccountLogin.PRIMARY_AND_POOL, signInLabel, codeModeDialect)
 
     public data object ChatgptOAuth : OAuth(
         "chatgpt-oauth",
@@ -74,8 +90,7 @@ public sealed class AuthKind(
     // working path (device-flow login, the provider's credential read) hard-falls-back to this
     // same literal, while presence checks read the REGISTRY and so saw no file: a kimi-oauth head
     // with default config showed login-needed in status and FAILed doctor forever while serving.
-    // The device identity (KimiDeviceIdentity) lives beside the file as device_id — splice's own
-    // device under the splice-owned default, the native app's only when auth.file opts into its dir.
+    // The X-Msh-* device headers (KimiDeviceIdentity) derive from host/platform metadata only.
     public data object KimiOAuth : OAuth(
         "kimi-oauth",
         "~/.config/splice/auth/kimi.json",
@@ -103,20 +118,29 @@ public sealed class AuthKind(
         "client",
         null,
         isOAuth = false,
+        accountLogin = AccountLogin.OWNER_ALLOCATED,
         "Claude (client's own login)",
         codeModeDialect = null,
     )
 }
 
-/** Api-key heads stay unregistered on AuthKind. [ApiKeyProviderRow.id] and
- *  [ApiKeyProviderRow.aliases] are load-bearing for provider selection: ApiKeyResponsesArm reads
- *  the xai row (and its grok alias) to pick GrokProvider over OpenAiResponsesProvider. Labels
- *  still feed login UX. */
+/** The wire contract for API-key Responses, independent of the credential and prompt-cache strategy. */
+@Serializable
+public enum class ApiKeyResponsesProfile {
+    @SerialName("openai")
+    OPENAI,
+
+    @SerialName("xai")
+    XAI,
+}
+
+/** API keys share a credential scheme, but a provider and its aliases can have their own Responses defaults. */
 public data class ApiKeyProviderRow(
     public val id: String,
     public val label: String,
     public val tokenPattern: String?,
     public val aliases: Set<String> = emptySet(),
+    public val responsesProfile: ApiKeyResponsesProfile = ApiKeyResponsesProfile.OPENAI,
 )
 
 public object ApiKeyProviderRegistry {
@@ -134,11 +158,23 @@ public object ApiKeyProviderRegistry {
         ApiKeyProviderRow("moonshot", "Moonshot", null),
         ApiKeyProviderRow("fireworks", "Fireworks", null),
         ApiKeyProviderRow("openai", "OpenAI", null),
-        ApiKeyProviderRow("xai", "xAI", null, aliases = setOf("grok")),
+        ApiKeyProviderRow("xai", "xAI", null, aliases = setOf("grok"), responsesProfile = ApiKeyResponsesProfile.XAI),
     )
 
     public fun row(id: String): ApiKeyProviderRow? =
         ROWS.firstOrNull { it.id == id || id in it.aliases }
+
+    /** An explicit profile takes precedence over both the table name and the legacy cache convention. */
+    public fun responsesProfile(provider: String, quirks: QuirksConfig): ApiKeyResponsesProfile =
+        quirks.responsesProfile ?: legacyResponsesProfile(provider, quirks.cacheKey)
+
+    // Before responses_profile, even a custom table could select Grok by asking for session affinity.
+    private fun legacyResponsesProfile(provider: String, cacheKey: String?): ApiKeyResponsesProfile =
+        if (cacheKey == "session-id") {
+            ApiKeyResponsesProfile.XAI
+        } else {
+            row(provider)?.responsesProfile ?: ApiKeyResponsesProfile.OPENAI
+        }
 
     /** The registered api-key provider rows. Exposed so login-matrix tests take their denominator
      *  from the registry rather than a second list that can omit a new id. */

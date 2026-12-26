@@ -2,15 +2,17 @@
 package splice.app.provider
 
 import kotlinx.coroutines.CoroutineScope
-import splice.core.config.StatePaths
+import splice.auth.ProviderAccounts
+import splice.auth.Wired
+import splice.auth.WiredAccounts
+import splice.auth.WiredAccountsRead
 import splice.core.util.LogSink
 import splice.dialect.anthropic.IdentityHeaders
 import splice.oauth.kimi.KimiRefresh
 import splice.provider.kimi.KimiDeviceIdentity
 import splice.provider.kimi.KimiQuirks
-import splice.provider.openai.ApiKeyAuthProvider
 import splice.topology.TopologyLoader
-import splice.upstream.CredentialHeaders
+import splice.upstream.credentials.ApiKeyAuthProvider
 import java.nio.file.Paths
 
 /** Kimi /coding 403s an unrecognized UA; the Anthropic wire needs its version on every request. */
@@ -21,7 +23,6 @@ private val KIMI_BASE_HEADERS = mapOf(
 private val SSE_HEADERS = mapOf("Accept" to "text/event-stream")
 
 internal class KimiPassthroughArm(
-    private val statePaths: StatePaths,
     probeScope: CoroutineScope,
     log: LogSink,
     kimiRefresh: KimiRefresh = KimiRefresh(log),
@@ -31,30 +32,24 @@ internal class KimiPassthroughArm(
     private val kimiOAuth = KimiOAuth(probeScope, log, kimiRefresh)
 
     internal fun kimiOauthProvider(ctx: ProviderBuild, label: String): Wired {
-        val accounts = kimiOAuth.kimiOauthAccounts(ctx)
-        val default = kimiOAuth.providerAccount(accounts)
-        val headers = PassthroughHeaders(KIMI_BASE_HEADERS, IdentityHeaders(default.identity::headers))
+        val staticHeaders = PassthroughHeaders(KIMI_BASE_HEADERS).staticFor(ctx.providerCfg)
+        val headers = SSE_HEADERS + staticHeaders
+        val logins = kimiOAuth.kimiOauthAccounts(ctx, headers)
+        val accounts = logins.map(KimiOAuthAccount::account)
+        val accountSource = ProviderAccounts(
+            accounts,
+            WiredAccountsRead { kimiOAuth.kimiOauthAccounts(ctx, headers).map(KimiOAuthAccount::account) },
+        )
+        val default = WiredAccounts.providerAccount(accounts)
+        val identity = logins.single { it.account === default }.identity
         val provider = passthroughAssembly.passthroughProviderFor(
             ctx = ctx,
             label = label,
             auth = default.auth,
             base = KimiQuirks().kimi(ctx.key),
-            headers = headers,
+            headers = PassthroughHeaders(KIMI_BASE_HEADERS, IdentityHeaders(identity::headers)),
         )
-        val staticHeaders = headers.staticFor(ctx.providerCfg)
-        val wiredAccounts = accounts.map { account ->
-            WiredAccount(
-                label = account.label,
-                primary = account.primary,
-                auth = account.auth,
-                quota = WiredAccountQuota(file = account.quotaFile),
-                credential = WiredAccountCredential(present = account.credentialPresent, refusal = account.refusal),
-                extraHeaders = CredentialHeaders {
-                    SSE_HEADERS + staticHeaders + account.identity.headers()
-                },
-            )
-        }
-        return Wired(provider, default.auth, wiredAccounts)
+        return Wired(provider, default.auth, accounts, accountSource = accountSource)
     }
 
     internal fun kimiApiKeyProvider(ctx: ProviderBuild, label: String): Wired {
@@ -64,7 +59,7 @@ internal class KimiPassthroughArm(
             envVar = providerCfg.auth.effectiveApiKeyEnv(key),
             keyFile = providerCfg.auth.file?.let { Paths.get(TopologyLoader.expandHome(it)) },
         )
-        val identity = KimiDeviceIdentity(deviceIdPath = statePaths.stateDir.resolve("$key-device_id"))
+        val identity = KimiDeviceIdentity()
         return Wired(
             passthroughAssembly.passthroughProviderFor(
                 ctx = ctx,

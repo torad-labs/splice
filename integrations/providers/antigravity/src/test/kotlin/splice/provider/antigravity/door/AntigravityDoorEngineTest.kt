@@ -11,48 +11,17 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.util.LogSink
+import splice.provider.antigravity.AGY_SIGN_IN
 import java.nio.file.Files
 import java.nio.file.Path
 
 class AntigravityDoorEngineTest {
     @TempDir
     lateinit var tempDir: Path
-
-    @Test
-    fun `guard blocks Claude Code CLI requests and allows Desktop Chat with custom tools`() {
-        val chatTools = buildJsonObject {
-            putJsonArray("tools") {
-                add(
-                    buildJsonObject {
-                        put("name", "create_artifact")
-                        putJsonObject("input_schema") { put("type", "object") }
-                    },
-                )
-            }
-        }
-        assertFalse(DoorAgyGuard.isClaudeCodeRequest("Anthropic/JS 0.39.0", null, chatTools))
-        assertTrue(DoorAgyGuard.isClaudeCodeRequest("claude-cli/2.1.330 (external, cli)", null, chatTools))
-        assertTrue(DoorAgyGuard.isClaudeCodeRequest("node-fetch", "cli", chatTools))
-
-        val cliTools = buildJsonObject {
-            putJsonArray("tools") {
-                listOf("Bash", "Read", "Edit").forEach { name ->
-                    add(
-                        buildJsonObject {
-                            put("name", name)
-                            putJsonObject("input_schema") { put("type", "object") }
-                        },
-                    )
-                }
-            }
-        }
-        assertTrue(DoorAgyGuard.isClaudeCodeRequest("Anthropic/JS 0.39.0", null, cliTools))
-    }
 
     @Test
     fun `parser includes Anthropic top-level system prompt and project instructions in initialPrefix`() {
@@ -100,6 +69,44 @@ class AntigravityDoorEngineTest {
             assertEquals(DoorAgyTurnResult.Completed(false, false, 10, 5), res2)
             assertEquals(listOf("thinking-2"), sink2.thinking)
             assertEquals(listOf("reply-2"), sink2.text)
+        }
+    }
+
+    @Test
+    fun `a model agy does not offer fails the turn, and the chat goes on once another is picked`() = runBlocking {
+        val script = writeFakeAgy(multiTurnAgyScript())
+        AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
+            val sink = RecordingSink()
+            val request = chatRequest(listOf("user" to "hello"))
+            val refused = engine.serve(request, "gem-9-gone", sink)
+            assertEquals(DoorAgyTurnResult.Failed("agy offers no model gem-9-gone"), refused)
+            assertEquals(emptyList<String>(), sink.text)
+            assertEquals(DoorAgyTurnResult.Completed(false, false, 10, 5), engine.serve(request, "gem-4-neon", sink))
+        }
+    }
+
+    @Test
+    fun `a signed-out agy fails the turn saying how to sign in, at its opening or at a prompt`() = runBlocking {
+        val refusal = "{\\\"code\\\":-32000,\\\"message\\\":\\\"Authentication required\\\"}"
+        val opening = """
+            #!/usr/bin/env bash
+            read -r line; echo "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1}}"
+            read -r line; echo "{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":$refusal}"
+            read -r line
+        """.trimIndent()
+        val prompting = """
+            #!/usr/bin/env bash
+            read -r line; echo "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1}}"
+            read -r line; echo "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"s\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gem-4-neon\"}]}}"
+            read -r line; echo "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":$refusal}"
+            read -r line
+        """.trimIndent()
+        for (script in listOf(opening, prompting)) {
+            val agy = listOf(writeFakeAgy(script).toString())
+            AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = agy).use { engine ->
+                val res = engine.serve(chatRequest(listOf("user" to "hello")), "gem-4-neon", RecordingSink())
+                assertEquals(DoorAgyTurnResult.Failed(AGY_SIGN_IN, signedOut = true), res)
+            }
         }
     }
 

@@ -7,12 +7,14 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.ControlAuth
 import splice.app.control.controlServerFor
-import splice.app.mods.install.InstalledMods
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
+import splice.app.control.fixture
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.mods.command.ModCommand
+import splice.mods.install.InstalledMods
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -29,7 +31,7 @@ class ModCommandTest {
         val paths = StatePaths(baseOverride = state, envReader = EnvReader(local::get))
         val quiet = LogSink {}
         val server = controlServerFor(0, emptyMap(), ConfigService(paths), ControlAuth(MgmtKey(paths, quiet), quiet))
-        server.ports.mods = InstalledMods(paths)
+        server.fixture.mods = InstalledMods(paths)
         server.start()
         try {
             val output = mutableListOf<String>()

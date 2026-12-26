@@ -6,9 +6,9 @@
 // or restarting stays a head's: a provider's runtime stops with the daemon, never from a page.
 //
 // A provider's runtime carries every session's turns to it, so a login's change never closes it: a sign-in again lifts
-// that one login's hold and nothing else, and a remove or rename, which the running provider could not follow, is
-// refused with nothing touched. A turn past its first byte is not sent again by Claude Code when it is cut, so these
-// run while one streams, and it has to finish.
+// that one login's hold and nothing else, and a remove or rename re-reads the provider's logins so its live pool lets
+// the old login go and picks up the new one. A turn past its first byte is not sent again by Claude Code when it is
+// cut, so these run while one streams, and it has to finish.
 package splice.app.desktop
 
 import io.ktor.client.HttpClient
@@ -18,10 +18,8 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.put
-import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpMethod
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -39,17 +37,22 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.accounts.signin.ConsoleAccounts
 import splice.app.Daemon
-import splice.app.auth.ConsoleAccountsImpl
-import splice.app.auth.ConsoleAccountsTopology
-import splice.app.auth.LoginFlow
-import splice.app.auth.LoginSessions
-import splice.app.cli.auth.LoginCommand
+import splice.app.DaemonStartup
+import splice.app.provider.ProviderLoginSpecs
+import splice.auth.ConsoleAccountsImpl
+import splice.auth.ConsoleAccountsTopology
+import splice.auth.ConsoleLoginFlow
+import splice.auth.LoginFlow
+import splice.auth.LoginSessions
+import splice.auth.SignInResult
 import splice.core.auth.RefreshAttempt
-import splice.core.config.FileHeldKey
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.testing.TestPorts
+import splice.core.topology.AuthKind
 import splice.head.awaitListening
+import splice.oauth.OAuthAccountFiles
+import splice.storage.config.FileHeldKey
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -162,53 +165,20 @@ class ProviderActsDaemonTest {
     }
 
     @Test
-    fun `a sign-in and a remove leave a streaming turn to finish, and lift only the login signed in again`() =
-        runBlocking {
-            running(accounts = scriptedSignIn()) {
-                val ordered = put("/api/auth/gamma/order", orderBody(listOf("spare", "primary", "work")))
-                assertEquals(200, ordered.first, ordered.second)
-
-                // the provider refuses two logins, so a turn is held off both and is served on the third
-                gamma.refusedTokens = setOf(SPARE_TOKEN, PRIMARY_TOKEN)
-                assertEquals(200, door(GAMMA, session = "session-a").first)
-                assertEquals(WORK_TOKEN, lastToken(), "both refused logins are held, the third serves")
-                gamma.refusedTokens = emptySet()
-
-                // a turn past its first byte, which Claude Code would not send again if it were cut
-                val midway = CountDownLatch(1)
-                gamma.midway = midway
-                val streaming = async { door(GAMMA, stream = true, session = "session-b") }
-                awaitLive("gamma") { turns -> turns.any { it.getValue("seen_output").jsonPrimitive.boolean } }
-
-                // the provider's page signs in its first login again, with no label
-                val started = post("/api/auth/gamma/login", "{}")
-                assertEquals(200, started.first, started.second)
-                val landed = awaitLogin("gamma", json.parseToJsonElement(started.second).jsonObject.str("id"))
-                assertEquals("signed_in", landed, "signed in, and nothing restarted for it")
-
-                val removed = delete("/api/auth/gamma/accounts/spare")
-                assertEquals(400, removed.first, "the running provider cannot drop it: ${removed.second}")
-                assertTrue("not supported yet" in removed.second, removed.second)
-                assertTrue(Files.exists(poolDir.resolve("spare.json")), "the refused remove touched nothing")
-                val renamed = patch("/api/auth/gamma/accounts/work", """{"label":"other"}""")
-                assertEquals(400, renamed.first, "a rename is refused the same way: ${renamed.second}")
-
-                midway.countDown()
-                gamma.midway = null
-                val (status, body) = withTimeout(WAIT_MS) { streaming.await() }
-                assertEquals(200, status, body)
-                assertTrue("gamma-ok" in body && "message_stop" in body, "the streaming turn finished: $body")
-
-                assertEquals(200, door(GAMMA, session = "session-c").first)
-                assertEquals(
-                    PRIMARY_TOKEN_AGAIN,
-                    lastToken(),
-                    "a new session reaches the login signed in again, and passes over the other held login",
-                )
-                assertEquals(200, door(GAMMA, session = "session-a").first)
-                assertEquals(WORK_TOKEN, lastToken(), "a session already on a login stays on it")
-            }
+    fun `Add preserves the first login while explicit sign-in still replaces it`() = runBlocking {
+        running(accounts = scriptedSignIn(primaryFile, toml())) {
+            val before = Files.readString(primaryFile)
+            val start = post("/api/auth/gamma/login", """{"intent":"add"}""")
+            assertEquals(200, start.first)
+            awaitLogin("gamma", json.parseToJsonElement(start.second).jsonObject.str("id"))
+            assertTrue(before == Files.readString(primaryFile), "Add must preserve the primary")
+            assertEquals(4, OAuthAccountFiles().discover(AuthKind.ChatgptOAuth, primaryFile) { }.size)
+            val again = post("/api/auth/gamma/login", "{}")
+            assertEquals(200, again.first)
+            assertEquals("signed_in", awaitLogin("gamma", json.parseToJsonElement(again.second).jsonObject.str("id")))
+            assertTrue(Files.readString(primaryFile) != before)
         }
+    }
 
     @Test
     fun `a provider's pinned login is kept across a restart`() = runBlocking {
@@ -221,6 +191,54 @@ class ProviderActsDaemonTest {
         running {
             assertEquals(200, door(GAMMA, session = "after").first)
             assertEquals(WORK_TOKEN, lastToken(), "the next daemon puts the provider's pin back")
+        }
+    }
+
+    @Test
+    fun `a command login renews its provider and not an identically configured namesake`() = runBlocking {
+        val marker = tmp.resolve("signed-in")
+        val provider = """
+            dialect = "openai-chat"
+            base_url = "${solo.baseUrl}"
+            auth.kind = "command"
+            auth.login_command = "touch '$marker'"
+            auth.credential_command = "test -f '$marker' && echo synthetic"
+            models = [{ id = "solo-1", context_window = 200000 }]
+        """.trimIndent()
+        val config = """
+            [daemon]
+            control_port = $controlPort
+            [providers.a]
+            $provider
+            [providers.b]
+            $provider
+            [heads.a]
+            provider = "b"
+            port = $headPort
+            discovery_prefix = "a--"
+            pinned_model = "solo-1"
+            [heads.other]
+            provider = "a"
+            port = ${TestPorts.reserve()}
+            discovery_prefix = "other--"
+            pinned_model = "solo-1"
+        """.trimIndent()
+        val topology = TopologyLoader.parse(config)
+        val accounts = ConsoleAccountsImpl(
+            LoginSessions(flow = ConsoleLoginFlow(ProviderLoginSpecs())),
+            topologies = ConsoleAccountsTopology { topology },
+        )
+        running(config, accounts) {
+            suspend fun signedIn(): Set<String> {
+                val auth = json.parseToJsonElement(get("/api/auth").second).jsonObject
+                return auth.filterValues { it.jsonObject.getValue("present").jsonPrimitive.boolean }.keys
+            }
+
+            assertEquals(emptySet<String>(), signedIn())
+            val start = post("/api/auth/a/login", "{}")
+            assertEquals(200, start.first)
+            assertEquals("signed_in", awaitLogin("a", json.parseToJsonElement(start.second).jsonObject.str("id")))
+            assertEquals(setOf("a"), signedIn(), "only the head on provider b should be signed in")
         }
     }
 
@@ -269,15 +287,31 @@ class ProviderActsDaemonTest {
             val full = "${toml()}\n$claude\n"
             // the console's account port reads the same splice.toml the daemon runs, as an installed splice does
             val parsed = TopologyLoader.parse(full)
-            val accounts = ConsoleAccountsImpl(LoginSessions(), topologies = ConsoleAccountsTopology { parsed })
+            val accounts = ConsoleAccountsImpl(
+                LoginSessions(flow = ConsoleLoginFlow(ProviderLoginSpecs())),
+                topologies = ConsoleAccountsTopology { parsed },
+            )
             running(toml = full, accounts = accounts) {
                 assertEquals("5", retention("claude"), "`claude` reaches the provider forwarding Claude Code's login")
+                val login = savedClaudeLogin()
+                assertEquals("true", login.str("can_remove"))
+                assertEquals("true", login.str("can_rename"))
+                val target = login.getValue("edit_target").jsonObject
+                assertEquals("pool", target.str("kind"))
+                assertEquals("work", target.str("id"))
                 val signedOut = delete("/api/auth/claude/accounts/work")
                 assertEquals(200, signedOut.first, signedOut.second)
                 assertTrue(!Files.exists(account), "the account is removed")
                 assertEquals(404, get("/api/logs/nobody").first, "a name nothing serves is still unknown")
             }
         }
+
+    private suspend fun savedClaudeLogin(): JsonObject {
+        val (status, body) = get("/api/accounts")
+        assertEquals(200, status, body)
+        return json.parseToJsonElement(body).jsonObject.getValue("accounts").jsonArray
+            .map { it.jsonObject }.single { it.str("kind") == "claude-account" && it.str("provider") == CLAUDE }
+    }
 
     /** The trace retention [name]'s capture setting reads, from the config layer of what [name] reached. */
     private suspend fun retention(name: String): String {
@@ -381,16 +415,6 @@ class ProviderActsDaemonTest {
         return response.status.value to response.bodyAsText()
     }
 
-    private suspend fun patch(path: String, body: String): Pair<Int, String> {
-        val response = client.request("http://127.0.0.1:$controlPort$path") {
-            method = HttpMethod.Patch
-            bearer()
-            header("Content-Type", "application/json")
-            setBody(body)
-        }
-        return response.status.value to response.bodyAsText()
-    }
-
     private fun io.ktor.client.request.HttpRequestBuilder.bearer() {
         header("Authorization", "Bearer ${MgmtKey(statePaths).get()}")
     }
@@ -405,8 +429,8 @@ class ProviderActsDaemonTest {
             statePaths = statePaths,
             log = { logged.add(it) },
             refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
+            startup = DaemonStartup(accounts = accounts, traceStores = gatewayTraceStores(statePaths)),
         )
-        daemon.accounts = accounts
         daemon.start()
         runCatching { awaitListening(controlPort) }
             .getOrElse { throw AssertionError("${it.message}; daemon log:\n${logged.joinToString("")}", it) }
@@ -417,17 +441,6 @@ class ProviderActsDaemonTest {
             gamma.midway?.countDown()
             daemon.stop()
         }
-    }
-
-    /** The console's sign-in, with the provider's own browser flow scripted: the person signs the first login in
-     *  again, and the credential that lands on disk is a new one. */
-    private fun scriptedSignIn(): ConsoleAccounts {
-        val topology = TopologyLoader.parse(toml())
-        val flow = LoginFlow { _, _, _, _, _ ->
-            Files.writeString(primaryFile, chatgpt(PRIMARY_TOKEN_AGAIN, "acct-primary"))
-            LoginCommand.LoginResult(ok = true)
-        }
-        return ConsoleAccountsImpl(LoginSessions(flow = flow), topologies = ConsoleAccountsTopology { topology })
     }
 
     /** Two providers and no head: an API-key one keeping three days of traces in its own layer, and a ChatGPT sign-in
@@ -459,12 +472,30 @@ class ProviderActsDaemonTest {
             context_window = 200000
         """.trimIndent()
     }
+}
 
-    /** A ChatGPT sign-in; a [label]led one is filed in the pool, marked as the login it is (OAuthAccountFiles). */
-    private fun chatgpt(token: String, account: String, label: String? = null): String {
-        val filed = label?.let { """"splice_auth_kind":"chatgpt-oauth","splice_account_label":"$it",""" }.orEmpty()
-        return """{$filed"tokens":{"access_token":"$token","refresh_token":"r","account_id":"$account"}}"""
+/** Only the exchange is synthetic. The real slot allocator decides where each credential lands. */
+private fun scriptedSignIn(primaryFile: Path, config: String): ConsoleAccounts {
+    val topology = TopologyLoader.parse(config)
+    val flow = LoginFlow { attempt, _ ->
+        val files = OAuthAccountFiles()
+        val kind = AuthKind.ChatgptOAuth
+        val label = files.loginAccount(kind, primaryFile, attempt.label).resolvedLabel()
+        val login = chatgpt(PRIMARY_TOKEN_AGAIN, if (label == null) "acct-primary" else "acct-new")
+        if (label == null) {
+            Files.writeString(primaryFile, login)
+        } else {
+            files.writeLabeled(kind, primaryFile, label, Json.parseToJsonElement(login).jsonObject)
+        }
+        SignInResult.SignedIn(label)
     }
+    return ConsoleAccountsImpl(LoginSessions(flow = flow), topologies = ConsoleAccountsTopology { topology })
+}
+
+/** A ChatGPT sign-in; a [label]led one is filed in the pool, marked as the login it is (OAuthAccountFiles). */
+private fun chatgpt(token: String, account: String, label: String? = null): String {
+    val filed = label?.let { """"splice_auth_kind":"chatgpt-oauth","splice_account_label":"$it",""" }.orEmpty()
+    return """{$filed"tokens":{"access_token":"$token","refresh_token":"r","account_id":"$account"}}"""
 }
 
 private const val SOLO = "claude-solo--solo-1"

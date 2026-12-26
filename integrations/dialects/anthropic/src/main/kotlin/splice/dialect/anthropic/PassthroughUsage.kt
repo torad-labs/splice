@@ -84,9 +84,11 @@ internal class PassthroughUsage {
         reported += UsageField.CACHE_WRITE
         measured += UsageMeasure.CACHE_WRITE
         if (repeated) return
-        cacheCreationHourly = hourlyCacheCreationTokens(u).coerceAtMost(total)
-        measured -= UsageMeasure.CACHE_WRITE_1H
+        // Oct 10, 2026 review: the 1-hour TTL share is named explicitly (never matched by suffix, since future TTLs
+        // must earn their own rate column), read once from the nested breakdown for both clamping and provenance.
         val hourly = JsonScalars.firstLong(breakdown, HOURLY_WRITE_KEY)
+        cacheCreationHourly = (hourly ?: 0L).coerceAtMost(total)
+        measured -= UsageMeasure.CACHE_WRITE_1H
         if (hourly != null && hourly in 0L..total) measured += UsageMeasure.CACHE_WRITE_1H
     }
 
@@ -115,23 +117,6 @@ internal class PassthroughUsage {
                     .values.mapNotNull { (it as? JsonPrimitive)?.content?.toDoubleOrNull()?.toLong() }
                 parts.sum().takeIf { parts.isNotEmpty() }
             }
-
-    /** Oct 10, 2026 review: the part of the write the backend held for an HOUR, which bills above a
-     *  five-minute write at both vendors that report the split (Anthropic 2x input against 1.25x,
-     *  Moonshot K3 6 against 3). Read from the nested breakdown even when the flat total is present,
-     *  since Anthropic sends both and only the breakdown says which TTL the tokens were written at;
-     *  0 when there is no breakdown, which bills the write exactly as it did before.
-     *
-     *  The known key is NAMED here rather than matched by suffix, the opposite of the total above, and
-     *  for the same reason: every TTL carries its own published price, so a future
-     *  ephemeral_1d_input_tokens bucket must earn its own column and rate before it can be charged.
-     *  Folding it in here would bill a day-long write at the hourly price, which is a guess. It still
-     *  reaches the write total above, so it bills at the five-minute rate until its column lands —
-     *  understated, never invented. */
-    private fun hourlyCacheCreationTokens(u: JsonObject): Long {
-        val nested = u["cache_creation"] as? JsonObject ?: return 0L
-        return (nested[HOURLY_WRITE_KEY] as? JsonPrimitive)?.content?.toDoubleOrNull()?.toLong() ?: 0L
-    }
 }
 
 // why: Anthropic's own name for the 1-hour cache-creation bucket, the one TTL splice carries a price for.

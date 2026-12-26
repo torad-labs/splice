@@ -1,7 +1,6 @@
 /** Hook module result type — drives the runner state machine.
  *
- *  Stolen verbatim from kandi-main / qgre-agent
- *  .claude/hooks/orchestrator/result.ts.
+ *  Adapted verbatim from an earlier hook orchestrator's result.ts.
  *
  *  Python used a frozen dataclass; a frozen interface plus a constructor function is the same
  *  contract with the same immutability guarantee at the type level. The runner TYPE-CHECKS the

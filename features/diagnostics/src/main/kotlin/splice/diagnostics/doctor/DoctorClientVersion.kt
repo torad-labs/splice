@@ -7,17 +7,16 @@ package splice.diagnostics.doctor
 import splice.client.mcp.ClaudeCodeVersionsDir
 import splice.client.mcp.HUB_FRONT_CONNECT_MS
 import splice.client.mcp.PluginFlagVerdicts
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
+import splice.core.listen.McpHubPort
 import splice.core.util.HandledFailures
-import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HealthMcpHub
+import splice.daemonclient.HealthView
+import splice.storage.config.StatePaths
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.file.Files
-
-// why: the loopback port splice-mcp-front.socket listens on (the hub's unit), which every launch checks the same way.
-private const val HUB_FRONT_PORT = 3095
 
 private const val HUB_ROW = "MCP hub"
 
@@ -34,7 +33,7 @@ internal class DoctorClientVersion {
     internal fun mcpHub(health: HealthView?, statePaths: StatePaths): DoctorCheck? =
         health?.client?.mcpHub?.let { hub -> hubRow(hub, statePaths) }
 
-    private fun hubRow(hub: DaemonProbe.HealthMcpHub, statePaths: StatePaths): DoctorCheck =
+    private fun hubRow(hub: HealthMcpHub, statePaths: StatePaths): DoctorCheck =
         if (hub.on) {
             front(statePaths)
         } else {
@@ -42,26 +41,29 @@ internal class DoctorClientVersion {
             DoctorCheck(HUB_ROW, CheckStatus.INFO, "$why. MCP servers are hosted in the daemon instead")
         }
 
-    private fun front(statePaths: StatePaths): DoctorCheck = when {
-        !Files.exists(statePaths.stateDir.resolve("mcp-hub").resolve("front.json")) -> DoctorCheck(
-            HUB_ROW,
-            CheckStatus.INFO,
-            "installed, but its front has never run here, so each session starts its own MCP servers",
-            "systemctl --user enable --now splice-mcp-front.socket",
-            fixKind = FixKind.COMMAND,
-        )
-        !frontAnswers() -> DoctorCheck(
-            HUB_ROW,
-            CheckStatus.WARN,
-            "its front is not answering on 127.0.0.1:$HUB_FRONT_PORT, so each new session starts its own MCP servers",
-            "systemctl --user status splice-mcp-front.socket splice-mcp-front.service",
-            fixKind = FixKind.COMMAND,
-        )
-        else -> DoctorCheck(HUB_ROW, CheckStatus.OK, "on: each session's MCP servers run under the hub")
+    private fun front(statePaths: StatePaths): DoctorCheck {
+        val hubPort = McpHubPort().resolve()
+        return when {
+            !Files.exists(statePaths.stateDir.resolve("mcp-hub").resolve("front.json")) -> DoctorCheck(
+                HUB_ROW,
+                CheckStatus.INFO,
+                "installed, but its front has never run here, so each session starts its own MCP servers",
+                "systemctl --user enable --now splice-mcp-front.socket",
+                fixKind = FixKind.COMMAND,
+            )
+            !frontAnswers(hubPort) -> DoctorCheck(
+                HUB_ROW,
+                CheckStatus.WARN,
+                "its front is not answering on 127.0.0.1:$hubPort, so each new session starts its own MCP servers",
+                "systemctl --user status splice-mcp-front.socket splice-mcp-front.service",
+                fixKind = FixKind.COMMAND,
+            )
+            else -> DoctorCheck(HUB_ROW, CheckStatus.OK, "on: each session's MCP servers run under the hub")
+        }
     }
 
-    private fun frontAnswers(): Boolean = try {
-        Socket().use { it.connect(InetSocketAddress("127.0.0.1", HUB_FRONT_PORT), HUB_FRONT_CONNECT_MS) }
+    private fun frontAnswers(hubPort: Int): Boolean = try {
+        Socket().use { it.connect(InetSocketAddress("127.0.0.1", hubPort), HUB_FRONT_CONNECT_MS) }
         true
     } catch (failure: IOException) {
         HandledFailures.record("doctor_client_version.front_probe", failure)

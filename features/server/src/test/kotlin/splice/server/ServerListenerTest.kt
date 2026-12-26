@@ -21,6 +21,8 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.topology.ServerConfig
 import splice.core.topology.ServerLimits
 import splice.core.util.LogSink
+import splice.server.profile.ServerMode
+import splice.server.routes.ServerAnswer
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI

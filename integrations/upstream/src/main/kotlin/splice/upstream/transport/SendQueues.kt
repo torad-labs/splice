@@ -135,7 +135,7 @@ internal object SocketKeys {
     }
 }
 
-/** The kernel's send queues, read once per watch tick; null where this system keeps no table to read. */
+/** The kernel's send queues, read at most once per watch tick; null where this system keeps no table to read. */
 internal fun interface SendQueues {
     fun read(): SendQueueTable?
 }
@@ -174,14 +174,15 @@ internal class ProcNetTcp(
 
     override fun read(): SendQueueTable? = readTracked(emptySet())
 
-    /** One fresh read for the union of sockets watched by every client in this tick. */
+    /** One fresh read for the union of sockets watched by every client in this tick: the tables in turn, until each
+     *  of those sockets is listed. */
     fun sample(keys: Set<SocketKey>): ProcQueueRead {
         val statuses = linkedMapOf<Path, Throwable?>()
         val unacked = HashMap<SocketKey, Long>()
         val parser = ProcSocketRows(keys)
         var read = 0
-        tables.filter(Files::isReadable).forEach { table ->
-            Cancellables.runCatchingCancellable { tableRead.open(table).use(parser::read) }.fold(
+        for (table in tables.filter(Files::isReadable)) {
+            val _ = Cancellables.runCatchingCancellable { tableRead.open(table).use(parser::read) }.fold(
                 onSuccess = { rows ->
                     statuses[table] = null
                     unacked.putAll(rows)
@@ -189,6 +190,7 @@ internal class ProcNetTcp(
                 },
                 onFailure = { failure -> statuses[table] = failure },
             )
+            if (unacked.keys.containsAll(keys)) break
         }
         allocatedRows = parser.allocatedRows
         return ProcQueueRead(if (read == 0) null else SendQueueTable(unacked), statuses)
@@ -214,8 +216,9 @@ internal class ProcNetTcp(
     }
 }
 
-// why: Linux's send-queue tables, IPv4 and IPv6 (Documentation/networking/proc_net_tcp.rst).
-private val LINUX_TABLES = listOf(Path.of("/proc/net/tcp"), Path.of("/proc/net/tcp6"))
+// why: Linux's send-queue tables (Documentation/networking/proc_net_tcp.rst), IPv6 first: Java dials from IPv6 sockets,
+// so a connection to an IPv4 upstream is listed there too, and the IPv4 table is read only for one that is not.
+private val LINUX_TABLES = listOf(Path.of("/proc/net/tcp6"), Path.of("/proc/net/tcp"))
 
 /** A tick's table and read outcomes, forwarded to each participant's own logger. */
 internal data class ProcQueueRead(val table: SendQueueTable?, val statuses: Map<Path, Throwable?>)

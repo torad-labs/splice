@@ -4,7 +4,6 @@
 package splice.dialect.chat
 
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import splice.core.util.JsonScalars
 
 // Synthesized tool slots live far above any real streamed index (OpenAI streams 0..n).
@@ -45,7 +44,7 @@ internal class ChatToolFrame {
      *  gets a synthesized slot, and an id-less index-less call gets a fresh slot per event
      *  (complete-call shape). */
     private fun resolveToolIndex(tc: JsonObject, id: String, name: String): Int {
-        (tc["index"] as? JsonPrimitive)?.content?.toIntOrNull()?.let { return explicitSlot(it, id, name) }
+        JsonScalars.int(tc, "index")?.let { return explicitSlot(it, id, name) }
         if (id.isEmpty()) return nextSynthToolIndex++
         return toolIndexById.getOrPut(id) { nextSynthToolIndex++ }
     }

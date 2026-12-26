@@ -8,17 +8,17 @@ import splice.core.capability.Capability
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.core.util.MonoClock
-import splice.harness.GathererHeads
-import splice.harness.HarnessInputs
-import splice.harness.HeadHarness
-import splice.harness.WorkerKeys
-import splice.harness.WorkerMcpServers
 import splice.harness.agent.AgentToolPort
 import splice.harness.agent.NoAgentTools
+import splice.harness.capabilities.HarnessInputs
+import splice.harness.capabilities.HeadHarness
+import splice.harness.capabilities.WorkerKeys
+import splice.harness.capabilities.WorkerMcpServers
 import splice.harness.hook.ModeHookPort
 import splice.harness.hook.NoModeHooks
+import splice.harness.workers.GathererHeads
 import splice.head.port.TurnHarness
-import splice.provider.openai.ApiKeyAuthProvider
+import splice.upstream.credentials.ApiKeyAuthProvider
 import java.nio.file.Path
 
 /** [headsDir] is the state folder's `heads/`, under which each head keeps what it keeps across a restart; null keeps

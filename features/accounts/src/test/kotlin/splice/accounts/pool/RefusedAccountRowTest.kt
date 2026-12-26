@@ -35,6 +35,8 @@ class RefusedAccountRowTest {
         val linked = rows.getValue("linked")
         assertEquals(sentence, linked["refusal"]?.jsonPrimitive?.content)
         assertEquals("false", linked["credential_present"]?.jsonPrimitive?.content)
+        assertEquals("false", linked["can_rename"]?.jsonPrimitive?.content)
+        assertEquals("true", linked["can_remove"]?.jsonPrimitive?.content)
     }
 
     @Test
@@ -43,6 +45,8 @@ class RefusedAccountRowTest {
 
         val work = rows.getValue("work")
         assertEquals("false", work["credential_present"]?.jsonPrimitive?.content)
+        assertEquals("false", work["can_rename"]?.jsonPrimitive?.content)
+        assertEquals("true", work["can_remove"]?.jsonPrimitive?.content)
         assertTrue(work.containsKey("refusal"), "the field is always on the row")
         assertEquals(JsonNull, work["refusal"])
     }

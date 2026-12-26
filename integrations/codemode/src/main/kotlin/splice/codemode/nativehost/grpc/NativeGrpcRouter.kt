@@ -18,7 +18,7 @@ internal class NativeGrpcRouter(
     private val delegates = NativeGrpcDelegates(channel, scope, this, connection.tracing)
     private val executions = NativeGrpcExecutions(delegates, this)
     private val running = NativeGrpcExecutionsRun(channel, scope, executions, this, connection.tracing)
-    private val waits = NativeGrpcWaits(channel, scope, this)
+    private val waits = NativeGrpcWaits(channel, scope, this, connection.tracing)
     private val controls = NativeGrpcControls(channel, running, waits, executions, this)
     val operations = NativeGrpcOperationsBridge(channel, scope, sessions, controls, delegates, this)
 
@@ -57,26 +57,27 @@ internal class NativeGrpcRouter(
     }
 
     override fun failed(session: NativeGrpcSession, error: Throwable) {
+        end(session, error)
+        connection.sessionLost(session.localId, error)
+    }
+
+    /** A failure on a session already lost or closed on purpose is no second loss: it only ends what still waits. */
+    override fun invalidate(session: NativeGrpcSession, error: Throwable) {
         if (sessions.get(session.localId) === session) {
             sessions.invalidate(session.localId, error)
         } else {
-            val closed = CodeModeToolException(CODE_MODE_SESSION_CLOSED_ERROR, error)
-            running.failed(session, closed)
-            waits.failed(session, closed)
-            executions.failed(session, error)
-            connection.failSession(session.localId, error)
+            end(session, error)
         }
     }
 
-    override fun invalidate(session: NativeGrpcSession, error: Throwable) {
-        if (sessions.get(
-                session.localId,
-            ) === session
-        ) {
-            sessions.invalidate(session.localId, error)
-        } else {
-            failed(session, error)
-        }
+    override fun closed(session: NativeGrpcSession): Unit = end(session, IOException("CodeMode session closed"))
+
+    private fun end(session: NativeGrpcSession, error: Throwable) {
+        val closed = CodeModeToolException(CODE_MODE_SESSION_CLOSED_ERROR, error)
+        running.failed(session, closed)
+        waits.failed(session, closed)
+        executions.failed(session, error)
+        connection.endSession(session.localId, error)
     }
 
     override fun settled(session: NativeGrpcSession, cell: String, id: String) = guarded(session) {

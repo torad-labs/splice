@@ -4,8 +4,8 @@
 package splice.launch.recipe
 
 import splice.core.model.ServiceTier
-import splice.core.speed.SessionSpeeds
 import splice.core.speed.SpeedCatalog
+import splice.storage.speed.SessionSpeeds
 
 /** The pinned model of a head signed in with ChatGPT, by its topology key; null for any other head. */
 public fun interface ChatGptHeads {

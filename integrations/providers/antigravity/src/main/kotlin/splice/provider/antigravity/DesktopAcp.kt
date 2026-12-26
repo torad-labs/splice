@@ -8,10 +8,12 @@ package splice.provider.antigravity
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import splice.core.GATEWAY_VERSION
 import splice.core.config.UserHome
@@ -132,7 +134,7 @@ public class DesktopAcp(
             try {
                 loop(session, lines, deferredLines, started)
             } finally {
-                session.lifecycle.close()
+                withContext(NonCancellable) { session.lifecycle.closeAndJoin() }
                 unhook(stop)
             }
         }
@@ -213,6 +215,8 @@ public class DesktopAcp(
         return handleHeard(nextHeard(session, lines), session, started)
     }
 
+    /** The next thing heard. When several wait, agy goes first, then a line of Desktop's, then a peer's message: what
+     *  the person typed is never put behind a message that waited for the answer to end. */
     private suspend fun nextHeard(session: DesktopSession, lines: ReceiveChannel<String>): Heard {
         val fromAgy = session.fromAgy
         val fromPeers = session.fromPeers

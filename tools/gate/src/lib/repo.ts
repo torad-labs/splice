@@ -5,29 +5,81 @@
 // repository root (restructure PR 2), and a lock file that silently changes path is two gradles in
 // one project dir — the incident the slot exists to prevent. So the build root is the directory that
 // OWNS settings.gradle.kts, found by looking.
-import { existsSync, readdirSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { isErrno, recordHandledError } from "./handled-error.ts";
 
 export interface Layout {
-  /** the repository working tree root (the directory holding `.git`) */
+  /** the repository working tree root (the directory holding `.git`, or a gitless snapshot root) */
   readonly repoRoot: string;
   /** the directory holding the outermost `settings.gradle.kts` — since PR 2, `repoRoot` itself */
   readonly buildRoot: string;
 }
 
-/** Walk up from `from` until a `.git` entry appears. In a worktree `.git` is a FILE, not a dir. */
-export function findRepoRoot(from: string): string {
-  let dir = resolve(from);
-  for (;;) {
-    if (existsSync(join(dir, ".git"))) return dir;
-    const up = dirname(dir);
-    if (up === dir) throw new Error(`gate: no .git found above ${from} — cannot locate the repository root`);
-    dir = up;
-  }
+/** Whether [root] is a git checkout or worktree (holding a `.git` directory or worktree pointer file). */
+export function isGitCheckout(root: string): boolean {
+  return existsSync(join(root, ".git"));
 }
 
-const SKIP = new Set(["node_modules", ".git", "build", ".gradle", "dist", ".cache"]);
+/** Whether [root] is a gitless Splice source snapshot (such as a remote runner streams without `.git`). */
+export function isSnapshotRoot(root: string): boolean {
+  return existsSync(join(root, "settings.gradle.kts")) && existsSync(join(root, "tools", "gate", "index.ts"));
+}
+
+/** Walk up from `from` until a `.git` entry appears. In a worktree `.git` is a FILE, not a dir.
+ *  When no `.git` exists (a gitless remote snapshot a remote runner makes), fall back to the nearest
+ *  ancestor holding both `settings.gradle.kts` and `tools/gate/index.ts`. */
+export function findRepoRoot(from: string): string {
+  const start = resolve(from);
+  for (let dir = start; ; ) {
+    if (isGitCheckout(dir)) return dir;
+    const up = dirname(dir);
+    if (up === dir) break;
+    dir = up;
+  }
+  for (let dir = start; ; ) {
+    if (isSnapshotRoot(dir)) return dir;
+    const up = dirname(dir);
+    if (up === dir) break;
+    dir = up;
+  }
+  throw new Error(`gate: no .git found above ${from} — cannot locate the repository root`);
+}
+
+const SKIP = new Set(["node_modules", ".git", "build", ".gradle", ".kotlin", "dist", ".cache", ".idea"]);
+
+/** Repo-relative file list for a gitless Splice snapshot (where the remote runner already excluded ignored paths
+ *  except any worker-installed dependencies or build outputs). */
+export function snapshotTreeFiles(repoRoot: string): string[] {
+  const out: string[] = [];
+  const visit = (dir: string): void => {
+    let entries: string[];
+    try {
+      entries = readdirSync(dir);
+    } catch (err) {
+      if (!isErrno(err, "ENOENT", "EACCES", "ENOTDIR")) recordHandledError("repo.snapshotReadDir", err);
+      return;
+    }
+    for (const name of entries) {
+      if (SKIP.has(name) || name === ".DS_Store" || name.startsWith(".gradle-slot.lock")) continue;
+      const full = join(dir, name);
+      let st;
+      try {
+        st = lstatSync(full);
+      } catch (err) {
+        if (isErrno(err, "ENOENT", "EACCES", "ENOTDIR")) continue;
+        throw err;
+      }
+      if (st.isDirectory()) visit(full);
+      else if (st.isFile() || st.isSymbolicLink()) {
+        if (name.endsWith(".tsbuildinfo")) continue;
+        out.push(relative(repoRoot, full).split("\\").join("/"));
+      }
+    }
+  };
+  visit(repoRoot);
+  return out.sort();
+}
 
 /**
  * The SHALLOWEST `settings.gradle.kts` at or under `repoRoot` (depth <= 2) is the build root:

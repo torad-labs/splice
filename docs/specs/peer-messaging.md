@@ -58,7 +58,12 @@ The built-in `splice-peers` server provides `list_peers`, `send_peer_message` an
 uses that peer's key from its 0600 file; discovery works before the launch hook
 has attached, but tool calls need the peer. Codex receives the stdio entry through
 MCP harness sync. For another launcher the entry is the command
-`splice peer mcp`. A holder attestation is about an MCP holder, not the client
+`splice peer mcp`. That command is the launcher relaying its stdio to the daemon
+(`POST /api/peers/mcp-relay`, management key only), one line per request; the
+daemon resolves the peer from the relay process's ancestry, exactly as the stdio
+bridge does, so a session holds no JVM of its own. A daemon that is down or cannot
+take the relay leaves the session on the JVM bridge, and `SPLICE_PEER_MCP=jvm`
+chooses it. A holder attestation is about an MCP holder, not the client
 harness, so it does not grant authority. Neither tool arguments nor an MCP
 session header identify a sender. Scope, rate, process pins and send IDs all use
 the same admission as the CLI. The key goes only in the loopback Authorization
@@ -179,10 +184,15 @@ output is shut down and the connection closed.
 
 The frame may also carry `"status_detail":"<at most 200 chars>"`. Claude Code writes `"drop_reason"` on a
 `dropped` receipt, and Splice reads either field as the detail. The status is one of `held`, `denied`,
-`expired`, `delivered`, `refused`, `dropped` or Splice's `unconfirmed` for a lost Codex reply.
+`expired`, `delivered`, `refused`, `dropped` or Splice's `unconfirmed`, for a lost Codex reply or a message that
+another machine may have taken without an answer.
 Splice records whichever of these it receives. From a Claude Code recipient, no receipt is
 the normal case: it sends one only for `held`, `expired` or `dropped`. A peer send therefore reads as
 `submitted, no problem reported` until one of those arrives, and never claims `delivered` on its own.
+
+`held` is the one status another receipt for the same `orig_msg_id` follows. Each receipt comes on a connection of its
+own, so the two may be journaled in either order: a reader takes the newest receipt that is not `held`, and `held` only
+while there is no other. `denied`, `expired`, `refused` and `dropped` mean the message is lost.
 
 ### 1.3 Inbound (what a helper socket accepts)
 
@@ -412,6 +422,7 @@ suspend fun peerGuarded(call: ApplicationCall, block: suspend (PeerPrincipal) ->
 | Send rate, per peer | 60 per minute, token bucket, burst of 20 (Oct 27, 2026; was 20 and 5). `splice peer limit` sets one peer's own, 1 to 600 a minute and a burst of 1 to 100 | 429 |
 | Text size | 32,768 bytes | 413 |
 | Inbound rate, per claimed address, and per helper overall | 60 per minute with a burst of 20; 300 per minute overall | `refused` receipt with detail `"rate limit"`, not journaled |
+| Inbound receipts for the peer's own sends, per claimed address, and per helper overall | 1,200 per minute with a burst of 200; 6,000 per minute with a burst of 1,000. Twice the largest send limit, since a send may bring `held` and then its end | not journaled, and noted in the log |
 | Inbound text size | 32,768 bytes | `refused` receipt with detail `"too large"`, not journaled |
 | Peers per user | none (removed Nov 28, 2026; was 16) | — |
 
@@ -441,6 +452,11 @@ All of these are named constants, each with a `// why:` line, as the silent-cons
 - **The supervisor** runs in the daemon, owned by B and wired by D. At daemon start, for each
   `peers/<name>/peer.json`, it adopts a helper whose `helper.json` pid is alive with a matching procStart.
   Otherwise it starts one. Every 10 s it reconciles, restarting a dead helper after `min(60 s, 2^(n-1) s)`.
+  While any peer is registered it holds the daemon's one `seatd subscribe --all` (when seatd is installed and
+  takes it): a seat seatd says ended reconciles at once, revoking the peer bound to it, and every reader of seats
+  (the tick, `GET /api/peers`, `list_peers`) answers from that subscription instead of running `seatd list`.
+  Without seatd, or with one whose `subscribe` takes no `--all`, seats are listed as before. The tick stays for what
+  sends no event: a helper or a native owner is a process the daemon did not start, whose end it sees only by looking.
   It exposes `start`, `stop`, `reload` and `status`. `reload` sends SIGHUP to the host, and every peer looks at its
   `peer.json` at once; a peer whose files are unchanged keeps running as it was.
 - **Helper start,** in this order:
@@ -557,11 +573,12 @@ Exit codes 0, 1 and 2 keep their meaning across the CLI (`Cli.kt:17`, `:29`, `:7
 
 ## 6. Shared types, committed first by D, transcribed from here
 
-`features/sessions/src/main/kotlin/splice/sessions/peer/PeerContracts.kt`, in package `splice.sessions.peer`:
+`features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerContracts.kt`, in package `splice.sessions.peer`:
 
 ```kotlin
-public enum class DeliveryStatus(public val wire: String) { HELD("held"), DENIED("denied"), EXPIRED("expired"),
-    DELIVERED("delivered"), REFUSED("refused"), DROPPED("dropped") }
+public enum class DeliveryStatus(public val wire: String, public val lost: Boolean = false) { HELD("held"),
+    DENIED("denied", lost = true), EXPIRED("expired", lost = true), DELIVERED("delivered"),
+    REFUSED("refused", lost = true), DROPPED("dropped", lost = true), UNCONFIRMED("unconfirmed") }
 
 /** Who a frame Splice writes is from: the peer's helper socket and its registered name. Built only from PeerStore.
  *  socket is the frame's `from` (receipts); replySocket is the envelope's `from` (replies). */

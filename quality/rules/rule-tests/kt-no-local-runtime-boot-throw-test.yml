@@ -1,0 +1,11 @@
+id: kt-no-local-runtime-boot-throw
+valid:
+  - |
+    private fun reportLocalRuntime(ctx: ProviderBuild) {
+        log("mismatch; booting anyway\n")
+    }
+invalid:
+  - 'error("local runtime refuses row")'
+  - 'check(found.refused.isEmpty()) { "refused" }'
+  - 'throw IllegalStateException("refused")'
+  - 'if (providerCfg.isLocal) refuseContradictedRows(ctx)'

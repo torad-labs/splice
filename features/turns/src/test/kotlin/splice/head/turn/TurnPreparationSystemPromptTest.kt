@@ -50,7 +50,7 @@ import splice.head.HeadDeps
 import splice.head.RequestBodyReader
 import splice.head.TestResponsesProvider
 import splice.head.admission.AdmissionResponses
-import splice.head.compaction.SessionProjectLookup
+import splice.head.compact.SessionProjectLookup
 import splice.head.headDeps
 import splice.upstream.BuiltTurn
 import splice.upstream.Provider

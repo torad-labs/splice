@@ -7,13 +7,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.core.config.StatePaths
 import splice.core.model.DiscoveredModel
 import splice.core.topology.ProviderConfig
 import splice.core.util.JsonWire
 import splice.models.list.ModelCredentialSource
 import splice.models.list.ProbedProvider
 import splice.models.list.UpstreamRosterParser
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 
 /** Diagnostic: published and hidden metadata passes through the parser and a temporary production cache.
@@ -88,6 +88,7 @@ public object ModelMetadataProbe {
                 put("id", model.id); put("spellings", JsonArray(model.spellings.map(::JsonPrimitive)))
                 put("supports_original", model.supportsImageDetailOriginal)
                 put("use_responses_lite", model.useResponsesLite)
+                put("tool_mode", model.toolMode?.let(::JsonPrimitive) ?: JsonNull)
                 put("model_messages", model.modelMessages ?: JsonNull)
             }
         },

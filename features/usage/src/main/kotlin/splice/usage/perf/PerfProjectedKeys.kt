@@ -2,15 +2,16 @@
 package splice.usage.perf
 
 import splice.core.perf.PerfKeys
+import splice.core.perf.PerfRowWire
 
 /** The numeric fields the turns route reads over a whole window: its filters and row tests ([TurnsFilter],
  *  [TurnsTest]), the usage fold and price classification ([TurnUsage], [TurnPriceGap], [splice.core.model.TurnBill]) and
  *  the most-at-once peak ([PerfPeak]). A source that retains a window compactly keeps these and nothing else, and
  *  hands the rows the answer shows whole through [PerfRowsProjection.complete], so a figure read from a window row
  *  must read a key named here. `ts` rides with them because the row header requires it. */
-public object PerfProjectedKeys {
+internal object PerfProjectedKeys {
     public val numeric: List<String> = listOf(
-        "ts",
+        PerfRowWire.TS,
         PerfKeys.TOTAL,
         PerfKeys.FIRST_BYTE,
         PerfKeys.FIRST_DELTA,

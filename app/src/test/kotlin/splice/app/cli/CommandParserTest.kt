@@ -4,6 +4,7 @@ package splice.app.cli
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class CommandParserTest {
@@ -13,10 +14,10 @@ class CommandParserTest {
     @Test
     fun `internal ownership protocols reject incomplete or malformed declarations`() {
         val valid = arrayOf("record-launch", "42", "fixture", "http://127.0.0.1:3101", "session", "other")
-        org.junit.jupiter.api.Assertions.assertTrue(parser.parse(valid) is LaunchOwnerCommand)
+        assertTrue(parser.parse(valid) is LaunchOwnerCommand)
         // a launch inside tmux adds its pane and socket (console TMUX.md); one word of the pair is no declaration
         val inTmux = valid + arrayOf("%12", "/tmp/tmux-1000/default")
-        org.junit.jupiter.api.Assertions.assertTrue(parser.parse(inTmux) is LaunchOwnerCommand)
+        assertTrue(parser.parse(inTmux) is LaunchOwnerCommand)
         for (args in listOf(
             valid.dropLast(1).toTypedArray(),
             valid + arrayOf("%12"),
@@ -93,7 +94,7 @@ class CommandParserTest {
     // else, a help flag included, parses to null, so usage prints and nothing runs.
     @Test
     fun `a verb refuses a word it does not name, help flags included`() {
-        val noArg = listOf("version", "shim-version", "init", "setup", "status", "sessions", "restart", "add-model")
+        val noArg = listOf("version", "shim-version", "init", "setup", "status", "sessions", "restart")
         val refused = listOf(
             listOf("restart", "--help"),
             listOf("restart", "--now", "--help"),
@@ -121,15 +122,20 @@ class CommandParserTest {
     @Test
     fun `the words a verb names still parse`() {
         assertEquals(Command.Restart(now = false), parser.parse(arrayOf("restart")))
+        val agreed = Command.Restart(wait = true, leaveOutBroken = true)
+        assertEquals(agreed, parser.parse(arrayOf("restart", "--wait", "--leave-out-broken")))
+        assertNull(parser.parse(arrayOf("restart", "--leave-out-broken", "--leave-out-broken")))
         assertEquals(Command.Restart(now = true), parser.parse(arrayOf("restart", "--now")))
-        assertEquals(Command.Install, parser.parse(arrayOf("install")))
-        assertEquals(Command.Uninstall, parser.parse(arrayOf("uninstall")))
+        assertEquals(Command.Install(), parser.parse(arrayOf("install")))
+        assertEquals(Command.Install(setOf("x")), parser.parse(arrayOf("install", "--all", "--replace", "x")))
+        assertEquals(Command.Uninstall(true), parser.parse(arrayOf("uninstall", "--keep-claude")))
+        assertEquals(null, parser.parse(arrayOf("install", "--replace", "../x")))
+        assertEquals(Command.Uninstall(), parser.parse(arrayOf("uninstall")))
         assertNull(parser.parse(arrayOf("install", "codex")), "install takes no command")
-        assertEquals(Command.Install, parser.parse(arrayOf("install", "--all")), "--all is the old spelling of bare")
-        assertEquals(Command.Uninstall, parser.parse(arrayOf("uninstall", "--all")))
+        assertEquals(Command.Install(), parser.parse(arrayOf("install", "--all")), "--all is the old spelling of bare")
+        assertEquals(Command.Uninstall(), parser.parse(arrayOf("uninstall", "--all")))
         assertNull(parser.parse(arrayOf("uninstall", "claudex")), "uninstall takes no command")
         assertEquals(Command.Status, parser.parse(arrayOf("status")))
-        assertEquals(Command.AddModel, parser.parse(arrayOf("add-model")))
         assertEquals(Command.Plugin(listOf("status")), parser.parse(arrayOf("plugin", "status")))
         assertEquals(
             Command.Plugin(listOf("show", "splice-mods")),
@@ -155,8 +161,9 @@ class CommandParserTest {
     // verb dropped from the table fails by name instead of vanishing from both sides. `daemon` and
     // `start` never reach the parser (Main dispatches them). A new verb is additive and joins this list.
     @Test
-    fun `setup takes --update and no other word`() {
+    fun `setup takes --update or --next alone`() {
         assertEquals(Command.Setup(), parser.parse(arrayOf("setup")))
+        assertEquals(Command.SetupNext, parser.parse(arrayOf("setup", "--next")))
         assertEquals(Command.Setup(update = true), parser.parse(arrayOf("setup", "--update")))
         assertEquals(null, parser.parse(arrayOf("setup", "--update", "x")))
         assertEquals(null, parser.parse(arrayOf("setup", "--upgrade")))
@@ -175,10 +182,11 @@ class CommandParserTest {
         assertEquals("usage: splice accounts [--available] [--json]", parser.help(arrayOf("accounts", "--help")))
     }
 
+    // `add-model` left on Dec 25, 2026: `splice add` puts more models on a provider the file holds.
     @Test
     fun `every verb 0_4_0 ships still parses`() {
         val shipped = listOf(
-            "setup", "add", "add-model", "models", "upgrade", "status", "sessions", "perf", "wire", "trace",
+            "setup", "add", "models", "upgrade", "status", "sessions", "perf", "wire", "trace",
             "restart", "login", "key", "logs", "install", "uninstall", "init", "doctor",
             "version", "shim-version",
         )
@@ -187,5 +195,23 @@ class CommandParserTest {
         // The console came back on Oct 10, 2026, opened by `splice console`; the old verb stays gone.
         assertEquals(Command.Console(), parser.parse(arrayOf("console")))
         assertEquals(null, parser.parse(arrayOf("dashboard")), "splice dashboard opened the removed console")
+    }
+
+    @Test
+    fun `CommandParser registers splice session and prints help cleanly`() {
+        val parser = CommandParser()
+        assertEquals(Command.Session(listOf("list", "--json")), parser.parse(arrayOf("session", "list", "--json")))
+        assertEquals(Command.Session(listOf("read", "worker-1")), parser.parse(arrayOf("session", "read", "worker-1")))
+        val help = parser.help(arrayOf("session", "--help"))
+        assertTrue(help != null && help.startsWith("usage: splice session "))
+        assertTrue(help!!.contains("list") && help.contains("read|screen") && help.contains("resume"))
+    }
+
+    @Test
+    fun `a bare login may keep the browser shut, and a named one may not`() {
+        val parser = CommandParser()
+        assertEquals(Command.Login(null, noBrowser = false), parser.parse(arrayOf("login")))
+        assertEquals(Command.Login(null, noBrowser = true), parser.parse(arrayOf("login", "--no-browser")))
+        assertEquals(null, parser.parse(arrayOf("login", "codex", "--no-browser")))
     }
 }

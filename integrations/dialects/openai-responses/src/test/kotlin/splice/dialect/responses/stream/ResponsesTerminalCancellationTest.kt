@@ -132,6 +132,38 @@ class ResponsesTerminalCancellationTest {
     }
 
     @Test
+    fun `cancellation while settling reasoning preserves terminal-only refusal and usage`() = runTest {
+        val recording = RecordingSink()
+        val sink = object : WireSink by recording {
+            override suspend fun thinkingDelta(index: splice.core.index.WireBlockIndex, thinking: String) {
+                if ("tail" in thinking) throw CancellationException("cancelled during final summary")
+                recording.thinkingDelta(index, thinking)
+            }
+        }
+        val events = flow {
+            emit(
+                Json.parseToJsonElement(
+                    """{"type":"response.reasoning_summary_text.delta","output_index":0,"delta":"Working."}""",
+                ).jsonObject,
+            )
+            emit(
+                Json.parseToJsonElement(
+                    """{"type":"response.completed","response":{"usage":{"input_tokens":100,"output_tokens":7},
+                        "output":[{"type":"reasoning","summary":[{"type":"summary_text","text":"Working. tail"}]},
+                        {"type":"message","content":[{"type":"refusal","refusal":"Refusing: policy."}]}]}}""",
+                ).jsonObject,
+            )
+        }
+
+        val failure = ResponsesStreamTranslator(ctx()).driveTurn(events, sink) as TurnOutcome.Failure
+        assertTrue(failure.cause.permanent)
+        assertTrue(failure.evidence.message.contains("Refusing: policy."), failure.evidence.message)
+        assertNull(failure.partial)
+        assertEquals(100L, failure.salvagedUsage.inputTokens)
+        assertEquals(7L, failure.salvagedUsage.outputTokens)
+    }
+
+    @Test
     fun `a completed terminal still carries its bill when sink cleanup throws`() = runTest {
         val sink = object : WireSink by RecordingSink() {
             override suspend fun closeAll() {

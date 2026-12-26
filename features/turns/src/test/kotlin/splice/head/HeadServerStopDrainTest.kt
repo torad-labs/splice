@@ -21,10 +21,19 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
+import io.ktor.server.application.install
+import io.ktor.server.request.receiveText
+import io.ktor.server.routing.post
+import io.ktor.server.routing.routing
+import io.ktor.server.sse.SSE
 import io.ktor.utils.io.readLine
+import io.netty.channel.Channel
+import io.netty.channel.ChannelOption
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -46,8 +55,12 @@ import splice.core.perf.OutcomeTag
 import splice.core.perf.OutcomeTags
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
-import splice.core.util.AsyncFileIo
 import splice.dialect.responses.ReasoningSettings
+import splice.head.admission.AdmissionErrorBody
+import splice.head.admission.HeapIngressTestServer
+import splice.http.ingress.HeapIngress
+import splice.http.listen.AdoptedBootstrap
+import splice.storage.io.AsyncFileIo
 import splice.upstream.Provider
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
@@ -60,6 +73,8 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.seconds
@@ -156,6 +171,74 @@ private class BurstUpstream : AutoCloseable {
     override fun close() = server.stop(0)
 }
 
+// A kernel queue alone can outlive shutdown. Keep the burst larger than both socket buffers so that
+// the listener still owes a write when admission closes.
+private const val SLOW_BUFFER_BYTES = 4096
+
+private fun slowReader(port: Int): Socket = Socket().apply {
+    receiveBufferSize = SLOW_BUFFER_BYTES
+    soTimeout = RAW_READ_TIMEOUT_MS
+    connect(InetSocketAddress("127.0.0.1", port))
+}
+
+private suspend fun Socket.readThroughStop(stop: suspend () -> Unit) = coroutineScope {
+    // Start shutdown synchronously. The reader resumes when the drain first yields, not before it starts.
+    val stopping = async(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) { stop() }
+    val wire = getInputStream().bufferedReader().readText()
+    stopping.await()
+    assertTrue(wire.endsWith("\r\n0\r\n\r\n"), "missing final chunk after ${wire.length} bytes")
+    assertTrue(wire.contains("message_stop"))
+    assertTrue(!wire.contains("event: error"))
+}
+
+class GatewayStopDrainTest {
+    @Test
+    fun `a gateway drain keeps the response writable after the provider returns`(@TempDir tmp: Path) = runBlocking {
+        BurstUpstream().use { burst ->
+            val provider = object : Provider by dispatchProvider(burst.baseUrl) {
+                override val auth = DrainFakeAuth()
+            }
+            val deps = headDeps(tmp)
+            val runtime = ProviderRuntime(provider, deps)
+            val ingress = HeapIngress(
+                deps.seams.requestMaterializationGate.heap,
+                deps.policy.maxRequestBytes,
+                AdmissionErrorBody(testHeadVoice),
+            )
+            val accepted = CompletableFuture<Channel>()
+            val returned = CompletableDeferred<Unit>()
+            val server = HeapIngressTestServer()(ingress, accepted) {
+                install(SSE)
+                routing {
+                    post("/v1/messages") {
+                        runtime.serve(call, GatewayTurn(call.receiveText().toByteArray(), "desktop", null))
+                        returned.complete(Unit)
+                    }
+                }
+            }
+            runtime.open()
+            server.start(false)
+            try {
+                val port = server.engine.resolvedConnectors().single().port
+                slowReader(port).use { client ->
+                    val channel = accepted.get(5, TimeUnit.SECONDS)
+                    channel.config().setOption(ChannelOption.SO_SNDBUF, SLOW_BUFFER_BYTES)
+                    writePost(client, port, "drain")
+                    withTimeout(CONTENT_WAIT_MS) { returned.await() }
+
+                    client.readThroughStop {
+                        runtime.drain()
+                        server.stop(0, 1000)
+                    }
+                }
+            } finally {
+                runtime.stop()
+                server.stop(0, 1000)
+            }
+        }
+    }
+}
+
 class HeadServerStopDrainTest {
 
     /** A real HeadServer over the mock upstream, on an OS-assigned port it binds itself (0) and
@@ -168,6 +251,7 @@ class HeadServerStopDrainTest {
         stopDrainMs: Long = DEFAULT_STOP_DRAIN_MS,
         upstreamUrl: String? = null,
         finishing: Boolean = false,
+        inherited: AdoptedBootstrap? = null,
     ) {
         val mock = MockChatGptUpstream()
         val cutAt = AtomicLong(0L)
@@ -181,6 +265,7 @@ class HeadServerStopDrainTest {
             provider = responses(watchdog, upstreamUrl ?: mock.baseUrl)
                 .let { if (finishing) FinishingProvider(it) else it },
             listenPort = 0,
+            inherited = inherited,
             deps = headDeps(
                 tmp = tmp,
                 upstream = UpstreamClient(totalTimeoutMs = 900_000),
@@ -567,6 +652,42 @@ class HeadServerStopDrainTest {
         } finally {
             rig.mock.releaseHold()
             rig.close()
+        }
+    }
+
+    @Test
+    fun `a slow reader receives the last HTTP chunk when it resumes reading at shutdown`(
+        @TempDir tmp: Path,
+    ) = runBlocking {
+        slowTurn(tmp) { client, head -> client.readThroughStop { head.stop() } }
+    }
+
+    @Test
+    fun `a reader that stays stalled cannot hold shutdown indefinitely`(@TempDir tmp: Path) = runBlocking {
+        slowTurn(tmp) { client, head ->
+            // Don't read even one byte until stop returns. EOF, not a socket timeout, must end the read.
+            withTimeout(TAKEOVER_BOUND_MS) { head.stop() }
+            val wire = client.getInputStream().bufferedReader().readText()
+            assertTrue(wire.startsWith("HTTP/1.1 200"), "the answer was already in flight")
+        }
+    }
+
+    private suspend fun slowTurn(tmp: Path, duringStop: suspend (Socket, HeadServer) -> Unit) {
+        val smallSocket = AdoptedBootstrap { it.childOption(ChannelOption.SO_SNDBUF, SLOW_BUFFER_BYTES) }
+        BurstUpstream().use { burst ->
+            val rig = Rig(tmp, upstreamUrl = burst.baseUrl, inherited = smallSocket)
+            rig.start()
+            try {
+                slowReader(rig.port).use { client ->
+                    client.getOutputStream().write(rig.heldRequest().toByteArray())
+                    assertTrue(rig.awaitUpstreamAsked(burst.asked))
+                    assertTrue(rig.awaitReleased(), "the upstream finished before the stop")
+
+                    duringStop(client, rig.head)
+                }
+            } finally {
+                rig.close()
+            }
         }
     }
 

@@ -2,6 +2,7 @@ package splice.codemode.nativehost.grpc
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import splice.codemode.nativehost.NativeConnection
@@ -21,7 +22,7 @@ internal class NativeGrpcHostTransport(
 
     fun start() = channel.start()
 
-    suspend fun send(frame: JsonObject, operation: NativeOperation?) = withContext(ioDispatcher) {
+    suspend fun send(frame: JsonObject, operation: NativeOperation?): Job? = withContext(ioDispatcher) {
         if (!connection.isAvailable()) throw CodeModeToolException(CODE_MODE_SESSION_CLOSED_ERROR)
         router.operations.send(frame, operation)
     }

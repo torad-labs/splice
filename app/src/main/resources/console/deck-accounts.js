@@ -6,14 +6,14 @@
    providers and their Desktop harness controls. The composer asks the manager.
 
    Reads, every minute and again after each act: /api/accounts, /api/auth/{head}/order (per multi-login head),
-   /api/sessions (who is on which account, and the moves onto it), /api/keys, each provider's /api/perf/turns since midnight by its key (today by hour), and
-   proactive /api/auth/{head}/resets for signed-in Claude logins. Writes go to: order (PUT …/order), Use now
+   /api/sessions (who is on which account, and the moves onto it), /api/keys, /api/economics (today by hour, per provider), and
+   proactive /api/auth/{head}/resets for eligible logins. Writes go to: order (PUT …/order), Use now
    (POST …/switch), rename (PUT /api/accounts/names/{ref}, or PATCH …/accounts/{label}), Sign out
    (DELETE …/accounts/{label}), limit resets (POST …/reset), and sign-in through api.js's SIGNIN steps (POST …/login). */
 (() => {
   'use strict';
   const { $, h, fmt, money, pct, px, iconBtn } = Deck, DH = window.DESKTOP_HARNESSES;
-  const READ_MS = 60000, HOUR = 3600000, DAY = 24 * HOUR;
+  const READ_MS = 60000, PENDING_MS = 2000, HOUR = 3600000, DAY = 24 * HOUR;
   const AXIS_T = 0.8;                                 /* share of the centre given to time; the rest is "needs sign-in" */
   const TIMELINE_KEY = 'splice.accounts.timeline';
   const enc = encodeURIComponent;
@@ -25,19 +25,25 @@
   const stateWord = a => a.state === 'limit' ? (a.until ? 'back ' + whenOf(a.until) : 'at a limit') : STATE[a.state].word;
   const lim = (a, w) => (a.limits || []).find(l => l.window === w) || null;
   const rawIdOf = r => r.selector_key || r.label;
-  const isClaude = r => r.provider === 'anthropic' || (SPLICE.providerOf((r.heads || [])[0]) || {}).family === 'anthropic';
-  // a login is signed in on a provider's route (/api/auth/{route}/login, SPLICE), so a provider with none takes none here
-  const canLogin = p => !!p && (p.family === 'anthropic' ? !/key/i.test(p.auth || '') : !!(p.route && p.auth && !/key/i.test(p.auth) && p.auth !== 'client'));
+  const canLogin = p => !!(p && p.route && p.accountLogin);
   const loginProviders = () => SPLICE.providers.filter(canLogin);
   /** the provider a login pool's head runs; a head the gateway names no provider for stands as its own */
   const providerOfHead = hd => SPLICE.providerOf(hd) || { id: 'local', key: hd, name: 'Another provider', head: hd, heads: [hd], family: null, auth: null, color: 'var(--p-local)', models: [] };
-  const anthropicHead = () => (SPLICE.providers.find(p => p.family === 'anthropic' && p.route) || {}).route || null;
-  const rowHead = r => (r.heads || [])[0] || (r.provider === 'anthropic' ? anthropicHead() : null) || r.provider || 'claude';
+  const rowHead = r => (r.heads || [])[0] || r.provider;
   /** the provider a login row belongs to: its head's, else the one it names */
   const providerOfRow = r => ((r.heads || []).length ? providerOfHead(r.heads[0]) : SPLICE.providers.find(p => p.key === r.provider) || providerOfHead(rowHead(r)));
   /** a provider by its key, as the mixer and its filter hold it */
   const providerByKey = k => SPLICE.providers.find(p => p.key === k) || [...pools.values()].map(x => x.provider).find(p => p.key === k) || providerOfHead(k);
-  const labelOn = (r, hd) => (r.account_labels && r.account_labels[hd]) || r.label;
+  const labelOn = (r, hd) => (r.account_labels && r.account_labels[hd]) || r.selector_key || r.label;
+  /** where a session's login is listed: its provider for a door session, else its head */
+  const loginKey = x => x.account_provider || x.head;
+  /** whether [r] is the login [label] names under [key], a head or a provider */
+  const isLogin = (r, key, label) => [(r.heads || []).includes(key) && labelOn(r, key), (r.gateway_labels || {})[key], r.provider === key && (r.selector_key || r.label)]
+    .filter(Boolean).includes(label);
+  const editable = a => !!(a.row.can_rename && (a.row.ref || a.row.edit_target));
+  const removable = a => !!(a.row.can_remove && a.row.edit_target);
+  const canSignIn = a => a.state === 'out' && canLogin(a.of);
+  const canSwitch = a => a.pool > 1 && (a.state === 'ready' || a.state === 'next');
 
   /* ---------- persisted timeline filter: null = All providers, Set<providerKey> = custom mix ---------- */
   function loadFilter() {
@@ -55,7 +61,7 @@
   let timelineFilter = loadFilter();
 
   /* ---------- live state: all accounts grouped by head, active timeline, and right rail ---------- */
-  let rows = [], sessions = [], keys = [], econ = [], econRead = null, readOk = null, head = null;
+  let rows = [], sessions = [], keys = [], econ = [], econRead = null, pendingTimer = null, readOk = null, resetLabels = {};
   let pools = new Map();                 /* headKey -> { head, provider, accounts, order }: a pool is one command's logins */
   /** the heads whose login pools belong to [p] */
   const poolsOf = p => [...pools.keys()].filter(hd => pools.get(hd).provider.key === p.key);
@@ -65,7 +71,7 @@
   let railById = {};
   const railRefs = {};
   const acct = id => byId[id] || railById[id];
-  const headOf = a => (a && (a.head || (a.row && rowHead(a.row)))) || head;
+  const headOf = a => a.head;
   const adding = id => (id === 'add' ? { p: null } : typeof id === 'string' && id.startsWith('add:') ? { p: SPLICE.providers.find(x => x.key === id.slice(4)) || null } : null);
   const signKeyOf = id => { const ad = adding(id); if (ad) return id; const a = acct(id); return a ? a.key : id; };
 
@@ -76,17 +82,17 @@
     for (const m of r.seven_day_models || []) out.push({ window: m.model, used: m.used_percent / 100, reset: at(m.resets_at) });
     return out;
   }
-  function accountOf(r, hd, serving, next, poolSize, prov, prefix) {
-    const rawId = rawIdOf(r), key = hd + '/' + rawId, id = prefix + ':' + key, limits = windows(r);
+  function accountOf(r, hd, serving, next, poolSize, prov) {
+    const rawId = rawIdOf(r), key = hd + '/' + rawId, id = 'lane:' + key, limits = windows(r);
     const full = limits.filter(l => l.used >= 1 && l.reset && l.reset > new Date());
     const blocked = r.blocked_until_epoch_seconds ? new Date(r.blocked_until_epoch_seconds * 1000) : null;
     const signedOut = r.credential_present === false || (r.last_read_failure && r.last_read_failure.reason === 'signed_out');
     const until = full.length ? new Date(Math.max(...full.map(l => +l.reset))) : blocked && blocked > new Date() ? blocked : null;
     const state = signedOut ? 'out' : until || r.available === false ? 'limit' : rawId === serving ? 'serving' : rawId === next ? 'next' : 'ready';
-    const on = sessions.filter(x => (r.heads || []).includes(x.head) && x.account === labelOn(r, x.head));
+    const on = sessions.filter(x => isLogin(r, loginKey(x), x.account));
     const today = new Date(); today.setHours(0, 0, 0, 0);
-    const moves = sessions.filter(x => x.account_switch && x.account_switch.to === labelOn(r, x.head) && (x.account_switch.at_epoch_millis || 0) >= +today)
-      .map(x => [clockOf(new Date(x.account_switch.at_epoch_millis)), x.name || x.title || x.session_id.slice(0, 8), 'from ' + nameOfLabel(x.head, x.account_switch.from)]);
+    const moves = sessions.filter(x => x.account_switch && isLogin(r, loginKey(x), x.account_switch.to) && (x.account_switch.at_epoch_millis || 0) >= +today)
+      .map(x => [clockOf(new Date(x.account_switch.at_epoch_millis)), x.name || x.title || x.session_id.slice(0, 8), 'from ' + nameOfLabel(loginKey(x), x.account_switch.from)]);
     return { id, key, rawId, head: hd, pool: poolSize, of: prov, row: r, name: nameOf(r), login: r.email || r.label || '', state, until, limits,
       sessions: on.length, sessionNames: on.map(x => x.name || x.title || x.session_id.slice(0, 8)), moves: moves.length ? moves : null };
   }
@@ -101,7 +107,7 @@
     return unnamed.length > 1 ? base + ' ' + (unnamed.indexOf(r) + 1) : base;
   }
   function nameOfLabel(hd, label) {
-    const r = rows.find(x => (x.heads || []).includes(hd) && labelOn(x, hd) === label);
+    const r = rows.find(x => isLogin(x, hd, label));
     return r ? nameOf(r) : String(label || '').startsWith('native:') ? "Claude Code's own sign-in" : 'another login';
   }
   /** providers eligible for the timeline mixer: any provider with logins or login capability, and a pool whose head the
@@ -145,7 +151,7 @@
   }
 
   async function read() {
-    const [ac, ss, ks, ec] = await Promise.all([API.get('/api/accounts'), API.get('/api/sessions'), API.get('/api/keys'), todayRows(), DH.read()]);
+    const [ac, ss, ks, ec] = await Promise.all([API.get('/api/accounts'), API.get('/api/sessions'), API.get('/api/keys'), hourlyTotals(), DH.read()]);
     readOk = ac.ok;
     if (!ac.ok) { paintHead(); return; }
     rows = (ac.body && ac.body.accounts) || [];
@@ -159,7 +165,7 @@
       if (!byHead.has(hd)) byHead.set(hd, []);
       byHead.get(hd).push(r);
     }
-    head = anthropicHead() || (rows.length ? rowHead(rows[0]) : null);
+    resetLabels = ac.body.head_pools || {};
 
     // a command with one login has no pool to order, and its order route refuses that with a 409
     const multiHeads = [...byHead.entries()].filter(([, list]) => list.length > 1).map(([hd]) => hd);
@@ -178,7 +184,10 @@
       const picked = oRead && rawByLabel(oRead.next_target), after = oRead && rawByLabel(oRead.following_target);
       const serving = sel ? rawIdOf(sel) : picked;
       const next = sel && picked !== serving ? picked : after;
-      const list = hRows.map(r => accountOf(r, hd, serving, next, hRows.length, prov, 'lane'));
+      // A login place may be visible without belonging to the selectable pool.
+      const selectors = new Set(oRead?.effective_order || []);
+      const members = hRows.filter(r => selectors.has(labelOn(r, hd)));
+      const list = hRows.map(r => accountOf(r, hd, serving, next, members.includes(r) ? members.length : 0, prov));
       const poolById = Object.fromEntries(list.map(a => [a.id, a]));
       const ranked = ((oRead && oRead.effective_order) || []).map(rawByLabel).filter(Boolean).map(rid => 'lane:' + hd + '/' + rid).filter(id => poolById[id]);
       const poolOrder = [...new Set(ranked), ...list.map(a => a.id).filter(id => !ranked.includes(id))];
@@ -191,45 +200,45 @@
     }
     pools = nextPools;
     computeTimeline();
-    if (!drag) rebuild();
+    if (!drag && !editing) rebuild();
     prefetchResets();
+    // a daemon still reading its history answers at once without it: ask again shortly, not at the next minute
+    clearTimeout(pendingTimer);
+    if (econ.some(hd => hd.read_pending)) pendingTimer = setTimeout(readNow, PENDING_MS);
   }
-  /** today's requests per provider, by its key (/api/perf/turns since this browser's midnight), folded by hour as
-   *  [{ key, buckets: [{ hour, turns, cost_usd, plan_value_usd }], not_read_hours }]: a provider whose newest requests
-   *  do not reach back to midnight marks its hours not read. Only the providers that answered are listed. */
-  async function todayRows() {
-    const from = new Date(); from.setHours(0, 0, 0, 0);
-    const mine = SPLICE.providers.filter(p => p.route);
-    const got = await Promise.all(mine.map(p => API.perfRequest('perf:accounts:today:' + p.route, 'GET', '/api/perf/turns?' + new URLSearchParams({ head: p.route, since: String(+from), n: '2000', usage: '0', local: '0' }))));
-    return mine.flatMap((p, i) => {
-      const hd = got[i] && got[i].ok && got[i].body && (got[i].body.heads || [])[0];
-      if (!hd) return [];
-      const byHour = new Map();
-      for (const r of hd.rows || []) {
-        if (!Number.isFinite(r.ts)) continue;
-        const hour = Math.floor(r.ts / HOUR) * HOUR, b = byHour.get(hour) || { hour, turns: 0, cost_usd: 0, plan_value_usd: 0 };
-        b.turns++; b.cost_usd += r.cost_usd || 0; b.plan_value_usd += r.plan_value_usd || 0; byHour.set(hour, b);
-      }
-      return [{ key: p.key, buckets: [...byHour.values()], not_read_hours: hd.truncated ? [+from] : [] }];
-    });
+  /** the daemon's hourly totals per provider, by its key (/api/economics): sums over every request, however many there
+   *  were, with the hours it could not read in not_read_hours. Empty when splice did not answer. */
+  async function hourlyTotals() {
+    const res = await API.getReady('/api/economics');
+    const heads = (res.ok && res.body && res.body.heads) || [];
+    return SPLICE.providers.flatMap(p => heads.filter(hd => hd.key === p.route).map(hd => ({ ...hd, key: p.key })));
   }
-  /** today since this browser's midnight, by hour, on the providers [pick] chooses: requests, what they cost, their value */
+  /** today since this browser's midnight, by hour, on the providers [pick] chooses: requests, what they cost, their value.
+   *  hours holds each hour's share of the busiest, or null where there is no reading: an hour splice has not read on
+   *  every one of those providers, or one still to come. */
   function todayOf(pick) {
     const from = new Date(); from.setHours(0, 0, 0, 0);
-    const hours = new Array(24).fill(0);
-    let requests = 0, dollars = 0, value = 0, notRead = false;
+    const upTo = Math.floor((Date.now() - +from) / HOUR) + 1, at = t => Math.floor((t - +from) / HOUR);
+    const hours = new Array(24).fill(0), unread = new Set();
+    let whole = econ.length > 0;                      // splice answered with the day, not with a part still loading
+    let requests = 0, dollars = 0, value = 0, pending = false, notRead = false;
     for (const hd of econ) {
       if (!pick(hd.key)) continue;
-      if ((hd.not_read_hours || []).some(t => t >= +from)) notRead = true;
+      if (hd.read_pending) pending = true;
+      else if (hd.unavailable || (hd.not_read_hours || []).some(t => t >= +from)) notRead = true;
+      if (hd.read_pending || hd.unavailable) whole = false;
+      for (const t of hd.not_read_hours || []) unread.add(at(t));
       for (const b of hd.buckets || []) {
         if (b.hour < +from) continue;
-        const i = Math.floor((b.hour - +from) / HOUR);
+        const i = at(b.hour);
         if (i >= 0 && i < 24) hours[i] += b.turns || 0;
         requests += b.turns || 0; dollars += b.cost_usd || 0; value += b.plan_value_usd || 0;
       }
     }
-    const max = Math.max(1, ...hours);
-    return { requests, dollars, value, notRead, counts: hours, hours: hours.map(v => v / max), upTo: Math.floor((Date.now() - +from) / HOUR) + 1 };
+    const known = i => whole && i < upTo && !unread.has(i), max = Math.max(1, ...hours.filter((_, i) => known(i)));
+    // why today has no figure to show, in a sentence; empty when every hour of it was read
+    const missing = pending ? 'Today’s usage is still loading' : notRead ? 'Part of today’s history could not be read' : '';
+    return { requests, dollars, value, missing, hours: hours.map((v, i) => (known(i) ? v / max : null)), upTo };
   }
 
   /* ---------- time: the field is a time axis, from now to the end of the furthest day an account comes back ---------- */
@@ -269,6 +278,7 @@
     const base = lanesEl.offsetTop + centre.offsetTop + lanesEl.offsetHeight;
     const done = timeline.today.hours.slice(0, timeline.today.upTo);
     done.forEach((v, i, all) => {
+      if (v === null) return;
       const hr = i - all.length + (NOWH % 1), b = h('span', 'past');
       b.style.setProperty('--x', (xAt(hr) + 1) + 'px'); b.style.setProperty('--w', Math.max(1, pph - 2) + 'px');
       b.style.setProperty('--y', base + 'px'); b.style.setProperty('--v', v); marks.append(b);
@@ -383,19 +393,11 @@
     step1.append(h1);
     const grid = h('div', 'st-grid');
     const lp = loginProviders();
-    if (lp.length) {
-      for (const p of lp) {
-        const card = h('button', 'st-card press'); card.type = 'button'; card.dataset.startAdd = p.key;
-        card.style.setProperty('--pc', p.color);
-        const top = h('div', 'st-card-top'); top.append(h('i'), h('b', '', p.name));
-        card.append(top, h('span', 'st-card-cmd', 'OAuth login'), h('span', 'st-card-go', 'Sign in'));
-        grid.append(card);
-      }
-    } else {
-      const card = h('button', 'st-card press'); card.type = 'button'; card.dataset.startAdd = '';
-      card.style.setProperty('--pc', 'var(--p-claude)');
-      const top = h('div', 'st-card-top'); top.append(h('i'), h('b', '', 'Claude'));
-      card.append(top, h('span', 'st-card-cmd', 'OAuth login'), h('span', 'st-card-go', 'Sign in'));
+    for (const p of lp) {
+      const card = h('button', 'st-card press'); card.type = 'button'; card.dataset.startAdd = p.key;
+      card.style.setProperty('--pc', p.color);
+      const top = h('div', 'st-card-top'); top.append(h('i'), h('b', '', p.name));
+      card.append(top, h('span', 'st-card-go', 'Sign in'));
       grid.append(card);
     }
     const apiCard = h('a', 'st-card press'); apiCard.href = 'providers.html';
@@ -493,7 +495,7 @@
     }
     who.append(top, sub);
     mark.append(lp, who);
-    if (a.state === 'out') {
+    if (canSignIn(a)) {
       const b = h('button', 'btn press', 'Sign in'); b.type = 'button'; b.dataset.act = 'signin';
       mark.append(b);
     } else {
@@ -510,7 +512,7 @@
       const grip = iconBtn('grip', 'Drag to reorder'); grip.classList.add('grip'); grip.dataset.act = 'grip';
       tools.append(grip);
     }
-    if ((a.state === 'next' || a.state === 'ready') && a.pool > 1) { const u = h('button', 'btn press', 'Use now'); u.type = 'button'; u.dataset.act = 'use'; tools.append(u); }
+    if (canSwitch(a)) { const u = h('button', 'btn press', 'Use now'); u.type = 'button'; u.dataset.act = 'use'; tools.append(u); }
     /* what a change on this lane did: Saving, then what splice answered, in the kit's one place for it */
     r.sv = Deck.saveState({ rest: () => '' }); r.sv.classList.add('lane-sv');
     const told = TOLD.get(a.key);
@@ -637,13 +639,14 @@
     const s = $('#today'), t = timeline.today, n = timeline.accounts.length;
     const sc = scopeLabel();
     s.textContent = '';
-    s.append(h('h2', 'eyebrow', sc ? 'Today on ' + sc : 'Today'));
-    const shown = econ.length && !t.notRead;
+    s.append(h('h2', 'eyebrow', sc ? 'Requests today on ' + sc : 'Requests today'));
+    const shown = econ.length && !t.missing;
     left.req = h('div', 'big', shown ? fmt(t.requests) : '—');
-    left.spend = h('div', 'mono small quiet', econRead === null ? 'Today’s usage is still loading' : !econ.length ? 'Today’s usage could not be read' : t.notRead ? 'Part of today’s history could not be read' : money(t.dollars) + ' spent' + (t.value ? ' · ' + money(t.value) + ' at API prices' : ''));
-    const bars = h('div', 'bars'); bars.setAttribute('aria-label', 'Requests by hour');
-    left.bars = [];
-    for (let i = 0; i < 24; i++) { const b = h('i'); b.style.setProperty('--v', t.hours[i] ?? 0); bars.append(b); left.bars.push(b); }
+    left.spend = h('div', 'mono small quiet', econRead === null ? 'Today’s usage is still loading' : !econ.length ? 'Today’s usage could not be read' : t.missing || money(t.dollars) + ' spent' + (t.value ? ' · ' + money(t.value) + ' at API prices' : ''));
+    const bars = h('div', 'bars'); bars.setAttribute('role', 'img');
+    const past = t.hours.slice(0, t.upTo), gaps = past.filter(v => v === null).length;
+    bars.setAttribute('aria-label', 'Requests by hour' + (!gaps ? '' : gaps === past.length ? ', none read yet' : `, ${Deck.count(gaps, 'hour')} not read`));
+    for (const v of t.hours) { const b = h('i', v === null ? 'is-unread' : ''); if (v !== null) b.style.setProperty('--v', v); bars.append(b); }
     const atLim = timeline.accounts.filter(a => a.state === 'limit').length, out = timeline.accounts.filter(a => a.state === 'out').length;
     const k1 = h('div', 'kv'); k1.append(h('span', 'quiet', 'Logins at a limit'), h('span', 'mono', atLim + ' of ' + n));
     const k2 = h('div', 'kv'); k2.append(h('span', 'quiet', 'Signed out'), h('span', 'mono', out + ' of ' + n));
@@ -692,14 +695,15 @@
       const mine = rows.filter(r => providerOfRow(r) === p);
       if (econ.some(x => x.key === p.key)) {
         const t = todayOf(k => k === p.key);
-        s.append(h('div', 'mono small quiet', !t.notRead ? Deck.count(t.requests, 'request') + ' today' + (t.dollars ? ' · ' + money(t.dollars) : '') : 'Part of today’s history could not be read'));
+        s.append(h('div', 'mono small quiet', t.missing || Deck.count(t.requests, 'request') + ' today' + (t.dollars ? ' · ' + money(t.dollars) : '')));
       }
       // /api/accounts lists logins only under a legacy head's key; until it lists them by provider, the rail says so
       if (p.unbuilt) s.append(h('div', 'small faint', 'Splice could not start it · ' + p.unbuilt));
       else if (!mine.length && !p.heads.length) { const d = h('div', 'small faint'); d.append(SPLICE.sentence(p.status === 'needs_signin' ? 'Not signed in' + (p.detail ? ' · ' + p.detail : '') : 'Logins not reported')); s.append(d); }
-      const sel = mine.length > 1 ? mine.find(r => r.selected === true) : null;
       for (const r of mine) {
-        const a = accountOf(r, rowHead(r), sel ? rawIdOf(sel) : null, null, mine.length, p, 'rail'), row = h('div', 'acct');
+        const key = rowHead(r) + '/' + rawIdOf(r);
+        const lane = pools.get(rowHead(r)).byId['lane:' + key];
+        const a = { ...lane, id: 'rail:' + key }, row = h('div', 'acct');
         railById[a.id] = a;
         row.dataset.id = a.id; row.tabIndex = 0; row.setAttribute('role', 'button'); row.setAttribute('aria-label', 'Inspect ' + a.name);
         const word = a.state === 'limit' && a.until ? 'back ' + whenOf(a.until) : a.state === 'out' ? 'needs sign-in' : a.state === 'serving' ? 'serving' : 'ready';
@@ -726,9 +730,9 @@
       const dh = DH.of(p.key, p.family);
       if (dh) s.append(harnessRow(dh, dh.family));
       // a provider that signs in with a login takes another one here; a key is added on Providers
-      if (p.auth && !/key/i.test(p.auth) && p.auth !== 'client') {
-        const add = h('button', 'btn quiet press rail-add', 'Add login'); add.type = 'button'; add.dataset.add = p.key;
-        add.setAttribute('aria-label', 'Add a ' + p.name + ' login');
+      if (canLogin(p)) {
+        const add = h('button', 'btn quiet press rail-add', p.accountLogin === 'add' ? 'Add login' : 'Sign in'); add.type = 'button'; add.dataset.add = p.key;
+        add.setAttribute('aria-label', p.accountLogin === 'add' ? 'Add a ' + p.name + ' login' : 'Sign in to ' + p.name);
         railRefs['add:' + p.key] = { row: add };
         s.append(add);
       }
@@ -786,13 +790,10 @@
   let openId = null, lensOff = null, addPick = null, addAnchor = null;
   const signs = new Map();             /* canonical key -> SIGNIN state */
 
-  /* ---------- a Claude login's limit resets ----------
-     Anthropic gives some plans a few resets to spend, and splice lists and spends them (GET …/resets, POST …/reset).
-     We proactively prefetch resets for signed-in Claude logins (throttled by RESET_REASK_MS) so usable resets show
-     directly on the main timeline without opening the glass. Spending still requires two presses inside the glass. */
+  /* ---------- limit resets offered by the active pool ---------- */
   const RESET_REASK_MS = 10 * 60000, RESET_RETRY_MS = 60000, RESET_CONCURRENCY = 3;
   const resetsOf = new Map();          /* account key -> { state, login, why, arm, spending, said, again } */
-  const hasResets = a => !!(a && a.row && isClaude(a.row) && a.state !== 'out' && headOf(a));
+  const hasResets = a => !!(a && a.state !== 'out' && resetLabels[a.head]?.reset_labels?.includes(labelOn(a.row, a.head)));
   async function readResets(a, said, force, quiet) {
     const hd = headOf(a); if (!hd) return;
     const seen = resetsOf.get(a.key);
@@ -872,6 +873,14 @@
     if (res.ok) read();
   }
 
+  const isClaudeLogin = a => a.row.kind === 'claude-account' || a.row.edit_target.kind === 'native';
+  const removalLabel = a => isClaudeLogin(a) ? 'Remove from Splice' : 'Sign out';
+  let removing = null;
+  function editActions(a, acts, mk) {
+    if (editable(a)) acts.append(mk('Rename', 'rename'));
+    if (a.login) acts.append(mk('Copy login', 'copy'));
+    if (removable(a)) acts.append(mk(removalLabel(a), 'signout', 'quiet'));
+  }
   function fillLens(a) {
     lens.textContent = '';
     const hd = h('div', 'hd'), title = h('div');
@@ -881,13 +890,26 @@
     hd.append(lamp(a.state), title, x);
     lens.append(hd);
     if (whereOf(a, false)) lens.append(h('div', 'login', whereOf(a, false)));
+    if (removing && removing.key === a.key && removing.row.ref === a.row.ref && removable(a) &&
+        removing.row.edit_target.kind === a.row.edit_target.kind && removing.row.edit_target.id === a.row.edit_target.id) {
+      const native = a.row.edit_target.kind === 'native';
+      lens.append(h('p', '', native
+        ? 'Splice will stop using this login. Claude Code stays signed in.'
+        : 'This deletes the copy of this login saved by Splice. To use it again, add the account again.'));
+      const acts = h('div', 'acts');
+      const cancel = h('button', 'btn quiet press', 'Cancel'), remove = h('button', 'btn primary press', 'Remove');
+      cancel.dataset.act = 'cancel-remove'; remove.dataset.act = 'remove';
+      acts.append(cancel, remove); lens.append(acts);
+      return;
+    }
+    removing = null;
     // while splice signs the login in, its glass holds the sign-in's steps and nothing to press twice
     const s = signs.get(a.key), signing = !!s && s.state !== 'left' && s.state !== 'done';
     if (signing) {
       lens.append(Deck.signRows(s));
       const acts = h('div', 'acts');
       const mk = (t, act) => { const b = h('button', 'btn press', t); b.type = 'button'; b.dataset.act = act; return b; };
-      acts.append(mk('Rename', 'rename'), mk('Copy login', 'copy'), mk('Sign out', 'signout'));
+      editActions(a, acts, mk);
       lens.append(acts);
       return;
     }
@@ -917,18 +939,15 @@
     }
     const acts = h('div', 'acts');
     const mk = (t, act, cls) => { const b = h('button', 'btn press' + (cls ? ' ' + cls : ''), t); b.type = 'button'; b.dataset.act = act; return b; };
-    if (a.state === 'out') acts.append(mk('Sign in', 'signin', 'primary'));
-    // a command with one login has nothing to switch to: Use now is for a pool of two or more
-    else if ((a.state === 'ready' || a.state === 'next') && a.pool > 1) acts.append(mk('Use now', 'use', 'primary'));
-    acts.append(mk('Rename', 'rename'), mk('Copy login', 'copy'));
-    // every login can be signed out on one press, one that needs a sign-in included: removing it asks for none
-    acts.append(mk('Sign out', 'signout', 'quiet'));
+    if (canSignIn(a)) acts.append(mk('Sign in', 'signin', 'primary'));
+    else if (canSwitch(a)) acts.append(mk('Use now', 'use', 'primary'));
+    editActions(a, acts, mk);
     lens.append(acts);
   }
   function openLens(id) {
     const a = acct(id); if (!a) return;
     unmark();
-    openId = id; addAnchor = null; lens.dataset.id = id;
+    removing = null; openId = id; addAnchor = null; lens.dataset.id = id;
     mark(id);
     if (hasResets(a)) readResets(a, undefined, false, false);
     fillLens(a);
@@ -976,6 +995,7 @@
   function closeLens() {
     if (!openId) return;
     unmark();
+    removing = null;
     const id = openId, sKey = signKeyOf(id); openId = null; addAnchor = null;
     if (signs.get(sKey)?.state === 'done') signs.delete(sKey);
     lensOff && lensOff(); lensOff = null;
@@ -988,8 +1008,11 @@
     const key = a ? a.key : openKey || (p ? 'add:' + p.key : 'add');
     const viewId = a ? openId : key;
     const s = signs.get(key) || {};
-    const hd = a ? headOf(a) : (p && p.route) || head || anthropicHead() || 'claude';
-    s.how = { start: '/api/auth/' + enc(hd) + '/login', body: a ? { label: labelOn(a.row, hd) } : {}, poll: hd };
+    const hd = a ? headOf(a) : p.route;
+    const place = a?.row.login_place;
+    const start = place?.route ? enc(place.route) + '/' + enc(place.id) : 'auth/' + enc(hd);
+    const body = a ? (place?.route ? {} : { label: labelOn(a.row, hd) }) : p.accountLogin === 'add' ? { intent: 'add' } : {};
+    s.how = { start: '/api/' + start + '/login', body, poll: hd };
     s.on = {
       held: () => signs.get(key) === s,
       draw: () => { if (openId && signKeyOf(openId) === key) refill(); },
@@ -1012,7 +1035,7 @@
   function chosenAddProvider() {
     const lp = loginProviders();
     if (!lp.length) return null;
-    return lp.find(x => x.key === addPick) || lp.find(x => x.family === 'anthropic') || lp[0];
+    return lp.find(x => x.key === addPick) || lp[0];
   }
   /** the add glass: a new login for [p], or for any login-capable provider via the inline provider picker */
   function fillAdd(p) {
@@ -1024,8 +1047,8 @@
     const activeSign = !!(s && s.state !== 'left');
     const hd = h('div', 'hd'), title = h('div'), x = iconBtn('close', 'Close'); x.dataset.act = 'close';
     const forOf = x => 'A ' + x.name + ' login';
-    const sub = p ? forOf(p) : target ? forOf(target) : 'A Claude login splice can move to';
-    title.append(h('h3', '', p ? 'Add login' : 'Add account'), h('div', 'mono small quiet', sub));
+    const sub = target ? forOf(target) : 'Connect a provider first';
+    title.append(h('h3', '', p ? (p.accountLogin === 'add' ? 'Add login' : 'Sign in') : 'Add account'), h('div', 'mono small quiet', sub));
     hd.append(lamp('out', target ? target.color : undefined), title, x);
     lens.append(hd);
     if (!p && lp.length > 1 && !activeSign) {
@@ -1047,7 +1070,8 @@
     } else {
       const acts = h('div', 'acts'), b = h('button', 'btn press primary', 'Sign in');
       b.type = 'button'; b.dataset.act = 'signin';
-      acts.append(b); lens.append(acts);
+      if (target) acts.append(b);
+      lens.append(acts);
       if (!p) {
         const foot = h('div', 'add-foot');
         const go = h('a', '', 'Providers'); go.href = 'providers.html';
@@ -1063,7 +1087,7 @@
       const filter = timeline.filter;
       const single = filter && filter.size === 1 ? [...filter][0] : null;
       if (single && lp.some(x => x.key === single)) addPick = single;
-      else if (!addPick || !lp.some(x => x.key === addPick)) addPick = (lp.find(x => x.family === 'anthropic') || lp[0] || {}).key || null;
+      else if (!addPick || !lp.some(x => x.key === addPick)) addPick = lp[0]?.key || null;
     }
     openId = p ? 'add:' + p.key : 'add';
     addAnchor = anchorEl || (p ? (railRefs['add:' + p.key] && railRefs['add:' + p.key].row) : addBtn) || addBtn;
@@ -1078,7 +1102,7 @@
   function headBounds(hd) {
     let lo = -1, hi = -1;
     order.forEach((id, i) => {
-      if (byId[id] && byId[id].head === hd) {
+      if (byId[id]?.head === hd && byId[id].pool > 1) {
         if (lo < 0) lo = i;
         hi = i;
       }
@@ -1093,7 +1117,7 @@
   async function saveOrder(id, before) {
     const a = byId[id]; if (!a) return;
     const hd = a.head;
-    const headOrder = order.filter(x => byId[x] && byId[x].head === hd).map(x => labelOn(byId[x].row, hd));
+    const headOrder = order.filter(x => byId[x]?.head === hd && byId[x].pool > 1).map(x => labelOn(byId[x].row, hd));
     const res = await said(id, () => API.put('/api/auth/' + enc(hd) + '/order', { order: headOrder }));
     if (!res.ok) { order = before; renderLanes(); placeFlips(); drawMarks(); }
     read();
@@ -1109,10 +1133,13 @@
     rebuild();
     saveOrder(id, before);
   }
+  let editing = false;
   function rename(id) {
+    const original = acct(id);
     const r = refs[id] || railRefs[id]; if (!r) return;
     // a rail row shows the login's plan after its name: the name alone is what is typed over
     if (r.plan != null) r.nm.textContent = acct(id).name;
+    editing = true;
     r.nm.contentEditable = 'true'; r.nm.focus();
     document.getSelection().selectAllChildren(r.nm);
     const done = e => {
@@ -1120,37 +1147,51 @@
       if (e.type === 'keydown') { e.preventDefault(); e.stopPropagation(); }
       r.nm.removeEventListener('keydown', done); r.nm.removeEventListener('blur', done);
       r.nm.contentEditable = 'false';
-      const a = acct(id), v = r.nm.textContent.trim();
-      if (!a) return;
-      if (e.type === 'keydown' && e.key === 'Escape' || !v || v === a.name) { r.nm.textContent = a.name + (r.plan || ''); return; }
+      editing = false;
+      const a = pools.get(original.head)?.byId['lane:' + original.key], v = r.nm.textContent.trim();
+      // A background read may have removed or replaced the login while the editor retained focus.
+      if (!a || !editable(a) || a.row.ref !== original.row.ref || a.row.edit_target?.kind !== original.row.edit_target?.kind ||
+          a.row.edit_target?.id !== original.row.edit_target?.id || a.row.credential_present !== original.row.credential_present) {
+        rebuild();
+        return;
+      }
+      if (e.key === 'Escape' || !v || v === original.name) { rebuild(); return; }
       const t = a.row.edit_target, hd = headOf(a);
       const path = '/api/auth/' + enc(hd) + '/accounts/' + enc(t ? t.id : a.row.label)
         + (t ? '?target_kind=' + enc(t.kind) + '&target_id=' + enc(t.id) : '');
-      said(id, () => (a.row.ref ? API.put('/api/accounts/names/' + enc(a.row.ref), { name: v }) : API.patch(path, { label: v }))).then(res => {
+      said(id, () => (a.row.ref ? API.put('/api/accounts/names/' + enc(a.row.ref), { name: v }) : API.patch(path, { name: v }))).then(res => {
         if (!res.ok) r.nm.textContent = a.name + (r.plan || '');
         read();
       });
     };
     r.nm.addEventListener('keydown', done); r.nm.addEventListener('blur', done);
   }
+  function requestRemoval(id) {
+    const a = acct(id);
+    if (!isClaudeLogin(a)) return signOut(id);
+    removing = a;
+    refill();
+    lens.querySelector('[data-act="cancel-remove"]').focus();
+  }
   async function signOut(id) {
     const a = acct(id), t = a.row.edit_target, hd = headOf(a);
     const path = '/api/auth/' + enc(hd) + '/accounts/' + enc(t ? t.id : a.row.label) + (t ? '?target_kind=' + enc(t.kind) + '&target_id=' + enc(t.id) : '');
     const res = await said(id, () => API.del(path));
-    if (res.ok) closeLens();
+    if (openId === id) { if (res.ok) closeLens(); else refill(); }
     read();
   }
   const copyLogin = id => navigator.clipboard && navigator.clipboard.writeText(acct(id).login).then(() => composer.note('idle', 'Copied ' + acct(id).login, 2500), () => composer.note('stalled', 'Could not copy here', 2500));
   function laneMenu(btn, id) {
     const a = byId[id]; if (!a) return;
     const items = [];
-    if (a.state === 'out') items.push({ label: 'Sign in', run: () => { openLens(id); signIn(a); } });
-    else if (a.state !== 'serving' && a.state !== 'limit' && a.pool > 1) items.push({ label: 'Use now', run: () => setServing(id) });
-    items.push({ label: 'Inspect', run: () => openLens(id) }, { label: 'Rename', run: () => rename(id) });
+    if (canSignIn(a)) items.push({ label: 'Sign in', run: () => { openLens(id); signIn(a); } });
+    else if (canSwitch(a)) items.push({ label: 'Use now', run: () => setServing(id) });
+    items.push({ label: 'Inspect', run: () => openLens(id) });
+    if (editable(a)) items.push({ label: 'Rename', run: () => rename(id) });
     if (a.pool > 1) items.push({ label: 'Move to the top', run: () => moveTop(id) });
-    if (a.login) items.push({ label: 'Copy login', sub: a.login, run: () => copyLogin(id) });
-    items.push('-',
-      { label: 'Sign out', danger: true, run: () => { openLens(id); signOut(id); } });
+    if (a.login) items.push({ label: 'Copy login', run: () => copyLogin(id) });
+    if (removable(a)) items.push('-',
+      { label: removalLabel(a), danger: true, run: () => { openLens(id); requestRemoval(id); } });
     Deck.openMenu(btn, items);
   }
 
@@ -1259,7 +1300,9 @@
     if (k === 'use') { closeLens(); setServing(id); }
     if (k === 'rename') rename(id);
     if (k === 'copy') copyLogin(id);
-    if (k === 'signout') signOut(id);
+    if (k === 'signout') requestRemoval(id);
+    if (k === 'cancel-remove') { removing = null; refill(); }
+    if (k === 'remove') { act.disabled = true; removing = null; signOut(id); }
     if (k === 'add-pick') {
       addPick = act.dataset.key;
       if (signs.get('add')?.state === 'done') signs.delete('add');
@@ -1311,10 +1354,6 @@
   /* ---------- composer: the kit's, asking the manager ---------- */
   const CMDS = [['use', 'Serve from an account'], ['move', 'Move sessions between accounts'], ['signin', 'Sign an account back in'], ['rename', 'Rename an account'], ['order', 'Change the rotation order'], ['limits', 'Explain the current limits']];
   const composer = Deck.composer($('#compWrap'), {
-    providers: SPLICE.providers,
-    selected: { provider: 'claude', model: '' },
-    effort: 'high',
-    modes: SPLICE.MODES, mode: 'ask',
     commands: CMDS,
     mentions: () => timeline.accounts.map(a => ({ label: a.name, sub: (timeline.multiProvider ? a.of.name + ' · ' : '') + stateWord(a), state: a.state, insert: '@' + a.name + ' ' }))
       .concat(SPLICE.providers.filter(p => !(timeline.activeProvs || []).includes(p)).map(p => ({ label: p.name, sub: 'provider', color: p.color, insert: '@' + p.name + ' ' }))),
@@ -1324,7 +1363,6 @@
     onSend: msg => SPLICE.manager.say(msg.text.trim()),
   });
   $('#compWrap .comp').setAttribute('aria-label', 'Ask the manager');
-  SPLICE.ready.then(() => { const p = SPLICE.providers.find(x => x.family === 'anthropic') || SPLICE.providers[0]; if (p) composer.setModel(p.id, p.models[0] ? p.models[0][0] : p.name); });
 
   /* ---------- build, and the reads on their own clock ---------- */
   function paintHead() {

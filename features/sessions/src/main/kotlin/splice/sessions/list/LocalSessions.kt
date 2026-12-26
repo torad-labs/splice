@@ -23,7 +23,6 @@ import splice.sessions.registry.SessionSource
 import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths
 import java.io.IOException
-import java.nio.file.Files
 
 private val UNPRINTABLE: Set<Int> = setOf(
     Character.CONTROL.toInt(),
@@ -85,7 +84,7 @@ public class LocalSessions(private val errors: TerminalOutput, private val verb:
     private fun readTopology(envReader: EnvReader): Topology? {
         val path = TopologyLoader.configPath(envReader)
         return try {
-            TopologyLoader.parse(Files.readString(path))
+            TopologyLoader.read(path)
         } catch (unreadable: IOException) {
             unattributed(SafeFailureText.render(unreadable))
         } catch (failure: IllegalArgumentException) {

@@ -21,9 +21,9 @@ import splice.core.server.ServedTokens
 import splice.core.server.ServedTurn
 import splice.core.server.TurnPace
 import splice.core.turn.SERVED_TURN_HEADER
-import splice.server.ServerMode
 import splice.server.ServerRig
 import splice.server.StandInHead
+import splice.server.profile.ServerMode
 import java.net.InetSocketAddress
 import java.net.URI
 import java.net.http.HttpClient

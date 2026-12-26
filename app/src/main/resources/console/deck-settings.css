@@ -1,4 +1,6 @@
 :root {
+  --run-result-gap: 10px;
+  --run-feedback-limit: 16em;
   --mc-max: 100rem;
   --mc-wide: 204rem;
   --crv-h: 8rem;
@@ -132,6 +134,9 @@
 .outs span { display: inline-flex; align-items: center; gap: var(--sp-2); white-space: nowrap; }
 
 /* inside a lens: rows of label, state and control; nothing else */
+.lens :is([data-item="restart"], [data-item="version"]) .lr-ask { flex-wrap: wrap; justify-content: flex-end; font-family: inherit; }
+.lens :is([data-item="restart"], [data-item="version"]) .lr-ask span { flex: 1 1 100%; }
+.lens [data-item="effort"] .pickbtn { margin-inline-start: auto; width: min(100%, var(--menu-w)); justify-content: space-between; }
 .lens .lr-cmd { display: grid; grid-template-columns: var(--gl-name-w) minmax(0, 1fr) auto; align-items: center; gap: var(--sp-3); }
 .lens .lr-cmd > span:first-child { display: flex; align-items: center; gap: var(--sp-2); font-family: var(--font-data); font-size: var(--fs-small); color: var(--ink-quiet); }
 .lens .lr-cmd > span:first-child i { width: var(--dot-s); height: var(--dot-s); border-radius: 50%; background: var(--pc); }
@@ -324,3 +329,9 @@
 @media (prefers-reduced-motion: reduce) {
   .mods-modal, .mods-modal > * { transition: none; }
 }
+
+.lens .run-result { display: grid; gap: var(--run-result-gap); min-width: 0; }
+.lens .run-result .btn { justify-self: start; white-space: normal; }
+.lens .run-result summary { cursor: pointer; }
+.lens .run-feedback { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.lens pre.run-feedback { max-height: var(--run-feedback-limit); overflow: auto; }

@@ -13,22 +13,22 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.perf.PerfSnapshot
-import splice.core.storage.ActivityDays
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.TurnMeta
 import splice.core.turn.TurnReasoning
 import splice.core.turn.TurnRoute
 import splice.core.turn.TurnScope
-import splice.core.util.AsyncFileIo
-import splice.core.util.JsonlSink
 import splice.core.util.WallClock
+import splice.head.syntheticWireRequest
 import splice.head.trace.TraceAsk
 import splice.head.trace.TraceRows
 import splice.head.wire.ClientInbound
 import splice.head.wire.TraceStore
 import splice.head.wire.TurnIdMint
+import splice.storage.ActivityDays
+import splice.storage.io.AsyncFileIo
+import splice.storage.io.JsonlSink
 import splice.upstream.sse.WireAttempt
-import splice.upstream.sse.WireRequest
 import splice.upstream.sse.WireResponse
 import java.nio.file.Files
 import java.nio.file.Path
@@ -206,7 +206,7 @@ class TraceChunkStorageTest {
         trace.attempted(
             WireAttempt(
                 1,
-                WireRequest("http://127.0.0.1:9", emptyMap(), upstream, null),
+                syntheticWireRequest("http://127.0.0.1:9", upstream),
                 WireResponse(200, emptyMap(), null),
                 null,
                 1,

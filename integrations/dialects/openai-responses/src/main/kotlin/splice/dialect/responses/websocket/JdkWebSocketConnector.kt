@@ -3,8 +3,8 @@
 package splice.dialect.responses.websocket
 
 import kotlinx.coroutines.future.await
+import splice.http.HttpClients
 import java.net.URI
-import java.net.http.HttpClient
 import java.net.http.WebSocket
 import java.time.Duration
 
@@ -36,9 +36,7 @@ internal class JdkWebSocketConnector {
         // totalCap — a black-holed handshake burned the entire upstream timeout and failed the turn
         // instead of degrading in ten seconds. [connectTimeoutMs] was always the right budget; it
         // was going to the wrong builder.
-        val builder = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofMillis(connectTimeoutMs))
-            .build()
+        val builder = HttpClients().jdk(Duration.ofMillis(connectTimeoutMs))
             .newWebSocketBuilder()
             .connectTimeout(Duration.ofMillis(connectTimeoutMs))
         headers.forEach { (k, v) -> builder.header(k, v) }

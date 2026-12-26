@@ -32,12 +32,11 @@ import splice.core.memory.HeapReservations
 import splice.core.perf.PerfSnapshot
 import splice.core.turn.TurnMeta
 import splice.core.util.ERR_SNIPPET
+import splice.core.util.Utf8Digest
 import splice.core.util.WallClock
 import splice.upstream.sse.WireAttempt
 import splice.upstream.sse.WireObserver
 import splice.upstream.transport.HeaderRedaction
-import java.security.MessageDigest
-import java.util.HexFormat
 
 /** What a collect turn answered: the collect path registers it before driving, and the turn record
  *  reads it at the end, because the buffered JSON body exists only once the terminal has closed. */
@@ -110,7 +109,8 @@ public class TurnTrace internal constructor(
                 put("transport", "ws")
                 putJsonObject(REQUEST) {
                     headersOf(this, headers)
-                    requestBodyOf(this, HeaderRedaction.redactText(body))
+                    val sent = HeaderRedaction.redactText(body)
+                    requestBodyOf(this, sent, Utf8Digest().of(sent))
                 }
                 putJsonObject(RESPONSE) {
                     put(RAW_TEXT, HeaderRedaction.redactText(text))
@@ -166,7 +166,7 @@ public class TurnTrace internal constructor(
             putJsonObject(REQUEST) {
                 headersOf(this, attempt.request.headers)
                 attempt.request.encoding?.let { put("encoding", it) }
-                requestBodyOf(this, attempt.request.body)
+                requestBodyOf(this, attempt.request.body, attempt.request.bodySha256)
             }
             attempt.response.status?.let { status ->
                 putJsonObject(RESPONSE) {
@@ -221,14 +221,14 @@ public class TurnTrace internal constructor(
     }
 
     /** An attempt's request body as the record keeps it: the text cut to the store's limit and whether it was cut, and
-     *  the whole body's length and SHA-256, taken from [body] itself before the cut. The cut tail is gone from the
-     *  record, so these are what still tells two sends apart whose bodies differ only past it. */
-    private fun requestBodyOf(into: JsonObjectBuilder, body: String) {
+     *  the whole body's length and [sha256], of [body] itself before the cut. The cut tail is gone from the record, so
+     *  these are what still tells two sends apart whose bodies differ only past it. */
+    private fun requestBodyOf(into: JsonObjectBuilder, body: String, sha256: String) {
         val (kept, truncated) = store.bounded(body)
         into.put(BODY, kept)
         into.put(TRUNCATED, truncated)
         into.put(BODY_CHARS, body.length)
-        into.put(BODY_SHA256, Utf8Digest.sha256(body))
+        into.put(BODY_SHA256, sha256)
     }
 }
 
@@ -273,27 +273,6 @@ private class BoundedText(private val max: Int, private val heap: HeapReservatio
         }
     }
 }
-
-/** The SHA-256 of a text's UTF-8 bytes: what `sha256sum` prints for the bytes a body went out as. The text goes into
- *  the digest one small piece at a time, so a body of tens of megabytes is never copied whole to be hashed. */
-private object Utf8Digest {
-    fun sha256(text: String): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        var start = 0
-        while (start < text.length) {
-            var end = minOf(start + DIGEST_PIECE_CHARS, text.length)
-            // A surrogate pair split between two pieces would encode as two replacement bytes, not its four.
-            if (end < text.length && text[end - 1].isHighSurrogate()) end += 1
-            digest.update(text.substring(start, end).toByteArray(Charsets.UTF_8))
-            start = end
-        }
-        return HexFormat.of().formatHex(digest.digest())
-    }
-}
-
-// why: measured on a 30 MB body, 8 Ki-character pieces hash it within milliseconds of one pass over a whole copy,
-// while holding a few tens of KiB of it at a time.
-private const val DIGEST_PIECE_CHARS = 8192
 
 private const val REQUEST = "request"
 private const val RESPONSE = "response"

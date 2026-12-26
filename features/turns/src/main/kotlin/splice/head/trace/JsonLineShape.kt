@@ -14,7 +14,7 @@ package splice.head.trace
 import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapOwners
 import splice.core.memory.HeapReservations
-import splice.core.storage.ByteWords
+import splice.storage.ByteWords
 import splice.upstream.memory.JvmHeap
 import java.io.InputStream
 

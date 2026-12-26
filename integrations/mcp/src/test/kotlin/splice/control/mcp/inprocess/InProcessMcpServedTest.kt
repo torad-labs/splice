@@ -17,11 +17,11 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.client.mcp.DirectoryProbe
-import splice.client.mcp.McpSharing
 import splice.control.mcp.McpEntryNames
 import splice.control.mcp.McpHost
 import splice.control.mcp.McpReply
+import splice.core.mcp.DirectoryProbe
+import splice.core.mcp.McpSharing
 import splice.core.util.LogSink
 
 class InProcessMcpServedTest {
@@ -90,7 +90,8 @@ class InProcessMcpServedTest {
         McpSharing(true, emptySet(), "http://127.0.0.1:1/mcp/", { "k" }, DirectoryProbe { false }),
         { JsonObject(emptyMap()) },
         log = LogSink { },
-    ).also { it.inProcess = InProcessMcp { name, head, _ -> harbor.takeIf { name == "harbor" && head == "acme" } } }
+        inProcess = InProcessMcp { name, head, _ -> harbor.takeIf { name == "harbor" && head == "acme" } },
+    )
 
     private fun ask(body: String, session: String? = null, name: String = "harbor", head: String? = "acme"): McpReply =
         runBlocking { host.post(name, session, body, entry = McpEntryNames(head = head)) }
@@ -191,9 +192,13 @@ class InProcessMcpServedTest {
     @Test
     fun `a request to an unrelated in-process tool can carry deeply nested valid arguments`() {
         val prefix = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"show_tide","arguments":"""
-        val deep = "[".repeat(520) + "0" + "]".repeat(520)
-        val reply = result(ask(prefix + """{"port":"a\tb","details":$deep}}}"""))
-        assertEquals("false", reply.getValue("isError").jsonPrimitive.content)
+        // The request, params and arguments objects already account for three levels.
+        for (depth in listOf(399, 400, 401, 523)) {
+            val arrays = depth - 3
+            val deep = "[".repeat(arrays) + "0" + "]".repeat(arrays)
+            val reply = result(ask(prefix + """{"port":"a\tb","details":$deep}}}"""))
+            assertEquals("false", reply.getValue("isError").jsonPrimitive.content, "request depth $depth")
+        }
     }
 
     @Test

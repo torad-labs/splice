@@ -1,12 +1,15 @@
-// PORT-OF: serde_json 1.0.149 Deserializer::ignore_value used by derived unknown-field visitors.
+// PORT-OF: serde_json 1.0.157 Deserializer::ignore_value and ignore_raw_value.
 package splice.upstream.codemode.json
 
 /** Ignored values validate syntax without imposing Value's depth bound or decoding surrogates. */
 internal object CodeModeIgnoredJson {
-    fun read(cursor: CodeModeJsonCursor) = IgnoredJsonVisitor(cursor).read()
+    fun read(cursor: CodeModeJsonCursor) = IgnoredJsonVisitor(cursor, raw = false).read()
+
+    /** The text of a RawValue, which may not hold another one. */
+    fun readRaw(cursor: CodeModeJsonCursor) = IgnoredJsonVisitor(cursor, raw = true).read()
 }
 
-private class IgnoredJsonVisitor(private val reader: CodeModeJsonCursor) {
+private class IgnoredJsonVisitor(private val reader: CodeModeJsonCursor, private val raw: Boolean) {
     private val syntax = CodeModeJsonSyntax(reader)
     private enum class Frame {
         OBJECT_KEY, OBJECT_AFTER_COMMA, OBJECT_COLON, OBJECT_VALUE, OBJECT_END,
@@ -46,10 +49,19 @@ private class IgnoredJsonVisitor(private val reader: CodeModeJsonCursor) {
         val afterComma = stack.last() == Frame.OBJECT_AFTER_COMMA
         when (reader.peek()) {
             '}' -> if (afterComma) fail("trailing comma") else finish()
-            '"' -> { syntax.string(CodeModeStringUse.IGNORED); replace(Frame.OBJECT_COLON) }
+            '"' -> {
+                if (raw && !afterComma) refuseNestedRaw()
+                syntax.string(CodeModeStringUse.IGNORED)
+                replace(Frame.OBJECT_COLON)
+            }
             null -> reader.fail(if (afterComma) "EOF while parsing a value" else "EOF while parsing an object")
             else -> fail("key must be a string")
         }
+    }
+
+    private fun refuseNestedRaw() {
+        val start = reader.position + 1
+        if (RAW_VALUE_KEY.matchesAt(reader.source, start)) reader.fail("unsupported nesting of RawValue", start)
     }
 
     private fun colon() {
@@ -84,3 +96,8 @@ private class IgnoredJsonVisitor(private val reader: CodeModeJsonCursor) {
     private fun finish() { reader.take(); stack.removeLast() }
     private fun fail(reason: String): Nothing = reader.fail(reason, reader.nextOffset())
 }
+
+/** The key that marks a RawValue, up to its closing quote, with any of its letters written as a `\u` escape. */
+private val RAW_VALUE_KEY = Regex(
+    RAW_VALUE_TOKEN.map { "(?:${Regex.escape("$it")}|\\\\u(?i:${"%04x".format(it.code)}))" }.joinToString("") + "\"",
+)

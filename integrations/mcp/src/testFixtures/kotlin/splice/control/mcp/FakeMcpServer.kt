@@ -24,6 +24,9 @@ private const val JSONRPC = "2.0"
 private const val OVERFLOW_NOTIFICATIONS = 257
 private const val STDERR_REPEATS = 10_000
 private const val CRASH_CODE = 3
+
+// why: past the 1 MiB that used to end the server, as a screenshot's base64 is.
+private const val LARGE_ANSWER_CHARS = 2_097_152
 private const val RELEASE_METHOD = "notifications/fake/release"
 private const val CANCELLED_METHOD = "notifications/cancelled"
 private const val METHOD = "method"
@@ -33,18 +36,24 @@ private val ASKS = mapOf("ping-me" to "ping", "roots-me" to "roots/list")
 
 /** Answers initialize, lists one `echo` tool, echoes tools/call with its own pid, and misbehaves on demand by the
  *  call's `op`: `crash` halts the process, `stderr` floods stderr, `notify` and `overflow` emit notifications,
- *  `progress`/`late-progress` report progress, `ping-me` pings the client, `roots-me` asks it for roots, and
- *  `hold`, `slow` and `timeout-progress` keep the call in flight until the test releases it.
+ *  `progress`/`late-progress` report progress, `ping-me` pings the client, `roots-me` asks it for roots, `large`
+ *  answers with two million characters, `unanswered` never answers, as a server that keeps MCP's cancellation rule
+ *  never answers a cancelled call, and `hold`, `slow` and `timeout-progress` keep the call in flight until the test
+ *  releases it.
  *
  *  Held calls have no clock. A held call is released by an EVENT the test owns: a [RELEASE] notification posted
  *  through the host (counted, so one that arrives before the call is not lost), the host's own
  *  `notifications/cancelled` (the host's request timeout is production's clock, not the test's), or the end of
  *  stdin, which releases everything so a crashed test never strands the child. Lines that arrive while a call is
- *  held are answered after it, in order. With FAKE2 set the server ignores SIGTERM, so a host has to kill it. */
+ *  held are answered after it, in order. With FAKE2 set the server ignores SIGTERM, so a host has to kill it. With
+ *  [HUNG_LIST] set it never answers tools/list. */
 public object FakeMcpServer {
 
     /** A client notification, posted through the host, that releases one held call. */
     public const val RELEASE: String = """{"jsonrpc":"2.0","method":"$RELEASE_METHOD"}"""
+
+    /** The env name that makes tools/list hang. */
+    public const val HUNG_LIST: String = "FAKE_HUNG_LIST"
 
     private val queued = ArrayDeque<String>()
     private var releases = 0
@@ -111,19 +120,19 @@ public object FakeMcpServer {
                     },
                 ),
             )
-            "tools/list" -> send(
-                reply(
-                    id,
-                    buildJsonObject {
-                        put("tools", JsonArray(listOf(echoTool())))
-                        // How many times THIS process was asked: a host that caches shows the same number twice.
-                        put("listing", ++listings)
-                    },
-                ),
-            )
+            "tools/list" -> if (System.getenv(HUNG_LIST) == null) send(listing(id))
             "tools/call" -> call(id, checkNotNull(params))
         }
     }
+
+    private fun listing(id: JsonElement?) = reply(
+        id,
+        buildJsonObject {
+            put("tools", JsonArray(listOf(echoTool())))
+            // How many times THIS process was asked: a host that caches shows the same number twice.
+            put("listing", ++listings)
+        },
+    )
 
     private fun echoTool() = buildJsonObject {
         put("name", "echo")
@@ -133,13 +142,14 @@ public object FakeMcpServer {
     private fun call(id: JsonElement?, params: JsonObject) {
         val args = params["arguments"]?.jsonObject ?: JsonObject(emptyMap())
         val op = args["op"]?.jsonPrimitive?.contentOrNull
+        if (op == "unanswered") return started(args)
         val token = params["_meta"]?.jsonObject?.get("progressToken") ?: JsonNull
         misbehave(op, args, token)
         ASKS[op]?.let { asked ->
             send(buildJsonObject { put("jsonrpc", JSONRPC); put("id", "srv-1"); put(METHOD, asked) })
         }
-        val echoed = args["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
-        send(reply(id, echoResult(echoed)))
+        val text = args["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        send(reply(id, echoResult(if (op == "large") "x".repeat(LARGE_ANSWER_CHARS) else text)))
         if (op == "late-progress" || op == "timeout-progress") send(progress(token, 2))
     }
 
@@ -148,7 +158,7 @@ public object FakeMcpServer {
         when (op) {
             "crash" -> Runtime.getRuntime().halt(CRASH_CODE)
             "hold" -> {
-                Files.writeString(Path.of(args.getValue("text").jsonPrimitive.content), "started")
+                started(args)
                 awaitRelease()
             }
             "slow", "timeout-progress" -> awaitRelease()
@@ -159,6 +169,10 @@ public object FakeMcpServer {
             }
             "progress" -> send(progress(token, 1))
         }
+    }
+
+    private fun started(args: JsonObject) {
+        Files.writeString(Path.of(args.getValue("text").jsonPrimitive.content), "started")
     }
 
     private fun echoResult(echoed: String) = buildJsonObject {

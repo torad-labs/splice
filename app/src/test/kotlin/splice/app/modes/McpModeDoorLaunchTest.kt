@@ -10,11 +10,13 @@ package splice.app.modes
 import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
+import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.Parameters
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -28,15 +30,18 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
-import splice.app.desktop.setup.DesktopManagedPolicy
+import splice.app.DaemonStartup
+import splice.app.control.engine.ControlRouteClaims
 import splice.core.auth.RefreshAttempt
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
+import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
 import splice.launch.recipe.LaunchRecipeArgs
+import splice.modeshost.ModeBoot
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -87,6 +92,21 @@ class McpModeDoorLaunchTest {
             return json.parseToJsonElement(body).jsonObject.getValue("argv").jsonArray.map { it.jsonPrimitive.content }
         }
 
+        /** The words the daemon gives Claude Desktop's launcher for the session of process [pid]. */
+        suspend fun desktop(pid: Long): List<String> {
+            val form = Parameters.build {
+                append("launch", pid.toString())
+                append("cwd", home.toString())
+                append("config", "")
+                append("claude", "/no/claude")
+            }
+            val response = client.submitForm("http://127.0.0.1:$controlPort/hooks/desktop-mcp", form) {
+                header("Authorization", "Bearer $mgmt")
+            }
+            assertEquals(200, response.status.value)
+            return response.bodyAsText().lines().filter(String::isNotEmpty)
+        }
+
         /** The visual mode switched [on] for every head, as the console's switch does. */
         suspend fun switch(on: Boolean) {
             val switched = client.put("http://127.0.0.1:$controlPort/api/modes/visual") {
@@ -103,7 +123,7 @@ class McpModeDoorLaunchTest {
             launch(LaunchRecipeArgs.callerArgs(argv.drop(1), state, wrapped = true))
 
         /** The result of [body] posted to the visual mode's address with the management key alone, naming no caller
-         *  and no session, as the Eli app reads a page (splice-mcp-apps.ts). */
+         *  and no session, as an MCP app reads a page (splice-mcp-apps.ts). */
         suspend fun bare(body: String): JsonObject {
             val response = client.post("http://127.0.0.1:$controlPort/mcp/visual") {
                 header("Authorization", "Bearer $mgmt")
@@ -184,6 +204,37 @@ class McpModeDoorLaunchTest {
         }
     }
 
+    // Dec 21, 2026: `claude` on the door was never told of the servers splice runs, so each session started its own copy
+    // of every one of them. A machine without the hub front, as a test's is, has the daemon run them.
+    @Test
+    fun `claude on the door reaches the person's own servers at splice's address, not as a copy of its own`(
+        @TempDir tmp: Path,
+    ) {
+        daemon(tmp, "") {
+            hostable(tmp)
+            val words = listOf("-n", "probe", "go")
+            val argv = launch(words)
+            assertEquals(listOf("notes"), ownServers(argv))
+            assertEquals(words, personsWords(argv))
+            assertEquals(argv, relaunch(argv), "a relaunch names them once, and keeps the person's words")
+            for (alone in listOf("--strict-mcp-config", "--bare", "--safe-mode", "--setting-sources=project")) {
+                assertEquals(emptyList<String>(), ownServers(launch(listOf(alone))), alone)
+            }
+            assertEquals(listOf("notes"), ownServers(launch(listOf("--setting-sources", "user,project"))))
+        }
+    }
+
+    @Test
+    fun `a session Claude Desktop starts reaches the same servers at splice's address`(@TempDir tmp: Path) {
+        daemon(tmp, "") {
+            assertEquals(emptyList<String>(), desktop(ProcessHandle.current().pid()), "nothing to run for it")
+            hostable(tmp)
+            assertEquals(listOf("notes"), ownServers(desktop(ProcessHandle.current().pid())))
+            val gone = ProcessBuilder("true").start().also { it.waitFor() }.pid()
+            assertEquals(emptyList<String>(), desktop(gone), "a session that is not running is offered nothing")
+        }
+    }
+
     // The build of Nov 25 put the mode's file, and the peer server, after the person's words as a flag and its value;
     // the sessions it started are relaunched by this one.
     @Test
@@ -249,6 +300,14 @@ class McpModeDoorLaunchTest {
         }
     }
 
+    /** A server of the person's own, in the user scope of the home the daemon of [tmp] serves. */
+    private fun hostable(tmp: Path) {
+        Files.writeString(
+            tmp.resolve("home/.claude.json"),
+            """{"mcpServers":{"notes":{"command":"notes-mcp","args":["serve"]}}}""",
+        )
+    }
+
     /** What follows splice's words in [argv]: its binary, the overlay and the file of the daemon's own servers. */
     private fun personsWords(argv: List<String>): List<String> =
         argv.drop(argv.indexOfFirst { it.startsWith("--mcp-config=") } + 1)
@@ -260,7 +319,7 @@ class McpModeDoorLaunchTest {
         val fixture = mapOf("XDG_CONFIG_HOME" to tmp.resolve("config").toString())
         val config = tmp.resolve("splice.toml").also { Files.writeString(it, toml(tmp, provider.baseUrl, modes)) }
         UserHome.within(home) {
-            DesktopManagedPolicy.within(tmp.resolve("etc/managed-settings.json")) {
+            DesktopFixtures.within(tmp.resolve("etc/managed-settings.json")) {
                 runBlocking {
                     val statePaths =
                         StatePaths(baseOverride = tmp.resolve("state"), envReader = EnvReader { fixture[it] })
@@ -271,8 +330,10 @@ class McpModeDoorLaunchTest {
                         log = {},
                         refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
                         topologyPath = config,
+                        startup = DaemonStartup(
+                            modeBoot = ModeBoot(Thread.currentThread().contextClassLoader, ::ControlRouteClaims),
+                        ),
                     )
-                    daemon.modeBoot = ModeBoot(Thread.currentThread().contextClassLoader)
                     daemon.start()
                     try {
                         awaitListening(controlPort)

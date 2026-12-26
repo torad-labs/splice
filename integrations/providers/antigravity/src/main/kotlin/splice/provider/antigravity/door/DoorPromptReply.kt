@@ -2,11 +2,16 @@ package splice.provider.antigravity.door
 
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.JsonScalars
+import splice.provider.antigravity.AGY_SIGN_IN
+import splice.provider.antigravity.AUTH_REQUIRED
 
 /** Decodes the terminal JSON-RPC reply to an ACP prompt, including its final usage when available. */
 internal object DoorPromptReply {
     fun read(msg: JsonObject, previousInput: Long, previousOutput: Long): DoorAgyTurnResult {
         val error = msg["error"] as? JsonObject
+        if (JsonScalars.int(error, "code") == AUTH_REQUIRED) {
+            return DoorAgyTurnResult.Failed(AGY_SIGN_IN, signedOut = true)
+        }
         if (error != null) {
             return DoorAgyTurnResult.Failed(JsonScalars.str(error, "message") ?: "agy prompt failed")
         }

@@ -3,38 +3,55 @@
 // listener that offers this machine's heads to its other machines (`[share]`), opened once the heads and the control
 // plane are up and closed first at stop. A listener that can't open (a port another program holds) is said in the log
 // and leaves the rest of the daemon serving.
+//
+// Dec 21, 2026 (peers on the tailnet): the listener also takes peer messages from this machine's owner's other
+// machines. It opens before the control plane builds the peer routes, so it reaches them through [DaemonShare.peers],
+// set once they exist; until then a message is answered 503, to be tried again.
 package splice.app.share
 
-import splice.app.auth.claude.OWN_SIGN_IN_LABEL
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import splice.accounts.OWN_SIGN_IN_LABEL
 import splice.app.control.ManagedHead
 import splice.client.ClaudePolicy
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
+import splice.core.process.LaunchMarker
+import splice.core.server.SharedHead
+import splice.core.server.SharedHeads
+import splice.core.server.SharedLaunchRead
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.core.wire.HttpStatus
 import splice.launch.LaunchSpec
 import splice.launch.RemoteCommands
-import splice.sessions.registry.LaunchMarker
-import splice.share.DoorMark
-import splice.share.RemoteLaunches
-import splice.share.RemoteTrees
-import splice.share.ServerLogins
-import splice.share.ShareDoor
-import splice.share.ShareListener
-import splice.share.ShareMachine
-import splice.share.SharedHead
-import splice.share.SharedHeads
+import splice.share.client.DoorMark
+import splice.share.client.RemoteLaunches
+import splice.share.client.RemoteTrees
+import splice.share.server.ServerLogins
+import splice.share.server.ShareDoor
+import splice.share.server.ShareListener
+import splice.share.server.ShareMachine
+import splice.share.server.SharePeerAnswer
+import splice.share.server.SharePeers
+import splice.share.server.SharedLaunches
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.upstream.codemode.ProcessDispatchers
 import java.nio.file.Files
 import java.nio.file.Path
+
+internal fun interface SharePeersSource {
+    operator fun invoke(): SharePeers?
+}
 
 internal class DaemonShare(
     private val topology: Topology,
     private val log: LogSink,
     /** splice's state folder, where the first LAN-share build kept the machines that joined this one. */
     private val stateDir: Path,
+    private val peers: SharePeersSource,
 ) {
     /** What `splice login <server>` keeps of the servers a command here launches on with a key (server mode, F2). */
     private val logins = ServerLogins(StatePaths(baseOverride = stateDir).serverLoginsDir)
@@ -52,7 +69,8 @@ internal class DaemonShare(
     fun open(door: ShareDoor? = null) {
         forgetJoins()
         if (!topology.share.enabled) return
-        val opened = ShareListener(topology.share, ShareMachine(log).name(), ProcessDispatchers().io(), log, door)
+        val machine = ShareMachine(log).name()
+        val opened = ShareListener(topology.share, machine, ProcessDispatchers().io(), log, door, PeersWhenUp())
         Cancellables.runCatchingBestEffort { opened.start() }
             .onSuccess { listener = opened }
             .onFailure { failure ->
@@ -64,6 +82,26 @@ internal class DaemonShare(
     fun close() {
         listener?.stop()
         listener = null
+    }
+
+    /** [peers] as they are at each request: answered 503 until the control plane has built them. */
+    private inner class PeersWhenUp : SharePeers {
+        override suspend fun send(machine: String, body: JsonObject?): SharePeerAnswer =
+            peers()?.send(machine, body) ?: notUp()
+
+        override suspend fun list(machine: String): SharePeerAnswer = peers()?.list(machine) ?: notUp()
+
+        private fun notUp(): SharePeerAnswer {
+            val reason = "this machine's peer routes are not up yet; try again in a moment"
+            return SharePeerAnswer(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                buildJsonObject {
+                    put("status", "unavailable")
+                    put("reason", reason)
+                    put("error", reason)
+                },
+            )
+        }
     }
 
     /** The first build's record of the machines that joined this one (`share/clients.json` and its lock), which no
@@ -95,6 +133,8 @@ internal class ManagedSharedHeads(
     private val config: ConfigService,
     override val machine: String,
 ) : SharedHeads {
+    private val launches = SharedLaunches(machine)
+
     override fun offered(): List<SharedHead> = heads.mapNotNull { (key, head) ->
         val spec = head.launchSpec?.takeIf { !it.gateway.forwardClientAuth || holdsEveryLogin(head) }
             ?: return@mapNotNull null
@@ -126,7 +166,8 @@ internal class ManagedSharedHeads(
 
         override fun running(): Boolean = head.head.healthSnapshot().running
 
-        override fun launch(): LaunchSpec? = spec.currentFor(head.statusline.catalog)
+        override fun launch(auth: String?, models: String?): SharedLaunchRead =
+            launches.of(this, spec.currentFor(head.statusline.catalog), auth, models)
 
         // A head with no catalog of its own launches every model on its one launch window.
         override fun windows(): Map<String, Long> {

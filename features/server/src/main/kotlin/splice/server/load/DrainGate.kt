@@ -6,7 +6,7 @@ package splice.server.load
 
 import io.ktor.http.HttpHeaders
 import io.ktor.server.application.ApplicationCall
-import splice.share.RefusalVoice
+import splice.http.RefusalVoice
 
 internal class DrainGate(private val load: ServerLoad) {
     /** A stopped worker may check identities during its drain; a retiring worker no longer owns them. */

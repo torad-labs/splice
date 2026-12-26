@@ -19,20 +19,20 @@ class StreamUsageRequestTest {
     private fun request(quirks: ChatQuirks): JsonObject = ChatRequestBuilder(quirks)
         .build(
             AnthropicParse.parseAnthropicBody(TURN).typed,
-            upstreamModel = "bonsai",
+            upstreamModel = "boreal",
             compact = false,
         )
         .req
 
     @Test
     fun `a head that asks carries stream_options include_usage`() {
-        val options = request(ChatQuirks(providerTag = "bonsai", emitUsageInStream = true))["stream_options"]
+        val options = request(ChatQuirks(providerTag = "boreal", emitUsageInStream = true))["stream_options"]
 
         assertTrue(options?.jsonObject?.get("include_usage")?.jsonPrimitive?.boolean == true, "$options")
     }
 
     @Test
     fun `a head that does not ask sends no stream_options at all`() {
-        assertNull(request(ChatQuirks(providerTag = "bonsai"))["stream_options"])
+        assertNull(request(ChatQuirks(providerTag = "boreal"))["stream_options"])
     }
 }

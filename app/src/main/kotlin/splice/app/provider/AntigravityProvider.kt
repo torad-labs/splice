@@ -8,43 +8,62 @@
 package splice.app.provider
 
 import io.ktor.server.application.ApplicationCall
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import splice.app.desktop.AntigravityDoorAdapter
-import splice.core.config.ConfigService
 import splice.core.model.ModelCatalog
+import splice.core.turn.ToolSurfacePolicyResolver
 import splice.core.usage.QuotaFull
 import splice.core.util.LogSink
+import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
+import splice.desktop.AntigravityDoorAdapter
+import splice.desktop.ProviderLogin
 import splice.head.GatewayTurn
+import splice.http.RefusalVoice
 import splice.provider.antigravity.ANTIGRAVITY_KEY
 import splice.provider.antigravity.AgyModels
 import splice.provider.antigravity.AgyRead
+import splice.provider.antigravity.AgyRoster
+import splice.provider.antigravity.agyCommand
 import splice.provider.antigravity.door.AntigravityDoorEngine
-import splice.share.RefusalVoice
+import splice.storage.config.ConfigService
+import splice.storage.io.FileStateRecords
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessWaiter
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
+import java.io.IOException
 
 /** Called when Antigravity's periodic agy refresh discovers a changed model list. */
 internal fun interface AntigravityChanged {
     suspend fun changed()
 }
 
-/** Antigravity once agy has said what it offers ([join]); no provider before. Read with [config]'s limits; what each
- *  try came to goes to [log]. [enabled] is whether Antigravity is on (DesktopHarnesses): false never asks agy. */
+/** Antigravity from the last good roster until agy answers again. Read with [config]'s limits; what each
+ *  try came to goes to [log]. [enabled] is whether Antigravity is on (DesktopHarnesses): false never asks agy.
+ *  [declared] is whether splice.toml has a provider named antigravity: this one never stands in for it, off or not. */
 internal class AntigravityJoin(
     private val config: ConfigService,
     private val log: LogSink,
     private val enabled: Boolean = true,
     private val waiter: Waiter = ProcessWaiter(),
+    private val policies: ToolSurfacePolicyResolver? = null,
+    private val command: List<String> = agyCommand,
+    private val declared: Boolean = false,
 ) : ServingProviders {
     private val stateLock = Any()
+    private val saved by lazy {
+        FileStateRecords(
+            config.statePaths.stateDir.resolve("antigravity-acp-roster.json"),
+            AgyRoster.serializer(),
+            AgyRoster(emptyList(), 0, null),
+            ANTIGRAVITY_KEY,
+            log,
+        )
+    }
 
     @Volatile
     private var closed = false
@@ -57,6 +76,11 @@ internal class AntigravityJoin(
 
     override fun invoke(): List<ServedProvider> = listOfNotNull(joined)
 
+    private fun awaitingJoin(): Boolean = skipReason() == null && !closed
+
+    override fun pendingKeys(): Set<String> =
+        if (awaitingJoin() && joined == null) setOf(ANTIGRAVITY_KEY) else emptySet()
+
     /** Closes any pooled `agy acp` door chat sessions on daemon shutdown. */
     fun close() {
         val engine = synchronized(stateLock) {
@@ -67,82 +91,84 @@ internal class AntigravityJoin(
         engine?.close()
     }
 
-    /** Asks agy, reading its output in [scope], and joins Antigravity when it offers models: true when it joined. It
-     *  does not join beside a provider of [door] that already has its key, whose selectors it would share. A try
-     *  that fails is tried again after each of [RETRY_WAITS_MS]; a missing or signed-out agy is not, since only an
-     *  install or a sign-in, and a restart, change that. */
-    suspend fun join(scope: CoroutineScope, door: ServingProviders): Boolean {
-        val skip = skipReason(door)
+    /** Keep the picker available while the session bus or keyring is coming up. */
+    fun restore(scope: CoroutineScope) {
+        if (closed || skipReason() != null) return
+        val catalog = saved.get().catalog() ?: return
+        if (publish(catalog, scope)) log("[antigravity] restored ${catalog.models.size} models; checking agy\n")
+    }
+
+    suspend fun join(scope: CoroutineScope): Boolean {
+        val skip = skipReason()
         if (skip != null) {
             log("$skip\n")
             return false
         }
-        val io = ProcessDispatchers().io()
-        val read = ask(AgyModels(log, scope, io))
-        return applyJoin(read, scope, io)
+        val offered = RETRY_WAITS_MS.firstNotNullOfOrNull { wait ->
+            waiter.wait(wait)
+            if (closed) return false
+            read(scope)
+        }
+        return offered?.let { publish(it.catalog, scope, it.roster) } ?: false
     }
 
-    private fun skipReason(door: ServingProviders): String? = when {
+    private fun skipReason(): String? = when {
         !enabled -> "[antigravity] off (Desktop harnesses or splice.toml's [daemon] antigravity): agy is not asked"
-        door().any { it.key == ANTIGRAVITY_KEY } ->
+        declared ->
             "[antigravity] not served: splice.toml has a provider of its own named '$ANTIGRAVITY_KEY'"
         else -> null
     }
 
-    private fun applyJoin(read: AgyRead, scope: CoroutineScope, io: CoroutineDispatcher): Boolean = when (read) {
-        is AgyRead.Offered -> publish(read, scope, io).also { updated ->
-            if (updated) log("[antigravity] served: ${read.catalog.models.size} models from agy\n")
-        }
-        is AgyRead.Absent -> false.also { log("[antigravity] not served: ${read.reason}\n") }
-        AgyRead.SignedOut -> false.also {
-            log("[antigravity] not served: agy is signed in to no account; sign in with `agy`, then restart\n")
-        }
-        is AgyRead.Failed -> false
+    /** Refresh never replaces a known roster with a failed read. */
+    suspend fun refresh(scope: CoroutineScope): Boolean {
+        if (closed || skipReason() != null) return false
+        return read(scope)?.let { publish(it.catalog, scope, it.roster) } ?: false
     }
 
-    /** Re-asks agy once and updates the served catalog when its model list changed. Preserves any active door
-     *  engine so open Chat turns are undisturbed. */
-    suspend fun refresh(scope: CoroutineScope, door: ServingProviders): Boolean {
-        if (closed || skipReason(door) != null) return false
-        val io = ProcessDispatchers().io()
-        val read = AgyModels(log, scope, io).read() as? AgyRead.Offered ?: return false
-        return publish(read, scope, io).also { updated ->
-            if (updated) log("[antigravity] refreshed: ${read.catalog.models.size} models from agy\n")
+    private suspend fun read(scope: CoroutineScope): AgyRead.Offered? {
+        val read = AgyModels(log, scope, ProcessDispatchers().io(), command).read()
+        val reason = when (read) {
+            is AgyRead.Offered -> return read
+            is AgyRead.Absent -> read.reason
+            is AgyRead.Failed -> read.reason
+            AgyRead.SignedOut ->
+                "agy requires authentication (ACP auth_required); unlock the keyring or run agy acp --login"
+        }
+        val status = if (joined == null) "no roster yet" else "keeping last known models"
+        log("[antigravity] $reason; $status; will retry\n")
+        return null
+    }
+
+    private fun keep(roster: AgyRoster) {
+        try {
+            saved.update { roster }
+        } catch (failure: IOException) {
+            log("[antigravity] could not save roster: ${SafeFailureText.render(failure)}\n")
         }
     }
 
-    private fun publish(read: AgyRead.Offered, scope: CoroutineScope, io: CoroutineDispatcher): Boolean =
+    private fun publish(catalog: ModelCatalog, scope: CoroutineScope, live: AgyRoster? = null): Boolean =
         synchronized(stateLock) {
-            if (closed || joined?.catalog?.models == read.catalog.models) {
-                false
-            } else {
-                val engine = doorEngine ?: AntigravityDoorEngine(scope, io, log).also { doorEngine = it }
-                joined = AntigravityProvider(read.catalog, config, engine)
-                true
-            }
+            if (closed) return false
+            live?.let(::keep)
+            val previous = joined?.catalog
+            if (previous?.models == catalog.models && previous.pinnedModel == catalog.pinnedModel) return false
+            val engine = doorEngine ?: AntigravityDoorEngine(scope, ProcessDispatchers().io(), log, command)
+                .also { doorEngine = it }
+            joined = AntigravityProvider(catalog, config, engine, policies)
+            if (live != null) log("[antigravity] served: ${catalog.models.size} models from agy\n")
+            true
         }
 
     /** Periodically re-reads agy so new Antigravity models appear without restarting the daemon. */
-    fun startRefresh(scope: CoroutineScope, door: ServingProviders, onChanged: AntigravityChanged): Job =
+    fun startRefresh(scope: CoroutineScope, onChanged: AntigravityChanged): Job =
         scope.launch {
             while (isActive) {
                 waiter.wait(ANTIGRAVITY_REFRESH_MS)
                 if (!isActive) break
-                if (refresh(scope, door)) onChanged.changed()
+                if (refresh(scope)) onChanged.changed()
             }
         }
-
-    /** What [agy] offers, asked again after each of [RETRY_WAITS_MS] while a try fails. */
-    private suspend fun ask(agy: AgyModels): AgyRead {
-        var read: AgyRead = AgyRead.Failed("agy was not asked")
-        for ((tried, wait) in RETRY_WAITS_MS.withIndex()) {
-            waiter.wait(wait)
-            read = agy.read()
-            if (read !is AgyRead.Failed) break
-            log("[antigravity] not served (try ${tried + 1} of ${RETRY_WAITS_MS.size}): ${read.reason}\n")
-        }
-        return read
-    }
 }
 
 /** Antigravity's models, read from agy as [catalog], under the limits [config] sets for every provider. */
@@ -150,6 +176,7 @@ internal class AntigravityProvider(
     override val catalog: ModelCatalog,
     private val config: ConfigService,
     private val doorEngine: AntigravityDoorEngine? = null,
+    policies: ToolSurfacePolicyResolver? = null,
 ) : ServedProvider {
     override val key: String = ANTIGRAVITY_KEY
     override val tiers: Map<String, String> = emptyMap()
@@ -161,7 +188,7 @@ internal class AntigravityProvider(
     override val maxRequestBytes: Int get() = config.getConfig().maxRequestBytes
     override val requestReadTimeoutMs: Long get() = config.getConfig().requestReadTimeoutMs
     private val voice = RefusalVoice("splice: ")
-    private val adapter = doorEngine?.let { AntigravityDoorAdapter(catalog, it) }
+    private val adapter = doorEngine?.let { AntigravityDoorAdapter(catalog, it, policies) }
 
     override fun quotaFull(): QuotaFull? = null
 

@@ -87,6 +87,7 @@ public class SwitchRoute(private val resolver: AccountHeadResolver) {
      *  and when it serves again. Not listed is not refused here: the pin answers that. */
     private suspend fun refusalFor(head: AccountHead, account: HeadAccountView): String? {
         val label = account.label
+        account.credential.ownerBlock?.let { return HeldWords().ownerStep(label, it) }
         if (!account.credential.present) {
             val words = HeldWords()
             return head.accountAuth?.descriptions()?.get(label)?.fields?.get(REFUSAL_FIELD)

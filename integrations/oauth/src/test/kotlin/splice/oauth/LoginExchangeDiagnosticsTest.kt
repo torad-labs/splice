@@ -9,6 +9,7 @@ import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -16,11 +17,44 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.AuthKind
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 
 class LoginExchangeDiagnosticsTest {
+
+    @Test
+    fun `a rejected exchange reports only the operation and HTTP status without a terminal`(@TempDir tmp: Path) {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/token") { ex ->
+            val bytes = """{"error":"bad_code","error_description":"private-body"}""".toByteArray()
+            ex.sendResponseHeaders(401, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        val account = OAuthLoginAccount(AuthKind.ChatgptOAuth, primary = true, label = null)
+        val spec = LoginSpec(
+            head = "probe",
+            authorizeUrl = "https://example.invalid/private-page",
+            callback = LoopbackCallback(0, "/cb", "private-state"),
+            exchange = TokenExchange(
+                "http://127.0.0.1:${server.address.port}/token",
+                { "code=$it" },
+                { AuthJsonResult.Credential(Json.parseToJsonElement(it).jsonObject) },
+            ),
+            authPath = tmp.resolve("auth.json"),
+            account = account,
+        )
+        try {
+            val flow = OAuthLoginFlow(TerminalOutput {})
+            assertFalse(runBlocking { flow.exchangeAndPersist(spec, "private-code") })
+            assertEquals("token exchange failed (HTTP 401)", account.refusal())
+            assertFalse(Files.exists(spec.authPath))
+        } finally {
+            server.stop(0)
+        }
+    }
 
     @Test
     fun `token-exchange diagnostics never quote the response body`(@TempDir tmp: Path) {
@@ -32,14 +66,16 @@ class LoginExchangeDiagnosticsTest {
             ex.responseBody.use { it.write(bytes) }
         }
         server.start()
+        val account = OAuthLoginAccount(AuthKind.ChatgptOAuth, primary = true, label = null)
         val spec = LoginSpec(
             head = "probe",
+            account = account,
             authorizeUrl = "http://127.0.0.1/unused",
             callback = LoopbackCallback(port = 0, path = "/cb", expectedState = "s"),
             exchange = TokenExchange(
                 url = "http://127.0.0.1:${server.address.port}/token",
                 form = { code -> "code=$code" },
-                toAuthJson = { body -> Json.parseToJsonElement(body).toString() },
+                toAuthJson = { body -> AuthJsonResult.Credential(Json.parseToJsonElement(body).jsonObject) },
             ),
             authPath = tmp.resolve("auth.json"),
         )
@@ -54,6 +90,7 @@ class LoginExchangeDiagnosticsTest {
         assertFalse(ok, "a malformed 200 is a failed login")
         assertFalse(printed.contains(sentinel), "token bytes must never reach the terminal: $printed")
         assertTrue(printed.contains("token exchange error"), printed)
+        assertEquals("token exchange error: could not read the provider's response", account.refusal())
     }
 }
 
@@ -88,7 +125,7 @@ class LoginTokenlessSuccessTest {
             toAuthJson = { body ->
                 val token = (Json.parseToJsonElement(body).jsonObject["access_token"] as? JsonPrimitive)
                     ?.content.orEmpty()
-                """{"access_token":"$token"}"""
+                AuthJsonResult.Credential(buildJsonObject { put("access_token", JsonPrimitive(token)) })
             },
         ),
         authPath = authPath,

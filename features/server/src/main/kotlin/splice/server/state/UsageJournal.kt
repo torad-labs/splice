@@ -1,7 +1,7 @@
 package splice.server.state
 
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -47,12 +47,32 @@ internal class UsageJournal(private val file: Path) {
         }
     }
 
-    /** One stat when unchanged. A torn tail is outside the immutable prefix and may be replaced at the same size. */
-    inline fun follow(accept: (String) -> Unit) {
+    /** Makes this file anew of [parts], each written before the next is asked for, so a journal of any length is never
+     *  whole in memory. A backup's restore calls it before any worker opens the journal, so it takes no lock. */
+    fun restore(parts: Sequence<ByteArray>) {
+        Files.deleteIfExists(file)
+        openWritable(file, journalOptions).use { channel ->
+            for (part in parts) {
+                val bytes = ByteBuffer.wrap(part)
+                while (bytes.hasRemaining()) channel.write(bytes)
+            }
+            channel.force(true)
+        }
+    }
+
+    /** One stat when unchanged. A torn tail is outside the immutable prefix and may be replaced at the same size.
+     *  [accept] is given each line and where it lies in the file. */
+    inline fun follow(accept: (String, JournalSpan) -> Unit) {
         if (length() == cursor) return
         val end = snapshotEnd()
         if (end < cursor) throw IOException("the usage journal was truncated while serving")
-        if (end > cursor) readFromCursor(end, accept)
+        // The writer lock captured an immutable prefix; folding it doesn't block another worker's append.
+        if (end > cursor) {
+            read(JournalSpan(cursor, end)) { line, at ->
+                accept(line, at)
+                cursor = at.end
+            }
+        }
     }
 
     private fun snapshotEnd(): Long = locked {
@@ -79,19 +99,20 @@ internal class UsageJournal(private val file: Path) {
         return 0L
     }
 
-    /** The writer lock captures an immutable prefix; folding it doesn't block another worker's append. */
-    private inline fun readFromCursor(end: Long, accept: (String) -> Unit) {
-        val input = FileChannel.open(file, READ, NOFOLLOW_LINKS).position(cursor)
+    /** Each whole line of [span], which [follow] gave: committed rows never change. */
+    inline fun read(span: JournalSpan, accept: (String, JournalSpan) -> Unit) {
+        val input = FileChannel.open(file, READ, NOFOLLOW_LINKS).position(span.start)
         BufferedInputStream(Channels.newInputStream(input)).use { stream ->
             val line = ByteArrayOutputStream()
-            var position = cursor
-            while (position < end) {
+            var position = span.start
+            var start = position
+            while (position < span.end) {
                 val byte = stream.read()
                 if (byte < 0) throw IOException("the usage journal ended before its recorded offset")
                 position++
                 if (byte == '\n'.code) {
-                    accept(line.toString(Charsets.UTF_8))
-                    cursor = position
+                    accept(line.toString(Charsets.UTF_8), JournalSpan(start, position))
+                    start = position
                     line.reset()
                 } else {
                     line.write(byte)
@@ -122,6 +143,9 @@ internal class UsageJournal(private val file: Path) {
         return if (mode == null) FileChannel.open(path, options) else FileChannel.open(path, options, mode)
     }
 }
+
+/** Whole lines of the journal, from the byte [start] up to [end]. */
+internal data class JournalSpan(val start: Long, val end: Long)
 
 internal data class PendingUsageRow(val line: String, var written: Boolean = false)
 

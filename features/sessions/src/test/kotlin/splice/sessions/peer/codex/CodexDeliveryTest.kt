@@ -14,14 +14,14 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
-import splice.sessions.peer.DeliveryStatus
-import splice.sessions.peer.InboundFrame
-import splice.sessions.peer.PeerOutbox
-import splice.sessions.peer.PeerSender
-import splice.sessions.peer.SendOutcome
-import splice.sessions.peer.SenderCheck
 import splice.sessions.peer.journal.PeerInbox
 import splice.sessions.peer.journal.PeerJournal
+import splice.sessions.peer.store.DeliveryStatus
+import splice.sessions.peer.store.InboundFrame
+import splice.sessions.peer.store.PeerOutbox
+import splice.sessions.peer.store.PeerSender
+import splice.sessions.peer.store.SendOutcome
+import splice.sessions.peer.store.SenderCheck
 import splice.sessions.registry.SessionRecord
 import java.nio.file.Path
 

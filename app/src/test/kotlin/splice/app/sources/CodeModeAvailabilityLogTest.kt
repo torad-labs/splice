@@ -7,6 +7,12 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.provider.codex.CodeModeNativeRuntimes
 import splice.codemode.DEFAULT_HEAP_MB
+import splice.codemode.bridge.CodeModeBridgeConfig
+import splice.codemode.bridge.CodeModeStateLocation
+import splice.codemode.bridge.CodeModeToolPolicy
+import splice.codemode.bridge.CodexCodeModeBridge
+import splice.codemode.bridge.catalog.CodeModePresentation
+import splice.codemode.bridge.catalog.CodeModeTurnCatalog
 import splice.codemode.host.PoolLimits
 import splice.core.index.WireBlockIndex
 import splice.core.turn.TurnOutcome
@@ -14,12 +20,6 @@ import splice.core.turn.noRequestUsage
 import splice.core.util.HeadScopedLogs
 import splice.core.util.LogSink
 import splice.diagnostics.logs.LogFileSource
-import splice.provider.codex.CodeModeBridgeConfig
-import splice.provider.codex.CodeModeStateLocation
-import splice.provider.codex.CodeModeToolPolicy
-import splice.provider.codex.CodexCodeModeBridge
-import splice.provider.codex.catalog.CodeModePresentation
-import splice.provider.codex.catalog.CodeModeTurnCatalog
 import splice.upstream.RoundResult
 import splice.upstream.codemode.availability.CodeModeToolMode
 import splice.upstream.sse.WireSink

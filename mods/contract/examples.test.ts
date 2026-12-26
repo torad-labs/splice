@@ -25,6 +25,7 @@ const cases: ReadonlyArray<readonly [file: string, type: string]> = [
   [join(here, "examples/mod-stop.json"), "ModStop"],
   [join(here, "examples/turn-start.json"), "TurnStart"],
   [join(here, "examples/request-send.json"), "RequestSend"],
+  [join(here, "examples/request-tagged.json"), "RequestTagged"],
   [join(here, "examples/response-receive.json"), "ResponseReceive"],
   [join(here, "examples/stream-event.json"), "StreamEvent"],
   [join(here, "examples/tool-call.json"), "ToolCall"],
@@ -42,6 +43,7 @@ const cases: ReadonlyArray<readonly [file: string, type: string]> = [
   [join(mod, "tools/resolve.json"), "ToolInputSchema"],
   [join(mod, "tools/resolve.meta.json"), "ToolMeta"],
   [join(mod, "tools/board.json"), "ToolInputSchema"],
+  [join(mod, "tools/board.meta.json"), "ToolMeta"],
 ];
 
 /** Type errors of `const x: <type> = <json>;` compiled beside the contract. */
@@ -181,13 +183,13 @@ describe("the example mod", () => {
     const start: Handler<"session.start">[] = [];
     const list: Handler<"sessions.list">[] = [];
     // This test drives just the two hooks involved in producing a review row, not the runner.
-    const on: On<"full"> = (event: EventName, handler: unknown) => {
+    const on: On<"serve"> = (event: EventName, handler: unknown) => {
       if (event === "session.start") start.push(handler as Handler<"session.start">);
       if (event === "sessions.list") list.push(handler as Handler<"sessions.list">);
       return { catch() { return this; } };
     };
     for (const module of modules) {
-      const { register } = await import(module) as { register: Register<"full"> };
+      const { register } = await import(module) as { register: Register<"serve"> };
       register(on);
     }
 

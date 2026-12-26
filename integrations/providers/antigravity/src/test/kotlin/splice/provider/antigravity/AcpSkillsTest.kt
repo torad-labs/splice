@@ -55,7 +55,7 @@ internal class AcpSkillsTest {
             claudeDir.resolve("skills/internal-only"),
             "---\ndescription: Hidden\nuser-invocable: false\n---\nBody\n",
         )
-        writeCommand(claudeDir.resolve("commands/eli.md"), "---\ndescription: Talk to Eli\n---\nBody\n")
+        writeCommand(claudeDir.resolve("commands/notes.md"), "---\ndescription: Take notes\n---\nBody\n")
         writeSkill(
             project.resolve(".claude/skills/shared"),
             "---\ndescription: Project version\n---\nBody\n",
@@ -75,7 +75,7 @@ internal class AcpSkillsTest {
         assertEquals("<file>", byName["user-only"]?.hint)
         assertEquals("Multiline folded description", byName["linked-skill"]?.description)
         assertEquals("Repo agent skill", byName["repo-agent"]?.description)
-        assertEquals("Talk to Eli", byName["eli"]?.description)
+        assertEquals("Take notes", byName["notes"]?.description)
         assertEquals("Deploy app", byName["deploy"]?.description)
         assertFalse("internal-only" in catalog.typed.map { it.name }, "user-invocable: false is off the slash menu")
         assertTrue("internal-only" in byName, "the model may still choose it")
@@ -105,14 +105,14 @@ internal class AcpSkillsTest {
         assertEquals("Run quality audit", commands["audit"]?.str("description"))
         assertEquals("[--mode skill]", commands["audit"]?.str("argumentHint"))
         assertEquals("Adversarial audit", commands["harden"]?.str("description"))
-        assertEquals("Ask Eli", commands["eli"]?.str("description"))
+        assertEquals("Ask notes", commands["notes"]?.str("description"))
 
         val sysInit = seen.first { it.str("subtype") == "init" }
         val slash = sysInit.array("slash_commands").map { (it as JsonPrimitive).content }
         val skills = sysInit.array("skills").map { (it as JsonPrimitive).content }
-        assertTrue(listOf("goal", "audit", "harden", "eli").all { it in slash }, slash.toString())
+        assertTrue(listOf("goal", "audit", "harden", "notes").all { it in slash }, slash.toString())
         assertTrue(listOf("audit", "harden", "goal").all { it in skills }, skills.toString())
-        assertFalse("eli" in skills)
+        assertFalse("notes" in skills)
     }
 
     private fun seedSkillsAndCommands(home: Path, project: Path) {
@@ -122,7 +122,7 @@ internal class AcpSkillsTest {
         )
         writeSkill(home.resolve(".claude/skills/goal"), "---\ndescription: Local shadowed goal\n---\nBody\n")
         writeSkill(project.resolve(".agents/skills/harden"), "---\ndescription: Adversarial audit\n---\nBody\n")
-        writeCommand(home.resolve(".claude/commands/eli.md"), "---\ndescription: Ask Eli\n---\nBody\n")
+        writeCommand(home.resolve(".claude/commands/notes.md"), "---\ndescription: Ask notes\n---\nBody\n")
     }
 
     private fun writeMockAgyAgent(agent: Path): Path {

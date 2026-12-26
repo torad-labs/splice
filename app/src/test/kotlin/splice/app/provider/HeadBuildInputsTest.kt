@@ -6,11 +6,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.function.Executable
 import org.junit.jupiter.api.io.TempDir
-import splice.app.auth.SignInPlanner
-import splice.app.provider.local.LocalProbeInputs
-import splice.app.provider.local.LocalRowsCheck
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
+import splice.auth.SignInPlanner
 import splice.core.model.ExtraWindow
 import splice.core.model.LiveWindows
 import splice.core.model.ModelEntry
@@ -20,6 +16,10 @@ import splice.core.topology.ClaudeWrapperConfig
 import splice.core.topology.Dialect
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
+import splice.diagnostics.probe.LocalProbeInputs
+import splice.diagnostics.probe.LocalRowsCheck
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.upstream.transport.LocalHttp
 import splice.upstream.transport.LocalHttpReply
 import java.nio.file.Path

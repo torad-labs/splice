@@ -14,6 +14,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import splice.core.perf.PerfKeys
+import splice.core.perf.PerfRowWire
 import splice.core.util.WallClock
 import splice.core.wire.ControlFields.HEADS
 import splice.core.wire.ControlFields.KEY
@@ -33,7 +34,7 @@ public class PerfPayloads(
      *  window is 24h; an unknown one is refused with 400, never answered with a different window
      *  (the CLI refuses the same input). */
     public suspend fun summary(call: ApplicationCall) {
-        if (PerfQueryHttp.selected(call, null, "summary", clock())) {
+        if (PerfQueryHttp.refusedLegacy(call, "summary")) {
             return
         }
         val label = call.request.queryParameters["window"]
@@ -102,7 +103,7 @@ public class PerfPayloads(
 
     /** PerfKeys.markOrder first (pipeline order), then every other seen field alphabetically. */
     private fun orderedPerfFields(rows: List<Map<String, Long>>): List<String> {
-        val seen = rows.flatMapTo(LinkedHashSet()) { it.keys } - "ts"
+        val seen = rows.flatMapTo(LinkedHashSet()) { it.keys } - PerfRowWire.TS
         val marks = PerfKeys.markOrder.filter { it in seen }
         val rest = (seen - PerfKeys.markOrder.toSet()).sorted()
         return marks + rest

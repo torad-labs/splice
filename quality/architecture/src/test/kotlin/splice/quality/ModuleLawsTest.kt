@@ -43,17 +43,26 @@ private val ADAPTER_BASE = setOf(":core", ":integrations-upstream")
 private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
     // the domain. Depends on nothing internal, forever.
     ":core" to emptySet(),
+    // the filesystem runtime: config and state files, locks, JSONL sinks and secure writes. Core only.
+    ":integrations-storage" to setOf(":core"),
     // the Claude Code side: isolated client state plus the concrete reader implementing the
     // sessions-owned transcript port. The sessions feature never points back into this adapter.
-    ":integrations-claude-code" to setOf(":core", ":features-sessions"),
-    ":integrations-mcp" to setOf(":core", ":integrations-claude-code", ":integrations-http"),
+    ":integrations-claude-code" to setOf(":core", ":integrations-storage"),
+    ":integrations-mcp" to setOf(
+        ":core",
+        ":integrations-claude-code",
+        ":integrations-http",
+        ":integrations-storage",
+        ":integrations-topology",
+        ":integrations-upstream",
+    ),
     ":integrations-http" to setOf(":core"),
     // metrics and traces export adapters; implementation dependencies match gradle/module-law.txt.
-    ":integrations-observability" to setOf(":core"),
+    ":integrations-observability" to setOf(":core", ":integrations-storage"),
     // the MCP hub's native binaries (holder, front; Kotlin/Native): no project dependency on either plane.
     ":integrations-mcp-hub" to emptySet(),
     // the splice.toml file on disk: load, first-run starter, structural preflight and digest.
-    ":integrations-topology" to setOf(":core"),
+    ":integrations-topology" to setOf(":core", ":integrations-storage", ":integrations-observability"),
     // the operator-terminal toolkit (menus, spinner, raw mode, the wizard frame): the CLI's terminal
     // adapter, reading keys and drawing on the stream it is handed. Core only, so no daemon module can
     // reach a terminal through it.
@@ -64,79 +73,135 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
     // a CLI process's client of the local daemon: where it listens (control port, supervisor unit),
     // how to prove the caller (the management key), whether it is up (/health, the bound port), and
     // the loopback calls. The daemon side of those routes is app's; this is only ever the asker.
-    ":integrations-daemon-client" to setOf(":core", ":integrations-topology"),
-    // code mode's GraalJS worker pool: the child-JVM runtime behind the upstream-owned CodeModeRuntime port.
-    ":integrations-codemode" to setOf(":core", ":integrations-upstream"),
+    ":integrations-daemon-client" to setOf(":core", ":integrations-topology", ":integrations-storage"),
+    // code mode's worker runtimes: the bundled native host behind the upstream-owned CodeModeRuntime port, plus the
+    // legacy GraalJS reference worker kept for tests and parity qualification.
+    ":integrations-codemode" to setOf(
+        ":core",
+        ":integrations-upstream",
+        ":integrations-storage",
+        ":integrations-observability",
+    ),
+    // code mode's execution/interaction boundary: the domain, upstream and the Responses dialect adapters.
+    ":integrations-codemode-bridge" to ADAPTER_BASE + setOf(
+        ":integrations-dialects-openai-responses",
+        ":integrations-providers-openai-structured-output",
+        ":integrations-storage",
+        // its tests build against the Codex provider's quirk profile, which consumes this bridge.
+        ":integrations-providers-codex",
+    ),
     // the OAuth sign-in flows, account files and each vendor's refresh hop: the HTTP half of provider
     // auth, beside the HTTP-client-agnostic providers whose token shapes it speaks.
     ":integrations-oauth" to setOf(
         ":core",
+        ":integrations-http",
         ":integrations-upstream",
-        ":integrations-providers-codex",
-        ":integrations-providers-grok",
-        ":integrations-providers-kimi",
-        ":integrations-providers-muse",
+        ":integrations-storage",
+    ),
+    // Provider transport owns reusable runtime probes, using the shared JDK client.
+    ":integrations-upstream" to setOf(
+        ":core",
+        ":integrations-http",
+        ":integrations-storage",
+        ":integrations-observability",
         ":integrations-topology",
     ),
-    // the provider contract. Speaks the domain and nothing else.
-    ":integrations-upstream" to setOf(":core"),
     // a dialect adapts the contract to one wire format.
     ":integrations-dialects-anthropic" to ADAPTER_BASE,
-    ":integrations-dialects-openai-responses" to ADAPTER_BASE,
+    ":integrations-dialects-openai-responses" to ADAPTER_BASE + setOf(":integrations-storage", ":integrations-http"),
     ":integrations-dialects-openai-chat" to ADAPTER_BASE,
+    ":integrations-providers-openai-structured-output" to setOf(":integrations-dialects-openai-responses"),
     // a provider speaks its own dialect(s) — never another provider, never the transport.
     // Anthropic's own answers to a Claude login are a reading only, so the adapter base alone.
     ":integrations-providers-anthropic" to ADAPTER_BASE,
-    ":integrations-providers-codex" to ADAPTER_BASE + ":integrations-dialects-openai-responses",
-    ":integrations-providers-grok" to ADAPTER_BASE + ":integrations-dialects-openai-responses",
+    ":integrations-providers-codex" to ADAPTER_BASE + setOf(
+        ":integrations-oauth",
+        ":integrations-dialects-openai-responses",
+        ":integrations-providers-openai-structured-output",
+        ":integrations-storage",
+        ":integrations-codemode-bridge",
+    ),
+    ":integrations-providers-grok" to ADAPTER_BASE + ":integrations-dialects-openai-responses" + setOf(
+        ":integrations-oauth",
+        ":integrations-storage",
+    ),
     // Antigravity is read from its own agent, `agy acp`, over stdio: the domain alone.
-    ":integrations-providers-antigravity" to setOf(":core"),
-    ":integrations-providers-kimi" to ADAPTER_BASE + ":integrations-dialects-anthropic",
-    ":integrations-providers-muse" to ADAPTER_BASE,
+    ":integrations-providers-antigravity" to setOf(":core", ":integrations-storage"),
+    ":integrations-providers-kimi" to ADAPTER_BASE + ":integrations-dialects-anthropic" + setOf(
+        ":integrations-oauth",
+        ":integrations-storage",
+    ),
+    ":integrations-providers-muse" to ADAPTER_BASE + setOf(":integrations-oauth", ":integrations-storage"),
     ":integrations-providers-openai" to ADAPTER_BASE + setOf(
+        ":integrations-providers-openai-structured-output",
         ":integrations-dialects-openai-responses",
         ":integrations-dialects-openai-chat",
+        ":integrations-storage",
     ),
     // the transport serves any dialect; it must not know a CONCRETE provider (that is :app's job).
-    ":features-turns" to ADAPTER_BASE + DIALECTS + setOf(":integrations-http", ":features-sessions"),
+    ":features-turns" to ADAPTER_BASE + DIALECTS + setOf(
+        ":integrations-http",
+        ":integrations-storage",
+        ":integrations-topology",
+        ":integrations-observability",
+        ":integrations-codemode-bridge",
+    ),
     // the capabilities, their rule and their workers (docs/specs/harness.md, decision 11): the implementation of the
     // port :features-turns owns, so it depends on the turn and never the other way. Its tests also stand on a dialect's
     // own head, and on the Chat provider that is the one dialect no fixture of the turn serves.
     ":features-harness" to ADAPTER_BASE + DIALECTS + setOf(
         ":features-turns",
-        ":features-sessions",
         ":features-launch",
         ":integrations-claude-code",
         ":integrations-http",
-        ":integrations-mcp",
         ":integrations-providers-openai",
+        ":integrations-storage",
     ),
     // the session registry and its routes, and `splice sessions`, which names each session's head from
     // splice.toml.
-    ":features-sessions" to setOf(":core", ":integrations-http", ":integrations-topology"),
-    ":features-models" to setOf(":core"),
-    // Head lifecycle, logs, and status own their sequences and use the shared head contract.
-    ":features-heads" to setOf(":core"),
+    ":features-sessions" to setOf(
+        ":core",
+        ":integrations-daemon-client",
+        ":integrations-http",
+        ":integrations-mcp",
+        ":integrations-storage",
+        ":integrations-topology",
+        ":integrations-upstream",
+        ":features-launch",
+        ":features-share",
+        ":features-accounts",
+    ),
+    ":features-models" to setOf(":core", ":integrations-http", ":integrations-storage", ":integrations-upstream"),
     // sign-in, refresh, the account pool and their console routes; the pool is a read model every
-    // operator surface renders. Whether a head's credential is configured reads its file path the way
-    // splice.toml's loader expands it.
-    ":features-accounts" to setOf(":core", ":integrations-http", ":integrations-topology"),
+    // operator surface renders. CredentialPresence resolves `~` through :core's UserHome.
+    ":features-accounts" to setOf(
+        ":core",
+        ":integrations-http",
+        ":integrations-storage",
+        ":integrations-daemon-client",
+    ),
     // usage and perf, `splice perf` (which lists splice.toml's heads), and the plan-quota poller, whose
     // loop ticks on the upstream runtime's Ticker.
     ":features-usage" to setOf(
         ":core",
         ":integrations-http",
         ":features-accounts",
+        ":features-turns",
+        ":integrations-daemon-client",
         ":integrations-topology",
         ":integrations-upstream",
+        ":integrations-storage",
+        ":integrations-observability",
     ),
     // the daemon's own lifecycle: the draining restart, the upgrade surface, and `splice upgrade`, which
     // asks the local daemon through its client and repoints the files launch's install layout names.
     ":features-lifecycle" to setOf(
         ":core",
+        ":integrations-http",
         ":integrations-daemon-client",
         ":integrations-topology",
         ":features-launch",
+        ":integrations-storage",
     ),
     // the doctor report, the one-prompt playground, and the operator's reads of a running head
     // (`splice wire`, `splice logs`) through the daemon client. `splice doctor` reads every surface it
@@ -148,42 +213,169 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":integrations-topology",
         ":integrations-upstream",
         ":integrations-claude-code",
+        ":integrations-dialects-openai-chat",
         ":features-accounts",
+        ":features-auth",
         ":features-launch",
+        ":features-turns",
+        ":features-usage",
+        ":integrations-storage",
     ),
     // launching Claude Code against a head: the exec recipe, the Claude head's wrap, the resume hook,
     // and the wrapper commands `splice install` links to the launch shim from splice.toml's heads.
-    ":features-launch" to setOf(":core", ":integrations-claude-code", ":integrations-http", ":integrations-topology"),
-    // the daemon's knobs and splice.toml, read and written as data, and `splice add`, which appends a
-    // provider and a head to it after the operator signs in and the checks pass.
+    ":features-launch" to setOf(
+        ":core",
+        ":integrations-terminal",
+        ":integrations-claude-code",
+        ":integrations-http",
+        ":integrations-topology",
+        ":integrations-storage",
+        ":integrations-daemon-client",
+    ),
+    // the daemon's knobs and splice.toml, read and written as data.
     ":features-configuration" to setOf(
         ":core",
         ":integrations-http",
+        ":integrations-storage",
         ":integrations-topology",
-        ":integrations-terminal",
+    ),
+    // `splice add`, which appends a provider to splice.toml after the operator signs in and the checks pass,
+    // and its console routes. Split from :features-configuration so the daemon-config module never carries
+    // the CLI's oauth, daemon-client and accounts edges.
+    ":features-onboarding" to setOf(
+        ":core",
+        ":integrations-http",
+        ":integrations-storage",
+        ":integrations-topology",
         ":integrations-oauth",
         ":integrations-daemon-client",
         ":features-accounts",
+        // Tests exercise the provider-owned credential shapes StoredCredential loads through ServiceLoader.
+        ":integrations-providers-codex",
+        ":integrations-providers-grok",
+        ":integrations-providers-kimi",
+        ":integrations-providers-muse",
     ),
     // LAN share (docs/specs/lan-share.md): the one listener beyond loopback, which offers this machine's heads to its
     // other machines, and the launch of a command another machine serves: Claude Code pointed at that machine. Its
     // relay waits a silent head out on the upstream runtime's Waiter.
     ":features-share" to setOf(
         ":core",
+        ":integrations-topology",
         ":integrations-claude-code",
         ":integrations-http",
         ":features-launch",
         ":integrations-upstream",
+        ":integrations-storage",
+        ":integrations-daemon-client",
+        ":integrations-oauth",
     ),
-    // Server mode (docs/specs/server-mode.md): the listener that answers only keys, on what share already offers a
-    // listener. Its tests stand in for a head, whose contract (SharedHead) names features-launch's LaunchSpec. It
-    // builds the clock its relay's keepalives go by on the upstream runtime's Waiter.
+    // Server pools read model lists. Tests exercise the real chat readiness probe and shared-head relay.
     ":features-server" to setOf(
         ":core",
+        ":features-models",
+        ":integrations-dialects-openai-chat",
         ":integrations-http",
         ":features-share",
         ":features-launch",
         ":integrations-upstream",
+        ":integrations-storage",
+        ":integrations-daemon-client",
+    ),
+    ":features-mods" to setOf(
+        ":core",
+        ":integrations-claude-code",
+        ":integrations-http",
+        ":integrations-oauth",
+        ":integrations-storage",
+        ":integrations-upstream",
+        ":features-launch",
+        ":features-sessions",
+        ":features-turns",
+        ":integrations-daemon-client",
+        ":integrations-topology",
+    ),
+    ":features-desktop" to setOf(
+        ":core",
+        ":modes-api",
+        ":integrations-claude-code",
+        ":integrations-daemon-client",
+        ":integrations-http",
+        ":integrations-mcp",
+        ":integrations-providers-antigravity",
+        ":integrations-storage",
+        ":integrations-topology",
+        ":integrations-upstream",
+        ":features-accounts",
+        ":features-diagnostics",
+        ":features-launch",
+        ":features-lifecycle",
+        ":features-models",
+        ":features-mods",
+        ":features-server",
+        ":features-sessions",
+        ":features-share",
+        ":features-turns",
+        ":features-usage",
+    ),
+    ":features-modes" to setOf(
+        ":core",
+        ":modes-api",
+        ":integrations-claude-code",
+        ":integrations-http",
+        ":integrations-mcp",
+        ":integrations-storage",
+        ":integrations-topology",
+        ":integrations-upstream",
+        ":features-harness",
+        ":features-launch",
+        ":features-mods",
+        ":features-server",
+    ),
+    ":features-auth" to setOf(
+        ":core",
+        ":integrations-claude-code",
+        ":integrations-http",
+        ":integrations-oauth",
+        ":integrations-storage",
+        ":integrations-topology",
+        ":integrations-upstream",
+        ":features-accounts",
+        ":features-launch",
+        ":features-models",
+        ":features-onboarding",
+        ":features-turns",
+        ":features-usage",
+    ),
+    // the commands that set splice up on a machine and say how it stands. Tests sign a provider in with its own shapes
+    // and list the modes a build carries.
+    ":features-setup" to setOf(
+        ":modes-ccdsession",
+        ":modes-tableapp",
+        ":modes-visual",
+        ":core",
+        ":modes-api",
+        ":integrations-claude-code",
+        ":integrations-daemon-client",
+        ":integrations-http",
+        ":integrations-mcp",
+        ":integrations-oauth",
+        ":integrations-providers-antigravity",
+        ":integrations-storage",
+        ":integrations-terminal",
+        ":integrations-topology",
+        ":integrations-upstream",
+        ":features-accounts",
+        ":features-auth",
+        ":features-desktop",
+        ":features-diagnostics",
+        ":features-launch",
+        ":features-lifecycle",
+        ":features-onboarding",
+        ":features-sessions",
+        ":features-share",
+        ":features-usage",
+        ":integrations-providers-codex",
     ),
     // the modes (modes/README.md): the contract and catalog speak core only, and every mode, by one pattern line, reaches
     // core and the contract and nothing else. An exact line wins over the pattern, as in gradle/module-law.txt.
@@ -206,7 +398,8 @@ private fun expandedLaw(law: Map<String, Set<String>>, modules: Set<String>): Ma
 
 /** Exempt from the direction law: :app is the composition root and may wire anything, and the rest are
  *  harnesses rather than product layers — the same set splice.module-law.gradle.kts calls `nonLibrary`. */
-private val UNRESTRICTED_MODULES = setOf(":app", ":quality-architecture", ":quality-compiler-plugin")
+private val UNRESTRICTED_MODULES =
+    setOf(":app", ":integrations-codemode-probes", ":quality-architecture", ":quality-compiler-plugin")
 
 /** V4-91 (audit A rows 3, 10, 11): the two OS escapes :core may not reach for — SPAWNING A
  *  PROCESS and OPENING A NETWORK CONNECTION.

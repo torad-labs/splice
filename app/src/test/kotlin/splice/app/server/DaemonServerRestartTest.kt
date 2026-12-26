@@ -23,18 +23,22 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
-import splice.core.config.TurnKey
 import splice.core.server.ServedTurnBoard
+import splice.core.testing.TestPorts
 import splice.core.topology.ServerConfig
+import splice.core.topology.ServerLimits
+import splice.core.topology.ServerProbe
 import splice.core.topology.Topology
 import splice.core.util.LogSink
 import splice.http.listen.AdoptedListeners
 import splice.http.listen.Adoption
 import splice.http.listen.DescriptorAdoption
 import splice.http.listen.ExpectedEndpoint
+import splice.server.pool.UpstreamPools
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.config.TurnKey
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URI
@@ -90,6 +94,30 @@ internal class DaemonServerRestartTest {
             configDir = state,
             pools = UpstreamPools(scope, log),
         )
+    }
+
+    /** The pools and their checks are made once, as the daemon boots; their caps change under a live start. */
+    @Test
+    fun `a live start says a changed probe waits for a restart, and a changed cap does not`() {
+        val port = TestPorts.reserve()
+        val booted = ServerConfig(listen = "127.0.0.1:$port", commands = listOf("claude-team"))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val server = buildServer(Topology(server = booted), scope)
+        try {
+            server.open(emptyMap(), ServedTurnBoard())
+            val capped = booted.copy(limits = ServerLimits(inflightPerUpstream = 2))
+            val cap = runBlocking { server.startLive(Topology(server = capped)) }
+            assertTrue(cap.started && !cap.restartRequired, "${cap.reason}")
+            assertNull(cap.reason)
+
+            val probed = capped.copy(probe = ServerProbe(everySeconds = 5))
+            val probe = runBlocking { server.startLive(Topology(server = probed)) }
+            assertTrue(probe.started && probe.restartRequired, "${probe.reason}")
+            assertTrue(probe.reason.orEmpty().contains("[server.probe]"), "${probe.reason}")
+        } finally {
+            runBlocking { server.close(drain = false) }
+            scope.cancel()
+        }
     }
 
     @Test

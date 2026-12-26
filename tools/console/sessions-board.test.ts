@@ -206,6 +206,28 @@ test("the need float counts the sessions waiting on the person, and pressing it 
   }
 }, 30_000);
 
+// Dec 25, 2026: at 1440 px the nav and the switch leave it no room, and it stood on the nav as a lamp without its words.
+test("where the nav leaves the need float no room it stands under it, with its words", async () => {
+  waiting = true;
+  try {
+    for (const width of [1440, 2560]) {
+      const page = await open(width, 900);
+      try {
+        await expect(page.locator("#needBtn span").last()).toHaveText("1 needs you");
+        const box = async (sel: string) => (await page.locator(sel).boundingBox())!;
+        const need = await box("#needBtn"), nav = await box(".nav");
+        const beside = need.x >= nav.x + nav.width, under = need.y >= nav.y + nav.height;
+        bunExpect([beside, under]).toEqual([width === 2560, width === 1440]);
+        bunExpect(await page.locator("#needBtn span").last().evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      } finally {
+        await page.close();
+      }
+    }
+  } finally {
+    waiting = false;
+  }
+}, 30_000);
+
 test("on a phone the need float keeps its words, clear of the switch beside it", async () => {
   waiting = true;
   const page = await open(390, 844);
@@ -276,7 +298,7 @@ test("session rows default collapsed, toggle expanded in place without navigatin
 
 test("active project and team columns can collapse and expand in place, persisting across reload, and unnamed sessions display their title summary", async () => {
   const savedExtra = [
-    row("p-1", "temple-new-voice", {
+    row("p-1", "atlas-new-voice", {
       status: "working",
       cwd: "/work/reef/voice",
       project: { id: "/work/reef", name: "reef", label: "reef" },
@@ -309,7 +331,7 @@ test("active project and team columns can collapse and expand in place, persisti
     await expect(reef).toBeVisible({ timeout: 10_000 });
 
     // Named session keeps its given name; unnamed session displays its transcript title/summary
-    await expect(reef.locator(".srow .srow-nm")).toHaveText(["temple-new-voice", "Refactor audio capture pipeline"]);
+    await expect(reef.locator(".srow .srow-nm")).toHaveText(["atlas-new-voice", "Refactor audio capture pipeline"]);
 
     // Active project column shows Collapse button and folds its session rows on click
     const foldBtn = reef.locator(".team-fold");

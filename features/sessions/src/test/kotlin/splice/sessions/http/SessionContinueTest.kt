@@ -14,9 +14,20 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.session.SessionKey
 import splice.core.session.SessionPane
+import splice.core.session.transcript.ModelMove
+import splice.core.topology.LaunchDoor
 import splice.http.JsonReply
+import splice.sessions.http.moves.MoveLedger
+import splice.sessions.http.moves.SessionContinue
+import splice.sessions.http.moves.SessionHandover
+import splice.sessions.http.moves.SessionRelaunches
+import splice.sessions.http.teams.SessionDriver
+import splice.sessions.http.teams.StartCommand
+import splice.sessions.http.teams.StartCommands
+import splice.sessions.http.teams.TerminalSource
 import splice.sessions.registry.SessionRecord
-import splice.sessions.transcript.ModelMove
+import splice.sessions.registry.SessionRegistry
+import splice.sessions.registry.SessionRoute
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -48,6 +59,9 @@ class SessionContinueTest {
     /** What the registry reads once a stop the move pressed lands: idle at its prompt, unless a test says otherwise. */
     private var stoppedTo: () -> Unit = { leadIdle() }
 
+    /** Where the sessions run: each on its rig's head, unless a test starts them on the door. */
+    private var registry: () -> SessionRegistry = { rig.registry }
+
     private val continueOn by lazy {
         SessionContinue(
             drive = SessionDrive(TerminalSource { SessionDriver(terminal, panes) }),
@@ -67,7 +81,7 @@ class SessionContinueTest {
                     return startsOn(head)
                 }
             },
-            registry = rig.registry,
+            registry = registry(),
             home = tmp.resolve("home"),
             ledger = object : MoveLedger {
                 private val open = mutableSetOf<String>()
@@ -82,7 +96,9 @@ class SessionContinueTest {
                     kept += arrivedAs to checkNotNull(leaving)
                 }
 
-                override fun failed(session: String): String? = leaving?.fromModel.also { leaving = null }
+                override fun failed(session: String) {
+                    leaving = null
+                }
 
                 override fun dropped(session: String) {
                     leaving = null
@@ -194,6 +210,24 @@ class SessionContinueTest {
     }
 
     @Test
+    fun `a client its first exit left at a question gets no second one typed into it`() {
+        panes.remember(LEAD, leadPane)
+        exits = false
+        assertEquals(HttpStatusCode.GatewayTimeout, move(LEAD, """{"head":"codex"}""").status)
+
+        // the question comes up late: the second press waits on the first exit, and finds the client held at it
+        terminal.screenText = " Send your feedback before you go?\n ❯ 1. Send\n   2. Discard\n"
+        assertEquals(HttpStatusCode.GatewayTimeout, move(LEAD, """{"head":"codex"}""").status)
+
+        val third = move(LEAD, """{"head":"codex","clear":true}""")
+
+        assertEquals(HttpStatusCode.Conflict, third.status, third.body)
+        assertTrue("waiting on an answer" in rig.json(third.body).getValue("error").jsonPrimitive.content, third.body)
+        assertEquals(listOf(leadPane to "/exit"), terminal.sent, "an Enter there would take its focused answer")
+        assertTrue(terminal.pressed.isEmpty() && terminal.opened.isEmpty(), "and nothing is pressed or started")
+    }
+
+    @Test
     fun `a command that does not start gives the session back where it was, on the command and model it left`() {
         panes.remember(LEAD, leadPane)
         startsOn = { it != "codex" } // the new command's terminal closes at once: it never registers
@@ -218,6 +252,54 @@ class SessionContinueTest {
         val resume = "cd ${rig.repo} && claude-claude -r $LEAD --model claude-fable-5-1"
         assertEquals(resume, body.getValue("resume").jsonPrimitive.content)
         assertTrue(kept.isEmpty(), "a move that did not happen leaves no mark")
+    }
+
+    // A session started as plain `claude` on the door runs on no head: it goes back to the door, on the command it was
+    // started with, and never to the head that just failed to start.
+    @Test
+    fun `a move from the door that does not start gives the session back on the door, on the command it left`() {
+        panes.remember(LEAD, leadPane)
+        onTheDoor()
+        startsOn = { it != "codex" }
+
+        val reply = move(LEAD, """{"head":"codex","model":"gpt-6-sol"}""")
+
+        assertEquals(HttpStatusCode.BadGateway, reply.status, reply.body)
+        val body = rig.json(reply.body)
+        assertEquals("true", body.getValue("back").jsonPrimitive.content, "the agent goes on: it is never left ended")
+        assertEquals(
+            listOf(listOf("claude-codex", "-r", LEAD, "--model", "gpt-6-sol"), started("claude-fable-5-1")),
+            terminal.opened.map { it.command },
+        )
+        assertEquals(listOf(LEAD to "codex", LEAD to "door"), cameOn)
+        assertTrue(body.getValue("error").jsonPrimitive.content.endsWith("on door"), reply.body)
+        val line = "env -u CLAUDE_CONFIG_DIR /home/p/.local/bin/claude --agent reviewer -r $LEAD" +
+            " --model claude-fable-5-1"
+        assertEquals("cd ${rig.repo} && $line", body.getValue("resume").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a door session whose command cannot be read back is said to be ended, with the line that resumes it`() {
+        panes.remember(LEAD, leadPane)
+        onTheDoor()
+        startsOn = { false }
+        startedWith = { StartCommand.Refused("splice could not read the command line it was started with") }
+
+        val body = rig.json(move(LEAD, """{"head":"codex"}""").body)
+
+        assertEquals("false", body.getValue("back").jsonPrimitive.content)
+        assertTrue(body.getValue("error").jsonPrimitive.content.contains("could not be resumed on door"), "$body")
+        val resume = "cd ${rig.repo} && claude -r $LEAD --model claude-fable-5-1"
+        assertEquals(resume, body.getValue("resume").jsonPrimitive.content)
+        assertEquals(1, terminal.opened.size, "the head that failed is not tried again")
+    }
+
+    /** Every session of the rig runs on this machine's door. */
+    private fun onTheDoor() {
+        val door = SessionRoute.Door(LaunchDoor("claude", "http://127.0.0.1:3096/door", null))
+        registry = {
+            SessionRegistry(rig.tmp.resolve("sessions"), routeOf = { door }, pidAlive = { true }, clock = { AT })
+        }
     }
 
     @Test

@@ -1,18 +1,6 @@
 ---
 name: splice-peer
-description: >-
-  Coordinate, message, inspect, launch, stop, and resume multi-agent peer sessions
-  through Splice (`splice-peers` MCP tools, `splice launch claude`, `splice peer`,
-  and `splice session`). Make sure to use this skill whenever listing peers or
-  Claude Desktop pipe seats, sending agent-to-agent messages over Splice UDS
-  sockets (`send_peer_message`, `splice peer send`), checking delivery receipts
-  (`peer_status`), reading a peer's screen or scrollback (`read_peer_session`,
-  `splice session screen`), launching detached worker sessions
-  (`splice launch claude --detach`), stopping or resuming peer seats, pruning
-  stale peers (`splice peer prune`), enforcing anti-spoofing rules, or
-  troubleshooting peer auth and delivery. Always consult this skill before
-  messaging another agent session so agent traffic stays on Splice UDS sockets
-  instead of human `seatd` channels.
+description: "Coordinate peer messages and manage worker sessions through Splice."
 ---
 <!-- splice-managed: splice-plugin -->
 
@@ -28,15 +16,18 @@ For general gateway operations, config, or daemon troubleshooting, use the `spli
 
 Follow this channel hierarchy in order so messages always carry truthful provenance:
 
-1. **Claude Desktop (CCD) native session tools first:** When running inside Claude Desktop with native CCD session tools available (`list_sessions`, `send_message`, etc.) and targeting another Claude Desktop session, use those native tools directly.
-2. **Agent-to-agent messaging -> Splice Peer over Splice UDS sockets:**
+1. **Agent-to-agent messaging -> straight to the session.** It arrives in the middle of the session's turn, within seconds (an Antigravity session takes it when its current answer ends):
+   - **Claude Code to Claude Code (Claude Desktop's Code sessions included):** `SendMessage` to the session's **name** from `ListAgents`.
+   - **Anything else, or when you want a receipt:** the Splice peer tools below, which take a name, a seat or any id.
    - **MCP (`splice-peers`):** `list_peers`, `send_peer_message`, `peer_status`
    - **CLI:** `splice peer list`, `splice peer send`, `splice peer inbox`, `splice peer status`
    - Messages travel over Splice's Unix domain sockets (`$XDG_RUNTIME_DIR/cc-socks/<pid>.sock`) with authenticated `<cross-session-message>` envelopes and delivery receipts.
    - **Why not `seatd`?** `seatd send-message` / `seatd inbox send` injects input as the human operator ("me"), breaking agent provenance and auditability. Never use `seatd` messaging for agent-to-agent traffic.
+2. **Claude Desktop's own messaging -> only for what can wait.** Desktop's `send_message`, and `SendMessage` to a `local_…` id (Desktop delivers that one too), hold the message until the other session's current turn ends. That can take hours; it then arrives with no sent time, beside everything else that was held. Use them to wake a Desktop session that is not running, and put the time in the message.
 3. **Session launch, inspection, stop, and resume -> Splice session controls (`seatd`-backed):**
    - **CLI:** `splice launch claude`, `splice session list|read|screen|stop|resume`
    - **MCP (`splice-peers`):** `read_peer_session`, `stop_peer_session`, `resume_peer_session`
+   - Without seatd, plain `splice launch claude` starts in the current terminal (including a tmux pane); `--direct` requests this explicitly. Named and detached seats, briefs, JSON seat reports and `splice session` need seatd. Add it with `splice setup --update`.
    - Drop down to raw `seatd` CLI (`seatd doctor`) only when diagnosing `seatd` daemon health.
 4. **Human / app / GPT Live input ONLY -> `seatd` seated messaging:**
    - Reserve `seatd send-message` and `seatd inbox send` strictly for input originating from a human user, a desktop/mobile app, or a live voice assistant (e.g., GPT Live) so it arrives in the target session as the user.
@@ -105,9 +96,11 @@ Native-inbox harnesses (Claude Code and Antigravity) receive replies on their ow
 | Status | Meaning |
 | --- | --- |
 | `delivered` | Target peer's UDS socket acknowledged receipt |
-| `queued` / `accepted` | Frame written to socket or queued; poll `peer_status` with the returned `msgId` |
+| `queued` / `accepted` | Frame written to the socket, or waiting there. A `held` receipt means the target is answering and takes the message when that answer ends, however long it lasts: do not send it again |
 | `unconfirmed` | Target accepted the frame but could not confirm delivery; inspect before resending |
-| `unavailable` | Refused, dropped, expired, or target offline |
+| `unavailable` | Lost: refused, dropped, expired, or target offline. `reason` says why |
+
+A message to a session on another machine that is lost after that machine took it comes back as one line from `shell@<machine>`: `Your message to <name> was not delivered (<reason>). It was message <msgId> and began: "…"`. It is a notice: do not reply to it. `peer_status` keeps saying `accepted` for that send.
 
 Pass a caller `id` (`--id`) whenever retrying so duplicate sends remain idempotent.
 

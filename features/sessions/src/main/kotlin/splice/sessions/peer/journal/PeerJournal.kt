@@ -86,7 +86,7 @@ public class PeerJournal(
         return next
     }
 
-    /** The newest receipt that came back for the send [origMsgId], or null when none did. */
+    /** The newest receipt that came back for the send [origMsgId], a `held` one only while no other did; or null. */
     public fun receiptFor(origMsgId: String): Receipt? = scan.receiptFor(origMsgId)
 
     /** `pushed` or `failed` for the newest finished webhook push, or null when none is in the journal's tail. */

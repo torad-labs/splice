@@ -35,7 +35,7 @@ splice is built by [Torad Labs](https://torad.ai/). See the [Splice project page
 
 The gateway runs on your machine. Model requests go to the provider you chose, signing in happens on each company's own page, and credentials stay on your machine. Subscription connections run on the plan you already pay for; API-key connections use ordinary pay-per-token access.
 
-OAuth logins live in `~/.config/splice/auth/`, API keys in `~/.config/splice/keys.toml`, and Claude Code's own login in `~/.claude`. Splice uses `splice.torad.ai` for release downloads and update checks, and GitHub for release attestation or the rig installer if you choose a local model in `splice setup`. Features you configure, such as MCP, exports and alerts, can contact other destinations. [Credential locations](docs/wiki/providers-and-accounts.md#credential-locations) and [What splice keeps on your disk](docs/wiki/disk-and-privacy.md#what-splice-keeps-on-your-disk) have the details.
+OAuth logins live in `~/.config/splice/auth/`, API keys in `~/.config/splice/keys.toml`, and Claude Code's own login in `~/.claude`. Splice uses `splice.torad.ai` for release downloads and update checks, and GitHub for release attestation. Features you configure, such as MCP, exports and alerts, can contact other destinations. [Credential locations](docs/wiki/providers-and-accounts.md#credential-locations) and [What splice keeps on your disk](docs/wiki/disk-and-privacy.md#what-splice-keeps-on-your-disk) have the details.
 
 | Pillar | What you get | Read more |
 | --- | --- | --- |
@@ -54,11 +54,11 @@ OAuth logins live in `~/.config/splice/auth/`, API keys in `~/.config/splice/key
 
 ## What's new in v0.7.0
 
-> **One gateway, one model list.** Every provider in `splice.toml` is served at the door, and every client reads the same catalog. A dedicated **Gateway** console page lets you filter advertised models per subscription live (`latest` by default, `all`, or `custom`).
+> **One gateway, one model list.** Every provider in `splice.toml` is served at the door, and every client reads the same catalog. A dedicated **Gateway** console page lets you filter advertised models per subscription live (`latest` by default, `all`, or `none`, with single models switched on or off).
 >
 > **Side-by-side launchers.** `splice launch claude` and `splice launch claude-desktop` run splice beside your own `claude` and Desktop, which stay as they are; `[launch.profiles.<name>]` filters what a launch sees.
 >
-> **Claude Desktop on splice.** Run `splice desktop on` in a terminal. If the optional verified `seatd` runtime bundle is missing, it asks before installing it; `splice desktop wrapper --install` backs up and merges Claude Code's managed wrapper settings (`processWrapper` and `parentSettingsBehavior: "merge"`, with a `managed-settings.d/99-splice.json` fallback). Then it sets up an isolated **Claude (Splice)** gateway app with nothing to paste, leaving your regular Desktop and its claude.ai sign-in untouched; add `--replace-default` to put your installed Desktop's Chat, Cowork and Code tab on splice directly. Gemini models arrive through Antigravity (`agy`).
+> **Claude Desktop on splice.** Run `splice desktop on` in a terminal. You can install `seatd` or go on without it. Without it, Code sessions start directly without live model switching or Gemini. `splice desktop wrapper --install` backs up and merges Claude Code's managed wrapper settings (`processWrapper` and `parentSettingsBehavior: "merge"`, with a `managed-settings.d/99-splice.json` fallback). Then it sets up an isolated **Claude (Splice)** gateway app with nothing to paste, leaving your regular Desktop and its claude.ai sign-in untouched; add `--replace-default` to put your installed Desktop's Chat, Cowork and Code tab on splice directly. Gemini models arrive through Antigravity (`agy`).
 >
 > **MCP import and sync.** Bring your existing MCP servers into splice's registry and keep agy, Codex and Desktop in step, with safe pruning of stale entries.
 >
@@ -76,7 +76,7 @@ Linux and macOS run splice natively; on Windows, run it inside WSL2. You need `b
 curl -fsSL https://splice.torad.ai/download/install.sh | bash
 ```
 
-The installer checks every prerequisite and prints the fix for your machine, verifies the release's checksums (and its build provenance when the GitHub CLI is signed in), and puts the jar and the `splice-launch` shim in `~/.local/share/splice/`. Every command splice installs (`splice`, `claude-splice`) is a link to that shim, which starts the daemon when needed and then runs the real Claude Code against it. The piped installer skips the optional `seatd` runtime bundle. [Getting started](docs/wiki/getting-started.md) covers pinning a version, installing from source and letting your agent do it.
+The installer checks every prerequisite and prints the fix for your machine, verifies the release's checksums (and its build provenance when the GitHub CLI is signed in), and puts the jar and the `splice-launch` shim in `~/.local/share/splice/`. Every command splice installs (`splice`, `claude-splice`) is a link to that shim, which starts the daemon when needed and then runs the real Claude Code against it. By default, both interactive and piped installs reuse a complete `seatd` installation or install the verified bundle for your platform before activating Splice. To skip that download, set `SPLICE_SEATD=no` on the installer. [Getting started](docs/wiki/getting-started.md) covers pinning a version, installing from source and letting your agent do it.
 
 ## Quick start
 
@@ -87,6 +87,8 @@ splice doctor           # check everything and print the fix for anything failin
 ```
 
 `splice setup` says what it finds on the machine, asks which plans to connect (a ChatGPT, Grok, Kimi or Muse sign-in, a DeepSeek or OpenRouter key), shows a summary and writes nothing until you confirm. Inside a session, `/model` lists every model the gateway serves and `/login` opens splice's Accounts page. `splice status` shows the daemon, ports and accounts; `splice console` opens the web console.
+
+Shortcuts alone do not connect a provider. If you already use Claude Code, your personal login stays separate. For a remote terminal, use the command printed by `splice share status` on the other machine. Check saved commands with `splice remote`; they do not change Claude Desktop's gateway.
 
 ### API-key starter: OpenRouter
 
@@ -105,7 +107,7 @@ Slot names are opus, sonnet, haiku and fable, with one model per slot. The [conf
 
 ### A workflow across models
 
-After signing in to the matching accounts, open `claude` in two terminals and pick a different model in each with `/model`: a ChatGPT model in one, a Grok model in the other. Ask one session to implement a change and the other to review it. They discover each other with `ListAgents` and exchange findings with `SendMessage`, so you don't copy messages between terminals, and each session keeps Claude Code's own tools and permissions. [Peers and harnesses](docs/wiki/peers-and-harnesses.md) covers teams, named peers and isolation.
+After signing in to the matching accounts, open `claude-splice` in two terminals and pick a different model in each with `/model`: a ChatGPT model in one, a Grok model in the other. Ask one session to implement a change and the other to review it. They discover each other with `ListAgents` and exchange findings with `SendMessage`, so you don't copy messages between terminals, and each session keeps Claude Code's own tools and permissions. [Peers and harnesses](docs/wiki/peers-and-harnesses.md) covers teams, named peers and isolation.
 
 ## Everyday commands
 
@@ -168,6 +170,8 @@ The full documentation lives in the [wiki](docs/wiki/README.md).
 splice follows SemVer and is still `0.x`: a patch release never breaks a stable contract, and a minor release that does says so in the [CHANGELOG](CHANGELOG.md) with the steps. Each release is tested against one Claude Code version; `splice doctor` and the status line say when a session runs a newer one. The contracts and their checks are listed in [Upgrading to v0.7.0](docs/wiki/upgrading-to-0.7.0.md#compatibility), and the trade-offs in [Why you might not want splice](docs/wiki/architecture-and-troubleshooting.md#why-you-might-not-want-splice). Report a vulnerability privately, as [SECURITY.md](.github/SECURITY.md) describes.
 
 ## Development
+
+Use the [contributor map](docs/wiki/architecture-and-troubleshooting.md#layout) to trace a request or find where to change a provider, setting or protocol.
 
 ```bash
 bun install --frozen-lockfile

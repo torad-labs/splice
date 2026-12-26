@@ -19,7 +19,7 @@ internal class NativeEvents {
     fun cell(sessionId: String, id: String): Channel<JsonObject> = cells.computeIfAbsent(sessionId to id) {
         Channel<JsonObject>(
             Channel.UNLIMITED,
-        ).also { channel -> receivers.failure(sessionId)?.let(channel::close) }
+        ).also { channel -> receivers.ended?.let(channel::close) }
     }
 
     fun attach(sessionId: String, id: String, consumer: NativeDelegatePump) {

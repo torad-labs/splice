@@ -16,7 +16,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.accounts.pool.HeadAccountCredential
 import splice.accounts.pool.HeadAccountPoolView
 import splice.accounts.pool.HeadAccountView
-import splice.core.config.StatePaths
 import splice.core.topology.AuthConfig
 import splice.core.topology.ClaudeWrapperConfig
 import splice.core.topology.DaemonConfig
@@ -29,6 +28,7 @@ import splice.diagnostics.doctor.report.DoctorRedaction
 import splice.diagnostics.doctor.report.DoctorReportFiles
 import splice.diagnostics.doctor.report.DoctorRun
 import splice.diagnostics.doctor.report.SafeNames
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -113,7 +113,7 @@ class DoctorReportHardeningTest {
         val evil = "../../etc/passwd"
         val out = build(DoctorRun(topology(evil), emptyList()))
         val perf = out.getValue("perf").jsonObject
-        assertEquals(setOf("<head-1>"), perf.keys)
+        assertEquals(setOf("<head-1>", "codex"), perf.keys, "the head's rows, and the gateway's of its provider")
         val entry = perf.getValue("<head-1>").jsonObject
         assertEquals(0, entry.getValue("rows").jsonArray.size)
         assertTrue(entry.getValue("read_error").jsonPrimitive.content.contains("not a safe file name"))
@@ -289,5 +289,33 @@ class DoctorReportHardeningTest {
         assertEquals(CheckStatus.WARN, read("F.F.F").status, "a head failing every other turn is still failing")
         assertEquals(CheckStatus.WARN, read("FFFF.").status, "one good turn after four failures is not a recovery")
         assertEquals(CheckStatus.INFO, read(".F.F.").status, "two failures in five, ended clean")
+    }
+
+    /** Every turn runs through the gateway, which books it under its provider's key (BooksKeys). */
+    @Test
+    fun `the perf tail holds the turns of a provider no head runs`() {
+        plantTurn("codex")
+        val perf = build(DoctorRun(topology(), emptyList())).getValue("perf").jsonObject
+        assertEquals(setOf("codex"), perf.keys)
+        assertEquals(1, perf.getValue("codex").jsonObject.getValue("rows").jsonArray.size)
+    }
+
+    @Test
+    fun `a provider whose name a head of another provider has keeps its own rows`() {
+        val codex = topology("codex")
+        val shared = codex.copy(
+            providers = codex.providers + ("openai" to codex.providers.getValue("codex")),
+            heads = codex.heads.mapValues { (_, head) -> head.copy(provider = "openai") },
+        )
+        plantTurn("providers.codex")
+        val perf = build(DoctorRun(shared, emptyList())).getValue("perf").jsonObject
+        assertEquals(setOf("codex", "providers.codex", "openai"), perf.keys)
+        val counts = perf.mapValues { (_, tail) -> tail.jsonObject.getValue("rows").jsonArray.size }
+        assertEquals(mapOf("codex" to 0, "providers.codex" to 1, "openai" to 0), counts)
+    }
+
+    private fun plantTurn(booksKey: String) {
+        val state = Files.createDirectories(tmp.resolve("state"))
+        Files.writeString(state.resolve("$booksKey-perf.jsonl"), """{"ts":1,"outcome":"ok","total":3}""" + "\n")
     }
 }

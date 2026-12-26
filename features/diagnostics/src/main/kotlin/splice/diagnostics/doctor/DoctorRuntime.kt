@@ -6,14 +6,15 @@
 // those of any head still on it (ProviderRuntimeReads); no row names a head.
 package splice.diagnostics.doctor
 
-import splice.core.config.StatePaths
 import splice.core.head.RateLimitHealth
 import splice.core.topology.ProviderFamilyRule
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
-import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HeadRuntime
+import splice.daemonclient.HealthView
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayRead
+import splice.storage.config.StatePaths
 import splice.topology.TopologyStatePaths
 
 /** The doctor runtime section as a constructed collaborator (Kotlin style law, 2026-08-15: main
@@ -57,7 +58,7 @@ internal class DoctorRuntime {
     /** A provider's rows: [h] is its counters, keyed by the provider, and [perfKeys] every key its turns are filed
      *  under. */
     internal fun providerRuntimeRows(
-        h: DaemonProbe.HeadRuntime,
+        h: HeadRuntime,
         statePaths: StatePaths,
         providerName: String = "the provider",
         perfKeys: List<String> = listOf(h.key),
@@ -91,7 +92,7 @@ internal class DoctorRuntime {
         return listOf(counters, DoctorProbeWrite().perfTailRow(h.key, perf.first(), perf.drop(1)))
     }
 
-    private fun errorSentence(h: DaemonProbe.HeadRuntime): String {
+    private fun errorSentence(h: HeadRuntime): String {
         val count = if (h.providerErrors == 0L) h.localOriginErrors else h.providerErrors
         val errors = if (count == 1L) "error" else "errors"
         val where = when {
@@ -102,7 +103,7 @@ internal class DoctorRuntime {
         return "${h.key}: $where since the restart"
     }
 
-    private fun rateLimitSentence(h: DaemonProbe.HeadRuntime, provider: String): String {
+    private fun rateLimitSentence(h: HeadRuntime, provider: String): String {
         val rates = checkNotNull(h.rateLimit)
         val total = rates.providerTurns + rates.heldTurns
         val turns = if (total == 1L) "turn" else "turns"
@@ -159,13 +160,13 @@ internal class DoctorRuntime {
 // /api/gateway carries, and on any head splice.toml still runs on it, whose counters /api/heads carries (Nov 30, 2026).
 
 /** One provider's counters, keyed by the provider, and every key its turns are filed under. */
-internal data class ProviderRuntimeRead(val runtime: DaemonProbe.HeadRuntime, val perfKeys: List<String>)
+internal data class ProviderRuntimeRead(val runtime: HeadRuntime, val perfKeys: List<String>)
 
 /** Each provider's runtime: the gateway's counters for it and those of every head splice.toml runs on it, summed. */
 internal class ProviderRuntimeReads(private val lineup: GatewayLineup?, private val topology: Topology?) {
 
     /** The providers in the gateway's order, then any provider only a head of [heads] names. */
-    fun of(heads: List<DaemonProbe.HeadRuntime>): List<ProviderRuntimeRead> {
+    fun of(heads: List<HeadRuntime>): List<ProviderRuntimeRead> {
         val served = lineup ?: GatewayLineup(emptyList())
         val gateway = served.providers.mapNotNull { provider ->
             val runtime = served.health[provider.key] ?: return@mapNotNull null

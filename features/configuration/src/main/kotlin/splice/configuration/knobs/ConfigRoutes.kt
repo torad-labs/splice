@@ -19,9 +19,9 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import splice.core.config.ConfigRedaction
-import splice.core.config.ConfigService
-import splice.core.topology.TopologyWriterSource
 import splice.http.JsonBody
+import splice.storage.config.ConfigService
+import splice.topology.TopologyWriterSource
 
 public class ConfigRoutes(
     private val config: ConfigService,
@@ -36,9 +36,9 @@ public class ConfigRoutes(
         // JW-06: ?head=<key> answers "why is THIS head's knob X" — effective folds the head's
         // override layer exactly as admission does; unknown/absent key stays the global view.
         // Values and provenance come from one revision, even when a control-plane write races this read.
-        val effective = snapshot.effective.asMap()
+        val effective = mapToJson(snapshot.effective.asMap())
         return buildJsonObject {
-            put("effective", mapToJson(effective))
+            put("effective", effective)
             putJsonObject("layers") {
                 put("defaults", mapToJson(layers.defaults))
                 // The operator-facing layer: ~/.config/splice/splice.toml [daemon]/[defaults].
@@ -54,7 +54,7 @@ public class ConfigRoutes(
                 put("env", mapToJson(layers.env))
                 put("runtime", mapToJson(layers.runtime))
             }
-            put("knobs", KnobViews().of(mapToJson(effective), layers, headKey))
+            put("knobs", KnobViews(snapshot.effective).of(effective))
             // v0.4.0 section 9, Resolved: computed paths are inspectable, never editable. Settings shows where splice.toml,
             // splice's state and its logs are, read here because only the daemon knows the folders it resolved.
             putJsonObject("paths") {

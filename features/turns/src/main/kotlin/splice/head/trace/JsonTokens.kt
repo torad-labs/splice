@@ -5,7 +5,7 @@
 // trace count on claudex's store, and array searches for escape letters another 10%.
 package splice.head.trace
 
-import splice.core.storage.ByteWords
+import splice.storage.ByteWords
 import java.nio.ByteBuffer
 
 // why: the hex digits a \u escape carries

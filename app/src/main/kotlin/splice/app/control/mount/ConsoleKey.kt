@@ -14,8 +14,8 @@ package splice.app.control.mount
 
 import splice.core.auth.BearerScheme
 import splice.core.auth.ScopedKey
-import splice.core.config.MgmtKey
 import splice.core.util.WallClock
+import splice.storage.config.MgmtKey
 import java.nio.charset.StandardCharsets.UTF_8
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -45,7 +45,12 @@ internal class ConsoleKey(
     private val open = LinkedHashMap<String, Minted>()
 
     /** The key the console holds, derived from the management key the daemon holds now. */
-    fun get(): String = ScopedKey.derive(management.get(), CONSOLE_SCOPE)
+    fun get(): String = Derivation.forMgmt(management.get())
+
+    /** A supervisor can exclude this bearer without opening or minting any daemon keys. */
+    object Derivation {
+        fun forMgmt(management: String): String = ScopedKey.derive(management, CONSOLE_SCOPE)
+    }
 
     /** A fresh single-use code, for a caller the management key already let in. */
     fun code(): String {

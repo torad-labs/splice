@@ -19,7 +19,7 @@ public interface ProjectTags {
 }
 
 /** No project knowledge wired: every row has none. */
-internal object NoProjectTags : ProjectTags {
+public object NoProjectTags : ProjectTags {
     override fun of(tag: String): JsonObject? = null
 
     override fun tagsOf(id: String): Set<String> = emptySet()

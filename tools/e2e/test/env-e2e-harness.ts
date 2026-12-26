@@ -18,6 +18,10 @@ import { layout } from "../../gate/src/lib/repo.ts";
 import { makeSandbox, sandboxEnv, writeStub, type Sandbox } from "../../release/src/lib/sandbox.ts";
 import { shimMarkers, shimPath } from "../../release/src/lib/shim.ts";
 import { seatdFixture } from "../../release/test/seatd-fixture.ts";
+import { sanitizedHostEnv } from "../src/daemon-env.ts";
+import { waitForDaemonHealth } from "../src/lib/private-daemon.ts";
+import { journeyAssets } from "../src/matrix/journey-results.ts";
+export { sanitizedHostEnv } from "../src/daemon-env.ts";
 import { installOwnedNohup, stopChild } from "../fixtures/owned-nohup.ts";
 
 export interface PtyStep {
@@ -125,9 +129,10 @@ export function allocateFreePort(): number {
 
 export function packagedArtifacts(): { repoRoot: string; jarPath: string; shimFile: string; installerPath: string } {
   const { repoRoot, buildRoot } = layout();
-  const jarPath = join(buildRoot, "app/build/libs/app-all.jar");
-  const shimFile = shimPath(repoRoot);
-  const installerPath = join(repoRoot, "install.sh");
+  const staged = journeyAssets();
+  const jarPath = staged?.jar ?? join(buildRoot, "app/build/libs/app-all.jar");
+  const shimFile = staged?.launcher ?? shimPath(repoRoot);
+  const installerPath = staged?.installer ?? join(repoRoot, "install.sh");
   if (!existsSync(jarPath)) {
     throw new Error(`packaged jar missing at ${jarPath}; build :app:shadowJar first`);
   }
@@ -281,20 +286,6 @@ export async function startLoopbackR2(scratchRoot: string): Promise<LoopbackR2> 
   };
 }
 
-const HOST_ENV_ALLOWLIST = [
-  "TERM",
-  "LANG",
-  "LC_ALL",
-  "LC_CTYPE",
-  "USER",
-  "LOGNAME",
-  "TMPDIR",
-  "TZ",
-  "SHELL",
-  "SSL_CERT_FILE",
-  "SSL_CERT_DIR",
-] as const;
-
 const ALLOWED_SYSTEM_TOOLS = [
   "awk",
   "basename",
@@ -392,16 +383,6 @@ function buildToolOnlyShimDir(hostToolsDir: string, javaBinDir: string): string 
     if (found) linkIfMissing(tool, found);
   }
   return hostToolsDir;
-}
-
-/** Minimal allowlisted host environment: prevents host SPLICE_*, JAVA_HOME, XDG_*, or provider keys from leaking. */
-export function sanitizedHostEnv(): Record<string, string> {
-  const clean: Record<string, string> = {};
-  for (const key of HOST_ENV_ALLOWLIST) {
-    const val = Bun.env[key];
-    if (val !== undefined && val !== "") clean[key] = val;
-  }
-  return clean;
 }
 
 function resolveJavaBinDir(): string {
@@ -518,6 +499,8 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
 
   const env = (extra: Record<string, string> = {}): Record<string, string> => {
     const jvmProps = [
+      // Short-lived fixture JVMs finish before optimizing compilation pays back.
+      "-XX:TieredStopAtLevel=1",
       "-Djdk.console=java.base",
       `-Duser.home=${box.home}`,
       ...(r2.seatdPinFile ? [`-Dsplice.seatdPinFile=${r2.seatdPinFile}`] : []),
@@ -688,30 +671,17 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
       cwd: box.work,
       env: daemonEnv,
       stdout: "ignore",
-      stderr: "pipe",
+      stderr: "ignore",
     });
     trackedProcs.add(proc);
-    const deadline = Date.now() + 25_000;
-    while (Date.now() < deadline) {
-      if (proc.exitCode !== null) {
-        const stderr = await new Response(proc.stderr).text();
-        throw new Error(
-          `sandbox daemon on :${controlPort} exited (${proc.exitCode}) before becoming healthy: ${stderr.trim()}`,
-        );
-      }
-      try {
-        const res = await fetch(`http://127.0.0.1:${controlPort}/health`, { signal: AbortSignal.timeout(500) });
-        if (res.ok) {
-          const body = (await res.json()) as { ok?: boolean; pid?: number; process?: { pid?: number } };
-          const pid = body.pid ?? body.process?.pid;
-          if (body.ok && pid === proc.pid) return proc.pid;
-        }
-      } catch (err) {
-        recordHandledError("e2e.env-harness.start-daemon-health", err);
-      }
-      await Bun.sleep(150);
+    try {
+      await waitForDaemonHealth(proc, controlPort);
+      return proc.pid;
+    } catch (error) {
+      await stopChild(proc);
+      trackedProcs.delete(proc);
+      throw error;
     }
-    throw new Error(`sandbox daemon on :${controlPort} did not become healthy within 25s`);
   };
 
   const cleanup = async () => {
@@ -866,7 +836,7 @@ export async function runPty(
 /** Runs a non-interactive CLI command inside the sandbox (stdin closed) and returns code + combined output. */
 export async function runQuiet(
   argv: readonly string[],
-  options: { cwd: string; env: Record<string, string>; timeoutMs?: number },
+  options: { cwd: string; env: Record<string, string> },
 ): Promise<{ code: number; text: string }> {
   const proc = Bun.spawn([...argv], {
     cwd: options.cwd,
@@ -875,21 +845,10 @@ export async function runQuiet(
     stdout: "pipe",
     stderr: "pipe",
   });
-  const timer = setTimeout(() => {
-    try {
-      proc.kill("SIGKILL");
-    } catch (err) {
-      if (!isErrno(err, "ESRCH")) recordHandledError("e2e.env-harness.quiet-kill", err);
-    }
-  }, options.timeoutMs ?? 30_000);
-  try {
-    const [out, err, code] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
-    return { code, text: stripAnsi(out + err) };
-  } finally {
-    clearTimeout(timer);
-  }
+  const [out, err, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { code, text: stripAnsi(out + err) };
 }

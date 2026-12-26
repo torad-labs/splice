@@ -1,11 +1,13 @@
 // NEW: V4-137 — the :app side of the draining restart: the probe that answers whether anything would
 // bring this process back after it exits.
 //
-// WHY INVOCATION_ID AND NOTHING MORE. systemd sets INVOCATION_ID in the environment of every unit it
-// starts — verified on the live daemon, where it matches the value `systemctl show` reports for the
-// unit — so its presence is the process's own evidence that it was started by systemd rather than by
-// an operator's shell. That is the necessary condition for the unit's Restart=always to apply, and it
-// is the only such evidence a process can read about itself without shelling out to systemctl.
+// WHY TWO VARIABLES. systemd sets INVOCATION_ID in the environment of every unit it starts — verified on the
+// live daemon, where it matches the value `systemctl show` reports for the unit — but every process below that
+// one inherits it: a shell in a desktop terminal holds the terminal's own, and a daemon run in the foreground
+// there drained at a console Restart and stayed down. SYSTEMD_EXEC_PID (systemd 248) names the process systemd
+// itself started, which is this one, or under the launcher's supervisor (SPLICE_GENERATIONS) the launcher that
+// is its parent. Without it, an older systemd's, INVOCATION_ID alone answers. Both are read without shelling
+// out to systemctl.
 //
 // WHAT THIS PROBE DOES NOT PROVE, stated rather than implied: it answers "systemd started me", not
 // "the unit that started me has a restart policy". A transient unit (`systemd-run`, whose name shows
@@ -24,21 +26,29 @@
 // ships a copy of one.
 package splice.app.console
 
+import splice.app.daemon.Generations
 import splice.core.util.EnvReader
+import splice.core.util.INVOCATION_ID
 import splice.lifecycle.restart.DaemonSupervised
 
-/** The environment variable systemd sets on every process it starts. */
-internal const val INVOCATION_ID = "INVOCATION_ID"
+/** The process systemd started for the unit, set in its environment since systemd 248. */
+private const val SYSTEMD_EXEC_PID = "SYSTEMD_EXEC_PID"
 
 /** Answers whether this process was started by systemd, and therefore whether the host unit's
  *  Restart=always will bring it back after a drain.
  *
  *  [env] is injected so a test can answer the question both ways without pretending to be systemd —
  *  the rig that runs the tests was started by Gradle, not by a unit, so an uninjected read would pin
- *  whatever started the JVM and the supervised arm would be untestable. */
+ *  whatever started the JVM and the supervised arm would be untestable. [process] is this daemon's own. */
 internal class DrainingRestartAdapter(
     private val env: EnvReader = EnvReader(System::getenv),
+    private val process: ProcessHandle = ProcessHandle.current(),
 ) : DaemonSupervised {
 
-    override fun invoke(): Boolean = !env(INVOCATION_ID).isNullOrBlank()
+    override fun invoke(): Boolean {
+        if (env(INVOCATION_ID).isNullOrBlank()) return false
+        val started = env(SYSTEMD_EXEC_PID)?.toLongOrNull() ?: return true
+        val own = if (Generations(env).launcher() == null) process else process.parent().orElse(null)
+        return own?.pid() == started
+    }
 }

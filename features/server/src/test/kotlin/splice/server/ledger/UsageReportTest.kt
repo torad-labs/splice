@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.topology.ServerReference
 import splice.core.topology.ServerTeams
-import splice.server.ServerPeople
+import splice.server.profile.ServerPeople
 import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneOffset

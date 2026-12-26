@@ -35,6 +35,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import splice.codemode.WORKER_START_TIMEOUT_MS
+import splice.codemode.bridge.CodeModeBridgeConfig
+import splice.codemode.bridge.CodeModeStateLocation
+import splice.codemode.bridge.CodexCodeModeBridge
+import splice.codemode.bridge.CodexCodeModeWiring
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
@@ -50,10 +54,6 @@ import splice.dialect.responses.websocket.WsConnector
 import splice.dialect.responses.websocket.WsUpstream
 import splice.head.HeadServer
 import splice.head.headDeps
-import splice.provider.codex.CodeModeBridgeConfig
-import splice.provider.codex.CodeModeStateLocation
-import splice.provider.codex.CodexCodeModeBridge
-import splice.provider.codex.CodexCodeModeWiring
 import splice.provider.codex.CodexProvider
 import splice.upstream.Provider
 import splice.upstream.ProviderLocations

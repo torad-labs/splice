@@ -14,6 +14,9 @@
 // can give every app one CLAUDE_CONFIG_DIR, the organization's, whose hooks, plugins and limits were written for
 // sessions on its own provider. A gateway states its own folder here, and the launcher splice lays exports it for
 // door launches alone, so the setting outlives every rewrite of that launcher.
+//
+// It also names the seatd group those sessions' seats start in, so a machine that caps its seats' CPU and memory by
+// group can place Desktop's with the rest. Unset, the launcher passes no group and seatd places the seat as it would.
 package splice.core.topology.desktop
 
 import kotlinx.serialization.json.JsonElement
@@ -24,6 +27,7 @@ import kotlinx.serialization.json.longOrNull
 import splice.core.capability.TomlValueRead
 import splice.core.model.CLAUDE_CODE_ONE_MILLION
 import splice.core.topology.TopologyFinding
+import splice.core.topology.toml.TomlEntry
 import splice.core.topology.toml.TomlKind
 import splice.core.topology.toml.TomlScan
 
@@ -37,6 +41,9 @@ public data class DesktopConfig(
     /** `[desktop] code_config_dir` as written: the Claude Code folder of Code sessions on the door, absolute or
      *  under `~/`, or null when a door session keeps the folder Desktop started it with. */
     val codeConfigDir: String? = null,
+    /** `[desktop] seat_group` as written: the seatd group Desktop Code sessions start their seats in, or null
+     *  when they take seatd's default placement. */
+    val seatGroup: String? = null,
 ) {
     /** Bar a provider's real window must reach before splice advertises a 1M variant for it in Desktop's picker. */
     public val millionVariantBar: Long
@@ -63,11 +70,18 @@ public object DesktopToml {
                 if (blanked[i] != '\n' && blanked[i] != '\r') blanked[i] = ' '
             }
             val line = 1 + (0 until entry.start).count { text[it] == '\n' }
-            val value = TomlValueRead(text.substring(entry.valueStart, entry.valueEnd)).read() ?: JsonNull
-            check.see(entry.kind, entry.path.drop(1), value, line)
+            val rest = entry.path.drop(1)
+            when (entry.kind) {
+                TomlKind.ARRAY_TABLE -> check.listed(rest, line)
+                TomlKind.TABLE -> check.table(rest, line)
+                TomlKind.KEY -> check.key(rest, value(text, entry), line)
+            }
         }
         return DesktopText(String(blanked), check.read())
     }
+
+    private fun value(text: String, entry: TomlEntry): JsonElement =
+        TomlValueRead(text.substring(entry.valueStart, entry.valueEnd)).read() ?: JsonNull
 }
 
 /** One `[desktop]` table's reading: its keys as written, then the windows they state with a finding for each
@@ -79,15 +93,9 @@ private class DesktopTableCheck {
     private val findings = mutableListOf<TopologyFinding>()
     private var tableLine: Int? = null
 
-    fun see(kind: TomlKind, rest: List<String>, value: JsonElement, line: Int) {
-        when (kind) {
-            TomlKind.ARRAY_TABLE -> fault(rest, LIST_OF_TABLES, line)
-            TomlKind.TABLE -> table(rest, line)
-            TomlKind.KEY -> key(rest, value, line)
-        }
-    }
+    fun listed(rest: List<String>, line: Int): Unit = fault(rest, LIST_OF_TABLES, line)
 
-    private fun table(rest: List<String>, line: Int) {
+    fun table(rest: List<String>, line: Int) {
         if (rest.isEmpty()) defined(line) else fault(rest, NOT_A_SETTING, line)
     }
 
@@ -97,7 +105,7 @@ private class DesktopTableCheck {
         if (tableLine != null) findings += TopologyFinding(DESKTOP_TABLE, TABLE_TWICE, line) else tableLine = line
     }
 
-    private fun key(rest: List<String>, value: JsonElement, line: Int) {
+    fun key(rest: List<String>, value: JsonElement, line: Int) {
         when {
             rest.isEmpty() && value is JsonObject -> {
                 defined(line)
@@ -139,7 +147,7 @@ private class DesktopTableCheck {
                 lines[CODE_WINDOW_1M_KEY] ?: lines[CODE_WINDOW_KEY] ?: tableLine,
             )
         }
-        return DesktopRead(DesktopConfig(standard, million, folder()), findings)
+        return DesktopRead(DesktopConfig(standard, million, folder(), group()), findings)
     }
 
     /** The folder `code_config_dir` states: null when the table is silent or the value cannot be one, with its
@@ -153,6 +161,16 @@ private class DesktopTableCheck {
             else -> return written
         }
         fault(listOf(CODE_CONFIG_DIR_KEY), fault, lines[CODE_CONFIG_DIR_KEY])
+        return null
+    }
+
+    /** The group `seat_group` names: null when the table is silent or the name is not one seatd accepts, with its
+     *  finding. seatd starts a seat whose group it refuses without a seat at all, so a bad name refuses boot here. */
+    private fun group(): String? {
+        val value = keys[SEAT_GROUP_KEY] ?: return null
+        val written = (value as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.length <= SEAT_GROUP_MAX }
+        if (written != null && SEAT_GROUP_NAME.matches(written)) return written
+        fault(listOf(SEAT_GROUP_KEY), GROUP_NAME, lines[SEAT_GROUP_KEY])
         return null
     }
 
@@ -186,10 +204,14 @@ private const val DESKTOP_TABLE = "desktop"
 private const val CODE_WINDOW_KEY = "code_window"
 private const val CODE_WINDOW_1M_KEY = "code_window_1m"
 private const val CODE_CONFIG_DIR_KEY = "code_config_dir"
+private const val SEAT_GROUP_KEY = "seat_group"
 
-private val SETTING_KEYS = setOf(CODE_WINDOW_KEY, CODE_WINDOW_1M_KEY, CODE_CONFIG_DIR_KEY)
+private val SETTING_KEYS =
+    setOf(CODE_WINDOW_KEY, CODE_WINDOW_1M_KEY, CODE_CONFIG_DIR_KEY, SEAT_GROUP_KEY)
 
-private const val NOT_A_SETTING = "is not a splice.toml setting; remove the line"
+/** What a finding says of a key splice does not know, whichever table it is in. */
+public const val NOT_A_SETTING: String = "is not a splice.toml setting; remove the line"
+
 private const val NOT_A_TABLE = "is not a table; write it as a [desktop] table"
 private const val TABLE_TWICE = "[desktop] is already declared"
 private const val ALREADY_DECLARED = "already declared"
@@ -198,4 +220,11 @@ private const val WHOLE_NUMBER = "must be a whole number of tokens"
 private const val POSITIVE = "must be positive"
 private const val FOLDER_PATH = "must be a folder's path, in quotes"
 private const val ANCHORED_PATH = "must be an absolute path or start with ~/"
+private const val GROUP_NAME =
+    "must be a seatd group name in quotes: lower-case letters, digits and '_' in runs joined by single dashes, " +
+        "at most 64 characters"
+
+// seatd's own rule for a group's name.
+private val SEAT_GROUP_NAME = Regex("[a-z0-9_]+(-[a-z0-9_]+)*")
+private const val SEAT_GROUP_MAX = 64
 private const val AT_LEAST_STANDARD = "must be at least code_window, the window for a model picked as itself"

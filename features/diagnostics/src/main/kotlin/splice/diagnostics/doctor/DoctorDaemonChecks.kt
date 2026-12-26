@@ -5,12 +5,12 @@
 // live (V4-177).
 package splice.diagnostics.doctor
 
-import splice.core.config.StateDirOrigin
-import splice.core.config.StatePaths
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonHealth
-import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HealthProbe
+import splice.storage.config.StateDirOrigin
+import splice.storage.config.StatePaths
 import splice.topology.TopologyStatePaths
 import java.nio.file.Path
 
@@ -34,18 +34,18 @@ internal class DoctorDaemonChecks(private val heads: DoctorHeadChecks) {
         val expected = DaemonHealth().cliVersion()
         val port = snapshot.port
         val daemon = when (val probe = snapshot.probe) {
-            DaemonProbe.HealthProbe.Down ->
+            HealthProbe.Down ->
                 DoctorCheck(CHECK_DAEMON, CheckStatus.INFO, "stopped (starts on first launch)")
             // V4-230: a probe that timed out met a daemon, not an empty port.
-            is DaemonProbe.HealthProbe.Slow -> DoctorCheck(
+            is HealthProbe.Slow -> DoctorCheck(
                 CHECK_DAEMON,
                 CheckStatus.WARN,
                 "running on :$port, slow to answer: /health gave no answer within ${probe.waitedMs}ms",
                 FIX_LOGS,
                 fixKind = FixKind.COMMAND,
             )
-            is DaemonProbe.HealthProbe.Odd -> foreign(port, probe.detail)
-            is DaemonProbe.HealthProbe.Up -> when (val running = probe.view.version) {
+            is HealthProbe.Odd -> foreign(port, probe.detail)
+            is HealthProbe.Up -> when (val running = probe.view.version) {
                 null -> foreign(port, "its /health names no version")
                 expected -> DoctorCheck(CHECK_DAEMON, CheckStatus.OK, "running $expected on :$port")
                 else -> DoctorCheck(
@@ -74,7 +74,8 @@ internal class DoctorDaemonChecks(private val heads: DoctorHeadChecks) {
             ),
             DoctorCheck("daemon.lock", CheckStatus.INFO, statePaths.daemonLockFile.toString()),
         )
-        return listOf(daemon) + heads.gatewayChecks(snapshot) + heads.turnPath(snapshot) +
+        val gateway = heads.gatewayChecks(snapshot, topology?.remote?.isNotEmpty() == true)
+        return listOf(daemon) + gateway + heads.turnPath(snapshot) +
             listOfNotNull(
                 clientVersion.check(snapshot.health),
                 clientVersion.mcpHub(snapshot.health, statePaths),

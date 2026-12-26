@@ -3,12 +3,13 @@ package splice.app.control.perf
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
-import splice.app.control.ConsolePorts
+import splice.app.control.ObservationPorts
 import splice.app.control.mount.ControlGuard
+import splice.app.control.mount.Door
 
 /** Mounted on the existing loopback control plane and always inside its management bearer guard. */
 internal class PerfMount(
-    private val ports: ConsolePorts,
+    private val ports: ObservationPorts,
     private val guard: ControlGuard,
     val work: PerfHttpWork = PerfHttpWork(),
 ) {
@@ -53,7 +54,8 @@ internal class PerfMount(
             }
         }
         route.get("/api/perf/metrics") {
-            guard.guarded(call) { work.execute(call) { metrics.respond(call, ports.performance) } }
+            // The operator's Prometheus holds the metrics key, which opens this route and no other.
+            guard.guarded(call, Door.METRICS) { work.execute(call) { metrics.respond(call, ports.performance) } }
         }
         profiles.register(route)
         settings.register(route)

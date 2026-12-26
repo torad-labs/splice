@@ -6,10 +6,11 @@
 // folder holds the six Night Deck pages and no other. Through the real pages in Chromium against
 // a stub daemon that answers every read empty, the way nav-current.test.ts reads them.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { chromium, type Browser } from "@playwright/test";
+import type { Browser } from "@playwright/test";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { layout } from "../gate/src/lib/repo.ts";
+import { launchBrowser } from "../lib/browser.ts";
 
 const consoleDir = join(layout().repoRoot, "app/src/main/resources/console");
 const pages = readdirSync(consoleDir).filter((name) => name.endsWith(".html")).sort();
@@ -25,7 +26,7 @@ const server = Bun.serve({
 
 let browser: Browser;
 beforeAll(async () => {
-  browser = await chromium.launch({ executablePath: process.env.SCREEN_REVIEW_BROWSER || undefined, args: ["--no-sandbox"] });
+  browser = await launchBrowser();
 }, 20_000);
 afterAll(async () => {
   await browser.close();

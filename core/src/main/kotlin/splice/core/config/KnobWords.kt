@@ -19,6 +19,14 @@ public object KnobWords {
     /** Whether splice reads each head's plan limits. */
     public val QUOTA_POLL: List<String> = listOf("auto", "off")
 
+    public const val WAKE_LIST: String = "list"
+    public const val WAKE_ON: String = "on"
+    public const val WAKE_OFF: String = "off"
+
+    /** Sessions stopped by a plan limit whose end splice worked out itself: only written down, or woken. "off" leaves
+     *  every stopped session alone. */
+    public val SESSION_WAKE: List<String> = listOf(WAKE_LIST, WAKE_ON, WAKE_OFF)
+
     /** Where a model's reasoning shows: in the reply, in Claude Code's thinking block, or nowhere. */
     public val SHOW_REASONING: List<String> = listOf("text", "thinking", "off")
 
@@ -32,16 +40,6 @@ public object KnobWords {
      *  Unset is what the head sends with no setting. */
     public val VERBOSITY: List<String> = listOf("low", "medium", "high")
 
-    private val BY_KNOB: Map<Knob, List<String>> = mapOf(
-        Knob.TELEMETRY_OTLP_PROTOCOL to listOf("http/protobuf", "grpc"),
-        Knob.QUOTA_POLL to QUOTA_POLL,
-        Knob.SHOW_REASONING to SHOW_REASONING,
-        Knob.BUDGET_DEFAULT_ACTION to BUDGET_ACTIONS,
-        Knob.EFFORT to EFFORT,
-        Knob.SUMMARY to SUMMARY,
-        Knob.VERBOSITY to VERBOSITY,
-    )
-
-    /** The list [knob] takes, or null when it takes any text. */
-    public fun of(knob: Knob): List<String>? = BY_KNOB[knob]
+    /** The choices, or null for a setting without an enumerated vocabulary. */
+    public fun of(knob: Knob): List<String>? = (knob.rule as? TextRule)?.words
 }

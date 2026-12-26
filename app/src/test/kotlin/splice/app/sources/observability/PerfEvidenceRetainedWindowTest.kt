@@ -10,7 +10,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.instrumentation.WorkBudgetMark
 import splice.core.perf.UsageMeasurementStamp
 import splice.core.perf.observation.PerfEventKind
 import splice.core.perf.observation.PerfIdentity
@@ -18,17 +17,19 @@ import splice.core.perf.observation.PerfLinks
 import splice.core.perf.observation.PerfObservation
 import splice.core.perf.observation.PerfScope
 import splice.core.perf.observation.PerfStamp
-import splice.core.util.AsyncFileIo
 import splice.core.util.ElapsedClock
 import splice.core.util.JsonScalars
 import splice.core.util.MonoClock
-import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
 import splice.head.perf.RequestEvidenceFiles
+import splice.storage.io.AsyncFileIo
+import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.PerfRowsSource
 import splice.usage.perf.query.PerfQuery
 import splice.usage.perf.query.PerfQueryService
 import splice.usage.perf.query.PerfQuerySources
+import splice.usage.testing.EvidenceFixture
+import splice.usage.testing.WorkBudgetMark
 import java.nio.file.Path
 
 class PerfEvidenceRetainedWindowTest {
@@ -105,7 +106,7 @@ private class RetainedEvidenceFixture(private val directory: Path) : AutoCloseab
     private val clock = WallClock { now }
     private val writer = RequestEvidenceFiles(directory, clock = clock, elapsed = ElapsedClock { now })
     private val head = writer.forHead("test")
-    private val source = PerfEvidenceFileSource(directory, clock)
+    private val source = EvidenceFixture(directory, clock)
     private val identity = PerfIdentity("boot", "build", "version", "config")
     private val scope = PerfScope(
         head = "test",
@@ -192,6 +193,6 @@ private class RetainedEvidenceFixture(private val directory: Path) : AutoCloseab
     fun service(): PerfQueryService = PerfQueryService(this, clock = clock)
     override fun heads(): Set<String> = setOf("test")
     override fun rows(head: String): PerfRowsSource? = null
-    override fun evidence(): PerfEvidenceFileSource = source
+    override fun evidence() = source.source
     override fun close(): Unit = writer.close()
 }

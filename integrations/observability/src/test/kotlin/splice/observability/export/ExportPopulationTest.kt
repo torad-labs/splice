@@ -9,25 +9,22 @@ import splice.core.perf.observation.PerfMetricRegistry
 
 class ExportPopulationTest {
     @Test
-    fun `minute replacement and expiry preserve cumulative population without scrape mutation`() {
-        ExportTotals().use { totals ->
-            val first = ExportFixtures.snapshot()
-            totals.reconcile(first)
-            totals.reconcile(first)
-            assertEquals(3.0, totals.points().single().sum)
-            totals.reconcile(ExportFixtures.snapshot(5))
-            assertEquals(5.0, totals.points().single().sum)
-            totals.reconcile(ExportFixtures.snapshot(2, 60_000, 120_000))
-            assertEquals(7.0, totals.points().single().sum)
-            assertEquals(7L, totals.points().single().count)
-            val text = requireNotNull(PrometheusText.render(totals.points(), totals.dropped, totals.missingMs))
-            assertEquals(text, PrometheusText.render(totals.points(), totals.dropped, totals.missingMs))
-            assertTrue(text.contains("splice_requests_finished_total{"))
-            assertEquals(7.0, OtlpMetricData.of(totals.points()).single().doubleSumData.points.single().value)
-            totals.reconcile(ExportFixtures.snapshot(1, 240_000, 300_000))
-            assertEquals(120_000L, totals.missingMs)
-            assertEquals(8.0, totals.points().single().sum)
-        }
+    fun `source totals render the same counter every sample and merge scopes that project together`() {
+        val point = ExportFixtures.snapshot(7).points.single()
+        val text = requireNotNull(PrometheusText.render(ExportPoints.of(listOf(point)), 0)).text
+        assertEquals(text, requireNotNull(PrometheusText.render(ExportPoints.of(listOf(point)), 0)).text)
+        assertTrue(text.contains("splice_requests_finished_total{"))
+        assertTrue(text.contains("} 7.0\n"))
+        val otlp = OtlpMetricData.of(ExportPoints.of(listOf(point))).single()
+        assertEquals(7.0, otlp.doubleSumData.points.single().value)
+        // An opaque model id is not exportable; its count joins the series without a model label.
+        val opaque = point.copy(
+            scope = point.scope.copy(model = "deadbeefdeadbeefdeadbeefdeadbeef"),
+            count = 2,
+            sum = 2.0,
+        )
+        val unlabelled = point.copy(scope = point.scope.copy(model = null), count = 1, sum = 1.0)
+        assertEquals(3L, ExportPoints.of(listOf(opaque, unlabelled)).single().count)
     }
 
     @Test
@@ -47,33 +44,21 @@ class ExportPopulationTest {
         assertEquals(1.5, exported.sum)
         assertEquals(buckets, exported.counts)
         assertEquals(bounds.map { it / 1_000 }, exported.boundaries)
-        val text = requireNotNull(PrometheusText.render(listOf(point), 0, 0))
+        val text = requireNotNull(PrometheusText.render(listOf(point), 0)).text
         assertTrue(text.contains("le=\"+Inf\"} 3.0"))
         assertTrue(text.contains("_sum{head=\"test\""))
     }
 
     @Test
-    fun `label pressure drops explicitly and never exports identifiers or URLs`() {
-        ExportTotals().use { totals ->
-            val sample = ExportFixtures.snapshot()
-            val points = (1..300).map {
-                sample.points.single().copy(
-                    scope = ExportFixtures.scope.copy(model = "model-$it"),
-                )
-            }
-            totals.reconcile(sample.copy(points = points))
-            assertEquals(256, totals.points().size)
-            assertEquals(44L, totals.dropped)
-            val bad = sample.points.single().copy(
-                scope = ExportFixtures.scope.copy(
-                    head = "https://secret.invalid",
-                    model = "deadbeefdeadbeefdeadbeefdeadbeef",
-                ),
-            )
-            val text =
-                requireNotNull(PrometheusText.render(listOf(bad.copy(scope = ExportSchema.scope(bad.scope))), 0, 0))
-            assertFalse(text.contains("secret"))
-            assertFalse(text.contains("deadbeef"))
-        }
+    fun `identifiers and URLs never become labels`() {
+        val bad = ExportFixtures.snapshot().points.single().copy(
+            scope = ExportFixtures.scope.copy(
+                head = "https://secret.invalid",
+                model = "deadbeefdeadbeefdeadbeefdeadbeef",
+            ),
+        )
+        val text = requireNotNull(PrometheusText.render(ExportPoints.of(listOf(bad)), 0)).text
+        assertFalse(text.contains("secret"))
+        assertFalse(text.contains("deadbeef"))
     }
 }

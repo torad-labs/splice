@@ -8,9 +8,12 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import splice.client.ClaudeArgv
 import splice.client.Keys
+import splice.core.mcp.MCP_CONFIG_FLAG
+import splice.core.mcp.McpEndpoint
+import splice.core.mcp.McpSharing
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Path
 

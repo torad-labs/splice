@@ -6,13 +6,10 @@ package splice.provider.antigravity.door
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.provider.antigravity.agyCommand
-import java.util.concurrent.ConcurrentHashMap
 
 /** Streaming output sink for one HTTP turn driven by [AntigravityDoorEngine]. */
 public interface DoorAgySink {
@@ -32,7 +29,9 @@ public sealed class DoorAgyTurnResult {
         val outputTokens: Long,
     ) : DoorAgyTurnResult()
 
-    public data class Failed(val message: String) : DoorAgyTurnResult()
+    /** [signedOut]: the turn failed because agy is signed in to no Google account, which the person fixes with
+     *  `agy acp --login`. */
+    public data class Failed(val message: String, val signedOut: Boolean = false) : DoorAgyTurnResult()
 }
 
 /** Pooled `agy acp` turn engine for Claude Desktop Chat requests through Splice's door. */
@@ -45,10 +44,8 @@ public class AntigravityDoorEngine(
     private val idleTtlMs: Long = DEFAULT_IDLE_TTL_MS,
     private val clock: WallClock = WallClock(System::currentTimeMillis),
 ) : AutoCloseable {
-    private val poolLock = Mutex()
-    private val sessions = ConcurrentHashMap<String, DoorAgySession>()
-
-    @Volatile
+    private val poolLock = Any()
+    private val sessions = LinkedHashMap<String, PooledSession>()
     private var closed = false
 
     /** Runs one Anthropic Messages request against a pooled `agy acp` session. */
@@ -58,58 +55,170 @@ public class AntigravityDoorEngine(
         sink: DoorAgySink,
         sessionHint: String? = null,
     ): DoorAgyTurnResult {
-        if (closed) return DoorAgyTurnResult.Failed("antigravity door engine is closed")
         val ask = DoorAgyRequestParser.parse(request, upstreamModel, sessionHint)
-        val session = acquire(ask)
-        val result = session.runTurn(ask, sink)
-        if (session.dead) removeIfSame(ask.conversationKey, session)
-        return result
+        val entry = when (val acquired = acquire(ask)) {
+            is AcquireResult.Acquired -> acquired.entry
+            AcquireResult.Closed -> return DoorAgyTurnResult.Failed("antigravity door engine is closed")
+            AcquireResult.Busy -> return DoorAgyTurnResult.Failed(
+                "antigravity door session pool is busy ($maxSessions active)",
+            )
+        }
+        return try {
+            entry.session.runTurn(ask, sink)
+        } finally {
+            release(ask.conversationKey, entry)
+        }
     }
 
     override fun close() {
-        closed = true
-        val keys = sessions.keys.toList()
-        keys.forEach { key -> sessions.remove(key)?.close() }
+        val toClose = synchronized(poolLock) {
+            if (closed) return
+            closed = true
+            val entries = sessions.values.toList()
+            sessions.clear()
+            entries.forEach { it.retired = true }
+            entries.map { it.session }
+        }
+        closeAll(toClose)
     }
 
-    private suspend fun acquire(ask: DoorAgyAsk): DoorAgySession {
+    private fun acquire(ask: DoorAgyAsk): AcquireResult {
+        val first = reserve(ask, candidate = null)
+        val finalStep = if (first != AcquireStep.NeedCreate) {
+            first
+        } else {
+            reserve(ask, DoorAgySession(agy, scope, io, log, ask.tools, clock))
+        }
+        return when (finalStep) {
+            is AcquireStep.Acquired -> AcquireResult.Acquired(finalStep.entry)
+            AcquireStep.Closed -> AcquireResult.Closed
+            AcquireStep.Busy, AcquireStep.NeedCreate -> AcquireResult.Busy
+        }
+    }
+
+    private fun reserve(ask: DoorAgyAsk, candidate: DoorAgySession?): AcquireStep {
         val toClose = mutableListOf<DoorAgySession>()
-        val chosen = poolLock.withLock {
-            val now = clock()
-            evictExpiredLocked(now, toClose)
-            val existing = sessions[ask.conversationKey]
-            if (existing != null && !existing.needsFreshSession(ask)) {
-                existing
-            } else {
-                existing?.let {
-                    sessions.remove(ask.conversationKey)
-                    toClose += it
-                }
-                while (sessions.size >= maxSessions) {
-                    val oldestKey = sessions.entries.minByOrNull { it.value.lastUsedMs }?.key ?: break
-                    sessions.remove(oldestKey)?.let { toClose += it }
-                }
-                val created = DoorAgySession(agy, scope, io, log, ask.tools, clock)
-                sessions[ask.conversationKey] = created
-                created
+        val step = synchronized(poolLock) {
+            reserveLocked(ask, candidate, toClose)
+        }
+        closeAll(toClose)
+        return step
+    }
+
+    private fun reserveLocked(
+        ask: DoorAgyAsk,
+        candidate: DoorAgySession?,
+        toClose: MutableList<DoorAgySession>,
+    ): AcquireStep {
+        if (closed) {
+            candidate?.let { toClose += it }
+            return AcquireStep.Closed
+        }
+        evictExpiredLocked(clock(), toClose)
+        val existing = sessions[ask.conversationKey]
+        return when {
+            existing != null && existing.continues(ask) -> {
+                existing.inFlight += 1
+                candidate?.let { toClose += it }
+                AcquireStep.Acquired(existing)
+            }
+            else -> {
+                if (existing != null) retireLocked(ask.conversationKey, existing, toClose)
+                allocateSlotLocked(ask.conversationKey, candidate, toClose)
             }
         }
-        toClose.forEach { it.close() }
-        return chosen
+    }
+
+    private fun allocateSlotLocked(
+        key: String,
+        candidate: DoorAgySession?,
+        toClose: MutableList<DoorAgySession>,
+    ): AcquireStep = when {
+        !makeRoomLocked(toClose) -> {
+            candidate?.let { toClose += it }
+            AcquireStep.Busy
+        }
+        candidate == null -> AcquireStep.NeedCreate
+        else -> {
+            val entry = PooledSession(candidate).apply { inFlight = 1 }
+            sessions[key] = entry
+            AcquireStep.Acquired(entry)
+        }
     }
 
     private fun evictExpiredLocked(now: Long, toClose: MutableList<DoorAgySession>) {
         val expired = sessions.entries
-            .filter { (_, s) -> s.dead || now - s.lastUsedMs > idleTtlMs }
+            .filter { (_, entry) -> entry.isEvictable(now, idleTtlMs) }
             .map { it.key }
-        expired.forEach { key -> sessions.remove(key)?.let { toClose += it } }
+        expired.forEach { key ->
+            val removed = sessions.remove(key) ?: return@forEach
+            removed.retired = true
+            toClose += removed.session
+        }
     }
 
-    private suspend fun removeIfSame(key: String, target: DoorAgySession) {
-        val removed = poolLock.withLock {
-            if (sessions[key] === target) sessions.remove(key) else null
+    private fun retireLocked(key: String, entry: PooledSession, toClose: MutableList<DoorAgySession>) {
+        if (sessions[key] === entry) sessions.remove(key)
+        entry.retired = true
+        if (entry.inFlight == 0) toClose += entry.session
+    }
+
+    private fun makeRoomLocked(toClose: MutableList<DoorAgySession>): Boolean {
+        while (sessions.size >= maxSessions) {
+            val oldestKey = sessions.entries
+                .filter { it.value.inFlight == 0 }
+                .minByOrNull { it.value.session.lastUsedMs }
+                ?.key ?: return false
+            val removed = sessions.remove(oldestKey) ?: return false
+            removed.retired = true
+            toClose += removed.session
         }
-        removed?.close()
+        return true
+    }
+
+    private fun release(key: String, entry: PooledSession) {
+        val toClose = synchronized(poolLock) {
+            entry.inFlight = (entry.inFlight - 1).coerceAtLeast(0)
+            if (closed || entry.isDisposable()) {
+                if (sessions[key] === entry) sessions.remove(key)
+                entry.retired = true
+                if (entry.inFlight == 0) entry.session else null
+            } else {
+                null
+            }
+        }
+        toClose?.close()
+    }
+
+    private fun closeAll(toClose: List<DoorAgySession>) {
+        toClose.forEach { it.close() }
+    }
+
+    private class PooledSession(val session: DoorAgySession) {
+        // Guarded by poolLock.
+        var inFlight: Int = 0
+        var retired: Boolean = false
+
+        /** Whether [ask] goes on from where this session stands, which is known only between its turns. */
+        fun continues(ask: DoorAgyAsk): Boolean = inFlight == 0 && !session.needsFreshSession(ask)
+
+        fun isDisposable(): Boolean = retired || session.dead
+
+        fun isEvictable(now: Long, idleTtlMs: Long): Boolean =
+            inFlight == 0 && (session.dead || now - session.lastUsedMs > idleTtlMs)
+    }
+
+    private sealed class AcquireStep {
+        data class Acquired(val entry: PooledSession) : AcquireStep()
+        data object NeedCreate : AcquireStep()
+        data object Closed : AcquireStep()
+        data object Busy : AcquireStep()
+    }
+
+    private sealed class AcquireResult {
+        data class Acquired(val entry: PooledSession) : AcquireResult()
+        data object Closed : AcquireResult()
+        data object Busy : AcquireResult()
     }
 }
 

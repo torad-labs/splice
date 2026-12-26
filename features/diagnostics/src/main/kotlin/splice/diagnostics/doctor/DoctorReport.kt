@@ -5,7 +5,8 @@ package splice.diagnostics.doctor
 import splice.accounts.claude.ClaudeLoginPlaceId
 import splice.accounts.pool.HeadAccountPoolView
 import splice.core.head.ProviderAnswer
-import splice.daemonclient.DaemonProbe
+import splice.core.head.TraceSetting
+import splice.diagnostics.doctor.accounts.AccountPoolText
 
 /**
  * V4-127: the `doctor --json` report, as the CLI renders it (JSON TEXT, not a JsonObject, so these
@@ -29,7 +30,7 @@ public data class DaemonAnswers(
     public val health: String,
     public val heads: String,
     public val auth: String,
-    public val trace: Map<String, DaemonProbe.HeadTrace>,
+    public val trace: Map<String, TraceSetting>,
     /** Declared tiers absent from each head's current catalog, read in process. */
     public val unmappedTiers: Map<String, Map<String, String>> = emptyMap(),
     /** The exact /api/accounts roster, not the auth endpoint's different account-pool denominator. */
@@ -40,30 +41,28 @@ public data class DaemonAnswers(
 
 /** The authoritative roster was read, or its exact read failure, shared by doctor and status. */
 public sealed class AccountPoolsRead {
-    public data class Read(
-        public val pools: Map<String, HeadAccountPoolView>,
-        public val nativeLogins: List<NativeLoginHealth> = emptyList(),
-        public val lastRefusals: Map<String, ProviderAnswer> = emptyMap(),
-    ) : AccountPoolsRead() {
+    public class Read internal constructor(
+        internal val pools: Map<String, HeadAccountPoolView>,
+        internal val nativeLogins: List<NativeLoginHealth> = emptyList(),
+        internal val lastRefusals: Map<String, ProviderAnswer> = emptyMap(),
         /** Account-keyed observations stay with the roster instead of becoming a head's verdict. */
-        public var accountRefusals: Map<String, Map<String, ProviderAnswer>> = emptyMap()
-            internal set
-
+        internal val accountRefusals: Map<String, Map<String, ProviderAnswer>> = emptyMap(),
         /** Per head, each login's name as Accounts shows it (its display_name), by its pool label. */
-        public var accountNames: Map<String, Map<String, String>> = emptyMap()
-            internal set
-
+        internal val accountNames: Map<String, Map<String, String>> = emptyMap(),
         /** Per head, the account each login is a login of (the roster's ref for it), by its pool label. Two logins
          *  of one account carry the same one. A login whose credential proved no account has none. */
-        public var accountRefs: Map<String, Map<String, String>> = emptyMap()
-            internal set
+        internal val accountRefs: Map<String, Map<String, String>> = emptyMap(),
+    ) : AccountPoolsRead() {
+        /** Status needs a line for one provider, never the underlying account or credential records. */
+        public fun summary(head: String): String? =
+            pools[head]?.let { AccountPoolText().summary(it, accountNames[head].orEmpty()) }
     }
 
     public data class Unread(public val reason: String, public val fix: String?) : AccountPoolsRead()
 }
 
 /** Allowlisted place diagnosis, with no path, credential, identity or raw provider sentence. */
-public data class NativeLoginHealth(
+internal data class NativeLoginHealth(
     val head: String,
     val place: ClaudeLoginPlaceId,
     val expired: Boolean,

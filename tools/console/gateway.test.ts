@@ -88,6 +88,7 @@ function makeFixture() {
       starting_model_label: "Claude Opus 5.5",
       seatd_installed: true,
       seatd_version: "0.1.0",
+      seatd_detail: null as string | null,
       managed_policy_status: "current",
       managed_policy_detail: "Code-tab wrapper is current",
       restart_pending: false,
@@ -131,13 +132,21 @@ function makeFixture() {
 let s: Stub;
 let browser: Browser;
 let fixture = makeFixture();
+// how long the stub holds a model save; a read takes the state as it is asked for and answers after two saves would
+let saveMs = 0;
 
 beforeAll(async () => {
   fixture = makeFixture();
   s = stub({
-    "GET /api/gateway": () => fixture.state,
-    "POST /api/gateway/refresh": () => ({ ...fixture.state, refreshed: true }),
-    "PATCH /api/gateway/models": (_url: URL, body: unknown) => {
+    "GET /api/gateway": async () => {
+      const answer = structuredClone(fixture.state);
+      await Bun.sleep(saveMs * 4);
+      return answer;
+    },
+    // slow enough that the filter below is typed in before the answer redraws the page
+    "POST /api/gateway/refresh": async () => { await Bun.sleep(400); return { ...fixture.state, refreshed: true }; },
+    "PATCH /api/gateway/models": async (_url: URL, body: unknown) => {
+      await Bun.sleep(saveMs);
       const b = (body || {}) as Record<string, unknown>;
       if (b.preset === "all") {
         for (const p of fixture.state.providers) {
@@ -228,6 +237,7 @@ test("gateway.html defaults to Latest only, switches modes, toggles custom model
     // Search filters without losing focus
     const search = page.getByLabel("Filter models or providers");
     await search.fill("GPT-6.2");
+    await expect(page.getByRole("button", { name: "Refresh models" })).toBeEnabled();
     await expect(search).toBeFocused();
     await expect(page.locator("#gwProviders")).toContainText("GPT-6.2");
     await expect(page.locator("#gwProviders")).not.toContainText("Claude Opus 5.5");
@@ -254,6 +264,33 @@ test("gateway.html defaults to Latest only, switches modes, toggles custom model
   }
 }, 40_000);
 
+test("a second model switch waits for the first save, and an older read never draws over what was saved", async () => {
+  fixture = makeFixture();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  try {
+    await page.goto(`${s.url}/gateway.html`);
+    const claude = page.locator('[data-provider="claude"]');
+    const hideOpus = claude.getByRole("switch", { name: "Hide Claude Opus 5.5" });
+    await expect(hideOpus).toBeVisible();
+    saveMs = 600;
+    // a read that leaves before the first save and answers after it
+    await page.evaluate(() => dispatchEvent(new Event("splice:signed-in")));
+    await hideOpus.click();
+    const hideSonnet = claude.getByRole("switch", { name: "Hide Claude Sonnet 5.5" });
+    await expect(hideSonnet).toBeDisabled();
+    await hideSonnet.click();
+    await expect(claude).toContainText("0 / 3 served");
+    await expect(claude.getByRole("switch", { name: "Serve Claude Opus 5.5" })).toBeVisible();
+    await page.waitForTimeout(saveMs * 3);
+    await expect(claude).toContainText("0 / 3 served");
+    bunExpect(fixture.state.providers[0]!.models.filter((m) => m.served)).toEqual([]);
+  } finally {
+    saveMs = 0;
+    fixture = makeFixture();
+    await page.close();
+  }
+}, 30_000);
+
 test("gateway.html shows standalone PATH seatd and wrapper states accurately and hides wrapper pill when Desktop is Off", async () => {
   const prevDesktop = { ...fixture.state.desktop };
   Object.assign(fixture.state.desktop, {
@@ -270,7 +307,7 @@ test("gateway.html shows standalone PATH seatd and wrapper states accurately and
     await page.goto(`${s.url}/gateway.html`);
     await expect(page.locator("h1")).toHaveText("Gateway", { timeout: 10_000 });
     await expect(page.locator(".gw-summary")).toContainText("seatd on PATH");
-    await expect(page.locator(".gw-summary")).not.toContainText("seatd missing");
+    await expect(page.locator(".gw-summary")).not.toContainText("without seatd");
     await expect(page.locator(".gw-summary")).toContainText("Other wrapper");
     await expect(page.locator(".gw-summary")).not.toContainText("Policy missing");
     await expect(page.locator(".gw-summary")).not.toContainText("Wrapper not installed");
@@ -280,12 +317,16 @@ test("gateway.html shows standalone PATH seatd and wrapper states accurately and
 
     // Missing wrapper while Desktop is On shows "Wrapper not installed" (never "Policy missing").
     Object.assign(fixture.state.desktop, {
+      seatd_installed: false,
+      seatd_detail: "Run splice setup --update to add seatd.",
       enabled: true,
       managed_policy_status: "missing",
       managed_policy_detail: "Code-tab wrapper is not installed; run `splice desktop wrapper --install` to install it",
     });
     await page.reload();
     await expect(page.locator(".gw-summary")).toContainText("Wrapper not installed");
+    await expect(page.locator(".gw-summary")).toContainText("without seatd");
+    await expect(page.locator(".gw-stat-sub")).toContainText(["Run splice setup --update to add seatd."]);
     await expect(page.locator(".gw-summary")).not.toContainText("Policy missing");
     await expect(page.locator(".gw-pill", { hasText: "Wrapper not installed" })).toHaveAttribute("title", /Code-tab wrapper/);
 
@@ -299,9 +340,42 @@ test("gateway.html shows standalone PATH seatd and wrapper states accurately and
     await page.reload();
     await expect(page.locator(".gw-summary")).toContainText("Off");
     await expect(page.locator(".gw-summary")).not.toContainText("Wrapper not installed");
+    await expect(page.locator(".gw-summary")).not.toContainText("Run splice setup --update to add seatd.");
     await expect(page.locator(".gw-summary")).not.toContainText("Policy missing");
   } finally {
     Object.assign(fixture.state.desktop, prevDesktop);
     await page.close();
+  }
+}, 30_000);
+
+test("an empty gateway explains local setup and remote commands without claiming readiness", async () => {
+  fixture = makeFixture();
+  fixture.state.providers = [];
+  const noModel = { starting_model: null, starting_model_selector: null, starting_model_label: null };
+  Object.assign(fixture.state.terminal, noModel, { starting_from: null, door_available: false });
+  Object.assign(fixture.state.desktop, noModel, {
+    enabled: false, mode: null, mode_said: "off", seatd_installed: false, seatd_version: null,
+    managed_policy_status: null, managed_policy_detail: null,
+  });
+  fixture.recompute();
+  const shots = process.env.GATEWAY_SHOTS;
+  const sizes = shots ? [1440, 3600] : [1440];
+  for (const width of sizes) {
+    for (const theme of ["day", "night"]) {
+      const page = await browser.newPage({ viewport: { width, height: 1100 } });
+      try {
+        await page.addInitScript((value) => localStorage.setItem("splice-console-theme", value), theme);
+        await page.goto(`${s.url}/gateway.html`);
+        const empty = page.locator("#gwProviders");
+        await expect(page.locator("#gwStatus")).toContainText("No models served");
+        await expect(page.locator(".gw-summary")).toContainText("No models discovered");
+        await expect(empty).toContainText("splice setup");
+        await expect(empty).toContainText("splice remote");
+        await expect(empty).not.toContainText("No models match");
+        if (shots) await page.screenshot({ path: `${shots}/gateway-${theme}-${width}.png`, fullPage: true });
+      } finally {
+        await page.close();
+      }
+    }
   }
 }, 30_000);

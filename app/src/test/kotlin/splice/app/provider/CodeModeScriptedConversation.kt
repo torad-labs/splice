@@ -23,12 +23,18 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.fail
+import splice.codemode.bridge.CodeModeBridgeConfig
+import splice.codemode.bridge.CodeModeStateLocation
+import splice.codemode.bridge.CodexCodeModeBridge
+import splice.codemode.bridge.CodexCodeModeWiring
+import splice.codemode.bridge.clientscripts.ClientScripts
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.dialect.responses.ReasoningSettings
+import splice.dialect.responses.ResponsesQuirks
 import splice.head.scripted.ClientAnswer
 import splice.head.scripted.ClientRequest
 import splice.head.scripted.ClientStream
@@ -38,10 +44,6 @@ import splice.head.scripted.ScriptedHeads
 import splice.head.scripted.ScriptedReply
 import splice.head.scripted.Transport
 import splice.head.scripted.reply
-import splice.provider.codex.CodeModeBridgeConfig
-import splice.provider.codex.CodeModeStateLocation
-import splice.provider.codex.CodexCodeModeBridge
-import splice.provider.codex.CodexCodeModeWiring
 import splice.provider.codex.CodexProvider
 import splice.provider.codex.CodexQuirks
 import splice.upstream.codemode.CodeModeCall
@@ -62,6 +64,12 @@ private const val SUMMARIZER = "You are a helpful AI assistant tasked with summa
 internal const val SUMMARY_ASK =
     "Your task is to create a detailed summary of the conversation so far, paying close attention to the requests."
 
+/** What Claude Code writes beside a result that loaded a tool, in the person's place. */
+internal const val TOOL_NOTE = "Tool loaded."
+
+/** The tool Splice's mod adds to the client, which then runs GPT's scripts itself. */
+internal const val SCRIPT_TOOL = "mcp__splice-scripts__run"
+
 /** Codex's result for a call that never ran (codex-rs context_manager/normalize.rs). */
 private const val ABORTED = "aborted"
 
@@ -81,8 +89,8 @@ private val ANSWERS = mapOf(
     "tool_search_call" to "tool_search_output",
 )
 
-/** The ids GPT's numbered responses give their reasoning, scripts and waits; the number names the response. */
-private val AUTHORED = Regex("(rs_synthetic|call_exec|call_wait)_\\d+")
+/** The ids GPT's numbered responses give their reasoning, scripts and own calls; the number names the response. */
+private val AUTHORED = Regex("(rs_synthetic|call_[A-Za-z]+)_\\d+")
 
 private val TOOLS = buildJsonArray {
     addJsonObject {
@@ -92,11 +100,14 @@ private val TOOLS = buildJsonArray {
     }
 }
 
+/** A tool call the head asked the client for. */
+internal data class AskedTool(val id: String, val name: String, val input: JsonObject)
+
 /** One Claude Code conversation: its messages so far, as the client keeps and sends them. */
 internal class CodeModeConversation(
     val session: String,
     opening: String,
-    private val tools: JsonArray = TOOLS,
+    private var tools: JsonArray = TOOLS,
 ) {
     val messages = mutableListOf(message("user", JsonPrimitive(opening)))
     private var system: String? = null
@@ -108,23 +119,73 @@ internal class CodeModeConversation(
     }
 
     /** Keeps the assistant's answer as the client does, and returns the ids of the tools it asks for. */
-    fun answered(answer: ClientAnswer): List<String> {
+    fun answered(answer: ClientAnswer): List<String> = asked(answer).map { it.id }
+
+    /** [answered], with each call's tool and input. */
+    fun asked(answer: ClientAnswer): List<AskedTool> {
         val content = content(answer)
         messages += message("assistant", content)
-        return toolUses(content)
+        return content.map { it.jsonObject }.filter { JsonScalars.str(it, "type") == "tool_use" }.map { use ->
+            AskedTool(
+                JsonScalars.str(use, "id").orEmpty(),
+                JsonScalars.str(use, "name").orEmpty(),
+                use.getValue("input").jsonObject,
+            )
+        }
     }
 
-    fun result(id: String, text: String) {
-        messages += message(
-            "user",
-            buildJsonArray {
-                addJsonObject {
-                    put("type", "tool_result")
-                    put("tool_use_id", id)
-                    put("content", text)
-                }
-            },
-        )
+    /** The client answers tool call [id], and writes [beside] for the model next to the result. */
+    fun result(id: String, text: String, vararg beside: String) =
+        answer(toolResult(id, JsonPrimitive(text)), beside.asList())
+
+    /** The client answers every tool call of one message together: each call's id and its result's text. */
+    fun results(vararg answers: Pair<String, String>) {
+        messages += message("user", JsonArray(answers.map { (id, text) -> toolResult(id, JsonPrimitive(text)) }))
+    }
+
+    /** The client's ToolSearch call [id] found [found]: its result names them, with what Claude Code writes beside such
+     *  a result, and every request from now on declares those it had held back, marked as it marks them. */
+    fun loaded(id: String, vararg found: JsonObject) {
+        val references = found.map { tool ->
+            buildJsonObject {
+                put("type", "tool_reference")
+                put("tool_name", checkNotNull(tool["name"]))
+            }
+        }
+        val names = tools.map { it.jsonObject["name"] }
+        val (sent, heldBack) = found.partition { it["name"] in names }
+        val notes = if (sent.isEmpty()) {
+            listOf(TOOL_NOTE)
+        } else {
+            val known = sent.joinToString(", ") { JsonScalars.str(it, "name").orEmpty() }
+            val reminder = "Already available in this conversation: $known. Call it directly."
+            listOf("$TOOL_NOTE\n", "<system-reminder>\n$reminder\n</system-reminder>")
+        }
+        answer(toolResult(id, JsonArray(references)), notes)
+        tools = JsonArray(tools + heldBack.map(::heldBack))
+    }
+
+    private fun answer(result: JsonObject, beside: List<String>) {
+        val texts = beside.map { text ->
+            buildJsonObject {
+                put("type", "text")
+                put("text", text)
+            }
+        }
+        messages += message("user", JsonArray(listOf(result) + texts))
+    }
+
+    /** The server of the held-back tool [tool] now describes it this way. */
+    fun changed(tool: JsonObject) {
+        tools = JsonArray(tools.map { if (it.jsonObject["name"] == tool["name"]) heldBack(tool) else it })
+    }
+
+    private fun heldBack(tool: JsonObject) = JsonObject(tool + ("defer_loading" to JsonPrimitive(true)))
+
+    private fun toolResult(id: String, content: JsonElement): JsonObject = buildJsonObject {
+        put("type", "tool_result")
+        put("tool_use_id", id)
+        put("content", content)
     }
 
     fun user(text: String) {
@@ -255,11 +316,24 @@ internal class ScriptedGpt {
      *  the client to Read from the source's words. */
     fun exec(source: String): GptAnswer = respond { n -> listOf(reasoning(n), execCall(n, source)) }
 
-    fun waitOn(cell: String): GptAnswer = respond { n -> listOf(reasoning(n), waitCall(n, cell)) }
+    /** Reasoning, then [source] written for exec twice, the second script under the next number. */
+    fun execTwice(source: String): GptAnswer =
+        respond { n -> listOf(reasoning(n), execCall(n, source), execCall(++serial, source)) }
+
+    fun waitOn(cell: String): GptAnswer = call("wait", """{"cell_id":"$cell","yield_time_ms":1000}""")
+
+    /** Reasoning, then a call of [tool] that GPT makes itself, not from a script. */
+    fun call(tool: String, arguments: String): GptAnswer =
+        respond { n -> listOf(reasoning(n), ownCall(n, tool, arguments)) }
 
     /** Reasoning, then the script [pieces] spell, written for exec one piece a delta, as GPT streams a long script.
      *  Before piece [holdAfter] the backend waits for [gate], as GPT pauses mid-file. */
-    fun execInPieces(pieces: List<String>, holdAfter: Int, gate: Deferred<Unit>): GptAnswer {
+    fun execInPieces(
+        pieces: List<String>,
+        holdAfter: Int,
+        gate: Deferred<Unit>,
+        afterSummary: Deferred<Unit>? = null,
+    ): GptAnswer {
         val n = ++serial
         val id = "resp_synthetic_$n"
         val exec = buildJsonObject {
@@ -274,7 +348,15 @@ internal class ScriptedGpt {
         return GptAnswer(
             reply {
                 event(created(id))
-                stream(this, 0, output.first(), done = true)
+                if (afterSummary == null) {
+                    stream(this, 0, output.first(), done = true)
+                } else {
+                    event(itemEvent("response.output_item.added", 0, JsonObject(output.first() - "encrypted_content")))
+                    summaryPart(this, n, 0, "**Checking files**")
+                    // The client must be able to finish the heading while the reasoning item is still in flight.
+                    awaitSignal(afterSummary)
+                    event(itemEvent("response.output_item.done", 0, output.first()))
+                }
                 event(itemEvent("response.output_item.added", 1, JsonObject(exec + ("input" to JsonPrimitive("")))))
                 pieces.forEachIndexed { at, piece ->
                     if (at == holdAfter) awaitSignal(gate)
@@ -533,12 +615,12 @@ internal class ScriptedGpt {
         put("input", "// $source\nconst file = await tools.Read({});\ntext(file);")
     }
 
-    private fun waitCall(n: Int, cell: String): JsonObject = buildJsonObject {
+    private fun ownCall(n: Int, tool: String, arguments: String): JsonObject = buildJsonObject {
         put("type", "function_call")
         put("id", "fc_synthetic_$n")
-        put("call_id", "call_wait_$n")
-        put("name", "wait")
-        put("arguments", """{"cell_id":"$cell","yield_time_ms":1000}""")
+        put("call_id", "call_${tool}_$n")
+        put("name", tool)
+        put("arguments", arguments)
     }
 
     private fun message(n: Int, text: String): JsonObject = buildJsonObject {
@@ -714,7 +796,13 @@ internal class BackendLedger(private val heads: ScriptedHeads, private val gpt: 
 }
 
 /** A codex head in code mode over the scripted backend, with a scripted runtime under it. */
-internal class CodeModeRig(val head: ScriptedHead, private val ledger: BackendLedger, private val model: String) {
+internal class CodeModeRig(
+    val head: ScriptedHead,
+    private val ledger: BackendLedger,
+    private val model: String,
+    /** The scripts the client runs itself, as the mod's requests reach them. */
+    val clientScripts: ClientScripts,
+) {
 
     /** One request of [talk], answered by [answers] in order, the last repeating. A head that never answers fails
      *  the test with what the backend read and what the head logged, rather than holding the run. */
@@ -785,16 +873,17 @@ internal class CodeModeRig(val head: ScriptedHead, private val ledger: BackendLe
             val (webSocket, model, runtime) = head
             val kind = if (webSocket) "codex-ws" else "codex"
             var prefix = ""
+            lateinit var bridge: CodexCodeModeBridge
             val scripted = heads.custom(kind) { tuning, log ->
                 prefix = tuning.catalog.discoveryPrefix
-                val bridge = CodexCodeModeBridge(
+                bridge = CodexCodeModeBridge(
                     CodeModeBridgeConfig(
                         runtimes = runtime,
                         state = CodeModeStateLocation(tmp.resolve("records-$kind"), tmp.resolve("legacy-$kind.json")),
                         log = log,
                     ),
                 )
-                val quirks = CodexQuirks().defaultQuirks().let {
+                val quirks = head.quirks.let {
                     if (webSocket) it.withWebSocketToml(true).withWebSocketPrefillToml(head.prefill) else it
                 }
                 val catalog = ModelCatalog(
@@ -814,7 +903,7 @@ internal class CodeModeRig(val head: ScriptedHead, private val ledger: BackendLe
                     codeMode = CodexCodeModeWiring(bridge, listOf(model)),
                 )
             }
-            return CodeModeRig(scripted, ledger, "$prefix$model")
+            return CodeModeRig(scripted, ledger, "$prefix$model", bridge.clientScripts)
         }
     }
 }
@@ -828,6 +917,7 @@ internal data class CodeModeRigHead(
     val display: ReasoningDisplay = ReasoningDisplay.OFF,
     /** Whether a websocket round is prefilled before its full send, as this machine's claudex does. */
     val prefill: Boolean = false,
+    val quirks: ResponsesQuirks = CodexQuirks().defaultQuirks(),
 )
 
 /** The code-mode runtime: a script's source names its cell, and says whether it yields before it asks the client to

@@ -7,12 +7,11 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import kotlinx.coroutines.withContext
-import splice.app.control.ConsolePorts
+import splice.app.control.ObservationPorts
 import splice.app.control.TurnsHeadAdapter
 import splice.app.control.api.HeadResolver
 import splice.app.head.RetiredTurnsHeads
-import splice.core.config.ConfigService
-import splice.core.retired.RetiredHeads
+import splice.core.config.PROVIDER_LAYER_PREFIX
 import splice.head.trace.TraceDirPort
 import splice.head.trace.TraceDocumentQuery
 import splice.head.trace.TraceRoute
@@ -20,25 +19,40 @@ import splice.head.trace.TraceSearchQuery
 import splice.head.wire.TraceDeleteRoutes
 import splice.head.wire.WireRoutes
 import splice.head.wire.WireTapsSource
+import splice.storage.config.ConfigService
+import splice.storage.retired.RetiredHeads
 import splice.upstream.codemode.ProcessDispatchers
 
-/** Reads [ConsolePorts.traceDir] and [ConsolePorts.wires] at CALL time: ControlPlane assigns them after the server
- *  is constructed, so a route that captured the value would capture null forever. */
+/** A turn's performance row still names the shared books. Only an explicitly registered split
+ *  permits activity and transcript reads to consult the companion trace. Purges always name one store. */
+internal class TraceFiles(private val ports: ObservationPorts) : TraceDirPort {
+    override fun invoke() = ports.traceDir
+
+    override fun keysFor(key: String): List<String> {
+        val provider = "$PROVIDER_LAYER_PREFIX$key"
+        return if (provider in ports.turns.providerTraces) listOf(key, provider) else listOf(key)
+    }
+}
+
 internal class TraceMount(
     resolver: HeadResolver,
     config: ConfigService,
-    private val ports: ConsolePorts,
+    private val ports: ObservationPorts,
     private val guard: ControlGuard,
 ) {
-    private val turnsLookup = TurnsHeadAdapter.lookup(resolver)
+    private val traces = TurnsHeadAdapter.traces(resolver, ports)
     private val fileIo = ProcessDispatchers().io()
     private val traceRoute = TraceRoute(
-        RetiredTurnsHeads(RetiredHeads(config.statePaths.stateDir), turnsLookup),
-        TraceDirPort { ports.traceDir },
+        RetiredTurnsHeads(RetiredHeads(config.statePaths.stateDir), traces),
+        TraceFiles(ports),
         fileIo,
     )
-    private val traceDeleteRoutes = TraceDeleteRoutes(turnsLookup, TraceDirPort { ports.traceDir }, config)
-    private val wireRoutes = WireRoutes(turnsLookup, WireTapsSource { ports.wires })
+    private val traceDeleteRoutes = TraceDeleteRoutes(
+        TurnsHeadAdapter.traceStores(resolver, ports),
+        TraceFiles(ports),
+        config,
+    )
+    private val wireRoutes = WireRoutes(TurnsHeadAdapter.wires(resolver), WireTapsSource { ports.wires })
 
     fun register(route: Route) {
         registerKeptTrace(route)

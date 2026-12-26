@@ -11,6 +11,38 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import splice.hub.handshake.Holder
+import splice.hub.handshake.HolderExitMark
+import splice.hub.handshake.HolderPersistence
+import splice.hub.handshake.Holders
+import splice.hub.http.ACCEPTED
+import splice.hub.http.BAD_REQUEST
+import splice.hub.http.HttpConn
+import splice.hub.http.JsonText
+import splice.hub.http.NOT_ALLOWED
+import splice.hub.http.NOT_FOUND
+import splice.hub.http.OK
+import splice.hub.http.Request
+import splice.hub.http.Rpc
+import splice.hub.http.UNAUTHORIZED
+import splice.hub.http.UNAVAILABLE
+import splice.hub.io.Clock
+import splice.hub.io.Ids
+import splice.hub.io.Loop
+import splice.hub.lifecycle.Daemon
+import splice.hub.lifecycle.HubFiles
+import splice.hub.lifecycle.Links
+import splice.hub.lifecycle.Timers
+import splice.hub.relay.CANCELLED
+import splice.hub.relay.NativeMcpResults
+import splice.hub.relay.Relay
+import splice.hub.replace.CheckpointOutcome
+import splice.hub.replace.EXIT_RETRY
+import splice.hub.replace.HubReplacements
+import splice.hub.replace.ReplacementCheckpointProposal
+import splice.hub.replace.Route
+import splice.hub.replace.RouteKeyCodec
+import splice.hub.replace.Routes
 
 data class Session(val id: String, val route: Route) {
     var stream: HttpConn? = null
@@ -33,7 +65,7 @@ class Hub(
         clock,
         routes,
         relay,
-        HolderPersistence(::changed, ::save),
+        HolderPersistence(::changed, ::save, ::checkpointReplacement),
     )
     internal val replacements = HubReplacements(routes, holders, relay, timers, clock)
     internal val http = HubHttp(files, sessions, routes, holders, relay, ::save)
@@ -46,6 +78,14 @@ class Hub(
         }
 
     fun inFlight(): Int = relay.inFlight
+
+    /** The front exits after this, so each answer already begun ends in words, whether its call is at a holder or still
+     *  waits for one. */
+    fun stop(loop: Loop) {
+        stopping = true
+        loop.all().filterIsInstance<HttpConn>().forEach { it.failAnswer(FRONT_STOPPED) }
+        save()
+    }
 
     /** A stream carried across an exec, back on its session. */
     fun adoptStream(conn: HttpConn) {
@@ -64,22 +104,35 @@ class Hub(
         holders.links.restore(saved["holders"] as? JsonObject)
         holders.replacements.views.restore(saved["drains"] as? JsonObject)
         holders.replacements.all().forEach(holders.replacements.links::seed)
+        val keyCodec = RouteKeyCodec()
         (saved["sessions"] as? JsonObject)?.forEach { (id, value) ->
-            (value as? JsonPrimitive)?.contentOrNull?.let(routes::byKey)?.let { sessions[id] = Session(id, it) }
+            (value as? JsonPrimitive)?.contentOrNull
+                ?.let(keyCodec::parse)
+                ?.let(routes::byKey)
+                ?.let { sessions[id] = Session(id, it) }
         }
         relay.restore(saved[RELAY] as? JsonObject, holders::remember)
         files.say("restored ${sessions.size} sessions")
     }
 
     fun save(): Boolean {
+        val currentDrains = holders.replacements.all().associateBy { it.key() }
+        return writeSnapshot(ReplacementCheckpointProposal(currentDrains)) == CheckpointOutcome.COMMITTED
+    }
+
+    internal fun checkpointReplacement(proposal: ReplacementCheckpointProposal): CheckpointOutcome =
+        writeSnapshot(proposal)
+
+    private fun writeSnapshot(proposal: ReplacementCheckpointProposal): CheckpointOutcome {
+        val sessionRoutes = sessions.mapValues { (_, session) -> JsonPrimitive(session.route.key().wire()) }
         val state = buildJsonObject {
-            put("routes", routes.state())
-            put("holders", holders.links.state())
-            put("drains", holders.replacements.views.state())
-            put("sessions", JsonObject(sessions.mapValues { (_, session) -> JsonPrimitive(session.route.key()) }))
+            put("routes", routes.state(proposal.routes))
+            put("holders", holders.links.state(proposal.holders))
+            put("drains", holders.replacements.views.state(proposal.drains))
+            put("sessions", JsonObject(sessionRoutes))
             put(RELAY, relay.state())
         }
-        return files.saveState(Rpc.encode(state))
+        return files.writeState(Rpc.encode(state))
     }
 
     fun reconcile() {
@@ -137,6 +190,7 @@ class Hub(
                 sessions.remove(session.id)
                 session.stream?.close()
             }
+        replacements.pruneRoutes(sessions.values.map { it.route.key() }.toSet())
         sessions.values.forEach { it.stream?.push(": keepalive\n\n") }
         holders.links.touch(relay.busy)
         save()
@@ -145,286 +199,6 @@ class Hub(
 
     private fun changed() {
         if (save()) replacements.finish()
-    }
-}
-
-internal class HubReplacements(
-    private val routes: Routes,
-    private val holders: Holders,
-    private val relay: Relay,
-    private val timers: Timers,
-    private val clock: Clock,
-) {
-    private val ownerPins = HubOwnerPins(routes, holders, ::reconcile)
-    private val recoveryContext: ReplacementRecoveryContext =
-        ReplacementRecoveryContext(routes, holders, relay, timers, clock)
-    private val replay: ReplacementReplay = ReplacementReplay(
-        routes,
-        holders,
-        relay,
-        { timers.at(clock.now() + CANDIDATE_REPLAY_RETRY) { recovery.reconcile() } },
-        { route -> recovery.retry(route) },
-        { route -> completed(route, holders.replacements.completions::rolledBack) },
-    )
-    private val recovery: ReplacementRecovery = ReplacementRecovery(
-        recoveryContext,
-        replay,
-        ownerPins::ready,
-        ::replayRetirement,
-    )
-
-    fun pause(server: String, launch: String, done: (String?) -> Unit) {
-        val route = route(server, launch) ?: return done("no retained route for $server and launch '$launch'")
-        ownerPins.pause(route, done)
-    }
-
-    fun replace(server: String, launch: String, done: (String?) -> Unit) {
-        val route = route(server, launch)
-            ?: return done("no retained route for $server and launch '$launch'")
-        val candidateReady = holders.replacements.candidates.ready(route).isNotEmpty()
-        val retirementPending = holders.replacements.retirements.pending(route) != null
-        if (candidateReady || retirementPending) {
-            done(null)
-            return
-        }
-        val drain = holders.replacements.candidates.drain(server, launch)?.takeIf(ownerPins::ready)
-            ?: return done("this target has no owner-confirmed replacement drain")
-        val oldSocket = drain.socket
-        val oldGeneration = drain.generation
-        routes.replacements.start(route, oldSocket, oldGeneration) { candidate, failure ->
-            if (failure != null || candidate == null) {
-                val words = failure ?: "the daemon returned no candidate"
-                holders.replacements.candidates.candidateBlocked(route, words)
-                return@start done(words)
-            }
-            done(
-                holders.replacements.candidates.startCandidate(
-                    route,
-                    candidate,
-                    holders.links::connectCandidate,
-                ),
-            )
-        }
-    }
-
-    fun resume(server: String, launch: String, done: (String?) -> Unit) {
-        val route = route(server, launch) ?: return done("no retained route for $server and launch '$launch'")
-        ownerPins.resume(route, done)
-    }
-
-    fun status(server: String, launch: String): JsonObject? {
-        val drain = holders.replacements.candidates.drain(server, launch) ?: return null
-        return holders.replacements.views.status(
-            server,
-            launch,
-            relay.inFlight(drain.socket),
-            relay.attachedClients(server, launch),
-        )
-    }
-
-    private fun route(server: String, launch: String): Route? = routes.byKey("$server\n$launch")
-
-    fun finish() {
-        ownerPins.maintain(holders.replacements.all())
-        cutOverReadyCandidates()
-        retireOldCandidates()
-        rollBackLostCandidates()
-        reconcileUnknownRetirements()
-        holders.prune()
-    }
-
-    fun reconcile() {
-        recovery.reconcile()
-        finish()
-    }
-
-    private fun replayRetirement(route: Route, drain: HolderDrain, candidate: ReplacementCandidate) {
-        if (relay.inFlight(drain.socket) != 0) {
-            timers.at(clock.now() + RETIRE_RETRY) { retryRetirement(route) }
-            return
-        }
-        if (!holders.replacements.fence(drain)) {
-            holders.replacements.retirements.blocked(route, "the front could not durably close old-holder admission")
-            timers.at(clock.now() + RETIRE_RETRY) { retryRetirement(route) }
-            return
-        }
-        val holder = holders.remember(drain.socket)
-        if (relay.inFlight(drain.socket) != 0 || holder.link?.hasPendingOutput() == true) {
-            timers.at(clock.now() + RETIRE_RETRY) { retryRetirement(route) }
-            return
-        }
-        routes.replacements.retire(route, drain, candidate) { failure ->
-            if (failure == null) {
-                completed(route, holders.replacements.completions::retired)
-            } else {
-                holders.replacements.retirements.blocked(route, failure)
-                timers.at(clock.now() + RETIRE_RETRY) { retryRetirement(route) }
-            }
-        }
-    }
-
-    /** A claimed retirement stays with its owner even after the front can no longer reach its candidate. */
-    private fun retryRetirement(route: Route) {
-        val drain = holders.replacements.candidates.drain(route.server, route.launch)
-            ?.takeIf { relay.inFlight(it.socket) == 0 } ?: return
-        val claimed = if (drain.phase == RETIRING) drain else holders.replacements.retirements.retry(route) ?: return
-        val candidate = claimed.candidate ?: return
-        replayRetirement(route, claimed, candidate)
-    }
-
-    private fun completed(route: Route, complete: (Route) -> Boolean) {
-        if (!complete(route)) {
-            timers.at(clock.now() + RETIRE_RETRY) { completed(route, complete) }
-        } else {
-            holders.prune()
-        }
-    }
-
-    private fun cutOverReadyCandidates() {
-        holders.replacements.candidates.ready().forEach { drain ->
-            if (!ownerPins.ready(drain)) return@forEach
-            val route = routes.byKey(drain.key()) ?: return@forEach
-            val candidate = drain.candidate ?: return@forEach
-            if (!holders.replacements.candidateLive(candidate) || relay.inFlight(drain.socket) != 0) return@forEach
-            val claimed = holders.replacements.candidates.claimCandidate(route) ?: return@forEach
-            replay.commit(route, drain, claimed)
-        }
-    }
-
-    private fun retireOldCandidates() {
-        holders.replacements.retirements.candidates().forEach { drain ->
-            if (!ownerPins.ready(drain)) return@forEach
-            val route = routes.byKey(drain.key()) ?: return@forEach
-            val candidate = drain.candidate ?: return@forEach
-            if (relay.inFlight(drain.socket) != 0) return@forEach
-            val claimed = holders.replacements.retirements.claim(route, holders.replacements::candidateLive)
-                ?: return@forEach
-            replayRetirement(route, claimed, candidate)
-        }
-    }
-
-    /** An unknown retirement is reconciled through the durable owner, never converted into candidate rollback. */
-    private fun reconcileUnknownRetirements() {
-        holders.replacements.retirements.unknowns().forEach { drain ->
-            routes.byKey(drain.key())?.let(::retryRetirement)
-        }
-    }
-
-    private fun rollBackLostCandidates() {
-        holders.replacements.retirements.rollbacks().forEach { drain ->
-            val route = routes.byKey(drain.key()) ?: return@forEach
-            val claimed = holders.replacements.retirements.claimRollback(route)
-            if (claimed == null) {
-                holders.replacements.retirements.rollbackUnknown(
-                    route,
-                    "the routed replacement has no exact moved-route record",
-                )
-                recovery.retry(route)
-                return@forEach
-            }
-            claimed.candidate?.let { replay.rollback(route, claimed, it) }
-        }
-    }
-}
-
-private data class ReplacementRecoveryContext(
-    val routes: Routes,
-    val holders: Holders,
-    val relay: Relay,
-    val timers: Timers,
-    val clock: Clock,
-)
-
-/** Restores a paused replacement only after the daemon-named candidate generation reconnects. */
-private class ReplacementRecovery(
-    private val context: ReplacementRecoveryContext,
-    private val replay: ReplacementReplay,
-    private val pinned: (HolderDrain) -> Boolean,
-    private val replayRetirement: (Route, HolderDrain, ReplacementCandidate) -> Unit,
-) {
-    private val reconnecting = setOf(
-        CANDIDATE_STARTING,
-        CANDIDATE_READY,
-        COMMITTING,
-        ROUTED,
-        RETIRING,
-        RETIRE_BLOCKED,
-    )
-    private val replayAfterReconnect = setOf(COMMITTING, RETIRING, RETIRE_BLOCKED)
-
-    fun reconcile() = context.holders.replacements.all().forEach(::recover)
-
-    fun retry(route: Route) {
-        context.timers.at(context.clock.now() + CANDIDATE_REPLAY_RETRY) {
-            context.routes.byKey(route.key())?.let { reconcile() }
-        }
-    }
-
-    private fun recover(drain: HolderDrain) {
-        val route = context.routes.byKey(drain.key()) ?: return
-        reconcileOld(drain)
-        val candidate = drain.candidate ?: return
-        if (drain.phase in setOf(ROLLING_BACK, ROLLBACK_UNKNOWN)) {
-            if (drain.phase == ROLLING_BACK) {
-                context.holders.replacements.retirements.rollbackUnknown(
-                    route,
-                    "the replacement rollback outcome needs its candidate's exact exit",
-                )
-            }
-            context.routes.replacements.confirmExit(candidate.socket, candidate.generation, { true }) {
-                context.holders.replacements.retirements.oldExited(candidate.socket, candidate.generation)
-            }
-            return
-        }
-        val retiring = drain.phase in setOf(RETIRING, RETIRE_BLOCKED, RETIRE_UNKNOWN)
-        if (retiring) {
-            replayRetirement(route, drain, candidate)
-        } else {
-            recoverPinned(route, drain, candidate)
-        }
-    }
-
-    private fun reconcileOld(drain: HolderDrain) {
-        val holder = context.holders.remember(drain.socket)
-        context.routes.replacements.confirmExit(
-            drain.socket,
-            drain.generation,
-            {
-                context.holders.links.reconnect(holder, drain.generation)
-                true
-            },
-        ) {
-            context.relay.exited(holder, drain.generation)
-            context.holders.replacements.retirements.oldExited(drain.socket, drain.generation)
-        }
-    }
-
-    private fun recoverPinned(route: Route, drain: HolderDrain, candidate: ReplacementCandidate) {
-        if (!pinned(drain)) return
-        if (drain.phase in reconnecting && !connected(candidate, drain.phase)) return
-        dispatch(route, drain, candidate)
-    }
-
-    private fun dispatch(route: Route, drain: HolderDrain, candidate: ReplacementCandidate) {
-        when (drain.phase) {
-            COMMITTING -> replay.commit(route, drain, candidate)
-            RETIRING, RETIRE_BLOCKED -> replayRetirement(route, drain, candidate)
-            ROLLING_BACK -> context.holders.replacements.retirements.rollbackUnknown(
-                route,
-                "the replacement rollback outcome needs its candidate's exact exit",
-            )
-            else -> Unit
-        }
-    }
-
-    private fun connected(candidate: ReplacementCandidate, phase: String): Boolean {
-        val connected = context.holders.replacements.reconnectCandidate(
-            candidate,
-            context.holders.links::connectCandidate,
-        )
-        if (connected) return true
-        if (phase in replayAfterReconnect) context.timers.at(context.clock.now() + CANDIDATE_REPLAY_RETRY, ::reconcile)
-        return false
     }
 }
 
@@ -457,14 +231,14 @@ internal class HubHttp(
         }
         val bound = session?.takeIf { it.route.server == server }
             ?: return conn.reply(NOT_FOUND, Rpc.error(msg[Rpc.ID] ?: JsonNull, "no such session; initialize again"))
-        dispatch(conn, bound, msg)
+        dispatch(conn, req, bound, msg)
     }
 
-    private fun dispatch(conn: HttpConn, session: Session, msg: JsonObject) {
+    private fun dispatch(conn: HttpConn, req: Request, session: Session, msg: JsonObject) {
         val method = Rpc.str(msg, Rpc.METHOD)
         val id = msg[Rpc.ID]
         when {
-            method != null && id != null -> request(conn, session, msg, method, id)
+            method != null && id != null -> request(conn, req, session, msg, id)
             method != null -> notification(conn, session, msg, method)
             id != null -> answer(conn, session, msg, id)
             else -> conn.reply(BAD_REQUEST, Rpc.error(JsonNull, "neither a request, a notification nor an answer"))
@@ -503,8 +277,11 @@ internal class HubHttp(
         }
     }
 
-    private fun request(conn: HttpConn, session: Session, msg: JsonObject, method: String, id: JsonElement) {
-        if (answeredImmediately(conn, session.route, method, id)) return
+    /** Forwards a session's request. A tools/call may run for minutes, and Claude Code gives up on a server it has
+     *  heard nothing from for 60 seconds, so its answer begins now, before the holder is even up. */
+    private fun request(conn: HttpConn, req: Request, session: Session, msg: JsonObject, id: JsonElement) {
+        if (answeredImmediately(conn, session.route, msg, id)) return
+        if (req.takesStream && Rpc.str(msg, Rpc.METHOD) == Rpc.TOOLS_CALL) conn.answerAsStream(id)
         routes.resolve(session.route) { unresolved ->
             if (unresolved == null) {
                 callResolved(conn, session, msg, id)
@@ -514,16 +291,17 @@ internal class HubHttp(
         }
     }
 
-    private fun answeredImmediately(conn: HttpConn, route: Route, method: String, id: JsonElement): Boolean {
+    private fun answeredImmediately(conn: HttpConn, route: Route, msg: JsonObject, id: JsonElement): Boolean {
+        val pinged = Rpc.str(msg, Rpc.METHOD) == "ping"
         val paused = holders.replacements.admissions.paused(route)
-        val cold = method == Rpc.TOOLS_LIST && holders.links.of(route)?.ready != true
+        val cold = Rpc.listsTools(msg) && holders.links.of(route)?.ready != true
         val kept = if (cold) files.listing(route.listing) else null
         when {
-            method == "ping" -> conn.reply(OK, Rpc.result(id, JsonObject(emptyMap())))
+            pinged -> conn.reply(OK, Rpc.result(id, JsonObject(emptyMap())))
             paused -> conn.reply(UNAVAILABLE, Rpc.error(id, DRAINING))
             kept != null -> conn.reply(OK, Rpc.result(id, kept))
         }
-        return listOf(method == "ping", paused, kept != null).any { it }
+        return pinged || paused || kept != null
     }
 
     private fun callResolved(conn: HttpConn, session: Session, msg: JsonObject, id: JsonElement) {
@@ -577,8 +355,8 @@ private const val PREFIX = "/mcp/"
 private const val DRAINING = "this MCP target is paused for a safe replacement drain"
 private const val SHORT = 8
 private const val KEEPALIVE = 25_000L
-private const val RETIRE_RETRY = 250L
-private const val CANDIDATE_REPLAY_RETRY = 250L
 private const val RELAY = "relay"
+private const val FRONT_STOPPED =
+    "the MCP hub front stopped before this call was answered; whether the tool ran is unknown and it was not replayed"
 private const val SESSION_ENDED = "the MCP session ended before it answered the server request"
 private const val SESSION_EXPIRED = "the MCP session expired before it answered the server request"

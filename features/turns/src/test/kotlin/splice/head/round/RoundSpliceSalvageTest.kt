@@ -68,6 +68,22 @@ class RoundSpliceSalvageTest {
         )
     }
 
+    /** One rule for the usage a superseded request spent, wherever the failed round after it kept its own bill. */
+    @Test
+    fun `a superseded request's usage survives a failed round that reported its own`() {
+        val spent = Usage(inputTokens = 100, outputTokens = 3)
+        val own = Usage(inputTokens = 120, outputTokens = 7)
+        val shapes = listOf(
+            failure(own),
+            failure(null).copy(salvagedUsage = own),
+            failure(Usage(reported = emptySet())).copy(salvagedUsage = own),
+        )
+        for (failed in shapes) {
+            val out = rounds.withFailureSalvage(rounds.billedAfter(spent, failed), RoundUsage()) as TurnOutcome.Failure
+            assertEquals(spent.followedBy(own), out.salvagedUsage, "$failed")
+        }
+    }
+
     /** A code-mode step that cut a streaming source round carries the count of it ([Usage.cutRounds]); a re-anchored
      *  turn folds that step with later rounds, and the count accrues instead of being superseded like the input. */
     @Test

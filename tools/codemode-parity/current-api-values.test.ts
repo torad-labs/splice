@@ -13,7 +13,8 @@ const text = "InputText { text: String }";
 const content = `pub enum FunctionCallOutputContentItem {\n    ${image},\n    ${text},\n}`;
 const inline = "Inline { image_url: String }", file = "File { file_id: String }";
 const imageReference = `pub enum ImageReference {\n    ${inline},\n    ${file},\n}`;
-const models = `#[serde(tag = "type", rename_all = "snake_case")]\n${content}\n\n#[serde(untagged)]\n${imageReference}\n`;
+const callResult = "pub struct CallResult {\n    is_error: Option<bool>,\n    #[serde(rename = \"_meta\")]\n    meta: Option<Value>,\n}";
+const models = `#[serde(tag = "type", rename_all = "snake_case")]\n${content}\n\n#[serde(untagged)]\n${imageReference}\n\n#[serde(rename_all = "camelCase")]\n${callResult}\n`;
 const definition = "pub struct ToolDefinition {\n    pub name: String,\n    pub description: String,\n}";
 const toolSpecPath = "codex-rs/tools/src/tool_spec.rs", responsePath = "codex-rs/tools/src/responses_api.rs";
 const toolSpec = 'use crate::responses_api::ResponsesApiTool;\n#[serde(tag = "type", rename_all = "snake_case")]\npub enum ToolSpec { Function(ResponsesApiTool) }';
@@ -21,7 +22,7 @@ const response = "pub struct ResponsesApiTool { pub name: String, pub strict: bo
 const descriptionPath = "codex-rs/code-mode-protocol/src/description.rs";
 const waitLiteral = 'const WAIT_DESCRIPTION_TEMPLATE: &str = r#"Wait fixture."#;';
 const waitFactory = "fn create_wait_tool(description: Option<&str>) -> ToolSpec { codex_code_mode::build_wait_tool_description().trim(); unimplemented!() }";
-const driver = `fn evaluate() { match "response_content_item" { "response_content_item" => roundtrip::<codex_protocol::models::FunctionCallOutputContentItem>(value), _ => () }; prepare_code_mode_tool_definitions(None); json!({"prepared_by_spec":prepared_by_spec}); json!({"declaration":tools::wait_spec::create_wait_tool(None)}); }`;
+const driver = `fn evaluate() { match "response_content_item" { "response_content_item" => roundtrip::<codex_protocol::models::FunctionCallOutputContentItem>(value), "call_result" => roundtrip::<codex_protocol::models::CallResult>(value), _ => () }; prepare_code_mode_tool_definitions(None); json!({"prepared_by_spec":prepared_by_spec}); json!({"declaration":tools::wait_spec::create_wait_tool(None)}); }`;
 let directory: string, inventory: CurrentInventory, build: { sourceRepository: string; driverSources: Awaited<ReturnType<typeof artifact>>[] };
 
 function unit(path: string, source: string, kind: string, label: string, declaration: string): SourceUnit {
@@ -49,6 +50,8 @@ beforeAll(async () => {
     unit(modelPath, models, "enum_item", "ImageReference", imageReference),
     unit(modelPath, models, "enum_variant", "Inline", inline), unit(modelPath, models, "enum_variant", "File", file),
     unit(modelPath, models, "field_declaration", "image_url", "image_url: String"), unit(modelPath, models, "field_declaration", "file_id", "file_id: String"),
+    unit(modelPath, models, "struct_item", "CallResult", callResult),
+    unit(modelPath, models, "field_declaration", "is_error", "is_error: Option<bool>"), unit(modelPath, models, "field_declaration", "meta", "meta: Option<Value>"),
     unit(definitionPath, definition, "struct_item", "ToolDefinition", definition),
     unit(definitionPath, definition, "field_declaration", "name", "pub name: String"), unit(definitionPath, definition, "field_declaration", "description", "pub description: String"),
     unit(toolSpecPath, toolSpec, "enum_item", "ToolSpec", "pub enum ToolSpec { Function(ResponsesApiTool) }"),
@@ -76,6 +79,13 @@ test("flattened image reference fields bind only the uniquely serialized untagge
   for (const label of ["ImageReference", "Inline", "image", "image_url"]) expect(ids.has(inventory.units.find(unit => unit.label === label)!.id)).toBe(true);
   expect(ids.has(inventory.units.find(unit => unit.label === "File")!.id)).toBe(false);
   expect(ids.has(inventory.units.find(unit => unit.label === "file_id")!.id)).toBe(false);
+});
+
+test("a struct's rename_all names its fields on the wire, except one with a name of its own", async () => {
+  const plan: ApiJob = { ...job(), reference_input: { operation: "protocol_shape", type: "call_result" }, candidate_path: ["value"] };
+  const seen = async (value: object) => (await apiMemberValues([plan], [{ result: { value } }], [{ result: { value } }], inventory, build)).map(found => inventory.units.find(unit => unit.id === found.id)!.label);
+  expect(await seen({ isError: true, _meta: {} })).toEqual(["is_error", "meta", "CallResult"]);
+  expect(await seen({ is_error: true, meta: {} })).toEqual(["CallResult"]);
 });
 
 test("an uncompared sibling cannot inherit a typed image witness", async () => {

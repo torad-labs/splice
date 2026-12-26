@@ -51,7 +51,7 @@ internal class LiveRosterCatalog(
             windowRules = declared.windows.windowRules,
             defaultContextWindow = declared.defaultContextWindow,
         )
-        val windowed = head.copy(contextWindow = declared.windows.headWindow)
+        val windowed = head.resolved(contextWindow = declared.windows.headWindow)
         return provider.catalogFor(
             windowed,
             declared.windows.headWindow ?: 0L,

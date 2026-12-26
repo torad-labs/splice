@@ -85,7 +85,7 @@ its data from keyed `/api/*` routes:
 | Sessions | `sessions.html` | Every running session on a board of teams; open one to read it, answer it, steer it, and see its suggested tasks and chapters |
 | Accounts | `accounts.html` | Each login as a lane on a time axis: serving now, when a limit lifts, which needs sign-in; add, order, rename, sign out. The first page |
 | Teams | `teams.html` | Teams of sessions as bands: the lead, its members, their week, the messages between them; suggested teams |
-| Providers | `providers.html` | Every command splice runs, its models, prices, sign-in and logs; Add provider (`?open=add`) and Compare models (`?open=compare`); one command's panel opens with `?cmd=<command>` |
+| Providers | `providers.html` | Every provider the gateway knows: its status, the models served, its accounts and its week; Add provider (`?open=add`) and Compare models (`?open=compare`); one provider's panel opens with `?provider=<key>` |
 | Gateway | `gateway.html` | The door's address, which models each provider advertises on the gateway's model list, the starting models of terminal `claude` and Claude Desktop, and the reasoning defaults |
 | Activity | `activity.html` | Requests and spend for the last 5 hours, 7 days or 30 days, where they went, and the latest requests, each opening its full record |
 | Server | `server.html` | Team server mode: set it up and start or stop it, then keys, people, budgets, upstreams, usage and the admin audit log |
@@ -110,9 +110,8 @@ the same page larger.
   server mode it opens the setup that turns it on.
 - **Need float.** A button beside the bar that appears when something waits on you and says how many: **N need you** on
   Sessions (sessions waiting on an answer), Accounts (logins at a limit or signed out) and Teams (members waiting), and
-  **Restart · N** on Providers and Settings (saved changes that take effect when their command or splice restarts).
-  Pressing it dims everything else on Sessions and Accounts, opens the first waiting member on Teams, and opens the
-  command (Providers) or the Splice part (Settings) that holds the pending change.
+  **Restart · N** on Settings (saved changes that take effect when splice restarts). Pressing it dims everything else on
+  Sessions and Accounts, opens the first waiting member on Teams, and opens the Splice part on Settings.
 - **Status lamp.** Each page shows **Live** (or **Not answering** when splice does not reply) and the time. A page that
   loses the daemon keeps what it drew.
 - **Lamps.** One vocabulary everywhere: serving now, next up, ready, at a limit, needs sign-in, working, needs you,
@@ -179,9 +178,14 @@ session, its model, its login and its state. Teammates appear as pills above the
   follows the end of the conversation only while you are at the end; scrolling up stops it pulling you back down.
 - A working line under it says what the session is doing (**Working**, **Thinking**, **Streaming**, **Compacting**,
   **Waiting in line**, **Waiting on you**) with the seconds.
-- When the session waits on you, its question sits above the composer as a numbered list, headed **Permission · <tool>**
-  or **Question**. Press the option or its number (`1` to `9`); an option such as "Something else" opens a line to type
-  what to do instead. The answer is pressed in the session's own terminal as the key you would have pressed.
+- When the session waits on you, its question sits above the composer as a numbered list, headed **Permission** or
+  **Question**. When one call asks several questions, the list shows the one its terminal is on. A permission shows the
+  whole prompt its screen shows, the command included; when splice could not read that prompt whole, a line under it
+  says to check the terminal first. Press the option or its number (`1` to `9`); an
+  option such as "Something else" opens a line to type what to do instead. The answer is pressed in the session's own
+  terminal as the key you would have pressed. When the session asks something else by then, or splice refuses the
+  answer, the line under the composer says **Not answered: <why>**, words you typed for it are put in the composer, and
+  the question can be answered again.
 - The steering row: **Message** (focuses the composer), **Redirect** (stops the turn, then sends the words you type in
   **Stop and tell it...**), **Continue on...** (the same session on another provider and model),
   **Switch account...** (another login of its command) and **Stop** (ends the current request and keeps the session).
@@ -207,12 +211,21 @@ terminal with Claude Code's own resume.
 **The composer on Sessions.** With a session open, the composer docks to the foot of the window, lined up with the
 conversation column, and a bar above the box reads **Replying to <session>** (or **Viewing ended** for an ended one)
 with the session's lamp and its project in the project's colour. A message goes to the open session (the line under the
-box reads **To <session> · <model> · <login>**). Type `@` to address a team (`@team-name` reaches every member) or another session. With nothing
-open and no `@`, the message goes to the splice manager (**To the manager · N live sessions**). Type `/` for **/stop**,
+box reads **To <session> · <model> · <login>**). Type `@` to address a team (`@team-name` reaches every member) or another session: choose it
+from the list, or type its whole name, spaces included. When two sessions share a name, choose from the list. When only
+some of the sessions a message names take it, the line under the box says which did not and why, and the words are not
+put back, so sending again never reaches the others twice. A message that opens with an `@` name no running session or team has is not sent; an `@` later in the text that names nobody is
+only words. With nothing open and no `@`, the message goes to the splice manager (**To the manager · N live sessions**). Type `/` for **/stop**,
 **/end**, **/continue**, **/switch**, **/rename**, **/team** and **/help**; each acts on the open session. `Enter` sends
 and `Shift+Enter` makes a new line. A message goes in as text through `POST /api/sessions/<id>/say`.
 
-The routes behind Sessions: `GET /api/sessions`, `/api/heads`, `/api/heads/<command>/turns/live`, `/api/teams`,
+**Rows from mods.** A [TypeScript mod](modes-and-extensions.md#typescript-mods) can add rows to the board, read from
+`GET /api/sessions?kind=all`. A mod row sits under the session it names, shows its title, status, progress, what it
+needs from you and its labels, and carries up to four buttons that call the mod's tools; a button may ask you first or
+accept a single-line or multiline reply. Sessions without a mod are drawn as before, and plain `GET /api/sessions` carries no mod rows.
+A row is the mod's own claim, shown for display; it does not vouch for the mod.
+
+The routes behind Sessions: `GET /api/sessions` (and `?kind=all` for mod rows), `/api/heads`, `/api/heads/<command>/turns/live`, `/api/teams`,
 `/api/perf/turns`, `/api/accounts`, `/api/sessions/history`, `/api/sessions/<id>/screen`, `/transcript` and `/live`; and
 for the acts `POST /api/sessions/<id>/say`, `/answer`, `/stop`, `/end`, `/continue`, `/relaunch`, `POST
 /api/heads/<command>/turns/<turn>/stop`, `POST /api/auth/<command>/switch`, and the team routes under
@@ -234,14 +247,15 @@ Providers), and the commands `claude`, `splice setup` and `splice desktop on`.
   reordered: drag the grip (**Drag to reorder**) or press `Alt+Up` and `Alt+Down`; the order is the one splice moves
   through them and is saved with `PUT /api/auth/<command>/order`. **Use now** on a ready or next lane pins that login
   (`POST /api/auth/<command>/switch`; the pin is kept in `account-pins.json` and survives restarts).
-- **The lane's menu (...)**: **Sign in** or **Use now**, **Inspect**, **Rename**, **Move to the top**, **Copy login**
-  and **Sign out**. Rename saves a name for the login (`PUT /api/accounts/names/<ref>`, or `PATCH
-  /api/auth/<command>/accounts/<label>`); Sign out removes the login (`DELETE /api/auth/<command>/accounts/<label>`)
-  on one press.
+- **The lane's menu (...)** and **Inspect** offer the actions available for that login. **Rename** saves a
+  display name (`PUT /api/accounts/names/<ref>`, or `PATCH /api/auth/<command>/accounts/<label>` with
+  `{"name":"..."}`). Enter or clicking away saves it; Escape cancels. A background refresh leaves your
+  draft alone. **Sign out** removes an owned login in one press. **Move to the top** reorders only
+  selectable pool members, not every place listed on screen.
 - **Inspect** (press a lane): the login, each limit window with its reset time, **Limit resets** (**Use one**, then a
   confirmation that says what it clears and that it cannot be undone, **Reset now** or **Cancel**; `GET` and `POST
   /api/auth/<command>/resets` and `/reset`), **Sessions on it**, **Moved onto it today**, and **Sign in**, **Use now**,
-  **Rename**, **Copy login**, **Sign out**.
+  **Rename**, **Copy login**, **Sign out** where supported.
 - **Sign-in.** **Add account** (or **Sign in** on a lane) opens a panel that walks the sign-in: **Open the sign-in
   page** (or **Open the code page** with the code shown), a **Paste the code** field and **Send code** where the
   provider shows a code to paste back, **Cancel**, and **Signed in as <name>** when it lands. If you close the
@@ -254,7 +268,7 @@ Providers), and the commands `claude`, `splice setup` and `splice desktop on`.
   and **Coming back** (every login in the order it becomes usable).
 - **Right rail.** The providers that are not Claude, each with its requests today, its logins and their limits, and
   any API key splice holds for it shown as **API key · <name>** with **key set** or **no key** (keys are added on
-  Providers, never typed here). A provider that signs in with a login has **Add login**. Each provider's **Desktop
+  Providers, never typed here). Multi-login providers have **Add login**. Each provider's **Desktop
   sessions** row shows the harness a Claude Desktop session on it runs on, with **Turn on** or **Turn off** or **Use
   <harness>** where the choice exists, and a link to **Desktop harnesses** on Settings.
 - **Composer.** Asks the splice manager (**Ask the manager anything. @ accounts, / commands**).
@@ -299,7 +313,8 @@ member's panel. **Dismiss** hides the card; dismissals are kept in this browser'
 
 Press a part to open its panel:
 
-- **A member**: a question waiting on it (answered here), its status, requests, output tokens and API value over 7 days,
+- **A member**: a question waiting on it, with the command a permission is for (answered here as on Sessions; a refused
+  answer says why, and words typed for it move to **Message**), its status, requests, output tokens and API value over 7 days,
   its last message, and settings that save at once: **Role** (Lead, Builder, Reviewer, Cases, Coordinator; naming
   another the lead hands the lead over), **Model** (applies to its next request), **Login**, **Instructions** (sent with
   every request it starts), a **Message** line, **Open in Sessions**, **Start** or **Stop**, and **Remove from team**.
@@ -317,36 +332,38 @@ Routes: `GET /api/teams`, `/api/sessions`, `/api/accounts`, `/api/projects`, `/a
 
 ### Providers
 
-Every command splice runs is a card, named by its command: provider, status (**Ready**, **N running**, **Stopped**,
-**Rate limited <time> ago**, **Payment required**, **Server not reachable**), requests over the last 7 days with a
-spark, the median response time, the failure rate and the value at API prices. At the top: **Requests**, **At API
-prices**, **Failure rate, 24 h** and **Median response time, 24 h**, with each provider's share of the requests. Local
-model servers sit apart under **Local models** with their URL and whether they answer.
+Every provider the gateway knows is a card: its name, how many of its models the gateway serves, its status, its requests
+over the last 7 days with a spark, their value at API prices, and the last 24 hours' median response time and failure
+rate. The status is **Ready**, **Needs sign-in**, **Not served**, **Could not start**, **Server not reachable**, or the
+plan window that is full (**Plan window full (5h)**). At the top: **Requests**, **At API prices**, **Failure rate, 24 h**
+and **Median response time, 24 h**, with each provider's share of the requests. Local model servers sit apart under
+**Local models** with their URL.
 
-Press a card for its panel, in this order:
+Press a card for its panel (`providers.html?provider=<key>` opens it), in this order:
 
-- **What it needs** (when something is wrong): **Not started**, **Signed out**, **No key**, **Credentials refused**,
-  **Command not found**, **Server not reachable**, with its fix (**Start**, **Sign in**, **Add key** or **Replace key**,
-  **Restore**, **Check again**).
-- **Default model** (new sessions start on it) and **Model mapping** (what `/model opus`, `sonnet`, `haiku` and `fable`
-  select).
-- **Response time, 24 h** per model (median and 95th percentile), **Last 24 h** and **Last 7 days** figures, and the
-  command's **Accounts** with **Open Accounts**.
-- **Send the claude command through splice** (On or Off) on the Claude card, where splice has a launcher for it, and
-  **Model server** (its URL and whether it answers) on a local one.
-- **Context window** per model, **System prompt** (**Append**, **Replace** or **Strip**), **Prices** (per 1M tokens:
-  input, output, cached input, saved as the command's own rate card), **Projects** (a system prompt of its own inside
-  one project) and **Where it goes** (the provider's address and the command's port, with its version, wire and
-  sign-in).
-- **Sign-in**, **Shares with Claude Code**, **Behaviours**, **Runs on this computer** and **Test request** (**Send
-  one**; it is billed like any request).
-- **Logs**: the command's own lines of splice's log, searchable and paged.
-- **Restart, stop or remove**: **Restart** (or **Start**), **Stop** and **Remove**, with a line saying how many running
-  requests each would cut. Changes that take effect on restart are gathered in the **Restart · N** float.
+- **What it needs**, when it is not signed in: **No key**, with a field and **Save key**, or **Signed out**, with
+  **Sign in**.
+- **Through the gateway**: how many of its models are served and their names, the state of its account, why it is not
+  ready when it is not, and **Open Gateway**.
+- **Left out of requests**, once a turn ran without a request field splice does not know: each field, how many turns since
+  splice started, and the setting that refuses such turns instead, with **Open Settings**.
+- **Accounts**: its logins with their plans, and **Open Accounts**.
+- **Send the claude command through splice** (On or Off) on a Claude provider, where splice has a launcher for `claude`.
+- **Last 24 h** (requests, failures with their commonest causes, time to first token, cache hit rate) and **Last 7 days**
+  (requests, rate limits, and the value at API prices or what was spent).
+- **Model server** (its URL and whether it answers) on a local one.
 
-Every `splice.toml` change here is one `PUT /api/topology` of the whole tree with only that change in it, so the file
-and the page never disagree; the default model goes through `PATCH /api/config?head=<command>`. A key is stored with
-`PUT /api/keys/<ENV_NAME>` and is never shown again ([Credential locations](providers-and-accounts.md#credential-locations)).
+A key is stored with `PUT /api/keys/<ENV_NAME>` and is never shown again
+([Credential locations](providers-and-accounts.md#credential-locations)).
+
+The panel does not change how a provider is configured. That is done here:
+
+| To change | Where |
+| --- | --- |
+| Which of its models are listed, and the model new sessions start on | The [Gateway](#gateway) page |
+| The model each Claude tier runs, the context window and the system prompt | `model_slots`, `context_window` and `system_prompt` under [`[providers.<key>]`](configuration-reference.md#providers-models-and-prices) |
+| One model's price or context window | `rates` and `context_window` on its [`[[providers.<key>.models]]`](configuration-reference.md#providers-models-and-prices) row |
+| A system prompt of its own inside one project | `[projects."<root>".heads.<key>]`; see [Standing system prompts](configuration-reference.md#standing-system-prompts) |
 
 **Add provider** (`providers.html?open=add`) lists the provider types splice can add, each with how it signs in (**Sign
 in**, **API key**, or **URL and model** for a local or custom server), then adds the command, signs in or stores the
@@ -359,7 +376,8 @@ The gateway is splice's door (`/door`), the one address terminal `claude` and Cl
 through ([door-and-launchers.md](door-and-launchers.md#how-the-door-works)). Open **Gateway** in the top bar, or
 `gateway.html`. The page chooses which models each provider advertises on the door's model list, which model new
 terminal and Desktop sessions start on, and the reasoning defaults. The eyebrow reads **N of M models served · K
-providers**, and the lamp reads **Serving**, **Loading** or **Not answering**. Until the daemon's providers are up,
+providers**, with how many could not start, and the lamp reads **Serving**, **No models served**, **Loading** or **Not
+answering**. Until the daemon's providers are up,
 every route answers 503 (`splice gateway: the door opens once the daemon's providers are up`) and the page says so.
 
 **The overview strip**, four figures:
@@ -367,15 +385,16 @@ every route answers 503 (`splice gateway: the door opens once the daemon's provi
 | Figure | What it shows |
 | --- | --- |
 | **Door endpoint** | The door's address with **Copy**, and the control port |
-| **Models served** | Served of discovered models, with **All discovered models**, **Latest per family (default)** when every provider is on Latest only, or **Filtered live on /door/v1/models** |
+| **Models served** | Served of discovered models, with **All discovered models**, **Latest per family (default)** when every provider is on Latest only with no model switched, or **Filtered live on /door/v1/models** |
 | **Terminal claude** | **Gateway door** or **Legacy head**, whichever `claude` runs on (a **Door** or **Head** pill), and its starting model |
-| **Claude Desktop** | **On** or **Off**; a pill for seatd (**seatd <version>** or **seatd missing**) and, when Desktop is **On**, one for the Code-tab wrapper (**Wrapper current**, **Wrapper partial**, **Other wrapper**, **Wrapper not installed**, **Wrapper unreadable**; hover it for the detail) |
+| **Claude Desktop** | **On** or **Off**; a pill for seatd (**seatd <version>** or **without seatd**; when Desktop is on, the card also lists the unavailable Code features) and, when Desktop is **On**, one for the Code-tab wrapper (**Wrapper current**, **Wrapper partial**, **Other wrapper**, **Wrapper not installed**, **Wrapper unreadable**; hover it for the detail) |
 
 **Subscription & provider models.** One card per provider: those the door serves, those only Claude Desktop runs, and
 those left out (signed out or otherwise unusable). A card shows the provider's colour, its name and key, how it signs
 in (**Claude login**, **API key**, **Subscription**, **Desktop only**), its state (**Ready**, **Plan window full (5h)**
 or **(7d)**, **Needs sign-in**), **N / M served** and the serving mode. A left-out provider lists no models, gives the
-reason, and offers **Open Accounts** when it needs a sign-in.
+reason, and offers **Open Accounts** when it needs a sign-in. A provider the gateway could not start reads **Could not
+start** with why; splice tries it again when it restarts.
 
 The serving mode is a three-way switch per provider:
 
@@ -383,29 +402,32 @@ The serving mode is a three-way switch per provider:
 | --- | --- | --- |
 | **Latest only** | `latest` (the default for every provider) | The newest version of each model family, plus every model you assigned to a tier slot (`model_slots`), the provider's `pinned_model`, and, on a provider that does not sign in with a login, every model you declared in `splice.toml` |
 | **All** | `all` | Every model discovered for the provider |
-| **Custom** | `custom` | Exactly the models you switched on |
+| **Off** | `none` | None of the provider's models |
 
 How the list is built from the providers' catalogs, and which model counts as the newest of a family, is in
 [door-and-launchers.md](door-and-launchers.md#one-model-list-and-tier-aliases).
 
-**Show models** opens a provider's model list and **Collapse** closes it; a provider on Custom, a provider with 12 models
+**Show models** opens a provider's model list and **Collapse** closes it; a provider with switched models, one with 12 models
 or fewer, and every provider while the filter holds text open on their own. Each model row shows its name, a **Latest**
 pill when Latest only would serve it, the id a client selects it by, its context window (`200k`, `1M`) and a switch.
-Pressing a model's switch serves or hides that one model and moves the provider to **Custom** with the rest as they
-were; picking **Custom** on the mode switch starts from the models served now.
+Pressing a model's switch serves or hides that one model and leaves the rest and the mode as they were, so a new model the
+provider brings out still joins the list. On a provider that is **Off**, switching one model on puts it on **Latest only**
+with its other models hidden. Changing to another mode clears the provider's switched models; pressing the mode it is
+already on does nothing.
 
 The toolbar above the cards:
 
 - **Filter models or providers...** matches a provider's name or key, or a model's name, id or selector.
 - **All**, **Served only**, **Hidden only** narrows the rows by whether each model is served.
+- **Refresh models** asks every provider for its model list again now.
 - **Reset all to Latest** puts every provider back on Latest only and clears every saved choice.
 - **Serve all models** puts every provider, including those only Desktop runs and those left out, on All.
 - **Preview /door/v1/models** opens the list as the door serves it now (each id and display name); **Close** or **Hide
   /door/v1/models** closes it.
 
 A change takes effect at once with no restart, and a note above the toolbar says what changed (for example **ChatGPT
-set to Custom**) or why it was not saved. The choices are kept in `gateway-models.json` in the state directory (`~/.splice/state/gateway-models.json`);
-a provider on Latest only has no entry. The same filter applies to Claude Desktop's list (`/desktop/v1/models`), and
+set to Off**) or why it was not saved. The choices are kept in `gateway-models.json` in the state directory (`~/.splice/state/gateway-models.json`);
+a provider on Latest only with no switched model has no entry. The same filter applies to Claude Desktop's list (`/desktop/v1/models`), and
 splice republishes Desktop's configuration after each change; Desktop reads it when it is reopened. Hiding a model
 only takes it off the list: a session or script already using it keeps working.
 
@@ -427,12 +449,13 @@ display** parts; a saved row says **applied live**, or **saved — takes effect 
 the panel, links open **Claude Desktop Policy** (`settings.html#desktop`), **Splice Mods** (`settings.html#modes`),
 **Accounts** and **Team Server Mode** (`server.html`).
 
-The page reads `GET /api/gateway` every five seconds. It writes through two routes, each answering the page's full
-state again:
+The page reads `GET /api/gateway` every five seconds. It writes through three routes, each answering the page's
+full state again:
 
 | Route | Body | What it does |
 | --- | --- | --- |
-| `PATCH /api/gateway/models` | `{"provider": "<key>", "mode": "latest"\|"all"\|"custom", "enabled_ids": [...]}` (the ids only with `custom`), or `{"providers": {"<key>": {"mode": ...}, ...}}`, or `{"preset": "latest"\|"all", "provider_keys": [...]}` | Sets the serving mode of one provider, several, or all (`preset` without `provider_keys` is every provider) |
+| `PATCH /api/gateway/models` | `{"provider": "<key>", "mode": "latest"\|"all"\|"none", "enabled_ids": [...], "disabled_ids": [...]}` (both lists optional: models added to `latest`, and models hidden from `latest` or `all`), or `{"providers": {"<key>": {"mode": ...}, ...}}`, or `{"preset": "latest"\|"all", "provider_keys": [...]}` | Sets the serving mode of one provider, several, or all (`preset` without `provider_keys` is every provider) |
+| `POST /api/gateway/refresh` | none | Asks every provider for its model list again and republishes the catalog |
 | `PATCH /api/gateway/defaults` | Any of `terminal_starting_model`, `desktop_starting_model` (a model or `null` for the default), `effort` (a word or `null`), `reasoning_summary`, `show_reasoning`, `replay_reasoning`, `mirror_reasoning` | Sets the starting models and the reasoning settings; the answer lists in `restart_required` the settings that wait for a restart |
 
 A body that is not a JSON object, a mode or field of the wrong type, an unknown default or a refused value answers 400
@@ -471,7 +494,8 @@ control beside the clock chooses **5 hours**, **7 days** or **30 days** (`?win=5
 opens with how it ended and when; for a failure, the provider's message or splice's cause; its title; one bar with
 **Sent to provider**, **Time to first token** and **Duration**; a token bar; and the facts that apply: **Input
 tokens**, **Cached** (with its share), **Cache written**, **Output tokens**, **API value** (**· on your plan** when a plan
-paid) and **Paid**, **Waited in line**, **Tokens** (**Counted on the next request** for a round splice cut), **Counts
+paid) and **Paid**, **Speed** (**Standard**, **Fast** or **Ultrafast**, with **asked for …** when it was served at
+another; only where the provider names one), **Waited in line**, **Tokens** (**Counted on the next request** for a round splice cut), **Counts
 earlier requests**, **Running when it arrived**, **Provider**, **Account**, **Session**, **Project**, **From** (Claude
 Desktop or Terminal), **Request size**, **Retries** and **Compaction**. Two buttons: **Show this session** and
 **Full request**.
@@ -559,7 +583,7 @@ reason `server mode is not running` when it was not.
   `<address>/<command>`) and **OpenAI-compatible SDK** (`OPENAI_BASE_URL` set to `<address>/<command>/v1`); see
   [team-server-mode.md](team-server-mode.md#the-laptop-side).
 - **Four counts**: **Live keys**, **Healthy upstreams**, **7d spend** (the total of the usage panel) and **Budgets
-  over**.
+  over**. A count whose read failed shows **—**, and its panel says what could not be read and why.
 - **Keys**: **Mint key** for a person's email, with an optional label and expiry (such as `90d`); the key is shown once
   as **New key (shown once)** with **Copy** and **Dismiss**. **Import key** switches the form to admitting a key issued
   elsewhere by its hash: email, prefix, SHA-256 hex (64 characters), and optional **Team** and **Device**, then
@@ -611,11 +635,11 @@ the **Restart · N** float counts what waits for a restart.
 
 | Part | What its panel holds | Address |
 | --- | --- | --- |
-| Sessions | **Default effort** (Low, Medium, High, Extra high, Max; `effort`) and **Thinking status line** (`progressLine`) | none |
+| Sessions | **Default effort** (Low, Medium, High, Extra high, Max; `effort`), **Thinking status line** (`progressLine`) and **Leave out unknown request fields** (`leaveOutUnknownFields`): off refuses a turn whose request carries a field splice does not know | `#sessions` |
 | Reasoning display | **Detail** (Full, Short, Auto, None; `summary`), **Show in** (Thinking block, Reply, Hidden; `showReasoning`) and **Reuse previous reasoning** (`replayReasoning`) | `settings.html#reasoning` |
 | Concurrent requests | One bar per command of today's peak against its limit; **Default limit** and a limit per command (`maxInflight`), **Queue size** (`maxQueued`), **Max request size** (`maxRequestBytes`) | `#gates` |
 | Stalled responses | This week's stalls and the four timeouts on one scale: **First response timeout**, **Stalled stream timeout**, **Request timeout** | `#stalls` |
-| Usage alerts | **Plan usage refresh** (Off or every 1 to 15 minutes), **Alert threshold** (`usageWarnPct`), **When a budget runs out** (**Alert only** or **Block requests**, `budgetDefaultAction`), **Send alerts to** (**Command** from `splice.toml`, **Desktop**, **Webhook**) with **Send test** | `#limits` or `#alerts` |
+| Usage alerts | **Plan usage refresh** (Off or every 1 to 15 minutes), **Alert threshold** (`usageWarnPct`), **When a budget runs out** (**Alert only** or **Block requests**, `budgetDefaultAction`), **Sessions stopped by a limit** (**Only list the rest**, **Wake** or **Off**, `sessionWake`), **Send alerts to** (**Command** from `splice.toml`, **Desktop**, **Webhook**) with **Send test** | `#limits` or `#alerts` |
 | MCP servers | **Server instances** (**Shared** or **Per session**), **Connected harnesses** (**Sync all detected**, **Sync**, **Resync**), **User MCP servers** (**Import all**, **Import**), **Stop idle servers after**, and the list of servers that cannot be shared | `#mcp` |
 | Splice Mods | A full-window list of every mode splice carries, with its tools and hooks, a switch for every session and a switch per command; see [The Splice Mods window](#the-splice-mods-window) | `#modes`, `#mods` or `#splice-mods` |
 | Claude Code Desktop Policy | Claude Desktop's policy keys, in the groups the daemon gives, each saved when picked, with **Reset** | `#desktop`, `#desktop-policy` or `#claude-code-desktop-policy` |
@@ -632,7 +656,7 @@ Some notes on how the parts behave:
 - A shorter retention asks first, saying what it deletes (**Deletes 12 MB · 340 requests**) and saves only on **Delete**.
 - Upgrade, rollback and **Restart now** ask first only when running requests would be cut; a daemon that hands over
   finishes answers in progress on its own. An upgrade shows its steps (**Checked**, **Waiting for compactions**,
-  **Restarting**, **Serving**).
+  **Restarting**, **Serving**). A failed or interrupted run instead shows when it started, the reason or last output, the current version and **Try again** or the specific decision requested. **Show output** expands the run log. The button keeps the requested upgrade version or rollback.
 - MCP servers: sharing and sync are described in [mcp-hub-and-sync.md](mcp-hub-and-sync.md#mcp-servers-in-settings).
 - Claude Code Desktop Policy and Desktop harnesses: the keys, their defaults and the harness choices are in
   [claude-desktop.md](claude-desktop.md#policy-session-import-and-profile-sync) and
@@ -731,10 +755,9 @@ The `ccd_session` mode ships on for door and head sessions (not Claude Desktop's
 out-of-scope follow-up, withdraw it, and mark chapter boundaries (`spawn_task`, `dismiss_task`, `mark_chapter`).
 Sessions shows them in the open session's right rail:
 
-- **Suggested tasks**: a card per pending task with its title and summary and three buttons. **Do it here** sends the
-  task's prompt to this session. **Dismiss** removes it. **Start** asks the daemon to open a new session on the prompt
-  in the task's folder (`POST /api/sessions/start`); this build mounts no such route, so **Start** releases the task
-  and says **Starting a new session is not mounted on this daemon — use "Do it here"**. Use **Do it here**.
+- **Suggested tasks**: a card per pending task with its title and summary and two buttons. **Do it here** sends the
+  task's prompt to this session. **Dismiss** removes it. A card whose press was cut off (the page closed before splice
+  answered) is offered again after a minute.
 - **Chapters**: the boundaries the model marked, newest last, each with how long ago; hover one for its summary.
 
 The routes are `GET /api/suggested-tasks` and `GET /api/chapters`, with `POST /api/suggested-tasks/<id>/claim` and
@@ -761,7 +784,8 @@ A project is a folder splice found: git repositories under the **Project folders
 is one), and any repository a session ran in. Sessions group their rows by project and worktree, and a session whose
 directory belongs to no project reads **No project**. Activity splits the window's requests by project under **Where it
 went**, **No project** among them, and pressing a project narrows **Latest requests** to it (`activity.html?project=<name>`).
-Providers' **Projects** row gives a command a system prompt of its own inside one project.
+To give a provider a system prompt of its own inside one project, see
+[Standing system prompts](configuration-reference.md#standing-system-prompts).
 
 **Compare models**, on Providers (`providers.html?open=compare`), sets up to three models side by side. Its rows are
 **Provider**, **Input, per 1M tokens**, **Output, per 1M tokens**, **Cached input, per 1M**, **Context window**,
@@ -774,8 +798,8 @@ through `POST /api/playground`, and **Answers** show side by side with their **T
 **Tokens out**, the best marked, and a failure first with its reason. The cost is at API rates: your declared rate card
 where you set one, else the vendor's published price. A send is a real request: it goes out on that command's own login,
 counts against its budget (a send over budget fails as **Over budget**, naming the spend and the limit), and leaves a row
-on Activity with no session and no project, which the answer's **Request** link opens. A model on a command that is not
-started, or that uses only Claude Code's own sign-in, reads **Can't send**.
+on Activity with no session and no project, which the answer's **Request** link opens. A model reads **Can't send** when
+its provider is not signed in, uses only Claude Code's own sign-in, or runs only in Claude Desktop.
 
 ## Plan usage in Claude Code
 
@@ -853,8 +877,8 @@ A team server's per-person budgets are separate; see [team-server-mode.md](team-
 
 A turn is priced with the first of these that exists:
 
-1. The rate card you declared for the model or the command in `splice.toml`. Providers, **Prices** writes it as the
-   command's own card, per model, input, output and cached input per 1M tokens.
+1. The [rate card](configuration-reference.md#providers-models-and-prices) you declared for the model or the command in
+   `splice.toml`.
 2. The price the provider's own model list publishes.
 3. splice's table of each vendor's published price.
 
@@ -904,12 +928,8 @@ The composer sits at the foot of Sessions and Accounts. It is always open.
 | Text box | `Enter` sends, `Shift+Enter` is a new line, `Ctrl+K` or `Cmd+K` focuses it from anywhere on the page |
 | `@` | Lists accounts on Accounts, or teams and sessions on Sessions; choosing one inserts its name |
 | `/` | Lists the page's commands: **/use**, **/move**, **/signin**, **/rename**, **/order**, **/limits** on Accounts, and **/stop**, **/end**, **/continue**, **/switch**, **/rename**, **/team**, **/help** on Sessions (only Sessions' commands act; Accounts' are words for the manager) |
-| Line under the box | Where the message goes (**To the manager**, or **To <session> · <model> · <login>**), and the result of a send for a moment (**Sent**, **Not sent: <why>**, **Stopped**) |
-| Send / Stop | The round button sends; while a send is in flight it becomes **Stop** |
-| Model and effort button | Opens a picker of the providers' models and **Low**, **Medium**, **High**, **Max** effort. It shows what the page considers current (the open session's model on Sessions) but does not change anything: splice sends only the message text, so change a session's model with **Continue on...** |
-| **Ask first** / **Act on its own** | A menu in the same kit; it does not change what the manager is allowed to do, which its permission settings below fix |
-| + and drop | Attach file chips to the box; this page sends the text only |
-| Mic | Toggles a **Listening** note; no dictation is wired to it |
+| Line under the box | Where the message goes (**To the manager**, or **To <session> · <model> · <login>**), and the result of a send for a moment (**Sent**, **Sent to 1 of 2 sessions. Not sent to <name>: <why>**, **Not sent: <why>**, **Stopped**) |
+| Send / Stop | The round button sends; while a send is in flight it becomes **Stop**. A message nobody took comes back to the box |
 
 ### Its files and its fence
 

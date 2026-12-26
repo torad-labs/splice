@@ -7,9 +7,9 @@
 // which answer to MuseMintHolds; it only spaces the poll's own mints and says what the last one found.
 package splice.provider.muse
 
-import splice.core.auth.CredentialFileIdentity
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.storage.auth.CredentialFileIdentity
 import java.time.Duration
 
 /** Doublings of [DEFAULT_RATE_HOLD_MS] before the wait reaches [MAX_MINT_HOLD_MS]: 1, 2, 4 ... 64 minutes, capped. */

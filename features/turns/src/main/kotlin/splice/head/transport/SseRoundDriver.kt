@@ -38,6 +38,7 @@ internal class SseRoundDriver(
         self: CoroutineScope,
         turnJob: Job,
     ): RoundResult {
+        sink.roundBegins()
         // Per-ROUND baselines (code-review 2026-07-24): drive.perf is one cumulative TurnPerf
         // shared across re-anchor rounds — the global FIRST_FRAME mark and EVENTS_IN counter go
         // permanently stale after round 1, which (a) denied continuation rounds the safe
@@ -80,22 +81,18 @@ internal class SseRoundDriver(
 
     /**
      * V4-67: a connection-class tear that ESCAPED this round, turned into the round's OUTCOME so
-     * the re-anchor loop gets its chance — or null, meaning "let it escape exactly as it does
-     * today".
+     * the turn ends as the torn stream it was, on the round controller's own ask of the turn's one
+     * ledger — or null, meaning "let it escape as it came".
      *
      * MEASURED, not inferred. The row that opened this said a post-content tear escapes; it does
      * not. Every translator's collect catches IOException and reports the round as a truncation
      * WITH its partial (PassthroughStreamTranslator: `stream ended without a terminal event`), so
      * V4-41's salvage already covers the tear that happens once text is flowing — driven end to
-     * end by MidStreamTearContinuesTest against unmodified code before this method existed. What
-     * has NO retry at all is the tear BEFORE the first content frame: TearAwareEvents records it
-     * as a [StreamTornBeforeClient] ending so no translator catch can see it, and then the G5
-     * interlock declines to re-issue unless the cause is in its six-name transport allowlist. A
-     * torn chunk stream is not in that set, so the round is handed back with
-     * `deadlineHit = streamHandedOff` and the turn dies at attempts=1 with every budget unspent.
-     * That is the operator's own 2026-09-16 turn (claude-deepseek session 4b09e038: frames_out=3,
-     * content_frames_out=1 — which is the error frame itself — attempts=1, and no reissue or
-     * transport notice anywhere in the journal).
+     * end by MidStreamTearContinuesTest against unmodified code before this method existed. The
+     * tear BEFORE the first content frame is the post's: TearAwareEvents records it as torn so no
+     * translator catch can see it, and the post asks RetryEngine for every one of them, whatever
+     * its class (RetrySteps.torn). A tear arrives here only once those fresh re-sends are spent,
+     * and this method only words it.
      *
      * THE TWO GATES ARE THE SAFETY ARGUMENT, and they are the reason this cannot make anything
      * worse:
@@ -104,9 +101,8 @@ internal class SseRoundDriver(
      *    offer is the empty partial both controllers turn into a VERBATIM whole-stream restart —
      *    which duplicates nothing only while the client has been shown nothing. Once content is on
      *    the wire the honest escape is the right answer and the ending is handed back untouched.
-     *  - BYTES READ THIS ROUND. A failure with no upstream body bytes never got a stream at all;
-     *    it belongs to the connect phase, which has just spent its own four attempts on it.
-     *    Converting that one would hand a dead upstream the re-anchor budget on top.
+     *  - BYTES READ THIS ROUND. A failure with no upstream body bytes has no stream to word: it is
+     *    the post's own, which has spent its budget for it, and it goes back as the ending it is.
      *
      * NEVER BELOW STATUS QUO holds by construction: this only produces a Failure, and a Failure
      * with no controller, no budget or a declining controller is finished as the honest error the

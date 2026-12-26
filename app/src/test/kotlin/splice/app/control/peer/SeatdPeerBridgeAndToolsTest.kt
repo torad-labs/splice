@@ -28,24 +28,28 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.api.ControlAudit
 import splice.app.control.mount.ControlGuard
-import splice.app.peer.PeerMailbox
-import splice.app.peer.owner.PeerOwnerRetirement
 import splice.core.config.Knob
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.failure.HeadVoice
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.head.admission.AdmissionErrorBody
 import splice.http.ingress.HeapIngress
-import splice.sessions.peer.DeliveryStatus
-import splice.sessions.peer.PeerLabel
-import splice.sessions.peer.PeerOutbox
-import splice.sessions.peer.PeerSender
-import splice.sessions.peer.SendOutcome
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.DeliveryStatus
+import splice.sessions.peer.store.PeerLabel
+import splice.sessions.peer.store.PeerOutbox
+import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerRequest
+import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.PeerStore
+import splice.sessions.peer.store.SendOutcome
+import splice.sessions.peercontrol.PEER_MCP_ENDPOINT
+import splice.sessions.peercontrol.PeerParts
+import splice.sessions.peercontrol.PeerServiceSource
+import splice.sessions.peercontrol.PeerServices
+import splice.sessions.peercontrol.SeatdCommandRunner
+import splice.sessions.peercontrol.SeatdExecResult
+import splice.sessions.peercontrol.SeatdPeerBridge
+import splice.sessions.peerhost.PeerMailbox
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionClient
 import splice.sessions.registry.SessionListing
@@ -54,6 +58,9 @@ import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRoute
 import splice.sessions.registry.SessionSource
 import splice.sessions.registry.SessionStatus
+import splice.sessions.testing.PeerRetirementFixture
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.upstream.memory.JvmHeap
 import java.nio.file.Files
 import java.nio.file.Path
@@ -261,7 +268,7 @@ class SeatdPeerBridgeAndToolsTest {
     }
 
     @Test
-    fun `PeerOwnerRetirement retires dead seats when seatd is reachable and keeps them when unreachable`(
+    fun `PeerRetirementFixture retires dead seats when seatd is reachable and keeps them when unreachable`(
         @TempDir dir: Path,
     ) = runBlocking {
         val store = PeerStore(dir)
@@ -270,13 +277,13 @@ class SeatdPeerBridgeAndToolsTest {
             emptySet(),
         )
         val downBridge = SeatdPeerBridge(FakeSeatdRunner { SeatdExecResult(4, "", "daemon unreachable") })
-        assertTrue(PeerOwnerRetirement(store, log, downBridge).sweep().isEmpty())
+        assertTrue(PeerRetirementFixture(store, log, downBridge).sweep().isEmpty())
         assertNotNull(store.get("seat-bound"), "unreachable seatd must not revoke live registrations")
 
         val emptyBridge = SeatdPeerBridge(
             FakeSeatdRunner { SeatdExecResult(0, """{"ok":true,"command":"list","result":{"seats":[]}}""", "") },
         )
-        assertEquals(listOf("seat-bound"), PeerOwnerRetirement(store, log, emptyBridge).sweep())
+        assertEquals(listOf("seat-bound"), PeerRetirementFixture(store, log, emptyBridge).sweep())
         assertNull(store.get("seat-bound"))
     }
 

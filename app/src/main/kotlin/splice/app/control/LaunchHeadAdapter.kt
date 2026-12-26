@@ -5,12 +5,12 @@ package splice.app.control
 
 import splice.app.control.api.ControlAudit
 import splice.app.control.api.HeadResolver
-import splice.core.retired.CommandRetirements
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.launch.LaunchAudit
 import splice.launch.LaunchHead
 import splice.launch.LaunchHeads
+import splice.storage.retired.CommandRetirements
 import java.nio.file.Path
 
 internal object LaunchHeadAdapter {

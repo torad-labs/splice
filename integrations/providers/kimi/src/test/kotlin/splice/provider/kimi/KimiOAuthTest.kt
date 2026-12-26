@@ -4,11 +4,10 @@
 // A constant drift here is a test failure, not a silent broken login.
 package splice.provider.kimi
 
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -135,8 +134,7 @@ class KimiOAuthTest {
     fun `token response maps to the flat kimi-cli auth file field-for-field`() {
         val body =
             """{"access_token":"at","refresh_token":"rt","expires_in":3600,"scope":"coding","token_type":"Bearer"}"""
-        val obj =
-            Json.parseToJsonElement(oauth.kimiAuthJsonFromTokenResponse(body, nowMs = 5000L).toString()).jsonObject
+        val obj = oauth.kimiAuthJson(requireNotNull(oauth.parseKimiTokens(body)), nowMs = 5000L)
         assertEquals("at", obj["access_token"]?.jsonPrimitive?.content)
         assertEquals("rt", obj["refresh_token"]?.jsonPrimitive?.content)
         assertEquals("3605", obj["expires_at"]?.jsonPrimitive?.content) // 5000/1000 + 3600
@@ -153,8 +151,7 @@ class KimiOAuthTest {
     fun `an absurd expires_in cannot persist an expires_at in the past`() {
         val absurd = Long.MAX_VALUE - 1
         val body = """{"access_token":"at","refresh_token":"rt","expires_in":$absurd}"""
-        val written = oauth.kimiAuthJsonFromTokenResponse(body, nowMs = 5000L)
-        val obj = Json.parseToJsonElement(written.toString()).jsonObject
+        val obj = oauth.kimiAuthJson(requireNotNull(oauth.parseKimiTokens(body)), nowMs = 5000L)
         val expiresAt = obj["expires_at"]!!.jsonPrimitive.content.toLong()
         assertTrue(expiresAt > 5L, "a wrapped expires_at reads as already-expired forever: got $expiresAt")
         assertEquals(
@@ -167,25 +164,31 @@ class KimiOAuthTest {
     @Test
     fun `scope defaults empty and token_type defaults Bearer when absent`() {
         val body = """{"access_token":"at","refresh_token":"rt","expires_in":100}"""
-        val obj = Json.parseToJsonElement(oauth.kimiAuthJsonFromTokenResponse(body, nowMs = 0L).toString()).jsonObject
+        val obj = oauth.kimiAuthJson(requireNotNull(oauth.parseKimiTokens(body)), nowMs = 0L)
         assertEquals("", obj["scope"]?.jsonPrimitive?.content)
         assertEquals("Bearer", obj["token_type"]?.jsonPrimitive?.content)
     }
 
     @Test
-    fun `token response missing refresh_token is a hard error (rotation is mandatory)`() {
-        assertThrows(IllegalStateException::class.java) {
-            oauth.kimiAuthJsonFromTokenResponse("""{"access_token":"at","expires_in":3600}""", nowMs = 0L)
-        }
+    fun `neither login nor refresh can use a partial rotation`() {
+        assertNull(oauth.parseKimiTokens("""{"access_token":"at","refresh_token":null,"expires_in":3600}"""))
+        assertNull(oauth.parseKimiTokens("""{"access_token":"at","refresh_token":"rt","expires_in":"invalid"}"""))
+        assertNull(oauth.parseKimiTokens("[]"))
     }
 
     @Test
-    fun `token response missing access_token or expires_in is a hard error`() {
-        assertThrows(IllegalStateException::class.java) {
-            oauth.kimiAuthJsonFromTokenResponse("""{"refresh_token":"rt","expires_in":3600}""", nowMs = 0L)
-        }
-        assertThrows(IllegalStateException::class.java) {
-            oauth.kimiAuthJsonFromTokenResponse("""{"access_token":"at","refresh_token":"rt"}""", nowMs = 0L)
+    fun `the throwing credential API still identifies the missing field`() {
+        val incomplete = mapOf(
+            "access_token" to """{"refresh_token":"rt","expires_in":3600}""",
+            "refresh_token" to """{"access_token":"at","expires_in":3600}""",
+            "expires_in" to """{"access_token":"at","refresh_token":"rt"}""",
+        )
+        for ((field, body) in incomplete) {
+            assertNull(oauth.parseKimiTokens(body))
+            val failure = assertThrows(IllegalStateException::class.java) {
+                oauth.kimiAuthJsonFromTokenResponse(body, nowMs = 0L)
+            }
+            assertEquals("kimi token response missing $field", failure.message)
         }
     }
 

@@ -2,11 +2,17 @@
 package splice.provider.muse
 
 import kotlinx.serialization.json.JsonObject
+import splice.core.topology.AuthKind
 import splice.core.util.JsonScalars
 import splice.upstream.credentials.CredentialShape
+import splice.upstream.credentials.CredentialShapeProvider
 import splice.upstream.credentials.CredentialTokens
 
-public class MuseCredentialShape : CredentialShape {
+internal class MuseCredentialShape : CredentialShape, CredentialShapeProvider {
+    override val kind: String = AuthKind.MuseOAuth.wire
+
+    override fun shape(): CredentialShape = this
+
     override fun material(root: JsonObject): CredentialTokens = CredentialTokens(
         access = JsonScalars.str(root, "access_token"),
         refresh = null,

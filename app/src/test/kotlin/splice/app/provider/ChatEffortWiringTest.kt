@@ -5,17 +5,16 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicParse
 import splice.core.turn.WatchdogBudget
-import splice.provider.openai.ApiKeyAuthProvider
-import splice.provider.openai.OpenAiChatProvider
+import splice.dialect.chat.OpenAiChatProvider
 import splice.topology.TopologyLoader
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
+import splice.upstream.credentials.ApiKeyAuthProvider
 import kotlin.time.Duration.Companion.seconds
 
 class ChatEffortWiringTest {
@@ -153,7 +152,7 @@ class ChatEffortWiringTest {
         )) {
             val vocabulary = "[providers.glml53.quirks.chat_effort_vocabulary]\ndefault = \"max\"\n" +
                 "[providers.glml53.quirks.chat_effort_vocabulary.levels]\n$levels\n"
-            assertThrows<IllegalArgumentException> { providerFromToml(baseToml + vocabulary) }
+            assertEquals(setOf("glml53"), TopologyLoader.parse(baseToml + vocabulary).offProviders.keys, levels)
         }
     }
 
@@ -179,6 +178,18 @@ class ChatEffortWiringTest {
         assertFalse(built.requestBody.containsKey("reasoning_effort"))
         assertFalse(built.requestBody.containsKey("reasoning"))
         assertEquals("low", built.meta.reasoning.effort)
+    }
+
+    // Goal: a Chat vendor that refuses temperature and top_p can be served. Only passthrough heads read the setting.
+    @Test
+    fun `strip_sampling_params keeps temperature and top_p off the wire of the head that sets it`() {
+        val sampled = body("\"temperature\":0,\"top_p\":0.8")
+        val sampling = listOf("temperature", "top_p")
+        val kept = providerFromToml(baseToml).buildTurn(sampled, false, null).requestBody
+        assertEquals(sampling, sampling.filter(kept::containsKey))
+        val strip = "[providers.glml53.quirks]\nstrip_sampling_params = true\n"
+        val stripped = providerFromToml(baseToml + strip).buildTurn(sampled, false, null).requestBody
+        assertEquals(emptyList<String>(), sampling.filter(stripped::containsKey))
     }
 
     private fun assertEffort(

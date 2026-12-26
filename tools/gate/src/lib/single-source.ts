@@ -6,7 +6,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { astGrepBin } from "./astgrep.ts";
+import { astGrepBin, SCAN_THREADS } from "./astgrep.ts";
 import { readRules, readSgConfig } from "./rules.ts";
 
 const UTIL = "single-source-declaration";
@@ -34,7 +34,7 @@ interface Hit {
 export type MirrorDefinitionHit = Hit;
 
 export const MIRROR_DEFINITION_RULE = "kt-l2-single-mirror-definition";
-export const CANONICAL_MIRROR_FILE = "features/turns/src/main/kotlin/splice/head/reasoning/Mirror.kt";
+export const CANONICAL_MIRROR_FILE = "features/turns/src/main/kotlin/splice/head/Mirror.kt";
 
 function declarationsOf(repoRoot: string, ruleDoc: Node, utilDoc: Node): Hit[] {
   const dir = mkdtempSync(join(tmpdir(), "gate-single-source-"));
@@ -42,7 +42,7 @@ function declarationsOf(repoRoot: string, ruleDoc: Node, utilDoc: Node): Hit[] {
     const file = join(dir, "declarations.yml");
     const variant = { ...ruleDoc, rule: declarationsOnly(ruleDoc.rule), utils: { [UTIL]: utilDoc.rule } };
     writeFileSync(file, Bun.YAML.stringify(variant, null, 2));
-    const proc = Bun.spawnSync([astGrepBin(repoRoot), "scan", "--rule", file, "--json=compact", "."], {
+    const proc = Bun.spawnSync([astGrepBin(repoRoot), "scan", ...SCAN_THREADS, "--rule", file, "--json=compact", "."], {
       cwd: repoRoot,
       stdout: "pipe",
       stderr: "pipe",
@@ -101,7 +101,7 @@ function scanMirrorDefinitions(
     const file = join(dir, "definitions.yml");
     writeFileSync(file, Bun.YAML.stringify(declarationRule, null, 2));
     const proc = Bun.spawnSync(
-      [astGrepBin(repoRoot), "scan", "--rule", file, "--json=compact", ...targets],
+      [astGrepBin(repoRoot), "scan", ...SCAN_THREADS, "--rule", file, "--json=compact", ...targets],
       { cwd, stdout: "pipe", stderr: "pipe" },
     );
     if (proc.exitCode !== 0 && proc.exitCode !== 1) {

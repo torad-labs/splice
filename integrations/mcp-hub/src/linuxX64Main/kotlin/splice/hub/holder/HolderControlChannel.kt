@@ -16,8 +16,9 @@ import platform.posix.POLLOUT
 import platform.posix.SOL_SOCKET
 import platform.posix.close
 import platform.posix.getsockopt
-import splice.hub.front.Clock
 import splice.hub.io.Bytes
+import splice.hub.io.Clock
+import splice.hub.io.Fd
 
 /** Control is tentative until both sockets present the same generation-bound claim from the same Linux peer. */
 internal class HolderControlChannel(

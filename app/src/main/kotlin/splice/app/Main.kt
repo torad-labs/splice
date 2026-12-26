@@ -10,6 +10,7 @@ import splice.app.control.NextDaemon
 import splice.app.daemon.BootRead
 import splice.app.daemon.BootWarnings
 import splice.app.daemon.ContainerWorker
+import splice.app.daemon.DaemonJvmLogs
 import splice.app.daemon.DaemonLock
 import splice.app.daemon.DaemonLockWait
 import splice.app.daemon.HeapFlags
@@ -17,25 +18,26 @@ import splice.app.daemon.Launcher
 import splice.app.daemon.LockOutcome
 import splice.app.daemon.SOCKET_WORKER_COMMAND
 import splice.app.daemon.Succession
-import splice.app.diagnostics.CODE_MODE_PARITY_COMMAND
-import splice.app.diagnostics.CodeModeParityProbe
-import splice.app.manager.ManagerHome
-import splice.app.peer.PEER_HOST_COMMAND
-import splice.app.peer.PeerHostRun
 import splice.client.wrap.WrapGuard
-import splice.client.wrap.WrappedHead
-import splice.core.config.InstallPaths
-import splice.core.config.StatePaths
-import splice.core.config.UserHome
+import splice.client.wrap.WrapProfile
 import splice.core.terminal.TerminalOutput
 import splice.core.util.DaemonLog
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.core.util.ProcessEnv
+import splice.core.util.TopologyRefusal
 import splice.launch.install.InstallShim
+import splice.lifecycle.manager.ManagerHome
 import splice.lifecycle.restart.ShutdownDaemon
 import splice.lifecycle.start.BOOT_LOG_FLAG
+import splice.sessions.peerhost.PEER_HOST_COMMAND
+import splice.sessions.peerhost.PeerHostRun
+import splice.storage.config.InstallPaths
+import splice.storage.config.StatePaths
+import splice.storage.io.AsyncFileIo
 import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.Security
@@ -73,19 +75,22 @@ public suspend fun main(args: Array<String>) {
     // any engine exists. One property covers every embeddedServer in the process, head engines AND
     // ControlServer's, which is why this is a process-wide line and not a per-engine flag.
     when (args.firstOrNull()) {
-        CODE_MODE_PARITY_COMMAND -> CodeModeParityProbe.run(args.drop(1).toTypedArray())
         // `splice` typed alone on a terminal is a person asking what it does, and the CLI answers with its start
         // screen. With no terminal the bare run stays the daemon's, for a unit or script that never spelled `daemon`.
         null -> BareSplice().run(args)
         "daemon" -> DaemonProcess(args.toList()).runDaemon()
         SOCKET_WORKER_COMMAND -> DaemonProcess(container = ContainerWorker(EnvReader(System::getenv))).runDaemon()
         PEER_HOST_COMMAND -> exitProcess(PeerHostRun(args.drop(1)).run())
-        "start" -> LifecycleWiring.startThroughUnit()?.let(::exitProcess) ?: DaemonProcess(args.toList()).runDaemon()
+        "start" -> BareSplice().start(args)
         else -> exitProcess(splice.app.cli.Cli().runCli(args))
     }
 }
 
 private class BareSplice {
+    suspend fun start(args: Array<String>) {
+        LifecycleWiring.startThroughUnit()?.let(::exitProcess) ?: DaemonProcess(args.toList()).runDaemon()
+    }
+
     suspend fun run(args: Array<String>) {
         if (System.console() == null) DaemonProcess().runDaemon() else exitProcess(splice.app.cli.Cli().runCli(args))
     }
@@ -110,29 +115,49 @@ internal class DaemonProcess(
         // daemon.start). Both cold-start paths used to launch the JVM with output discarded, so a
         // pre-logger stack trace died in /dev/null and the operator saw only "failed version
         // handshake (got <none>)".
-        if (container == null) Thread.setDefaultUncaughtExceptionHandler(bootFailureHandler(StatePaths()))
+        if (container == null) {
+            Thread.setDefaultUncaughtExceptionHandler(bootFailureHandler(StatePaths()) { exitProcess(it) })
+        }
         val start = prepare()
         val lock = DaemonLock(start.statePaths.daemonLockFile)
-        val controlPort = splice.app.cli.AdminSupport.controlPort(start.loaded.topology)
-        val inherited = container?.preflight(start, controlPort)
+        val controlPort = TopologyStatePaths(start.statePaths.envReader)
+            .controlPort(start.loaded.topology, start.statePaths)
+        // FAIL-CLOSED: a socket manager's hand-off is read and checked BEFORE anything binds, and before the running
+        // daemon is asked to hand over, so a start that refuses its sockets leaves that daemon serving.
+        val handoff = container?.preflight(start, controlPort) ?: handedOver(start, controlPort)
         val lockWait = DaemonLockWait()
         val lost = LostLock(controlPort, lockWait.windowMs())
         val err = TerminalOutput(System.err::println)
         // #523: a daemon the launcher started beside a running one asks it to hand over, then waits for the lock.
         val succession = Succession(EnvReader(System::getenv), lockWait, err, container)
         // #525: what this start can make without the lock is begun before the wait for it, not after.
-        if (container == null) boundary.beginAheadOfLock()
+        if (container == null) boundary.beginAheadOfLock(start.statePaths.stateDir)
         if (lockLost(start, succession.acquire(lock, controlPort), lost, err)) return
         lock.use {
             if (container != null) {
                 container.requireTransfer()
-                boundary.beginAheadOfLock()
+                boundary.beginAheadOfLock(start.statePaths.stateDir)
             }
-            serveOwned(start, inherited, lock, controlPort)
+            serveOwned(start, handoff, lock, controlPort)
         }
     }
 
-    private suspend fun serveOwned(start: StartState, inherited: Handoff?, lock: DaemonLock, controlPort: Int) {
+    /** What the socket manager handed this start. One that cannot be trusted ends it with every reason at once, in
+     *  daemon.log and on stderr, the way a config finding does. */
+    private fun handedOver(start: StartState, controlPort: Int): Handoff.Accepted {
+        val handoff = SocketHandoff(EnvReader(System::getenv)).resolve(start.loaded.topology, controlPort)
+        return when (handoff) {
+            is Handoff.Accepted -> handoff
+            is Handoff.Refused -> {
+                val log = persistentLogger(start.statePaths.logsDir)
+                log("[daemon] socket activation refused; nothing was bound:\n${handoff.listed()}\n")
+                AsyncFileIo.drain()
+                exitProcess(DAEMON_REFUSED_EXIT)
+            }
+        }
+    }
+
+    private suspend fun serveOwned(start: StartState, handoff: Handoff.Accepted, lock: DaemonLock, controlPort: Int) {
         val topology = start.loaded.topology
         val statePaths = start.statePaths
         if (container != null) Thread.setDefaultUncaughtExceptionHandler(bootFailureHandler(statePaths))
@@ -143,12 +168,14 @@ internal class DaemonProcess(
         DaemonLog.install(log)
         // The launcher's heap flags, set here too, so a daemon started without splice-launch returns its heap the same way.
         HeapFlags(log).apply()
+        // Where the heap dump and the GC log go is the state this daemon resolved, not something the launcher guessed.
+        DaemonJvmLogs(log).apply(statePaths)
         // #525: the moves in flight are cleared once this process holds the lock. Until Nov 12, 2026 the sweep ran
         // before it, so a start that waits for a running daemon to hand over, or loses to one, deleted the records
         // of moves that daemon was still carrying out.
         val permissions = if (container != null) activateFiles(start) else start.ownerOnlyLines
         (permissions + boundary.clearMovesInFlight(statePaths)).forEach { log(it) }
-        BootWarnings(log).say(start.loaded.warnings, statePaths)
+        BootWarnings(log).say(start.loaded, statePaths)
         start.boot.modes.log(log)
         // Oct 15: the splice manager's folder, refreshed from this release, because auto-update never reruns init. Best
         // effort: a failure is logged and never refuses boot.
@@ -156,9 +183,6 @@ internal class DaemonProcess(
         val shutdownSignal = CompletableDeferred<Unit>()
         val retireSignal = CompletableDeferred<Unit>()
         InstallShim().shimStalenessWarning(EnvReader(System::getenv))?.let { log("$it\n") }
-        // FAIL-CLOSED: a socket manager's hand-off is read and checked BEFORE anything binds, and a hand-off that
-        // cannot be trusted refuses boot with every reason at once, the way a config finding does.
-        val handoff = inherited ?: SocketHandoff(EnvReader(System::getenv)).resolve(topology, controlPort)
         val serving = handoff.serving(log)
         val daemon = Daemon(
             topology,
@@ -169,16 +193,18 @@ internal class DaemonProcess(
             // splice.toml is visible to the shim, doctor, and the dashboard.
             topologyDigest = start.loaded.digest,
             topologyPath = start.topologyPath,
-        ).also {
-            it.adopted = serving
-            // The one catalog of the modes this jar carries, read before boot checked them (modes/README.md).
-            it.modeBoot = start.boot.modes
-            it.handOver = handOver(retireSignal)
-        }
+            startup = DaemonStartup(
+                serving,
+                handOver(retireSignal),
+                start.boot.modes,
+                declared = start.loaded.declared,
+            ),
+        )
 
         // V4-445: keeps a wrapped plain `claude` wrapped across Claude Code's own updates. Production only: it
         // watches the real ~/.local/bin, which a test daemon must never do.
-        WrapGuard(WrappedHead(UserHome.dir()), InstallPaths().binDir, log).use { guard ->
+        val install = InstallPaths(envReader = statePaths.envReader)
+        WrapGuard(WrapProfile(statePaths).head(install), install.binDir, log).use { guard ->
             guard.start()
             if (container != null) containerStart = ContainerStart(statePaths, controlPort)
             DaemonRun(this, boundary, container = container).serve(daemon, lock, shutdownSignal, retireSignal)
@@ -187,8 +213,7 @@ internal class DaemonProcess(
 
     private fun activateFiles(start: StartState): List<String> {
         val permissions = secureStateDirs(start.statePaths) + secureConfig(start.topologyPath)
-        start.boot.modes.persist()
-        return permissions
+        return permissions + start.boot.modes.persist()
     }
 
     /** V4-74: THE DAEMON'S ORDERED STOP IS THE ONLY SHUTDOWN OWNER, and this is where that is armed.
@@ -273,8 +298,21 @@ internal class DaemonProcess(
     @Volatile
     private var booting = true
 
-    internal fun bootFailureHandler(statePaths: StatePaths): Thread.UncaughtExceptionHandler =
-        boundary.bootFailureHandler(statePaths)
+    /** Reports an uncaught failure. One that says splice.toml cannot serve, or that [config] is there and cannot be
+     *  read, ends the start through [refused], so the launcher can tell a file to fix from a release that crashes. */
+    internal fun bootFailureHandler(
+        statePaths: StatePaths,
+        config: Path = TopologyLoader.configPath(),
+        refused: HaltJvm = HaltJvm {},
+    ): Thread.UncaughtExceptionHandler {
+        val report = boundary.bootFailureHandler(statePaths)
+        return Thread.UncaughtExceptionHandler { thread, failure ->
+            report.uncaughtException(thread, failure)
+            val unread = failure is FileSystemException && failure.file == config.toString()
+            val refusal = failure is TopologyRefusal || unread
+            if (refusal && booting) refused(DAEMON_REFUSED_EXIT)
+        }
+    }
 
     /** Whether the start lost the lock to another process; when it did, why it exits goes to [err], then
      *  what [start] made owner-only before the lock. V4-284: those lines waited for the logger, which
@@ -296,16 +334,16 @@ internal class DaemonProcess(
     /** The start up to its lock (V4-280: split out of [runDaemon] so a test drives the steps the start
      *  itself runs; a start that dropped a secure call used to pass every test). [env] is the process's
      *  environment, a test's own map under test. */
-    internal fun prepare(env: EnvReader = EnvReader(System::getenv)): StartState {
+    internal fun prepare(env: EnvReader = ProcessEnv): StartState {
         // The topology is read BEFORE the lock so a loser can health-check the winner's control
         // port (DaemonLockWait): reading is what the winner does next anyway, and a materialized
         // example is idempotent between the two.
         val topologyPath = TopologyLoader.configPath(env)
         if (container != null) require(Files.isRegularFile(topologyPath)) { "container worker requires splice.toml" }
-        // v0.4.0 section 10: what a local runtime that is up refuses is a finding beside the file's own.
+        // v0.4.0 section 10: what a local runtime that is up refuses is a warning beside the file's own.
         // Failure-handling slice 4: so is a retired knob splice's environment or its saved settings still set.
-        // The modes the jar carries are read once, here: a broken one, or a `[modes.<name>]` table naming none, is a
-        // finding beside the file's own (modes/README.md), and the daemon keeps this one reading for its life.
+        // The modes the jar carries are read once, here: a broken one is off, a `[modes.<name>]` table naming none is
+        // left out (modes/README.md), and the daemon keeps this one reading for its life.
         val boot = BootRead(env)
         val loaded = TopologyLoader.loadForBoot(topologyPath, boot.runtimes(), boot.beside())
         // V4-109: [daemon].state_dir is HONOURED from here on. It could not be applied before this
@@ -373,6 +411,6 @@ internal const val HALT_DRAIN_MS = 1_000L
 // so systemd and anything else reading the status can tell a forced halt from a stop that finished.
 internal const val STOP_OVERRAN_EXIT_CODE = 70
 
-// One rolled generation at 64MB caps daemon.log disk at ~128MB — plenty of tail history, bounded.
-// Held here so DaemonProcess.persistentLogger keeps the same default the tests pass past.
-private const val MAX_LOG_BYTES = 64L * 1024 * 1024
+// The exit status of a start that refused its splice.toml or the sockets it was handed (EX_CONFIG in sysexits.h). The
+// launcher reads it (SD_REFUSED in splice-launch): the release is not at fault, so it counts as no crash of it.
+internal const val DAEMON_REFUSED_EXIT = 78

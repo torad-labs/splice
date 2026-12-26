@@ -33,18 +33,11 @@ import splice.app.control.ControlAuth
 import splice.app.control.ControlRuntime
 import splice.app.control.ControlServer
 import splice.app.control.controlServerFor
-import splice.app.observability.PerfTelemetry
-import splice.app.sources.PerfRowsFileSource
-import splice.app.sources.PerfSessionAccountIndex
-import splice.app.sources.PerfSourceFiles
+import splice.app.control.fixture
 import splice.core.auth.CredentialKey
-import splice.core.config.ConfigService
-import splice.core.config.LAUNCH_PROOF_HEADER
+import splice.core.client.LAUNCH_PROOF_HEADER
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
-import splice.core.util.AsyncFileIo
-import splice.core.util.JsonlSink
-import splice.core.util.LogSink
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionClient
 import splice.sessions.registry.SessionListing
@@ -53,7 +46,11 @@ import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRoute
 import splice.sessions.registry.SessionSource
 import splice.sessions.registry.SessionStatus
-import splice.usage.alerts.AlertStore
+import splice.storage.config.ConfigService
+import splice.storage.io.AsyncFileIo
+import splice.storage.io.JsonlSink
+import splice.usage.sources.PerfSessionAccountIndex
+import splice.usage.testing.PerfRowsFixture
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
@@ -149,7 +146,7 @@ class ClaudeCarryingPoolUsageTest {
         val upstream = fixture.nativeUpstream(sent, CopyOnWriteArrayList(), refusedCredential = null).start()
         val rig = fixture.rig(upstreamUrl = "http://127.0.0.1:${upstream.engine.resolvedConnectors().single().port}")
         val control = sessionControl(fixture, rig)
-        control.ports.claudeLogins = rig.server.ports.claudeLogins
+        control.fixture.claudeLogins = rig.server.ports.claudeLogins
         try {
             control.start()
             HttpClient(Java).use { client ->
@@ -204,7 +201,7 @@ class ClaudeCarryingPoolUsageTest {
             """.trimMargin(),
         )
         val control = sessionControl(fixture, rig)
-        control.ports.claudeLogins = rig.server.ports.claudeLogins
+        control.fixture.claudeLogins = rig.server.ports.claudeLogins
         try {
             control.start()
             HttpClient(Java).use { client ->
@@ -235,7 +232,7 @@ class ClaudeCarryingPoolUsageTest {
         JsonlSink.appendLine(file, """{"ts":10,"outcome":"ok","account":"account-native","session_id":"staying"}""")
         Files.move(file, file.resolveSibling("bounded-perf.jsonl.1"))
         JsonlSink.appendLine(file, """{"ts":20,"outcome":"ok","account":"added-account","session_id":"moving"}""")
-        val source = PerfRowsFileSource(
+        val source = PerfRowsFixture.open(
             file,
             sessionAccounts = PerfSessionAccountIndex(scanBytes = Files.size(file), scanGenerations = 1),
         )
@@ -246,7 +243,7 @@ class ClaudeCarryingPoolUsageTest {
             runtime = ControlRuntime(sessions = sessions()),
             auth = ControlAuth(mgmtKey = rig.key, log = {}),
         )
-        control.ports.claudeLogins = rig.server.ports.claudeLogins
+        control.fixture.claudeLogins = rig.server.ports.claudeLogins
         try {
             control.start()
             HttpClient(Java).use { client ->
@@ -257,9 +254,13 @@ class ClaudeCarryingPoolUsageTest {
                 val rows = Json.parseToJsonElement(response.bodyAsText()).jsonObject.getValue("sessions").jsonArray
                     .associate { it.jsonObject.getValue("session_id").jsonPrimitive.content to it.jsonObject }
                 assertEquals("added", rows.getValue("moving").getValue("account").jsonPrimitive.content)
-                val before = source.parsedLines
+                val before = PerfRowsFixture.parsedLines(source)
                 sessionAccounts(client, control, rig)
-                assertEquals(before, source.parsedLines, "an identical listing never decodes the same history again")
+                assertEquals(
+                    before,
+                    PerfRowsFixture.parsedLines(source),
+                    "an identical listing never decodes the same history again",
+                )
             }
         } finally {
             control.stop()
@@ -323,12 +324,10 @@ class ClaudeCarryingPoolUsageTest {
             it.seed("native")
             it.addLogin()
         }
-        val telemetry = telemetry(fixture)
-        telemetry.start()
         val sent = CopyOnWriteArrayList<String?>()
         val upstream = fixture.nativeUpstream(sent, CopyOnWriteArrayList()).start()
         val port = upstream.engine.resolvedConnectors().single().port
-        val rig = fixture.rig(upstreamUrl = "http://127.0.0.1:$port", performance = telemetry)
+        val rig = fixture.rig(upstreamUrl = "http://127.0.0.1:$port")
         try {
             val pool = requireNotNull(rig.head.authSurface.accountPool)
             assertTrue((pool as HeadAccountOrderSource).setOrder(listOf(NATIVE_SELECTOR, "added")))
@@ -356,18 +355,9 @@ class ClaudeCarryingPoolUsageTest {
             }
         } finally {
             rig.close()
-            telemetry.close()
             upstream.stop()
         }
     }
-
-    private fun telemetry(fixture: ClaudeNativePoolFixture) = PerfTelemetry(
-        ConfigService(fixture.paths),
-        setOf(NATIVE_HEAD),
-        PerfSourceFiles(fixture.paths),
-        AlertStore(fixture.paths.stateDir.resolve("alerts.json")),
-        LogSink {},
-    )
 
     private suspend fun sendEvidenceTurn(client: HttpClient, rig: ClaudeNativePoolFixture.Rig, sent: List<String?>) {
         val turn = client.post("http://127.0.0.1:${rig.head.head.port}/v1/messages") {

@@ -35,10 +35,10 @@ the folder. It removes only a console-own home.
 
 ## How a builder uses it to try a write
 
-Everything runs in one `rig remote run` on the Mac with Java (the MacBook Pro: Java, Gradle, tmux and Claude Code),
-never on the machine that runs the person's own Splice:
+Everything runs on a Mac with Java, Gradle, tmux and Claude Code, never on the machine that runs the person's own
+Splice:
 
-    rig remote run --needs system=Darwin/arm64 --needs java --fetch build/own-look -- bun /path/to/look.ts
+    bun /path/to/look.ts
 
 where `look.ts` is a short Playwright script on `.campaign/checks/console-night-deck/lib/deck.ts` (its `browser()`
 and the 1440 and 3840 sizes) that:
@@ -52,6 +52,6 @@ and the 1440 and 3840 sizes) that:
 5. takes its pictures into `build/own-look/` at both widths, in night and day;
 6. runs `bun tools/console-own down <home>` in a `finally`, so the home is gone however the script ends.
 
-`--fetch build/own-look` brings the pictures back; look at each one as an image.
+Copy `build/own-look/` back from the Mac and look at each picture as an image.
 
 Pictures for a pull request come from here: everything in this Splice is made up.

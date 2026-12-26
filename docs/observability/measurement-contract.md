@@ -36,8 +36,9 @@ Standalone MCP tools do not become model arrivals or goodput candidates.
 
 Arrival-to-terminal includes admission and delivery work. First protocol progress,
 first meaningful content, first reasoning, first text, first tool content and
-first successful client write/flush are distinct boundaries. A heartbeat cannot
-establish meaningful content or successful delivery.
+first successful client write/flush are distinct boundaries. Each is published
+once, however many frames follow. A heartbeat cannot establish meaningful content
+or successful delivery.
 
 Upstream gaps, downstream gaps, local read blocking and client write/flush time
 have different owners. Independent attempt/tool spans may overlap or outlive the
@@ -114,6 +115,29 @@ pending writes, unreadable files, conflicting observation identities, expiry,
 restart and incomplete checkpoints remain visible. A coverage improvement must
 come from producer/retention evidence, not from filling a missing value with zero.
 
+Aggregate-history issues name the interval they describe. A query reports only
+those its own interval meets, and an issue is dropped with the history it
+describes. A new boot, build or configuration is an identity fact, listed in
+`identity_cohorts`, and not an issue: the time the daemon was away is a
+`coverage_gap`. A refused or failed checkpoint is counted by its sink; its page
+stays pending and is offered again, so it becomes a coverage issue only when the
+minute is never written. An hour too large for one hour file is read from its
+minutes and is not an issue. Usage that arrives after its request ended is added
+to the minute the request ended in and is not an issue either.
+
+The live recorder names its troubles the same way, by the minutes they happened
+in: a refused value or an unmatched terminal marks its own minute, live and in
+that minute's page. What the recorder lost from a minute it no longer holds
+(`late_observation_expired`, `checkpoint_page_expired`) goes to history with the
+next page written. Only `series_overflow`, which concerns the exported process
+totals, has no time.
+
+Aggregate time runs on the monotonic clock from a wall-clock anchor, so a clock
+set back does not move recorded intervals; it is reported as
+`clock_discontinuity` for as long as the clocks disagree. When the wall clock is
+more than a second ahead, as after the computer slept, the anchor moves to it and
+the skipped time is reported as `clock_gap`, never as observed time.
+
 A certified settled prefix describes accepted and retained observations as of
 its receipt. It does not establish event-time finality: a later accepted usage or
 other observation can carry an older event timestamp and revise a later query.
@@ -152,9 +176,13 @@ unclean.
 
 Evidence segments are bounded and retained globally across heads. Retention uses
 write time because usage may arrive after its attributed event time. A prior
-loss or expired segment is not repaired by a later healthy write. Aggregate
-writer ownership, durable checkpoints and interrupted shutdown markers distinguish
-clean persistence from uncertain restart intervals.
+loss or expired segment is not repaired by a later healthy write. Expiry removes
+only the time up to the segment's last write from its head's coverage; later
+evidence stays certified, and expiry is not counted as collection loss. A head
+that is no longer configured is certified as idle until its last segment expires,
+then leaves the scope. Aggregate writer ownership, durable checkpoints and
+interrupted shutdown markers distinguish clean persistence from uncertain restart
+intervals.
 
 Cursors freeze physical prefixes before the first page and bind the query,
 ordering and selected source set. Their lifetime is 30 minutes. Changed,

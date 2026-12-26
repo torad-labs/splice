@@ -20,6 +20,18 @@ import java.nio.file.Path
 internal class UpgradeAftercareTest : UpgradeRig() {
 
     @Test
+    fun `upgrade and rollback both activate without installing seatd`(@TempDir home: Path) {
+        flatInstall(home)
+        pristine(home)
+        val (ok, out) = captured { command(home, release(home)).upgrade(listOf("--to", "v9.9.9")) }
+        assertTrue(ok, out)
+        val (back, why) = captured { command(home, release(home)).upgrade(listOf("--rollback")) }
+        assertTrue(back, why)
+        assertEquals("old-jar", read(home, "splice.jar"))
+        assertTrue(calls.none { it.last().endsWith("-seatd") }, calls.toString())
+    }
+
+    @Test
     fun `a release that passed runs its own aftercare, on the new jar`(@TempDir home: Path) {
         flatInstall(home)
         pristine(home)
@@ -39,10 +51,10 @@ internal class UpgradeAftercareTest : UpgradeRig() {
     }
 
     @Test
-    fun `a release whose doctor is red is put back and gets no aftercare`(@TempDir home: Path) {
+    fun `a release that never serves is put back and gets no aftercare`(@TempDir home: Path) {
         flatInstall(home)
         pristine(home)
-        postUpgradeDoctor = 1
+        offlineVersion = reportedVersion
         val (ok, out) = captured { command(home, release(home)).upgrade(listOf("--to", "v9.9.9")) }
         assertFalse(ok, out)
         assertTrue(calls.none { AFTERCARE_FLAG in it }, calls.toString())
@@ -111,7 +123,7 @@ internal class UpgradeAftercareTest : UpgradeRig() {
                 steps = listOf(AftercareStep { _ -> emptyList<String>().also { ran++ } }),
             ),
         )
-        assertTrue(verb.upgrade(listOf(AFTERCARE_FLAG, AFTERCARE_AUTO_FLAG)))
+        assertEquals(0, verb.upgrade(listOf(AFTERCARE_FLAG, AFTERCARE_AUTO_FLAG)))
         assertEquals(1, ran, "the step ran, and nothing was fetched or restarted")
     }
 
@@ -129,8 +141,8 @@ internal class UpgradeAftercareTest : UpgradeRig() {
                 steps = listOf(AftercareStep { _ -> emptyList<String>().also { ran++ } }),
             ),
         )
-        assertFalse(verb.upgrade(listOf(AFTERCARE_FLAG, "--now")))
-        assertFalse(verb.upgrade(listOf(AFTERCARE_FLAG, AFTERCARE_AUTO_FLAG, "x")))
+        assertEquals(1, verb.upgrade(listOf(AFTERCARE_FLAG, "--now")))
+        assertEquals(1, verb.upgrade(listOf(AFTERCARE_FLAG, AFTERCARE_AUTO_FLAG, "x")))
         assertEquals(0, ran)
     }
 }

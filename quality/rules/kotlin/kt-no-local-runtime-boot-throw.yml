@@ -1,0 +1,23 @@
+# A local runtime's transient state (e.g., vLLM restarted with a smaller --max-model-len or a
+# different model loaded) must NEVER throw error()/check()/throw during ChatArm assembly.
+# Log the mismatch and cap declared windows to what the runtime serves instead.
+#
+# Incident: 2026-12-18 (ChatArm.refuseContradictedRows threw IllegalStateException and crashed
+# the daemon 14 times in a loop).
+id: kt-no-local-runtime-boot-throw
+language: kotlin
+severity: error
+message: "Do not throw on a local runtime mismatch in ChatArm: log the mismatch and cap windows to what the runtime serves instead."
+note: >
+  Local runtimes change --max-model-len and swap loaded models routinely. Throwing error() /
+  check() / IllegalStateException in ChatArm refuses the provider or crashes daemon boot.
+files:
+  - "app/src/main/kotlin/splice/app/provider/ChatArm.kt"
+rule:
+  any:
+    - kind: call_expression
+      has:
+        kind: simple_identifier
+        regex: '^(error|check|refuseContradictedRows)$'
+    - kind: jump_expression
+      regex: '^throw\b'

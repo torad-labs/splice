@@ -28,8 +28,6 @@ import splice.client.ClaudePolicy
 import splice.client.resume.ResumeAcrossHeads
 import splice.client.resume.TranscriptModelRewrite
 import splice.client.resume.originals.TranscriptOriginals
-import splice.core.compaction.SessionProject
-import splice.core.config.StatePaths
 import splice.core.util.JsonScalars
 import splice.launch.GatewayBearer
 import splice.launch.HeadTrees
@@ -39,6 +37,8 @@ import splice.launch.LaunchOutcome
 import splice.launch.LaunchSignIn
 import splice.launch.LaunchSpec
 import splice.launch.recipe.LaunchService
+import splice.storage.compaction.SessionProject
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path

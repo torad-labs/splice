@@ -4,7 +4,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.perf.observation.PerfCoverage
 import splice.core.perf.observation.PerfObservation
 import splice.core.perf.observation.PerfSinkStatus
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 
 /** Event-time bounds; callers join request ids and explicitly retain unknown arrivals/outcomes. */
 public data class PerfEvidenceQuery(val fromMs: Long, val untilMs: Long, val head: String? = null)
@@ -34,17 +34,17 @@ public fun interface PerfEvidenceSource {
     public fun settledUntilMs(head: String? = null): Long? = null
 }
 
-public fun interface PerfEvidenceSinkSource {
+internal fun interface PerfEvidenceSinkSource {
     public fun statuses(): List<PerfSinkStatus>
 }
 
 /** Applied once while freezing a cursor population, never re-evaluated on continuation. */
-public fun interface PerfObservationPredicate {
+internal fun interface PerfObservationPredicate {
     public fun matches(observation: PerfObservation): Boolean
 }
 
 /** Pages contain events, never partially folded request rows. Join all pages by request and observation ids. */
-public data class PerfEvidenceCursorRequest(
+internal data class PerfEvidenceCursorRequest(
     val query: PerfEvidenceQuery,
     val cursor: String? = null,
     val pageSize: Int = 200,
@@ -53,7 +53,7 @@ public data class PerfEvidenceCursorRequest(
     val filterHash: String = "",
 )
 
-public data class PerfEvidencePage(
+internal data class PerfEvidencePage(
     val observations: List<PerfObservation>,
     val observationIds: List<String>,
     val nextCursor: String?,
@@ -62,6 +62,6 @@ public data class PerfEvidencePage(
     override fun close(): Unit = PerfWorkBudget.release(this)
 }
 
-public interface PerfEvidenceCursorSource : PerfEvidenceSource {
+internal interface PerfEvidenceCursorSource : PerfEvidenceSource {
     public fun page(request: PerfEvidenceCursorRequest): PerfEvidencePage
 }

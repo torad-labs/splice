@@ -1,4 +1,4 @@
-// NEW (rig's finding, 2026-10-24): an interrupted NON-STREAM compaction must hold its collected
+// NEW (2026-10-24): an interrupted NON-STREAM compaction must hold its collected
 // answer for the byte-identical retry instead of throwing the whole prefill away with the call. Since
 // 2026-11-09 every non-stream turn with a session is held the same way, and its re-send is answered too.
 // Drives the REAL production path: HeadServer on an ephemeral port, a raw socket client that
@@ -68,7 +68,7 @@ class CollectCompactionRetryTest {
             """"messages":[{"role":"user","content":"look into it"}]}"""
 
     // The SAME request with stream:true: Claude Code's first attempt streams, and when that attempt dies its
-    // fallback re-sends these bytes as stream:false (rig's finding, 2026-10-25).
+    // fallback re-sends these bytes as stream:false (found 2026-10-25).
     private val streamBody = body.replace("\"stream\":false", "\"stream\":true")
 
     private fun post(port: Int, json: String = body): Socket {

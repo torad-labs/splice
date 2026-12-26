@@ -36,18 +36,18 @@ import splice.app.control.ControlAuth
 import splice.app.control.McpLaunchFolders
 import splice.app.control.McpServerClasses
 import splice.app.control.mount.McpMount
-import splice.app.mcp.CodexRpcSync
-import splice.app.mcp.CodexRpcSyncResult
-import splice.app.mcp.McpFrontCheck
-import splice.app.mcp.McpHarnessSyncSeams
-import splice.client.mcp.DirectoryProbe
 import splice.client.mcp.McpAccessKey
-import splice.client.mcp.McpSharing
 import splice.control.mcp.McpHost
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
-import splice.core.mcp.McpUserRegistry
+import splice.core.mcp.DirectoryProbe
+import splice.core.mcp.McpSharing
 import splice.core.util.EnvReader
+import splice.mcp.harness.CodexRpcSync
+import splice.mcp.harness.CodexRpcSyncResult
+import splice.mcp.harness.McpFrontCheck
+import splice.mcp.harness.McpHarnessSyncSeams
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.mcp.McpUserRegistry
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -84,7 +84,7 @@ class McpHarnessRoutesTest {
         val seams = McpHarnessSyncSeams(
             osName = "Linux",
             frontLive = McpFrontCheck { _, _ -> false },
-            codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult(ok = false, error = "rpc unavailable") },
+            codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult.Offline },
             bearerOverride = { "SECRET-MCP-BEARER" },
         )
         val harnessRoutes = McpHarnessRoutes(statePaths, home = homeDir, env = env, seams = seams)
@@ -162,7 +162,20 @@ class McpHarnessRoutesTest {
 
         val agyConfig = Files.readString(homeDir.resolve(".gemini").resolve("config").resolve("mcp_config.json"))
         assertTrue("codex-only" in agyConfig)
-        assertTrue("eli-brain" in agyConfig)
+        assertTrue("dev-notes" in agyConfig)
+    }
+
+    @Test
+    fun `a sync names the server an app keeps for itself because Splice has another by its name`() = runBlocking {
+        val agy = homeDir.resolve(".gemini").resolve("config").resolve("mcp_config.json")
+        Files.writeString(agy, """{"mcpServers":{"ast-grep":{"command":"node","args":["own.js"]}}}""")
+        val synced = postAuthed("/api/mcp/harnesses/sync", """{"harnesses":["agy","codex"],"import":true}""")
+        assertEquals(HttpStatusCode.OK, synced.status)
+        val kept = json.parseToJsonElement(synced.bodyAsText()).jsonObject.getValue("outcomes").jsonArray.associate {
+            it.jsonObject.getValue("harness").jsonPrimitive.content to it.jsonObject.getValue("kept").toString()
+        }
+        assertEquals(mapOf("agy" to """["ast-grep"]""", "codex" to "[]"), kept)
+        assertTrue("own.js" in Files.readString(agy), "the app's own server stays in its file")
     }
 
     @Test
@@ -204,7 +217,7 @@ class McpHarnessRoutesTest {
         Files.createDirectories(home.resolve(".codex"))
         Files.writeString(
             home.resolve(".claude.json"),
-            """{"mcpServers":{"eli-brain":{"type":"http","url":"https://mcp.torad.ai/mcp?key=SECRET-URL",""" +
+            """{"mcpServers":{"dev-notes":{"type":"http","url":"https://mcp.example.invalid/mcp?key=SECRET-URL",""" +
                 """"headers":{"Authorization":"Bearer SECRET-BRAIN"}},""" +
                 """"ast-grep":{"command":"uvx","args":["ast-grep-server"]}}}""",
         )

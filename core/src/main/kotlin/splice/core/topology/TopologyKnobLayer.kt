@@ -17,8 +17,13 @@
 // topology placement keeps the direction one-way.
 package splice.core.topology
 
+import splice.core.config.HeadOverrideLayer
+import splice.core.config.Knob
 import splice.core.config.PROVIDER_LAYER_PREFIX
 import splice.core.topology.gateway.HeadFallbacks
+
+/** A route override that cancels the other route's retention without pinning today's history window. */
+public const val TRACE_FOLLOW_HISTORY: String = "history"
 
 public class TopologyKnobLayer(private val topology: Topology) {
     /** The per-layer knobs ConfigService holds beside the global ones: each head's own, and each provider's under
@@ -27,14 +32,31 @@ public class TopologyKnobLayer(private val topology: Topology) {
      *  holds what the heads on it agree on and it does not say (HeadFallbacks), which only the gateway reads: a head
      *  inherits the provider's own values, never a sibling head's. */
     public fun layers(): OverrideLayers = OverrideLayers(
-        own = topology.heads.mapValues { (_, head) -> head.overrides } +
+        own = topology.heads.mapValues { (_, head) -> projected(head.overrides) } +
             HeadFallbacks(topology).providers().filterValues { it.overrides.isNotEmpty() }
                 .mapKeys { (key, _) -> "$PROVIDER_LAYER_PREFIX$key" }
-                .mapValues { (_, provider) -> provider.overrides },
+                .mapValues { (_, provider) -> projected(provider.overrides) },
         inherited = topology.heads.mapNotNull { (key, head) ->
-            topology.providers[head.provider]?.overrides?.takeIf { it.isNotEmpty() }?.let { key to it }
+            val shared = topology.providers[head.provider]?.overrides.orEmpty()
+            val values = projected(shared, head.overrides)
+            if (values.isEmpty()) null else key to values
         }.toMap(),
     )
+
+    private fun projected(
+        values: Map<String, String>,
+        local: Map<String, String> = emptyMap(),
+    ): Map<String, String> {
+        val key = Knob.TRACE_RETENTION_DAYS.key
+        return if (values[key] == TRACE_FOLLOW_HISTORY || local[key] == TRACE_FOLLOW_HISTORY) values - key else values
+    }
+
+    /** Republish this provider's boot projection only. A fallback belongs to the gateway, not its siblings. */
+    public fun publishProvider(provider: String, target: HeadOverrideLayer) {
+        val commands = topology.heads.filterValues { it.provider == provider }.keys
+        val projected = layers()
+        target.publish(commands + "$PROVIDER_LAYER_PREFIX$provider", projected.own, projected.inherited)
+    }
 
     /**
      * Flat knob map from topology TOML for ConfigService's headOverrides layer.
@@ -60,11 +82,14 @@ public class TopologyKnobLayer(private val topology: Topology) {
      *  key ONLY when the topology declares exactly one head of that kind. The legacy knob names
      *  cannot address heads individually, so with two-plus heads the per-head TOML is the only
      *  coherent source; the resolve side gates on this same fact. */
-    public fun soleLegacyHeadKeys(): Set<String> = LEGACY_KINDS.mapNotNull { kind ->
-        topology.heads.entries.singleOrNull { (_, head) ->
-            topology.providers[head.provider]?.auth?.kind == kind
-        }?.key
-    }.toSet()
+    public fun soleLegacyHeadKeys(): Set<String> = LEGACY_KINDS.mapNotNull { soleLegacy(it)?.key }.toSet()
+
+    /** The one head whose provider signs in with [kind], or null when there are more, or may be: a head that is off is
+     *  still declared, and the one beside it must not take on a port, a model and a base address that were never its
+     *  own. */
+    private fun soleLegacy(kind: String): Map.Entry<String, HeadConfig>? =
+        topology.heads.entries.singleOrNull { (_, head) -> topology.providers[head.provider]?.auth?.kind == kind }
+            ?.takeIf { topology.offHeads.isEmpty() }
 
     /**
      * The management API retains the original codex/grok knob names. Seed those knobs from TOML so
@@ -76,10 +101,7 @@ public class TopologyKnobLayer(private val topology: Topology) {
         // seeding the first of two same-kind heads handed its port/model/base to every
         // sibling at resolve time (declared-only portCollisions never fires; the collision is
         // created here). Two-plus heads: the per-head TOML governs, nothing is seeded.
-        val codex = topology.heads.entries.singleOrNull { (_, head) ->
-            topology.providers[head.provider]?.auth?.kind == AuthKind.ChatgptOAuth.wire
-        }
-        codex?.let { (_, head) ->
+        soleLegacy(AuthKind.ChatgptOAuth.wire)?.let { (_, head) ->
             val provider = topology.providers.getValue(head.provider)
             out["port"] = head.port.toString()
             // a command with no pin (claudex on its default model) seeds nothing: an empty string is no valid
@@ -88,10 +110,7 @@ public class TopologyKnobLayer(private val topology: Topology) {
             out["chatgptApiBase"] = provider.baseUrl
         }
 
-        val grok = topology.heads.entries.singleOrNull { (_, head) ->
-            topology.providers[head.provider]?.auth?.kind == AuthKind.GrokOAuth.wire
-        }
-        grok?.let { (_, head) ->
+        soleLegacy(AuthKind.GrokOAuth.wire)?.let { (_, head) ->
             val provider = topology.providers.getValue(head.provider)
             out["grokPort"] = head.port.toString()
             out["grokModel"] = head.pinnedModel

@@ -279,23 +279,22 @@ class QuotaFullReadingTest {
         )
 
     @Test
-    fun `gateway runtime quotaFull counts only door-usable accounts, ignoring native and own placeholders`(
+    fun `gateway runtime quotaFull counts every door-usable account, including native, and ignores own placeholders`(
         @TempDir tmp: Path,
     ) {
         val nativeWithRoom = tracker(tmp, "native-room", reading(seven = week(10.0)))
         val ownPlaceholder = QuotaTracker(tmp.resolve("own-placeholder.json"), clock, log = { })
         val addedFull = tracker(tmp, "added-full", reading(seven = week(100.0, resetsInSeconds = TWO_HOURS_S)))
-        val doorHeld = HeldLogins { label -> label != "claude-code" && !label.startsWith("native:") }
+        val doorHeld = HeldLogins { label -> label != "claude-code" }
 
         val withNative = AccountPool(
             listOf(account("native:claude", true, nativeWithRoom), account("acct-a", false, addedFull)),
             clock,
         )
-        assertEquals(
-            fullWeek(TWO_HOURS_S),
+        assertNull(
             runtime(tmp, withNative, mapOf("native:claude" to nativeWithRoom, "acct-a" to addedFull), doorHeld)
                 .quotaFull(),
-            "native:claude with room must not suppress door quotaFull when every added account is full",
+            "native:claude with room is a door login, so the pool is not full while every login has room",
         )
 
         val withOwn = AccountPool(
@@ -322,9 +321,10 @@ class QuotaFullReadingTest {
         val nativeOnlyFull =
             tracker(tmp, "native-only-full", reading(seven = week(100.0, resetsInSeconds = TWO_HOURS_S)))
         val nativeOnlyPool = AccountPool(listOf(account("native:claude", true, nativeOnlyFull)), clock)
-        assertNull(
+        assertEquals(
+            fullWeek(TWO_HOURS_S),
             runtime(tmp, nativeOnlyPool, mapOf("native:claude" to nativeOnlyFull), doorHeld).quotaFull(),
-            "pool with only native:claude must not leak native:claude's full reading onto door quotaFull",
+            "a busy native-only Claude pool reads full as any other door login does",
         )
     }
 }

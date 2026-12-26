@@ -18,7 +18,7 @@ import splice.core.topology.TopologyFinding
 import splice.core.topology.toml.TomlKeys
 import splice.core.wire.HttpStatus
 
-internal class ServerRoutingChecks(private val topology: Topology) {
+public class ServerRoutingChecks(private val topology: Topology) {
     private val server = topology.server
 
     /** An HTTP header name: one or more of RFC 9110's token characters. */
@@ -36,7 +36,7 @@ internal class ServerRoutingChecks(private val topology: Topology) {
         .flatMap { (key, head) -> listOf(key, head.claude.command ?: key) }
         .toSet()
 
-    fun findings(): List<TopologyFinding> = client() + aliases()
+    public fun findings(): List<TopologyFinding> = client() + aliases()
 
     private fun client(): List<TopologyFinding> {
         val client = server.client
@@ -79,11 +79,16 @@ internal class ServerRoutingChecks(private val topology: Topology) {
         else -> null
     }
 
-    /** An alias stands for the door, a served head, or an explicitly allowed native Chat provider. */
+    /** Whether [target] is the door, a head, or something that is only off for now. */
+    private fun reachable(target: String): Boolean =
+        target in headNames + DOOR_SEGMENT || topology.offReason(target) != null
+
+    /** An alias stands for the door, a served head, or an explicitly allowed native Chat provider. One that is off is
+     *  no mistake of the alias. */
     private fun stands(prefix: String, target: String): String? = when {
         target in RESERVED ->
             "'$prefix' stands for '$target', one of the listener's own routes, which no head is served at"
-        target == DOOR_SEGMENT || target in headNames -> null
+        reachable(target) -> null
         target in server.commands && topology.providers[target]?.dialect == Dialect.OPENAI_CHAT -> null
         target in server.commands && target in topology.providers ->
             "'$prefix' stands for '$target', which does not speak OpenAI Chat; use the team's \"$DOOR_SEGMENT\""

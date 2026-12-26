@@ -19,10 +19,13 @@ import splice.core.model.PublishedRates
 import splice.core.model.RateRefresh
 import splice.core.model.RateTable
 import splice.core.util.Cancellables
+import splice.core.util.EnvReader
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.http.HttpClients
+import splice.lifecycle.SafeOverrideUrl
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.net.HttpURLConnection.HTTP_OK
 import java.net.URI
@@ -101,7 +104,7 @@ public class PriceRefresh(
     public fun start() {
         // A look that throws would cancel every later one, so each is folded into a logged line.
         val look = Runnable {
-            Cancellables.runCatchingCancellable { look() }
+            Cancellables.runCatchingBestEffort { look() }
                 .onFailure { log("[prices] not refreshed: ${LogSafe.str(SafeFailureText.render(it))}\n") }
         }
         synchronized(lifecycle) {
@@ -139,17 +142,21 @@ public class PriceRefresh(
 }
 
 /** The anonymous GET. A redirect is not followed: the file is served where it is asked for, and an answer that
- *  points elsewhere is a refusal. */
-internal class HttpPriceFetch : PriceFetch {
+ *  points elsewhere is a refusal. Set `SPLICE_PRICES_URL` to override the default table URL. */
+internal class HttpPriceFetch(
+    private val env: EnvReader = EnvReader(System::getenv),
+) : PriceFetch {
     private val client: HttpClient by lazy {
-        HttpClient.newBuilder()
-            .followRedirects(HttpClient.Redirect.NEVER)
-            .connectTimeout(Duration.ofSeconds(CONNECT_SECONDS))
-            .build()
+        HttpClients().jdk(connectTimeout = Duration.ofSeconds(CONNECT_SECONDS))
     }
 
+    internal fun resolvedUri(): URI =
+        SafeOverrideUrl().parse(env("SPLICE_PRICES_URL"), allowQuery = true) ?: URI(PRICE_REFRESH_URL)
+
     override fun text(): String {
-        val request = HttpRequest.newBuilder(URI(PRICE_REFRESH_URL))
+        val target = resolvedUri()
+        val host = target.host ?: PRICE_REFRESH_HOST
+        val request = HttpRequest.newBuilder(target)
             .timeout(Duration.ofSeconds(ANSWER_SECONDS))
             .header("User-Agent", "splice/$GATEWAY_VERSION")
             .GET()
@@ -162,10 +169,10 @@ internal class HttpPriceFetch : PriceFetch {
         }
         return response.body().use { body ->
             val status = response.statusCode()
-            if (status != HTTP_OK) throw IOException("$PRICE_REFRESH_HOST answered $status")
+            if (status != HTTP_OK) throw IOException("$host answered $status")
             val bytes = body.readNBytes(MAX_TABLE_BYTES + 1)
             val over = bytes.size > MAX_TABLE_BYTES
-            if (over) throw IOException("$PRICE_REFRESH_HOST sent more than $MAX_TABLE_BYTES bytes")
+            if (over) throw IOException("$host sent more than $MAX_TABLE_BYTES bytes")
             String(bytes, Charsets.UTF_8)
         }
     }

@@ -14,7 +14,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.json.JsonObject
 import splice.core.auth.AuthDescription
 import splice.core.auth.CredentialExpiry
-import splice.core.auth.CredentialFileIdentity
 import splice.core.auth.CredentialJson
 import splice.core.auth.CredentialKey
 import splice.core.auth.Credentials
@@ -27,12 +26,13 @@ import splice.core.util.DaemonLog
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
+import splice.storage.auth.CredentialFileIdentity
 import splice.upstream.credentials.AccountCredentialIdentitySource
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialEvidence
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialFileEvidenceReader
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialPresence
 import splice.upstream.credentials.HeldToken
-import splice.upstream.credentials.RenewalStage
+import splice.upstream.credentials.RefreshExchange
 import splice.upstream.credentials.RenewalWindows
 import splice.upstream.credentials.TokenRenewal
 import java.nio.file.Path
@@ -72,7 +72,9 @@ public class KimiAuthProvider(
         clock,
         log,
         prefetchScope,
-        RenewalStage { prior -> store.refreshLocked(prior) },
+        RefreshExchange(refreshCall, { it.accessToken }) {
+            store.renewalPair { _, fresh, _ -> persistGranted(fresh) }
+        },
     )
 
     // The plan-tier probe and the auth-file shaper moved to KimiOAuth with the rest of the kimi
@@ -83,8 +85,6 @@ public class KimiAuthProvider(
         clock,
         KimiAuthStore.SynthesizeExpiry { synthesizeExpiry(it) },
         log,
-        KimiAuthStore.PersistGranted { persistGranted(it) },
-        refreshCall,
         renewal.text,
     )
 

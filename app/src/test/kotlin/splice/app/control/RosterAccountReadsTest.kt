@@ -19,6 +19,7 @@ import splice.accounts.claude.ClaudeLoginPlaceView
 import splice.accounts.claude.ClaudeLoginPlaces
 import splice.accounts.signin.LoginStatus
 import splice.core.util.WallClock
+import splice.diagnostics.doctor.accounts.AccountRoster
 import splice.usage.UsageHead
 import splice.usage.UsageHeadLookup
 import splice.usage.UsageHeadSinks
@@ -77,7 +78,8 @@ class RosterAccountReadsTest {
     private val routes = PerfRoutes(
         UsageHeadLookup { name -> if (name == HEAD) listOf(head) else emptyList() },
         WallClock { 10_000 },
-    ).apply { accounts = RosterAccountNames(roster, logins = { places }) }
+        accounts = RosterAccountNames(roster, logins = { places }),
+    )
 
     @Test
     fun `thousands of rows on three logins read their labels, and a signed-out one shows no email`() =

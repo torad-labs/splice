@@ -95,7 +95,7 @@ internal class FoldRounds(
         } else {
             // a failed/abandoned round has no honest final output to flush — drop the buffer, then
             // emit the round's real (error/abandon) outcome. Never a fabricated clean stop (L3).
-            buffer.discard()
+            buffer.dropAll()
             finish(outcome)
         }
     }

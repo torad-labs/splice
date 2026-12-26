@@ -189,7 +189,8 @@ keepalive_seconds = 10
   upstream is still prefilling; tokens are relayed as they come. A non-streamed turn answers one JSON body.
 - `/<command>/v1/chat/completions` and `/<command>/v1/models` serve OpenAI-style clients with the same keys and
   limits. `stream_options.include_usage` is always asked of the upstream; the usage chunk reaches the client only
-  when it asked.
+  when it asked. The models are the command's provider's rows of the catalog the door serves, by the IDs a
+  completion sends on (Dec 15, 2026; before, the route relayed the provider server's own list).
 
 To serve native Chat without a head, name the OpenAI Chat provider itself:
 
@@ -204,7 +205,7 @@ commands = ["box"]
 
 With the `[providers.box]` pool above, no `base_url` or `[heads.box]` is needed. An OpenAI client sends its
 server key to `/v1/models` or `/v1/chat/completions`; the server uses the provider's own credentials and live pool.
-The command grant applies to model queries as well as turns. A pool's [native model list and turn placement](server-readiness.md#native-openai-routes-on-a-pool) use the checked members' current published rows.
+The command grant applies to model queries as well as turns. A pool's [native model list and turn placement](server-readiness.md#native-openai-routes-on-a-pool) use the checked members' current published rows: the list is the catalog's rows those members list.
 `/box/v1/...` also works. The Anthropic door and existing head aliases keep their routes.
 
 What F4's reviewers found outside its items' words was built next as the feature `server-hardening`
@@ -218,7 +219,7 @@ What F4's reviewers found outside its items' words was built next as the feature
   event in OpenAI's shape and no `[DONE]`, and a JSON answer is a 502 with OpenAI's error body.
 - The client gets the upstream's status, body, content type and, on a refusal, its `Retry-After`, and none of the
   provider's own response headers. Usage on a finish chunk reaches only a client that asked for it.
-- `GET /<command>/v1/models/<id>` answers the provider's own object, or a 404 in OpenAI's error shape.
+- `GET /<command>/v1/models/<id>` answers the catalog's row for that model, or a 404 in OpenAI's error shape.
 - A streamed chat completion is kept alive through a long prefill as a streamed turn is, however many wait at once.
 
 ### F5 ledger-rows, ledger-reports and ledger-export (`ledger.test.ts`, `reports.test.ts`, `export.test.ts`)
@@ -413,7 +414,7 @@ retry_after_starting = 30
 
 - The source is read every `every_seconds`: a file's contents, a `GET` of `url`, or the standard output of
   `command`, run as its argv stands with no shell. A relative `file` is read beside `splice.toml`. A table that
-  names no source, or more than one, refuses boot beside every other finding; no table reads no signal.
+  names no source, or more than one, keeps the team listener off; no table reads no signal.
 - What the source says is one of two forms. Plain text is a single line: `up`, `starting`, `off`, or
   `off until <RFC3339>`, as in `off until 2026-11-24T17:00:00Z`. JSON names the same states with room for more:
   `{"state": "up" | "starting" | "off", "until": "<RFC3339>", "message": "<words for the refused turn>"}` where
@@ -468,7 +469,7 @@ single_url = ["solo"]          # providers on one base_url the probe asks too (#
   array), never on the text inside it: one output token can vanish into a reasoning model's thinking. Any other
   answer, or none within `timeout_seconds`, keeps it down, and the log line names the status and shape it saw.
 - `single_url` gives the probe to providers that are one server (#791). Each entry names an `openai-chat` provider
-  on one `base_url`; boot refuses an entry that names no provider, a provider that lists upstreams (the probe asks
+  on one `base_url`; the team listener stays off for an entry that names no provider, a provider that lists upstreams (the probe asks
   those already), another dialect, or the same provider twice. A named provider becomes a pool of that one server,
   listed in `GET /api/server/upstreams` under its provider's key, and is asked exactly what a pool member is asked,
   `kind` and `at_start` included (under the health probe that is `/health` beside its `base_url`, so name there only
@@ -519,7 +520,8 @@ A JAR can be at most 32 MiB on disk and 64 MiB expanded.
 
 URL entries use a direct HTTP(S) URL without embedded credentials or redirects. The entire download, including
 the response body, has a ten-second deadline. The daemon downloads into memory,
-checks the pin and the catalog, then writes `<state>/mod-<sha256>.jar` atomically with mode 0600. A matching
+checks the pin and the catalog, then writes `<state>/mod-<sha256>.jar` atomically with mode 0600. If that
+write fails, the mod still runs, the boot log says so, and the next start downloads it again. A matching
 cache works without network access. A bad cache is a finding, not permission to replace it; remove the bad cache
 to fetch the same pin again. To upgrade, set the new trusted pin (and URL, if it changed), then restart.
 Remove the entry and restart to stop loading it; unneeded cached versions can be removed separately.
@@ -585,7 +587,7 @@ Drafted checks for these exist and are committed with the P2 plan once P1 has la
 - **Path aliases (#791).** `[server.aliases]` maps one first path segment to a served command or `door`, as
   `"/v1" = "claude-team"`. The listener rewrites the decoded segments once, before any route reads them, so
   `/v1/chat/completions`, `/v1/models`, `/v1/messages` and `/v1/messages/count_tokens` are the command's own routes
-  with its key, caps, allowlist and minimum client. Boot refuses an alias that is not `/<segment>`, that is written
+  with its key, caps, allowlist and minimum client. The team listener stays off for an alias that is not `/<segment>`, that is written
   twice (`"/v1"` and `" /v1"`), that is `server`, `health`, `door`, a served command or the head key or command of a
   served head, or that stands for anything but `door` or a served head. A provider `[server] commands` serves with no
   head is served at the door alone, so an alias reaches it as `door`. The upgrade itself goes through
@@ -657,7 +659,7 @@ server_admin_only = true   # and only the people `[server] admins` names
   that throws is a 500 naming its exception's class and nothing it held; a path it has no answer for is a 404.
 - **Names.** A mode with `server_routes = true` may not be named `server`, `door` or `health`, nor a name
   `[server] commands` serves at (each entry, and the key and the command of every head an entry names by either):
-  boot and `splice check-config` refuse it at `modes.<name>.server_routes`, so a mode's name never reads as a path
+  splice leaves it off and reports the problem at `modes.<name>.server_routes`, so a mode's name never reads as a path
   the listener answers itself.
 
 A mode answers with `Mode.serve(request)`: its status, content type and body, or null for a path it does not have. Its

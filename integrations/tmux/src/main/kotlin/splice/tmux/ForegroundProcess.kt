@@ -10,17 +10,11 @@
 // system that does not show it answers unknown, and only ancestry is checked there.
 package splice.tmux
 
+import splice.core.process.LinuxProcStat
 import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
-
-// why: pgrp's position in /proc/<pid>/stat, counted after the comm field's closing parenthesis from its state
-// (proc(5)): state, ppid, pgrp.
-private const val PGRP_FIELD = 2
-
-// why: tpgid's position in /proc/<pid>/stat, counted the same way: state, ppid, pgrp, session, tty_nr, tpgid.
-private const val TPGID_FIELD = 5
 
 // why: a process tree deeper than this is a loop or a misread, never a shell that started a session.
 private const val MAX_DEPTH = 64
@@ -41,14 +35,14 @@ internal object ForegroundProcess {
     fun inFront(pid: Long, proc: Path = Path.of("/proc")): Boolean? {
         val statPath = proc.resolve(pid.toString()).resolve("stat")
         if (!Files.isRegularFile(statPath)) return null
-        val fields = try {
-            Files.readString(statPath).substringAfterLast(')').trim().split(' ')
+        val stat = try {
+            LinuxProcStat(Files.readAllBytes(statPath))
         } catch (failure: IOException) {
             HandledFailures.record("tmux.foregroundProcess.readStat", failure)
             return null
         }
-        val group = fields.getOrNull(PGRP_FIELD)?.toLongOrNull()
-        val front = fields.getOrNull(TPGID_FIELD)?.toLongOrNull()
+        val group = stat.processGroup
+        val front = stat.foregroundGroup
         return if (group == null || front == null) null else group == front
     }
 }

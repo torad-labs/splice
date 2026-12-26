@@ -14,8 +14,8 @@ import splice.core.wire.AnthropicRequest
 import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesOutputSchemaPolicy
 import splice.dialect.responses.ResponsesQuirks
+import splice.dialect.responses.ResponsesStrictSchema
 import splice.dialect.responses.admission.ResponsesRequestControls
-import splice.dialect.responses.schema.ResponsesStrictSchema
 import splice.upstream.RequestRefusal
 
 /** Claude Code's schema tool: returned schema text must reach the client as this tool's JSON input. */
@@ -23,6 +23,16 @@ internal const val STRUCTURED_OUTPUT_TOOL = "StructuredOutput"
 
 // why: the same schema field is validated, compared with the tool contract, and forwarded unchanged.
 private const val SCHEMA_KEY = "schema"
+
+/** Shared by admission, wire construction and Code Mode. */
+public class ResponsesSchemaTool {
+    /** A forced schema tool can be enforced by schema-only text, then translated back to its tool input. */
+    public fun forced(body: AnthropicRequest): Boolean = when (body.toolChoice?.type) {
+        "tool" -> body.toolChoice?.name == STRUCTURED_OUTPUT_TOOL
+        "any", "required" -> body.tools.size == 1 && body.tools.first().name == STRUCTURED_OUTPUT_TOOL
+        else -> false
+    }
+}
 
 /** The json_schema text format a head sends, if the caller asked for one, and the caller's schema an answer to a
  *  stricter form of it is brought back to ([ResponsesStrictSchema]). */
@@ -33,15 +43,12 @@ internal data class ResponsesOutputPlan(val format: JsonObject? = null, val answ
 internal object ResponsesOutputSchema {
     private val choices = setOf("auto", "none", "any", "required", "tool")
 
-    /** A forced schema tool can be enforced by schema-only text, then translated back to its tool input. */
-    fun forcesTool(body: AnthropicRequest): Boolean = when (body.toolChoice?.type) {
-        "tool" -> body.toolChoice?.name == STRUCTURED_OUTPUT_TOOL
-        "any", "required" -> body.tools.size == 1 && body.tools.first().name == STRUCTURED_OUTPUT_TOOL
-        else -> false
-    }
-
     fun wireBody(body: AnthropicRequest, format: JsonObject?): AnthropicRequest =
-        if (format != null && forcesTool(body)) body.copy(tools = emptyList(), toolChoice = null) else body
+        if (format != null && ResponsesSchemaTool().forced(body)) {
+            body.copy(tools = emptyList(), toolChoice = null)
+        } else {
+            body
+        }
 
     /** A declared schema tool cannot override the caller's explicit prohibition on tool calls. */
     fun toolName(body: AnthropicRequest): String? =
@@ -60,9 +67,13 @@ internal object ResponsesOutputSchema {
         ResponsesQuirks(providerTag = "openai", lite = ResponsesLiteQuirks()),
     )
 
-    fun refusal(body: AnthropicRequest, raw: JsonObject, quirks: ResponsesQuirks): RequestRefusal? {
+    fun refusal(
+        body: AnthropicRequest,
+        raw: JsonObject,
+        quirks: ResponsesQuirks,
+        dynamicTools: ResponsesDynamicToolChanges.Availability = ResponsesDynamicToolChanges.availability(body),
+    ): RequestRefusal? {
         val native = nativeFormat(raw)
-        val dynamicTools = ResponsesDynamicToolChanges.availability(body)
         val refused = when {
             !carriesFormat(native) -> RequestFeature.OUTPUT_FORMAT
             !carriesTool(body, native) -> RequestFeature.STRUCTURED_OUTPUT

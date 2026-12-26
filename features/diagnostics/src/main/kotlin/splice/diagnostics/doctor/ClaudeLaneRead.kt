@@ -8,9 +8,9 @@
 // its configuration, or since the picker changed, since Desktop reads both only at launch.
 package splice.diagnostics.doctor
 
-import splice.core.head.DeprecatedHeads
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
+import splice.storage.config.DeprecatedHeads
 
 /** The lane `claude` is on, in words: [said] what it is, and [fix] what to run about it, when anything; and Claude
  *  Desktop as the door reads it ([desktop]), where something reads it. */

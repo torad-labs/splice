@@ -89,7 +89,7 @@ class ChatSystemPromptTest {
     }
 
     /** RED before V4-277: replace dropped every system-role message, and Claude Code 2.1.283 sends them
-     *  mid-conversation too (task notifications, SessionStart hook context, peer messages), so a bonsai
+     *  mid-conversation too (task notifications, SessionStart hook context, peer messages), so a boreal
      *  head's model never saw a subagent's result: 51 of 55 client requests carried one, 0 of 88 upstream. */
     @Test
     fun `replace keeps the system messages sent mid-conversation and drops only the leading run`() {

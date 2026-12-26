@@ -19,6 +19,8 @@ import splice.core.util.HandledFailures
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
+import splice.storage.process.ProcessRunner
+import splice.storage.process.SpawnRequest
 import java.util.concurrent.atomic.AtomicLong
 
 /** Set by the launcher on a daemon it starts beside a running one: that daemon's pid. Empty on the first. */
@@ -78,10 +80,7 @@ internal class Launcher(
         if (last != NEVER_ASKED && now - last < REASK_NS) return true
         lastAsk.set(now)
         return Cancellables.runCatchingCancellable {
-            ProcessBuilder("kill", "-HUP", launcher.toString())
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                .redirectError(ProcessBuilder.Redirect.DISCARD)
-                .start()
+            ProcessRunner().spawn(SpawnRequest(listOf("kill", "-HUP", launcher.toString())))
         }.onFailure { HandledFailures.record("daemon.succession.signal_launcher", it) }.isSuccess
     }
 

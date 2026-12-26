@@ -1,3 +1,11 @@
+import { macMatrix, splitJourneys, shardCommand } from "./journey-shards.ts";
+import { platformLanes } from "./platforms.ts";
+import { randomUUID } from "node:crypto";
+import { artifactHashes, readJourneyResults, type JourneyContext } from "../../../e2e/src/matrix/journey-results.ts";
+import { jarFingerprint } from "../../../e2e/test/recut-rehearsal.ts";
+import { stagedJourneyJar } from "../../../release/src/commands/accept.ts";
+import { SHIM_RELATIVE } from "../../../release/src/lib/shim.ts";
+import { hostJar, verifyArtifacts, verifyCases, type StagedAssets } from "./journeys.ts";
 import { existsSync, mkdirSync, readFileSync, copyFileSync, appendFileSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { pathsSince, readLadder, runDirectLegs } from "../commands/hook.ts";
@@ -6,7 +14,7 @@ import { CONSOLE_JVM, hasConsoleJvm } from "../lib/console-assets.ts";
 import { layout } from "../lib/repo.ts";
 import { runUnderSlot } from "../lib/slot.ts";
 import { files, hash, json, safePath, save } from "./files.ts";
-import { partitionGraph, verifyReceipts, type Plan, type Receipt, type TaskNode } from "./plan.ts";
+import { JVM_SHARDS, PR_JVM_SHARDS, partitionGraph, joinReceipts, verifyReceipts, type Plan, type Receipt, type TaskNode } from "./plan.ts";
 
 interface CandidatePlan extends Plan { candidate: string; digest: string; main: boolean; graph: TaskNode[]; consoleJvm: boolean; }
 interface FileRecord { path: string; hash: string; }
@@ -18,6 +26,8 @@ const PRODUCTS = ["app/build/libs/app-all.jar", "app/src/main/dist/bin/splice-la
 // failed on main through the nine merges after it before anyone read it.
 const REHEARSAL_INPUTS = ["install.sh", "app/src/main/dist/bin/splice-launch", ".github/workflows/release.yml"];
 const rehearsalInput = (path: string) => REHEARSAL_INPUTS.includes(path) || path.startsWith("tools/release/");
+// The plan names its JVM workers, so workers and the collector split by the count the plan was made with.
+const shardCount = (plan: Plan) => plan.workers.filter((worker) => worker.id.startsWith("jvm-")).length;
 const root = () => layout().repoRoot;
 const location = () => join(root(), ".ci", "plan.json");
 const sha = () => {
@@ -25,11 +35,30 @@ const sha = () => {
   if (result.exitCode !== 0) throw new Error("Cannot bind candidate");
   return result.stdout.toString().trim();
 };
-const gradle = (args: string[], env: Record<string,string> = {}) => runUnderSlot({ layout: layout(), label: "ci-partition", args: ["--no-build-cache", "--no-configuration-cache", "--console=plain", "--continue", ...args], env: { ...env, SPLICE_CI_ROOT: root() } });
+// The PR dry run builds the plugins. Workers get only that plan-local cache, never cached checks.
+const gradle = (args: string[], env: Record<string,string> = {}) => runUnderSlot({
+  layout: layout(), label: "ci-partition",
+  args: [process.env.GITHUB_EVENT_NAME === "pull_request" ? "--build-cache" : "--no-build-cache", "--no-configuration-cache", "--console=plain", "--continue",
+    ...(env.SPLICE_CI_GRAPH && process.env.GITHUB_EVENT_NAME === "pull_request"
+      ? ["-Dorg.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m -XX:TieredStopAtLevel=1",
+         "-Pkotlin.daemon.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m -XX:TieredStopAtLevel=1"] : []), ...args],
+  env: { ...env, SPLICE_CI_ROOT: root() },
+});
+function stagedAssets(): StagedAssets | undefined {
+  const raw = process.env.SPLICE_CI_STAGED;
+  if (!raw) {
+    if (process.env.GITHUB_REF === "refs/heads/prod") throw new Error("Missing accepted release checksums");
+    return undefined;
+  }
+  const assets = JSON.parse(raw) as StagedAssets;
+  if (!assets["sha256sums.txt"]) throw new Error("No accepted release manifest");
+  return assets;
+}
 const planRead = (): CandidatePlan => {
   const plan = json(location()) as CandidatePlan;
   const { digest, ...body } = plan;
   if (hash(JSON.stringify(body)) !== digest || plan.candidate !== sha()) throw new Error("Stale or corrupt candidate plan");
+  if (JSON.stringify(plan.staged) !== JSON.stringify(stagedAssets())) throw new Error("Stale release bundle");
   return plan;
 };
 
@@ -49,10 +78,19 @@ export async function prepare(base?: string): Promise<number> {
   // Included-build tasks are a separate Gradle graph, not root subproject nodes.
   const external = main ? ["build-logic:test", "build-logic:detekt", "build-logic:ktlintCheck"] : tasks.filter((task) => task.startsWith("build-logic:"));
   const consoleJvm = hasConsoleJvm(tasks);
-  const plan = partitionGraph(graph, scope?.direct.map((leg) => leg.task) ?? [], 4, consoleJvm ? new Set([":app:test"]) : undefined);
+  const plan = partitionGraph(graph, scope?.direct.map((leg) => leg.task) ?? [], main ? JVM_SHARDS : PR_JVM_SHARDS, consoleJvm ? new Set([":app:test"]) : undefined, main);
+  if (!main) {
+    splitJourneys(plan);
+    // Direct legs have no Gradle prerequisites. In run 51905145678 they added
+    // another 75 seconds after the source worker finished its last Gradle task.
+    const source = plan.workers.find(w => w.id === "source")!;
+    if (source.direct.length) plan.workers.push({ id: "direct", tasks: [], direct: source.direct.splice(0) });
+  }
   plan.workers.find((worker) => worker.id === "source")!.tasks.push(...external);
   if (changed === undefined || changed.some(rehearsalInput)) plan.workers.push({ id: "rehearsal", tasks: [], direct: [] });
-  const body = { ...plan, candidate: sha(), main, graph, consoleJvm };
+  const staged = stagedAssets();
+  const attempt = randomUUID();
+  const body = { ...plan, candidate: sha(), main, graph, consoleJvm, staged, attempt };
   const bound = { ...body, digest: hash(JSON.stringify(body)) };
   save(location(), bound);
   const active = plan.workers.filter((worker) => worker.tasks.length || worker.direct.length || worker.id === "rehearsal");
@@ -63,9 +101,38 @@ export async function prepare(base?: string): Promise<number> {
   }
   rmSync(empty, { recursive: true, force: true });
   for (const worker of plan.workers.filter((entry) => !active.includes(entry))) save(join(root(), ".ci", "empty", worker.id, "receipt.json"), { ...worker, worker: worker.id, candidate: body.candidate, plan: bound.digest, ok: true, files: [] });
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `matrix=${JSON.stringify({ include: active.map((worker) => ({ worker: worker.id })) })}\n`);
+  const include = active.filter(w => !w.id.startsWith("macos")).map(({ id, cases }) => ({
+    worker: id,
+    previous: cases?.some(c => c.id === "H6a") ?? false,
+    browser: cases?.some(c => c.isolation === "browser") ?? false,
+  }));
+  const macos = macMatrix(platformLanes(changed).macos, active);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `macos=${JSON.stringify(macos)}\nmatrix=${JSON.stringify({ include })}\n`);
   console.log(JSON.stringify({ workers: active.map((worker) => worker.id), selectedTasks: graph.length, obligations: plan.obligations.length }));
+  if (staged) {
+    const supported = new Set<string>(Object.values(hostJar));
+    const unsupported = Object.keys(staged).filter(name => /^splice-.*\.jar$/.test(name) && !supported.has(name));
+    console.log(JSON.stringify({ journeyPackages: hostJar, universal: "sign-in only", unsupported,
+      reason: "No native journey worker for these platform packages" }));
+  }
   return 0;
+}
+
+function journeyContext(plan: CandidatePlan, worker: string, hub: boolean): JourneyContext {
+  const platform = worker.startsWith("macos") ? "darwin" : "linux";
+  if (process.platform !== platform || process.arch !== (platform === "linux" ? "x64" : "arm64")) {
+    throw new Error(`Unsupported host for ${worker} journeys: ${process.platform}/${process.arch}`);
+  }
+  const stage = join(root(), ".ci/staged");
+  const binaries = plan.staged ? stage : join(root(), "tools/release/mcp-hub");
+  return {
+    worker, candidate: plan.candidate, plan: plan.digest,
+    file: join(root(), ".ci", `cases-${randomUUID()}.jsonl`),
+    jar: plan.staged ? stagedJourneyJar(stage, plan.staged, platform) : join(root(), PRODUCTS[0]!),
+    launcher: plan.staged ? join(stage, "splice-launch") : join(root(), SHIM_RELATIVE),
+    installer: join(plan.staged ? stage : root(), "install.sh"),
+    ...(hub ? { front: join(binaries, "splice-mcp-front"), holder: join(binaries, "splice-mcp-holder") } : {}),
+  };
 }
 
 export async function execute(id: string): Promise<number> {
@@ -76,25 +143,59 @@ export async function execute(id: string): Promise<number> {
   const output = join(root(), ".ci", "out", id), records: FileRecord[] = [];
   mkdirSync(output, { recursive: true });
   let ok = false;
+  let context: JourneyContext | undefined;
   try {
     let rc = 0;
-    if (id === "rehearsal") {
+    const env: Record<string,string> = {};
+    if (worker.cases?.length) {
+      context = journeyContext(plan, id, worker.cases.some(c => c.id === "hub"));
+      context.cases = worker.cases;
+      const previous = process.env.SPLICE_E2E_PREVIOUS_STABLE_DIR;
+      if (previous && worker.cases.some(c => c.id === "H6a")) context.previousManifest = join(previous, "sha256sums.txt");
+      // Only the jar was checked above. The launcher, installer and hub binaries come out of the same downloaded folder,
+      // and a Mac's native installer is the one a person runs: none of them may be the source tree's or another build's.
+      if (plan.staged) verifyArtifacts(worker, artifactHashes(context), plan.staged);
+      env.SPLICE_CI_JOURNEYS = JSON.stringify(context);
+      if (id.startsWith("packaged-")) {
+        const rows = readLadder(root()).filter(row => worker.tasks.includes(":" + row.task) &&
+          ["envE2eMatrix", "e2eFullMatrix"].includes(row.task));
+        env.SPLICE_CI_COMMANDS = JSON.stringify(Object.fromEntries(rows.map(row =>
+          [row.task, shardCommand(worker, row.task, row.command)])));
+      }
+    }
+    if (id.startsWith("macos")) {
+      // The disposable job already built the jar. Use the selected ladder commands, excluding
+      // the Linux user-manager fixture rather than treating its skips as macOS successes.
+      for (const name of worker.direct) {
+        const row = readLadder(root()).find(leg => leg.task === name);
+        if (!row) throw new Error(`Unknown macOS journey leg ${name}`);
+        const args = shardCommand(worker, name, row.command);
+        const child = Bun.spawn(args, { cwd: root(), env: { ...Bun.env, ...env }, stdout: "inherit", stderr: "inherit" });
+        if (await child.exited !== 0) rc = 1;
+      }
+    } else if (id === "rehearsal") {
       const child = Bun.spawn(["bun", "tools/release", "verify"], { cwd: root(), stdout: "inherit", stderr: "inherit" });
       rc = await child.exited;
     } else {
       const excluded = plan.obligations.filter((task) => !worker.tasks.includes(task));
       const shardTasks = worker.tasks.filter((task) => plan.sharded.includes(task));
-      const env: Record<string,string> = {};
       if (shardTasks.length) {
         const shardFile = join(root(), ".ci", "shard.json");
         const weightsFile = join(root(), "tools/gate/config/ci-test-durations.json");
-        save(shardFile, { tasks: shardTasks, index: Number(id.slice(4)), count: 4, weights: existsSync(weightsFile) ? json(weightsFile) : {}, output: join(output, "shards") });
+        save(shardFile, { tasks: shardTasks, index: Number(id.slice(4)), count: shardCount(plan), weights: existsSync(weightsFile) ? json(weightsFile) : {}, output: join(output, "shards") });
         env.SPLICE_CI_SHARDS = shardFile;
       }
       const trace = join(output, "tasks.jsonl"); env.SPLICE_CI_TRACE = trace;
       if (worker.tasks.length) {
         if (plan.main) { rc = await gradle(["clean"]); if (rc !== 0) return rc; }
-        rc = await gradle(["-I", "tools/gate/ci.init.gradle", "--profile", ...worker.tasks.flatMap((task) => plan.consoleJvm && task === ":app:test" ? CONSOLE_JVM : [task]), ...excluded.flatMap((task) => ["-x", task])], env);
+        // Parallel app and test compilations share one Kotlin daemon. The local 1536 MiB
+        // default exhausted its heap on a hosted JVM shard before tests could finish.
+        const compiler = process.env.GITHUB_ACTIONS === "true" && id.startsWith("jvm-")
+          ? ["-Pkotlin.daemon.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=512m -XX:+UseG1GC"]
+          : [];
+        rc = await gradle(["-I", "tools/gate/ci.init.gradle", "--profile", ...compiler,
+          ...worker.tasks.flatMap((task) => plan.consoleJvm && task === ":app:test" ? CONSOLE_JVM : [task]),
+          ...excluded.flatMap((task) => ["-x", task])], env);
         if (rc === 0) {
           const observed = new Set(readFileSync(trace, "utf8").trim().split("\n").filter(Boolean).map((line) => (JSON.parse(line) as {path:string}).path));
           for (const task of worker.tasks.filter((task) => !task.startsWith("build-logic:"))) if (!observed.has(task)) throw new Error(`Worker did not execute ${task}`);
@@ -108,7 +209,7 @@ export async function execute(id: string): Promise<number> {
     ok = rc === 0;
     return rc;
   } finally {
-    const reportFiles = plan.graph.filter((task) => task.kind === "test").flatMap((task) => {
+    const reportFiles = id.startsWith("macos") ? [] : plan.graph.filter((task) => task.kind === "test").flatMap((task) => {
       // Actual report directories are exported by Gradle, not inferred from module names.
       const extra = task as TaskNode & { reports?: string };
       return extra.reports ? files(safePath(root(), extra.reports)).filter((file) => file.endsWith(".xml")) : [];
@@ -125,16 +226,35 @@ export async function execute(id: string): Promise<number> {
         mkdirSync(dirname(dest), { recursive:true }); copyFileSync(file,dest); products.push({path,hash:hash(readFileSync(file))});
       }
     }
-    save(join(output, "receipt.json"), { worker: id, candidate: plan.candidate, plan: plan.digest, ok, tasks: worker.tasks, direct: worker.direct, files: records, products });
+    const results = context ? readJourneyResults(context.file) : [];
+    const artifacts = context && existsSync(context.jar) ? artifactHashes(context) : undefined;
+    const receipt: WorkerReceipt = {
+      worker: id, candidate: plan.candidate, plan: plan.digest, ok, tasks: worker.tasks, direct: worker.direct,
+      files: records, products, artifacts, results,
+      buildFingerprint: context && ok ? await jarFingerprint(context.jar) : undefined,
+    };
+    save(join(output, "receipt.json"), receipt);
+    if (ok) verifyCases(worker, receipt, plan.staged);
     if (plan.main && (id === "packaged" || id === "native") && products.length !== 2) throw new Error(`Missing main products from ${id}`);
   }
 }
 
 export async function collect(directory: string): Promise<number> {
   const plan = planRead();
-  const paths = [...files(resolve(directory)), ...files(join(root(), ".ci", "empty"))].filter((file) => file.endsWith("/receipt.json"));
-  const receipts = paths.map((file) => json(file) as WorkerReceipt);
+  const read = (from: string) => files(from).filter((file) => file.endsWith("/receipt.json")).map((path) => ({ path, receipt: json(path) as WorkerReceipt }));
+  const joined = joinReceipts(read(resolve(directory)), read(join(root(), ".ci", "empty")));
+  const paths = joined.map(({ path }) => path);
+  const receipts = joined.map(({ receipt }) => receipt);
   verifyReceipts(plan, receipts, sha(), plan.digest);
+  for (const receipt of receipts) {
+    if (receipt.results?.length) console.log(JSON.stringify({ worker: receipt.worker, buildFingerprint: receipt.buildFingerprint, results: receipt.results }));
+    if (receipt.worker === "packaged" && plan.main && !plan.staged) {
+      const product = (path: string) => receipt.products?.find(p => p.path === path)?.hash;
+      if (product(PRODUCTS[0]!) !== receipt.artifacts?.jar || product(SHIM_RELATIVE) !== receipt.artifacts?.launcher) {
+        throw new Error("Packaged cases did not run on the retained products");
+      }
+    }
+  }
   const copied = new Map<string,string>(), productPaths = new Set<string>();
   for (let i=0;i<paths.length;i++) {
     const receipt = receipts[i]!, from = dirname(paths[i]!);
@@ -156,9 +276,10 @@ export async function collect(directory: string): Promise<number> {
   if(plan.main&&PRODUCTS.some(path=>!productPaths.has(path)))throw new Error("Incomplete main product inventory");
   for (const task of plan.sharded) {
     const manifests = files(resolve(directory)).filter((file)=>file.endsWith(`/shards/${task.replaceAll(":","_")}.json`)).map((file)=>json(file) as {candidates:string[];selected:string[];index:number;count:number});
-    if (manifests.length!==4 || new Set(manifests.map(m=>m.index)).size!==4) throw new Error(`Missing class shard ${task}`);
+    const count = shardCount(plan);
+    if (manifests.length!==count || new Set(manifests.map(m=>m.index)).size!==count) throw new Error(`Missing class shard ${task}`);
     const inventory=JSON.stringify(manifests[0]!.candidates),selected=manifests.flatMap(m=>m.selected);
-    if(manifests.some(m=>m.count!==4||JSON.stringify(m.candidates)!==inventory)||new Set(selected).size!==selected.length||JSON.stringify([...selected].sort())!==inventory)throw new Error(`Incomplete class partition ${task}`);
+    if(manifests.some(m=>m.count!==count||JSON.stringify(m.candidates)!==inventory)||new Set(selected).size!==selected.length||JSON.stringify([...selected].sort())!==inventory)throw new Error(`Incomplete class partition ${task}`);
   }
   if (plan.discovery) {
     // All producers were checked above and their same-candidate XML restored. Run the

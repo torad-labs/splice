@@ -117,6 +117,22 @@ internal class DesktopAcpTest {
     }
 
     @Test
+    fun `closing Desktop after success exits cleanly with agy still serving`() {
+        val script = lines(
+            opened,
+            "read l",
+            update(CHUNK.replace("TEXT", "Finished")),
+            answer(3, "end_turn"),
+            "while read -r line; do :; done",
+        )
+        val seen = rig(script) {
+            send(USER)
+            next { it.str("type") == "result" }
+        }
+        assertEquals("success", seen.last().str("subtype"))
+    }
+
+    @Test
     fun `a tool call shows as a Claude tool card followed by its result`() {
         val prompt = lines(
             "read l",
@@ -329,6 +345,47 @@ internal class DesktopAcpTest {
         assertEquals("false", toolResult["is_error"]?.jsonPrimitive?.content)
         assertEquals("ok", toolResult.str("content"))
         seen.forEach { assertFalse("superseded" in it.toString()) }
+    }
+
+    @Test
+    fun `missing result object on prompt reply fails honestly instead of succeeding`() {
+        val prompt = lines(
+            "read l",
+            update(CHUNK.replace("TEXT", "Partial")),
+            """echo '{"jsonrpc":"2.0","id":3}'""",
+            "read l",
+        )
+        val seen = rig("$opened\n$prompt") {
+            send(USER)
+            next { it.str("type") == "result" }
+        }
+        assertEquals("true", seen.last()["is_error"]?.jsonPrimitive?.content)
+        val errors = seen.last()["errors"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
+        assertTrue(errors.any { "neither result nor error" in it }, errors.toString())
+    }
+
+    @Test
+    fun `max_turn_requests closes still-pending tool call as failed instead of clean success`() {
+        val prompt = lines(
+            "read l",
+            update(
+                """{"sessionUpdate":"tool_call","toolCallId":"t-cap","title":"Run ls","kind":"execute",""" +
+                    """"status":"pending","rawInput":{"command":"ls"}}""",
+            ),
+            answer(3, "max_turn_requests"),
+            "read l",
+        )
+        val seen = rig("$opened\n$prompt") {
+            send(USER)
+            next { it.str("type") == "result" }
+        }
+        assertEquals("max_turn_requests", seen.last().str("stop_reason"))
+        val toolResult = seen.filter { it.str("type") == "user" }
+            .flatMap { (it.obj("message")["content"] as? JsonArray).orEmpty().map { b -> b.jsonObject } }
+            .single { it.str("type") == "tool_result" }
+        assertEquals("t-cap", toolResult.str("tool_use_id"))
+        assertEquals("true", toolResult["is_error"]?.jsonPrimitive?.content)
+        assertTrue(toolResult.str("content").orEmpty().isNotEmpty())
     }
 
     @Test

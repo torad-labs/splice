@@ -25,17 +25,19 @@ import splice.upstream.RoundResult
 import splice.upstream.sse.WireSink
 import splice.upstream.transport.UpstreamEnding
 
-/** Receives terminal outcomes from raw code-mode posts before the interceptor can expand them. */
+/** Receives the outcomes of the turn's raw posts: each one as it lands when an interceptor may expand them, and all of
+ *  them at once when a turn without one ends before its finish. */
 internal fun interface RawRoundObserver {
     operator fun invoke(outcome: TurnOutcome)
 }
 
-/** Code-mode-only hooks around raw posts, grouped to keep the runner's constructor bounded. */
+/** The hooks around raw posts, grouped to keep the runner's constructor bounded. */
 internal data class RoundInterception(
     val interceptor: RoundInterceptor? = null,
     val rawRoundObserved: RawRoundObserver? = null,
     /** The turn's row, for a round the interceptor leaves streaming past the turn. */
     val postingRow: PostingTurnRow? = null,
+    val policy: ToolSurfaceRounds? = null,
 )
 
 internal class RoundStrategy(
@@ -45,6 +47,16 @@ internal class RoundStrategy(
     private val postRound: PostRound,
     private val interception: RoundInterception = RoundInterception(),
 ) {
+    private val rounds = RoundSplice()
+
+    /** The turn's raw-round accounting, which is told each round's bill once. */
+    private val rawRoundObserved = interception.rawRoundObserved?.let { observer ->
+        RawRoundObserver { outcome -> observer(rounds.billedOnce(outcome)) }
+    }
+
+    /** The rounds this turn posted with no interceptor, in order. */
+    private val directRounds = mutableListOf<TurnOutcome>()
+
     suspend fun run(requestBody: JsonObject, fold: FoldPolicy?, reanchor: ReanchorPolicy?): UpstreamEnding? =
         run(requestBody, fold, reanchor, null)
 
@@ -64,12 +76,22 @@ internal class RoundStrategy(
         val interceptedPostToSink = PostRoundToSink { body, sink ->
             intercept(body, sink, PostRound { posted -> postRoundToSink(posted, sink) }, perf)
         }
-        return if (fold != null) {
-            runners.fold(emitter, interceptedPostToSink, recovery).run(requestBody, fold, perf)
-        } else if (reanchor == null && !runners.searchesTools()) {
-            runners.finishAlone(interceptedPost(RoundBody.Tree(requestBody)))
-        } else {
-            runners.reanchoring(interceptedPost).run(requestBody, recovery, perf)
+        var finished = false
+        try {
+            val ending = if (fold != null) {
+                runners.fold(emitter, interceptedPostToSink, recovery).run(requestBody, fold, perf)
+            } else if (reanchor == null && !runners.searchesTools()) {
+                runners.finishAlone(interceptedPost(RoundBody.Tree(requestBody)))
+            } else {
+                runners.reanchoring(interceptedPost).run(requestBody, recovery, perf)
+            }
+            finished = ending == null
+            return ending
+        } finally {
+            // A finished turn's outcome carries the bill of every round before it. An ending, a connection that threw
+            // and a cancellation carry none, so the rounds the provider already billed are observed here, once,
+            // whichever runner posted them.
+            if (!finished) rawRoundObserved?.let { directRounds.forEach(it::invoke) }
         }
     }
 
@@ -83,13 +105,13 @@ internal class RoundStrategy(
         ObservedRoundPost(
             postRoundToSink,
             ordinary,
-            if (interception.interceptor != null) interception.rawRoundObserved else null,
+            if (interception.interceptor != null) rawRoundObserved else null,
             perf,
             if (interception.interceptor != null) interception.postingRow else null,
         )
 
     /** Neither path renders [body]'s text. With no interceptor the round goes straight to the transport,
-     *  which wants bytes, and ObservedRoundPost's observation is wired only when an interceptor exists.
+     *  which wants bytes, and only its outcome is kept, for a turn that ends before its finish.
      *  An interceptor that declares RoundBodyInterceptor reads the body as the head holds it; any other
      *  composes text, so it gets text, rendered here for that round only. */
     private suspend fun intercept(
@@ -98,7 +120,26 @@ internal class RoundStrategy(
         direct: PostRound,
         perf: TurnPerf?,
     ): RoundResult {
-        val interceptor = interception.interceptor ?: return refusingCustomCalls(direct(body))
+        val policy = interception.policy
+        val posted = if (policy == null) {
+            intercepted(body, sink, direct, perf)
+        } else {
+            policy.post(body, sink) { sent, guarded ->
+                intercepted(sent, guarded, PostRound { postRoundToSink(it, guarded) }, perf)
+            }
+        }
+        return if (interception.interceptor == null) refusingCustomCalls(posted) else posted
+    }
+
+    private suspend fun intercepted(
+        body: RoundBody,
+        sink: WireSink,
+        direct: PostRound,
+        perf: TurnPerf?,
+    ): RoundResult {
+        val interceptor = interception.interceptor ?: return direct(body).also { posted ->
+            if (posted is RoundResult.Outcome) directRounds += posted.outcome
+        }
         val observed = observedPost(direct, perf)
         return if (interceptor is RoundBodyInterceptor) {
             interceptor.intercept(body, sink, observed)

@@ -98,7 +98,7 @@ describe("gate audit", () => {
   // recorded; a 1ms timer records none). That each attempt HUNG is proved by time instead — only the
   // kill timer ends a child that never exits, so every attempt waited it out.
   test("a hung attempt is killed and counts as a failure", async () => {
-    const fake = fakeAudit("await new Promise(() => {});\n");
+    const fake = fakeAudit("setInterval(() => {}, 60_000);\n");
     const log = captured();
     const timeoutMs = 250;
     const started = Date.now();

@@ -61,7 +61,6 @@ import splice.core.turn.TurnMeta
 import splice.core.turn.TurnReasoning
 import splice.core.turn.TurnRoute
 import splice.core.turn.WatchdogBudget
-import splice.core.util.AsyncFileIo
 import splice.core.util.ElapsedClock
 import splice.core.util.WallClock
 import splice.dialect.responses.ReasoningSettings
@@ -73,7 +72,7 @@ import splice.head.RequestBodyRead
 import splice.head.RequestBodyReader
 import splice.head.RequestReadBudgetMs
 import splice.head.TestResponsesProvider
-import splice.head.compaction.CompactionReplay
+import splice.head.compact.CompactionReplay
 import splice.head.headStores
 import splice.head.noQuota
 import splice.head.testHeadVoice
@@ -82,6 +81,7 @@ import splice.head.turn.Preparation
 import splice.head.turn.TurnDriver
 import splice.head.turn.TurnPreparation
 import splice.head.wire.FrameRecording
+import splice.storage.io.AsyncFileIo
 import splice.upstream.BuiltTurn
 import splice.upstream.InterceptedRoundPost
 import splice.upstream.Provider

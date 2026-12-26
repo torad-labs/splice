@@ -35,7 +35,13 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import splice.codemode.NativeCodeModeRuntime
+import splice.codemode.bridge.CodeModeBridgeConfig
+import splice.codemode.bridge.CodeModeStateLocation
+import splice.codemode.bridge.CodexCodeModeBridge
+import splice.codemode.bridge.CodexCodeModeWiring
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
@@ -47,10 +53,6 @@ import splice.core.util.LogSink
 import splice.dialect.responses.ReasoningSettings
 import splice.head.HeadServer
 import splice.head.headDeps
-import splice.provider.codex.CodeModeBridgeConfig
-import splice.provider.codex.CodeModeStateLocation
-import splice.provider.codex.CodexCodeModeBridge
-import splice.provider.codex.CodexCodeModeWiring
 import splice.provider.codex.CodexProvider
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
@@ -107,6 +109,116 @@ private const val TWO_READS = "await Promise.allSettled([" +
     "tools.Read({file_path: '/first.png'}).then(image), tools.Read({file_path: '/second.png'}).then(image)]);"
 
 class CodeModeToolResultImageTest {
+    @Test
+    fun `a truncated PNG extracted from a text excerpt cannot block this turn or the next`(
+        @TempDir tmp: Path,
+    ) = runBlocking {
+        // The cut is on a base64 quartet boundary, after a real IHDR and inside the first IDAT.
+        val png = TestImages.encode("png", 840, 650, Random(7), 1.0)
+        val prefix = png.copyOf(1_455)
+        val data = Base64.getEncoder().encodeToString(prefix)
+        val chat = ClientConversation("excerpt")
+        rig(tmp) { rig ->
+            rig.upstream.script = "const out = await tools.Bash({command:'synthetic'}); " +
+                "const preview = out.slice(out.indexOf('iVBOR')); " +
+                "text('before'); image('data:image/png;base64,' + preview); text('after');"
+            val preview = "<persisted-output>\nOutput too large. Preview (first 2KB):\n$data\n...\n</persisted-output>"
+            chat.say(rig, "go") { JsonArray(listOf(ToolPart.Words(preview).block())) }
+            checkExcerpt(rig.upstream.bodies.first(::holdsScriptOutput))
+        }
+        rig(tmp) { rig ->
+            chat.say(rig, "next") { error("the next turn called a tool") }
+            checkExcerpt(rig.upstream.bodies.last())
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["text-first", "image-first", "split"])
+    fun `a broken tool image never escapes through the separate media follow-up`(
+        shape: String,
+        @TempDir tmp: Path,
+    ) = runBlocking {
+        val png = TestImages.encode("png", 120, 80, Random(5), 1.0)
+        val good = ToolPart.Picture("image/png", png)
+        val bad = ToolPart.Picture("image/png", png.copyOf(png.size / 2))
+        val chat = ClientConversation("mixed-result")
+        fun checkRequest(request: JsonObject) {
+            val result = Wire.input(request).single { Wire.type(it) == "custom_tool_call_output" }
+            val text = (result.getValue("output") as JsonArray).joinToString("\n") { it.jsonObject.str("text") }
+            // The host refuses image(prose) before emitting any image. Only the captured photo rides then.
+            val expected = if (shape == "text-first") listOf(good.url) else listOf(good.url, good.url)
+            assertTrue(Wire.images(request) == expected, "only the intact photo may be sent")
+            assertTrue("original file" in request.toString(), "the damaged picture needs a recovery notice")
+            if (shape == "text-first") {
+                assertTrue("Script failed" in text, "a real host refusal must not be turned into success")
+            } else {
+                val notice = text.indexOf("original file")
+                assertTrue(text.indexOf("before") in 0 until notice && notice < text.indexOf("after"), text)
+            }
+        }
+        rig(tmp) { rig ->
+            rig.upstream.script = if (shape == "split") {
+                "for(const line of (await tools.Read({file_path: '/shot.png'})).split('\\n')) " +
+                    "line.startsWith('data:') ? image(line) : text(line);"
+            } else {
+                ONE_READ
+            }
+            val before = ToolPart.Words("before")
+            val after = ToolPart.Words("after")
+            val parts = if (shape == "image-first") {
+                listOf(good, before, bad, after)
+            } else {
+                listOf(before, bad, good, after)
+            }
+            chat.say(rig, "go") { JsonArray(parts.map { it.block() }) }
+            checkRequest(rig.upstream.bodies.first(::holdsScriptOutput))
+        }
+        rig(tmp) { rig ->
+            chat.say(rig, "continue") { error("the script ran again") }
+            checkRequest(rig.upstream.bodies.last())
+        }
+    }
+
+    private fun checkExcerpt(request: JsonObject) {
+        val item = Wire.input(request).single { Wire.type(it) == "custom_tool_call_output" }
+        val parts = (item.getValue("output") as JsonArray).map { it.jsonObject }
+        assertTrue(Wire.images(request).isEmpty(), "the request still sends incomplete image bytes")
+        val text = parts.joinToString("\n") { it.str("text") }
+        assertTrue("...\n</persisted-output>" in text, "text following the preview was lost")
+        val notice = text.indexOf("original file")
+        assertTrue(text.indexOf("before") in 0 until notice && notice < text.indexOf("after"), text)
+    }
+
+    @Test
+    fun `image of a whole Read result sends the JPEG and its caption separately even after restart`(
+        @TempDir tmp: Path,
+    ) = runBlocking {
+        val shot = (1..16).asSequence()
+            .map { ToolPart.Picture("image/jpeg", TestImages.encode("jpeg", 16, 16, Random(it), 1.0)) }
+            .first { it.url.endsWith('=') }
+        val caption = "caption:\n".padEnd(366, 'x')
+        val chat = ClientConversation("whole-result")
+        rig(tmp) { rig ->
+            rig.upstream.script = ONE_READ
+            chat.say(rig, "go") { JsonArray(listOf(shot.block(), ToolPart.Words(caption).block())) }
+            checkCaption(rig.upstream.bodies.first(::holdsScriptOutput), shot.url, caption)
+        }
+        rig(tmp) { rig ->
+            chat.say(rig, "next") { error("the next turn called a tool") }
+            checkCaption(rig.upstream.bodies.last(), shot.url, caption)
+        }
+    }
+
+    private fun checkCaption(request: JsonObject, url: String, caption: String) {
+        val input = Wire.input(request)
+        val index = input.indexOfFirst { Wire.type(it) == "custom_tool_call_output" }
+        val output = (input[index].getValue("output") as JsonArray).map { it.jsonObject }
+        assertTrue(output.map(Wire::type) == listOf("input_text", "input_image", "input_text"))
+        assertTrue(output[1].str("image_url") == url && output[1].str("detail") == "high")
+        assertTrue(output[2].str("text") == caption)
+        assertTrue(Wire.images(input[index + 1]) == listOf(url))
+    }
+
     @Test
     @Timeout(EXAMPLE_SECONDS)
     fun `two read images reach the provider whole in the script's output and again on the next turn`(
@@ -258,6 +370,16 @@ private class ImageRig(tmp: Path) {
         put("max_tokens", 64)
         put("messages", JsonArray(messages))
         putJsonArray("tools") {
+            add(
+                buildJsonObject {
+                    put("name", "Bash")
+                    put("description", "Return the synthetic preview")
+                    putJsonObject("input_schema") {
+                        put("type", "object")
+                        putJsonObject("properties") { putJsonObject("command") { put("type", "string") } }
+                    }
+                },
+            )
             add(
                 buildJsonObject {
                     put("name", "Read")

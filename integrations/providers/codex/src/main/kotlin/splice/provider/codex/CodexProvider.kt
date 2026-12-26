@@ -5,6 +5,9 @@
 // (CodexRoutingHeaders) and the codex quirk profile.
 package splice.provider.codex
 
+import splice.codemode.bridge.CODE_MODE_TOOL_NAME
+import splice.codemode.bridge.CODE_MODE_WAIT_TOOL_NAME
+import splice.codemode.bridge.CodexCodeModeWiring
 import splice.core.auth.Credentials
 import splice.core.parse.AnthropicTurnBody
 import splice.core.turn.TurnMeta
@@ -13,7 +16,8 @@ import splice.core.util.LogSink
 import splice.dialect.responses.ReasoningSettings
 import splice.dialect.responses.ResponsesProvider
 import splice.dialect.responses.ResponsesQuirks
-import splice.dialect.responses.failure.ResponsesReplies
+import splice.dialect.responses.ResponsesReplies
+import splice.dialect.responses.request.ResponsesDynamicToolChanges
 import splice.dialect.responses.request.ResponsesToolResultMedia
 import splice.dialect.responses.stream.FoldConfig
 import splice.dialect.responses.websocket.CODEX_TURN_STATE_HEADER
@@ -50,7 +54,7 @@ public class CodexProvider(
     replies = Replies(ResponsesReplies, CodexReplies),
 ) {
 
-    private val codeModeTurns = codeMode.turnBuilder(ResponsesToolResultMedia(quirks))
+    private val media = ResponsesToolResultMedia(quirks)
 
     /** Proven against the live ChatGPT backend by the WS-0 spike
      *  (.dev/research/spikes/responses-websocket.md): handshake, event vocabulary and
@@ -62,13 +66,22 @@ public class CodexProvider(
     /** codex-rs's per-turn routing/session headers — the measurement is in CodexRoutingHeaders. */
     override fun perTurnHeaders(meta: TurnMeta): Map<String, String> = routing.forTurn(meta)
 
-    override fun requestRefusal(body: AnthropicTurnBody): RequestRefusal? =
-        super.requestRefusal(body) ?: CodexRequestConstraints.refusal(body.typed)
+    protected override fun requestRefusal(
+        body: AnthropicTurnBody,
+        availability: ResponsesDynamicToolChanges.Availability,
+    ): RequestRefusal? = super.requestRefusal(body, availability) ?: CodexRequestConstraints.refusal(body.typed)
 
     /** This path sees numeric max_tokens, not whether the caller chose it or Claude CLI supplied its default.
      *  It does not enforce a generation ceiling. Reported usage and deadlines are not token-cap enforcement. */
-    override fun buildTurn(body: AnthropicTurnBody, compact: Boolean, sessionId: String?): BuiltTurn {
-        val built = routing.oneThread(codeModeTurns.prepare(body, sessionId, super.buildTurn(body, compact, sessionId)))
+    protected override fun buildResponsesTurn(
+        body: AnthropicTurnBody,
+        compact: Boolean,
+        sessionId: String?,
+        availability: ResponsesDynamicToolChanges.Availability?,
+    ): BuiltTurn {
+        val tools = availability ?: ResponsesDynamicToolChanges.availability(body.typed)
+        val base = super.buildResponsesTurn(body, compact, sessionId, tools)
+        val built = routing.oneThread(codeMode.prepareTurn(media, body, sessionId, base, tools))
         return speed.applied(built, sessionId, body.agentId)
     }
 

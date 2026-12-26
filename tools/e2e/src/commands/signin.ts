@@ -12,7 +12,7 @@ import { layout } from "../../../gate/src/lib/repo.ts";
 import { daemonEnv, sanitizedHostEnv } from "../daemon-env.ts";
 import { consoleKey } from "../lib/console-key.ts";
 import { DaemonStartError, waitForDaemonHealth, withDaemonHome } from "../lib/private-daemon.ts";
-import { journey, journeyJar, unavailable } from "../matrix/journey-results.ts";
+import { journey, journeyJar, ownsJourney, unavailable } from "../matrix/journey-results.ts";
 import {
   formatFailure,
   PAGE_CLOSED,
@@ -759,7 +759,7 @@ export async function signin(argv: readonly string[]): Promise<number> {
 
   const registry = readRegistryKinds(repoRoot);
   const missing = registry.filter((k) => !PROFILES[k]);
-  const selected = kindFilter ? [kindFilter] : registry;
+  const selected = kindFilter ? [kindFilter] : registry.filter(kind => ownsJourney("A1." + kind));
   if (kindFilter && !registry.includes(kindFilter)) {
     console.error(`signin: unknown auth kind "${kindFilter}" (known: ${registry.join(", ")})`);
     return 2;

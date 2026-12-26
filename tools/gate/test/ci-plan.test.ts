@@ -1,3 +1,5 @@
+import { macMatrix, shardCommand, splitJourneys } from "../src/ci/journey-shards.ts";
+import { readLadder } from "../src/commands/hook.ts";
 import { expect, test } from 'bun:test';
 import { generateSpliceConventionMatrix } from '../../e2e/src/matrix/pict-generator.ts';
 import { readRegistryKinds } from '../../e2e/src/lib/signin-registry.ts';
@@ -137,4 +139,37 @@ test('generated task graphs retain every terminal action and use acyclic prerequ
   const reached=new Set<string>();const visit=(id:string)=>{if(reached.has(id))return;reached.add(id);for(const d of tasks.find(t=>t.path===id)!.deps)visit(d);};for(const id of owned)visit(id);
   expect([...reached].sort()).toEqual(tasks.map(t=>t.path).sort());
  }
+});
+
+test("PR shards cover the same cases and ladder files exactly once, except the split systemd file", () => {
+  const legs = ["envE2eMatrix", "e2eFullMatrix", "accountJourneys", "modClientJourney"];
+  const plan = partitionGraph(legs.map(leg => t(":" + leg, [], "ladder")), [], 1);
+  const allCases = () => plan.workers.flatMap(w => w.cases ?? []).map(c => JSON.stringify(c)).sort();
+  const expected = allCases();
+  splitJourneys(plan);
+  expect(allCases()).toEqual(expected);
+  const { include } = macMatrix(["portable", "packaged"], plan.workers);
+  expect(include.filter(row => row.convention)).toHaveLength(0);
+  expect(include.filter(row => row.lane !== "portable").map(row => row.worker).sort())
+    .toEqual(["macos-fresh", "macos-host", "macos-install", "macos-matrix"]);
+  for (const mac of [false, true]) {
+    for (const leg of readLadder(layout().repoRoot).filter(l => ["envE2eMatrix", "e2eFullMatrix"].includes(l.task))) {
+      const owners = plan.workers.filter(w => mac ? w.direct.includes(leg.task) : w.tasks.includes(":" + leg.task));
+      const files = owners.flatMap(w => shardCommand(w, leg.task, leg.command).slice(2));
+      for (const file of leg.command.slice(2)) {
+        const count = file.endsWith("/systemd-supervisor-e2e.test.ts") ? mac ? 0 : 5 : 1;
+        expect(files.filter(path => path === file)).toHaveLength(count);
+      }
+    }
+  }
+  for (const worker of plan.workers.filter(w => w.tasks.includes(":accountJourneys"))) {
+    const ids = worker.cases!.map(c => c.id);
+    for (const id of ids) expect(ids).toContain(id.replace("A1.", "A7."));
+  }
+});
+
+test("PRs without full journeys and release calls still run a standalone Mac matrix", () => {
+  for (const lanes of [["portable"], ["packaged"], ["portable", "packaged"], ["all"]]) {
+    expect(macMatrix(lanes, []).include.filter(row => row.convention)).toHaveLength(1);
+  }
 });

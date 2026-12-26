@@ -55,6 +55,10 @@ export function artifactHashes(paths: ArtifactPaths): ArtifactHashes {
 
 const context: JourneyContext | undefined = process.env.SPLICE_CI_JOURNEYS
   ? JSON.parse(process.env.SPLICE_CI_JOURNEYS) : undefined;
+export function ownsJourney(id: string): boolean {
+  return context?.cases?.some(row => row.id === id) ?? true;
+}
+
 let fingerprints: ArtifactHashes | undefined;
 
 // Called at the fixture's artifact selection point, not inferred from a successful test.

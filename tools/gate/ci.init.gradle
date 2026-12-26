@@ -25,9 +25,11 @@ gradle.taskGraph.whenReady { graph ->
 }
 // A previous ladder stamp cannot supply this attempt's case receipts.
 String journeyContext = System.getenv('SPLICE_CI_JOURNEYS')
+def commands = new JsonSlurper().parseText(System.getenv("SPLICE_CI_COMMANDS") ?: "{}")
 if (journeyContext) gradle.projectsEvaluated {
     gradle.rootProject.tasks.withType(Exec).configureEach { task ->
         task.inputs.property('journeyAttempt', journeyContext)
+        if (commands.containsKey(task.name)) task.commandLine(commands[task.name])
     }
 }
 String tracePath = System.getenv('SPLICE_CI_TRACE')

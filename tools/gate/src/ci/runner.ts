@@ -1,3 +1,5 @@
+import { macMatrix, splitJourneys, shardCommand } from "./journey-shards.ts";
+import { platformLanes } from "./platforms.ts";
 import { randomUUID } from "node:crypto";
 import { artifactHashes, readJourneyResults, type JourneyContext } from "../../../e2e/src/matrix/journey-results.ts";
 import { jarFingerprint } from "../../../e2e/test/recut-rehearsal.ts";
@@ -68,7 +70,8 @@ export async function prepare(base?: string): Promise<number> {
   // Included-build tasks are a separate Gradle graph, not root subproject nodes.
   const external = main ? ["build-logic:test", "build-logic:detekt", "build-logic:ktlintCheck"] : tasks.filter((task) => task.startsWith("build-logic:"));
   const consoleJvm = hasConsoleJvm(tasks);
-  const plan = partitionGraph(graph, scope?.direct.map((leg) => leg.task) ?? [], JVM_SHARDS, consoleJvm ? new Set([":app:test"]) : undefined, main);
+  const plan = partitionGraph(graph, scope?.direct.map((leg) => leg.task) ?? [], main ? JVM_SHARDS : 8, consoleJvm ? new Set([":app:test"]) : undefined, main);
+  if (!main) splitJourneys(plan);
   plan.workers.find((worker) => worker.id === "source")!.tasks.push(...external);
   if (changed === undefined || changed.some(rehearsalInput)) plan.workers.push({ id: "rehearsal", tasks: [], direct: [] });
   const staged = stagedAssets();
@@ -84,12 +87,13 @@ export async function prepare(base?: string): Promise<number> {
   }
   rmSync(empty, { recursive: true, force: true });
   for (const worker of plan.workers.filter((entry) => !active.includes(entry))) save(join(root(), ".ci", "empty", worker.id, "receipt.json"), { ...worker, worker: worker.id, candidate: body.candidate, plan: bound.digest, ok: true, files: [] });
-  const include = active.filter(w => w.id !== "macos").map(({ id, cases }) => ({
+  const include = active.filter(w => !w.id.startsWith("macos")).map(({ id, cases }) => ({
     worker: id,
     previous: cases?.some(c => c.id === "H6a") ?? false,
     browser: cases?.some(c => c.isolation === "browser") ?? false,
   }));
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `matrix=${JSON.stringify({ include })}\n`);
+  const macos = macMatrix(platformLanes(changed).macos, active);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `macos=${JSON.stringify(macos)}\nmatrix=${JSON.stringify({ include })}\n`);
   console.log(JSON.stringify({ workers: active.map((worker) => worker.id), selectedTasks: graph.length, obligations: plan.obligations.length }));
   if (staged) {
     const supported = new Set<string>(Object.values(hostJar));
@@ -101,7 +105,7 @@ export async function prepare(base?: string): Promise<number> {
 }
 
 function journeyContext(plan: CandidatePlan, worker: string, hub: boolean): JourneyContext {
-  const platform = worker === "macos" ? "darwin" : "linux";
+  const platform = worker.startsWith("macos") ? "darwin" : "linux";
   if (process.platform !== platform || process.arch !== (platform === "linux" ? "x64" : "arm64")) {
     throw new Error(`Unsupported host for ${worker} journeys: ${process.platform}/${process.arch}`);
   }
@@ -138,14 +142,20 @@ export async function execute(id: string): Promise<number> {
       // and a Mac's native installer is the one a person runs: none of them may be the source tree's or another build's.
       if (plan.staged) verifyArtifacts(worker, artifactHashes(context), plan.staged);
       env.SPLICE_CI_JOURNEYS = JSON.stringify(context);
+      if (id.startsWith("packaged-")) {
+        const rows = readLadder(root()).filter(row => worker.tasks.includes(":" + row.task) &&
+          ["envE2eMatrix", "e2eFullMatrix"].includes(row.task));
+        env.SPLICE_CI_COMMANDS = JSON.stringify(Object.fromEntries(rows.map(row =>
+          [row.task, shardCommand(worker, row.task, row.command)])));
+      }
     }
-    if (id === "macos") {
+    if (id.startsWith("macos")) {
       // The disposable job already built the jar. Use the selected ladder commands, excluding
       // the Linux user-manager fixture rather than treating its skips as macOS successes.
       for (const name of worker.direct) {
         const row = readLadder(root()).find(leg => leg.task === name);
         if (!row) throw new Error(`Unknown macOS journey leg ${name}`);
-        const args = row.command.filter(arg => !arg.endsWith("/systemd-supervisor-e2e.test.ts"));
+        const args = shardCommand(worker, name, row.command);
         const child = Bun.spawn(args, { cwd: root(), env: { ...Bun.env, ...env }, stdout: "inherit", stderr: "inherit" });
         if (await child.exited !== 0) rc = 1;
       }
@@ -185,7 +195,7 @@ export async function execute(id: string): Promise<number> {
     ok = rc === 0;
     return rc;
   } finally {
-    const reportFiles = id === "macos" ? [] : plan.graph.filter((task) => task.kind === "test").flatMap((task) => {
+    const reportFiles = id.startsWith("macos") ? [] : plan.graph.filter((task) => task.kind === "test").flatMap((task) => {
       // Actual report directories are exported by Gradle, not inferred from module names.
       const extra = task as TaskNode & { reports?: string };
       return extra.reports ? files(safePath(root(), extra.reports)).filter((file) => file.endsWith(".xml")) : [];

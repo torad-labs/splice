@@ -76,6 +76,7 @@ class Provider {
   private async answer(request: Request): Promise<Response> {
     const { pathname } = new URL(request.url);
     const bearer = (request.headers.get("authorization") ?? "").replace(/^Bearer /i, "") || (request.headers.get("x-api-key") ?? "");
+    if (pathname === "/renew-json") return this.renew(((await request.json()) as { refresh_token: string }).refresh_token);
     if (pathname === "/renew" || pathname === "/api/oauth/token") return this.renew(new URLSearchParams(await request.text()).get("refresh_token") ?? "");
     if (pathname === "/key") return this.trade(bearer);
     if (!/\/(?:responses|messages)$/.test(pathname)) return new Response("not found", { status: 404 });
@@ -173,6 +174,10 @@ const providers = (): Provider[] => [
     expires_in: 3600,
     token_type: "Bearer",
   })),
+  // An added Claude account: its login is a folder of splice's own, not a file the config names.
+  new Provider("claude", "client", "anthropic-passthrough", (url) => ({ CLAUDE_OAUTH_TOKEN_URL: `${url}/renew-json` }), (login, endsAt) => ({
+    claudeAiOauth: { accessToken: login.access || "ended", refreshToken: login.refresh, expiresAt: endsAt, scopes: ["user:inference", "user:profile"], subscriptionType: "max" },
+  })),
   new Provider("muse", "muse-oauth", "openai-responses", (url) => ({ MUSE_OAUTH_KEY_URL: `${url}/key` }), (login) => ({
     access_token: login.access,
     api_key: login.key || "ended",
@@ -195,9 +200,11 @@ async function withDaemon(all: readonly Provider[], endsAt: number, use: (daemon
   const jar = journeyJar(join(layout().buildRoot, "app/build/libs/app-all.jar"));
   await withDaemonHome("splice-renewal-", async ({ home, start }) => {
     const control = allocateFreePort();
-    const fileOf = (provider: Provider): string => join(home, "logins", `${provider.name}.json`);
+    const claude = join(home, "state/claude-accounts/claude/two");
+    const fileOf = (provider: Provider): string => provider.name === "claude" ? join(claude, ".credentials.json") : join(home, "logins", `${provider.name}.json`);
     mkdirSync(join(home, "logins"));
-    mkdirSync(join(home, "state"));
+    mkdirSync(claude, { recursive: true, mode: 0o700 });
+    writeFileSync(join(claude, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "00000000-0000-0000-0000-000000000002", emailAddress: "two@example.invalid" } }));
     const key = `splice-terminal-${randomBytes(32).toString("hex")}`;
     writeFileSync(join(home, "state/terminal-key"), `${key}\n`, { mode: 0o600 });
     const config = ["[daemon]", `control_port = ${control}`, "auto_update = false"];
@@ -205,7 +212,7 @@ async function withDaemon(all: readonly Provider[], endsAt: number, use: (daemon
       const { name, kind, dialect, url } = provider;
       writeFileSync(fileOf(provider), provider.file(endsAt), { mode: 0o600 });
       config.push(
-        `[providers.${name}]`, `dialect = "${dialect}"`, `base_url = "${url}"`, `auth = { kind = "${kind}", file = "${fileOf(provider)}" }`,
+        `[providers.${name}]`, `dialect = "${dialect}"`, `base_url = "${url}"`, kind === "client" ? `auth = { kind = "client" }` : `auth = { kind = "${kind}", file = "${fileOf(provider)}" }`,
         `[[providers.${name}.models]]`, `id = "${name}-model"`, "context_window = 200000",
         `[heads.${name}]`, `provider = "${name}"`, `port = ${allocateFreePort()}`, `pinned_model = "${name}-model"`, `discovery_prefix = "claude-${name}--"`,
       );

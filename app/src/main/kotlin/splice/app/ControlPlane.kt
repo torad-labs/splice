@@ -241,6 +241,7 @@ internal class ControlPlane(
             identities = claudeIdentities,
             nativePlaces = splice.accounts.claude.ClaudeLoginPlacesSource { claudeLogin.owner },
             declared = topology.declaredHeads,
+            background = probeScope,
         ),
     )
 

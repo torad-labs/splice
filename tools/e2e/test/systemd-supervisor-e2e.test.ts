@@ -15,7 +15,8 @@ let cells: SupervisorCells;
 beforeAll(() => {
   if (supported) cells = new SupervisorCells();
 }, 60_000);
-afterAll(() => cells?.cleanup());
+// Removing the shared release bundle can exceed Bun’s five-second hook default on loaded workers.
+afterAll(() => cells?.cleanup(), 60_000);
 
 function scenario(id: string, title: string, script: string, options: CellOptions = {}, missing?: string) {
   const reason = supported ? missing : "Requires Linux bubblewrap, private network, systemd --user and D-Bus";

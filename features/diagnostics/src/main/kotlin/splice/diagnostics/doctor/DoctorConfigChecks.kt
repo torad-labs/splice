@@ -24,8 +24,8 @@ private const val CHECK_TOPOLOGY = "topology"
 private const val SYNTAX_FIX =
     "fix the TOML syntax; the sample topology, splice.example.toml, is linked from splice's README"
 
-/** The verb that offers each head-to-provider move, one answer at a time, after a backup. */
-private const val MOVE_FIX = "splice check-config --fix"
+/** The verb that offers the fix of each finding in the file, one answer at a time, after a backup. */
+private const val FIX_VERB = "splice check-config --fix"
 
 private const val REPLACE_FIX =
     "set system_prompt_mode = \"append\" to add your text beside the client's own instructions instead"
@@ -82,7 +82,8 @@ internal class DoctorConfigChecks(
         is DoctorTopology.Parsed -> {
             val topology = topo.topology
             val summary = declared(topology, configPath)
-            val brokenRefs = topology.heads.filterValues { it.provider !in topology.providers }.map { (key, head) ->
+            val undeclared = topology.heads.filterValues { !topology.declaresProvider(it.provider) }
+            val brokenRefs = undeclared.map { (key, head) ->
                 DoctorCheck(
                     CHECK_TOPOLOGY,
                     CheckStatus.FAIL,
@@ -101,7 +102,7 @@ internal class DoctorConfigChecks(
                 )
             }
             // v0.4.0 (FEATURES.md §10): local runtimes answer for themselves, in their own words.
-            listOf(summary) + brokenRefs + authPairings.checks(topology, configPath) + portDupes +
+            listOf(summary) + offChecks(topology) + brokenRefs + authPairings.checks(topology, configPath) + portDupes +
                 museCompatibility.checks(topology, configPath) +
                 DoctorTierChecks.checks(unmappedTiers, configPath) + ignoredSettingChecks(topology, configPath) +
                 stateDirChecks(topology, configPath) + headMoveChecks(topology) + systemPromptChecks(topology) +
@@ -111,6 +112,13 @@ internal class DoctorConfigChecks(
         }
     }
 
+    /** 0.8.0: each part of the file that cannot be read, in a row named after it: red for a whole part, a warning for
+     *  one line. */
+    private fun offChecks(topology: Topology): List<DoctorCheck> = topology.off.map {
+        val status = if (it.setting) CheckStatus.WARN else CheckStatus.FAIL
+        DoctorCheck(it.part, status, it.text(), FIX_VERB, fixKind = FixKind.COMMAND)
+    }
+
     /** What the file declares (Nov 30, 2026): its providers, which the gateway serves. Whether it serves any of them is
      *  the daemon section's to say (DoctorHeadChecks.gatewayChecks); a file with no provider has nothing to serve and
      *  is not set up. */
@@ -118,10 +126,10 @@ internal class DoctorConfigChecks(
         if (topology.providers.isEmpty() && topology.remote.isNotEmpty()) {
             return unfinishedSetup("$configPath, remote commands only", "splice remote")
         }
-        if (topology.providers.isEmpty()) {
+        if (topology.providers.isEmpty() && topology.offProviders.isEmpty()) {
             return unfinishedSetup("$configPath, not set up yet: no provider connected", "splice setup")
         }
-        val providers = topology.providers.keys.joinToString(", ")
+        val providers = topology.providers.keys.joinToString(", ").ifEmpty { "none" }
         val count = topology.providers.size
         return DoctorCheck(CHECK_TOPOLOGY, CheckStatus.OK, "$configPath, $count provider(s): $providers")
     }
@@ -130,7 +138,7 @@ internal class DoctorConfigChecks(
      *  serves past (TopologyFindings.warnings): WARN, with the verb that moves it. The key path goes last, since a
      *  path ending `_prefix` and then a colon would read as a fix inside the detail. */
     private fun headMoveChecks(topology: Topology): List<DoctorCheck> = TopologyFindings.warnings(topology).map {
-        DoctorCheck(CHECK_TOPOLOGY, CheckStatus.WARN, "${it.message} (${it.path})", MOVE_FIX, fixKind = FixKind.COMMAND)
+        DoctorCheck(CHECK_TOPOLOGY, CheckStatus.WARN, "${it.message} (${it.path})", FIX_VERB, fixKind = FixKind.COMMAND)
     }
 
     /** V4-110: a `[daemon].state_dir` the operator wrote but that cannot be resolved to a path. The

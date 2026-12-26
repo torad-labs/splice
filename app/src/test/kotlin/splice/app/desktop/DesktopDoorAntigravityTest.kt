@@ -328,7 +328,7 @@ class DesktopDoorAntigravityTest {
         private val scope: CoroutineScope,
     ) : AutoCloseable {
         suspend fun refresh() {
-            if (provider.refresh(scope, ServingProviders { emptyList() })) providers.publish()
+            if (provider.refresh(scope)) providers.publish()
         }
 
         override fun close() {

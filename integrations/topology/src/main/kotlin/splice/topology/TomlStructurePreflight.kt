@@ -21,12 +21,8 @@ internal object TomlStructurePreflight {
         Regex("(?m)^[ \\t]*((?:[A-Za-z0-9_-]+|\\?[ ]*)(?:[ \\t]*\\.[ \\t]*(?:[A-Za-z0-9_-]+|\\?[ ]*))*)[ \\t]*=")
     private val TABLE_HEADER = Regex("(?m)^[ \\t]*\\[")
 
-    fun check(text: String) {
-        failures(text).firstOrNull()?.let { throw it }
-    }
-
-    /** EVERY structural problem in [text], in the order [check] reports the first of them. Each carries the
-     *  table and line it concerns and never a value, so a refusal can list them all at once. */
+    /** EVERY structural problem in [text], in file order within each guard. Each carries the table
+     *  and line it concerns and never a value, so they can all be listed at once. */
     fun failures(text: String): List<IllegalArgumentException> {
         val structure = TomlStructureMasker(text).mask()
         return inlineModelArrayFailures(structure) + duplicateKeyFailures(text, structure) +

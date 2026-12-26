@@ -1,5 +1,7 @@
-// A splice.toml value of the wrong type stops the boot with every finding listed, each with its fix, not an UNCAUGHT report with
-// frames. The boot is the real one (a splice.toml on disk, DaemonProcess.prepare); unknown failures keep their frames.
+// A splice.toml value of the wrong type leaves out the part or the line it is on, named with its fix and never its
+// value. One nothing can start without, such as the control port, stops the start with every finding listed, not an
+// UNCAUGHT report with frames. The boot is the real one (a splice.toml on disk, DaemonProcess.prepare); unknown
+// failures keep their frames.
 package splice.app.daemon
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -19,13 +21,13 @@ import java.nio.file.Path
 
 private const val PLANTED = "918273645"
 private const val FRAME = "    at "
-private const val TRACE_SENTENCE = "heads.ex.overrides.trace (line 17): expects quoted string"
+private const val TRACE_SENTENCE = "heads.ex.overrides.trace is left out (line 17): expects quoted string"
 private const val TRACE_FIX = "put the value in double quotes, as in trace = \"...\""
 
 // The status splice-launch reads as a refusal (SD_REFUSED). A literal, because launcher-rollback.test.ts pins the same
 // number on the shell side: changing one side alone turns a test red.
 private const val REFUSED_STATUS = 78
-private const val HEADER_SENTENCE = "providers.ex.extra_headers.x-api-key (line 17): expects quoted string"
+private const val HEADER_SENTENCE = "providers.ex is off (line 17): extra_headers.x-api-key expects quoted string"
 
 private val HEAD = """
     [providers.ex]
@@ -51,6 +53,17 @@ class TypedConfigBootFailureTest {
 
     private val config by lazy { tmp.resolve("splice.toml") }
     private val statePaths by lazy { StatePaths(baseOverride = tmp.resolve("state")) }
+
+    /** What the start on [extra] left out, as it is said. */
+    private fun leftOut(extra: String): String {
+        Files.writeString(config, HEAD + extra)
+        val start = DaemonProcess().prepare(EnvReader { if (it == "SPLICE_CONFIG") config.toString() else env[it] })
+        val said = mutableListOf<String>()
+        BootWarnings { said += it }.say(start.loaded, start.statePaths)
+        return said.joinToString("")
+    }
+
+    private val env by lazy { mapOf("SPLICE_STATE_DIR" to statePaths.stateDir.toString()) }
 
     private fun boot(extra: String): Throwable {
         Files.writeString(config, HEAD + extra)
@@ -82,35 +95,29 @@ class TypedConfigBootFailureTest {
     }
 
     @Test
-    fun `an unquoted trace override stops the boot with the sentence and how to fix it`() {
-        val failure = boot("\n[heads.ex.overrides]\ntrace = true\n")
-        assertTrue(failure is TopologyRefusal, "the loader's refusal reaches the handler: $failure")
-        val (stderr, log) = report(failure)
-        for ((where, shown) in listOf("stderr" to stderr, "daemon.log" to log)) {
-            assertOneSentence(shown, where)
-            assertTrue(shown.contains(TRACE_SENTENCE), "$where: $shown")
-            assertTrue(shown.contains(TRACE_FIX), "$where: $shown")
-        }
-        assertEquals(stderr, log, "stderr and daemon.log say the same thing")
+    fun `an unquoted trace override is left out with the sentence and how to fix it`() {
+        val said = leftOut("\n[heads.ex.overrides]\ntrace = true\n")
+        assertTrue(said.startsWith("[config] OFF: $TRACE_SENTENCE"), said)
+        assertTrue(said.contains(TRACE_FIX), said)
+        assertTrue("everything else runs" in said, said)
     }
 
     @Test
     fun `a wrong-typed header value is named by key and line and its value stays out`() {
-        val failure = boot("\n[providers.ex.extra_headers]\nx-api-key = $PLANTED\n")
-        val (stderr, log) = report(failure)
-        for ((where, shown) in listOf("stderr" to stderr, "daemon.log" to log)) {
-            assertOneSentence(shown, where)
-            assertTrue(shown.contains(HEADER_SENTENCE), "$where: $shown")
-        }
+        val said = leftOut("\n[providers.ex.extra_headers]\nx-api-key = $PLANTED\n")
+        assertTrue(HEADER_SENTENCE in said, said)
+        assertFalse(PLANTED in said, said)
     }
 
     @Test
     fun `a boolean where a number belongs says what to write instead`() {
         val failure = boot("\n[daemon]\ncontrol_port = true\n")
-        val (stderr, _) = report(failure)
+        assertTrue(failure is TopologyRefusal, "the loader's refusal reaches the handler: $failure")
+        val (stderr, log) = report(failure)
         assertOneSentence(stderr, "stderr")
         assertTrue(stderr.contains("daemon.control_port (line 17): expects integer"), stderr)
         assertTrue(stderr.contains("write a whole number, with no quotes"), stderr)
+        assertEquals(stderr, log, "stderr and daemon.log say the same thing")
     }
 
     /** The launcher counts a crash against the release and rolls it back at the third. A file to fix is no crash, so it

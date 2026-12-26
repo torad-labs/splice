@@ -95,6 +95,23 @@ class HeadKeptFilesTest {
     }
 
     @Test
+    fun `while a part of splice toml is off nothing of a missing head is deleted, and a clean file sweeps it`() {
+        val state = seed(paths.headsDir.resolve("work/reasoning/splice-0123.jsonl"))
+        val day = seed(paths.traceDir.resolve("work-2026-09-18.jsonl"))
+        val scripts = seed(paths.stateDir.resolve("work$CODE_MODE_STATE_SUFFIX"))
+        val holding = HeadKeptFiles(paths, LogSink { lines += it }, keeps = true)
+
+        holding.ofRemovedHeads(setOf("claudex"))
+        holding.atStart("work", codeMode = false, trace = false, traceWritten = null)
+
+        listOf(state, day, scripts).forEach { assertTrue(Files.exists(it), "$it: $lines") }
+        assertTrue(lines.any { "because a part of splice.toml is off" in it }, "$lines")
+
+        kept().ofRemovedHeads(setOf("claudex"))
+        listOf(state, day, scripts).forEach { assertFalse(Files.exists(it), "$it: $lines") }
+    }
+
+    @Test
     fun `a file named for a date not on the calendar does not stop the start, and the head's days still go`() {
         val notADay = seed(paths.traceDir.resolve("gone-2026-02-29.jsonl"))
         val day = seed(paths.traceDir.resolve("gone-2026-09-18.jsonl"))

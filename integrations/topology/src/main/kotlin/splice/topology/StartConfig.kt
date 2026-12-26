@@ -35,10 +35,11 @@ public class StartConfig(
         val declared = reading.declared()
         val checks = ConfigChecks(text, configDir, configDir)
         val serving = declared?.let { serving(it, reading, checks) }
+        val parts = TopologyFileParts(text)
         return if (declared == null || serving == null) {
-            StartRead.Refused(reading.findings.distinct())
+            val apart = ConfigExtensions(parts, topology = null, found = null)
+            StartRead.Refused((reading.findings + apart.findings).distinct())
         } else {
-            val parts = TopologyFileParts(text)
             val found = beside.modes?.of(parts.mods.config, configDir, serving)
             val apart = ConfigExtensions(parts, serving, found)
             val whole = reading.withOff(apart.attached(serving), apart)

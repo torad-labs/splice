@@ -14,15 +14,21 @@ public data class ChatEffortVocabularyConfig(
     @SerialName("model_pattern") val modelPattern: String? = null,
 ) {
     init {
-        require(default.isNotBlank()) { "chat_effort_vocabulary.default must not be blank" }
+        broken(default.isBlank(), "chat_effort_vocabulary.default must not be blank")
         val normalized = normalizedLevels()
-        require(normalized.all { (key, value) -> key.isNotBlank() && value.isNotBlank() }) {
-            "chat_effort_vocabulary.levels must contain nonblank effort names and values"
-        }
-        require(normalized.size == levels.size) {
-            "chat_effort_vocabulary.levels contains duplicate normalized effort names"
-        }
+        broken(
+            normalized.any { (key, value) -> key.isBlank() || value.isBlank() },
+            "chat_effort_vocabulary.levels must contain nonblank effort names and values",
+        )
+        broken(
+            normalized.size != levels.size,
+            "chat_effort_vocabulary.levels contains duplicate normalized effort names",
+        )
         modelPattern?.let { Regex(it) }
+    }
+
+    private fun broken(rule: Boolean, said: String) {
+        if (rule) throw TopologyRuleViolation("chat_effort_vocabulary", said)
     }
 
     /** Canonical TOML effort names, shared by validation and production vocabulary assembly. */

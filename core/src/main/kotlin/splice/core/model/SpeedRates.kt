@@ -8,6 +8,8 @@
 // no card splice carries, so it is left unpriced too ([TurnBill]).
 package splice.core.model
 
+import splice.core.topology.TopologyRuleViolation
+
 /** USD per MILLION tokens at one speed tier. [cacheWrite] null bills a cache write at [input], as [ModelRates] does. */
 public data class SpeedRates(
     val input: Double,
@@ -24,6 +26,12 @@ public data class SpeedRates(
         SpeedRates(input * factor, cacheRead * factor, output * factor, cacheWrite?.times(factor))
 }
 
+/** The keys a declared rate card cannot do without: one that is missing takes the provider off, and
+ *  [incomplete] tells the person which keys go together. */
+internal class RateCardKeys(private val incomplete: String) {
+    fun <T : Any> required(value: T?): T = value ?: throw TopologyRuleViolation("rates", incomplete)
+}
+
 /** A speed card as splice.toml spells it: flat keys on the model's card, each prefixed with the tier's word
  *  (`fast_input`, `ultrafast_cache_read`), for the reason the long-context keys are flat ([ModelRatesToml]). */
 internal object SpeedCards {
@@ -31,12 +39,14 @@ internal object SpeedCards {
      *  at a half-declared tier, so it is refused where the config is read, naming what is missing. */
     fun of(prefix: String, input: Double?, cacheRead: Double?, output: Double?, cacheWrite: Double?): SpeedRates? {
         if (listOf(input, cacheRead, output, cacheWrite).all { it == null }) return null
-        val incomplete = "a rate card's ${prefix}card needs ${prefix}input, ${prefix}cache_read and ${prefix}output " +
-            "together (${prefix}cache_write is optional)"
+        val keys = RateCardKeys(
+            "a rate card's ${prefix}card needs ${prefix}input, ${prefix}cache_read and ${prefix}output " +
+                "together (${prefix}cache_write is optional)",
+        )
         return SpeedRates(
-            input = requireNotNull(input) { incomplete },
-            cacheRead = requireNotNull(cacheRead) { incomplete },
-            output = requireNotNull(output) { incomplete },
+            input = keys.required(input),
+            cacheRead = keys.required(cacheRead),
+            output = keys.required(output),
             cacheWrite = cacheWrite,
         )
     }

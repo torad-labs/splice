@@ -613,8 +613,9 @@ class DoctorTopologyLeakTest {
                 "SPLICE_CONTROL_PORT" to TestPorts.reserve().toString(),
             ),
         )
-        assertTrue(output.contains("does not parse"), output)
-        assertFalse(output.contains("sk-SENT-99"), "parse text must not quote config bytes: $output")
+        assertTrue(output.contains("providers.p is off (line 5)"), output)
+        assertFalse(output.contains("not set up yet"), output)
+        assertFalse(output.contains("sk-SENT-99"), "the reason must not quote config bytes: $output")
     }
 }
 

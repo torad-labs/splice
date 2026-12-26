@@ -44,7 +44,7 @@ class SetupSeatdTest(@param:TempDir private val home: Path) {
     @Test
     fun `shell No records the decline and leaves an older binary alone after upgrading`() {
         assertEquals(0, offer(answer = true))
-        assertEquals(0, offer(answer = false, version = "0.2.0", update = true))
+        assertEquals(0, offer(answer = null, version = "0.2.0", option = "no"))
         assertTrue("declined" in Files.readString(state.resolve("seatd.json")))
         assertTrue(upgrade())
         assertFalse(Files.exists(share.resolve("seatd/0.2.0/seatd-pipe")))
@@ -160,7 +160,6 @@ class SetupSeatdTest(@param:TempDir private val home: Path) {
         version: String = "0.1.0",
         installer: SeatdCompanion = fixture.installer(version),
         option: String? = null,
-        update: Boolean = false,
     ): Int {
         val answers = if (answer == true) ArrayDeque(listOf("1", "3")) else ArrayDeque(listOf("2"))
         val prompts = SetupPrompts(
@@ -171,11 +170,7 @@ class SetupSeatdTest(@param:TempDir private val home: Path) {
         )
         val reader = EnvReader { if (it == "SPLICE_SEATD") option else env(it) }
         val step = prompts.seatd(reader, installer)
-        val mode = when {
-            update -> SeatdStep.UPDATE
-            answer == null -> SeatdStep.INSTALLER
-            else -> SeatdStep.SETUP
-        }
+        val mode = if (answer == null) SeatdStep.INSTALLER else SeatdStep.SETUP
         return if (step.apply(step.answer(mode))) 0 else step.failureExit
     }
 

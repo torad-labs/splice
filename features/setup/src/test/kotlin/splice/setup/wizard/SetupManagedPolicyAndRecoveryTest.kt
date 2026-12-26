@@ -196,6 +196,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
                         TerminalOutput { out += it },
                         ChoicePrompt(TerminalOutput { out += it }, { false }),
                         managed,
+                        directPolicyInstaller(),
                     ),
                     agyCheck = SetupAgyCheck(
                         portEnv,

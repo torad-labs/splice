@@ -197,7 +197,9 @@ async function recut(original: Bundle, candidate: Bundle) {
       };
       try {
         sb.seedMinimalProviderTopology();
-        const start = await runPty(["bash", join(original.dir, "install.sh")], { cwd: work, env: env(),
+        const initial = env();
+        if (original.rehearsal) initial.SPLICE_SEATD = consent ? "yes" : "no";
+        const start = await runPty(["bash", join(original.dir, "install.sh")], { cwd: work, env: initial,
           trailingReplies: [{ match: "Install seatd? [y/N] ", reply: consent ? "y\n" : "n\n" },
             { match: "continue installing using verified SHA-256? [Y/n] ", reply: "y\n" },
             { match: /run that now to install [^?]+\? \[y\/N\] /, reply: "n\n" },

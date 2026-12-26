@@ -40,7 +40,8 @@ const gradle = (args: string[], env: Record<string,string> = {}) => runUnderSlot
   layout: layout(), label: "ci-partition",
   args: [process.env.GITHUB_EVENT_NAME === "pull_request" ? "--build-cache" : "--no-build-cache", "--no-configuration-cache", "--console=plain", "--continue",
     ...(env.SPLICE_CI_GRAPH && process.env.GITHUB_EVENT_NAME === "pull_request"
-      ? ["-Dorg.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m -XX:TieredStopAtLevel=1"] : []), ...args],
+      ? ["-Dorg.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m -XX:TieredStopAtLevel=1",
+         "-Pkotlin.daemon.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m -XX:TieredStopAtLevel=1"] : []), ...args],
   env: { ...env, SPLICE_CI_ROOT: root() },
 });
 function stagedAssets(): StagedAssets | undefined {

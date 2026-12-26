@@ -20,6 +20,7 @@ function lane(row: JourneyCase, accounts: string[]): [string, string] {
   }
   if (row.id === "H1a") return ["install", "envE2eMatrix"];
   if (row.id === "H1a.recut" || row.id.startsWith("H5a")) return ["fresh", "envE2eMatrix"];
+  if (row.platform === "linux" && (row.id === "H2a" || row.id === "H3a")) return ["transitions", "e2eFullMatrix"];
   if (row.platform === "darwin" && (row.id === "H2a" || row.id.startsWith("macos."))) {
     return ["host", "e2eFullMatrix"];
   }
@@ -63,6 +64,7 @@ export function shardCommand(worker: Worker, leg: string, command: readonly stri
   };
   const shard = worker.cases!.some(c => c.isolation === "linux-systemd") ? "systemd" : worker.id.split("-")[1];
   const selected = args.filter(arg => !arg.endsWith(".test.ts") || belongs(arg) === shard ||
+    (shard === "transitions" && arg.endsWith("/convention-matrix.test.ts")) ||
     (shard === "fresh" && arg.endsWith("/env-e2e.test.ts")));
   if (!selected.some(arg => arg.endsWith(".test.ts"))) throw new Error("Empty shard " + worker.id);
   return selected;

@@ -55,6 +55,9 @@ if (shardPlan) {
     gradle.projectsEvaluated {
         gradle.rootProject.allprojects { project ->
             project.tasks.withType(Test).configureEach { task ->
+                // PR workers fork short-lived test JVMs for many modules. Main still
+                // exercises the default optimizing compiler and the complete suite.
+                if (System.getenv("GITHUB_EVENT_NAME") == "pull_request") task.jvmArgs("-XX:TieredStopAtLevel=1")
                 if (configuration.tasks.contains(task.path)) {
                     task.doFirst {
                         def candidates = [] as Set

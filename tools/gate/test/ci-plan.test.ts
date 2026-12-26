@@ -141,7 +141,7 @@ test('generated task graphs retain every terminal action and use acyclic prerequ
  }
 });
 
-test("PR shards cover the same cases and ladder files exactly once, except the split systemd and install files", () => {
+test("PR shards cover the same cases and ladder files exactly once, except the split systemd, convention and install files", () => {
   const legs = ["envE2eMatrix", "e2eFullMatrix", "accountJourneys", "modClientJourney"];
   const plan = partitionGraph(legs.map(leg => t(":" + leg, [], "ladder")), [], 1);
   const allCases = () => plan.workers.flatMap(w => w.cases ?? []).map(c => JSON.stringify(c)).sort();
@@ -153,6 +153,7 @@ test("PR shards cover the same cases and ladder files exactly once, except the s
     expect(rows("install")).toEqual(["H1a"]);
     expect(rows("fresh")).toContain("H1a.recut");
   }
+  expect(plan.workers.find(w => w.id === "packaged-transitions")!.cases!.map(c => c.id)).toEqual(["H2a", "H3a"]);
   const { include } = macMatrix(["portable", "packaged"], plan.workers);
   expect(include.filter(row => row.convention)).toHaveLength(0);
   expect(include.filter(row => row.lane !== "portable").map(row => row.worker).sort())
@@ -162,7 +163,8 @@ test("PR shards cover the same cases and ladder files exactly once, except the s
       const owners = plan.workers.filter(w => mac ? w.direct.includes(leg.task) : w.tasks.includes(":" + leg.task));
       const files = owners.flatMap(w => shardCommand(w, leg.task, leg.command).slice(2));
       for (const file of leg.command.slice(2)) {
-        const count = file.endsWith("/systemd-supervisor-e2e.test.ts") ? mac ? 0 : 6 : file.endsWith("/env-e2e.test.ts") ? 2 : 1;
+        const splitFile = file.endsWith("/env-e2e.test.ts") || (!mac && file.endsWith("/convention-matrix.test.ts"));
+        const count = file.endsWith("/systemd-supervisor-e2e.test.ts") ? mac ? 0 : 6 : splitFile ? 2 : 1;
         expect(files.filter(path => path === file)).toHaveLength(count);
       }
     }

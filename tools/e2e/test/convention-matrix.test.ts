@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { isErrno, recordHandledError } from "../../gate/src/lib/handled-error.ts";
 import { installOwnedNohup } from "../fixtures/owned-nohup.ts";
-import { journey, unavailable } from "../src/matrix/journey-results.ts";
+import { journey, ownsJourney, unavailable } from "../src/matrix/journey-results.ts";
 import {
   assertCiIsolationPrerequisites,
   createBwrapCellLayout,
@@ -725,7 +725,7 @@ function assertPostCellInvariants(
 
 beforeAll(() => {
   if (linuxNamespaceRequired() && !useBwrap) {
-    for (const idx of MATRIX_ROWS.keys()) unavailable("host." + idx, "linux-private", "Private Linux network required");
+    for (const idx of MATRIX_ROWS.keys()) if (ownsJourney("host." + idx)) unavailable("host." + idx, "linux-private", "Private Linux network required");
   }
   assertCiIsolationPrerequisites(false);
 
@@ -751,9 +751,9 @@ afterAll(() => {
   if (scratchRoot) rmSync(scratchRoot, { recursive: true, force: true });
 });
 
-if (process.platform === "linux" && !useBwrap) unavailable("H2a", "linux-private", "Requires private :3096");
+if (ownsJourney("H2a") && process.platform === "linux" && !useBwrap) unavailable("H2a", "linux-private", "Requires private :3096");
 
-test.skipIf(!useBwrap)("H2a. XDG state, saved port, aliases and commented daemon header", () =>
+test.skipIf(!useBwrap || !ownsJourney("H2a"))("H2a. XDG state, saved port, aliases and commented daemon header", () =>
   journey("H2a", "linux-private", async () => {
     const cell = createBwrapCellLayout("splice-combined-");
     try {
@@ -770,10 +770,10 @@ test.skipIf(!useBwrap)("H2a. XDG state, saved port, aliases and commented daemon
     }
   }), 180_000);
 
-test("H3a. Live request limits, route override, restart and failed save", () =>
+test.skipIf(!ownsJourney("H3a"))("H3a. Live request limits, route override, restart and failed save", () =>
   journey("H3a", "packaged", () => liveOverrides(bundle)), 120_000);
 
-describe("5-axis pairwise convention and drift matrix", () => {
+describe.skipIf(!ownsJourney("host.0"))("5-axis pairwise convention and drift matrix", () => {
   test("executes all 2-way covering cells with bounded concurrency and zero cross-cell interference", async () => {
     console.log(
       `convention-matrix: running ${MATRIX_ROWS.length} pairwise cells ` +

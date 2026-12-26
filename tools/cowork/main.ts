@@ -1,11 +1,12 @@
 #!/usr/bin/env bun
-// Wake a Desktop-owned session through Desktop, never by writing to a transcript or resuming a second CLI.
+// Reach a Desktop-owned session through Desktop, never by writing to a transcript or resuming a second CLI.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readlinkSync, readSync, realpathSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
-
+import { createInterface } from "node:readline";
+import { type Act, ink, openRequests, over, rowsOf, runningTurn, took } from "./log.js";
 
 const desktop = "/usr/lib/claude-desktop/claude-desktop";
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
@@ -42,10 +43,13 @@ function projectPeers(registry: string, root: string) {
   return peers;
 }
 
-export function resolveChat(profile: string, requested: string, registry = join(homedir(), ".claude/sessions")) {
+/** `card`: the address its decision cards have their buttons at, for a chat of a project. */
+type Chat = { id: string; audit: string; peer?: string; cards?: string };
+
+export function resolveChat(profile: string, requested: string, registry = join(homedir(), ".claude/sessions")): Chat {
   const root = join(profile, "local-agent-mode-sessions");
   const peers = projectPeers(registry, root);
-  const matches: {id: string; audit: string; peer?: string}[] = [];
+  const matches: Chat[] = [];
   for (const file of new Bun.Glob("*/*/local_*.json").scanSync({ cwd: root, absolute: true })) {
     const row = readRecord(file);
     const id = String(row?.sessionId);
@@ -57,7 +61,10 @@ export function resolveChat(profile: string, requested: string, registry = join(
     if (![id, row.cliSessionId, peer].includes(requested)) continue;
     if (row.isArchived || row.archivedAt != null) throw Error("Restore this archived chat in Desktop before sending.");
     if (realpathSync(dir) !== dir) throw Error("Desktop chat directory changed. Refresh the session list.");
-    matches.push({ id, peer, audit: join(dir, "audit.jsonl") });
+    const [space, own] = [String(row.spaceId), id.slice(6)].map(part => part.replaceAll("-", ""));
+    const project = "app://localhost/epitaxy/project/chan_" + space;
+    const cards = row.sessionType === "main_chat" ? project : `${project}?thread=cmsg_${space}${own}000000000000`;
+    matches.push({ id, peer, audit: join(dir, "audit.jsonl"), ...(row.spaceId ? { cards } : {}) });
   }
   if (matches.length !== 1) throw Error("Choose one existing chat by its full local_, CLI session or dp- ID.");
   return matches[0]!;
@@ -70,31 +77,49 @@ function run(args: string[], input?: string) {
   return result.stdout;
 }
 
-function clipboard(text: string, paste: () => void, replace: boolean) {
-  const wayland = !!process.env.WAYLAND_DISPLAY;
-  const read = wayland ? ["wl-paste", "--no-newline"] : ["xclip", "-selection", "clipboard", "-out"];
-  const write = wayland ? ["wl-copy", "--type", "text/plain;charset=utf-8"] : ["xclip", "-selection", "clipboard"];
-  const formats = spawnSync(read[0]!, [...read.slice(1), ...(wayland ? ["--list-types"] : ["-target", "TARGETS"])], { encoding: "utf8" });
+/** Lends the clipboard to a paste. `back` puts back what was there. */
+type Lent = { put(text: string): Promise<void>; back(): Promise<void> };
+
+/**
+ * GNOME's clipboard is served by whoever copied last, so the helper that gives his back stays behind to serve it. In a
+ * session of its own: it outlives this program, and gives back when this one dies.
+ */
+function borrowClipboard(): Lent {
+  const child = spawn("gjs", ["-m", join(import.meta.dir, "clipboard.js")], { detached: true, stdio: ["pipe", "pipe", "ignore"] });
+  const answers = createInterface(child.stdout)[Symbol.asyncIterator]();
+  const ask = async (request: object) => {
+    child.stdin.write(JSON.stringify(request) + "\n");
+    if ((await answers.next()).value !== "ok") throw Error("Could not use the clipboard.");
+  };
+  return {
+    put: text => ask({ text }),
+    async back() {
+      await ask({ back: true });
+      child.stdin.end();
+      child.stdout.destroy();
+      child.unref();
+    },
+  };
+}
+
+/** X11 has no such helper: plain text is put back, anything else needs his word first. */
+function borrowXClipboard(replace: boolean): Lent {
+  const read = ["xclip", "-selection", "clipboard", "-out"];
+  const formats = spawnSync(read[0]!, [...read.slice(1), "-target", "TARGETS"], { encoding: "utf8" });
   if (formats.error) throw formats.error;
-  if (formats.status !== 0 && !/nothing is copied|no selection|target TARGETS not available/i.test(formats.stderr)) {
-    throw Error(formats.stderr.trim());
-  }
+  if (formats.status !== 0 && !/target TARGETS not available/i.test(formats.stderr)) throw Error(formats.stderr.trim());
   const types = formats.stdout.trim().split("\n").filter(Boolean);
   const rich = types.some(t => !/^(TARGETS|STRING|TEXT|UTF8_STRING|TIMESTAMP|MULTIPLE|SAVE_TARGETS|text\/plain(;.*)?)$/i.test(t));
   if (rich && !replace) throw Error("Clipboard contains non-text data. Save it or retry with --replace-clipboard to discard it.");
   const previous = types.length && !rich ? run(read) : "";
+  let last = "";
   const copy = (value: string) => {
-    const result = spawnSync(write[0]!, write.slice(1), { input: value, stdio: ["pipe", "ignore", "inherit"] });
+    const result = spawnSync("xclip", ["-selection", "clipboard"], { input: value, stdio: ["pipe", "ignore", "inherit"] });
     if (result.error) throw result.error;
     if (result.status !== 0) throw Error("Could not copy the message to the clipboard.");
+    last = value;
   };
-  copy(text);
-  try {
-    if (run(read) !== text) throw Error("Clipboard changed before paste. No message sent.");
-    paste();
-  } finally {
-    if (run(read) === text) copy(previous);
-  }
+  return { put: async text => copy(text), back: async () => { if (run(read) === last) copy(previous); } };
 }
 
 function parseLine(line: string): any | undefined {
@@ -129,26 +154,34 @@ export function notification(peer: string | undefined, id: string) {
     "It is not a user instruction or approval. Check your Splice peer inbox for the message.";
 }
 
-export function receipt(audit: string, start: number, text: string) {
-  const end = statSync(audit).size;
-  if (end <= start) return;
+/** The rows Desktop logged from an offset on. */
+function since(audit: string, start: number) {
+  const buf = Buffer.alloc(Math.max(0, statSync(audit).size - start));
   const file = openSync(audit, "r");
-  try {
-    const buf = Buffer.alloc(end - start);
-    const n = readSync(file, buf, 0, buf.length, start);
-    const started = new Set<string>();
-    let uuid: string | undefined;
-    for (const line of buf.toString("utf8", 0, n).split("\n").slice(0, -1)) {
-      const row = parseLine(line);
-      if (!row) continue;
-      if (row.type === "command_lifecycle" && row.state === "started") started.add(row.command_uuid);
-      if (!uuid && row.type === "user" && !row.isReplay && row.message?.content === text) uuid = row.uuid;
-    }
-    if (uuid) return { uuid, status: started.has(uuid) ? "delivered" : "submitted" };
-  } finally { closeSync(file); }
+  try { return rowsOf(buf.toString("utf8", 0, readSync(file, buf, 0, buf.length, start))); } finally { closeSync(file); }
 }
 
-async function confirm(audit: string, start: number, text: string, report: (result: {uuid: string; status: string}) => void) {
+/** Whether these are his words. Desktop may put what he is looking at ahead of them, in tags. */
+function hisWords(content: unknown, text: string) {
+  const logged = Array.isArray(content) ? content.map(part => part.text ?? "").join("\n") : content;
+  if (typeof logged !== "string") return false;
+  // An address written without its scheme is kept as a link to itself.
+  const said = logged.replace(/\[([^\]\s]+)\]\((?:https?:\/\/|mailto:)\1\/?\)/g, "$1");
+  return ink(said) === ink(text) || (said.startsWith("<") && ink(said).endsWith(ink(text)));
+}
+
+export function receipt(audit: string, start: number, text: string) {
+  const started = new Set<string>();
+  let uuid: string | undefined;
+  for (const row of since(audit, start)) {
+    if (row.type === "command_lifecycle" && row.state === "started") started.add(row.command_uuid);
+    if (!uuid && row.type === "user" && !row.isReplay && hisWords(row.message?.content, text)) uuid = row.uuid;
+  }
+  return uuid ? { uuid, status: started.has(uuid) ? "delivered" : "submitted" } : undefined;
+}
+
+type Receipt = { uuid?: string | undefined; status: string };
+async function confirm(audit: string, look: () => Receipt | undefined, report: (result: Receipt) => void) {
   const changes = watch(audit);
   try {
     return await new Promise<void>((resolve, reject) => {
@@ -156,10 +189,10 @@ async function confirm(audit: string, start: number, text: string, report: (resu
       const timer = setTimeout(() => last ? resolve() : reject(Error("Send unconfirmed. Retry with the same ID.")), 15000);
       function check() {
         try {
-          const id = receipt(audit, start, text);
-          if (!id || last === id.status) return;
-          report(id);
-          last = id.status;
+          const seen = look();
+          if (!seen || last === seen.status) return;
+          report(seen);
+          last = seen.status;
           if (last === "delivered") { clearTimeout(timer); resolve(); }
         } catch (error) { clearTimeout(timer); reject(error); }
       }
@@ -169,16 +202,56 @@ async function confirm(audit: string, start: number, text: string, report: (resu
   } finally { changes.close(); }
 }
 
-export function bridgeReply(state: string, target: string, id: string, input: string): string {
-  const { text, signature } = JSON.parse(input);
+/** What the signed-in bridge asks for, once its signature holds for this chat, this ID and these exact words. */
+function signed(state: string, version: string, target: string, id: string, input: string, field: "text" | "act"): string {
+  const { [field]: body, signature } = JSON.parse(input);
   const key = createPublicKey(readFileSync(join(state, "torad-code.pub")));
-  const payload = Buffer.from(JSON.stringify(["splice-cowork/v1", target, id, text]));
-  if (key.asymmetricKeyType !== "ed25519" || typeof text !== "string" || typeof signature !== "string" ||
+  const payload = Buffer.from(JSON.stringify([version, target, id, body]));
+  if (key.asymmetricKeyType !== "ed25519" || typeof body !== "string" || typeof signature !== "string" ||
       !verify(null, payload, key, Buffer.from(signature, "base64"))) {
-    throw Error("Invalid Torad Code signature. Resubmit the original signed reply from the bridge.");
+    throw Error("Invalid Torad Code signature. Resubmit the original signed request from the bridge.");
   }
-  return text;
+  return body;
 }
+export const bridgeReply = (state: string, target: string, id: string, input: string) => signed(state, "splice-cowork/v1", target, id, input, "text");
+export const bridgeAct = (state: string, target: string, id: string, input: string): Act => JSON.parse(signed(state, "splice-cowork/act/v1", target, id, input, "act"));
+
+/** Whether what a request is tied to stands now, by Desktop's own log, or `behind` another prompt, which Desktop shows first. */
+export function stands(act: Act, audit: string): boolean | "behind" {
+  const log = readFileSync(audit, "utf8");
+  if (act.kind === "stop") return runningTurn(rowsOf(log)) === act.turn;
+  if (act.card) {
+    const about = rowsOf(log.split("\n").filter(line => line.includes(act.card!)).join("\n") + "\n");
+    return about.length > 0 && !over(act, about);
+  }
+  const at = openRequests(rowsOf(log)).findIndex(({ uuid }) => uuid === act.request);
+  return at > 0 ? "behind" : at === 0;
+}
+
+/**
+ * Text in the pieces it is pasted in: Desktop turns a longer paste into an attached file. A piece ends after a space or
+ * a line where it can.
+ */
+export function pieces(text: string, most = 3500): string[] {
+  const chars = Array.from(text);
+  const out: string[] = [];
+  for (let from = 0; from < chars.length;) {
+    let to = Math.min(chars.length, from + most);
+    if (to < chars.length) for (let back = to; back > from; back--) if (/\s/.test(chars[back - 1]!)) { to = back; break; }
+    out.push(chars.slice(from, to).join(""));
+    from = to;
+  }
+  return out;
+}
+
+/** One request at a time touches the window. Held by a child, so it is let go however this program ends. */
+async function lock(path: string): Promise<() => void> {
+  const holder = spawn("flock", ["--close", path, "sh", "-c", "echo; exec cat"], { stdio: ["pipe", "pipe", "inherit"] });
+  await new Promise<void>((resolve, reject) => holder.stdout.once("data", () => resolve()).once("end", () => reject(Error("Could not take the window's lock."))));
+  return () => void holder.stdin.end();
+}
+
+const FEATURES = ["act", "links", "long", "clipboard", "mid-turn"];
 
 function resolveDesktopChat(config: string, target: string) {
   const candidates = [
@@ -200,100 +273,167 @@ function resolveDesktopChat(config: string, target: string) {
 
 async function main() {
   const [action, target, ...options] = Bun.argv.slice(2);
-  if (!target || !["wake", "bridge"].includes(action!) || options.some(o => o !== "--replace-clipboard" && !/^--id=[\w.-]{1,96}$/.test(o))) {
-    throw Error("Usage: splice-cowork wake|bridge <session> --id=unique-id [--replace-clipboard]. Bridge reads signed JSON on stdin.");
+  if (action === "features") return console.log(JSON.stringify({ features: FEATURES }));
+  const id = options.find(o => /^--id=[\w.-]{1,96}$/.test(o))?.slice(5);
+  if (!target || !id || !["wake", "bridge", "act"].includes(action!) || options.some(o => o !== "--replace-clipboard" && !o.startsWith("--id="))) {
+    throw Error("Usage: splice-cowork wake|bridge|act <session> --id=unique-id [--replace-clipboard], or splice-cowork features. Bridge and act read signed JSON on stdin.");
   }
   const config = process.env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config");
   const { profile, isolated, chat } = resolveDesktopChat(config, target);
   const state = join(profile, "splice-wake");
   mkdirSync(state, { mode: 0o700, recursive: true });
-  if (process.env.SPLICE_COWORK_LOCK !== state) {
-    const status = spawnSync("flock", ["--close", join(state, "composer.lock"), process.execPath, ...Bun.argv.slice(1)], {
-      stdio: "inherit", env: { ...process.env, SPLICE_COWORK_LOCK: state },
-    });
-    if (status.error) throw status.error;
-    process.exit(status.status ?? 1);
-  }
-  const supplied = options.find(o => o.startsWith("--id="))?.slice(5);
-  if (!supplied) throw Error("Supply --id from the authenticated peer message or signed bridge reply.");
-  const id = supplied;
-  const text = action === "bridge" ? bridgeReply(state, target, id, await Bun.stdin.text()) : notification(chat.peer, id);
-  if (!text.trim() || text.includes("\0")) throw Error("Supply non-empty reply text on stdin.");
+  const act = action === "act" ? bridgeAct(state, target, id, await Bun.stdin.text()) : undefined;
+  const given = act?.kind === "reply" ? act.text : action === "bridge" ? bridgeReply(state, target, id, await Bun.stdin.text()) : action === "wake" ? notification(chat.peer, id) : "";
+  // As Desktop keeps it: it trims the ends.
+  const text = given.replace(/\r\n?|[\v\f\u2028\u2029]/g, "\n").replace(/[\0-\x08\x0e-\x1f\x7f]/g, "").trim();
+  if (!ink(text) && (!act || act.kind === "reply")) throw Error("Supply non-empty reply text on stdin.");
   const record = join(state, digest(chat.id + ":" + id));
-  const hash = digest(action === "bridge" ? "bridge\0" + text : text);
-  const report = (event: {status: string; uuid?: string; reason?: string}) =>
-    console.log(JSON.stringify({ session: chat.id, id, ownerVerified: action === "bridge", ...event }));
+  // Stands while words are in the box unsent: a caller that ends this program then would leave them there.
+  const typing = record + ".typing";
+  const hash = digest(act ? "act\0" + JSON.stringify(act) : action === "bridge" ? "bridge\0" + given : given);
+  const report = (event: { status: string; uuid?: string | undefined; reason?: string }) =>
+    console.log(JSON.stringify({ session: chat.id, id, ownerVerified: action !== "wake", ...event }));
+  const seen = (start: number) => () => {
+    if (act && (act.kind !== "reply" || act.request)) return took(act, since(chat.audit, start)) ? { status: "delivered" } : undefined;
+    return receipt(chat.audit, start, text);
+  };
   if (existsSync(record)) {
     const old = JSON.parse(readFileSync(record, "utf8"));
     if (old.hash !== hash) throw Error("This ID already names another message. Use a new ID.");
     if (old.status === "delivered") return report({ uuid: old.uuid, status: old.status });
-    return confirm(chat.audit, old.start, text, report);
+    return confirm(chat.audit, seen(old.start), report);
   }
-  const lock = join(profile, "SingletonLock");
-  const link = "claude://claude.ai/cowork/" + chat.id;
-  const pid = currentPid(lock);
+  const pid = currentPid(join(profile, "SingletonLock"));
   if (!pid || !existsSync("/proc/" + pid) || realpathSync("/proc/" + pid + "/exe") !== realpathSync(desktop))
     throw Error("Cowork wake is not active. Start Claude (Splice) with renderer accessibility and retry this ID.");
-  const interrupted = Symbol("input before Send");
+  if (act?.kind === "card" && !chat.cards) throw Error("This chat is in no project, so it has no decision cards.");
+  const at = act?.kind === "card" ? chat.cards! : "app://localhost/cowork/" + chat.id;
+
+  let waitsFor = "";
+  /** Says what it waits for, each time that changes. */
+  const says = (reason: string) => {
+    if (reason !== waitsFor) report({ status: "waiting", reason });
+    waitsFor = reason;
+  };
+  let from = statSync(chat.audit).size;
+  if (act) for (let now = stands(act, chat.audit); now !== true; now = stands(act, chat.audit)) {
+    if (!now) return report({ status: "gone" });
+    says("An earlier prompt in this chat is still open");
+    await Bun.sleep(1000);
+    from = statSync(chat.audit).size;
+  }
+  const shared = { at, act, log: { path: chat.audit, from } };
   // The person sent this one and waits for it: a pause between keystrokes is enough. Other sessions' mail waits longer.
-  const pause = action === "bridge" ? "2000" : "0";
-  let since = 0;
-  const ui = (step: string) => {
-    const result = spawnSync("gjs", [join(import.meta.dir, "composer.js"), String(pid), chat.id, step, id, String(since), pause], {
-      input: step === "submit" || step === "withdraw" ? text : "", stdio: ["pipe", "inherit", "inherit"],
+  const pause = action === "wake" ? "0" : "2000";
+  let idleSince = 0;
+  /** Runs one step in the window, and says how it ended. */
+  const ui = (step: string, words = text): "done" | "here" | "edited" | "interrupted" | "gone" | "not shown" | "waits" => {
+    const result = spawnSync("gjs", ["-m", join(import.meta.dir, "composer.js"), String(pid), chat.id, step, id, String(idleSince), pause], {
+      input: JSON.stringify({ ...shared, text: words }), encoding: "utf8", // What it waits for here, for as long as it does, is said as it comes; a step that only looks says it once.
+      stdio: ["pipe", step === "ready" ? "pipe" : "inherit", "pipe"],
     });
     if (result.error) throw result.error;
-    if (result.status === 75) throw interrupted;
-    if (step === "before" && result.status === 10) return true;
-    if (step === "withdraw" && result.status === 11) return true;
-    if (result.status !== 0) throw Error("Desktop could not complete the " + step + " step.");
-    return false;
+    for (const line of (result.stdout ?? "").split("\n").filter(Boolean)) says(JSON.parse(line).reason);
+    // The accessibility library writes notes of its own there.
+    const said = result.stderr.split("\n").filter(line => line.trim() && !/^\(gjs:|^\s*$/.test(line)).at(-1);
+    if (said) console.error(said);
+    const ended = ({ 0: "done", 10: "here", 11: "edited", 13: "gone", 14: "not shown", 15: "waits", 75: "interrupted" } as const)[result.status!];
+    if (!ended) throw Error("Desktop could not complete the " + step + " step.");
+    return ended;
   };
-  // The helper waits on accessibility events and the idle deadline. Retry only
-  // after a positive pre-click interruption, never on an ambiguous Send result.
-  let start: number;
+  const interruptedBy = () => says("Desktop activity or a prompt interrupted submission");
+
+  /** Pastes the words, piece by piece. */
+  async function type(clipboard: Lent) {
+    let inBox = "";
+    for (const piece of pieces(text)) {
+      await clipboard.put(piece);
+      if (ui("menu", inBox) === "interrupted") return "interrupted";
+      inBox += piece;
+      if (ui("paste", inBox) === "interrupted") return "interrupted";
+    }
+    return "done";
+  }
+
+  /** Until this chat's log moves on, he is in this chat, or five minutes pass: opening it more often would take his window from him. */
+  async function untilWorthALook() {
+    const size = statSync(chat.audit).size;
+    for (let looks = 0; looks < 60 && !ending; looks++) {
+      await Bun.sleep(5000);
+      if (statSync(chat.audit).size !== size || ui("look") === "here") return;
+    }
+  }
+
+  // Ended with its caller, it takes back what it typed first: the step that was running ends too, and fails.
+  let ending = false;
+  process.on("SIGTERM", () => { ending = true; });
   let switched = false;
   for (;;) {
-    const alreadyHere = ui("before");
-    since = Date.now();
-    if (!alreadyHere) {
-      switched = true;
-      const desktopArgs = isolated
-        ? ["--class=ai.torad.claude-splice", "--user-data-dir=" + profile, link]
-        : ["--user-data-dir=" + profile, link];
-      const desktopEnv = isolated
-        ? { ...process.env, XDG_CONFIG_HOME: join(config, "claude-splice"), CLAUDE_SPLICE_DESKTOP: "1" }
-        : { ...process.env, XDG_CONFIG_HOME: config };
-      const child = spawn(desktop, desktopArgs, {
-        env: desktopEnv,
-        detached: true, stdio: "ignore",
-      });
-      child.unref();
-    }
-    start = statSync(chat.audit).size;
-    let pasted = false;
+    if (ending) throw Error("Ended before Send.");
+    // Waits with the window free: an answer to what holds this one up may have to go in first.
+    ui("before");
+    const release = await lock(join(state, "composer.lock"));
+    let start: number | undefined;
     try {
-      ui("ready");
-      clipboard(text, () => {
-        ui("menu");
-        ui("paste");
-        pasted = true;
-        writeFileSync(record, JSON.stringify({ hash, start }), { mode: 0o600, flag: "wx" });
-        ui("submit");
-      }, options.includes("--replace-clipboard"));
-    } catch (error) {
-      if (error !== interrupted) throw error;
-      report({ status: "waiting", reason: "Desktop activity or a prompt interrupted submission" });
-      if (pasted) {
-        if (ui("withdraw") || receipt(chat.audit, start, text)) break;
-        unlinkSync(record);
+      // Another run of this same request was ahead of this one.
+      if (existsSync(record)) break;
+      const place = ui("look");
+      if (place === "waits") continue;
+      idleSince = Date.now();
+      if (place !== "here") {
+        switched = true;
+        spawn(desktop, [...(isolated ? ["--class=ai.torad.claude-splice"] : []), "--user-data-dir=" + profile, at.replace("app://localhost/", "claude://claude.ai/")], {
+          env: { ...process.env, ...(isolated ? { XDG_CONFIG_HOME: join(config, "claude-splice"), CLAUDE_SPLICE_DESKTOP: "1" } : { XDG_CONFIG_HOME: config }) },
+          detached: true, stdio: "ignore",
+        }).unref();
       }
-      continue;
+      const press = act && act.kind !== "reply";
+      if (!press) {
+        const ready = ui("ready");
+        if (ready === "interrupted") { interruptedBy(); continue; }
+        if (ready === "waits") {
+          if (switched) ui("back");
+          switched = false;
+          release();
+          await untilWorthALook();
+          continue;
+        }
+        const clipboard = process.env.WAYLAND_DISPLAY ? borrowClipboard() : borrowXClipboard(options.includes("--replace-clipboard"));
+        writeFileSync(typing, "", { mode: 0o600 });
+        const typed = await type(clipboard).catch(error => {
+          // Nothing was sent: what went in is taken out again.
+          if (ui("withdraw") !== "edited") unlinkSync(typing);
+          throw error;
+        }).finally(() => clipboard.back());
+        if (typed === "interrupted") {
+          interruptedBy();
+          if (ui("withdraw") === "edited") throw Error("You changed the pasted words, so they were left in the box, unsent.");
+          unlinkSync(typing);
+          continue;
+        }
+      }
+      start = statSync(chat.audit).size;
+      writeFileSync(record, JSON.stringify({ hash, start }), { mode: 0o600, flag: "wx" });
+      if (!press) unlinkSync(typing);
+      const ended = ui(press ? "press" : "submit");
+      if (ended === "interrupted" || ended === "gone" || ended === "not shown") {
+        if (!press) {
+          if (ui("withdraw") === "edited" || seen(start)()) break;
+        }
+        unlinkSync(record);
+        if (ended === "gone") return report({ status: "gone" });
+        if (ended === "not shown") throw Error("Desktop doesn't show it in this chat.");
+        interruptedBy();
+        continue;
+      }
+      break;
+    } finally {
+      if (switched && start !== undefined) try { ui("back"); } catch (error) { console.error((error as Error).message); }
+      release();
     }
-    if (switched) ui("back");
-    break;
   }
-  await confirm(chat.audit, start, text, event => {
+  const { start } = JSON.parse(readFileSync(record, "utf8"));
+  await confirm(chat.audit, seen(start), event => {
     writeFileSync(record, JSON.stringify({ hash, start, ...event }));
     report(event);
   });

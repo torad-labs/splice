@@ -1,13 +1,14 @@
-# Wake an idle Cowork chat on Linux
+# Reach a Cowork chat on Linux
 
 Run from the same graphical login as Claude (Splice). Install Bun, GJS with
-AT-SPI and GioUnix, flock, and either GNOME Mutter with busctl and wl-clipboard
-(Wayland) or xprintidle and xclip (X11).
-Use Desktop's English interface. If Desktop does not expose its web content
-to accessibility tools, pass `--force-renderer-accessibility` on its next
-full launch. The command only operates on an already running, accessible app.
+AT-SPI and GioUnix, flock, and either GNOME Mutter with busctl (Wayland) or
+xprintidle and xclip (X11).
+Use Desktop's English interface. On GNOME, Desktop shows its page to
+accessibility tools a few seconds after one first looks. If yours does not, pass
+`--force-renderer-accessibility` on its next full launch. The command only
+operates on an already running, accessible app.
 
-From the checkout, with both files together:
+From the checkout, with its files together:
 
 ```bash
 ln -s "$PWD/tools/cowork/main.ts" ~/.local/bin/splice-cowork
@@ -26,19 +27,31 @@ The [Project mod](../../features/desktop/mods/desktoppeers/README.md) must
 be serving that chat for it to read mail. No peer text goes into the composer.
 Only signed Torad Code replies can submit free text.
 
-Desktop opens and focuses the chat, records a user turn and may incur model usage.
+Desktop opens the chat, records a user turn and may incur model usage.
 When Claude is in front or the foreground is unknown (including GNOME
 Wayland), a wake waits for one minute without input. On X11 with another
-application visibly active, it waits five seconds. A signed reply is the person's
-own and goes in after two seconds without input. The command leaves drafts alone,
+application visibly active, it waits five seconds. A signed request is the
+person's own and goes in after two seconds without input. The command leaves drafts alone,
 checks for prompts and new input before Send, and uses Desktop's Back action
-after sending if it switched chats and you haven't taken over. Desktop controls
-whether the previous scroll position is preserved.
+afterwards if it switched chats and you haven't taken over. Desktop controls
+whether the previous scroll position is preserved. A message can go in while
+Claude responds; Desktop queues it. It waits while the chat asks something,
+since words sent then would be the answer.
 
+Any text goes in: links, code, one word of thousands of characters. Long text goes
+in piece by piece, each checked as it lands, because Desktop turns a longer paste
+into an attached file. Desktop keeps some spaces and invisible characters its own
+way, so those aren't compared.
+While a chat isn't free, it looks again when the chat's log moves on, you open it,
+or five minutes pass. SIGTERM to its process group takes back what it typed first.
 If input interrupts a paste, the command undoes only an unchanged paste and
-waits. If you edited it, it leaves your draft alone. It restores plain clipboard
-text unless it changed. Clipboard managers can retain a copy.
-Save rich clipboard content first or use `--replace-clipboard` to discard it.
+waits. If you edited it, it leaves your draft alone.
+
+On GNOME the clipboard comes back in every format it had, images and rich text
+included, unless you copied something meanwhile. A small helper stays to serve
+it until you copy something else, and gives it back also when the command is
+killed. X11 puts back plain text only: save rich content first or use
+`--replace-clipboard` to discard it. Clipboard managers can retain a copy.
 
 Read newline-delimited JSON on stdout. While Desktop is in use, has an open
 dialog or contains a draft, the running command holds the request and reports
@@ -50,6 +63,31 @@ Neither means the agent answered. Repeat the same ID and input to recover a rece
 Receipts under the profile's splice-wake directory store a digest, audit offset
 and message UUID, not reply text. If a send is unconfirmed, inspect the chat
 and any unsent draft before using a new ID.
+
+While pasted words are in the box unsent, `<receipt>.typing` stands beside the
+receipts: ending the command then would leave them there.
+
+## Presses: stop, answer a prompt, answer a decision card
+
+`splice-cowork act <target> --id=<id>` reads `{"act":"…","signature":"…"}`.
+`act` is JSON text, signed as `["splice-cowork/act/v1", target, id, act]`:
+
+| `act` | Does | Done when Desktop logs |
+| --- | --- | --- |
+| `{"kind":"stop","turn"}` | Stops the running turn | that turn's end |
+| `{"kind":"permission","request","choice":"once"\|"deny"}` | Allow once, or Decline | that request's response |
+| `{"kind":"question","request","answers":[{"question","options","many","chosen"}]}` | Picks options, by position | that request's response |
+| `{"kind":"card","card","options","option"}` | Presses an option of a decision card | that card's press |
+| `{"kind":"reply","text","card"?,"request"?}` | Sends own words as the answer | the message, or that request's response |
+
+`turn` is the `command_uuid` that started it in `audit.jsonl`, `request` the uuid
+of a `permission_request` there, and `card` the card's `cmsg_` id. Each is looked
+up in the log first and again right before the press. If that turn, request or
+card is over, nothing is pressed and the
+result is `gone`. A request behind an earlier one waits for that one's answer,
+since Desktop shows the oldest first. The options must be the ones on screen, in order, and a prompt
+must have stood still for a moment. It never offers a lasting permission.
+`splice-cowork features` lists what this version can do.
 
 ## Signed Torad Code replies
 

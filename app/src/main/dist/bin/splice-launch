@@ -1016,6 +1016,7 @@ EOF
   IFS= read -r picked || exit 4
   case $picked in q|Q) exit 1 ;; '') picked=1 ;; *[!0-9]*) exit 4 ;; esac
   which_choice=0
+  edit_file=
   while IFS= read -r line; do
     case $line in "O "*|"X "*) ;; *) continue ;; esac
     which_choice=$((which_choice + 1))
@@ -1023,7 +1024,7 @@ EOF
     opt=${line#??}
     unescape "${opt%%"$choice_tab"*}"
     case $line in
-      "X "*) "${VISUAL:-${EDITOR:-vi}}" "$UNESCAPED" || exit 1 ;;
+      "X "*) edit_file=$UNESCAPED; break ;;
       *) case $rl_field in
            claude) launch_claude=$UNESCAPED ;;
            claudeSettings) launch_settings=$UNESCAPED ;;
@@ -1034,7 +1035,9 @@ EOF
   done <<EOF
 $rl_body
 EOF
-  exit 4
+  # Outside the recipe loop the editor inherits the terminal, not the heredoc.
+  [ -n "$edit_file" ] || exit 4
+  "${VISUAL:-${EDITOR:-vi}}" "$edit_file" || exit 1
 }
 
 request_launch() {

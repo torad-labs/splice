@@ -154,6 +154,8 @@ describe("the launch shim", () => {
     const dir = mkdtempSync(join(tmpdir(), "splice-choices-"));
     workspaces.push(dir);
     const edited = join(dir, "file to edit");
+    const editor = join(dir, "editor");
+    writeFileSync(editor, '#!/bin/sh\n[ -t 0 ] && touch "$1"\n', { mode: 0o755 });
     const script = [
       'SPLICE_LAUNCH_FUNCTIONS_ONLY=1',
       '. "$SHIM"',
@@ -178,7 +180,7 @@ describe("the launch shim", () => {
       const proc = Bun.spawn(["sh", "-c", script], {
         cwd: dir,
         env: {
-          HOME: dir, SHIM: shipped, PATH: "/bin:/usr/bin", EDITOR: "touch", EDITED: edited, CAPTURE: capture,
+          HOME: dir, SHIM: shipped, PATH: "/bin:/usr/bin", EDITOR: editor, EDITED: edited, CAPTURE: capture,
           SPLICE_NONINTERACTIVE: quiet ? "1" : "0",
         },
         terminal: { data(terminal, bytes) {

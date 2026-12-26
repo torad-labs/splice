@@ -53,6 +53,21 @@ class WrapFromCallerPathTest {
     }
 
     @Test
+    fun `choosing another program after a PATH wrap still restores PATH lookup on unwrap`(@TempDir temp: Path) {
+        val rig = WrapRig(temp)
+        val brew = brewClaude(rig)
+        assertTrue(rig.head.wrap(path(rig.bin, brew.parent)) is WrapResult.Ok)
+        assertTrue(rig.head.use(rig.realBinary) is WrapResult.Ok)
+        assertEquals(ClaudeToRun.Wrapped(rig.realBinary.toString()), rig.head.claude())
+
+        rig.head.unwrap()
+
+        assertFalse(Files.exists(rig.cmd, NOFOLLOW_LINKS))
+        assertEquals(ClaudeToRun.ThroughPath, rig.head.claude())
+        assertTrue(brew.exists())
+    }
+
+    @Test
     fun `with no claude on PATH or in the bin folder, the wrap is refused with what to install, writing nothing`(
         @TempDir temp: Path,
     ) {

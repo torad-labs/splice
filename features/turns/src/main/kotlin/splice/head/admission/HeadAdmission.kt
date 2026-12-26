@@ -12,6 +12,7 @@ import splice.core.auth.CredentialKey
 import splice.core.memory.HeapCapacityException
 import splice.core.perf.SESSION_TAG_CHARS
 import splice.core.turn.LiveWatchdogBudget
+import splice.core.turn.TurnLifecycleDecision
 import splice.core.util.Cancellables
 import splice.head.GatewayTurns
 import splice.head.HeadDeps
@@ -163,14 +164,24 @@ internal class HeadAdmission(
         // (PreDriveRefusals.refusePrepared).
         deps.seams.events.turnStarted(meta.scope.sessionId)
         observer.begin(call, admitted.perf, meta)
-        admitted.perf.lifecycle = deps.seams.session.lifecycleSource?.let { source ->
-            lifecycleAdmission.begin(
+        val decision = deps.seams.session.lifecycleSource?.let { source ->
+            lifecycleAdmission.admit(
                 call,
                 source,
                 deps.seams.session.modeHead,
                 meta.route.originalModel,
                 meta.scope.sessionId,
             )
+        }
+        when (decision) {
+            is TurnLifecycleDecision.Denied -> {
+                refusals.refuseModeDenied(call, prepared, admitted, decision)
+                return
+            }
+            is TurnLifecycleDecision.Admitted -> {
+                admitted.perf.lifecycle = decision.observer
+            }
+            TurnLifecycleDecision.NotApplicable, null -> Unit
         }
         prepared.reply.surface?.reportTo(admitted.perf.lifecycle)
         // V4-174: the trace begins HERE, before the two local refusals, because a refused turn is a

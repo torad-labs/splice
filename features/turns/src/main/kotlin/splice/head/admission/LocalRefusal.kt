@@ -20,6 +20,7 @@ import splice.core.failure.PreflightKind
 import splice.core.perf.OutcomeTag
 import splice.core.perf.OutcomeTags
 import splice.core.perf.SESSION_TAG_CHARS
+import splice.core.turn.TurnLifecycleDecision
 import splice.head.GatewayTurns
 import splice.head.HeadDeps
 import splice.head.HeldLoginVerdict
@@ -277,6 +278,23 @@ internal class PreDriveRefusals(
         admitted.close()
         responses.respondRefusal(call, cause)
         return true
+    }
+
+    /** A turn observer mode denied this request before upstream dispatch (403 or 409). Recorded before responding. */
+    suspend fun refuseModeDenied(
+        call: ApplicationCall,
+        prepared: Preparation.Ready,
+        admitted: AdmittedTurn,
+        decision: TurnLifecycleDecision.Denied,
+    ) {
+        driver.recordLocalRefusal(
+            prepared.built.meta,
+            admitted.perf,
+            admitted.t0,
+            LocalRefusal(OutcomeTag.REFUSED.wire, "${decision.code}: ${decision.reason}", null),
+        )
+        admitted.close()
+        responses.respondModeDenied(call, decision)
     }
 }
 

@@ -23,7 +23,9 @@ internal class ConfigSchema(private val text: String) {
         // decoder into the loop the preflight exists to prevent, so the decoder never sees such a file.
         val decoded = if (structural.isEmpty()) decode(parts.rest) else null
         val desktop = parts.desktop.read
-        val open = open(decodes = decoded?.isSuccess == true)
+        // The tables read apart from the schema have no parser to say that a quote is open, and one of theirs would
+        // swallow whatever table comes next; of the schema's own the decoder is asked first.
+        val open = config.unclosed(if (decoded?.isSuccess == true) APART else null)
         val topology = decoded?.getOrNull()?.takeIf { open.isEmpty() && desktop.findings.isEmpty() }
         return if (topology != null) {
             SchemaRead(topology.copy(extensions = topology.extensions.copy(desktop = desktop.config)), emptyList())
@@ -33,13 +35,6 @@ internal class ConfigSchema(private val text: String) {
             SchemaRead(null, (structural + open + schema + desktop.findings).distinct())
         }
     }
-
-    /** Where a quote or bracket opens that nothing closes. The tables read apart from the schema have no parser to say
-     *  so, and one of theirs would swallow whatever table comes next; in the schema's own the decoder is asked
-     *  first. */
-    private fun open(decodes: Boolean): List<TopologyFinding> = config.unclosed()
-        .filter { !decodes || it.path.first() in APART }
-        .map { TopologyFinding(FINDING_FILE, SYNTAX, config.lineAt(it.start)) }
 
     /** The decode as a value: its failure is a finding, never a throw out of a read. */
     private fun decode(schema: String): Result<Topology> = try {
@@ -105,7 +100,7 @@ internal class ConfigSchema(private val text: String) {
 
 internal const val FINDING_FILE: String = "splice.toml"
 
-private const val SYNTAX =
+internal const val SYNTAX: String =
     "the parser cannot read this line; check it for a missing =, quote or bracket, or a value the setting rejects"
 private const val SYNTAX_KEY =
     "cannot be read; check the line for a missing =, quote or bracket, or a value the setting rejects"

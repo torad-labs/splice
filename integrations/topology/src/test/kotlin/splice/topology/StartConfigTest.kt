@@ -236,6 +236,19 @@ class StartConfigTest {
         assertTrue(said(started).contains("providers.work is off (line 9): dialect cannot be read"), said(started))
     }
 
+    // ktoml takes a lone quote inside an inline table for a value, so the file decodes, but cutting that provider out
+    // would take the server's table along with nothing said.
+    @Test
+    fun `an open quote the parser takes stops a start that must leave something out, and closed it takes one off`() {
+        val server = "[server]\nlisten = \"127.0.0.1:3199\"\ncommands = [\"demo\"]"
+        fun work(header: String) = other("work", "ca_file = \"/nope.pem\"\nextra_headers = { x_probe = $header }")
+        assertTrue(stopped(provider + work("\"") + server).contains("the parser cannot read this line"))
+
+        val started = start(provider + work("\"v\"") + server)
+        assertEquals(listOf("providers.work"), parts(started))
+        assertTrue(started.server.declared, "the table after it still serves")
+    }
+
     @Test
     fun `the control port and the state folder stop the start, and another daemon setting is only left out`() {
         assertTrue(stopped("[daemon]\ncontrol_port = true\n$provider").contains("daemon.control_port (line 2)"))

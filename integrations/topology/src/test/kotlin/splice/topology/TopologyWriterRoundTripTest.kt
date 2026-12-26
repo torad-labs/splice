@@ -224,7 +224,8 @@ class TopologyWriterRoundTripTest {
         names.forEach { assertTrue(it.startsWith("splice.toml.bak-20260918T120000Z-"), it) }
     }
 
-    /** What the writer makes of [broken], a file with a part that is off, once [change] is applied to what it declares. */
+    /** What the writer makes of [broken], a file with a part that is off, once [change] is applied to what it
+     *  declares. */
     private fun saved(broken: String, change: (Topology) -> Topology): TopologyWriteResult {
         Files.writeString(file, broken)
         return writer.edit(change(writer.read()))

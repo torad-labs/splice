@@ -182,7 +182,7 @@ control_port = 3096
 dialect = "openai-chat"
 base_url = "https://example.invalid"
 auth = { kind = "api-key" }
-extra_headers = { x_probe = " }
+extra_headers = "$CONFIG_SENTINEL
 
 [heads.fast]
 provider = "openrouter"

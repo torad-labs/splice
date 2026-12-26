@@ -85,10 +85,12 @@ internal class ConfigReading(private val source: String) {
     }
 
     /** Takes the part each of [found] names out of the text; false when one of them names no part and stops the
-     *  start. */
+     *  start, or when a quote is open somewhere: the part could then take the tables after it along unsaid. */
     fun leaveOut(found: List<TopologyFinding>): Boolean {
-        findings += found
         val config = ConfigParts(text)
+        val open = config.unclosed()
+        findings += found + open
+        if (open.isNotEmpty()) return false
         val parts = found.mapNotNull(config::partOf)
         parts.forEach { off.merge(it.part, it, SwitchedOff::and) }
         text = config.without(parts.map { it.part })

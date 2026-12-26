@@ -69,9 +69,11 @@ public class ConfigParts(private val text: String) {
     internal fun wholes(): List<String> =
         entries.mapNotNull { pieces.whole(it.path) }.map { joined(it.path) }.distinct()
 
-    /** The lines where a quote or bracket opens that nothing closes: the statements after one may be read as its
-     *  value. */
-    internal fun unclosed(): List<TomlEntry> = entries.filterNot { it.closed }
+    /** Each line where a quote or bracket opens that nothing closes, in the tables [roots] names or in any: the
+     *  statements after one may be read as its value, so nothing can be cut out of such a file. */
+    internal fun unclosed(roots: Set<String>? = null): List<TopologyFinding> = entries
+        .filter { !it.closed && (roots == null || it.path.first() in roots) }
+        .map { TopologyFinding(FINDING_FILE, SYNTAX, lineAt(it.start)) }
 
     /** The key on [line], when that one line is its whole statement. */
     internal fun keyAt(line: Int): String? = at(line)
@@ -83,7 +85,7 @@ public class ConfigParts(private val text: String) {
         entries.firstOrNull { it.path.last() == key && joined(it.path).startsWith("$part.") }?.let { joined(it.path) }
             ?: "$part.$key"
 
-    internal fun lineAt(offset: Int): Int = breaks.binarySearch(offset).let { if (it < 0) -it else it + 1 }
+    private fun lineAt(offset: Int): Int = breaks.binarySearch(offset).let { if (it < 0) -it else it + 1 }
 
     internal fun joined(path: List<String>): String = plain(path.joinToString("."))
 

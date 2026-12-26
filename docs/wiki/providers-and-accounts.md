@@ -110,7 +110,7 @@ self-hosted servers on `[providers.<key>]`:
 | Key | What it does |
 | --- | --- |
 | `auth = { kind = "command", credential_command = "…", login_command = "…" }` | Runs a shell command (under `/bin/sh -c`, no sandbox) that prints a token or `{"token": …, "expires_at": …}`; re-run near expiry and once after a 401. The key is held in memory only. |
-| `ca_file` | A PEM bundle trusted on top of the Java and OS roots. A missing, unreadable or non-PEM file refuses boot and names `providers.<key>.ca_file`. |
+| `ca_file` | A PEM bundle trusted on top of the Java and OS roots. A missing, unreadable or non-PEM file switches off this provider and names `providers.<key>.ca_file`. |
 | `served_window = { url = "…", field = "…" }` | Reads the served context window once per daemon start; a failure is logged and shown in `splice doctor`, and the declared window stays. |
 | `error_messages = "whole"` or `"filtered"` | `"filtered"` (default) or the provider's own error words, with IDs and keys still dropped. |
 | `max_output_tokens` (on `[[providers.<key>.models]]`) | A positive cap on output tokens. |
@@ -143,7 +143,7 @@ colon is the context window; without one it is 128,000. A runtime on another mac
 | --- | --- |
 | Boot and `splice doctor` | splice asks Ollama, LM Studio and vLLM what they serve and refuses an unlisted row, a context window larger than reported, or a model the runtime says cannot call tools, with the runtime's own words. Claude Code needs tools on every turn. |
 | Generic OpenAI-compatible server | Its list is not authoritative, so its unlisted rows run; a window it does not report is trusted. |
-| Runtime up and refusing a row | Boot stops; the refusal is listed with the file's other findings, with the fix session offered. |
+| Runtime up and refusing a row | The mismatch is reported as a warning. The catalog caps the window at the runtime's limit. |
 | Runtime down | Boot is not blocked; its turns fail until it is up. |
 | `splice doctor --live` | Sends one tiny streamed request with one tool for each configured model the runtime lists, so tool calling and streaming are proven before a session depends on them. |
 
@@ -321,7 +321,7 @@ Splice signs in on its own. Each OAuth head keeps its own credential file under 
 `splice login <head>`, and it may be a different account from the one the vendor's own CLI or desktop app uses. The
 native apps' files (`~/.codex/auth.json`, `~/.grok/auth.json`, `~/.kimi/credentials/kimi-code.json`,
 `~/.config/muse/auth.json`) are never read unless you name one in `auth.file` (the old `CODEX_AUTH_PATH` and
-`GROK_AUTH_PATH` are retired, and splice refuses to start while either is set). Sharing a file lets both programs
+`GROK_AUTH_PATH` are retired, and splice warns while either is set). Sharing a file lets both programs
 rewrite the same credential, so a refresh or replacement can leave the other program using stale bytes. `splice doctor`
 warns when a head still names one.
 

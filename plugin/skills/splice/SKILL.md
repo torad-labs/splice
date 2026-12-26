@@ -142,6 +142,6 @@ When Splice runs in Team Server Mode (`[server]` in `splice.toml`), one gateway 
 ## 6. Operational & Security Rules
 
 1. **Never print secrets.** Never echo `mgmt-key`, `desktop-key`, `terminal-key`, `turn-auth-header`, `keys.toml`, or `auth/*.json` values into stdout, logs, or replies.
-2. **Validate before restarting.** Run `splice check-config` after editing `splice.toml` — boot fails closed on any config finding.
+2. **Validate before restarting.** Run `splice check-config` after editing `splice.toml` — exit 3 reports findings. A `splice: off:` line names a part left out while the rest runs.
 3. **Prefer `splice key set` over shell exports.** Under Linux `systemd --user`, interactive shell exports never reach `spliced`; `keys.toml` works everywhere and applies immediately.
 4. **Ignore the misleading `API Usage Billing` banner in Claude Code.** Claude Code prints that header for every non-Anthropic gateway provider; rely on `splice status`, `splice accounts --available`, and `splice usage --json` for actual routing and quota.

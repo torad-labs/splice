@@ -627,7 +627,7 @@ The daemon can push the same operator observations to an OpenTelemetry collector
 | `otlp_headers` | `{}` | A JSON object of string values, as a TOML string: at most 16 headers; `host`, `content-length`, `content-type`, `connection` and `transfer-encoding` are refused |
 | `prometheus_enabled` | `false` | See [Prometheus metrics](#prometheus-metrics) |
 
-Export runs only when both the endpoint and at least one signal are set. A bad value refuses boot with a finding at
+Export runs only when both the endpoint and at least one signal are set. A bad value disables operator export with a finding at
 `telemetry.operator.<key>` that never repeats the value. No `OTEL_*` environment variable is read.
 
 ```toml
@@ -709,7 +709,7 @@ masked; with `--out` it first prints those lines so you see what leaves the mach
 
 | Command | What it tells you |
 | --- | --- |
-| `splice check-config` | The boot findings, without starting anything. Exit 0 when the file boots (warnings print as `splice: warning: …`), 3 when it is refused, with every finding as `  - <key path> (line N): <reason>`. `--fix` opens an interactive fix session on a terminal, backing up `splice.toml` first. |
+| `splice check-config` | Exit 0 for clean, absent or warnings only. Exit 3 for any finding: `splice: off: <part> (line N): <reason>` means the rest can run. A bullet names a startup blocker. `--fix` opens an interactive fix session with a backup. |
 | `splice check-code-mode` | The `code mode` row alone, for an installer to ask a jar before it goes live. Exit 3, with the reason and the fix, when `splice.toml` turns code mode on and this build lacks the host a build for this machine holds; exit 0 otherwise, with a line when the build lacks it and `splice.toml` gives no provider with code mode on, or when no build holds one for this machine. `install.sh` refuses a jar that answers 3 and leaves the installed one as it was. |
 | `splice check-boot` | The installer's isolated boot check. Boots this jar in a scratch home, state and config on free loopback ports from a sanitized copy of the topology (no credentials, headers, prompts, telemetry or live listeners), and exits 0 only after its own `/health` is ready. Exit 3 when `splice.toml` refuses boot; exit 1 when the candidate exits or never becomes healthy, with a bounded redacted tail of the test daemon's output. `install.sh` and `release local` run it before anything live is replaced and refuse to install on a failed check. |
 | `splice status` | No flags. The daemon's version and port, then a row per provider the gateway knows (`provider models upstream`) whose last column is the one thing to do: `left out: <reason>`, `not running: <reason>`, `runtime not answering on …`, `refusing every turn: …`, `out of quota until …`, held turns, or `ready`. See [the CLI reference](cli-reference.md). |
@@ -805,8 +805,8 @@ Fix: quit Claude Desktop completely and reopen it; it reads its configuration on
 
 ### The daemon will not boot
 
-1. `splice check-config`: exit 3 lists every finding as `<key path> (line N): <reason>`; boot fails closed and never
-   boots past one.
+1. `splice check-config`: exit 3 lists findings. A `splice: off:` line names what is left out;
+   the rest can still run. A bullet names a problem Splice cannot isolate.
 2. `splice check-config --fix` to repair them interactively (the file is backed up first).
 3. If the findings are clean, `~/.splice/logs/daemon-boot.log` and `splice logs --tail 100`.
 

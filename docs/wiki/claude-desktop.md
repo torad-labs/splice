@@ -467,7 +467,7 @@ protocol = "acp"
 argv = ["/path/to/agent", "--acp"]
 ```
 
-`name` is required, `description` is optional, `protocol` must be `acp`, and `argv` must start with an absolute executable path. The ID must start with a lowercase letter and use only lowercase letters, digits or hyphens, and cannot replace a shipped ID. The daemon validates the table at startup and refuses to boot on a finding. The version-1 Desktop map publishes only the ID, name and description for this entry. Declaring it doesn't route any models to it or add a console routing choice; an optional `peer` table makes it a [harness peer](peers-and-harnesses.md#harness-peers).
+`name` is required, `description` is optional, `protocol` must be `acp`, and `argv` must start with an absolute executable path. The ID must start with a lowercase letter and use only lowercase letters, digits or hyphens, and cannot replace a shipped ID. The daemon validates the table at startup and leaves that harness off on a finding. The version-1 Desktop map publishes only the ID, name and description for this entry. Declaring it doesn't route any models to it or add a console routing choice; an optional `peer` table makes it a [harness peer](peers-and-harnesses.md#harness-peers).
 
 ## Related pages
 

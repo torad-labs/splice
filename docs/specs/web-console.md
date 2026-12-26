@@ -88,7 +88,7 @@ them OVER the port, pinned model and base URL the topology declares for every Ch
 Grok-login head (`CodexLegacyKnobs`, `GrokLegacyKnobs`). The console edits them like any other
 knob and says so on the row (corrected 2026-09-24, settings copy pass).
 `codexAuthPath` and `grokAuthPath` retired on 2026-11-09: a head signs in with its provider's `auth.file`, and
-a value still set for either refuses boot (`RetiredKnob`).
+a value still set for either is left out and reported (`RetiredKnob`).
 
 ### 2.3 Topology (`~/.config/splice/splice.toml`, boot-only)
 
@@ -101,7 +101,7 @@ in-flight turns before restarting (V4-74). One exception is live already: a mode
 
 - `[daemon]`: `control_port`, `state_dir`, `show_reasoning`, `summary`, `effort`,
   `replay_reasoning`, `mirror_reasoning`, `mcp_hosting`, `mcp_hosting_exclude`. The `fold_*` fields
-  were retired in 0.4.0, and boot refuses them.
+  were retired in 0.4.0, and boot warns about them.
 - `[claude]`: `share`, the list of config items every head shares with the operator's own
   `~/.claude`: `settings`, `mcps`, `skills`, `hooks`, `agents`, `commands`, `plugins`, `claude_md`,
   `sessions`, `projects` (on-disk names such as `CLAUDE.md` match too). A head's own `isolate` and

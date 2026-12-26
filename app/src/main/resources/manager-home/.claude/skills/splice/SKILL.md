@@ -53,7 +53,7 @@ core/src/main/kotlin/splice/core/config/Knob.kt (lines 347-351); docs/superpower
   `~/.splice/state`. Installs older than 0.4.0 keep `~/.claude-codex/state`, and splice adopts it in place.
   It holds the daemon's lock, per-head state, traces, the management key `mgmt-key` and other secrets. The
   daemon log is `~/.splice/logs/daemon.log` by default.
-- **Boot is fail-closed**: any finding in splice.toml refuses boot, and every finding is listed at once.
+- **Startup**: a broken part stays off and the rest runs. An unreadable file, invalid control port or state folder, or untrusted socket handoff stops startup.
   `splice check-config` runs the same check without starting anything and exits 3 on a finding.
 - **Provider and head changes need `splice restart`.** A few settings apply live; see
   `reference/operations.md`, "What needs a restart".

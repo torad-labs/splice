@@ -465,9 +465,9 @@ class DoctorCommandTest {
         fakeBinaries(bin, "claude", "node", "curl", "bash")
         val (ok, out) = runDoctor(env(tmp, bin, share, hermetic(tmp, mapOf("OPENROUTER_API_KEY" to "k"))))
         assertTrue(!ok, "a duplicate port must be a doctor FAILURE:\n$out")
-        assertTrue(out.contains("port 4501 is claimed by"), out)
-        assertTrue(out.contains("openrouter") && out.contains("openrouter2"), out)
-        assertTrue(out.contains("change one head's port"), out)
+        assertTrue(out.contains("heads.openrouter2 is off"), out)
+        assertTrue(out.contains("port 4501 is shared by openrouter, openrouter2"), out)
+        assertTrue(out.contains("give each its own port"), out)
     }
 }
 

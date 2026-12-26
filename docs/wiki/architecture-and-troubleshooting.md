@@ -198,7 +198,8 @@ When a session's Claude Code is newer than the version this Splice release was t
 | --- | --- | --- |
 | Launch warns about a missing key; requests fail upstream though `echo $OPENROUTER_API_KEY` shows it | the daemon reads API-key env vars from **its own** environment; you exported the key after it started | store the key with `splice key set NAME` or `<command> login` (re-read per request, no restart), or `splice restart` from a shell that has it |
 | `splice restart` still does not see an exported key | a systemd user unit runs the daemon, so the unit's environment applies, not your shell's | use `~/.config/splice/keys.toml` (`splice key set`); `splice doctor` names this state |
-| Daemon refuses to boot | a config finding; boot fails closed and lists every finding at once | `splice check-config`, then `splice check-config --fix` |
+| Daemon refuses to boot | Unreadable file, unconfined syntax error, invalid control port, state folder or socket handoff | `splice check-config`, then `splice check-config --fix` |
+| A part is off | The daemon started without a broken provider, listener, mod or setting | Read `splice status` for the key and reason. Repair it and run `splice restart`. |
 | A `splice.toml` edit seems ignored | only the context windows, `[compaction]` and a few `[daemon]` keys are re-read live; every other key is read at boot | finish pending work, then `splice restart`; `splice doctor` reports the file stale until then |
 | A session stops working after `splice rotate-key` | sessions launched before the key helper hold the old turn key | `splice sessions relaunch`, repeated until it reports none left |
 | The header says `API Usage Billing` | Claude Code names only Anthropic's plans | nothing to fix: see [the billing word](getting-started.md#the-billing-word-in-claude-codes-header) |

@@ -15,7 +15,7 @@ splice runs as one JVM process, the daemon (`splice daemon`; `splice start` star
 | Share listener | `0.0.0.0:3097` | `[share]` (`enabled`, `port`), written by `splice share on` | The door only, to your LAN; see [Use one machine's door from another](#use-one-machines-door-from-another). |
 | Team server | the `listen` address | `[server]`; off without `listen` | A keyed door for other people; see [Team server mode](team-server-mode.md). |
 
-The control port, head ports, share port and server address share one port space: splice refuses to boot when two of them collide.
+The control port, head ports, share port and server address share one port space: a collision leaves the losing listener off, giving priority to the control port and then heads in file order.
 
 The **door** is one listener with one model list for every provider splice serves. A head is a listener per provider, each with its own Claude Code folder and command. With the door, Claude Code talks to one address, and the model id on each request decides the provider:
 
@@ -383,7 +383,7 @@ The address is read as `splice remote add` reads one. splice first asks that mac
 
 Claude Desktop accepts a plain-http gateway only on loopback, so Claude (Splice) points at this machine's relay, `http://127.0.0.1:<control_port>/remote-door`. The relay checks Desktop's key as the door does, then sends each request on to the other machine's door with the bearer `splice-lan`, so the desktop key never leaves this machine. Code-tab launches on the relay get the key too, and nothing that names the other machine does. The other door's models are written into the profile when you run `on`. Discovery stays on, so Desktop follows that door at each launch. `<state>/desktop.json` records the door as `remote_door`, and `splice desktop`, `splice desktop --json` and `splice doctor` name the machine. `splice desktop off` forgets it. See [door-network, decision 6](../specs/door-network.md#6-claude-splice-on-another-machines-door-desktop-remote-door).
 
-The first sharing build (October 22–24) wrote imported commands as local heads. Splice refuses to boot with these entries and names each one. Use `splice remote add` with the serving machine's door address to replace an old head with a remote door entry of the same name and remove its old key from `keys.toml`. If you imported more than one name, repeat with `--as <command>` for each name.
+The first sharing build (October 22–24) wrote imported commands as local heads. Splice switches off these entries and names each one. Use `splice remote add` with the serving machine's door address to replace an old head with a remote door entry of the same name and remove its old key from `keys.toml`. If you imported more than one name, repeat with `--as <command>` for each name.
 
 ## What the launcher does
 

@@ -38,13 +38,14 @@ internal data class AnthropicToolDef(
     val name: String,
     val description: String,
     val inputSchema: JsonObject,
+    val local: Boolean = false,
 )
 
 /** One tool call agy invoked on our loopback MCP server, paused waiting for Desktop Chat's result. */
 internal data class BridgedToolCall(
     val id: String,
     val name: String,
-    val inputJson: String,
+    val input: JsonObject,
 )
 
 /** One tool result Desktop Chat returned in its follow-up `/v1/messages` request, its [content] as MCP items. */
@@ -181,7 +182,7 @@ internal class DoorToolBridge : AutoCloseable {
         val args = params["arguments"] as? JsonObject ?: JsonObject(emptyMap())
         val id = "toolu_${UUID.randomUUID().toString().replace("-", "").take(TOOL_ID_CHARS)}"
         val future = CompletableFuture<BridgedToolResult>()
-        if (!registry.registerCall(id, name, JsonWire.string(args), future)) {
+        if (!registry.registerCall(id, name, args, future)) {
             return refused(rpcId, "No active chat turn to execute tool '$name'")
         }
         val result = awaitResult(id, future)
@@ -240,13 +241,13 @@ private class PromptRegistry {
     fun registerCall(
         id: String,
         name: String,
-        inputJson: String,
+        input: JsonObject,
         future: CompletableFuture<BridgedToolResult>,
     ): Boolean = synchronized(stateLock) {
         val prompt = activePrompt?.takeIf { it.open }
         if (closed || prompt == null) return@synchronized false
         pending[id] = PendingCall(prompt, future)
-        if (!prompt.tryEnqueue(BridgedToolCall(id, name, inputJson))) {
+        if (!prompt.tryEnqueue(BridgedToolCall(id, name, input))) {
             pending.remove(id)
             return@synchronized false
         }

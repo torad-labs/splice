@@ -287,11 +287,11 @@ class DesktopDoorAntigravityTest {
                         assertTrue("which serves claude-antigravity--gem-4-neon" in refused.why, refused.why)
 
                         val on = assertInstanceOf(DesktopAct.Done::class.java, switch.on(null))
-                        assertTrue(on.model.orEmpty().startsWith("claude-antigravity--gem-4-neon ("), on.model)
+                        assertTrue(on.default.orEmpty().startsWith("claude-antigravity--gem-4-neon ("), on.default)
 
                         assertInstanceOf(DesktopAct.Done::class.java, switch.on("claude-antigravity--gem-4-neon"))
                         val kept = assertInstanceOf(DesktopAct.Done::class.java, switch.on(null))
-                        assertEquals("claude-antigravity--gem-4-neon (the one chosen the last time)", kept.model)
+                        assertEquals("claude-antigravity--gem-4-neon (the one chosen the last time)", kept.default)
                     }
                 }
             }

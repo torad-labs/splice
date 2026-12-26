@@ -31,6 +31,8 @@ internal class ModLines {
     }
 
     public fun list(body: JsonObject): String = buildString {
+        val rosterNote = value(body, "rosterError").takeIf(String::isNotBlank)
+        if (rosterNote != null) appendLine("Warning: $rosterNote")
         val mods = (body["mods"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
         if (mods.isEmpty()) {
             append("No mods installed. Use splice mod install <folder|tarball> to add one.")

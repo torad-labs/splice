@@ -10,9 +10,14 @@ import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import java.security.MessageDigest
 
-/** The conversation a request carries: the opening prompt prefix (system/Project instructions + prior history), and
- *  [said], a digest of the system prompt and of each message in turn ([DoorDigests]). */
-internal data class DoorAgyTranscript(val openingPrefix: String?, val said: List<String>) {
+/** The conversation a request carries: the opening prompt prefix (system/Project instructions + prior history), its
+ *  system part alone ([systemOnlyPrefix]), and [said], a digest of the system prompt and of each message in turn
+ *  ([DoorDigests]). */
+internal data class DoorAgyTranscript(
+    val openingPrefix: String?,
+    val systemOnlyPrefix: String?,
+    val said: List<String>,
+) {
     /** True when the last message is all of it that a session which has [heard] this much has not seen. */
     fun continues(heard: List<String>): Boolean = said.dropLast(1) == heard
 }

@@ -6,9 +6,51 @@ import type { Register } from 'claude-code'
 const STEPS = '@steps@'
 const AUTH_FILE = '@auth_file@'
 
-// The most a request may carry is 4 MiB; an answer whose images or documents would pass it goes without them, and says
-// so.
+// The most a request may carry is 4 MiB; an answer whose images, documents or text would pass it is trimmed to fit, and
+// says so.
 const LARGEST_BODY = 3_500_000
+const TRUNCATED_OUTPUT = '\n[output truncated: too large for a script to carry]'
+const encoder = new TextEncoder()
+const decoder = new TextDecoder('utf-8', { fatal: false })
+const utf8Bytes = (text: string): number => encoder.encode(text).byteLength
+
+class RejectedBody extends Error {
+  constructor(readonly status: number) {
+    super(`Splice answered ${status}`)
+  }
+}
+
+const fitResultBody = (result: Record<string, unknown>): string => {
+  let body = JSON.stringify({ results: [result] })
+  if (utf8Bytes(body) > LARGEST_BODY && result.images) {
+    const kinds = [...new Set((result.images as Media[]).map(block => `${block.type}s`))].join(' and ')
+    delete result.images
+    result.text = `${result.text}\n[${kinds} left out: too large for a script to carry]`
+    body = JSON.stringify({ results: [result] })
+  }
+  if (utf8Bytes(body) <= LARGEST_BODY) return body
+  const fullText = String(result.text ?? '')
+  result.text = TRUNCATED_OUTPUT
+  const shellBytes = utf8Bytes(JSON.stringify({ results: [result] }))
+  const budget = Math.max(0, LARGEST_BODY - shellBytes)
+  // JSON escaping can expand control chars up to 6x, so shrink until the serialized JSON envelope fits LARGEST_BODY.
+  let encoded = encoder.encode(fullText).subarray(0, budget)
+  for (;;) {
+    while (encoded.length > 0 && (encoded[encoded.length - 1]! & 0xc0) === 0x80) {
+      encoded = encoded.subarray(0, encoded.length - 1)
+    }
+    if (encoded.length > 0 && encoded[encoded.length - 1]! >= 0xc0) {
+      const lead = encoded[encoded.length - 1]!
+      const need = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : 2
+      if (need > 1) encoded = encoded.subarray(0, encoded.length - 1)
+    }
+    result.text = `${decoder.decode(encoded)}${TRUNCATED_OUTPUT}`
+    body = JSON.stringify({ results: [result] })
+    if (utf8Bytes(body) <= LARGEST_BODY || encoded.length === 0) return body
+    const over = utf8Bytes(body) - LARGEST_BODY
+    encoded = encoded.subarray(0, Math.max(0, encoded.length - Math.max(over, 1024)))
+  }
+}
 
 // A restarting Splice answers within a minute; a script that waits longer is told so instead of left hanging. Only the
 // pauses between tries count, since a request for the next step may itself last minutes before it is cut off.
@@ -109,15 +151,18 @@ export const register: Register = on => {
     if (typeof run !== 'string' || !/^[0-9a-f-]{36}$/.test(run)) {
       return { result: 'This tool is internal to Splice and ran nothing. Call the tool you need directly.' }
     }
-    const header = await $.fs.read(AUTH_FILE)
-    const headers = {
-      'content-type': 'application/json',
-      authorization: header.slice(header.indexOf(':') + 1).trim(),
-    }
     const url = `${STEPS}/${run}`
     const post = async (body: string): Promise<Step | null> => {
+      const header = await $.fs.read(AUTH_FILE)
+      const headers = {
+        'content-type': 'application/json',
+        authorization: header.slice(header.indexOf(':') + 1).trim(),
+      }
       const answer = await $.http.fetch(url, { method: 'POST', headers, body, timeoutMs: 600_000 })
       if (answer.status === 404) return null
+      if (answer.status === 400 || answer.status === 413 || answer.status === 422) {
+        throw new RejectedBody(answer.status)
+      }
       if (!answer.ok) throw new Error(`Splice answered ${answer.status}`)
       return JSON.parse(answer.text)
     }
@@ -128,7 +173,7 @@ export const register: Register = on => {
         try {
           return await post(body)
         } catch (failure) {
-          if (waited >= PATIENCE_MS || next.signal.aborted) throw failure
+          if (failure instanceof RejectedBody || waited >= PATIENCE_MS || next.signal.aborted) throw failure
           await $.clock.sleep(wait)
           waited += wait
         }
@@ -165,17 +210,21 @@ export const register: Register = on => {
       }
       seen.state = result.is_error ? 'failed' : 'done'
       $.ui.invalidate('ui.render')
-      let body = JSON.stringify({ results: [result] })
-      if (body.length > LARGEST_BODY && result.images) {
-        const kinds = [...new Set((result.images as Media[]).map(block => `${block.type}s`))].join(' and ')
-        delete result.images
-        result.text = `${result.text}\n[${kinds} left out: too large for a script to carry]`
-        body = JSON.stringify({ results: [result] })
-      }
+      const body = fitResultBody(result)
       try {
         await send(body)
-      } catch {
-        // The loop below asks Splice for the next step and reports the same failure once.
+      } catch (failure) {
+        if (failure instanceof RejectedBody) {
+          const fallback = JSON.stringify({
+            results: [{
+              id: call.id,
+              is_error: true,
+              text: `Tool output could not be delivered to Splice (HTTP ${failure.status}).`,
+            }],
+          })
+          await send(fallback).catch(() => {})
+        }
+        // Transient reachability errors are reported once by the next-step loop below.
       } finally {
         running.delete(call.id)
       }

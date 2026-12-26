@@ -136,12 +136,17 @@ public class WrappedHead(
     }
 
     public fun use(path: Path): WrapResult = stateStore.locked {
+        val hasRecordedWrap = stateStore.read().state != null && Files.exists(shimPath, NOFOLLOW_LINKS)
         when {
             !installs.valid(path) -> WrapResult.Refused("$path is not a runnable Claude Code program")
-            !links.isWrapShim(commandPath, shimPath) ->
+            !links.isWrapShim(commandPath, shimPath) && !hasRecordedWrap ->
                 WrapResult.Refused("claude already runs directly. To wrap it: splice claude door")
             else -> {
                 saveProgram(path.toAbsolutePath())
+                if (!links.isWrapShim(commandPath, shimPath)) {
+                    Files.createDirectories(commandPath.parent)
+                    links.atomicSymlink(commandPath, shimPath)
+                }
                 WrapResult.Ok(status())
             }
         }

@@ -24,6 +24,7 @@ import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.core.wire.ProbeHttpReply
+import splice.daemonclient.DaemonSettings
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
 import splice.topology.TopologyLoader
@@ -33,7 +34,7 @@ import java.time.Instant
 
 private const val WIRE_USAGE = "usage: splice wire <head> [--last N] [--json]"
 
-private data class WireTarget(val port: Int, val key: String)
+private data class WireTarget(val port: Int, val path: String, val key: String)
 
 /** `splice wire`. [output] is stdout, [errors] stderr: `--json | jq` must never read a refusal. */
 public class WireCommand(
@@ -43,20 +44,22 @@ public class WireCommand(
 ) {
     private val json = SpliceJson.ignoreUnknown
     private val grammar = WireArgs()
+    private val daemonSettings = DaemonSettings(errors)
 
     public fun wire(args: List<String>, envReader: EnvReader): Boolean {
         val opts = grammar.parse(args)
             ?: return fail("unknown or malformed arguments ${args.joinToString(" ")}\n$WIRE_USAGE")
-        val target = target(opts.head, envReader) ?: return false
-        val url = "http://127.0.0.1:${target.port}/wire?last=${opts.last}"
+        val target = target(opts.head, opts.last, envReader) ?: return false
+        val url = "http://127.0.0.1:${target.port}${target.path}"
         return report(opts, target.port, http.request("GET", url, target.key))
     }
 
-    /** Where to ask and what to present: the head's port from the topology, the management key. */
-    private fun target(head: String, envReader: EnvReader): WireTarget? {
-        val port = headPort(head, envReader) ?: return null
+    /** Where to ask and what to present: a legacy head's own port, or the control plane's `/api/heads/<key>/wire` for
+     *  a gateway provider, with the management key. */
+    private fun target(head: String, last: Int, envReader: EnvReader): WireTarget? {
+        val (port, wirePath) = resolveEndpoint(head, last, envReader) ?: return null
         val key = mgmtKey(envReader) ?: return null
-        return WireTarget(port, key)
+        return WireTarget(port, wirePath, key)
     }
 
     /** The management key, or null with the reason printed: the route takes nothing else. */
@@ -74,8 +77,8 @@ public class WireCommand(
         else -> fail("head ${opts.head} answered ${reply.status}: ${reply.body}")
     }
 
-    /** The head's port from the topology, read-only; null with the reason printed when it cannot be. */
-    private fun headPort(head: String, envReader: EnvReader): Int? {
+    /** The head's port or the control plane's provider wire route from the topology, read-only. */
+    private fun resolveEndpoint(head: String, last: Int, envReader: EnvReader): Pair<Int, String>? {
         val path = TopologyLoader.configPath(envReader)
         val topology = try {
             TopologyLoader.read(path)
@@ -83,11 +86,15 @@ public class WireCommand(
             return fail("cannot read $path: ${SafeFailureText.render(unreadable)}").let { null }
         }
         val cfg = topology.heads[head]
-        if (cfg == null) {
-            fail("no head named '$head' in $path (heads: ${topology.heads.keys.joinToString(", ")})")
-            return null
+        if (cfg != null) return cfg.port to "/wire?last=$last"
+        val providerKey = head.removePrefix("providers.")
+        if (providerKey in topology.providers) {
+            val controlPort = daemonSettings.controlPort(topology, envReader)
+            return controlPort to "/api/heads/$head/wire?last=$last"
         }
-        return cfg.port
+        val known = (topology.heads.keys + topology.providers.keys).distinct().joinToString(", ")
+        fail("no head or provider named '$head' in $path (configured: $known)")
+        return null
     }
 
     private fun printPayload(body: String, raw: Boolean): Boolean {

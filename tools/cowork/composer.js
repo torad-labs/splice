@@ -1,6 +1,6 @@
 // Run by gjs, not in Electron. Act only on the matching accessible document, never by screen position.
 const { Atspi: A, GLib, GioUnix } = imports.gi;
-const [pid, session, action, id, since] = ARGV;
+const [pid, session, action, id, since, pause] = ARGV;
 const interrupted = 75;
 let outcome = 0;
 A.init();
@@ -114,6 +114,7 @@ function idleMillis() {
 }
 
 function threshold(app) {
+  if (Number(pause)) return Number(pause);
   // Mutter exposes the seat idle time, not a reliable foreground window.
   if (GLib.getenv("WAYLAND_DISPLAY")) return 60000;
   const frames = children(app).filter(n => n.get_role() === A.Role.FRAME);

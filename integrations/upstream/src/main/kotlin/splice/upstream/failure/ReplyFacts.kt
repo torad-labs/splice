@@ -66,7 +66,8 @@ private val DECIMAL_SECONDS = Regex("""^\d+\.\d+$""")
 
 private val OVERFLOW = Regex(
     "prompt is too long|context.{0,40}window|maximum context|too many tokens|token limit|context_length|" +
-        "exceeds? (?:the )?context",
+        "exceeds? (?:the )?context|input token count.{0,40}exceeds.{0,40}maximum number of tokens|" +
+        "inputs? tokens \\+ max_new_tokens",
     RegexOption.IGNORE_CASE,
 )
 private val QUOTED_MODEL = Regex("""(?i)\bmodel\b[^`'"\n]{0,40}?[`'"]([^`'"\s]{1,120})[`'"]""")

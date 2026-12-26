@@ -21,7 +21,7 @@ internal class DesktopSessionState(initialUsage: JsonObject) {
     var stop: String? = null
     var window = AGY_WINDOW
     var used = 0L
-    var pendingHandoff: String? = null
+    var pendingHandoff: PreparedHandoff? = null
     var peersClosed = false
     var announced: SessionLook? = null
     var agyCommands: List<AgyCommand>? = null

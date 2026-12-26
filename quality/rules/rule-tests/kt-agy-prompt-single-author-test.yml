@@ -1,0 +1,13 @@
+id: kt-agy-prompt-single-author
+valid:
+  - 'internal const val SESSION_PROMPT_METHOD: String = "session/prompt"'
+  - 'return agy.post(SESSION_PROMPT_METHOD, params)'
+  - 'val answer = agy.request("session/new", params)'
+  - 'val resumed = agy.request("session/resume", params)'
+  - 'val prefix = "session/" + otherMethod'
+invalid:
+  - 'val method = "session/prompt"'
+  - 'agy.post("session/prompt", params)'
+  - 'agy.request("session/prompt", params)'
+  - 'agy.post("session/" + "prompt", params)'
+  - 'agy.post("session" + "/prompt", params)'

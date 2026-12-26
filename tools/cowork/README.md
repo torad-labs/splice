@@ -28,8 +28,9 @@ Only signed Torad Code replies can submit free text.
 
 Desktop opens and focuses the chat, records a user turn and may incur model usage.
 When Claude is in front or the foreground is unknown (including GNOME
-Wayland), the command waits for one minute without input. On X11 with another
-application visibly active, it waits five seconds. It leaves drafts alone,
+Wayland), a wake waits for one minute without input. On X11 with another
+application visibly active, it waits five seconds. A signed reply is the person's
+own and goes in after two seconds without input. The command leaves drafts alone,
 checks for prompts and new input before Send, and uses Desktop's Back action
 after sending if it switched chats and you haven't taken over. Desktop controls
 whether the previous scroll position is preserved.

@@ -241,6 +241,24 @@ class ModRunnerTest {
         }
     }
 
+    @Test
+    fun `a damaged entry or corrupt mods-json does not block healthy mods or new installs`() = testApplication {
+        val modsFile = Files.createDirectories(root.resolve("state/mods")).resolve("mods.json")
+        Files.writeString(modsFile, """[{"manifest":{"name":"NOT VALID"},"source":"/nope"}]""")
+        val rig = RunnerTestRig(root)
+        application { routing { rig.mount.register(this) } }
+        rig.runner.start()
+        try {
+            assertTrue(rig.mods.rosterWarning.orEmpty().contains("skipped 1 invalid mod entry"))
+            val healthy = rig.fixture("healthy", "export function register() {}")
+            val installed = rig.install(client, healthy, linked = true)
+            assertEquals("running", installed.field("state"))
+            assertEquals(listOf("healthy"), rig.rows(client).map { it.field("name") })
+        } finally {
+            rig.runner.stop()
+        }
+    }
+
     private fun JsonObject.field(key: String): String =
         getValue(key).jsonPrimitive.content
 }

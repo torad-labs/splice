@@ -97,6 +97,16 @@ function clipboard(text: string, paste: () => void, replace: boolean) {
   }
 }
 
+function parseLine(line: string): any | undefined {
+  if (!line) return undefined;
+  try {
+    return JSON.parse(line);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return undefined;
+  }
+}
+
 export function notification(peer: string | undefined, id: string) {
   if (!peer) throw Error("Use a Project chat with a Splice peer inbox for wake.");
   const current = join(homedir(), ".splice/state");
@@ -109,9 +119,8 @@ export function notification(peer: string | undefined, id: string) {
     const path = join(dir, file);
     if (!existsSync(path)) continue;
     for (const line of readFileSync(path, "utf8").split("\n").slice(0, -1)) {
-      if (!line) continue;
-      const item = JSON.parse(line);
-      if (item.kind === "message" && item.id === id && item.auth === "token" && item.from?.check === "registered" &&
+      const item = parseLine(line);
+      if (item?.kind === "message" && item.id === id && item.auth === "token" && item.from?.check === "registered" &&
           typeof item.from.name === "string" && /^[a-zA-Z0-9_.@-]+$/.test(item.from.name)) names.add(item.from.name);
     }
   }
@@ -130,8 +139,8 @@ export function receipt(audit: string, start: number, text: string) {
     const started = new Set<string>();
     let uuid: string | undefined;
     for (const line of buf.toString("utf8", 0, n).split("\n").slice(0, -1)) {
-      if (!line) continue;
-      const row = JSON.parse(line);
+      const row = parseLine(line);
+      if (!row) continue;
       if (row.type === "command_lifecycle" && row.state === "started") started.add(row.command_uuid);
       if (!uuid && row.type === "user" && !row.isReplay && row.message?.content === text) uuid = row.uuid;
     }
@@ -171,14 +180,31 @@ export function bridgeReply(state: string, target: string, id: string, input: st
   return text;
 }
 
+function resolveDesktopChat(config: string, target: string) {
+  const candidates = [
+    { dir: join(config, "claude-splice", "Claude-3p"), isolated: true },
+    { dir: join(config, "Claude-3p"), isolated: false },
+  ];
+  let lastError: unknown;
+  for (const candidate of candidates) {
+    if (!existsSync(candidate.dir)) continue;
+    const profile = realpathSync(candidate.dir);
+    try {
+      return { profile, isolated: candidate.isolated, chat: resolveChat(profile, target) };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw (lastError instanceof Error ? lastError : Error("Choose one existing chat by its full local_, CLI session or dp- ID."));
+}
+
 async function main() {
   const [action, target, ...options] = Bun.argv.slice(2);
   if (!target || !["wake", "bridge"].includes(action!) || options.some(o => o !== "--replace-clipboard" && !/^--id=[\w.-]{1,96}$/.test(o))) {
     throw Error("Usage: splice-cowork wake|bridge <session> --id=unique-id [--replace-clipboard]. Bridge reads signed JSON on stdin.");
   }
-  const config = process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config");
-  const profile = realpathSync(join(config, "claude-splice", "Claude-3p"));
-  const chat = resolveChat(profile, target);
+  const config = process.env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config");
+  const { profile, isolated, chat } = resolveDesktopChat(config, target);
   const state = join(profile, "splice-wake");
   mkdirSync(state, { mode: 0o700, recursive: true });
   if (process.env.SPLICE_COWORK_LOCK !== state) {
@@ -209,9 +235,11 @@ async function main() {
   if (!pid || !existsSync("/proc/" + pid) || realpathSync("/proc/" + pid + "/exe") !== realpathSync(desktop))
     throw Error("Cowork wake is not active. Start Claude (Splice) with renderer accessibility and retry this ID.");
   const interrupted = Symbol("input before Send");
+  // The person sent this one and waits for it: a pause between keystrokes is enough. Other sessions' mail waits longer.
+  const pause = action === "bridge" ? "2000" : "0";
   let since = 0;
   const ui = (step: string) => {
-    const result = spawnSync("gjs", [join(import.meta.dir, "composer.js"), String(pid), chat.id, step, id, String(since)], {
+    const result = spawnSync("gjs", [join(import.meta.dir, "composer.js"), String(pid), chat.id, step, id, String(since), pause], {
       input: step === "submit" || step === "withdraw" ? text : "", stdio: ["pipe", "inherit", "inherit"],
     });
     if (result.error) throw result.error;
@@ -230,8 +258,14 @@ async function main() {
     since = Date.now();
     if (!alreadyHere) {
       switched = true;
-      const child = spawn(desktop, ["--class=ai.torad.claude-splice", "--user-data-dir=" + profile, link], {
-        env: { ...process.env, XDG_CONFIG_HOME: join(config, "claude-splice"), CLAUDE_SPLICE_DESKTOP: "1" },
+      const desktopArgs = isolated
+        ? ["--class=ai.torad.claude-splice", "--user-data-dir=" + profile, link]
+        : ["--user-data-dir=" + profile, link];
+      const desktopEnv = isolated
+        ? { ...process.env, XDG_CONFIG_HOME: join(config, "claude-splice"), CLAUDE_SPLICE_DESKTOP: "1" }
+        : { ...process.env, XDG_CONFIG_HOME: config };
+      const child = spawn(desktop, desktopArgs, {
+        env: desktopEnv,
         detached: true, stdio: "ignore",
       });
       child.unref();

@@ -173,6 +173,8 @@ object Checks {
         )
         val unique = send(" Unique ")
         check(unique is ModeAnswer.Text && "gamma" in unique.text)
+        val caseInsensitive = send("unique")
+        check(caseInsensitive is ModeAnswer.Text && "gamma" in caseInsensitive.text)
         val choose = send("Same")
         check(choose is ModeAnswer.Error && "alpha, beta" in choose.text && "gamma" !in choose.text)
         check(send("beta") is ModeAnswer.Text)

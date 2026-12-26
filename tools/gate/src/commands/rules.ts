@@ -22,6 +22,7 @@ import { layout } from "../lib/repo.ts";
 import { routingProblems } from "../lib/routing.ts";
 import { mirrorDefinitionProblems, singleSourceProblems } from "../lib/single-source.ts";
 import { hygieneRatchetProblems } from "../lib/hygiene-ratchets.ts";
+import { noDeadEndsProblems } from "../lib/no-dead-ends.ts";
 import { rawNulProblems } from "../lib/raw-nul.ts";
 import { staticObjectRatchetProblems } from "../lib/static-objects.ts";
 
@@ -123,5 +124,13 @@ export async function rules(argv: readonly string[]): Promise<number> {
     return 1;
   }
   console.log("raw-nul: PASS");
+
+  const deadEnds = noDeadEndsProblems(repoRoot);
+  if (deadEnds.length) {
+    for (const p of deadEnds) console.error(`  ✗ ${p}`);
+    console.error("no-dead-ends: FAIL");
+    return 1;
+  }
+  console.log("no-dead-ends: PASS");
   return 0;
 }

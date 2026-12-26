@@ -46,7 +46,11 @@ internal data class AddSessionState(
 // MUST be a plain class: it is the monitor its sign-in and save synchronize on, and the LRU holds it by
 // id. A data class would give structural equality over the candidate and state, so two forms for the
 // same profile could compare equal.
-internal class AddSession(val id: String, val profile: String, val candidate: AddCandidate) {
+internal class AddSession(val id: String, val profile: String, initialCandidate: AddCandidate) {
+    @Volatile
+    var candidate: AddCandidate = initialCandidate
+        internal set
+
     private val state = AtomicReference(AddSessionState())
 
     /** The latest state, read as one immutable value. */
@@ -173,8 +177,11 @@ public class AddConsole(
     /** The env var an api-key candidate reads its key from, as the gateway will. */
     internal fun keyEnv(s: AddSession): String = s.candidate.provider.auth.effectiveApiKeyEnv(s.candidate.key)
 
-    internal fun verify(s: AddSession, live: Boolean): List<AddCheck> =
-        checks.all(s.candidate, live, env).also { rows -> s.checked(rows) }
+    internal fun verify(s: AddSession, live: Boolean): List<AddCheck> {
+        val fitted = checks.adoptUndeclaredWindows(s.candidate, AddProfiles(), env)
+        s.candidate = fitted
+        return checks.all(fitted, live, env).also { rows -> s.checked(rows) }
+    }
 
     /** The checks again, then the write and the restart, in the CLI's order. */
     internal fun save(s: AddSession, restart: AddDaemonRestart): AddSaveOutcome = synchronized(s) {

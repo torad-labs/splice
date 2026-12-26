@@ -185,6 +185,19 @@ to `/door/v1/messages` and `/door/v1/messages/count_tokens` over HTTP using Desk
   (system prompt, every message and agy's own answer, compared by digest in `DoorAgyTranscript`) plus one new message,
   and only while its agy process still runs; any other request gets a fresh session with the full opening prefix. A
   model agy does not offer fails the turn, and so does a signed-out agy, each with its reason.
+- **Prompt size and compaction:** agy clips a single wrapped user request at 192,000 UTF-8 bytes,
+  independently of the model's 1,048,576-token context window. Before opening SSE, measure the ACP text
+  blocks and separators (`AgyPromptBudget`) with the same session reservation used for delivery. Count
+  history only on a fresh session, and never treat an MCP mailbox resume as a new prompt. When the
+  text won't fit, return the client's HTTP 400 compaction signal instead of sending a partial request.
+  An oversized summary request gets the shorter-retry signal (`about N tokens > M`), and a message that
+  is too long by itself gets the refusal that starts no compaction. The one exception is a chat that was
+  just compacted (`DoorOpeningHandoff`): Claude Code keeps recent messages after its summary and does not
+  compact again for the same message, so the oldest kept messages are left out of agy's opening prompt,
+  between the summary and the newest ones, with a note that says so. The client's own conversation and the
+  advertised window are never changed.
+- **A message sent while agy works:** it arrives beside the tool results agy waits on, and goes to agy with
+  the last of them. Opening a fresh session for it would drop agy's work and replay the whole chat.
 - **Strict tool isolation (`DoorToolPermission` + `DoorToolBridge`):** denies every built-in `agy` shell/filesystem
   tool, colliding native tool name, foreign MCP server, and request lacking a one-time `allow_once` option. Only
   registered tools on the session's virtual loopback MCP server are approved one call at a time. agy can name

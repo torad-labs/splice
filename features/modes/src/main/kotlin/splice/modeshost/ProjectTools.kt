@@ -224,8 +224,20 @@ public class ProjectTools(
             }
             val result = ModUiReplies(ModApp(surface)).tool(surface.request("tool.call", payload))
             val content = (result["content"] as? JsonArray).orEmpty()
-            val text = content.mapNotNull { JsonScalars.str(it as? JsonObject, "text") }.joinToString("\n")
+            val text = content.mapNotNull { item -> renderContentBlock(item as? JsonObject) }.joinToString("\n")
             return AgentToolAnswer(text, result["isError"] == JsonPrimitive(true))
+        }
+
+        private fun renderContentBlock(item: JsonObject?): String? {
+            if (item == null) return null
+            return when (JsonScalars.str(item, "type")) {
+                "resource_link" -> {
+                    val uri = JsonScalars.str(item, "uri") ?: return null
+                    val name = JsonScalars.str(item, "name")?.takeIf(String::isNotBlank)
+                    if (name != null) "$name: $uri" else uri
+                }
+                else -> JsonScalars.str(item, "text")
+            }
         }
 
         private fun archive(target: ArchiveTarget, input: JsonObject, session: AgentSession): AgentToolAnswer {

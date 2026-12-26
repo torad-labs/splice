@@ -39,9 +39,9 @@ internal class ServerUsageVerbs(private val ask: ControlAsk) {
         return ask.managed(asked) { UsageTables.text(it, format) }
     }
 
-    /** `usage export --now`: copies the ledger to `[server.export]` at once, and ends once every write is answered. */
+    /** `usage export [--now]`: copies the ledger to `[server.export]` at once, and ends once every write is answered. */
     fun export(args: List<String>): Int? {
-        if (args != listOf(NOW_SWITCH)) return null
+        if (args.isNotEmpty() && args != listOf(NOW_SWITCH)) return null
         val asked = ControlRequest("POST", "$USAGE_PATH/export", JsonObject(emptyMap()), LEDGER_EXPORT_WAIT_MS)
         return ask.managed(asked) { lines.exported(it) }
     }

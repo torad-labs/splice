@@ -67,12 +67,10 @@ internal class AgyPromptBudget(
         var usedBytes = 0
         var idx = 0
         while (idx < text.length) {
-            val codePoint = Character.codePointAt(text, idx)
-            val charCount = Character.charCount(codePoint)
-            val cpBytes = utf8LengthOf(codePoint)
-            if (usedBytes + cpBytes > targetBytes) break
-            usedBytes += cpBytes
-            idx += charCount
+            val next = text.offsetByCodePoints(idx, 1)
+            usedBytes += text.substring(idx, next).encodeToByteArray().size
+            if (usedBytes > targetBytes) break
+            idx = next
         }
         return text.substring(0, idx) + marker
     }
@@ -83,13 +81,6 @@ internal class AgyPromptBudget(
         val extraDirs = addDirs.sumOf { it.encodeToByteArray().size.toLong() + WORKSPACE_LINE_BYTES }
         return (AGY_WRAPPED_USER_BYTES - BASE_ENVELOPE_RESERVE_BYTES - extraCwd - extraDirs)
             .coerceAtLeast(MIN_PROMPT_BYTES)
-    }
-
-    private fun utf8LengthOf(codePoint: Int): Int = when {
-        codePoint <= ONE_BYTE_MAX -> 1
-        codePoint <= TWO_BYTE_MAX -> 2
-        codePoint <= THREE_BYTE_MAX -> UTF8_THREE_BYTES
-        else -> UTF8_FOUR_BYTES
     }
 }
 
@@ -115,18 +106,3 @@ private const val WORKSPACE_LINE_BYTES = 4L
 
 // why: floor ensuring absurdly long add-dir lists never produce a non-positive prompt budget.
 private const val MIN_PROMPT_BYTES = 16_384L
-
-// why: UTF-8 1-byte codepoint upper bound (U+007F).
-private const val ONE_BYTE_MAX = 0x7F
-
-// why: UTF-8 2-byte codepoint upper bound (U+07FF).
-private const val TWO_BYTE_MAX = 0x7FF
-
-// why: UTF-8 3-byte codepoint upper bound (U+FFFF).
-private const val THREE_BYTE_MAX = 0xFFFF
-
-// why: UTF-8 byte width for the rest of the Basic Multilingual Plane (U+0800..U+FFFF).
-private const val UTF8_THREE_BYTES = 3
-
-// why: UTF-8 byte width for supplementary Astral codepoints (U+10000..U+10FFFF).
-private const val UTF8_FOUR_BYTES = 4

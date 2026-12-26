@@ -6,6 +6,7 @@ import type { Plan, Worker } from "./plan.ts";
 function supervisor(id: string): string {
   if (id.startsWith("H4a")) return "handover";
   if (id.startsWith("H4b.reject")) return "services";
+  if (id.startsWith("H4b.manual")) return "manual";
   if (id.startsWith("H4b")) return id.endsWith(".nonsocket") ? "self-bound" : "sockets";
   if (id.startsWith("H6a")) return "continuity";
   return "services";

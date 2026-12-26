@@ -4,6 +4,14 @@ import groovy.json.JsonSlurper
 import org.gradle.api.tasks.testing.Test
 
 String exportPath = System.getenv('SPLICE_CI_GRAPH')
+// Only the dry run populates this directory. The workers consume the exact
+// plan artifact read-only, isolated from the hosted runner and other attempts.
+if (System.getenv("GITHUB_EVENT_NAME") == "pull_request" && gradle.startParameter.buildCacheEnabled) {
+    gradle.settingsEvaluated { settings ->
+        settings.buildCache.local.directory = new File(System.getenv("SPLICE_CI_ROOT"), ".ci/plugins")
+        settings.buildCache.local.push = exportPath != null
+    }
+}
 String shardPlan = System.getenv('SPLICE_CI_SHARDS')
 gradle.taskGraph.whenReady { graph ->
     if (exportPath && gradle.rootProject.projectDir.canonicalPath == System.getenv('SPLICE_CI_ROOT')) {

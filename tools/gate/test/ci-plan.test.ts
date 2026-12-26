@@ -162,7 +162,7 @@ test("PR shards cover the same cases and ladder files exactly once, except the s
       const owners = plan.workers.filter(w => mac ? w.direct.includes(leg.task) : w.tasks.includes(":" + leg.task));
       const files = owners.flatMap(w => shardCommand(w, leg.task, leg.command).slice(2));
       for (const file of leg.command.slice(2)) {
-        const count = file.endsWith("/systemd-supervisor-e2e.test.ts") ? mac ? 0 : 5 : file.endsWith("/env-e2e.test.ts") ? 2 : 1;
+        const count = file.endsWith("/systemd-supervisor-e2e.test.ts") ? mac ? 0 : 6 : file.endsWith("/env-e2e.test.ts") ? 2 : 1;
         expect(files.filter(path => path === file)).toHaveLength(count);
       }
     }

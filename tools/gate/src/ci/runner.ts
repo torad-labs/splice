@@ -35,11 +35,11 @@ const sha = () => {
   if (result.exitCode !== 0) throw new Error("Cannot bind candidate");
   return result.stdout.toString().trim();
 };
-// Hosted workers run a single-use Gradle JVM; leave the test JVMs and Kotlin compiler alone.
+// The PR dry run builds the plugins. Workers get only that plan-local cache, never cached checks.
 const gradle = (args: string[], env: Record<string,string> = {}) => runUnderSlot({
   layout: layout(), label: "ci-partition",
-  args: ["--no-build-cache", "--no-configuration-cache", "--console=plain", "--continue",
-    ...(process.env.GITHUB_EVENT_NAME === "pull_request"
+  args: [process.env.GITHUB_EVENT_NAME === "pull_request" ? "--build-cache" : "--no-build-cache", "--no-configuration-cache", "--console=plain", "--continue",
+    ...(env.SPLICE_CI_GRAPH && process.env.GITHUB_EVENT_NAME === "pull_request"
       ? ["-Dorg.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m -XX:TieredStopAtLevel=1"] : []), ...args],
   env: { ...env, SPLICE_CI_ROOT: root() },
 });
@@ -78,7 +78,13 @@ export async function prepare(base?: string): Promise<number> {
   const external = main ? ["build-logic:test", "build-logic:detekt", "build-logic:ktlintCheck"] : tasks.filter((task) => task.startsWith("build-logic:"));
   const consoleJvm = hasConsoleJvm(tasks);
   const plan = partitionGraph(graph, scope?.direct.map((leg) => leg.task) ?? [], main ? JVM_SHARDS : 8, consoleJvm ? new Set([":app:test"]) : undefined, main);
-  if (!main) splitJourneys(plan);
+  if (!main) {
+    splitJourneys(plan);
+    // Direct legs have no Gradle prerequisites. In run 51905145678 they added
+    // another 75 seconds after the source worker finished its last Gradle task.
+    const source = plan.workers.find(w => w.id === "source")!;
+    if (source.direct.length) plan.workers.push({ id: "direct", tasks: [], direct: source.direct.splice(0) });
+  }
   plan.workers.find((worker) => worker.id === "source")!.tasks.push(...external);
   if (changed === undefined || changed.some(rehearsalInput)) plan.workers.push({ id: "rehearsal", tasks: [], direct: [] });
   const staged = stagedAssets();

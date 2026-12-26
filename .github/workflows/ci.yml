@@ -119,6 +119,7 @@ jobs:
           path: |
             .ci/plan.json
             .ci/empty/
+            .ci/plugins/
           include-hidden-files: true
           retention-days: 1
           if-no-files-found: error
@@ -136,7 +137,7 @@ jobs:
         with:
           persist-credentials: false
           # Attribution reads ancestry; retain the release rehearsal's existing checkout too.
-          fetch-depth: ${{ (matrix.worker == 'source' || matrix.worker == 'rehearsal') && '0' || '1' }}
+          fetch-depth: ${{ (matrix.worker == 'direct' || matrix.worker == 'rehearsal' || (matrix.worker == 'source' && github.event_name != 'pull_request')) && '0' || '1' }}
       - uses: ./.github/actions/ci-setup
         with:
           browser: ${{ matrix.worker == 'browser' || matrix.worker == 'rehearsal' || matrix.browser }}

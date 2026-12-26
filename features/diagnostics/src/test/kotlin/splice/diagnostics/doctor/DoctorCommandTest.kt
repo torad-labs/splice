@@ -275,7 +275,7 @@ class DoctorCommandTest {
         bin.resolve("splice").toFile().setExecutable(true)
 
         val (_, out) = runDoctor(env(tmp, bin, share, mapOf("OPENROUTER_API_KEY" to "k")))
-        assertTrue(out.contains("not a splice-managed symlink"), out)
+        assertTrue(out.contains("not this install's launcher"), out)
         assertTrue(out.contains("install --replace splice"), out)
     }
 

@@ -67,6 +67,44 @@ class InstallCommandTest {
     }
 
     @Test
+    fun `a dangling name is kept in a backup and replaced automatically`(@TempDir home: Path) {
+        withHome(home) {
+            seedTopology(home)
+            val bin = Files.createDirectories(home.resolve(".local/bin"))
+            val gone = home.resolve("old-launcher")
+            Files.createSymbolicLink(bin.resolve("grok"), gone)
+            val command = installCommand()
+            val linked = command.install("--all", noEnv) as InstallResult.Linked
+            assertTrue(linked.left.isEmpty())
+            assertTrue(command.runsShim("grok", noEnv))
+            val backup = Files.newDirectoryStream(bin, "grok.before-splice-*").use { it.single() }
+            assertEquals(gone, Files.readSymbolicLink(backup))
+        }
+    }
+
+    @Test
+    fun `uninstall restores the native program unless told to keep the wrap`(@TempDir home: Path) {
+        withHome(home) {
+            seedTopology(home)
+            val bin = Files.createDirectories(home.resolve(".local/bin"))
+            val binary = Files.writeString(home.resolve("real-claude"), "#!/bin/sh\n")
+            binary.toFile().setExecutable(true)
+            val cmd = Files.createSymbolicLink(bin.resolve("claude"), binary)
+            val wrap = ClaudeOffSplice(noEnv, stdout)
+            val command = installCommand()
+            command.install("--all", noEnv)
+            val shim = home.resolve(".local/share/splice/splice-launch")
+            Files.delete(cmd)
+            Files.createSymbolicLink(cmd, shim)
+            assertEquals(0, wrap.run("use", listOf(binary.toString())))
+            assertTrue(command.uninstall(null, noEnv, keepClaude = true))
+            assertEquals(shim, Files.readSymbolicLink(cmd))
+            assertTrue(command.uninstall(null, noEnv))
+            assertEquals(binary, Files.readSymbolicLink(cmd))
+        }
+    }
+
+    @Test
     fun `install links each head command to the shared shim`(@TempDir home: Path) {
         withHome(home) {
             seedTopology(home)

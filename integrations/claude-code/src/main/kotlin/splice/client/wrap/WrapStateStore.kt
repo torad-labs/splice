@@ -28,10 +28,7 @@ private const val WRAP_STATE_FILE = "claude-head-wrap.json"
 /** In the state directory, the wrapped command's native target for launchers that do not read JSON. */
 public const val UNWRAPPED_CLAUDE: String = "claude-unwrapped"
 
-/** The one fact [splice.launch.recipe.LaunchService] must read on every launch (see file header). A file,
- *  not in-memory state: the daemon's LaunchService is constructed once at boot while wrap/unwrap are
- *  per-request actions, possibly from a different process (`splice` CLI) — only a file both can
- *  reach keeps them from disagreeing. */
+/** One change to the wrap and its command, while the installer and guard are excluded. */
 internal fun interface WrapAction<T> {
     operator fun invoke(): T
 }
@@ -45,12 +42,12 @@ public class WrapStateStore(
         prettyPrint = true
     }
 
-    /** Absent only when the file is not there; a file that is there and cannot be used is [StoredWrap.Unreadable]. */
     internal fun <T> locked(action: WrapAction<T>): T {
         Files.createDirectories(file.parent)
         return TopologyFileLock.held(file) { action() }
     }
 
+    /** A file that exists but cannot be read is [StoredWrap.Unreadable], never absent. */
     public fun read(): StoredWrap = try {
         parse(Files.readString(file))
     } catch (failure: NoSuchFileException) {

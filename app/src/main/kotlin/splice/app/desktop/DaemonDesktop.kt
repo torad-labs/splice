@@ -17,7 +17,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import splice.app.daemon.RunningTopology
 import splice.app.models.PoolCatalogRosters
 import splice.app.provider.ModelRosters
 import splice.app.provider.ServingProviders
@@ -27,6 +26,7 @@ import splice.client.models.AnthropicTiers
 import splice.core.model.DesktopRosterRefresh
 import splice.core.model.ModelCatalog
 import splice.core.topology.ProviderFamilyRule
+import splice.core.topology.SwitchedOff
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
@@ -87,6 +87,10 @@ import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal fun interface DesktopOffParts {
+    operator fun invoke(): List<SwitchedOff>
+}
+
 internal class DaemonDesktop(
     internal val topology: Topology,
     internal val statePaths: StatePaths,
@@ -97,9 +101,9 @@ internal class DaemonDesktop(
     private val sessionSpeeds: SessionSpeeds? = null,
     private val background: CoroutineScope? = null,
     private val onDemandDesktopRefresh: DesktopRosterRefresh? = null,
-    private val running: RunningTopology? = null,
+    private val offParts: DesktopOffParts = DesktopOffParts { topology.off },
 ) : DesktopPolicyTarget, HarnessTarget {
-    fun off() = running?.off() ?: topology.off
+    fun off() = offParts()
 
     private val key = DesktopKey(statePaths.desktopKeyFile, log)
     private val records = DesktopRecords(statePaths.desktopFile, log)

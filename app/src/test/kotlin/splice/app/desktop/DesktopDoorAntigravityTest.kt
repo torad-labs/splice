@@ -9,6 +9,8 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.netty.Netty
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
@@ -17,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -41,12 +44,55 @@ import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.storage.speed.SessionSpeeds
 import splice.upstream.Waiter
+import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardWatchEventKinds.ENTRY_CREATE
+import java.util.concurrent.TimeUnit
 
 class DesktopDoorAntigravityTest {
     @TempDir
     lateinit var tempDir: Path
+
+    @Test
+    fun `closing the connection during a quiet reply cancels the ACP prompt`() =
+        UserHome.within(tempDir.resolve("disconnect")) {
+            runBlocking {
+                buildHarness().use { harness ->
+                    harness.providers.publish()
+                    val server = embeddedServer(Netty, host = "127.0.0.1", port = 0) {
+                        routing { post("/door/v1/messages") { harness.door.messages(call) } }
+                    }
+                    server.start(wait = false)
+                    try {
+                        val port = server.engine.resolvedConnectors().single().port
+                        disconnectAfterText(port, harness.desktopKey.get())
+                    } finally {
+                        server.stop(0, 0)
+                    }
+                }
+            }
+        }
+
+    private fun disconnectAfterText(port: Int, key: String) {
+        val signals = Files.createDirectory(tempDir.resolve("signals"))
+        val body = """{"model":"claude-antigravity--gem-4-neon","max_tokens":128,"stream":true,""" +
+            """"messages":[{"role":"user","content":"hold-open"}]}"""
+        signals.fileSystem.newWatchService().use { events ->
+            signals.register(events, ENTRY_CREATE)
+            Socket("127.0.0.1", port).use { socket ->
+                socket.soTimeout = 15_000
+                val request = "POST /door/v1/messages HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n" +
+                    "Authorization: Bearer $key\r\nContent-Type: application/json\r\n" +
+                    "Content-Length: ${body.length}\r\n\r\n$body"
+                socket.getOutputStream().write(request.toByteArray())
+                val lines = socket.getInputStream().bufferedReader().lineSequence()
+                assertTrue(lines.any { "Hello from Gemini 4 Neon" in it })
+            }
+            assertTrue(events.poll(10, TimeUnit.SECONDS) != null, "agent did not receive session/cancel")
+            assertTrue(Files.exists(signals.resolve("cancelled")))
+        }
+    }
 
     @Test
     fun `Desktop Chat and its Code host loop reach agy while terminal callers cannot`() =
@@ -300,6 +346,8 @@ class DesktopDoorAntigravityTest {
                 id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
                 echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"sessionId\":\"sess-door\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gemini-4-neon\",\"options\":[{\"value\":\"gemini-4-neon\",\"name\":\"Gemini 4 Neon\"}]}]}}"
                 echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-door","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}'
+              elif [[ "${'$'}line" == *'"method":"session/cancel"'* ]]; then
+                : > "$tempDir/signals/cancelled"
               elif [[ "${'$'}line" == *'"method":"session/close"'* ]]; then
                 echo '{"jsonrpc":"2.0","id":3,"result":{}}'
               elif [[ "${'$'}line" == *'"method":"session/set_config_option"'* ]]; then
@@ -308,6 +356,7 @@ class DesktopDoorAntigravityTest {
               elif [[ "${'$'}line" == *'"method":"session/prompt"'* ]]; then
                 id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
                 echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-door\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"Hello from Gemini 4 Neon\"}}}}"
+                if [[ "${'$'}line" == *hold-open* ]]; then continue; fi
                 echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":8,\"outputTokens\":6}}}"
               fi
             done

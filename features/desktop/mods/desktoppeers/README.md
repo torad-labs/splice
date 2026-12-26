@@ -54,3 +54,6 @@ for each message; reuse it only to retry the same send. Read `inbox`, then
 Move the archive out of the watched folder to unload it. Already registered helpers
 retire with their owner process; removing the archive alone does not revoke
 them or erase journals. Use `splice peer revoke <id>` for immediate retirement.
+
+For an idle conversation, the separate [Linux Cowork command](../../../../tools/cowork/README.md)
+can open the original chat and submit a fixed inbox notification. The JAR alone does not wake Desktop.

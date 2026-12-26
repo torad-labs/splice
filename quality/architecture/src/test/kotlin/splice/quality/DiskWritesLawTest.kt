@@ -532,6 +532,8 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "Redirect.appendTo(" to 1,
         "a shell redirect" to 3,
     ),
+    "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/ConfigChange.kt" to mapOf("writeAtomic0600(" to 2),
+    "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/ConfigForTarget.kt" to mapOf("writeAtomic0600(" to 1),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeActivation.kt" to mapOf("Files.copy(" to 1),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeCommand.kt" to mapOf("Files.move(" to 1),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeHub.kt" to mapOf(

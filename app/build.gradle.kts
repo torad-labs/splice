@@ -596,7 +596,7 @@ val verifyReleaseCompliance = tasks.register("verifyReleaseCompliance") {
 // splice.jar stays: every install up to 0.4.0 upgrades by that name.
 val platformJarAssets = IsolatePlatforms.every.associateWith { "splice-$it.jar" }
 val releaseAssets = listOf("splice.jar") + platformJarAssets.values + listOf(
-    "splice-launch", "install.sh", "splice-mcp-holder", "splice-mcp-front",
+    "desktoppeers.jar", "splice-launch", "install.sh", "splice-mcp-holder", "splice-mcp-front",
     "LICENSE", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_LICENSES.txt", "PROVENANCE.md",
     "bom.cdx.json", "dependency-licenses.json",
 )
@@ -647,6 +647,7 @@ val hubFront = hubBinaries.file("frontReleaseExecutable/splice-mcp-front.kexe")
 
 tasks.register("stageRelease") {
     val releaseJar = releaseJar
+    val peerMod = project(":features-desktop").layout.buildDirectory.file("libs/desktoppeers.jar")
     val bom = bom
     val licenses = licenses
     val distDir = providers.environmentVariable("SPLICE_RELEASE_DIST")
@@ -669,6 +670,8 @@ tasks.register("stageRelease") {
     group = "release"
     description =
         "Stages dist/: the published asset set and sha256sums.txt over it (checks/release/stage.sh until PR 6)."
+    dependsOn(":features-desktop:desktopPeersJar")
+    inputs.file(peerMod).withPropertyName("desktopPeersJar")
     inputs.file(releaseJar).withPropertyName("fatJar")
     inputs.files(platformJars.values).withPropertyName("platformJars")
     inputs.files(bom, licenses, thirdPartyLicenses).withPropertyName("complianceReports")
@@ -775,7 +778,15 @@ tasks.register("stageRelease") {
         val dist = distDir.get()
         dist.deleteRecursively()
         dist.mkdirs()
+        val archive = peerMod.get().asFile
+        ZipFile(archive).use { zip ->
+            check(zip.getEntry("desktoppeers/DesktopPeers.class") != null)
+            check(zip.getEntry("META-INF/services/splice.modes.api.Mode") != null)
+            check(zip.getEntry("splice-modes/desktoppeers/mode.toml") != null)
+            check(zip.getEntry("checks/Checks.class") == null)
+        }
         val sources = jars + mapOf(
+            "desktoppeers.jar" to archive,
             "splice-launch" to launchShim.asFile,
             "install.sh" to installScript.asFile,
             "splice-mcp-holder" to hubHolder.asFile,

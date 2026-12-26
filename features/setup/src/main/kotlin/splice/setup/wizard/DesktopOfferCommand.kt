@@ -1,6 +1,6 @@
 // Guided Claude Desktop onboarding offer shared by interactive `install.sh` and `splice upgrade --aftercare`.
 // Reassures users up front that enabling Desktop support preserves their default setup and reverts cleanly via
-// `splice desktop off`, then installs seatd (if missing), enables Desktop, and installs the Code-tab wrapper.
+// `splice desktop off`, then enables Desktop, and installs the Code-tab wrapper.
 // Enter turns Claude (Splice) gateway mode on (Dec 9, 2026; it was No): the mode keeps a profile of its own and leaves
 // the regular app as it is, so on is what an install lands on. Nothing here opens the app: the person does.
 package splice.setup.wizard
@@ -8,8 +8,6 @@ package splice.setup.wizard
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
-import splice.desktop.seatd.SeatdChoice
-import splice.desktop.seatd.SeatdConsent
 import splice.desktop.setup.DesktopMode
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
@@ -55,8 +53,6 @@ internal class DesktopOfferCommand(
     private val desktopOn: DesktopOn = EnableDesktop(host, env),
     private val setupRunner: SetupFallback = SetupFallback { SetupCommand(host, env).setup() },
 ) {
-    private val seatdStep = SetupSeatd(prompts, env, seatd)
-
     suspend fun run(showOnly: Boolean, quietWhenUnattended: Boolean = false): Int {
         val desktop = desktopProbe.read()
         if (!desktop.offersGateway()) return 0
@@ -84,15 +80,7 @@ internal class DesktopOfferCommand(
             prompts.frame.step("Left Claude Desktop unchanged; run `splice desktop on` anytime.")
             return 0
         }
-        val companion = when {
-            seatdStep.installed() -> SetupSeatd.Result.READY
-            SeatdConsent(env).choice() == SeatdChoice.DECLINED -> {
-                prompts.frame.step("Splice requires seatd. Run `splice setup --update` to install it.")
-                return 1
-            }
-            else -> seatdStep.prepare(seatdStep.offer(defaultYes = true))
-        }
-        val enabled = Cancellables.runCatchingBestEffort { desktopOn.enable(companion) }.getOrElse { failure ->
+        val enabled = Cancellables.runCatchingBestEffort { desktopOn() }.getOrElse { failure ->
             HandledFailures.record("cli.desktop_offer.enable", failure)
             false
         }

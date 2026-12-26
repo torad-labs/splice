@@ -16,6 +16,7 @@ import splice.core.topology.AuthKindRegistry
 import splice.core.topology.ProviderFamilyRule
 import splice.core.util.EnvReader
 import splice.topology.TopologyLoader
+import splice.topology.TopologyStatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -59,6 +60,26 @@ class AddSecondProviderTest {
             assertTrue("add a second account on splice's accounts page" in shown, shown)
             assertEquals(listOf("codex"), logins, "the refused add asked for no sign-in")
         }
+
+    @Test
+    fun `an add takes the place of a table of its name that cannot be read, and leaves another broken one alone`(
+        @TempDir home: Path,
+    ) = UserHome.within(home) {
+        TopologyLoader.loadOrMaterialize(config())
+        val other = "\n[providers.other]\ndialect = 7\n"
+        val broken = Files.readString(config()) + "\n[providers.codex]\ndialect = 7\n" + other
+        Files.writeString(config(), broken)
+
+        assertTrue(add(codex(), "codex"), said.toString())
+
+        val topology = TopologyLoader.parse(Files.readString(config()))
+        assertEquals(setOf("codex"), topology.providers.keys)
+        assertEquals(listOf("providers.other"), topology.off.map { it.part })
+        assertTrue(other in Files.readString(config()), "a table nobody named stays as it is written")
+        val backups = Files.list(TopologyStatePaths(env).current().configBackupsDir).use { it.toList() }
+        assertEquals(listOf(broken), backups.map(Files::readString), "the file as it was is kept")
+        assertTrue(said.any { "in place of the one that was off" in it }, said.toString())
+    }
 
     private fun config(): Path = TopologyLoader.configPath(env)
 

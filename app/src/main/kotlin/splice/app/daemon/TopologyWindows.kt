@@ -41,6 +41,7 @@ import splice.core.model.LiveWindows
 import splice.core.model.ModelCatalog
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
+import splice.core.topology.SwitchedOff
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
@@ -50,6 +51,7 @@ import splice.core.util.SafeFailureText
 import splice.diagnostics.probe.LocalProbeInputs
 import splice.diagnostics.probe.LocalRowsCheck
 import splice.storage.compaction.CompactionInstructions
+import splice.topology.HeldBack
 import splice.topology.TopologyLoader
 import splice.topology.TopologySnapshot
 import splice.upstream.LifecycleScope
@@ -99,6 +101,7 @@ internal class TopologyWindows(
     private val scope: CoroutineScope = LifecycleScope(ProcessDispatchers().background()),
     private val snapshot: TopologySnapshot? = path?.let { TopologySnapshot(it) },
     private val compaction: CompactionInstructions? = null,
+    private val bootOff: List<SwitchedOff> = boot.off,
 ) : RunningTopology {
 
     /** What one head booted with, or with [served] set, the gateway's build of a provider. */
@@ -144,7 +147,7 @@ internal class TopologyWindows(
 
     /** `[daemon] mcp_share` as the file says it now (MCP hub step 3); null while the file never said it. */
     @Volatile
-    private var share: Boolean? = boot.daemon.mcpShare
+    private var share: Boolean? = HeldBack(boot).daemon().mcpShare
 
     /** #525 (Nov 13, 2026): heads attach one by one, and the first serves while the last is still assembled.
      *  A re-read in between would publish to the heads attached so far and never reach the rest, so the daemon
@@ -166,6 +169,14 @@ internal class TopologyWindows(
         val key = servedAs ?: ctx.key
         heads[key] = Head(ctx.catalog, legacyKnobsGovern, ctx.providerCfg.isLocal, ctx.takeIf { servedAs != null })
         return LiveRosterCatalog(ctx, LiveWindows { current(key) }).attached()
+    }
+
+    @Volatile
+    private var currentOff = bootOff
+
+    override fun off(): List<SwitchedOff> {
+        refresh()
+        return currentOff
     }
 
     override fun digest(): String {
@@ -239,9 +250,12 @@ internal class TopologyWindows(
             }
             return
         }
-        share = declared.daemon.mcpShare
+        currentOff = bootOff.filterNot { it.inert } + declared.off.filter { it.inert }
+        share = HeldBack(declared).daemon().mcpShare
+        val broken = declared.switchedOff("compaction")
+        broken?.let { log("[topology] [compaction] unchanged: ${it.reason}\n") }
         // A table that breaks a rule leaves the rules in force and says why.
-        compaction?.let { rules ->
+        compaction?.takeIf { broken == null }?.let { rules ->
             val reloaded = Cancellables.runCatchingBestEffort { rules.reload(declared.compaction) }
             reloaded.exceptionOrNull()?.let { failure ->
                 HandledFailures.record("topology_windows.compaction_reload", failure, log)

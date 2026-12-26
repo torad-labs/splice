@@ -17,15 +17,10 @@ import splice.setup.desktop.DesktopCommand
 /** `splice desktop on`, as `setup --update` runs it: true when Desktop was put on splice. */
 internal fun interface DesktopOn {
     suspend operator fun invoke(): Boolean
-
-    suspend fun enable(result: SetupSeatd.Result): Boolean = when (result) {
-        SetupSeatd.Result.READY -> invoke()
-        SetupSeatd.Result.CANCELLED -> false
-    }
 }
 
 internal class EnableDesktop(private val host: SetupHost, private val env: EnvReader) : DesktopOn {
-    override suspend fun invoke(): Boolean = DesktopCommand(env, host).run(listOf("on", "--yes")) == 0
+    override suspend fun invoke(): Boolean = DesktopCommand(env, host).enableFromSetup() == 0
 }
 
 /** Desktop-gateway and managed-settings seams bundled for [SetupEffects]. */

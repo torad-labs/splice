@@ -11,11 +11,13 @@ import splice.core.terminal.TerminalOutput
 import splice.core.topology.ServerAddress
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
+import splice.core.util.SafeFailureText
 import splice.daemonclient.DaemonProbe
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
 import splice.lifecycle.start.ColdStartRoute
 import splice.lifecycle.start.DaemonColdStart
+import splice.lifecycle.start.LastLaunch
 import splice.lifecycle.start.LaunchTarget
 import splice.lifecycle.start.LaunchTargets
 import splice.lifecycle.start.RestartRoute
@@ -64,13 +66,48 @@ public class RestartCommand(
         sockets: RestartSockets? = null,
         now: Boolean = false,
         waitAll: Boolean = false,
-    ): Boolean {
+        leaveOutBroken: Boolean = false,
+    ): RestartResult {
         if (now) output.line("splice: --now is no longer needed; restarting without waiting")
-        // Load topology once: controlPort AND the FALLBACK head ports come from it. The head ports feed
-        // the stop check so a restart never declares success while a head port is still bound (F3).
-        // A file that cannot serve stops the verb here, before anything is stopped: the daemon that
-        // comes back reads the same file before it boots.
-        val topology = topologyRead.read() ?: return false
+        val topology = topologyRead.read() ?: return RestartResult.FAILED
+        val choice = permission(topology, leaveOutBroken)
+        return when (choice) {
+            RestartChoice.NEEDS_ANSWER -> RestartResult.NEEDS_ANSWER
+            RestartChoice.STAY -> RestartResult.FAILED
+            RestartChoice.FIX -> if (repair.offer()) {
+                restart(expectedVersion, waitForCompactions, sockets, waitAll = waitAll)
+            } else {
+                RestartResult.FAILED
+            }
+            RestartChoice.GO -> {
+                val started = start(topology, expectedVersion, waitForCompactions, sockets, waitAll)
+                if (started) RestartResult.DONE else RestartResult.FAILED
+            }
+        }
+    }
+
+    private fun permission(topology: Topology, leaveOutBroken: Boolean): RestartChoice {
+        if (leaveOutBroken || topology.off.isEmpty()) return RestartChoice.GO
+        val port = locations.of(topology).controlPort
+        val serving = DaemonProbe.healthView(port) ?: return RestartChoice.GO
+        val losing = RestartParts().newlyOff(topology.off, serving.topology.switchedOff)
+        if (losing.isEmpty()) return RestartChoice.GO
+        output.line("splice: a restart would leave out:")
+        losing.forEach { output.line("  - " + it.text()) }
+        val answer = repair.beforeRestart()
+        if (answer == RestartChoice.NEEDS_ANSWER) {
+            output.line("splice: run splice restart --leave-out-broken or splice check-config --fix")
+        }
+        return answer
+    }
+
+    private fun start(
+        topology: Topology,
+        expectedVersion: String,
+        waitForCompactions: Boolean,
+        sockets: RestartSockets?,
+        waitAll: Boolean,
+    ): Boolean {
         val location = locations.of(topology)
         val targets = targets(topology, location)
         val policy = when {
@@ -92,7 +129,9 @@ public class RestartCommand(
      *  warm listener, then carry that route and the first observed process through replacement. */
     public fun ensureLaunch(): LaunchTarget? {
         val warm = WarmLaunch(env)
-        val topology = topologyRead.read() ?: return null
+        val topology = topologyRead.attempt().getOrElse { failure ->
+            return useRunning(warm.last(), failure)
+        }
         val location = locations.of(topology)
         val port = location.controlPort
         val route = when (val choice = coldStart.restartRoute(port, location, wrapper = true)) {
@@ -104,16 +143,45 @@ public class RestartCommand(
         }
         val serving = daemonStop.running(port)
         val current = serving?.version == GATEWAY_VERSION
-        val up = when {
-            current -> true
-            // No health reading to take a process from: nothing listens, or a bound listener has not answered its
-            // first /health yet, which the cold start waits out. A daemon that DID answer, with or without a pid,
-            // is judged below on what it reported.
-            serving?.process == null -> coldStart.ensureOn(route.start, port, GATEWAY_VERSION)
-            else -> replaceStale(route, targets(topology, location), serving)
-        }
+        val up = current || launch(topology, location, serving, route)
         if (up) warm.remember(location, serving?.process.takeIf { current })
         return location.takeIf { up }
+    }
+
+    private fun launch(
+        topology: Topology,
+        location: LaunchTarget,
+        serving: StopTarget?,
+        route: RestartRoute.Selected,
+    ): Boolean = if (serving?.process == null) {
+        coldStart.ensureOn(route.start, location.controlPort, GATEWAY_VERSION)
+    } else {
+        replaceStale(route, targets(topology, location), serving)
+    }
+
+    private fun recoveryLocation(last: LastLaunch?): LaunchTarget = last?.target ?: locations.of(null)
+
+    private fun useRunning(last: LastLaunch?, failure: Throwable): LaunchTarget? {
+        val location = recoveryLocation(last)
+        val refusal = coldStart.existingRefusal(location, locations.configFile)
+        if (refusal != null) {
+            output.line("$refusal Run splice check-config --fix.")
+            return null
+        }
+        val serving = daemonStop.running(location.controlPort)
+        output.line("splice: the last edit to splice.toml is not in use: ${SafeFailureText.render(failure)}")
+        val owned = last?.owns(serving?.process) != false
+        val usable = serving?.version == GATEWAY_VERSION && owned &&
+            MgmtKeyFile().read(location.state.mgmtKeyFile) is MgmtKeyRead.Present
+        val message = when {
+            usable -> "This session runs on the settings already loaded."
+            serving == null -> "Splice is not running and cannot start with this file."
+            serving.version != GATEWAY_VERSION -> "${serving.version} is running. Cannot start $GATEWAY_VERSION."
+            !owned -> "Cannot verify the listener on :${location.controlPort} belongs to ${location.stateDir}."
+            else -> "Cannot read the running daemon's management key in ${location.stateDir}."
+        }
+        output.line("splice: $message Fix the file with: splice check-config --fix")
+        return location.takeIf { usable }
     }
 
     private fun replaceStale(route: RestartRoute.Selected, targets: RestartTargets, serving: StopTarget): Boolean {

@@ -64,6 +64,7 @@ beforeEach(() => {
   delete s.answers["GET /api/daemon/restart"];
   delete s.answers["GET /api/topology"];
   delete s.answers["GET /api/upgrade"];
+  delete s.answers["GET /api/upgrade/run"];
   delete s.answers["PATCH /api/config"];
 });
 
@@ -745,3 +746,60 @@ test("fresh null effort shows Default, partial provider reasoning deduplicates, 
     await page.close();
   }
 }, 30_000);
+
+test("restart offers the exact parts that would go off and preserves the chosen wait", async () => {
+  const path = "/api/daemon/restart";
+  const post = "POST " + path;
+  s.answers[post] = (url: URL) => url.searchParams.has("leave_out") ? { status: "draining" }
+    : Response.json({ error: "Would switch off work", would_switch_off: [
+      { part: "providers.work", reason: "missing certificate" },
+    ] }, { status: 422 });
+  const page = await at();
+  try {
+    await page.locator('[data-part="splice"]').click();
+    const row = glass(page).locator('[data-item="restart"]');
+    const wait = row.getByRole("button", { name: "Restart when idle" });
+    await wait.click();
+    await expect(row).toContainText("missing certificate");
+    await row.getByRole("button", { name: "Cancel" }).click();
+    bunExpect(sent("POST", path)).toHaveLength(1);
+    await wait.click();
+    await row.getByRole("button", { name: "Restart without providers.work" }).click();
+    await expect.poll(() => sent("POST", path).map(c => c.query.toString()))
+      .toEqual(["wait=1", "wait=1", "wait=1&leave_out=providers.work"]);
+    await expect(row.locator(".sv")).toContainText("Back", { timeout: 10_000 });
+  } finally {
+    delete s.answers[post];
+    await page.close();
+  }
+}, 30_000);
+for (const [state, choice, button] of [
+  ["lost", null, "Try again"],
+  ["failed", null, "Try again"],
+  ["failed", "set_aside", "Set aside and roll back"],
+  ["failed", "leave_out_broken", "Restart without these parts"],
+  ["failed", "unchecked", "Go on without the check"],
+] as const) {
+  test("Settings explains " + state + " and offers " + button, async () => {
+    const rollback = choice === "set_aside";
+    const run = {
+      state, choice, started_at_epoch_millis: NOW, output: ["last output"],
+      args: rollback ? ["upgrade", "--rollback"] : ["upgrade", "--to", "1.1.8"],
+      said: state === "lost" ? null : "The release could not start.",
+    };
+    s.answers["GET /api/upgrade/run"] = { run };
+    const page = await at();
+    try {
+      await page.locator('[data-part="splice"]').click();
+      const row = glass(page).locator('[data-item="version"]');
+      await expect(row).toContainText("Now on 1.2.3");
+      await expect(row).toContainText(run.said || "last output");
+      await expect(row).not.toContainText("Pending");
+      await row.getByRole("button", { name: button, exact: true }).click();
+      bunExpect(sent("POST", "/api/upgrade")).toHaveLength(0);
+      await row.locator(".lr-ask").getByRole("button", { name: button }).click();
+      const request = { ...(rollback ? { rollback: true } : { to: "1.1.8" }), ...(choice ? { with: choice } : {}) };
+      await expect.poll(() => sent("POST", "/api/upgrade").map(c => c.body)).toEqual([request]);
+    } finally { await page.close(); }
+  }, 30_000);
+}

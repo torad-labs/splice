@@ -110,7 +110,7 @@ public class NativeClaudeAuth(
         // ONE read, acted on here: a wrap record that cannot name the real claude while the shim stands in for it
         // ends the sign-in, since bare `claude` would run the shim again.
         val claude = when (val chosen = wrap.claude()) {
-            is ClaudeToRun.Refused -> return NativeSignIn.Refused(chosen.reason)
+            is ClaudeToRun.Lost -> chosen.found.firstOrNull()?.toString() ?: return NativeSignIn.Refused(chosen.reason)
             is ClaudeToRun.Wrapped -> chosen.path
             ClaudeToRun.ThroughPath -> "claude"
         }

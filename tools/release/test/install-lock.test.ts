@@ -196,7 +196,7 @@ describe("two installers", () => {
     expect(readlinkSync(join(box.share, "java"))).toBe(origJava);
   });
 
-  test("the shared lock stays held through required seatd preparation and releases once it finishes", async () => {
+  test("the shared lock stays held through seatd preparation and releases once it finishes", async () => {
     const box = sandbox();
     releasedInstall(box, "9.8.0", "9.7.0");
     const started = join(box.dir, "seatd-started");

@@ -11,6 +11,7 @@ import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.GATEWAY_VERSION
@@ -28,8 +29,10 @@ import splice.lifecycle.units.ListenerSocketTarget
 import splice.lifecycle.units.RestartSockets
 import splice.storage.config.RunningJar
 import java.net.InetSocketAddress
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -179,6 +182,67 @@ internal open class UnitRestartRig {
 
 internal class EnsureLaunchTest : UnitRestartRig() {
     @Test
+    fun `a handover can recover after a bad edit only with this installation's lock`(@TempDir tmp: Path) {
+        assumeTrue(System.getProperty("os.name") == "Linux")
+        val daemon = FakeDaemon(GATEWAY_VERSION)
+        try {
+            val verb = command(tmp, daemon.port, FakeSystemctl(active = false))
+            val state = tmp.resolve(LEGACY_STATE)
+            val pid = ProcessHandle.current().pid()
+            daemon.process = ""","pid":$pid"""
+            Files.writeString(state.resolve("launch-target"), "${pid + 1} ${daemon.port} digest -\n")
+            Files.writeString(tmp.resolve(".config/splice/splice.toml"), "broken = \"unclosed")
+            val lock = Files.createFile(state.resolve("daemon.lock"))
+            FileChannel.open(lock, StandardOpenOption.WRITE).use { channel ->
+                assertEquals(null, verb.ensureLaunch(), lines.toString())
+                channel.lock().use {
+                    assertEquals(daemon.port, verb.ensureLaunch()?.controlPort, lines.toString())
+                }
+                assertEquals(null, verb.ensureLaunch(), lines.toString())
+            }
+        } finally {
+            daemon.close()
+        }
+    }
+
+    @Test
+    fun `a broken edit can use this running version but never replaces another one`(@TempDir tmp: Path) {
+        val daemon = FakeDaemon(GATEWAY_VERSION)
+        val ctl = FakeSystemctl(active = false)
+        val env = mapOf("SPLICE_CONTROL_PORT" to daemon.port.toString())
+        try {
+            val verb = command(tmp, daemon.port, ctl, env)
+            Files.writeString(tmp.resolve(".config/splice/splice.toml"), "broken = \"unclosed")
+            assertEquals(daemon.port, verb.ensureLaunch()?.controlPort, lines.toString())
+            assertTrue(lines.any { "already loaded" in it && "check-config --fix" in it })
+            daemon.version = OLD
+            assertEquals(null, verb.ensureLaunch())
+            assertEquals(0, daemon.shutdowns.get())
+        } finally {
+            daemon.close()
+        }
+    }
+
+    @Test
+    fun `the last launch tells where to find the running version after a bad edit`(@TempDir tmp: Path) {
+        val daemon = FakeDaemon(GATEWAY_VERSION)
+        try {
+            val verb = command(tmp, daemon.port, FakeSystemctl(active = false))
+            Files.writeString(tmp.resolve(LEGACY_STATE).resolve("launch-target"), "101 ${daemon.port} digest -\n")
+            Files.writeString(tmp.resolve(".config/splice/splice.toml"), "broken = \"unclosed")
+            assertEquals(null, verb.ensureLaunch(), "a version alone cannot identify the remembered daemon")
+            daemon.process = ""","pid":202"""
+            assertEquals(null, verb.ensureLaunch(), "another installation has taken the remembered port")
+            assertTrue(lines.any { "Cannot verify the listener" in it && "check-config --fix" in it })
+            assertEquals(0, daemon.shutdowns.get())
+            daemon.process = ""","pid":101"""
+            assertEquals(daemon.port, verb.ensureLaunch()?.controlPort, lines.toString())
+        } finally {
+            daemon.close()
+        }
+    }
+
+    @Test
     fun `a stale wrapper launch rolls the matching legacy unit through its symlink`(@TempDir tmp: Path) {
         val root = Files.createDirectories(tmp.resolve(LEGACY_STATE))
         val alias = Files.createSymbolicLink(tmp.resolve("alias"), root)
@@ -220,8 +284,13 @@ internal class EnsureLaunchTest : UnitRestartRig() {
             for ((selector, ctl) in arms) {
                 val verb = command(tmp, daemon.port, ctl, mapOf(selector))
                 assertEquals(null, verb.ensureLaunch(), "$selector: $lines")
+                val config = tmp.resolve(".config/splice/splice.toml")
+                val original = Files.readString(config)
+                Files.writeString(config, "broken = \"unclosed")
+                assertEquals(null, verb.ensureLaunch(), "broken file, $selector: $lines")
+                Files.writeString(config, original)
                 daemon.version = OLD
-                assertFalse(verb.restart(NEW, waitForCompactions = false))
+                assertEquals(RestartResult.FAILED, verb.restart(NEW, waitForCompactions = false))
                 assertEquals(0, daemon.shutdowns.get(), "$selector: $lines")
                 daemon.version = GATEWAY_VERSION
             }
@@ -352,7 +421,7 @@ internal class EnsureLaunchTest : UnitRestartRig() {
             val told = mapOf(port to daemon.port.toString(), "SPLICE_STATE_DIR" to state.toString())
             try {
                 val verb = command(tmp, daemon.port, ctl, told)
-                assertTrue(verb.restart(NEW, waitForCompactions = false), "$port: $lines")
+                assertEquals(RestartResult.DONE, verb.restart(NEW, waitForCompactions = false), "$port: $lines")
                 assertEquals(0, daemon.shutdowns.get(), "$port: $lines")
             } finally {
                 daemon.close()
@@ -387,7 +456,11 @@ internal class EnsureLaunchTest : UnitRestartRig() {
         val ctl = FakeSystemctl(active = true, onRestart = { daemon.version = NEW })
         try {
             val xdg = mapOf("XDG_CONFIG_HOME" to tmp.resolve(".config").toString())
-            assertTrue(command(tmp, daemon.port, ctl, xdg).restart(NEW, waitForCompactions = false), lines.toString())
+            assertEquals(
+                RestartResult.DONE,
+                command(tmp, daemon.port, ctl, xdg).restart(NEW, waitForCompactions = false),
+                lines.toString(),
+            )
             assertEquals(0, daemon.shutdowns.get(), lines.toString())
         } finally {
             daemon.close()
@@ -406,7 +479,7 @@ internal class EnsureLaunchTest : UnitRestartRig() {
             val xdg = mapOf("XDG_CONFIG_HOME" to tmp.resolve("other-config").toString())
             val verb = command(tmp, daemon.port, ctl, xdg)
             assertEquals(null, verb.ensureLaunch(), lines.toString())
-            assertFalse(verb.restart(NEW, waitForCompactions = false), lines.toString())
+            assertEquals(RestartResult.FAILED, verb.restart(NEW, waitForCompactions = false), lines.toString())
             val acted = ctl.calls.filter { it[0] != "cat" && it[0] != "is-active" }
             assertTrue(acted.isEmpty(), "an isolated config acted on the unit: $acted\n$lines")
             assertEquals(0, daemon.shutdowns.get(), lines.toString())
@@ -487,6 +560,27 @@ internal class EnsureLaunchTest : UnitRestartRig() {
 }
 
 internal class RestartThroughUnitTest : UnitRestartRig() {
+    @Test
+    fun `a restart needs consent only when a part newly goes off`(@TempDir tmp: Path) {
+        val daemon = FakeDaemon(OLD)
+        val ctl = FakeSystemctl(active = true, onRestart = { daemon.version = NEW })
+        try {
+            val verb = command(tmp, daemon.port, ctl)
+            Files.writeString(
+                tmp.resolve(".config/splice/splice.toml"),
+                "[daemon]\ncontrol_port = ${daemon.port}\n[server]\nunknown_limit = true\n",
+            )
+            assertEquals(RestartResult.NEEDS_ANSWER, verb.restart(NEW))
+            assertTrue(lines.any { "--leave-out-broken" in it }, lines.toString())
+            assertEquals(OLD, daemon.version)
+            assertEquals(0, daemon.shutdowns.get())
+            daemon.process = ""","switchedOff":[{"part":"server","reason":"unknown_limit"}]"""
+            assertEquals(RestartResult.DONE, verb.restart(NEW, waitForCompactions = false), lines.toString())
+        } finally {
+            daemon.close()
+        }
+    }
+
     /** Handing the ports to systemd stops the daemon whole, so this restart cuts what a hand-over would have kept. */
     @Test
     fun `a restart that hands the ports to systemd first waits for every compaction`(@TempDir tmp: Path) {
@@ -512,7 +606,11 @@ internal class RestartThroughUnitTest : UnitRestartRig() {
             },
         )
         try {
-            assertTrue(command(tmp, daemon.port, ctl).restart(NEW, sockets = sockets), lines.toString())
+            assertEquals(
+                RestartResult.DONE,
+                command(tmp, daemon.port, ctl).restart(NEW, sockets = sockets),
+                lines.toString(),
+            )
             assertEquals(listOf(NO_HEADS), headsAtStop, "the daemon was stopped over a compaction:\n$lines")
         } finally {
             daemon.close()
@@ -539,7 +637,7 @@ internal class RestartThroughUnitTest : UnitRestartRig() {
             },
         )
         try {
-            assertTrue(command(tmp, daemon.port, ctl).restart(NEW), lines.toString())
+            assertEquals(RestartResult.DONE, command(tmp, daemon.port, ctl).restart(NEW), lines.toString())
             assertEquals(listOf(NO_HEADS), headsAtRestart, "the unit restarted over a compaction:\n$lines")
         } finally {
             daemon.close()
@@ -559,7 +657,11 @@ internal class RestartThroughUnitTest : UnitRestartRig() {
         }
         val ctl = FakeSystemctl(active = true, onRestart = { daemon.version = NEW })
         try {
-            assertFalse(command(tmp, daemon.port, ctl).restart(NEW, sockets = sockets), lines.toString())
+            assertEquals(
+                RestartResult.FAILED,
+                command(tmp, daemon.port, ctl).restart(NEW, sockets = sockets),
+                lines.toString(),
+            )
             assertFalse(ctl.calls.any { it[0] == "kill" || it[0] == "restart" }, ctl.calls.toString())
             assertTrue(lines.any { "[server] listen names another address" in it }, lines.toString())
             assertEquals(OLD, daemon.version)
@@ -582,7 +684,7 @@ internal class RestartThroughUnitTest : UnitRestartRig() {
                 lines.clear()
                 val ctl = FakeSystemctl(active = true, onRestart = { daemon.version = NEW }, environment = manager)
                 val verb = command(tmp, daemon.port, ctl, selectors)
-                assertFalse(verb.restart(NEW, waitForCompactions = false), lines.toString())
+                assertEquals(RestartResult.FAILED, verb.restart(NEW, waitForCompactions = false), lines.toString())
                 assertTrue(lines.any { "not restarting $UNIT" in it }, lines.toString())
                 assertEquals(0, daemon.shutdowns.get())
                 assertEquals(OLD, daemon.version)
@@ -609,7 +711,7 @@ internal class RestartThroughUnitTest : UnitRestartRig() {
             val ctl = FakeSystemctl(active = true, onSignal = { daemon.version = NEW })
             try {
                 val verb = command(tmp, daemon.port, ctl, selectors)
-                assertFalse(verb.restart(NEW, waitForCompactions = false), "$selectors: $lines")
+                assertEquals(RestartResult.FAILED, verb.restart(NEW, waitForCompactions = false), "$selectors: $lines")
                 assertEquals(0, daemon.shutdowns.get(), "$selectors: $lines")
                 assertEquals(OLD, daemon.version)
             } finally {
@@ -676,6 +778,7 @@ internal class RestartThroughUnitTest : UnitRestartRig() {
         val ctl = FakeSystemctl(active = true, onRestart = { daemon.version = NEW })
         try {
             val restarted = command(tmp, daemon.port, ctl).restart(NEW, waitForCompactions = false)
+                .let { it == RestartResult.DONE }
             assertTrue(restarted, "the restart must report the new daemon up:\n${lines.joinToString("\n")}")
             assertTrue(listOf("restart", UNIT) in ctl.calls, "systemd was never asked to restart: ${ctl.calls}")
             assertFalse(ctl.calls.any { it[0] == "start" }, "a start on the unit's own daemon: ${ctl.calls}")
@@ -691,6 +794,7 @@ internal class RestartThroughUnitTest : UnitRestartRig() {
         val ctl = FakeSystemctl(active = false, onStart = { daemon.serveAgain(NEW) })
         try {
             val restarted = command(tmp, daemon.port, ctl).restart(NEW, waitForCompactions = false)
+                .let { it == RestartResult.DONE }
             assertTrue(restarted, "the unit's start must bring the new daemon up:\n${lines.joinToString("\n")}")
             assertEquals(1, daemon.shutdowns.get(), "a daemon outside the unit is stopped by the verb")
             assertTrue(listOf("start", UNIT) in ctl.calls, "the unit was never started: ${ctl.calls}")
@@ -713,6 +817,7 @@ internal class RestartThroughUnitTest : UnitRestartRig() {
             try {
                 val verb = command(Files.createDirectories(tmp.resolve(state)), daemon.port, ctl) { state }
                 val restarted = verb.restart(NEW, waitForCompactions = false)
+                    .let { it == RestartResult.DONE }
                 val said = lines.joinToString("\n")
                 assertTrue(restarted, "a $state unit's restart must report the new daemon up:\n$said")
                 assertTrue(listOf("restart", UNIT) in ctl.calls, "systemd was never asked to restart: ${ctl.calls}")
@@ -730,7 +835,11 @@ internal class RestartThroughUnitTest : UnitRestartRig() {
             val ctl = FakeSystemctl(active = false, onStart = { daemon.serveAgain(NEW) })
             try {
                 val verb = command(Files.createDirectories(tmp.resolve(state)), daemon.port, ctl) { state }
-                assertTrue(verb.restart(NEW, waitForCompactions = false), lines.joinToString("\n"))
+                assertEquals(
+                    RestartResult.DONE,
+                    verb.restart(NEW, waitForCompactions = false),
+                    lines.joinToString("\n"),
+                )
                 assertEquals(1, daemon.shutdowns.get(), "a daemon outside a(n) $state unit is stopped by the verb")
                 assertTrue(listOf("start", UNIT) in ctl.calls, "the unit was never started: ${ctl.calls}")
                 assertFalse(ctl.calls.any { it[0] == "restart" }, "restarting a unit at rest: ${ctl.calls}")
@@ -745,7 +854,8 @@ internal class RestartThroughUnitTest : UnitRestartRig() {
         val daemon = FakeDaemon(OLD)
         val ctl = FakeSystemctl(active = true, onRestart = { daemon.version = NEW })
         try {
-            assertTrue(command(tmp, daemon.port, ctl) { null }.restart(NEW, waitForCompactions = false))
+            val command = command(tmp, daemon.port, ctl) { null }
+            assertEquals(RestartResult.DONE, command.restart(NEW, waitForCompactions = false))
             assertTrue(listOf("restart", UNIT) in ctl.calls, "systemd was never asked to restart: ${ctl.calls}")
             assertEquals(0, daemon.shutdowns.get(), "systemd stops the unit's daemon; the verb must not")
         } finally {
@@ -779,6 +889,7 @@ internal class RestartThroughUnitTest : UnitRestartRig() {
             try {
                 val verb = command(tmp, daemon.port, ctl, selectors)
                 val restarted = verb.restart(NEW, waitForCompactions = false)
+                    .let { it == RestartResult.DONE }
                 val said = lines.joinToString("\n")
                 assertEquals(0, daemon.shutdowns.get(), "$selectors must not take the shutdown route:\n$said")
                 assertTrue(restarted, "$selectors: the restart must report the next daemon up:\n$said")
@@ -800,6 +911,7 @@ internal class RestartThroughUnitTest : UnitRestartRig() {
         val ctl = FakeSystemctl(active = true, onRestart = { daemon.version = NEW })
         try {
             val restarted = command(tmp, daemon.port, ctl).restart(NEW, waitForCompactions = false)
+                .let { it == RestartResult.DONE }
             val said = lines.joinToString("\n")
             assertTrue(restarted, "the unit's restart must still bring the new daemon up:\n$said")
             assertTrue("did not take over; restarting $UNIT instead" in said, said)
@@ -816,6 +928,7 @@ internal class RestartThroughUnitTest : UnitRestartRig() {
         val ctl = FakeSystemctl(active = true, onRestart = { daemon.version = NEW })
         try {
             val restarted = command(tmp, daemon.port, ctl).restart(NEW, waitForCompactions = false)
+                .let { it == RestartResult.DONE }
             val said = lines.joinToString("\n")
             assertTrue(restarted, "the unit's restart must bring the new daemon up:\n$said")
             assertTrue("restarting $UNIT; a running turn ends with the restart line" in said, said)
@@ -831,6 +944,7 @@ internal class RestartThroughUnitTest : UnitRestartRig() {
         val ctl = FakeSystemctl(active = true, restartOk = false)
         try {
             val restarted = command(tmp, daemon.port, ctl).restart(NEW, waitForCompactions = false)
+                .let { it == RestartResult.DONE }
             assertFalse(restarted, "a refused restart is a failed restart")
             val said = lines.joinToString("\n")
             assertTrue("journalctl --user -u $UNIT" in said && "systemctl --user status $UNIT" in said, said)

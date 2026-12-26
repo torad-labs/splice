@@ -101,9 +101,9 @@ class TopologyWriterTest {
     }
 
     @Test
-    fun `a head on the control plane's port is refused on both owners`() {
+    fun `a head on the control plane's port is refused at the head, which is the one that gives way`() {
         val findings = untouched(writer(mapOf(FILE to topology())).edit(topology(port = 3096)))
-        assertEquals(listOf("heads.ex.port", "daemon.control_port"), findings.map { it.path })
+        assertEquals(listOf("heads.ex.port"), findings.map { it.path })
     }
 
     @Test

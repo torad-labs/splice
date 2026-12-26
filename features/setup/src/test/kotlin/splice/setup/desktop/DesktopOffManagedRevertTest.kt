@@ -24,9 +24,9 @@ import splice.setup.DaemonUp
 import splice.setup.TestHost
 import splice.setup.wizard.SetupAgyCheck
 import splice.setup.wizard.SetupManagedPolicy
-import splice.setup.wizard.SetupRecovery
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
+import splice.terminal.ChoicePrompt
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
@@ -126,7 +126,7 @@ class DesktopOffManagedRevertTest(@param:TempDir private val home: Path) {
         isTerminal: Boolean,
     ): DesktopCommand {
         val output = TerminalOutput { out += it }
-        val recovery = SetupRecovery(output, StreamTerminal { isTerminal })
+        val recovery = ChoicePrompt(output, { isTerminal })
         return DesktopCommand(
             env = portEnv,
             host = TestHost.host.copy(

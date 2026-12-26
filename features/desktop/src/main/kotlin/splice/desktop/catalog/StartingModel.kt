@@ -27,7 +27,15 @@ internal class StartingModel(
     /** The model a session starts on in [lineup], under its one canonical id, and which rule chose it; null with no
      *  provider in the door. */
     public fun of(lineup: DesktopLineup, named: String? = null): Pair<String?, String> {
-        val last = kept()?.takeIf { lineup.findAny(it) != null }
+        val saved = kept()
+        val choice = named ?: saved
+        val unavailable = lineup.offReason(choice)
+        if (unavailable != null) return choice to unavailable
+        return available(lineup, named, saved)
+    }
+
+    private fun available(lineup: DesktopLineup, named: String?, saved: String?): Pair<String?, String> {
+        val last = saved?.takeIf { lineup.findAny(it) != null }
         val signedIn = lineup.providers.filter { it.usesLogin }
             .let { found -> found.firstOrNull { it.forwardsClientAuth } ?: found.firstOrNull() }
             .takeIf { picker }
@@ -46,6 +54,7 @@ internal class StartingModel(
     /** Why `--model` [model] must change nothing: it is not in [lineup]. Null when it is, or none was named. */
     public fun refusal(lineup: DesktopLineup, model: String?): String? {
         if (model == null || lineup.findAny(model) != null) return null
+        lineup.offReason(model)?.let { return it }
         val serves = DoorCatalog(lineup).picker().joinToString { it.model }
             .ifEmpty { lineup.models.joinToString { lineup.canonicalId(it.model) } }
             .ifEmpty { "no model, with no provider in it" }

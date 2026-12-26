@@ -165,14 +165,14 @@ class BootCanaryTest {
     @Test
     fun `a topology that refuses boot exits 3 with its findings and never starts the child`(@TempDir root: Path) {
         val live = TestPorts.reserve()
-        val broken = sampleConfig(live, TestPorts.reserve()).replace("provider = \"demo\"", "provider = \"missing\"")
+        val broken = sampleConfig(live, TestPorts.reserve()).replace("control_port = $live", "control_port = true")
         val config = writeConfig(root, broken)
         val child = CanaryChild { error("the child must not start when the topology refuses boot") }
 
         val ran = run(envOf(config), child)
 
         assertEquals(CONFIG_REFUSED_EXIT, ran.code, ran.said)
-        assertTrue(ran.said.contains("heads.demo.provider"), ran.said)
+        assertTrue(ran.said.contains("daemon.control_port"), ran.said)
         assertFalse(ran.said.contains(PROBE_HEADER_VALUE), "no config value reaches the refusal: ${ran.said}")
         assertFalse(ran.said.contains(PROBE_PROMPT_VALUE), "no config value reaches the refusal: ${ran.said}")
     }

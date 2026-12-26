@@ -63,10 +63,7 @@ public class ServerCommandCatalog(private val topology: Topology) {
                 "no served command may be named '$SERVER_TABLE': that path on the listener is the server's own API",
                 "'$SERVER_TABLE' is reserved for team server mode's own API routes.",
             )
-            head == null && provider == null -> Refusal(
-                "'$name' is no command a head or provider here runs; the commands here are $names",
-                "Unknown command '$name'.",
-            )
+            head == null && provider == null -> absent(name)
             keys.size > 1 -> Refusal(
                 "'$name' names more than one head (${keys.joinToString(", ")}); name one",
                 "Command '$name' is shared by more than one head.",
@@ -76,11 +73,19 @@ public class ServerCommandCatalog(private val topology: Topology) {
                     "another provider; rename one so that the name means one provider",
                 "Command '$name' collides with provider '$name'; rename one so each name means one provider.",
             )
-            // An undeclared provider already has its own boot finding on the head.
+            // An undeclared provider already has its own finding on the head.
             provider == null -> Refusal(null, "Provider '$key' is not declared under [providers].")
             else -> personalPlan(name, provider)
         }
     }
+
+    /** What is off has its own finding; the command is served again once that is fixed. */
+    private fun absent(name: String): Refusal = topology.offReason(name)
+        ?.let { Refusal(null, "'$name' is off: $it") }
+        ?: Refusal(
+            "'$name' is no command a head or provider here runs; the commands here are $names",
+            "Unknown command '$name'.",
+        )
 
     private fun personalPlan(name: String, provider: ProviderConfig): Refusal? {
         val kind = provider.auth.kind

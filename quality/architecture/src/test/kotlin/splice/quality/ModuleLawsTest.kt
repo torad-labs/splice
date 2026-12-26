@@ -225,6 +225,7 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
     // and the wrapper commands `splice install` links to the launch shim from splice.toml's heads.
     ":features-launch" to setOf(
         ":core",
+        ":integrations-terminal",
         ":integrations-claude-code",
         ":integrations-http",
         ":integrations-topology",

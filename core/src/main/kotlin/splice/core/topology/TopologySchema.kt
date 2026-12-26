@@ -28,6 +28,8 @@ public data class TopologyExtensions(
     val modes: Map<String, ModeSetting> = emptyMap(),
     val mods: ModsConfig = ModsConfig(),
     val desktop: DesktopConfig = DesktopConfig(),
+    /** What this splice started without, in file order (integrations/topology, StartConfig). */
+    val off: List<SwitchedOff> = emptyList(),
 )
 
 /** V4-124: a `[projects."ROOT"]` table — standing instructions for every session whose working

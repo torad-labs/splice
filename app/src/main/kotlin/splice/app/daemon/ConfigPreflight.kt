@@ -1,20 +1,19 @@
-// NEW: `splice check-config` — the boot findings pass against the person's splice.toml, run by the build that is
-// about to boot, and nothing else. An install that replaces a running daemon asks the NEW jar this before it
-// stops the old one: a splice.toml the new build refuses must leave the old daemon running (fail-closed boot,
-// the design rule). It reads and reports; it never writes, never starts a daemon and never offers a fix (`--fix` is
-// ConfigFixOffer.fixAll). upgrade-compat (Nov 23, 2026): what boot serves past is printed as warnings, and exits 0.
+// NEW: check-config reports even a finding that only leaves a part off. An older upgrade must stop before
+// activating a build on a file the old version cannot boot on again.
 package splice.app.daemon
 
 import splice.app.Handoff
 import splice.app.SocketHandoff
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.SwitchedOff
 import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
 import splice.core.util.TopologyRefusal
-import splice.topology.ConfigFindings
-import splice.topology.ConfigRead
+import splice.lifecycle.restart.RestartParts
+import splice.lifecycle.restart.RestartRefusal
+import splice.lifecycle.restart.RestartTaken
 import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths
 import java.io.IOException
@@ -43,15 +42,25 @@ internal class ConfigPreflight(
             seen.warnings.forEach { said.line("splice: warning: ${it.text()}") }
             said.line("splice: splice boots past these; `splice check-config --fix` offers each one's fix")
         }
-        return 0
+        seen.sayOff(said)
+        return if (seen.topology?.off.isNullOrEmpty()) 0 else CONFIG_REFUSED_EXIT
     }
 
     /** Null when a daemon started now would boot; why it would not otherwise, asked by `POST /api/daemon/restart` in
      *  the running daemon. The next daemon is handed the same sockets this one was, so they are checked as its boot
      *  will check them. */
-    fun refusal(): String? {
+    fun restart(alreadyOff: List<SwitchedOff>, agreed: Set<String>): RestartTaken.Refused? {
         val seen = inspect()
-        return seen.refusal ?: seen.topology?.let(::socketsRefusal)
+        val refusal = seen.refusal ?: seen.topology?.let(::socketsRefusal)
+        if (refusal != null) return RestartTaken.Refused(refusal, RestartRefusal.NEXT_WOULD_NOT_BOOT)
+        val losing = RestartParts().newlyOff(seen.topology?.off.orEmpty(), alreadyOff)
+        if (losing.all { it.part in agreed }) return null
+        val parts = losing.joinToString(", ") { it.part }
+        return RestartTaken.Refused(
+            "A restart would leave out $parts. Fix splice.toml first or run splice restart --leave-out-broken.",
+            RestartRefusal.NEXT_WOULD_NOT_BOOT,
+            losing,
+        )
     }
 
     private fun socketsRefusal(topology: Topology): String? {
@@ -66,18 +75,19 @@ internal class ConfigPreflight(
 
     fun inspect(): Inspected {
         val path = TopologyLoader.configPath(env)
-        val text = try {
-            Files.readString(path)
+        val bytes = try {
+            Files.readAllBytes(path)
         } catch (failure: NoSuchFileException) {
             return Inspected(if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) unreadableReason(failure) else null)
         } catch (failure: IOException) {
             return Inspected(unreadableReason(failure))
         }
-        val dir = path.toAbsolutePath().parent ?: path
         val boot = BootRead(env)
-        return when (val read = ConfigFindings.read(text, dir, dir, boot.runtimes(), boot.beside())) {
-            is ConfigRead.Refused -> Inspected(SafeFailureText.render(TopologyRefusal(read.findings)))
-            is ConfigRead.Ready -> Inspected(null, read.warnings, read.topology)
+        return try {
+            val read = TopologyLoader.inspect(path, bytes, boot.runtimes(), boot.beside())
+            Inspected(null, read.warnings, read.topology)
+        } catch (failure: TopologyRefusal) {
+            Inspected(SafeFailureText.render(failure))
         }
     }
 
@@ -86,7 +96,14 @@ internal class ConfigPreflight(
         val refusal: String?,
         val warnings: List<TopologyFinding> = emptyList(),
         val topology: Topology? = null,
-    )
+    ) {
+        fun sayOff(output: TerminalOutput) {
+            topology?.off?.forEach { part ->
+                val reason = if (part.inert) "unused setting: " + part.reason else part.reason
+                output.line("splice: off: " + TopologyFinding(part.part, reason, part.line).text())
+            }
+        }
+    }
 
     private fun unreadableReason(failure: IOException): String =
         "splice.toml cannot be read, so splice will not start: ${SafeFailureText.render(failure)}"

@@ -9,7 +9,6 @@ package splice.app
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.model.ModelRates
@@ -93,7 +92,7 @@ class HeadRatesOverrideTest {
         // TomlStructurePreflight.rejectDuplicateModelKeys refuses a repeated single-bracket header
         // (ktoml would silently merge both bodies). The INLINE form used in the fixture above is the
         // only spelling that survives — an operator writing the obvious sub-table spelling gets a
-        // hard parse error, not a silently wrong card. This test is what keeps that true.
+        // provider that is off with the reason, not a silently wrong card. This test is what keeps that true.
         val subTable = """
             [daemon]
             control_port = 3096
@@ -123,8 +122,8 @@ class HeadRatesOverrideTest {
             cache_read = 0.01
             output = 0.2
         """.trimIndent()
-        val failure = assertThrows(IllegalArgumentException::class.java) { TopologyLoader.parse(subTable) }
-        assertTrue("defined twice" in (failure.message ?: ""), failure.message ?: "")
+        val off = TopologyLoader.parse(subTable).off.single()
+        assertTrue(off.part == "providers.ds" && "defined twice" in off.reason, off.text())
     }
 
     @Test

@@ -37,6 +37,7 @@ internal class ListenerInventory(
             errors.line("splice: $refusal")
             return CONFIG_REFUSED_EXIT
         }
+        inspected.sayOff(errors)
         val topology = inspected.topology
         val control = DaemonSettings(errors).controlPort(topology, env)
         out.line(

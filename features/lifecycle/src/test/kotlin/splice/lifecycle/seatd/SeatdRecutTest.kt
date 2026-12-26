@@ -33,7 +33,6 @@ class SeatdRecutTest(@TempDir scratch: Path) {
     )
     private val platform = SeatdPlatform(procRoot = Files.createDirectory(home.resolve("proc")))
     private val target = share.resolve("seatd/3.0.0/seatd")
-    private val retry = "splice desktop on"
     private val readOnly = PosixFilePermissions.fromString("r-x------")
     private val fullAccess = PosixFilePermissions.fromString("rwx------")
     private val pin = requireNotNull(SeatdPins.bundled).copy(
@@ -71,7 +70,6 @@ class SeatdRecutTest(@TempDir scratch: Path) {
                 SeatdInstaller.Failure.ATOMIC_ACTIVATION_FAILED,
                 "existing installation was not changed",
                 "refused the directory exchange",
-                retry,
                 "The temporary seatd download could not be removed from $stuck.",
             )
             assertEquals("original", launch(target))
@@ -178,7 +176,6 @@ class SeatdRecutTest(@TempDir scratch: Path) {
         installer.install(
             build.pin,
             platform,
-            retry,
             UpgradeFetch {
                 afterStaging()
                 build.archive()

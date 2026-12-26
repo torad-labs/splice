@@ -5,6 +5,7 @@ plugins {
 
 dependencies {
     api(project(":core"))
+    api(project(":integrations-terminal"))
     implementation(project(":integrations-storage"))
     api(project(":integrations-claude-code"))
     api(project(":integrations-http"))

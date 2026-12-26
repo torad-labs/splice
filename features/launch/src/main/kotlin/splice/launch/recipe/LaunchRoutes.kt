@@ -204,20 +204,26 @@ public class LaunchRoutes(
 
     /** A launch splice does not give, answered [status] in the words the shim prints. It is written to the log too:
      *  a launch that never started was otherwise nowhere to be found afterwards. */
-    public suspend fun refuse(call: ApplicationCall, key: String, reason: String, status: HttpStatusCode) {
+    public suspend fun refuse(
+        call: ApplicationCall,
+        key: String,
+        reason: String,
+        status: HttpStatusCode,
+        choices: LaunchChoices? = null,
+    ) {
         audit.refused(key, reason)
         val lineForm = LaunchRecipeLines.RECIPE_MEDIA_TYPE
         if (call.request.headers[HttpHeaders.Accept]?.contains(lineForm) == true) {
-            call.respondText(LaunchRecipeLines.renderError(reason), ContentType.parse(lineForm), status)
+            call.respondText(LaunchRecipeLines.renderError(reason, choices), ContentType.parse(lineForm), status)
         } else {
-            call.respondText(LaunchReplies.errorJson(reason), ContentType.Application.Json, status)
+            call.respondText(LaunchReplies.errorJson(reason, choices), ContentType.Application.Json, status)
         }
     }
 
     /** [outcome] as the shim reads it: a refusal in words, or its recipe, audited. */
     private suspend fun answer(call: ApplicationCall, key: String, outcome: LaunchOutcome, caller: LaunchCaller) {
         when (outcome) {
-            is LaunchOutcome.Refused -> refuse(call, key, outcome.reason, HttpStatusCode.Conflict)
+            is LaunchOutcome.Refused -> refuse(call, key, outcome.reason, HttpStatusCode.Conflict, outcome.choices)
             is LaunchOutcome.Ready -> {
                 val serviceLaunch = launchService?.peerLaunch?.attach(caller, outcome.recipe) ?: outcome.recipe
                 val launch = peerLaunch?.attach(caller, serviceLaunch) ?: serviceLaunch
@@ -269,6 +275,17 @@ public class LaunchRoutes(
 
     /** The same request, in the form a POSIX shim can write without JSON escaping: curl --data-urlencode puts each
      *  field on the wire byte for byte, and every `arg` is one argv word, in order, empty ones included. */
+    private fun interface LaunchField {
+        operator fun invoke(name: String): String?
+    }
+
+    private fun answers(field: LaunchField): LaunchAnswers = LaunchAnswers(
+        field("path"),
+        field("terminal") == "true",
+        field("claudeSettings"),
+        field("claude"),
+    )
+
     private suspend fun receiveFormRequest(call: ApplicationCall): LaunchRequest {
         val fields = call.receiveParameters()
         return LaunchRequest(
@@ -282,6 +299,7 @@ public class LaunchRoutes(
                 labels = fields.getAll("label").orEmpty(),
                 modsOff = fields["modsOff"],
                 noHold = LaunchClientTimers.noHold(fields["noHold"]),
+                choices = answers { fields[it] },
             ),
         )
     }
@@ -305,6 +323,7 @@ public class LaunchRoutes(
                 LaunchLabels.jsonLabels(body),
                 JsonScalars.str(body, "modsOff"),
                 LaunchClientTimers.noHold(JsonScalars.str(body, "noHold")),
+                answers { JsonScalars.str(body, it) },
             ),
         )
     }

@@ -19,15 +19,13 @@ import splice.app.daemon.LockOutcome
 import splice.app.daemon.SOCKET_WORKER_COMMAND
 import splice.app.daemon.Succession
 import splice.client.wrap.WrapGuard
-import splice.client.wrap.WrappedHead
-import splice.core.config.UserHome
+import splice.client.wrap.WrapProfile
 import splice.core.terminal.TerminalOutput
 import splice.core.util.DaemonLog
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.core.util.ProcessEnv
 import splice.core.util.TopologyRefusal
-import splice.core.util.TopologyTypeFailure
 import splice.launch.install.InstallShim
 import splice.lifecycle.manager.ManagerHome
 import splice.lifecycle.restart.ShutdownDaemon
@@ -177,7 +175,7 @@ internal class DaemonProcess(
         // of moves that daemon was still carrying out.
         val permissions = if (container != null) activateFiles(start) else start.ownerOnlyLines
         (permissions + boundary.clearMovesInFlight(statePaths)).forEach { log(it) }
-        BootWarnings(log).say(start.loaded.warnings, statePaths)
+        BootWarnings(log).say(start.loaded, statePaths)
         start.boot.modes.log(log)
         // Oct 15: the splice manager's folder, refreshed from this release, because auto-update never reruns init. Best
         // effort: a failure is logged and never refuses boot.
@@ -195,12 +193,18 @@ internal class DaemonProcess(
             // splice.toml is visible to the shim, doctor, and the dashboard.
             topologyDigest = start.loaded.digest,
             topologyPath = start.topologyPath,
-            startup = DaemonStartup(serving, handOver(retireSignal), start.boot.modes),
+            startup = DaemonStartup(
+                serving,
+                handOver(retireSignal),
+                start.boot.modes,
+                declared = start.loaded.declared,
+            ),
         )
 
         // V4-445: keeps a wrapped plain `claude` wrapped across Claude Code's own updates. Production only: it
         // watches the real ~/.local/bin, which a test daemon must never do.
-        WrapGuard(WrappedHead(UserHome.dir()), InstallPaths().binDir, log).use { guard ->
+        val install = InstallPaths(envReader = statePaths.envReader)
+        WrapGuard(WrapProfile(statePaths).head(install), install.binDir, log).use { guard ->
             guard.start()
             if (container != null) containerStart = ContainerStart(statePaths, controlPort)
             DaemonRun(this, boundary, container = container).serve(daemon, lock, shutdownSignal, retireSignal)
@@ -305,7 +309,7 @@ internal class DaemonProcess(
         return Thread.UncaughtExceptionHandler { thread, failure ->
             report.uncaughtException(thread, failure)
             val unread = failure is FileSystemException && failure.file == config.toString()
-            val refusal = failure is TopologyRefusal || failure is TopologyTypeFailure || unread
+            val refusal = failure is TopologyRefusal || unread
             if (refusal && booting) refused(DAEMON_REFUSED_EXIT)
         }
     }
@@ -336,10 +340,10 @@ internal class DaemonProcess(
         // example is idempotent between the two.
         val topologyPath = TopologyLoader.configPath(env)
         if (container != null) require(Files.isRegularFile(topologyPath)) { "container worker requires splice.toml" }
-        // v0.4.0 section 10: what a local runtime that is up refuses is a finding beside the file's own.
+        // v0.4.0 section 10: what a local runtime that is up refuses is a warning beside the file's own.
         // Failure-handling slice 4: so is a retired knob splice's environment or its saved settings still set.
-        // The modes the jar carries are read once, here: a broken one, or a `[modes.<name>]` table naming none, is a
-        // finding beside the file's own (modes/README.md), and the daemon keeps this one reading for its life.
+        // The modes the jar carries are read once, here: a broken one is off, a `[modes.<name>]` table naming none is
+        // left out (modes/README.md), and the daemon keeps this one reading for its life.
         val boot = BootRead(env)
         val loaded = TopologyLoader.loadForBoot(topologyPath, boot.runtimes(), boot.beside())
         // V4-109: [daemon].state_dir is HONOURED from here on. It could not be applied before this

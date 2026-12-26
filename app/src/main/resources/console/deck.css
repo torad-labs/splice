@@ -882,3 +882,11 @@ body.locked .centre > :not(.head):not(.lock-glass), body.locked .rail, body.lock
 .lock-said { font-family: var(--font-data); font-size: var(--fs-small); color: var(--verdigris); }
 .lock-said[data-tone="bad"] { color: var(--vermilion); }
 @media (max-width: 70rem) { .lock-glass, .lock-steps { grid-template-columns: 1fr; } }
+
+/* What this daemon left out of splice.toml. Keep this in the document flow, above the page it explains. */
+.config-off { margin-bottom: var(--gap); padding: var(--sp-3) var(--sp-4); background: var(--fill); border-radius: var(--r-btn); }
+.config-off-tools, .config-off-row { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+.config-off-tools b { margin-inline-end: auto; }
+.config-off-row { padding-block: var(--sp-2); overflow-wrap: anywhere; }
+.config-off-row span { flex: 1 1 16rem; }
+.config-off-row b { color: var(--vermilion); }

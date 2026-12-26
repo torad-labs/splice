@@ -51,8 +51,8 @@ public class SeatdRehearsal(private val env: EnvReader) {
         val installer = SeatdInstaller(env)
         val platform = SeatdPlatform(procRoot = procRoot)
         return object : SeatdCompanion by installer {
-            override fun install(retryCommand: String): SeatdInstaller.Result =
-                installer.install(SeatdPins.current(), platform, retryCommand)
+            override fun install(): SeatdInstaller.Result =
+                installer.install(SeatdPins.current(), platform)
         }
     }
 
@@ -87,8 +87,8 @@ public class SeatdRehearsal(private val env: EnvReader) {
 
             override fun current(): Boolean = installer.current(pin, platform)
 
-            override fun install(retryCommand: String): SeatdInstaller.Result =
-                installer.install(pin, platform, retryCommand, fetch)
+            override fun install(): SeatdInstaller.Result =
+                installer.install(pin, platform, fetch)
         }
     }
 }

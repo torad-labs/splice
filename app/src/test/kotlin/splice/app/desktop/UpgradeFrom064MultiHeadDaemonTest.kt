@@ -91,7 +91,8 @@ class UpgradeFrom064MultiHeadDaemonTest {
     @Test
     fun `retiring the sibling and restoring it puts its command and folder back exactly`() {
         val bin = Files.createDirectories(rig.home.resolve(".local/bin"))
-        val link = Files.createSymbolicLink(bin.resolve(SIBLING), tmp.resolve("splice-launch"))
+        val launcher = rig.home.resolve(".local/share/splice/splice-launch")
+        val link = Files.createSymbolicLink(bin.resolve(SIBLING), launcher)
         val folder = rig.home.resolve(".claude-$SIBLING")
         rig.live(fixture.toml()) {
             rig.launch(SIBLING)

@@ -20,6 +20,7 @@ import splice.desktop.DesktopService
 import splice.desktop.GatewayModels
 import splice.desktop.catalog.DesktopLineup
 import splice.desktop.catalog.DoorCatalog
+import splice.desktop.seatd.SeatdAdvice
 import splice.desktop.setup.DesktopMode
 import splice.desktop.setup.DesktopPrograms
 import splice.setup.capability.WrapperSettings
@@ -48,6 +49,7 @@ internal class GatewaySnapshot {
             put("control_port", effective.controlPort)
             put("total_discovered_models", totalDiscovered)
             put("total_served_models", totalServed)
+            put("switched_off", JsonArray(daemon.off().map { it.json() }))
             put("terminal", terminalJson(opened, lineup, catalog))
             put("desktop", desktopJson(daemon, opened, lineup, catalog))
             put("defaults", defaultsJson(config))
@@ -108,6 +110,7 @@ internal class GatewaySnapshot {
             put("starting_model_selector", startingSelector)
             put("starting_model_label", startingLabel)
             put("seatd_installed", seatd.installed)
+            if (!seatd.installed) put("seatd_detail", SeatdAdvice.CODE_TAB)
             put("seatd_version", seatd.version)
             put("seatd_source", seatd.source)
             put("seatd_path", seatd.path)

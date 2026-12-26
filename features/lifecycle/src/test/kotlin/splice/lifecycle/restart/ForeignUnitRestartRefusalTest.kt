@@ -111,7 +111,7 @@ class ForeignUnitRestartRefusalTest {
         val ctl = FakeSystemctl()
         try {
             val restarted = command(home, daemon.port, ctl) { UnitDaemon(home, daemon.port + 1) }
-                .restart(NEW, waitForCompactions = false)
+                .restart(NEW, waitForCompactions = false) == RestartResult.DONE
             assertFalse(restarted, "a restart of another home's unit is a failed restart:\n${said()}")
             assertNothingSignalled(ctl, daemon)
             val unitAndPorts = UNIT in said() && ":${daemon.port + 1}" in said() && ":${daemon.port}" in said()
@@ -129,7 +129,7 @@ class ForeignUnitRestartRefusalTest {
         val ctl = FakeSystemctl()
         try {
             val restarted = command(home, daemon.port, ctl) { UnitDaemon(Path.of(EVERYDAY_HOME), EVERYDAY_PORT) }
-                .restart(NEW, waitForCompactions = false)
+                .restart(NEW, waitForCompactions = false) == RestartResult.DONE
             assertFalse(restarted, "the everyday unit must not be restarted for walk-desk:\n${said()}")
             assertNothingSignalled(ctl, daemon)
             val named = UNIT in said() && EVERYDAY_HOME in said() && home.toString() in said()
@@ -146,7 +146,7 @@ class ForeignUnitRestartRefusalTest {
         try {
             val restarted = command(tmp.resolve("walk-desk"), daemon.port, ctl) {
                 UnitDaemon(Path.of(EVERYDAY_HOME), daemon.port)
-            }.restart(NEW, waitForCompactions = false)
+            }.restart(NEW, waitForCompactions = false) == RestartResult.DONE
             assertFalse(restarted, "the same port under another home is still another home's unit:\n${said()}")
             assertNothingSignalled(ctl, daemon)
             assertTrue(EVERYDAY_HOME in said(), "the refusal must name the unit's home:\n${said()}")
@@ -161,7 +161,7 @@ class ForeignUnitRestartRefusalTest {
         val ctl = FakeSystemctl()
         try {
             val restarted = command(tmp.resolve("walk-desk"), daemon.port, ctl) { null }
-                .restart(NEW, waitForCompactions = false)
+                .restart(NEW, waitForCompactions = false) == RestartResult.DONE
             assertFalse(restarted, "an unproven owner must not be restarted:\n${said()}")
             assertNothingSignalled(ctl, daemon)
             assertTrue(UNIT in said() && "could not be read" in said(), "the refusal must say why:\n${said()}")
@@ -177,7 +177,7 @@ class ForeignUnitRestartRefusalTest {
         val home = tmp.resolve("everyday")
         try {
             val restarted = command(home, daemon.port, ctl) { UnitDaemon(home, daemon.port) }
-                .restart(NEW, waitForCompactions = false)
+                .restart(NEW, waitForCompactions = false) == RestartResult.DONE
             assertTrue(restarted, "the unit's own home must restart through it:\n${said()}")
             assertTrue(listOf("restart", UNIT) in ctl.calls, "systemd was never asked to restart: ${ctl.calls}")
             assertEquals(0, daemon.shutdowns.get(), "systemd stops the unit's daemon; the verb must not")

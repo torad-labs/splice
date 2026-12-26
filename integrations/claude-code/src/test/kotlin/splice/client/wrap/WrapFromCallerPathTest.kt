@@ -46,10 +46,25 @@ class WrapFromCallerPathTest {
         assertEquals(brew.toString(), state.realBinaryPath, "a launch starts the claude PATH ran, as PATH spells it")
         assertEquals(ClaudeToRun.Wrapped(brew.toString()), rig.head.claude())
 
-        assertTrue(rig.head.unwrap() is UnwrapResult.Ok)
+        assertFalse(rig.head.unwrap().status.isWrapped)
         assertFalse(Files.exists(rig.cmd, NOFOLLOW_LINKS), "nothing was there before")
         assertTrue(brew.exists(), "the package manager's claude is untouched")
         assertTrue(rig.stateStore.read() is StoredWrap.Absent)
+    }
+
+    @Test
+    fun `choosing another program after a PATH wrap still restores PATH lookup on unwrap`(@TempDir temp: Path) {
+        val rig = WrapRig(temp)
+        val brew = brewClaude(rig)
+        assertTrue(rig.head.wrap(path(rig.bin, brew.parent)) is WrapResult.Ok)
+        assertTrue(rig.head.use(rig.realBinary) is WrapResult.Ok)
+        assertEquals(ClaudeToRun.Wrapped(rig.realBinary.toString()), rig.head.claude())
+
+        rig.head.unwrap()
+
+        assertFalse(Files.exists(rig.cmd, NOFOLLOW_LINKS))
+        assertEquals(ClaudeToRun.ThroughPath, rig.head.claude())
+        assertTrue(brew.exists())
     }
 
     @Test

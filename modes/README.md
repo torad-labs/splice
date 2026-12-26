@@ -49,7 +49,7 @@ ship off by default.
 | `_meta` | inline table | none | Passed to the client as written, e.g. `{ ui = { csp = { connectDomains = [] } } }`. |
 
 `on_for` is said only where every place that shows a mode can show it truthfully, as a hook moment appears when
-splice serves it, never as a name that does nothing. So these are findings that refuse boot: `"door"` or `"head"`
+splice serves it, never as a name that does nothing. So these are findings that leave the mode off: `"door"` or `"head"`
 (not served yet), a caller `[callers] off` also names, `on_for` beside `on = true` (where it does nothing), and
 `on_for` beside a non-empty `[heads] only` (Claude Desktop runs no head, so it would never get the mode).
 
@@ -66,7 +66,7 @@ folder, the Gradle id `:modes-<name>` and the package `splice.modes.<name>`. A `
    (`META-INF/services/splice.modes.api.Mode`) from `handler`.
 3. The shadow jar merges every mode's service entry, so splice's jar carries every mode.
 4. At boot the catalog loads every mode through the ServiceLoader, reads each one's manifest, tools and prompt from its
-   own resources, and checks them. A broken mode refuses boot, with every finding listed at once.
+   own resources, and checks them. A broken mode stays off, with every finding listed at once.
 5. One module-law line governs every mode: `:modes-* -> :core :modes-api`. A mode reaches no other mode and no feature.
 
 ## Adding a mode
@@ -273,8 +273,8 @@ non-null authenticated caller. See the [external JAR guide](../plugin/skills/spl
 - `ModeStore` keeps text per session for the mode, under splice's state folder, and survives a restart.
 - `resource(uri)` gives the content of a resource the manifest declares with no `file`; only an mcp mode is asked.
 - `routes` lists the management routes the mode answers (`ModeRoute`: method, path, and a handler from a
-  `ModeRequest` to a `ModeResponse`). splice serves them under `/api/` behind the management key; two modes, or a mode
-  and splice, claiming one path refuses boot.
+  `ModeRequest` to a `ModeResponse`). splice serves them under `/api/` behind the management key; a path already claimed
+  by another mode or by splice leaves this mode off.
   Trusted project archives load later. They cannot replace control routes or take precedence over the operator's
   modes. If multiple active project modes match the same method and request path, Splice returns HTTP 409 to
   the management key holder and invokes neither handler. This includes raw routes and overlapping parameters;

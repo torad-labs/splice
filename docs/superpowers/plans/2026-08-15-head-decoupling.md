@@ -1,5 +1,8 @@
 # Head Decoupling & Boot Robustness Implementation Plan
 
+> 2026-12-25: In 0.8.0 a startup finding that can be isolated switches off only the affected part.
+> This historical document describes the earlier behavior.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Close every recorded boundary of the claude-head campaign — profile coupling, silent config drift, header fidelity, misattributed health — so each head is a fully declared, independently configurable unit and a wrong config is impossible to run silently (concept #924: make drift not compile).

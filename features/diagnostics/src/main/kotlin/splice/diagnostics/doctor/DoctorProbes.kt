@@ -7,6 +7,10 @@
 // [safePath].
 package splice.diagnostics.doctor
 
+import splice.client.GlobalSettings
+import splice.client.desktop.DesktopSettingsRead
+import splice.client.desktop.SettingsRead
+import splice.client.wrap.ClaudeToRun
 import splice.client.wrap.WrappedHead
 import splice.core.config.UserHome
 import splice.core.util.Cancellables
@@ -40,7 +44,18 @@ internal class DoctorProbes(
     internal fun prerequisiteChecks(envReader: EnvReader): List<DoctorCheck> {
         val java = DoctorCheck("java", CheckStatus.OK, System.getProperty("java.version") ?: "unknown")
         val tasks = binaries.map { spec -> Callable { binaryCheck(spec, envReader) } }
-        return listOf(java, claudeHeadModeCheck()) + runProbes(tasks)
+        return listOf(java, claudeHeadModeCheck()) + claudeFiles(envReader) + runProbes(tasks)
+    }
+
+    private fun claudeFiles(env: EnvReader): List<DoctorCheck> = buildList {
+        val home = UserHome.dir(env)
+        GlobalSettings(home).problem()?.let { problem ->
+            add(DoctorCheck("claude settings", CheckStatus.WARN, problem, "Fix ~/.claude/settings.json"))
+        }
+        val state = DesktopSettingsRead(home.resolve(".claude.json")).read()
+        if (state is SettingsRead.Unreadable) {
+            add(DoctorCheck("claude state", CheckStatus.WARN, state.why, "Fix ~/.claude.json"))
+        }
     }
 
     /** V4-129: whether the `claude` a shell runs is wrapped by splice's launcher right now, so
@@ -50,6 +65,10 @@ internal class DoctorProbes(
      *  probes [prerequisiteChecks] also runs. */
     internal fun claudeHeadModeCheck(): DoctorCheck {
         val status = wrappedHead.status()
+        val program = wrappedHead.claude()
+        if (program is ClaudeToRun.Lost) {
+            return DoctorCheck("claude on PATH", CheckStatus.WARN, program.reason, "splice claude use")
+        }
         val detail = buildString {
             append(if (status.mode == MODE_WRAPPED) "wrapped by splice's launcher" else NOT_WRAPPED)
             status.resolvesTo?.let { append("; it resolves to $it") }

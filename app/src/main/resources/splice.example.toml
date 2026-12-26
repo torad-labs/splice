@@ -1118,6 +1118,8 @@ context_window = 1000000
 #                           pre-0.4 one it adopts; CLAUDEX_STATE_DIR is the older spelling
 #                           and still works, with SPLICE_STATE_DIR winning when both are set
 #   SPLICE_BIN_DIR          the install bin directory        SPLICE_SHARE_DIR the install share directory
+#   SPLICE_SEATD           yes installs seatd, no goes on without it; overrides the remembered choice
+#   SPLICE_NONINTERACTIVE  1 skips the installer and seatd questions
 #   SPLICE_RELEASE_BASE_URL the base URL `splice upgrade` downloads a release from
 #   SPLICE_UPGRADE_JAVA     a TEST SEAM, not an operator setting: the java that runs a candidate release's `version`
 #                           and `doctor` during `splice upgrade`. Unset, it is the JVM running the upgrade; a

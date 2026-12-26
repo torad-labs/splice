@@ -3,6 +3,7 @@ package splice.terminal
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayInputStream
@@ -44,6 +45,7 @@ class NonTtyParityTest {
             "MultiSelectPrompt" -> checkMulti(idle)
             "WizardFrame" -> checkFrame()
             "ConsoleConfirm" -> checkConfirm()
+            "ChoicePrompt" -> checkChoice()
             else -> return false
         }
         return true
@@ -105,6 +107,14 @@ class NonTtyParityTest {
         assertTrue(confirm("install?", default = true))
         assertFalse(confirm("install?", default = false))
         assertEquals("", out.toString())
+    }
+
+    /** Its choices are printed, so a log shows what a person can choose; nothing is read or chosen. */
+    private fun checkChoice() {
+        val said = mutableListOf<String>()
+        val prompt = ChoicePrompt({ said += it }, { false }) { error("read off a terminal") }
+        assertNull(prompt.choose("Pick one:", listOf(Choice("First"), Choice("Second")), defaultIndex = 1))
+        assertEquals(listOf("Pick one:", "  [1] First", "  [2] Second"), said)
     }
 
     private fun capture(block: (StringBuilder) -> Unit): String {
@@ -188,6 +198,7 @@ private val EXCLUDED = mapOf(
     "CtrlC" to "data carrier — Key variant",
     "Backspace" to "data carrier — Key variant",
     "Char" to "data carrier — Key variant",
+    "Choice" to "data carrier — one numbered choice",
     "SelectOption" to "data carrier — menu row",
     "Chosen" to "data carrier — Chosen result",
     "Cancelled" to "data carrier — Cancelled result",
@@ -196,6 +207,8 @@ private val EXCLUDED = mapOf(
     "SttyCommand" to "seam interface — injected stty runner",
     "PulseScheduler" to "seam interface — injected spinner timer",
     "ConfirmPrompt" to "seam interface — injected y/n",
+    "LineReader" to "seam interface — injected line input",
+    "ConsoleLineReader" to "seam — the console's own line, not a widget",
     "UnixStty" to "seam — production stty runner, not a widget",
     "TimerPulseScheduler" to "seam — spinner timer, not a widget",
     // The named seams (kt-no-lambda-seam, 2026-09-16). Each is an injected ROLE, exercised through

@@ -7,6 +7,7 @@ import splice.core.util.SafeFailureText
 import splice.storage.io.SecureFile
 import splice.storage.io.TopologyFileLock
 import splice.storage.io.TopologyFileTarget
+import splice.topology.TopologyBackup
 import java.nio.file.Files
 
 /** Whether the candidate's tables reached the file. */
@@ -43,7 +44,8 @@ internal class AddWrite {
             onFailure = { AddWritten.Unreadable(SafeFailureText.render(it)) },
         )
         if (stale == null) {
-            SecureFile.writeAtomic0600(TopologyFileTarget.of(edit.path), edit.existing + edit.appended)
+            edit.replaces?.let { TopologyBackup(it.backups).of(edit.path) }
+            SecureFile.writeAtomic0600(TopologyFileTarget.of(edit.path), edit.text)
         }
         stale ?: AddWritten.Written
     }

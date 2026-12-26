@@ -8,9 +8,9 @@ import splice.core.util.Cancellables
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.storage.config.InstallPaths
+import splice.storage.config.LauncherLinks
 import java.nio.file.Files
 import java.nio.file.Path
-import kotlin.io.path.isSymbolicLink
 
 /** Where the wrapper links live; null reads the install's own bin dir. */
 public fun interface WrapperBinSource {
@@ -44,5 +44,5 @@ public class WrapperLinks(private val wrapperBin: WrapperBinSource, private val 
 
     private fun isOwnLink(bin: Path, link: Path, command: String): Boolean =
         command.isNotEmpty() && command != CLAUDE_COMMAND && link.normalize().parent == bin.normalize() &&
-            link.isSymbolicLink()
+            LauncherLinks().owns(link, InstallPaths().shareDir.resolve("splice-launch"))
 }

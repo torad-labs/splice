@@ -7,6 +7,7 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
+import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import splice.app.control.SetupPorts
 import splice.app.head.HeadRemoval
@@ -46,6 +47,9 @@ internal class ConfigurationMount(
             guard.guarded(call) { removal.remove(call.parameters["key"].orEmpty()).send(call) }
         }
         route.get("/api/topology") { guard.guarded(call) { topologyRoutes.read().send(call) } }
+        route.post("/api/topology/remove-lines") {
+            guard.guarded(call) { topologyRoutes.removeLines(call.receiveText()).send(call) }
+        }
         route.put("/api/topology") { guard.guarded(call) { topologyRoutes.write(call.receiveText()).send(call) } }
     }
 }

@@ -19,9 +19,9 @@ import splice.diagnostics.probe.LocalRowBootFindings
 import splice.launch.install.InstallLayout
 import splice.lifecycle.prices.PriceRefresh
 import splice.lifecycle.prices.PriceRefreshSettings
-import splice.lifecycle.restart.ConfigRepair
 import splice.lifecycle.restart.RestartChecks
 import splice.lifecycle.restart.RestartCommand
+import splice.lifecycle.restart.RestartResult
 import splice.lifecycle.start.DaemonColdStart
 import splice.lifecycle.start.LaunchTargets
 import splice.lifecycle.units.UpgradeUnits
@@ -29,6 +29,7 @@ import splice.lifecycle.upgrade.AutoUpdatePolicy
 import splice.lifecycle.upgrade.AutoUpdateSettings
 import splice.lifecycle.upgrade.SystemdUpgradeLauncher
 import splice.lifecycle.upgrade.UpgradeAuto
+import splice.lifecycle.upgrade.UpgradeConfirm
 import splice.lifecycle.upgrade.UpgradeRuns
 import splice.lifecycle.upgrade.UpgradeVerb
 import splice.lifecycle.upgrade.VersionedRestart
@@ -36,7 +37,9 @@ import splice.lifecycle.upgrade.aftercare.AftercareStep
 import splice.setup.capability.CapabilityAftercare
 import splice.storage.config.RunningJar
 import splice.storage.config.StatePaths
+import splice.terminal.ConsoleConfirm
 import splice.topology.BootSettings
+import splice.topology.HeldBack
 import splice.topology.RetiredSettings
 import splice.topology.TopologyLoader
 import splice.topology.TopologySnapshot
@@ -59,10 +62,17 @@ internal object LifecycleWiring {
     fun restart(
         expectedVersion: String = GATEWAY_VERSION,
         waitForCompactions: Boolean = true,
+        target: RestartTarget = RestartTarget.CURRENT_BUILD,
+    ): Boolean = restartResult(expectedVersion, waitForCompactions, target) == RestartResult.DONE
+
+    fun restartResult(
+        expectedVersion: String = GATEWAY_VERSION,
+        waitForCompactions: Boolean = true,
+        target: RestartTarget = RestartTarget.CURRENT_BUILD,
         now: Boolean = false,
         waitAll: Boolean = false,
-        target: RestartTarget = RestartTarget.CURRENT_BUILD,
-    ): Boolean {
+        leaveOutBroken: Boolean = false,
+    ): RestartResult {
         val env = EnvReader(System::getenv)
         val (launchJar, checks) = when (target) {
             RestartTarget.CURRENT_BUILD -> jar to BootRead(env).restartChecks()
@@ -76,11 +86,18 @@ internal object LifecycleWiring {
             errors,
             env,
             launchJar,
-            repair = ConfigRepair { ConfigFixOffer().offer() },
+            repair = ConfigFixOffer(),
             checks = checks,
         )
         val sockets = InstallWiring.listenerSockets(env)
-        return command.restart(expectedVersion, waitForCompactions, sockets, now = now, waitAll = waitAll)
+        return command.restart(
+            expectedVersion,
+            waitForCompactions,
+            sockets,
+            now = now,
+            waitAll = waitAll,
+            leaveOutBroken = leaveOutBroken || target == RestartTarget.UPGRADE,
+        )
     }
 
     internal enum class RestartTarget { CURRENT_BUILD, UPGRADE }
@@ -107,7 +124,7 @@ internal object LifecycleWiring {
     }
 
     /** The daemon's updater over [runs], its policy read from the booted splice.toml at [path] at every look, so an edit
-     *  applies to the next one. A file that will not parse skips that look; the boot findings already refuse a bad one. */
+     *  applies to the next one. A file that will not parse skips that look; a switch in it nobody can read is off. */
     fun autoUpdate(runs: UpgradeRuns, path: TopologySnapshot, log: LogSink): UpgradeAuto =
         UpgradeAuto(EnvReader(System::getenv), runs, updateSettings(path, log), log)
 
@@ -116,11 +133,11 @@ internal object LifecycleWiring {
     fun priceRefresh(statePaths: StatePaths, path: TopologySnapshot?, log: LogSink): PriceRefresh =
         PriceRefresh(statePaths.publishedRatesFile, priceRefreshSettings(path, log), log)
 
-    /** `[daemon] refresh_prices` from the splice.toml at [path]: on unless the file says false. Null, which skips a
-     *  look, when there is no file or it does not parse; the boot findings already refuse a bad one. */
+    /** `[daemon] refresh_prices` from the splice.toml at [path]: on unless the file says false, or says what nobody can
+     *  read. Null, which skips a look, when there is no file or it does not parse. */
     fun priceRefreshSettings(path: TopologySnapshot?, log: LogSink): PriceRefreshSettings = PriceRefreshSettings {
         path?.let { file ->
-            Cancellables.runCatchingCancellable { file.read().daemon }
+            Cancellables.runCatchingCancellable { HeldBack(file.read()).daemon() }
                 .onFailure {
                     log("[prices] splice.toml unread this look: ${LogSafe.str(SafeFailureText.render(it))}\n")
                 }
@@ -151,11 +168,14 @@ internal object LifecycleWiring {
             // What the new jar does once its upgrade passed: the maintenance and the "action needed" list.
             CapabilityAftercare(env, AftercareStep { InstallWiring.refreshHub(env) })
                 .aftercare(TerminalOutput(::println), includeSeatd = includeSeatdAftercare),
+            ask = UpgradeConfirm(ConsoleConfirm()::invoke).takeIf {
+                System.console() != null && env("SPLICE_NONINTERACTIVE") != "1"
+            },
         )
     }
 
     private fun policy(path: TopologySnapshot, log: LogSink): AutoUpdatePolicy? {
-        val daemon = Cancellables.runCatchingCancellable { path.read().daemon }
+        val daemon = Cancellables.runCatchingCancellable { HeldBack(path.read()).daemon() }
             .onFailure {
                 log("[auto-update] splice.toml unread this look: ${LogSafe.str(SafeFailureText.render(it))}\n")
             }

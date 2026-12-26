@@ -4,6 +4,7 @@ package splice.lifecycle.restart
 
 import splice.core.listen.IpLiterals
 import splice.core.listen.ListenerNames
+import splice.core.terminal.ANSWER_NEEDED_EXIT
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
@@ -21,6 +22,18 @@ import java.nio.file.Path
  *  wires the real session, which lives there with the terminal. */
 public fun interface ConfigRepair {
     public fun offer(): Boolean
+
+    public fun beforeRestart(): RestartChoice = RestartChoice.NEEDS_ANSWER
+}
+
+/** How a person answered a restart that would switch something off. */
+public enum class RestartChoice { FIX, GO, STAY, NEEDS_ANSWER }
+
+/** The outcome of the verb, including the script's distinct exit when it needs an answer. */
+public enum class RestartResult(public val exit: Int) {
+    DONE(0),
+    FAILED(1),
+    NEEDS_ANSWER(ANSWER_NEEDED_EXIT),
 }
 
 /** The successor's boot checks, shared by the first read and a re-read after repair. */
@@ -38,6 +51,11 @@ internal class RestartTopology(
     private val checks: RestartChecks,
 ) {
 
+    /** A launch can still use the serving daemon without starting another. Do not offer repair on that path. */
+    fun attempt(): Result<Topology> = Cancellables.runCatchingCancellable {
+        checks.read(TopologyLoader.configPath(env))
+    }
+
     /** The topology, or null when the restart must not proceed. The daemon that comes back reads this same file
      *  before it boots, so a file this CLI cannot read is one no successor can boot on: nothing is stopped. A
      *  splice.toml this build refuses prints every finding and, on a terminal, offers the fix session and reads the
@@ -45,8 +63,7 @@ internal class RestartTopology(
      *  the starter, as boot does. */
     fun read(): Topology? {
         val path = TopologyLoader.configPath(env)
-        val loaded = Cancellables.runCatchingCancellable { checks.read(path) }
-        return loaded.fold(
+        return attempt().fold(
             onSuccess = { it },
             onFailure = { failure ->
                 output.line("splice: ${SafeFailureText.render(failure)}")

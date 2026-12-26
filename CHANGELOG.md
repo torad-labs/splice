@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## splice v0.8.0: sessions across machines and recovery without losing work - 2026-12-25
 
 ### Highlights
 - **Sessions on your other machines appear and are messaged as if local.** With `splice share on` on each machine, over
@@ -11,17 +11,15 @@
   or keys. See [Sessions on your other machines](docs/peers.md#sessions-on-your-other-machines).
 
 ### Upgrading
-- **Splice now requires `seatd`. If you don't have it, run `splice setup --update` before you upgrade.** From 0.7.3 or
-  earlier, `splice upgrade` doesn't install it, and an upgrade without it is undone. Auto-update then leaves this
-  release alone, so run `splice upgrade` yourself once `seatd` is in. The installer installs it for you, unless you once
-  answered no: then it stops and changes nothing until you run `splice setup --update`. `splice launch claude`, `splice
-  launch claude-desktop` and `splice desktop on` no longer run without it.
+- **From 0.7.3, run `splice upgrade`.** If a health check was already failing, 0.7.3 can undo the upgrade.
+  Fix the failing check or run the installer once. See [Upgrading from 0.7.3 and back](docs/wiki/upgrading-to-0.8.0.md).
+- **You can continue without seatd.** Set `SPLICE_SEATD=no` to skip it. A plain Claude launch then runs in your
+  terminal. Persistent seats, live model switching in the Code tab and Gemini there need seatd.
 - **If MCP tools fail in every session right after the upgrade, run `systemctl --user restart
   splice-mcp-front.service`.** On Linux, 0.7.3's MCP hub turns calls away until the calls it was already running have
   ended, and one that is never answered can hold it for good. This release's hub no longer does.
-- **Before `splice upgrade --rollback`, take settings new in this release out of `splice.toml`:** `client_scripts`,
-  `seat_group`, `system_prompt_strip`, `system_prompt_strip_file`, `responses_profile` and `sessionWake`. An older
-  Splice refuses a file with a setting it does not know.
+- **Going back:** `splice upgrade --rollback` shows settings the old version doesn't understand. Review them
+  before agreeing to set them aside. Splice keeps a backup and comments out those lines.
 - After a rollback, restart the sessions you started on this release to get their peer tools back. Claude (Splice) goes
   back to this machine's door if you had pointed it at another. A team server must keep its disk: 0.7.3 can't restore a
   backup this release wrote.
@@ -33,7 +31,7 @@
   send their requests past Splice, Gemini's in Claude Desktop among them. As installed it only writes those down, in
   `session-wakes.jsonl` in its state folder. Pick **Wake** for **Sessions stopped by a limit** under Settings → Usage
   alerts to have them woken too, or **Off** to stop every wake. Pick it there rather than writing `sessionWake` in
-  `splice.toml`, which would stop a rollback (see Upgrading).
+  `splice.toml`, which 0.7.3 cannot read (see Upgrading).
 - **Claude Code sessions run GPT's scripts themselves, in Claude Desktop and in a terminal; `[daemon] client_scripts =
   false` turns it off.** Each script is one tool call, and its own calls run in the session beside it, so a script is no
   longer parked between requests or cut short when its session moves on. A terminal lists each script's steps and the
@@ -171,13 +169,19 @@
 - Desktop policy accepts Claude Code’s `default` permission mode as **Ask first** (`manual`). A bad key no longer drops
   valid settings in the same patch. If a previous build rejected your update, resend it and fully quit and reopen
   Desktop.
-- `splice doctor` now fails when `seatd` is missing. An older copy that Splice installed is still a warning, and the
-  upgrade refreshes it.
+- A missing seatd is a warning in `splice doctor`, not a failed installation.
+- **Remove from Splice** appears on saved Claude accounts even without a custom head. It asks before deleting
+  the saved login and leaves Claude Code's own credentials alone.
+- Messages to a busy Antigravity session in Claude Desktop wait for its answer to finish instead of timing out.
+  Up to 100 can wait in order. Local senders get a receipt when a message waits and when it arrives or fails.
+  If a message from another machine is lost, Splice tries to notify the sending session there.
 - **Turns and providers**
   - A turn whose later request is refused, cannot connect or is cancelled now counts the tokens its earlier requests
     were billed, in its request row, cost and daily budget.
-  - Try now in the console sends a waiting turn even while another turn on the same login is already sending, and turns
-    held on a login keep being retried after one of them moves to another login.
+  - Translated requests run without unknown top-level fields. Splice names them once per session and lists
+    counts in Providers and `splice doctor`. Set `leaveOutUnknownFields` to false to reject those requests instead.
+  - `POST /api/heads/{head}/holds/try-now` can send a waiting turn while another on the login is sending. Other
+    waiting turns keep retrying after one changes login.
   - A compaction turned away while its head stops no longer leaves its local model slot marked busy until the daemon
     restarts.
   - A retry that joins a compaction still running now receives keepalives while the provider is silent.

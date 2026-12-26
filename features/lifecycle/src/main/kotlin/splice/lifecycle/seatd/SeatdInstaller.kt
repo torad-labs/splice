@@ -13,10 +13,9 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
-private const val SEATD_RETRY = "splice setup --update"
 private const val SEATD_INSTALL_LOCK = ".install.lock"
 
-/** Local availability and verified installation of the required seatd bundle. */
+/** Local availability and verified installation of the optional seatd bundle. */
 public interface SeatdCompanion {
     /** The seatd this machine runs, wherever it came from: the person's own install, or a copy of splice's
      *  (SeatdOnMachine). [installed] is only about this release's own copy. */
@@ -38,7 +37,7 @@ public interface SeatdCompanion {
     public fun hasInstallation(): Boolean
 
     /** Installs the running Splice release's pin. Blocking; the caller owns consent and output. */
-    public fun install(retryCommand: String = SEATD_RETRY): SeatdInstaller.Result
+    public fun install(): SeatdInstaller.Result
 }
 
 /** The one installer, backed by the pin shipped with the running release. */
@@ -100,8 +99,7 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
     override fun hasInstallation(): Boolean = versions(SeatdPlatform()).hasInstallation()
 
     /** Installs only the bundled pin. Call off the request thread, and only after affirmative consent. */
-    override fun install(retryCommand: String): Result =
-        install(SeatdPins.current(), SeatdPlatform(), retryCommand)
+    override fun install(): Result = install(SeatdPins.current(), SeatdPlatform())
 
     internal fun installed(pin: SeatdPin, platform: SeatdPlatform): Location? =
         pin.takeIf { it.reviewed() && platform.key() in it.platforms }?.let {
@@ -120,10 +118,9 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
     internal fun install(
         pin: SeatdPin?,
         platform: SeatdPlatform,
-        retryCommand: String,
         fetch: UpgradeFetch? = null,
     ): Result {
-        val messages = SeatdInstallFailures(retryCommand)
+        val messages = SeatdInstallFailures()
         val reviewed = pin?.takeIf(SeatdPin::reviewed) ?: return messages.unpinned()
         val asset = reviewed.download(platform, env("SPLICE_RELEASE_BASE_URL"))
             ?: return messages.unsupported(platform)

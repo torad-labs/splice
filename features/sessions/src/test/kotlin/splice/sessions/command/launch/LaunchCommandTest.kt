@@ -204,7 +204,7 @@ class LaunchCommandTest {
     }
 
     @Test
-    fun `missing seatd refuses plain, direct and detached launch`(@TempDir tmp: Path) {
+    fun `missing seatd allows plain and direct launches but explains seat flags`(@TempDir tmp: Path) {
         val directCalls = mutableListOf<SeatdInvocation>()
         val rig = createRig(
             tmp,
@@ -217,15 +217,19 @@ class LaunchCommandTest {
             ),
         ) { error("seatd is missing") }
 
-        assertEquals(1, rig.command.run(listOf("claude", "--detach", "--name", "s1")))
-        assertTrue(rig.stderr.single().contains("splice setup --update"))
+        for (flags in listOf(listOf("--detach"), listOf("--name", "s1"), listOf("--brief", "go"))) {
+            assertEquals(1, rig.command.run(listOf("claude") + flags))
+            assertTrue("splice setup --update" in rig.stderr.single())
+            rig.stderr.clear()
+        }
         assertTrue(directCalls.isEmpty())
-
+        assertEquals(0, rig.command.run(listOf("claude", "--model", "gpt-5.6", "-p", "hi")))
+        assertTrue("this terminal only" in rig.stderr.single())
+        assertEquals(listOf("--model", "gpt-5.6", "-p", "hi"), directCalls.single().args)
         rig.stderr.clear()
-        assertEquals(1, rig.command.run(listOf("claude", "--model", "gpt-5.6", "-p", "hi")))
-        assertTrue(rig.stderr.single().contains("splice setup --update"))
-        assertEquals(1, rig.command.run(listOf("claude", "--direct", "-p", "hi")))
-        assertTrue(directCalls.isEmpty())
+        assertEquals(0, rig.command.run(listOf("claude", "--direct", "-p", "hi")))
+        assertTrue(rig.stderr.isEmpty())
+        assertEquals(listOf("-p", "hi"), directCalls.last().args)
     }
 
     @Test

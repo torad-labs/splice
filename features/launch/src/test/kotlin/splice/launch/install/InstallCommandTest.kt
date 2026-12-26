@@ -67,6 +67,44 @@ class InstallCommandTest {
     }
 
     @Test
+    fun `a dangling name is kept in a backup and replaced automatically`(@TempDir home: Path) {
+        withHome(home) {
+            seedTopology(home)
+            val bin = Files.createDirectories(home.resolve(".local/bin"))
+            val gone = home.resolve("old-launcher")
+            Files.createSymbolicLink(bin.resolve("grok"), gone)
+            val command = installCommand()
+            val linked = command.install("--all", noEnv) as InstallResult.Linked
+            assertTrue(linked.left.isEmpty())
+            assertTrue(command.runsShim("grok", noEnv))
+            val backup = Files.newDirectoryStream(bin, "grok.before-splice-*").use { it.single() }
+            assertEquals(gone, Files.readSymbolicLink(backup))
+        }
+    }
+
+    @Test
+    fun `uninstall restores the native program unless told to keep the wrap`(@TempDir home: Path) {
+        withHome(home) {
+            seedTopology(home)
+            val bin = Files.createDirectories(home.resolve(".local/bin"))
+            val binary = Files.writeString(home.resolve("real-claude"), "#!/bin/sh\n")
+            binary.toFile().setExecutable(true)
+            val cmd = Files.createSymbolicLink(bin.resolve("claude"), binary)
+            val wrap = ClaudeOffSplice(noEnv, stdout)
+            val command = installCommand()
+            command.install("--all", noEnv)
+            val shim = home.resolve(".local/share/splice/splice-launch")
+            Files.delete(cmd)
+            Files.createSymbolicLink(cmd, shim)
+            assertEquals(0, wrap.run("use", listOf(binary.toString())))
+            assertTrue(command.uninstall(null, noEnv, keepClaude = true))
+            assertEquals(shim, Files.readSymbolicLink(cmd))
+            assertTrue(command.uninstall(null, noEnv))
+            assertEquals(binary, Files.readSymbolicLink(cmd))
+        }
+    }
+
+    @Test
     fun `install links each head command to the shared shim`(@TempDir home: Path) {
         withHome(home) {
             seedTopology(home)
@@ -92,33 +130,38 @@ class InstallCommandTest {
     }
 
     @Test
-    fun `install is idempotent and fails loudly rather than clobber a real file`(@TempDir home: Path) {
+    fun `install keeps a real file unless its name is given to replace`(@TempDir home: Path) {
         withHome(home) {
             seedTopology(home)
             installCommand().install("claudex", env = noEnv)
             installCommand().install("claudex", env = noEnv) // re-run: replaces the symlink, no error
             assertTrue(home.resolve(".local/bin/claudex").isSymbolicLink())
-            // A real file makes the whole install fail so install.sh cannot print false success.
             val bin = home.resolve(".local").resolve("bin")
             bin.resolve("grok").writeString("real file")
-            assertTrue(installCommand().install("grok", env = noEnv) is InstallResult.Refused)
+            val linked = installCommand().install("grok", env = noEnv) as InstallResult.Linked
+            assertEquals("grok", linked.left.single().command)
             assertFalse(bin.resolve("grok").isSymbolicLink())
             assertEquals("real file", Files.readString(bin.resolve("grok")))
+            installCommand().install("grok", noEnv, setOf("grok"))
+            assertTrue(bin.resolve("grok").isSymbolicLink())
+            val saved = Files.newDirectoryStream(bin, "grok.before-splice-*").use { it.single() }
+            assertEquals("real file", Files.readString(saved))
         }
     }
 
     @Test
-    fun `install preflights every link before changing any command`(@TempDir home: Path) {
+    fun `install links free names before asking about a real file`(@TempDir home: Path) {
         withHome(home) {
             seedTopology(home)
             val bin = home.resolve(".local").resolve("bin")
             Files.createDirectories(bin)
             bin.resolve("grok").writeString("real file")
 
-            assertTrue(installCommand().install("--all", env = noEnv) is InstallResult.Refused)
-
-            assertFalse(Files.exists(bin.resolve("claudex"), NOFOLLOW_LINKS))
-            assertFalse(Files.exists(bin.resolve("splice"), NOFOLLOW_LINKS))
+            val command = installCommand()
+            val linked = command.install("--all", noEnv) as InstallResult.Linked
+            assertFalse(command.settle(linked, noEnv) { _, default -> default })
+            assertTrue(Files.exists(bin.resolve("claudex"), NOFOLLOW_LINKS))
+            assertTrue(Files.exists(bin.resolve("splice"), NOFOLLOW_LINKS))
             assertEquals("real file", Files.readString(bin.resolve("grok")))
         }
     }
@@ -309,7 +352,7 @@ class InstallLinkerClaimTest {
             ExclusiveSymlinkClaim(l, target)
         }
         val linker = InstallLinker(stdout, claim = interleaving)
-        assertTrue(linker.installSelf(noEnv) is InstallResult.Refused)
+        assertTrue(linker.link("splice", noEnv) is CommandLink.Failed)
         assertEquals(foreign, Files.readString(link), "the foreign wrapper must survive the lost claim")
         assertFalse(link.isSymbolicLink(), "the name must not have been retargeted")
     }
@@ -325,8 +368,8 @@ class InstallLinkerClaimTest {
         Files.createDirectories(foreign.parent)
         foreign.writeString("#!/bin/sh\n")
         Files.createSymbolicLink(bin.resolve("splice"), foreign)
-        val refused = refusal(InstallLinker(stdout).installSelf(noEnv))
-        assertTrue(refused.contains("foreign symlink"), refused)
+        val refused = (InstallLinker(stdout).link("splice", noEnv) as CommandLink.Taken).reason
+        assertTrue(refused.contains("not splice"), refused)
         assertFalse('—' in refused, refused)
         assertEquals(foreign, bin.resolve("splice").readSymbolicLink())
     }
@@ -339,7 +382,8 @@ class InstallLinkerClaimTest {
         val bin = home.resolve(".local").resolve("bin")
         Files.createDirectories(bin)
         val failing = WrapperClaim { _, _ -> throw java.io.IOException("disk full") }
-        val refused = refusal(InstallLinker(stdout, claim = failing).installSelf(noEnv))
+        val failed = InstallLinker(stdout, claim = failing).link("splice", noEnv)
+        val refused = (failed as CommandLink.Failed).reason
         // V4-220: the console's add shows an install refusal verbatim (saved.wrapper.error): no em-dash.
         assertFalse('—' in refused, refused)
         assertFalse(Files.exists(bin.resolve("splice"), NOFOLLOW_LINKS))
@@ -366,7 +410,7 @@ class InstallShimPresenceTest {
         val restored = java.nio.file.attribute.PosixFilePermissions.fromString("rwx------")
         Files.setPosixFilePermissions(share, denied)
         val failure = try {
-            refusal(InstallLinker(stdout).installSelf(layoutEnv(tmp)))
+            refusal(InstallLinker(stdout).install(null, layoutEnv(tmp)))
         } finally {
             Files.setPosixFilePermissions(share, restored)
         }
@@ -376,7 +420,7 @@ class InstallShimPresenceTest {
 
     @Test
     fun `a genuinely missing shim keeps the install-sh remedy`(@TempDir tmp: java.nio.file.Path) {
-        val failure = refusal(InstallLinker(stdout).installSelf(layoutEnv(tmp)))
+        val failure = refusal(InstallLinker(stdout).install(null, layoutEnv(tmp)))
         assertTrue(failure.contains("run install.sh"), failure)
     }
 
@@ -387,7 +431,7 @@ class InstallShimPresenceTest {
     fun `a dangling shim names the dangling state and the reinstall remedy`(@TempDir tmp: java.nio.file.Path) {
         val share = Files.createDirectories(tmp.resolve("share"))
         Files.createSymbolicLink(share.resolve("splice-launch"), share.resolve("gone-target"))
-        val failure = refusal(InstallLinker(stdout).installSelf(layoutEnv(tmp)))
+        val failure = refusal(InstallLinker(stdout).install(null, layoutEnv(tmp)))
         assertTrue(failure.contains("dangling"), failure)
         assertTrue(failure.contains("install.sh"), failure)
         assertFalse('—' in failure, failure)
@@ -453,30 +497,24 @@ class UninstallUnreadableTopologyTest {
     }
 
     @Test
-    fun `corrupt topology refuses --all loudly instead of exit 0`(@TempDir home: Path) {
+    fun `uninstall finds owned links with corrupt topology`(@TempDir home: Path) {
         withHome(home) {
             seedInstalled(home)
             home.resolve(".config/splice/splice.toml").writeString("[heads.claudex\nnot toml at all")
-            val (ok, _, err) = capture { installCommand().uninstall("--all", env = noEnv) }
-            assertFalse(ok, "an unreadable topology must fail --all, not exit 0")
-            assertTrue(err.contains("unreadable"), "the failure must name the problem; stderr=$err")
-            assertTrue(err.contains("splice.toml"), "the failure must name the file; stderr=$err")
-            assertTrue(
-                home.resolve(".local/bin/claudex").isSymbolicLink(),
-                "no half-removal on a refused --all: retry after the fix removes everything",
-            )
+            assertTrue(installCommand().uninstall("--all", env = noEnv))
+            assertFalse(home.resolve(".local/bin/claudex").isSymbolicLink())
         }
     }
 
     @Test
-    fun `absent topology removes the self-link and says so`(@TempDir home: Path) {
+    fun `absent topology removes every owned link`(@TempDir home: Path) {
         withHome(home) {
             seedInstalled(home)
             Files.delete(home.resolve(".config/splice/splice.toml"))
-            val (ok, out, _) = capture { installCommand().uninstall("--all", env = noEnv) }
+            val (ok, _, _) = capture { installCommand().uninstall("--all", env = noEnv) }
             assertTrue(ok, "a fresh box with no config is not a failure")
             assertFalse(Files.exists(home.resolve(".local/bin/splice"), NOFOLLOW_LINKS))
-            assertTrue(out.contains("no config"), "the partial removal must be SAID; stdout=$out")
+            assertFalse(home.resolve(".local/bin/claudex").isSymbolicLink())
         }
     }
 }
@@ -533,7 +571,8 @@ class InstallContainmentTest {
     fun `a relative escape in a wrapper command is refused, creating nothing`(@TempDir home: Path) {
         withHome(home) {
             seedWithCommand(home, "../escaped")
-            assertTrue(installCommand().install("--all", env = noEnv) is InstallResult.Refused)
+            installCommand().install("--all", env = noEnv)
+            assertTrue(home.resolve(".local/bin/splice").isSymbolicLink())
             // The assertion is the filesystem, not the exception: bin's PARENT is where ../escaped
             // lands, and before DR-169 a symlink appeared there.
             val outside = home.resolve(".local").resolve("escaped")
@@ -546,7 +585,8 @@ class InstallContainmentTest {
         withHome(home) {
             val target = home.resolve("absolute-escape")
             seedWithCommand(home, target.toString())
-            assertTrue(installCommand().install("--all", env = noEnv) is InstallResult.Refused)
+            installCommand().install("--all", env = noEnv)
+            assertTrue(home.resolve(".local/bin/splice").isSymbolicLink())
             // bin.resolve(absolute) discards bin altogether, so this one never went near it.
             assertFalse(Files.exists(target, NOFOLLOW_LINKS), "an absolute command must not be claimed")
         }

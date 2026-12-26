@@ -100,7 +100,7 @@ class DoctorFixRouteTest {
     }
 
     @Test
-    fun `a refused install is a 409 with the verb's own sentence, and the rows that asked stay`() = runBlocking<Unit> {
+    fun `install all relinks free names without replacing a foreign file`() = runBlocking<Unit> {
         val tree = tree("refused", "claude-fixme", "claude-foreign")
         Files.writeString(tree.resolve("bin").resolve("claude-foreign"), "#!/bin/sh\n# the operator's own\n")
         control.fixture.doctorFixes = fixes(tree)
@@ -108,15 +108,26 @@ class DoctorFixRouteTest {
         val response = post(FIX_PATH)
         val body = response.bodyAsText()
 
-        assertEquals(HttpStatusCode.Conflict, response.status, body)
-        val answer = json.parseToJsonElement(body).jsonObject
-        val error = answer.getValue("error").jsonPrimitive.content
-        assertTrue(error.endsWith("claude-foreign exists and is not a symlink"), error)
-        // `splice` itself: install refused before linking it. Nov 30, 2026: rewritten from two rows, the second being
-        // claude-fixme's, a head launcher doctor no longer checks.
-        assertEquals(listOf("installation/wrapper"), rowsCalling(answer), body)
+        assertEquals(HttpStatusCode.OK, response.status, body)
+        assertTrue(Files.isSymbolicLink(tree.resolve("bin/splice")))
+        assertTrue(Files.isSymbolicLink(tree.resolve("bin/claude-fixme")))
         val foreign = Files.readString(tree.resolve("bin").resolve("claude-foreign"))
         assertEquals("#!/bin/sh\n# the operator's own\n", foreign, "a refused install replaces nothing")
+    }
+
+    @Test
+    fun `replace splice preserves a foreign command that install all leaves untouched`() = runBlocking<Unit> {
+        val tree = tree("replace", "claude-fixme")
+        val bin = tree.resolve("bin")
+        val file = Files.writeString(bin.resolve("splice"), "other command")
+        control.fixture.doctorFixes = fixes(tree)
+        post(FIX_PATH)
+        assertEquals("other command", Files.readString(file))
+        val response = post("/api/doctor/fix/replace_splice")
+        assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+        assertTrue(Files.isSymbolicLink(file))
+        val backup = Files.newDirectoryStream(bin, "splice.before-splice-*").use { it.single() }
+        assertEquals("other command", Files.readString(backup))
     }
 
     @Test
@@ -125,7 +136,7 @@ class DoctorFixRouteTest {
         val response = post("/api/doctor/fix/path")
         assertEquals(HttpStatusCode.NotFound, response.status)
         val error = json.parseToJsonElement(response.bodyAsText()).jsonObject.getValue("error").jsonPrimitive.content
-        assertEquals("no doctor fix by that name; this daemon runs install_all", error)
+        assertEquals("no doctor fix by that name; this daemon runs install_all, replace_splice", error)
     }
 
     @Test

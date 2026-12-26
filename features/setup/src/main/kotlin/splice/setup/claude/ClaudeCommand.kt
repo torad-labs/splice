@@ -16,12 +16,13 @@ package splice.setup.claude
 
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.launch.install.ClaudeOffSplice
 import splice.setup.DaemonUp
 import splice.setup.desktop.DoorClient
 import splice.setup.desktop.DoorVerbs
 
 public const val CLAUDE_USAGE: String = "[--json] | door [--model <selector>] | retire <command|key>... | " +
-    "retire --all | restore <command|key>... | restore --all | check [--json]"
+    "use [<path>] | unwrap [<path>] | retire --all | restore <command|key>... | restore --all | check [--json]"
 
 internal class ClaudeCommand(
     env: EnvReader,
@@ -29,6 +30,7 @@ internal class ClaudeCommand(
     err: TerminalOutput,
     daemon: DaemonUp,
 ) {
+    private val program = ClaudeOffSplice(env, out)
     private val client = DoorClient("claude", env, err, daemon)
     private val verbs = DoorVerbs(
         client,
@@ -45,6 +47,7 @@ internal class ClaudeCommand(
     private val check = ClaudeCheck(client, env, out)
 
     fun run(args: List<String>): Int = when (args.firstOrNull()) {
+        "use", "unwrap" -> program.run(args.first(), args.drop(1))
         RETIRE, RESTORE -> retire.run(args.first(), args.drop(1))
         CHECK_VERB -> check.run(args.drop(1))
         else -> verbs.run(args)

@@ -13,9 +13,9 @@ package splice.launch.recipe
 
 import splice.client.ClaudeArgv
 import splice.client.ClaudeOptions
+import splice.client.GlobalSettings
 import splice.client.desktop.DoorOverlayMerge
 import splice.client.desktop.GATEWAY_BASE_URL
-import splice.client.wrap.ClaudeToRun
 import splice.client.wrap.WrapStateRead
 import splice.client.wrap.WrappedHead
 import splice.core.client.NO_HOLD_HEADER
@@ -60,9 +60,10 @@ internal class DoorRecipe(
         caller: LaunchCaller,
         headDirs: List<Path>,
     ): LaunchOutcome {
-        val chosen = wrapState.claude()
-        if (chosen is ClaudeToRun.Refused) return LaunchOutcome.Refused(chosen.reason)
-        // custom-provider (cp-overlay): the person's own --settings are merged into the one overlay, never a second one.
+        val program = when (val chosen = caller.ambient.choices.choose(wrapState, claudeBinary)) {
+            is Program.Failed -> return chosen.refusal
+            is Program.Ready -> chosen
+        }
         val noHold = caller.ambient.noHold == true
         val options = ClaudeArgv.options(extraArgs)
         val held = held(door, options.namesModel, caller.ambient)
@@ -72,7 +73,7 @@ internal class DoorRecipe(
             is DoorOverlayMerge.Merged.Refused -> LaunchOutcome.Refused(merged.reason)
             is DoorOverlayMerge.Merged.Ready -> try {
                 val settingsArg = settingsArg(merged, caller.launch)
-                val claude = (chosen as? ClaudeToRun.Wrapped)?.path ?: claudeBinary
+                val claude = program.file
                 val servers = mcp.servers(door, caller, config, claude, merged.args)
                 val own = LaunchMarker.settingsArgs(settingsArg) + servers.args
                 val argv = arguments(claude, dangerouslySkipPermissions, own, plugin, merged.args)
@@ -88,7 +89,9 @@ internal class DoorRecipe(
                 val cleared = held.filterValues(String::isEmpty).keys
                 val env = door.env - cleared + held.filterValues(String::isNotEmpty) + headers
                 val unset = door.unset + config + cleared
-                val warning = launchWarning(listOf(servers.warning, door.notice), dangerouslySkipPermissions)
+                val settings = GlobalSettings(wrap.ownHome().configDir.parent).problem()
+                val notices = listOf(servers.warning, door.notice, program.notice, settings)
+                val warning = launchWarning(notices, dangerouslySkipPermissions)
                 val launch = LaunchEnvironment(env, (unset - env.keys).distinct())
                 LaunchOutcome.Ready(launch.recipe(argv, warning, caller, plugins.launchNotices))
             } catch (e: IOException) {

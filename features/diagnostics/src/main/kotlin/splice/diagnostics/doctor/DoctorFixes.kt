@@ -8,10 +8,7 @@
 // sentence. Both carry the report of that one run, so the console shows the state it would read on
 // its next poll.
 //
-// Only DoctorFix's members run here, and each is a CLI verb that is safe unattended: `install --all`
-// creates or relinks splice's own wrapper symlinks and refuses (InstallResult.Refused) rather than replacing
-// a foreign file. The PATH row, a foreign file, access problems and the shim stay text: their remedy
-// is an rc edit, a move or a reinstall that only the operator can make.
+// install_all never replaces a working foreign file. replace_splice moves only splice aside, with a backup.
 package splice.diagnostics.doctor
 
 import splice.core.terminal.TerminalOutput
@@ -45,6 +42,9 @@ public class DoctorFixes(private val doctor: DoctorCommand, private val env: Env
      *  GET /api/doctor does. */
     public fun run(fix: DoctorFix, answers: DaemonAnswers): DoctorFixOutcome {
         val (verb, ran) = when (fix) {
+            DoctorFix.REPLACE_SPLICE -> "splice install --replace splice" to Cancellables.runCatchingCleanup {
+                install.install(INSTALL_ALL_ARG, env, setOf("splice"))
+            }
             DoctorFix.INSTALL_ALL ->
                 FIX_RELINK to Cancellables.runCatchingCleanup { install.install(INSTALL_ALL_ARG, env) }
         }

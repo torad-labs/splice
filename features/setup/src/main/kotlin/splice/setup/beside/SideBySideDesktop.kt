@@ -20,6 +20,7 @@ import splice.desktop.DOOR_PATH
 import splice.desktop.REMOTE_DOOR_PATH
 import splice.desktop.record.DesktopKey
 import splice.desktop.record.DesktopRecords
+import splice.desktop.seatd.SeatdAdvice
 import splice.desktop.setup.AppLauncherInstall
 import splice.desktop.setup.AppLauncherRefresh
 import splice.desktop.setup.CLAUDE_SPLICE_DESKTOP_ENV
@@ -37,6 +38,7 @@ import splice.desktop.setup.SIDE_BY_SIDE_DIR_NAME
 import splice.desktop.setup.SIDE_BY_SIDE_WM_CLASS
 import splice.desktop.setup.SideBySideLaunchers
 import splice.setup.DaemonUp
+import splice.storage.install.SeatdOnMachine
 import splice.topology.TopologyStatePaths
 import java.nio.file.Files
 import java.nio.file.Path
@@ -126,7 +128,7 @@ internal class SideBySideDesktop(
             )
             return 1
         }
-        if (!ui.ensureSeatdBeforeLaunch(env, out)) return 1
+        if (SeatdOnMachine(env).find() == null) out.line("splice: ${SeatdAdvice.CODE_TAB}.")
         val port = local.controlPort()
         return when (val resolved = resolveDesktopBinary()) {
             is BinaryResolution.Stop -> resolved.exitCode

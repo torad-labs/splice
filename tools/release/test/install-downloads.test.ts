@@ -68,9 +68,9 @@ case "$*" in
   *" shim-version") echo shim-test ;;
   *" version") echo "splice 9.9.9" ;;
   *" install --all") mkdir -p "$SPLICE_BIN_DIR" && ln -sfn "$SPLICE_JAR" "$SPLICE_BIN_DIR/splice" ;;
-  *" require-seatd")
+  *" install-seatd")
     [ ! -e "$SPLICE_BIN_DIR/splice" ] || exit 1
-    echo "Verifying required seatd"
+    echo "Verifying seatd"
     if [ -n "$FAKE_SEATD_EXIT" ]; then exit "$FAKE_SEATD_EXIT"; fi ;;
   *) : ;;
 esac
@@ -110,19 +110,24 @@ function installEnv(box: ReturnType<typeof makeSandbox>, assets: string, curlLog
   };
 }
 
-describe("install.sh requires seatd before activating Splice", () => {
+describe("install.sh settles seatd before activating Splice", () => {
   test("piped installation verifies the runtime without waiting for input", () => {
     const run = install({});
     expect(run.ok, run.output).toBe(true);
-    expect(run.output).toContain("Verifying required seatd");
+    expect(run.output).toContain("Verifying seatd");
     expect(run.output).not.toContain("Install seatd-pipe?");
   });
 
   test("failure to install the runtime prevents publication", () => {
     const run = install({ FAKE_SEATD_EXIT: "1" });
     expect(run.ok, run.output).toBe(false);
-    expect(run.output).toContain("required seatd runtime unavailable");
+    expect(run.output).toContain("nothing was installed");
     expect(run.output).not.toContain("splice: installed 9.9.9");
+  });
+
+  test("a pinned jar without the seatd verb still installs", () => {
+    const run = install({ FAKE_SEATD_EXIT: "2" });
+    expect(run.ok, run.output).toBe(true);
   });
 
   test("a script piped into bash verifies seatd even with terminal output", async () => {
@@ -138,7 +143,7 @@ describe("install.sh requires seatd before activating Splice", () => {
     try {
       expect(await proc.exited, output).toBe(0);
       expect(output).not.toContain("Install seatd-pipe?");
-      expect(output).toContain("Verifying required seatd");
+      expect(output).toContain("Verifying seatd");
       expect(readFileSync(curlLog, "utf8")).not.toContain("/seatd-pipe-");
     } finally {
       proc.terminal?.close();

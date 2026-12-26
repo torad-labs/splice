@@ -1,116 +1,113 @@
 package splice.setup.wizard
 
+import splice.core.terminal.ANSWER_NEEDED_EXIT
+import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.desktop.seatd.SeatdAdvice
 import splice.desktop.seatd.SeatdChoice
 import splice.desktop.seatd.SeatdConsent
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
-import splice.setup.capability.SeatdRefresh
+import splice.terminal.Choice
+import splice.terminal.ChoicePrompt
 
-/** The companion question is separate from confirming the setup plan. Only applying a plan records the answer. */
-internal class SetupSeatd(
-    private val prompts: SetupPrompts,
-    private val env: EnvReader,
-    private val installer: SeatdCompanion,
-) {
-    private val recovery = prompts.recovery()
+internal enum class SeatdStep { SETUP, UPDATE, INSTALLER, AFTERCARE }
 
-    /** Nothing is left to install: this release's copy is here, or the person runs a seatd of their own, which is
-     *  theirs to keep. An older copy of splice's is neither, so it is still asked about. */
-    fun installed(): Boolean = installer.ready()
-
-    /** This release's own copy is here and launches. */
-    fun pinned(): Boolean = installer.installed() != null
-
-    fun offer(defaultYes: Boolean = false): SeatdChoice? {
-        if (!prompts.hasConsole() || installed()) return null
-        prompts.frame.step(SeatdAdvice.about)
-        prompts.frame.step(SeatdAdvice.WITHOUT)
-        val yes = prompts.frame.confirm(SeatdAdvice.SEATD_INSTALL_QUESTION, defaultYes)
-        return if (yes) SeatdChoice.OPTED_IN else SeatdChoice.DECLINED
-    }
-
-    fun summary(choice: SeatdChoice?): List<String> = when (choice) {
-        SeatdChoice.OPTED_IN -> listOf("Install the required seatd runtime")
-        SeatdChoice.DECLINED -> listOf("Cancel setup because seatd is required")
-        null -> emptyList()
-    }
-
-    /** What `splice setup --update`'s companion step came to. */
-    enum class UpdateOutcome(val offer: SetupOffer, val open: Int = 0) {
-        NOTHING(SetupOffer.NOTHING),
-        DECLINED(SetupOffer.DECLINED),
-        DONE(SetupOffer.DONE),
-        FAILED(SetupOffer.DECLINED, open = 1),
-    }
-
-    /** The consented install brought to this release's pin (SeatdRefresh): null when there was nothing to do, true when
-     *  the pin is in place, false when it failed, which the lines said, with the old install untouched. */
-    fun refresh(): Boolean? {
-        val result = SeatdRefresh(env, installer).run() ?: return null
-        SeatdAdvice.lines(result).forEach(prompts.frame::step)
-        return result !is SeatdInstaller.Result.Failed
-    }
-
-    fun update(): UpdateOutcome {
-        val refreshed = when {
-            installer.onMachine()?.ours == false -> UpdateOutcome.NOTHING
-            pinned() || installer.hasInstallation() ->
-                refresh()?.let { if (it) UpdateOutcome.DONE else UpdateOutcome.FAILED }
-            else -> null
-        }
-        return refreshed ?: offerAndApply()
-    }
-
-    private fun offerAndApply(): UpdateOutcome {
-        val choice = offer() ?: return UpdateOutcome.NOTHING
-        val applied = apply(choice)
-        return when {
-            choice != SeatdChoice.OPTED_IN -> UpdateOutcome.DECLINED
-            applied -> UpdateOutcome.DONE
-            else -> UpdateOutcome.FAILED
-        }
-    }
-
-    enum class Result { READY, CANCELLED }
-
-    fun apply(choice: SeatdChoice?): Boolean = prepare(choice) == Result.READY
-
-    fun prepare(choice: SeatdChoice?): Result {
-        if (installed()) return Result.READY
-        if (choice == null) {
-            prompts.frame.step(SeatdAdvice.WITHOUT)
-            return Result.CANCELLED
-        }
-        SeatdConsent(env).save(choice)?.let(prompts.frame::step)
-        if (choice == SeatdChoice.DECLINED) {
-            prompts.frame.step(SeatdAdvice.WITHOUT)
-            return Result.CANCELLED
-        }
-        return installWithRecovery()
-    }
-
-    private fun installWithRecovery(): Result {
-        val frame = prompts.frame
-        while (true) {
-            val result = installer.install(SeatdAdvice.SETUP)
-            SeatdAdvice.lines(result).forEach(frame::step)
-            if (result !is SeatdInstaller.Result.Failed) return Result.READY
-            val picked = recovery.choose(
-                "seatd install failed. How would you like to continue?",
-                SEATD_SETUP_RECOVERY,
-                defaultIndex = 0,
-            )
-            when (picked) {
-                0 -> continue
-                else -> return Result.CANCELLED
-            }
-        }
-    }
+internal enum class SeatdSetupAnswer(val summary: String) {
+    INSTALL("Install seatd"),
+    WITHOUT("Go on without seatd"),
+    STOP("Stop"),
 }
 
-private val SEATD_SETUP_RECOVERY = listOf(
-    RecoveryOption("Retry download"),
-    RecoveryOption("Cancel"),
-)
+/** One decision for the installer, setup and Desktop. Asking never writes; a wizard can still cancel the plan. */
+internal class SetupSeatd(
+    env: EnvReader,
+    private val installer: SeatdCompanion,
+    private val out: TerminalOutput,
+    private val menu: ChoicePrompt,
+    terminal: Boolean,
+) {
+    private val attended = terminal && env("SPLICE_NONINTERACTIVE") != "1"
+    private val option = env("SPLICE_SEATD")
+    private val consent = SeatdConsent(env)
+    var failureExit: Int = 1
+        private set
+
+    /** Null means no action. The installer includes seatd by default. An upgrade only offers it to a person who
+     *  has not decided yet; aftercare handles refreshing an existing installation. */
+    fun answer(mode: SeatdStep = SeatdStep.SETUP): SeatdSetupAnswer? {
+        if (option != null && option !in listOf("yes", "no")) {
+            out.line("SPLICE_SEATD must be yes or no.")
+            return SeatdSetupAnswer.STOP
+        }
+        if (installer.onMachine()?.ours == false || installer.current()) return null
+        val saved = consent.choice()
+        if (mode == SeatdStep.AFTERCARE && skipOffer(saved)) return null
+        return choose(saved, mode)
+    }
+
+    private fun skipOffer(saved: SeatdChoice?) = !attended || saved != null
+
+    private fun choose(saved: SeatdChoice?, mode: SeatdStep): SeatdSetupAnswer? {
+        return when (option) {
+            "yes" -> SeatdSetupAnswer.INSTALL
+            "no" -> SeatdSetupAnswer.WITHOUT
+            else -> remembered(saved, mode) ?: offered(mode)
+        }
+    }
+
+    private fun offered(mode: SeatdStep) =
+        if (mode == SeatdStep.INSTALLER || !attended) SeatdSetupAnswer.INSTALL else ask()
+
+    private fun remembered(saved: SeatdChoice?, mode: SeatdStep): SeatdSetupAnswer? = when (saved) {
+        SeatdChoice.OPTED_IN -> SeatdSetupAnswer.INSTALL
+        SeatdChoice.DECLINED -> if (mode == SeatdStep.UPDATE && attended) null else SeatdSetupAnswer.WITHOUT
+        null -> null
+    }
+
+    private fun ask(retry: Boolean = false): SeatdSetupAnswer {
+        if (!retry) out.line(SeatdAdvice.about)
+        out.line(SeatdAdvice.WITHOUT)
+        val title = if (retry) "How would you like to go on?" else "Install seatd?"
+        val choices = listOf(
+            Choice(if (retry) "Try again" else SeatdSetupAnswer.INSTALL.summary),
+            Choice(SeatdSetupAnswer.WITHOUT.summary),
+            Choice(SeatdSetupAnswer.STOP.summary),
+        )
+        return menu.choose(title, choices)?.let { SeatdSetupAnswer.entries[it] } ?: SeatdSetupAnswer.STOP
+    }
+
+    fun apply(answer: SeatdSetupAnswer?): Boolean {
+        var choice = answer
+        while (choice == SeatdSetupAnswer.INSTALL) {
+            val result = installer.install()
+            SeatdAdvice.lines(result).forEach(out::line)
+            if (result !is SeatdInstaller.Result.Failed) {
+                consent.save(SeatdChoice.OPTED_IN)?.let(out::line)
+                return true
+            }
+            if (installer.onMachine() != null) {
+                out.line("The existing seatd is still installed. Run splice setup --update to try again.")
+                return true
+            }
+            if (!attended) {
+                out.line("To go on without seatd, set SPLICE_SEATD=no and run this again. ${SeatdAdvice.WITHOUT}")
+                failureExit = ANSWER_NEEDED_EXIT
+                return false
+            }
+            choice = ask(retry = true)
+        }
+        if (choice == SeatdSetupAnswer.WITHOUT) without()
+        return choice != SeatdSetupAnswer.STOP
+    }
+
+    private fun without() {
+        if (consent.choice() == SeatdChoice.DECLINED) {
+            out.line("Skipping the seatd download: you said no earlier (${consent.file}).")
+        } else {
+            consent.save(SeatdChoice.DECLINED)?.let(out::line)
+        }
+        if (installer.onMachine() == null) out.line(SeatdAdvice.WITHOUT)
+        out.line(SeatdAdvice.TO_ADD)
+    }
+}

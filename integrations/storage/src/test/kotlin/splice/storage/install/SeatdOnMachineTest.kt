@@ -37,20 +37,9 @@ class SeatdOnMachineTest(@param:TempDir private val tmp: Path) {
 
     @Test
     fun `probing absent home and share paths leaves no handled failure`() {
-        val absentHome = Path.of("/nonexistent-splice-test-home")
-        val absentShare = Path.of("/nonexistent-splice-test-share")
-        val probeEnv = EnvReader { key ->
-            when (key) {
-                "HOME" -> absentHome.toString()
-                "SPLICE_SHARE_DIR" -> absentShare.toString()
-                "SPLICE_BIN_DIR" -> absentHome.resolve(".local/bin").toString()
-                "PATH" -> "/usr/bin"
-                else -> null
-            }
-        }
         val before = HandledFailures.totalCount()
 
-        assertNull(SeatdOnMachine(probeEnv).find())
+        assertNull(SeatdOnMachine(env).find())
         assertEquals(before, HandledFailures.totalCount())
     }
 

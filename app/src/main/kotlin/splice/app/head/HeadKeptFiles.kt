@@ -6,7 +6,7 @@
 // compaction answer goes at its head's start or at that head's next save, whichever comes first;
 // code-mode state goes at the first start with code mode off or the head gone from splice.toml; trace
 // days go at the first start with trace off or the head gone; a head's own state dir, `heads/<key>/`
-// (V4-334), goes at the first start with the head gone.
+// (V4-334), goes at the first start with the head gone. 0.8.0: none of it goes while a part of splice.toml is off.
 //
 // W3-Cleanup: Code Mode store removal routes through CodeModeClosedStore.removeClosedStore, which
 // verifies the store is neither open in-process nor held by a retiring daemon's OS lock before
@@ -44,6 +44,9 @@ internal class HeadKeptFiles(
     private val statePaths: StatePaths,
     private val log: LogSink,
     private val liveCodeMode: CodeModeLiveStores = NoLiveCodeModeStores(),
+    /** True while a part of splice.toml is off: a name missing from the topology, or a switch that reads off, may only
+     *  be the mistake, so nothing a head keeps is deleted. An expired answer still goes: its own clock says so. */
+    private val keeps: Boolean = false,
 ) {
 
     /** At [key]'s start: its expired compaction answers go, its code-mode state goes unless [codeMode]
@@ -58,13 +61,13 @@ internal class HeadKeptFiles(
     /** Sweep only the shared accounting/code-mode files of [key], leaving trace stores to each route's own key. */
     fun booksAtStart(key: String, codeMode: Boolean) {
         FileCompactionRecordings(statePaths.compactionRecordingsDir(key), log).sweep()
-        if (!codeMode) dropCodeMode(key, "code mode is off")
+        if (!codeMode && !keeps) dropCodeMode(key, "code mode is off")
     }
 
     fun traceAtStart(key: String, trace: Boolean, traceWritten: String?) {
         val unread = traceWritten != null && BoolKnobWords.of(traceWritten) == null
         when {
-            trace -> Unit
+            trace || keeps -> Unit
             unread -> log("[$key] trace days kept: its trace value '$traceWritten' is not true or false\n")
             else -> dropTrace(key, "trace is off")
         }
@@ -78,6 +81,10 @@ internal class HeadKeptFiles(
 
     /** At the daemon's start: every kept file of a head that is not in [heads]. */
     fun ofRemovedHeads(heads: Set<String>, traceKeys: Set<String> = heads): Set<String> {
+        if (keeps) {
+            log("[kept-files] nothing of a removed head was deleted, because a part of splice.toml is off\n")
+            return listed(statePaths.traceDir) { DayFileStores(it).owners(traceKeys) }.intersect(traceKeys)
+        }
         listed(statePaths.compactionsDir) { DirectoryEntries.of(it) }
             .filter { it.fileName.toString() !in heads }
             .forEach { dir -> FileCompactionRecordings(dir, log).purge() }

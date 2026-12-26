@@ -58,9 +58,13 @@ internal class DoctorInstallProbes(private val probes: DoctorProbes, private val
         // `claude-splice` is the side-by-side launcher `splice setup` links onto the shim; no head names it.
         val claimed = heads.toSet() + extraTopologyCommands + commands + CLAUDE_SPLICE_COMMAND +
             listOfNotNull(probes.wrappedCommand())
-        val orphans = if (topology == null) emptyList() else path.orphanWrappers(paths.binDir, shim, claimed)
+        val orphans = if (topology == null || topology.off.isNotEmpty()) {
+            emptyList()
+        } else {
+            path.orphanWrappers(paths.binDir, shim, claimed)
+        }
         return listOf(jarCheck(), shimCheck(shim, envReader)) +
-            commands.map { path.wrapperCheck(paths.binDir.resolve(it), it) } +
+            commands.map { path.wrapperCheck(paths.binDir.resolve(it), it, shim) } +
             orphans +
             path.check(paths.binDir, envReader)
     }

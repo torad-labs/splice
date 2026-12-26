@@ -18,7 +18,9 @@ public class CallerPath(raw: String) {
         .filter(Path::isAbsolute)
 
     /** The `claude` the shell runs: the first executable file named `claude` in a folder on PATH. */
-    public fun claude(): Path? = folders.map { it.resolve(CLAUDE_COMMAND) }.firstOrNull(::runnable)
+    public fun claude(): Path? = claudes().firstOrNull()
+
+    public fun claudes(): List<Path> = folders.map { it.resolve(CLAUDE_COMMAND) }.filter(::runnable)
 
     /** Why the shell would not run [cmd] once it is splice's: another `claude` in a folder PATH reads first, or
      *  [cmd]'s folder not on PATH at all, with what to change. Null when the shell runs [cmd]. */

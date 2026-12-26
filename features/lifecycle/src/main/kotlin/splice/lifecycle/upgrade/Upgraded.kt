@@ -7,7 +7,7 @@ package splice.lifecycle.upgrade
 internal sealed class Upgraded<out T> {
     class Ok<out T>(val value: T) : Upgraded<T>()
 
-    class Refused(val reason: String) : Upgraded<Nothing>()
+    class Refused(val reason: String, val choice: UpgradeOption? = null) : Upgraded<Nothing>()
 
     /** Runs [next] on the value, or passes the refusal on untouched. */
     inline fun <R> then(next: (T) -> Upgraded<R>): Upgraded<R> = when (this) {

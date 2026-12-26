@@ -6,12 +6,10 @@ package splice.diagnostics.doctor
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import splice.core.prompt.SystemPromptMode
 import splice.core.topology.HeadConfig
 import splice.core.topology.Topology
-import splice.core.util.SafeFailureText
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -166,7 +164,7 @@ class DoctorConfigChecksTest {
     }
 
     @Test
-    fun `invalid tier declarations give doctor a safe named configuration failure`(@TempDir tmp: Path) {
+    fun `invalid tier declarations take the command off and give doctor a red row named after it`(@TempDir tmp: Path) {
         val invalid = listOf(
             """model_slots = { unknown = "m1" }""",
             """models = [{ id = "m1", slot = "opus" }]
@@ -178,11 +176,10 @@ class DoctorConfigChecksTest {
                 """pinned_model = "m1"
                 ${declaration.trimIndent()}""",
             )
-            val failure = assertThrows<IllegalArgumentException> { TopologyLoader.parse(source) }
             val row = DoctorTestPorts.configChecks().configurationChecks(
-                DoctorTopology.Broken(SafeFailureText.render(failure)),
+                DoctorTopology.Parsed(TopologyLoader.parse(source)),
                 tmp.resolve("splice.toml"),
-            ).single()
+            ).single { it.name == "heads.one" }
             assertEquals(CheckStatus.FAIL, row.status)
             assertTrue(row.detail.contains("model_slots"), row.detail)
         }

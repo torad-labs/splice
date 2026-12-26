@@ -8,11 +8,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import splice.core.topology.Dialect
 import splice.core.topology.gateway.GatewayProviderRoute
-import splice.core.util.SafeFailureText
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -75,12 +73,12 @@ class DeepSeekProfileTest {
     }
 
     @Test
-    fun `a refused parse names the table it found twice`() {
+    fun `a provider table written twice takes that provider off and is named`() {
         val twice = DAEMON_BLOCK + AddProfiles().toml(profile, "deepseek") + AddProfiles().toml(profile, "deepseek")
 
-        val finding = SafeFailureText.render(assertThrows<IllegalArgumentException> { TopologyLoader.parse(twice) })
+        val off = TopologyLoader.parse(twice).offProviders.getValue("deepseek").text()
 
-        assertTrue("is defined twice" in finding && "[providers.deepseek]" in finding, finding)
+        assertTrue("is defined twice" in off && "[providers.deepseek]" in off, off)
     }
 
     @Test

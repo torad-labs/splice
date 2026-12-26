@@ -2,6 +2,20 @@
 
 Paths are repository-relative. The following contracts are scoped to the interfaces they describe. Keep behavior and byte-exact compatibility, not historical implementation details.
 
+## Startup with unavailable parts (0.8.0)
+
+- The boot reader leaves out the smallest independently usable part: a setting, prompt, provider, head,
+  listener, profile, project, capability or mod. It never writes the file. An unreadable file, unconfined
+  error, invalid control port or state directory, or incompatible inherited sockets stops boot (78).
+- Never run an invalid listener, bypass a failed certificate or pin, route a disabled default to another
+  provider, or treat an unavailable provider as permanently removed.
+- `check-config` reports findings with exit 3, including `splice: off:` lines. `check-boot` and `listeners`
+  allow those parts to stay off. `GET /health` adds `switchedOff` and `switchedOffWarning` only when needed.
+  `GET /api/gateway` lists `switched_off`. Off parts do not count as failed heads.
+- A restart asks before newly disabling a part. Without a terminal it exits 4 and names
+  `--leave-out-broken`. The API returns 422 with `would_switch_off` and the matching `leave_out` parameters.
+  No consent applies to a part not listed.
+
 ## External contracts (must not change)
 
 - State FILENAMES are byte-identical: `<state>/codex-usage.json`,

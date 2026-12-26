@@ -243,7 +243,7 @@ The **Keys** panel's **Import key** switch swaps the mint form for one that post
 
 ### What refuses to start
 
-There are two kinds of refusal. A finding in `splice.toml` refuses the whole daemon at boot, and every finding is listed at once, naming its key and never a value you wrote in confidence. A listener that cannot open leaves the rest of the daemon running with server mode down.
+A finding anywhere in `[server]` keeps the team listener off, including an unknown key that might restrict access. A finding in `[share]` keeps that listener off. If the two conflict, neither opens. Other parts of the daemon can still run. `splice doctor` lists what is off and why, without printing setting values.
 
 The boot findings for `[server]` are:
 
@@ -410,7 +410,7 @@ splice restart
 ]}
 ```
 
-`splice listeners` exits 3 with the findings on stderr when boot would refuse the file. The daemon log says which sockets it adopted:
+`splice listeners` exits 3 with the findings on stderr when boot would refuse the file. It exits 0 and lists only active listeners when one is off. The daemon log says which sockets it adopted:
 
 ```text
 [daemon] socket-activation: inherited=2 self-bound=0
@@ -722,7 +722,7 @@ name = "gpu-2"
 url = "http://10.0.0.22:8080/v1"
 ```
 
-A server's `name` starts with a letter or digit and continues with letters, digits, `.`, `_` or `-` (at most 64 characters), and each name is unique in its provider. Its `url` is the server's API root, `http` or `https`. An optional `health_path` (a path starting with `/`) names the path asked in place of `/health`. `base_url` is left out; if it is set it must be the first server's own url. `health_seconds` is 1 or more. A provider with upstreams whose dialect is not `openai-chat` refuses boot.
+A server's `name` starts with a letter or digit and continues with letters, digits, `.`, `_` or `-` (at most 64 characters), and each name is unique in its provider. Its `url` is the server's API root, `http` or `https`. An optional `health_path` (a path starting with `/`) names the path asked in place of `/health`. `base_url` is left out; if it is set it must be the first server's own url. `health_seconds` is 1 or more. A provider with upstreams whose dialect is not `openai-chat` stays off.
 
 - By default, splice asks each server `GET /health` beside its API root (`http://10.0.0.21:8080/health`), where llama-server and vLLM answer it, with the headers and key a turn of that provider carries. A server that answers anything but a 2xx, or whose answer does not come back whole within 5 seconds, takes no turn until it does again.
 - A turn goes to the healthy server with the fewest turns in flight, or to the one its person was set to with `--upstream` while that one is healthy.
@@ -786,7 +786,7 @@ The source returns the provider's servers in either of two shapes. Each entry ha
 - A read is bounded: it fails after 5 seconds or past 64 KiB. A failed read, or a list that does not parse, keeps the servers splice already has. That covers text that is not the JSON above, a repeated name, an invalid name, or a `url` that is not `http(s)`, carries credentials, or has a query. The daemon log says so once, as `[<provider>] upstream source failed (<reason>); keeping current upstreams`, without quoting the source's text, and logs `upstream source recovered` when a read works again.
 - Each applied change is logged as `[<provider>] upstreams updated (<n>): <name>=<url>, …`, and `GET /api/server/upstreams` shows the new addresses and their health straight away.
 
-Boot refuses a `[server.upstreams.<provider>]` that names a provider `splice.toml` does not declare or one whose dialect is not `openai-chat`, that sets no source or more than one, whose `url` is not an http(s) URL, whose `command` is empty, or whose `every_seconds` is below 1. `[server.probe] single_url` may not name a provider that has an upstream source, because its servers are probed as a pool already.
+The team listener stays off for a `[server.upstreams.<provider>]` that names a provider `splice.toml` does not declare or one whose dialect is not `openai-chat`, that sets no source or more than one, whose `url` is not an http(s) URL, whose `command` is empty, or whose `every_seconds` is below 1. `[server.probe] single_url` may not name a provider that has an upstream source, because its servers are probed as a pool already.
 
 ### External upstream state and readiness
 
@@ -818,7 +818,7 @@ retry_after_starting = 30                       # Retry-After while starting, an
 
 | `[server.state]` key | Default | Meaning |
 | --- | --- | --- |
-| `file`, `url`, `command` | none | Exactly one. Naming none, or two, refuses boot, tuning keys alone included |
+| `file`, `url`, `command` | none | Exactly one. Naming none, or two, keeps the listener off, tuning keys alone included |
 | `every_seconds` | 5 | Seconds between reads, 1 or more |
 | `message_starting` | `Upstream is starting; retry shortly.` | The refusal's words while starting |
 | `message_off` | `Upstream is off until {until}.` | The refusal's words while off. A source's own `message` replaces either |

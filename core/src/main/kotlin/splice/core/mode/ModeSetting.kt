@@ -25,7 +25,8 @@ public data class ModeSetting(
 /** The modes splice carries, as boot is handed them: their names, and the catalog's findings for broken ones. */
 public data class FoundModes(val names: Set<String>, val findings: List<TopologyFinding> = emptyList())
 
-/** The well-formed tables by mode name, and a finding for each fault. */
+/** What each table sets by mode name, and a finding for each fault. A table with a fault turns its mode off: a switch
+ *  nobody can read is never on. A table naming no mode, or an entry for no provider, sets nothing and is left out. */
 public data class ModeSettingsRead(val settings: Map<String, ModeSetting>, val findings: List<TopologyFinding>)
 
 /** Reads `[modes.<name>]` tables against the providers splice.toml declares, which `heads.<key>` names since 0.7.0
@@ -44,7 +45,8 @@ public class ModeSettingsReader(
         for (table in tables) {
             val before = findings.size
             val setting = ModeTableCheck(table, heads, modes, taken, findings).setting()
-            if (findings.size == before) settings[table.name] = setting
+            val faulty = findings.drop(before).any { !it.inert }
+            settings[table.name] = if (faulty) ModeSetting(on = false, serverRoutes = false) else setting
         }
         return ModeSettingsRead(settings, findings)
     }
@@ -67,7 +69,9 @@ private class ModeTableCheck(
     }
 
     fun setting(): ModeSetting {
-        if (modes != null && table.name !in modes) fault(null, "names no mode splice carries")
+        if (modes != null && table.name !in modes) {
+            findings += TopologyFinding(path, "names no mode splice carries", table.line, inert = true)
+        }
         if (table.listed) fault(null, "is a list of tables; write it as one [$path] table")
         table.keys.keys.filter { it !in KEYS }.forEach { key ->
             if (key == CapabilityToml.WHOLE) fault(null, "is not a table") else fault(key, NOT_A_KEY)
@@ -101,7 +105,7 @@ private class ModeTableCheck(
         val at = table.lines[MODE_HEADS] ?: table.line
         val known = heads == null || head in heads
         val key = "$path.$MODE_HEADS.$head"
-        if (!known) findings += TopologyFinding(key, "names no provider splice.toml declares", at)
+        if (!known) findings += TopologyFinding(key, "names no provider splice.toml declares", at, inert = true)
         val flag = flag(value)
         if (flag == null) findings += TopologyFinding(key, "is not true or false", at)
         return flag?.takeIf { known }

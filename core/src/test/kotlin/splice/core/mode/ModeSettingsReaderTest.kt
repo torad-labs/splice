@@ -10,6 +10,9 @@ import splice.core.capability.CapabilityToml
 class ModeSettingsReaderTest {
     private val reader = ModeSettingsReader(setOf("astra", "borealis"), setOf("template"))
 
+    /** What a table with a fault sets. */
+    private val off = ModeSetting(on = false, serverRoutes = false)
+
     private fun read(text: String) = reader.read(CapabilityToml.split(text, MODE_TABLES).tables)
 
     @Test
@@ -31,7 +34,14 @@ class ModeSettingsReaderTest {
             assertTrue(it in said) { "$it is not named in:\n$said" }
         }
         assertFalse("certainly" in said || "vermilion" in said) { said }
-        assertTrue(read.settings.isEmpty())
+        assertEquals(off, read.settings["template"], "a mode whose switch nobody can read is never on")
+    }
+
+    @Test
+    fun `an entry for a provider the file does not hold leaves the mode as the rest of its table says`() {
+        val read = read("[modes.template]\non = true\nheads = { nohead = false, astra = false }\n")
+        assertEquals(ModeSetting(true, mapOf("astra" to false)), read.settings["template"])
+        assertTrue(read.findings.single().inert)
     }
 
     @Test
@@ -50,7 +60,7 @@ class ModeSettingsReaderTest {
         listOf("server", "door", "health", "team").forEach { name ->
             val read = served.read(tables("[modes.$name]\nserver_routes = true\n"))
             assertEquals(listOf("modes.$name.server_routes"), read.findings.map { it.path }) { name }
-            assertTrue(read.settings.isEmpty())
+            assertEquals(mapOf(name to off), read.settings)
         }
         assertTrue(served.read(tables("[modes.team]\non = true\nserver_routes = false\n")).findings.isEmpty())
         assertTrue(served.read(tables("[modes.harbor]\nserver_routes = true\n")).findings.isEmpty())

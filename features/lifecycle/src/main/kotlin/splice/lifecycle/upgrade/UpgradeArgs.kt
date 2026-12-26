@@ -4,6 +4,13 @@ package splice.lifecycle.upgrade
 
 import splice.core.terminal.TerminalOutput
 
+/** The same answer in an unattended command, the run log and the console. */
+public enum class UpgradeOption(public val flag: String, public val wire: String) {
+    SET_ASIDE("--set-aside", "set_aside"),
+    UNCHECKED("--unchecked", "unchecked"),
+    LEAVE_OUT_BROKEN("--leave-out-broken", "leave_out_broken"),
+}
+
 /** [auto] is the daemon updater's run (UpgradeAuto): it checks the release against its sha256sums.txt only, and after the
  *  bounded wait for turns it restarts anyway. */
 internal data class UpgradeArgs(
@@ -13,9 +20,20 @@ internal data class UpgradeArgs(
     val rollback: Boolean = false,
     val auto: Boolean = false,
     val check: Boolean = false,
+    val options: Set<UpgradeOption> = emptySet(),
 ) {
     /** --auto always names the release it found and never rolls back; --check stands alone; --now and --wait conflict. */
     val coherent: Boolean get() = autoNamed && !(now && wait) && (!check || this == UpgradeArgs(check = true))
+
+    fun command(extra: UpgradeOption? = null): String = buildList {
+        add("splice upgrade")
+        if (rollback) add("--rollback")
+        to?.let { add("--to $it") }
+        if (wait) add("--wait")
+        if (now) add("--now")
+        addAll(options.map { it.flag })
+        extra?.let { add(it.flag) }
+    }.joinToString(" ")
 
     private val autoNamed: Boolean get() = !auto || (to != null && !rollback)
 }
@@ -32,7 +50,9 @@ private val FLAGS: Map<String, FlagSetting> = mapOf(
     "--rollback" to FlagSetting { it.copy(rollback = true) },
     "--auto" to FlagSetting { it.copy(auto = true) },
     "--check" to FlagSetting { it.copy(check = true) },
-)
+) + UpgradeOption.entries.associate { option ->
+    option.flag to FlagSetting { it.copy(options = it.options + option) }
+}
 
 internal class UpgradeArgParser(private val output: TerminalOutput) {
     fun parse(args: List<String>): UpgradeArgs? {
@@ -49,8 +69,9 @@ internal class UpgradeArgParser(private val output: TerminalOutput) {
         return parsed.takeIf { it.coherent }
     }
 
-    fun usage(): Boolean {
+    fun usage(): Int {
         output.line("usage: splice upgrade [--to vX.Y.Z] [--wait] [--now] [--rollback] | splice upgrade --check")
-        return false
+        output.line("  " + UpgradeOption.entries.joinToString(" ") { "[${it.flag}]" })
+        return 1
     }
 }

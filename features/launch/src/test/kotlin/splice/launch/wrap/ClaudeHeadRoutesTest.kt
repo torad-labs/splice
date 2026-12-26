@@ -168,11 +168,11 @@ class ClaudeHeadRoutesTest {
     }
 
     @Test
-    fun `unwrap when never wrapped answers a named refusal`(@TempDir home: Path) {
+    fun `unwrap when never wrapped says it already runs directly`(@TempDir home: Path) {
         serveHermetic(home) { port, rig ->
             rig.linkCmdToReal()
             val response = postJson(port, "/api/claude-head/unwrap")
-            assertTrue(response.containsKey("error"), "$response")
+            assertTrue(response.containsKey("said"), "$response")
         }
     }
 }

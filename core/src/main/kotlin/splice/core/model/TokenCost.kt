@@ -187,9 +187,9 @@ internal data class TomlRates(
     @SerialName("ultrafast_cache_write") val ultrafastCacheWrite: Double? = null,
 ) {
     fun rates(): ModelRates = ModelRates(
-        input = requireNotNull(input) { INCOMPLETE_CARD },
-        cacheRead = requireNotNull(cacheRead) { INCOMPLETE_CARD },
-        output = requireNotNull(output) { INCOMPLETE_CARD },
+        input = cardKeys.required(input),
+        cacheRead = cardKeys.required(cacheRead),
+        output = cardKeys.required(output),
         cacheWrite = cacheWrite,
         longContext = tier(),
         cacheWriteHourly = cacheWriteHourly,
@@ -209,10 +209,10 @@ internal data class TomlRates(
         val keys = listOf(tierOver, tierInput, tierCacheRead, tierOutput, tierCacheWrite, tierCacheWriteHourly)
         if (keys.all { it == null }) return null
         return LongContextRates(
-            overInputTokens = requireNotNull(tierOver) { INCOMPLETE_TIER },
-            input = requireNotNull(tierInput) { INCOMPLETE_TIER },
-            cacheRead = requireNotNull(tierCacheRead) { INCOMPLETE_TIER },
-            output = requireNotNull(tierOutput) { INCOMPLETE_TIER },
+            overInputTokens = tierKeys.required(tierOver),
+            input = tierKeys.required(tierInput),
+            cacheRead = tierKeys.required(tierCacheRead),
+            output = tierKeys.required(tierOutput),
             cacheWrite = tierCacheWrite,
             cacheWriteHourly = tierCacheWriteHourly,
         )
@@ -220,10 +220,12 @@ internal data class TomlRates(
 }
 
 private const val INCOMPLETE_CARD = "a rate card needs input, cache_read and output"
+private val cardKeys = RateCardKeys(INCOMPLETE_CARD)
 
 private const val INCOMPLETE_TIER = "a rate card's long-context tier needs long_context_over_input_tokens, " +
     "long_context_input, long_context_cache_read and long_context_output together " +
     "(long_context_cache_write and long_context_cache_write_1h are optional)"
+private val tierKeys = RateCardKeys(INCOMPLETE_TIER)
 
 /** The token buckets one cost covers, in the names the head's perf rows already carry. */
 public data class TokenBuckets(

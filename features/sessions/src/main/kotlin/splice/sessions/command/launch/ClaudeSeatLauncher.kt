@@ -10,7 +10,6 @@ import splice.core.util.LocalTimeText
 import splice.sessions.command.peer.PEER_NAME_ENV
 import splice.sessions.command.seat.PeerLookupOutcome
 import splice.sessions.command.seat.PeerSendOutcome
-import splice.sessions.command.seat.SEATD_MISSING_MESSAGE
 import splice.sessions.command.seat.SeatStartMode
 import splice.sessions.command.seat.SeatStartRequest
 import splice.sessions.command.seat.SeatdInvocation
@@ -77,9 +76,16 @@ internal class ClaudeSeatLauncher(
         options: ClaudeLaunchOptions,
         warning: LaunchAvailabilityWarning?,
     ): Int = when {
-        deps.seatd.binary() == null -> exitForReply(SeatdReply.MissingBinary)
         options.seat.direct -> launchDirect(shim, workDir, options)
-        else -> launchSeat(shim, workDir, options, warning)
+        deps.seatd.binary() != null -> launchSeat(shim, workDir, options, warning)
+        options.seat.requiresSeatd() -> exitForReply(SeatdReply.MissingBinary)
+        else -> {
+            err.line(
+                "splice launch: seatd is not installed, so this session runs in this terminal only. " +
+                    "To keep sessions running, run splice setup --update.",
+            )
+            launchDirect(shim, workDir, options)
+        }
     }
 
     private fun launchDirect(shim: Path, workDir: Path, options: ClaudeLaunchOptions): Int {
@@ -114,6 +120,7 @@ internal class ClaudeSeatLauncher(
         val peerBrief = options.seat.brief.takeIf { peerCaller }
         val attachNow = !options.seat.detach && peerBrief == null
         val seatEnv = buildMap {
+            if (!attachNow) put("SPLICE_NONINTERACTIVE", "1")
             put(SPLICE_HEAD_ENV, CLAUDE_SPLICE_COMMAND)
             put(PEER_NAME_ENV, seatName)
             options.profile?.let { put(SPLICE_LAUNCH_PROFILE_ENV, it) }
@@ -223,7 +230,10 @@ internal class ClaudeSeatLauncher(
 
     private fun exitForReply(reply: SeatdReply): Int = when (reply) {
         SeatdReply.MissingBinary -> {
-            err.line("splice launch: $SEATD_MISSING_MESSAGE")
+            err.line(
+                "splice launch: --name, --detach, --brief and --json need seatd, which is not installed. " +
+                    "Leave them out to start here, or install it with splice setup --update.",
+            )
             1
         }
         is SeatdReply.Failed -> {

@@ -24,11 +24,6 @@ internal const val SUMS_ASSET = "sha256sums.txt"
 internal const val RELEASE_SITE = "https://splice.torad.ai/download"
 private const val SHIM_MODE = "rwxr-xr-x"
 
-/** The exit code of the candidate jar's `check-config` when its boot findings refuse the person's splice.toml: a wire contract with another process, read here and declared there. */
-private const val CANDIDATE_CONFIG_REFUSAL_EXIT = 3
-
-private const val NO_ANSWER = "no answer"
-
 /** `doctor --json` shipped in 0.4.0. */
 private const val JSON_DOCTOR_MINOR = 4
 
@@ -66,19 +61,16 @@ public class UpgradeRelease internal constructor(
     private val process: UpgradeProcess,
     private val java: String,
     private val platform: PlatformJarName = PlatformJarName(),
-    /** A person at a terminal, who can answer the release's fix session (CandidateConfigFix, below). */
-    terminal: Boolean = false,
+    internal val ask: UpgradeConfirm? = null,
 ) {
-    private val fix = CandidateConfigFix(output, process, java, terminal)
+    internal val health = UpgradeHealth(process, java, output)
 
     /** The line of the published launch shim that names its release; the workflow tags the release from the same line. */
     private val launchVersion = Regex("SPLICE_GATEWAY_VERSION=\"(\\d+\\.\\d+\\.\\d+[-+.0-9A-Za-z]*)\"")
 
     /** Fetch, verify and validate the release into [staging]. Every asset is checked against the release's
-     *  `sha256sums.txt` on `splice.torad.ai/download` without invoking `gh`. [repair] false is a run no person answers
-     *  (the updater): a `splice.toml` the release would refuse is offered its own fix session only with it
-     *  (CandidateConfigFix, below). */
-    internal fun stage(base: String, staging: Path, repair: Boolean = false): Upgraded<Staged> =
+     *  `sha256sums.txt` on `splice.torad.ai/download` without invoking `gh`. */
+    internal fun stage(base: String, staging: Path): Upgraded<Staged> =
         fetched(base, SUMS_ASSET).then { sums ->
             Files.createDirectories(staging)
             val fetching = Fetching(base, staging, String(sums))
@@ -86,7 +78,7 @@ public class UpgradeRelease internal constructor(
                 listOf(SHIM_ASSET, HUB_HOLDER, HUB_FRONT).map(staging::resolve).filter { Files.exists(it) }
                     .forEach { Files.setPosixFilePermissions(it, PosixFilePermissions.fromString(SHIM_MODE)) }
                 val jar = staging.resolve(JAR_ASSET)
-                reportedVersion(jar).then { candidate -> preflight(jar, candidate, repair) }.then { version ->
+                reportedVersion(jar).then { version ->
                     Upgraded.Ok(Staged(version))
                 }
             }
@@ -193,11 +185,6 @@ public class UpgradeRelease internal constructor(
         }
     }
 
-    /** The candidate answers `version` like a splice jar and its doctor RUNS (findings are next
-     *  steps, exactly as install.sh treats them; a crash or garbage is a refusal). A candidate older
-     *  than 0.4.0 has no `--json`: its verb table ignored the flag and ran the full text doctor —
-     *  write probes and daemon calls against the live install — only to be refused for not printing
-     *  JSON (review 2026-09-14). Such a candidate skips the preflight, and says so. */
     internal fun reportedVersion(jar: Path): Upgraded<String> {
         val version = process(listOf(java, "-jar", jar.toString(), "version"), false)
         val line = version.stdout.trim()
@@ -207,48 +194,22 @@ public class UpgradeRelease internal constructor(
         return Upgraded.Ok(line.removePrefix("splice ").trim())
     }
 
-    private fun preflight(jar: Path, candidate: String, repair: Boolean): Upgraded<String> {
-        val refusal = if (predatesJsonDoctor(candidate)) {
-            output.line("  ${"doctor".padEnd(UPGRADE_PAD)} $candidate predates doctor --json; preflight skipped")
-            null
-        } else {
-            val doctor = process(listOf(java, "-jar", jar.toString(), "doctor", "--json"), false)
-            val answered = doctor.code in 0..1 && doctor.stdout.trimStart().startsWith("{")
-            val doctorFailure = if (answered) {
-                null
-            } else {
-                Upgraded.Refused("candidate jar's doctor --json did not answer with a report (exit ${doctor.code})")
-            }
-            doctorFailure ?: configRefusal(jar, candidate, repair)
-        }
-        return refusal ?: Upgraded.Ok(candidate)
-    }
-
-    /** Fail-closed boot, before anything is activated or stopped: the release's own `check-config` reads the person's
-     *  splice.toml with the findings that release will boot with. ONLY exit 0 permits the replacement. Exit 3 is its
-     *  refusal, with every finding on stdout; any other answer (an older jar's unknown verb, a crash, a timeout, a java
-     *  that would not start) is no verdict, and no verdict keeps the running daemon exactly as a refusal does, because
-     *  the daemon that is serving is worth more than an unchecked swap. A release that predates the config
-     *  findings has no such verb at all. A candidate that old never gets here (validate skips its preflight with a
-     *  line); a rollback to one does, and is told its config is unchecked, then goes on: rollback is the emergency
-     *  door. upgrade-compat (Nov 23, 2026): with [repair] and a person at a terminal, a refusal is not the end: the
-     *  release's own `check-config --fix` runs on the terminal, and its check is asked again (CandidateConfigFix, below). */
-    internal fun configRefusal(jar: Path, version: String, repair: Boolean = false): Upgraded.Refused? {
+    /** Run both checks with the target, so the same check names mean the same things before and after. */
+    internal fun check(
+        jar: Path,
+        version: String,
+        env: EnvReader,
+        daemon: UpgradeDaemon,
+        questions: UpgradeQuestions,
+    ): Upgraded<TargetChecks> {
         if (predatesJsonDoctor(version)) {
-            val label = "config".padEnd(UPGRADE_PAD)
-            output.line("  $YELLOW!$RESET $label $version has no check-config, so it can't check this splice.toml;")
-            output.line("  ${"".padEnd(UPGRADE_PAD)}   a 0.4 config may stop it from booting")
-            return null
+            output.line("  $version predates doctor --json; preflight skipped")
+            return Upgraded.Ok(TargetChecks(daemon.health()?.ready == true, null, null, hasDoctor = false))
         }
-        val check = process(listOf(java, "-jar", jar.toString(), "check-config"), false)
-        return when (check.code) {
-            0 -> null
-            CANDIDATE_CONFIG_REFUSAL_EXIT -> fix.refusal(jar, version, check.stdout, repair)
-            else -> Upgraded.Refused(
-                "$version could not check your splice.toml (exit ${check.code}: " +
-                    "${check.stdout.trim().ifEmpty { NO_ANSWER }}), so the running daemon was not touched; " +
-                    "nothing is replaced until the check can run",
-            )
+        val config = ConfigForTarget(process, java, output, env, daemon, questions)
+        return config.settle(jar, version).then { change ->
+            val before = health.red(jar)
+            Upgraded.Ok(TargetChecks(daemon.health()?.ready == true, before, change) { config.settle(it, version) })
         }
     }
 
@@ -257,51 +218,5 @@ public class UpgradeRelease internal constructor(
         val major = parts.getOrNull(0)?.toIntOrNull() ?: return false
         val minor = parts.getOrNull(1)?.toIntOrNull() ?: return false
         return major == 0 && minor < JSON_DOCTOR_MINOR
-    }
-}
-
-// upgrade-compat (Nov 23, 2026). A release whose own `check-config` refuses the person's splice.toml used to end
-// `splice upgrade` at a wall of findings, with nothing to do there but read them. On a terminal, the release's own fix
-// session (`check-config --fix`, 0.7.0 and later) now runs where the person is, with its own findings and moves, after
-// its own backup; the check is asked again, and the upgrade goes on only once it accepts the file. Off a terminal (the
-// daemon's updater, a script) nothing is asked, and the refusal says where the fix session can run.
-
-/** `check-config --fix`, the release's own fix session over its findings and warnings, shipped in 0.7.0. */
-private const val CONFIG_FIX_MINOR = 7
-
-/** What a refusal off a terminal says to do, since the fix session needs one. */
-private const val FIX_ON_A_TERMINAL =
-    "run `splice upgrade` in a terminal, where the release's own fix session can repair splice.toml first"
-
-internal class CandidateConfigFix(
-    private val output: TerminalOutput,
-    private val process: UpgradeProcess,
-    private val java: String,
-    /** A person at a terminal, who can answer the session. */
-    private val terminal: Boolean,
-) {
-    /** The refusal of [version] at [jar], whose check refused splice.toml with [said], unless [repair] is asked, a
-     *  person is at the terminal and the release's own fix session leaves a file its check accepts: null then. */
-    internal fun refusal(jar: Path, version: String, said: String, repair: Boolean): Upgraded.Refused? {
-        val answerable = repair && terminal
-        val header = "$version would refuse to boot on your splice.toml, so the running daemon was not touched:\n"
-        if (!answerable || !offersFix(version)) return Upgraded.Refused("$header${said.trim()}\n$FIX_ON_A_TERMINAL")
-        val label = "config".padEnd(UPGRADE_PAD)
-        output.line("  $YELLOW!$RESET $label $version would refuse your splice.toml:")
-        said.trim().lines().forEach { output.line("      $it") }
-        output.line("  ${"".padEnd(UPGRADE_PAD)}   its fix session can repair it now; the file is backed up first")
-        process(listOf(java, "-jar", jar.toString(), "check-config", "--fix"), true)
-        val again = process(listOf(java, "-jar", jar.toString(), "check-config"), false)
-        if (again.code != 0) return Upgraded.Refused("$header${again.stdout.ifBlank { said }.trim()}")
-        output.line("  $GREEN✓$RESET $label $version accepts splice.toml now")
-        return null
-    }
-
-    /** Whether [version] has `check-config --fix`; a version that does not read as one is taken as new enough. */
-    private fun offersFix(version: String): Boolean {
-        val parts = version.substringBefore('-').substringBefore('+').split('.')
-        val major = parts.getOrNull(0)?.toIntOrNull() ?: return true
-        val minor = parts.getOrNull(1)?.toIntOrNull() ?: return true
-        return major > 0 || minor >= CONFIG_FIX_MINOR
     }
 }

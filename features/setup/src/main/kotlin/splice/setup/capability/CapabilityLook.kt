@@ -14,6 +14,7 @@ import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.desktop.seatd.SeatdConsent
 import splice.launch.install.GeminiShim
 import splice.lifecycle.seatd.SeatdAsk
 import splice.lifecycle.seatd.SeatdAsking
@@ -51,6 +52,7 @@ public class CapabilityLook(
             found,
             seatd.ready(),
             found?.takeIf { askSeatd }?.let { asking.ask(it.seatd) },
+            SeatdConsent(env).choice(),
         )
     }
 

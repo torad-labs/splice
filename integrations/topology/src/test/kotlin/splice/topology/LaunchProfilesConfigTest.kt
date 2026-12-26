@@ -183,15 +183,15 @@ class LaunchProfilesConfigTest {
     }
 
     @Test
-    fun `two profiles on one folder refuse boot at both`() {
+    fun `of two profiles on one folder the second is refused, and the first keeps it`() {
         val toml = "[launch.profiles.a]\ndir = \"~/p\"\n[launch.profiles.b]\ndir = \"~/p/\"\n"
-        assertEquals(listOf("launch.profiles.a.dir", "launch.profiles.b.dir"), refusedAt(toml))
+        assertEquals(listOf("launch.profiles.b.dir"), refusedAt(toml))
     }
 
     @Test
     fun `a profile with no dir is checked where the launch builds it, under splice's own root`() {
         val clash = "[launch.profiles.a]\ndir = \"~/.splice/launch-profiles/b\"\n[launch.profiles.b]\n"
-        assertEquals(listOf("launch.profiles.a.dir", "launch.profiles.b.dir"), refusedAt(clash))
+        assertEquals(listOf("launch.profiles.b.dir"), refusedAt(clash))
         val apart = "[launch.profiles.x]\n[launch.profiles.y]\ndir = \"~/launch-profiles/x\"\n"
         assertInstanceOf(ConfigRead.Ready::class.java, read(apart))
     }
@@ -204,17 +204,17 @@ class LaunchProfilesConfigTest {
     }
 
     @Test
-    fun `two profiles that reach one folder through a link refuse boot at both`() {
+    fun `of two profiles that reach one folder through a link the second is refused`() {
         Files.createDirectories(home.resolve("real"))
         Files.createSymbolicLink(home.resolve("alias"), home.resolve("real"))
         val toml = "[launch.profiles.a]\ndir = \"~/real\"\n[launch.profiles.b]\ndir = \"~/alias\"\n"
-        assertEquals(listOf("launch.profiles.a.dir", "launch.profiles.b.dir"), refusedAt(toml))
+        assertEquals(listOf("launch.profiles.b.dir"), refusedAt(toml))
     }
 
     @Test
     fun `a profile with no dir is checked under the state root daemon state_dir names`() {
         val toml = "[daemon]\nstate_dir = \"~/st/state\"\n" +
             "[launch.profiles.a]\ndir = \"~/st/launch-profiles/b\"\n[launch.profiles.b]\n"
-        assertEquals(listOf("launch.profiles.a.dir", "launch.profiles.b.dir"), refusedAt(toml))
+        assertEquals(listOf("launch.profiles.b.dir"), refusedAt(toml))
     }
 }

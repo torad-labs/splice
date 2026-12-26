@@ -1,28 +1,26 @@
 // A malformed topology must identify the key, line and required shape without repeating
-// operator-owned values. The daemon's actual failure renderer must carry the safe diagnosis too.
+// operator-owned values, wherever the part that is off is said.
 package splice.topology
 
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.util.SafeFailureText
 import java.nio.file.Files
 import java.nio.file.Path
 
 private const val MARKER = "OPERATOR_VALUE_MUST_NOT_LEAVE_FILE"
 
 class TopologyTypeDiagnosticTest {
-    private fun failure(root: Path, text: String): Exception {
+    private fun said(root: Path, text: String): String {
         val config = root.resolve("splice.toml")
         Files.writeString(config, text.trimIndent() + "\n")
-        return assertThrows(Exception::class.java) { TopologyLoader.loadOrMaterialize(config) }
+        return TopologyLoader.loadOrMaterialize(config).off.joinToString("\n") { it.text() }
     }
 
     @Test
     fun `a boolean in string overrides names its full key and line`(@TempDir root: Path) {
-        val error = failure(
+        val rendered = said(
             root,
             """
             [heads.x]
@@ -35,7 +33,6 @@ class TopologyTypeDiagnosticTest {
             """,
         )
 
-        val rendered = SafeFailureText.render(error)
         assertTrue(rendered.contains("heads.x.overrides.trace"), rendered)
         assertTrue(rendered.contains("line 7"), rendered)
         assertTrue(rendered.contains("quoted string"), rendered)
@@ -43,7 +40,7 @@ class TopologyTypeDiagnosticTest {
 
     @Test
     fun `a table in extra headers names the key but never its value`(@TempDir root: Path) {
-        val error = failure(
+        val rendered = said(
             root,
             """
             [providers.demo]
@@ -55,17 +52,15 @@ class TopologyTypeDiagnosticTest {
             """,
         )
 
-        val rendered = SafeFailureText.render(error)
-        assertTrue(rendered.contains("providers.demo.extra_headers.x_probe"), rendered)
+        assertTrue(rendered.startsWith("providers.demo is off (line 6): extra_headers.x_probe expects"), rendered)
         assertTrue(rendered.contains("line 6"), rendered)
         assertTrue(rendered.contains("quoted string"), rendered)
         assertFalse(rendered.contains(MARKER), "a header value never reaches daemon.log")
-        assertFalse(error.message.orEmpty().contains(MARKER), "even a direct caller receives no raw parser text")
     }
 
     @Test
     fun `a quoted provider table still names its exact nested key`(@TempDir root: Path) {
-        val error = failure(
+        val rendered = said(
             root,
             """
             [providers."demo.part"]
@@ -77,8 +72,7 @@ class TopologyTypeDiagnosticTest {
             """,
         )
 
-        val rendered = SafeFailureText.render(error)
-        assertTrue(rendered.contains("providers.\"demo.part\".extra_headers.x_probe"), rendered)
+        assertTrue(rendered.startsWith("providers.demo.part is off (line 6): extra_headers.x_probe expects"), rendered)
         assertTrue(rendered.contains("line 6"), rendered)
         assertTrue(rendered.contains("quoted string"), rendered)
         assertFalse(rendered.contains(MARKER))
@@ -86,7 +80,7 @@ class TopologyTypeDiagnosticTest {
 
     @Test
     fun `a quoted header key is identified without its table value`(@TempDir root: Path) {
-        val error = failure(
+        val rendered = said(
             root,
             """
             [providers.demo]
@@ -98,8 +92,7 @@ class TopologyTypeDiagnosticTest {
             """,
         )
 
-        val rendered = SafeFailureText.render(error)
-        assertTrue(rendered.contains("providers.demo.extra_headers.\"x-probe\""), rendered)
+        assertTrue(rendered.startsWith("providers.demo is off (line 6): extra_headers.x-probe expects"), rendered)
         assertTrue(rendered.contains("line 6"), rendered)
         assertTrue(rendered.contains("quoted string"), rendered)
         assertFalse(rendered.contains(MARKER))
@@ -107,7 +100,7 @@ class TopologyTypeDiagnosticTest {
 
     @Test
     fun `an inline table in extra headers names the nested key without its value`(@TempDir root: Path) {
-        val error = failure(
+        val rendered = said(
             root,
             """
             [providers.demo]
@@ -118,8 +111,7 @@ class TopologyTypeDiagnosticTest {
             """,
         )
 
-        val rendered = SafeFailureText.render(error)
-        assertTrue(rendered.contains("providers.demo.extra_headers.x_probe"), rendered)
+        assertTrue(rendered.startsWith("providers.demo is off (line 5): extra_headers.x_probe expects"), rendered)
         assertTrue(rendered.contains("line 5"), rendered)
         assertTrue(rendered.contains("quoted string"), rendered)
         assertFalse(rendered.contains(MARKER))
@@ -127,7 +119,7 @@ class TopologyTypeDiagnosticTest {
 
     @Test
     fun `a string in numeric port names the expected integer without echoing it`(@TempDir root: Path) {
-        val error = failure(
+        val rendered = said(
             root,
             """
             [heads.x]
@@ -138,11 +130,9 @@ class TopologyTypeDiagnosticTest {
             """,
         )
 
-        val rendered = SafeFailureText.render(error)
-        assertTrue(rendered.contains("heads.x.port"), rendered)
+        assertTrue(rendered.startsWith("heads.x is off (line 3): port expects"), rendered)
         assertTrue(rendered.contains("line 3"), rendered)
         assertTrue(rendered.contains("integer"), rendered)
         assertFalse(rendered.contains(MARKER))
-        assertFalse(error.message.orEmpty().contains(MARKER))
     }
 }

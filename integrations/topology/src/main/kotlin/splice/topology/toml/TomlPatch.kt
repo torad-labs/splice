@@ -139,7 +139,7 @@ internal class TomlPatch(private val text: String, private val wanted: JsonObjec
 }
 
 /** A change to splice.toml's text: the file as it is now in, the text to write out (the same text when nothing
- *  changes). */
+ *  changes). ConfigParts hands it one statement of the file at a time. */
 internal fun interface TomlTextPatch {
     fun of(text: String): String
 }

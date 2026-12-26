@@ -68,7 +68,7 @@ internal class UpgradeSlotsTest : UpgradeRig() {
         @TempDir home: Path,
     ) {
         install(home, previous = "1.0.0", content = "ancient-jar")
-        postUpgradeDoctor = 1
+        offlineVersion = reportedVersion
 
         val (ok, out) = captured { command(home, release(home)).upgrade(listOf("--to", "v9.9.9", "--now")) }
 
@@ -84,7 +84,7 @@ internal class UpgradeSlotsTest : UpgradeRig() {
         @TempDir home: Path,
     ) {
         install(home, previous = "9.9.9", content = "previous-jar")
-        postUpgradeDoctor = 1
+        offlineVersion = reportedVersion
 
         val (ok, out) = captured { command(home, release(home)).upgrade(listOf("--to", "v9.9.9", "--now")) }
 
@@ -97,11 +97,11 @@ internal class UpgradeSlotsTest : UpgradeRig() {
     }
 
     @Test
-    fun `an explicit rollback whose doctor fails undoes the flip and does not refuse the running release`(
+    fun `an explicit rollback that does not serve undoes the flip and does not refuse the running release`(
         @TempDir home: Path,
     ) {
         install(home, previous = "1.0.0", content = "ancient-jar")
-        postUpgradeDoctor = 1
+        offlineVersion = reportedVersion
         val base = release(home)
 
         val (ok, out) = captured { command(home, base).upgrade(listOf("--rollback", "--now")) }
@@ -112,6 +112,17 @@ internal class UpgradeSlotsTest : UpgradeRig() {
         assertEquals("old-jar", read(home, "splice.jar"))
         assertEquals(STOCK, read(home, "splice-launch"))
         assertFalse(UpgradeLayout(env(home, base)).rejected.has(INSTALLED), out)
+    }
+
+    @Test
+    fun `an explicit rollback that serves stays despite an old red row`(@TempDir home: Path) {
+        install(home, previous = "9.9.9", content = "previous-jar")
+        beforeRed = true
+        afterRed = true
+        val (ok, out) = captured { command(home, release(home)).upgrade(listOf("--rollback", "--now")) }
+        assertTrue(ok, out)
+        assertEquals("9.9.9", link(home, "current"))
+        assertTrue("Already red" in out, out)
     }
 
     private fun layout(home: Path) = UpgradeLayout(

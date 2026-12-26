@@ -5,6 +5,7 @@
 // 2. Any provider throwing IllegalStateException (or another RuntimeException) during gateway
 //    assembly is isolated into unbuilt() so sibling providers still open and serve.
 // 3. LocalRowFindings are boot warnings (ConfigRead.Ready), never boot refusals.
+// 4. A provider that is off at the start (its certificate file is gone) is never contacted.
 package splice.app.head
 
 import com.sun.net.httpserver.HttpServer
@@ -14,6 +15,7 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -150,6 +152,52 @@ class ServedProviderBootIsolationDaemonTest {
         )
     }
 
+    /** The pair: nothing is sent to a provider whose certificate file is gone, neither a model list nor a turn, and the
+     *  same provider without that line is asked for both. The provider beside it answers a turn each time. */
+    @Test
+    fun `a provider whose certificate file is gone is sent nothing, and the one beside it answers`(
+        @TempDir tmp: Path,
+    ) = runBlocking {
+        val gone = tmp.resolve("gone.pem").toString().replace("\\", "/")
+
+        assertEquals(emptyList<String>(), sentToLocal(tmp.resolve("off"), "ca_file = \"$gone\""))
+        assertEquals(setOf("/v1/models", "/v1/chat/completions"), sentToLocal(tmp.resolve("on"), "").toSet())
+    }
+
+    /** Every request the local provider saw, by path, over a daemon's start and one turn asked of each provider, with
+     *  [line] added to its table. */
+    private suspend fun sentToLocal(root: Path, line: String): List<String> {
+        val seen = CopyOnWriteArrayList<String>()
+        val controlPort = TestPorts.reserve()
+        val vllm = startFakeVllm(modelId = "local-mini", maxModelLen = 32768, seen = seen)
+        val sibling = FormatProvider(Format.CHAT, "sibling-1", "sibling-ok")
+        val client = HttpClient(CIO)
+        val statePaths = StatePaths(baseOverride = root.resolve("state"))
+        val key = writeKeyFile(Files.createDirectories(root))
+        val toml = vllmTopology(controlPort, vllm.address.port, sibling.baseUrl, key)
+        val config = Files.writeString(root.resolve("splice.toml"), toml.replace("local = true", "local = true\n$line"))
+        val daemon = Daemon(
+            topology = TopologyLoader.loadForBoot(config).topology,
+            statePaths = statePaths,
+            log = {},
+            refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
+            startup = DaemonStartup(traceStores = gatewayTraceStores(statePaths)),
+        )
+        try {
+            daemon.start()
+            awaitListening(controlPort)
+            val doorKey = FileHeldKey(statePaths.terminalKeyFile, "splice-terminal-", "claude", "", {}).get()
+            assertTurnReply(client, controlPort, doorKey, "claude-sibling--sibling-1", "sibling-ok")
+            val _ = turn(client, controlPort, doorKey, "claude-localvllm--local-mini")
+        } finally {
+            daemon.stop()
+            vllm.stop(0)
+            sibling.stop()
+            client.close()
+        }
+        return seen
+    }
+
     private fun writeKeyFile(tmp: Path): String = tmp.resolve("key.json")
         .also { Files.writeString(it, """{"api_key":"test-key"}""") }
         .toString()
@@ -221,7 +269,13 @@ class ServedProviderBootIsolationDaemonTest {
         model: String,
         expectedText: String,
     ) {
-        val reply = client.post("http://127.0.0.1:$controlPort/door/v1/messages") {
+        val reply = turn(client, controlPort, doorKey, model)
+        assertEquals(200, reply.status.value, reply.bodyAsText())
+        assertTrue(reply.bodyAsText().contains(expectedText))
+    }
+
+    private suspend fun turn(client: HttpClient, controlPort: Int, doorKey: String, model: String): HttpResponse =
+        client.post("http://127.0.0.1:$controlPort/door/v1/messages") {
             header("Authorization", "Bearer $doorKey")
             header("content-type", "application/json")
             setBody(
@@ -229,9 +283,6 @@ class ServedProviderBootIsolationDaemonTest {
                     """"messages":[{"role":"user","content":"hi"}]}""",
             )
         }
-        assertEquals(200, reply.status.value, reply.bodyAsText())
-        assertTrue(reply.bodyAsText().contains(expectedText))
-    }
 
     private fun buildThrowingAssembly(
         tmp: Path,
@@ -286,9 +337,14 @@ class ServedProviderBootIsolationDaemonTest {
         )
     }
 
-    private fun startFakeVllm(modelId: String, maxModelLen: Long): HttpServer {
+    private fun startFakeVllm(
+        modelId: String,
+        maxModelLen: Long,
+        seen: MutableList<String> = mutableListOf(),
+    ): HttpServer {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/v1/models") { ex ->
+            seen += ex.requestURI.path
             ex.requestBody.use { it.readAllBytes() }
             val body = """{"object":"list","data":[{"id":"$modelId","object":"model","max_model_len":$maxModelLen}]}"""
                 .toByteArray()
@@ -297,6 +353,7 @@ class ServedProviderBootIsolationDaemonTest {
             ex.responseBody.use { it.write(body) }
         }
         server.createContext("/v1/chat/completions") { ex ->
+            seen += ex.requestURI.path
             val req = ex.requestBody.use { it.readAllBytes().decodeToString() }
             val streaming = req.contains("\"stream\":true") || req.contains("\"stream\": true")
             val (contentType, text) = if (streaming) {

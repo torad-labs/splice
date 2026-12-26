@@ -15,6 +15,7 @@ import splice.app.TraceWiring
 import splice.app.daemon.ConfigPreflight
 import splice.core.GATEWAY_VERSION
 import splice.core.SHIM_VERSION
+import splice.core.terminal.ANSWER_NEEDED_EXIT
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.diagnostics.logs.LogsCommand
@@ -154,37 +155,36 @@ public sealed class Command {
     public data object Init : Command() {
         override suspend fun run(): Int = success { InstallWiring.init(environment) }
     }
-    public data object RequireSeatd : Command() {
-        override suspend fun run(): Int = setupVerbs.requireSeatd()
-    }
-    public data class OfferSeatdPipe(val showOnly: Boolean) : Command() {
-        override suspend fun run(): Int = setupVerbs.offerSeatd(showOnly)
+    public data object InstallSeatd : Command() {
+        override suspend fun run(): Int = setupVerbs.installSeatd()
     }
     public data class OfferDesktop(val showOnly: Boolean) : Command() {
         override suspend fun run(): Int = setupVerbs.offerDesktop(showOnly)
     }
-    public data object Install : Command() {
+    public data class Install(val replace: Set<String> = emptySet()) : Command() {
         override suspend fun run(): Int {
             val env = environment
             val command = InstallWiring.command()
-            command.missingShim(env)?.let { return refusal(it) }
-            if (RequireSeatd.run() != 0) return 1
-            val result = command.install(null, env)
-            if (result == InstallResult.Linked) {
-                InstallWiring.layUnits(env)
-                splice.launch.plugin.PluginInstallWiring(printed).lay(env)
-            }
-            return when (result) {
-                InstallResult.Linked -> 0
+            return when (val result = command.install(null, env, replace)) {
+                is InstallResult.Linked -> {
+                    val done = command.settle(result, env)
+                    if (command.runsShim("splice", env)) {
+                        InstallWiring.layUnits(env)
+                    } else {
+                        warned.line("splice: the background service is not set up until splice is linked")
+                    }
+                    splice.launch.plugin.PluginInstallWiring(printed).lay(env)
+                    if (done) 0 else ANSWER_NEEDED_EXIT
+                }
                 InstallResult.Declined -> 1
                 is InstallResult.Refused -> refusal(result.sentence)
             }
         }
     }
-    public data object Uninstall : Command() {
+    public data class Uninstall(val keepClaude: Boolean = false) : Command() {
         override suspend fun run(): Int {
             val env = environment
-            val removed = InstallWiring.command().uninstall(null, env)
+            val removed = InstallWiring.command().uninstall(null, env, keepClaude)
             if (removed) InstallWiring.retireUnits(env)
             if (removed) InstallWiring.retireLogin(env)
             if (removed) splice.launch.plugin.PluginInstallWiring(printed).retire(env)
@@ -226,7 +226,7 @@ public sealed class Command {
     /** `splice setup [--update]`: the wizard, or with [update] the checkup of an existing install that offers only
      *  what a new release adds. */
     public data class Setup(val update: Boolean = false) : Command() {
-        override suspend fun run(): Int = outcomeExitCode(setupVerbs.setup(update))
+        override suspend fun run(): Int = setupVerbs.setup(update)
     }
 
     /** Read-only installer handoff. A starter file by itself is not an existing connection. */
@@ -259,11 +259,12 @@ public sealed class Command {
     public data class Upgrade(val args: List<String>) : Command() {
         override suspend fun run(): Int {
             if (args == listOf("--aftercare")) {
+                setupVerbs.offerSeatd()
                 setupVerbs.offerDesktop(showOnly = false, quiet = true)
             }
             val skipSeatd = args == listOf("--aftercare", "--auto", "--skip-seatd")
             val forwardArgs = if (skipSeatd) listOf("--aftercare", "--auto") else args
-            return outcomeExitCode(LifecycleWiring.upgradeVerb(includeSeatdAftercare = !skipSeatd).upgrade(forwardArgs))
+            return LifecycleWiring.upgradeVerb(includeSeatdAftercare = !skipSeatd).upgrade(forwardArgs)
         }
     }
 
@@ -293,10 +294,17 @@ public sealed class Command {
 
     /** `splice restart [--wait] [--now]`: hands over at once under the unit (waiting only for compactions on
      *  commands that stop whole), or waits for all compactions with [wait] or off the unit; [now] skips the wait. */
-    public data class Restart(val now: Boolean = false, val wait: Boolean = false) : Command() {
-        override suspend fun run(): Int = outcomeExitCode(
-            LifecycleWiring.restart(waitForCompactions = !now, now = now, waitAll = wait),
-        )
+    public data class Restart(
+        val now: Boolean = false,
+        val wait: Boolean = false,
+        val leaveOutBroken: Boolean = false,
+    ) : Command() {
+        override suspend fun run(): Int = LifecycleWiring.restartResult(
+            waitForCompactions = !now,
+            now = now,
+            waitAll = wait,
+            leaveOutBroken = leaveOutBroken,
+        ).exit
     }
     public data class Key(val args: List<String>) : Command() {
         override suspend fun run(): Int = outcomeExitCode(machineVerbs.key(args))

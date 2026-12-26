@@ -1,8 +1,6 @@
 package splice.topology
 
-import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -35,7 +33,7 @@ class CodeModeConfigTest {
     }
 
     @Test
-    fun `TOML code_mode_models replaces the default runner model list and rejects blanks`() {
+    fun `TOML code_mode_models replaces the default runner model list and a blank one takes the provider off`() {
         val base = topology("chatgpt-oauth", "openai-responses", codeMode = true)
         val listed = base.replace(
             "code_mode = true",
@@ -48,15 +46,15 @@ class CodeModeConfigTest {
         )
         assertEquals(null, TopologyLoader.parse(base).providers.getValue("team-chatgpt").quirks.codeModeModels)
         listOf("[]", "[\"\"]", "[\"gpt-6-astra\", \" \"]").forEach { models ->
-            val error = assertThrows(IllegalArgumentException::class.java) {
-                TopologyLoader.parse(base.replace("code_mode = true", "code_mode = true\ncode_mode_models = " + models))
-            }
-            assertTrue(error.message.orEmpty().contains("code_mode_models"), error.message)
+            val blank = base.replace("code_mode = true", "code_mode = true\ncode_mode_models = $models")
+            val off = TopologyLoader.parse(blank).off.first()
+            assertEquals("providers.team-chatgpt", off.part)
+            assertTrue(off.reason.contains("code_mode_models") && off.line == 7, off.text())
         }
     }
 
     @Test
-    fun `TOML rejects unsupported code mode auth and dialect combinations`() {
+    fun `TOML leaves out a provider with unsupported code mode auth and dialect combinations`() {
         val unsupported = listOf(
             "ChatGPT wrong dialect" to ("chatgpt-oauth" to "openai-chat"),
             "Grok" to ("grok-oauth" to "openai-responses"),
@@ -71,15 +69,12 @@ class CodeModeConfigTest {
         unsupported.forEach { (label, authAndDialect) ->
             val (kind, dialect) = authAndDialect
             for (enabled in listOf(null, false)) {
-                assertDoesNotThrow(
-                    { TopologyLoader.parse(topology(kind, dialect, codeMode = enabled)) },
-                    "$label: code_mode=$enabled",
-                )
+                val read = TopologyLoader.parse(topology(kind, dialect, codeMode = enabled))
+                assertTrue(read.off.isEmpty(), "$label: code_mode=$enabled: ${read.off}")
             }
-            val error = assertThrows(IllegalArgumentException::class.java) {
-                TopologyLoader.parse(topology(kind, dialect, codeMode = true))
-            }
-            assertTrue(error.message.orEmpty().contains("code_mode"), "$label: ${error.message}")
+            val refused = TopologyLoader.parse(topology(kind, dialect, codeMode = true))
+            assertTrue(refused.providers.isEmpty(), label)
+            assertTrue(refused.off.first().reason.contains("code_mode"), "$label: ${refused.off}")
         }
     }
 }

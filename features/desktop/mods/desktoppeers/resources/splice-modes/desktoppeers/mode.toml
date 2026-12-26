@@ -1,0 +1,11 @@
+name = "desktoppeers"
+summary = "Local Splice mail for opted-in Claude Desktop Project chats."
+server = "desktoppeers"
+handler = "desktoppeers.DesktopPeers"
+kind = "door"
+tools = ["mail"]
+on_for = ["desktop"]
+
+[hooks.request]
+timeout_s = 5
+on_failure = "open"

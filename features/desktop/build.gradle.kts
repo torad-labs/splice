@@ -36,3 +36,9 @@ dependencies {
     implementation(libs.ktor.client.core)
     api(libs.ktor.server.core)
 }
+
+// Compile and exercise the standalone Project mail archive in CI, never on the daemon's classpath.
+kotlin.sourceSets.named("test") {
+    kotlin.srcDir("mods/desktoppeers/src")
+    kotlin.srcDir("mods/desktoppeers/test")
+}

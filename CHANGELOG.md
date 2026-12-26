@@ -14,7 +14,7 @@
 - **From 0.7.3, run `splice upgrade`.** If a health check was already failing, 0.7.3 can undo the upgrade.
   Fix the failing check or run the installer once. See [Upgrading from 0.7.3 and back](docs/wiki/upgrading-to-0.8.0.md).
 - **You can continue without seatd.** Set `SPLICE_SEATD=no` to skip it. A plain Claude launch then runs in your
-  terminal. Persistent seats, live model switching in the Code tab and Gemini there need seatd.
+  terminal. Persistent seats, live switching and the native Gemini launcher in the Code tab need seatd.
 - **If MCP tools fail in every session right after the upgrade, run `systemctl --user restart
   splice-mcp-front.service`.** On Linux, 0.7.3's MCP hub turns calls away until the calls it was already running have
   ended, and one that is never answered can hold it for good. This release's hub no longer does.
@@ -172,6 +172,8 @@
 - A missing seatd is a warning in `splice doctor`, not a failed installation.
 - **Remove from Splice** appears on saved Claude accounts even without a custom head. It asks before deleting
   the saved login and leaves Claude Code's own credentials alone.
+- **Gemini in Desktop project Chat and Code** now accepts requests through the gateway even when Desktop
+  sends Claude Code headers or file tools. Splice checks the Desktop key, not the tool list.
 - Messages to a busy Antigravity session in Claude Desktop wait for its answer to finish instead of timing out.
   Up to 100 can wait in order. Local senders get a receipt when a message waits and when it arrives or fails.
   If a message from another machine is lost, Splice tries to notify the sending session there.

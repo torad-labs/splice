@@ -133,6 +133,34 @@ internal class DesktopDoorTest {
             }
         }
 
+    @Test
+    fun `a refused terminal request never reaches the Desktop-only provider on a mixed door`() =
+        UserHome.within(tempDir.resolve("home-terminal")) {
+            testApplication {
+                val served = mutableListOf<Pair<String, String>>()
+                val regular = recordingProvider(
+                    "claude",
+                    "claude-sonnet-5",
+                    listOf(ModelEntry("claude-sonnet-5", "Sonnet", contextWindow = 200_000)),
+                    recorded = served,
+                )
+                val desktop = recordingProvider(
+                    "antigravity",
+                    "gemini-4-carbon",
+                    listOf(ModelEntry("gemini-4-carbon", "Carbon", contextWindow = 200_000)),
+                    recorded = served,
+                )
+                val rig = doorRig(tempDir.resolve("state-terminal"), listOf(regular), listOf(desktop))
+                routing { post("/door/v1/messages") { rig.door.messages(call) } }
+
+                val body = msgBody("claude-antigravity--gem-4-carbon")
+                val refused = postMsg(client, rig.token, "sess-terminal", body)
+                assertEquals(HttpStatusCode.BadRequest, refused.status)
+                assertTrue("requires Claude Desktop" in refused.bodyAsText())
+                assertTrue(served.isEmpty(), served.toString())
+            }
+        }
+
     private suspend fun postMsg(client: HttpClient, token: String, session: String, body: String): HttpResponse =
         client.post("/door/v1/messages") {
             header(HttpHeaders.Authorization, "Bearer $token")
@@ -144,13 +172,17 @@ internal class DesktopDoorTest {
     private fun msgBody(model: String): String =
         """{"model":"$model","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}"""
 
-    private suspend fun doorRig(stateDir: Path, serving: List<ServedProvider>): Rig {
+    private suspend fun doorRig(
+        stateDir: Path,
+        serving: List<ServedProvider>,
+        desktopOnly: List<ServedProvider> = emptyList(),
+    ): Rig {
         val log = LogSink {}
         val paths = StatePaths(baseOverride = stateDir)
         val published = PublishedCatalog(CatalogFile(paths.modelCatalogFile, log), Dispatchers.IO)
         val providers = DesktopProviders(
             serving = ServingProviders { serving },
-            desktopOnly = ServingProviders { emptyList() },
+            desktopOnly = ServingProviders { desktopOnly },
             aliases = SelectorAliases(serving.map { it.key }),
             published = published,
         )

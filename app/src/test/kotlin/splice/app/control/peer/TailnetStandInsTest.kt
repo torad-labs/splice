@@ -103,8 +103,10 @@ private class StandInMachines(
     override suspend fun destination(to: String): PeerDestination = PeerDestination.Here(to)
 
     override suspend fun send(machine: String, body: JsonObject): TailnetPeerReply {
+        // next() lets the writer send again, so claim this message’s reply before waking it.
+        val answer = answers.poll()
         posted.send(machine to body)
-        return answers.poll() ?: TailnetPeerReply.Answered(202, buildJsonObject { put("status", "accepted") })
+        return answer ?: TailnetPeerReply.Answered(202, buildJsonObject { put("status", "accepted") })
     }
 
     override suspend fun directory(): List<RemotePeer> = listed.toList()

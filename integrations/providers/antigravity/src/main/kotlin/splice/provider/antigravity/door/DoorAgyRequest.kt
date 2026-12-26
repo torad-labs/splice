@@ -1,6 +1,4 @@
-// NEW: desktop-antigravity (door chat). Parses an incoming Anthropic Messages JSON request for
-// AntigravityDoorEngine and enforces the Google-terms guardrail keeping Claude Code CLI loops off
-// the HTTP door (only Claude Desktop Chat turns ride through here).
+// Parses Desktop Messages requests for the native agy ACP session.
 package splice.provider.antigravity.door
 
 import kotlinx.serialization.json.JsonArray
@@ -26,23 +24,6 @@ internal data class DoorAgyAsk(
     val latestUserContent: JsonElement?,
 ) {
     val toolNames: List<String> get() = tools.map { it.name }
-}
-
-/** Guardrail distinguishing Claude Desktop Chat from Claude Code CLI agent loops (desktop-antigravity.md). */
-public object DoorAgyGuard {
-    /** True when the HTTP request comes from Claude Code CLI (which must never drive agy over HTTP). */
-    public fun isClaudeCodeRequest(userAgent: String?, xApp: String?, request: JsonObject): Boolean {
-        if (userAgent != null && userAgent.trimStart().startsWith(CLAUDE_CLI_UA_PREFIX, ignoreCase = true)) {
-            return true
-        }
-        if (xApp != null && xApp.trim().equals(CLAUDE_CLI_X_APP, ignoreCase = true)) {
-            return true
-        }
-        val names = (request["tools"] as? JsonArray).orEmpty()
-            .mapNotNull { JsonScalars.str(it as? JsonObject, ASK_NAME) }
-            .toSet()
-        return "Bash" in names && "Read" in names && ("Edit" in names || "Write" in names)
-    }
 }
 
 internal object DoorAgyRequestParser {
@@ -216,8 +197,6 @@ internal object DoorAgyRequestParser {
     }
 }
 
-private const val CLAUDE_CLI_UA_PREFIX = "claude-cli/"
-private const val CLAUDE_CLI_X_APP = "cli"
 internal const val ASK_ROLE: String = "role"
 internal const val ASK_CONTENT: String = "content"
 internal const val ASK_TYPE: String = "type"

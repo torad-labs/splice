@@ -193,7 +193,7 @@ The gateway, ordinary terminal launches and Claude Desktop work without `seatd`.
 | What needs `seatd` | Without it |
 | --- | --- |
 | `splice desktop on` | You can go on without the download. `--yes` only confirms the Desktop choice. |
-| Gemini through Antigravity and live switching in Code | Not available. Code starts Claude Code directly, without the seat's sign-in help or automatic peer attachment. |
+| Native Gemini launcher and live switching in Code | Code starts Claude Code directly. Desktop can still send Gemini turns through the gateway, without the seat’s sign-in help or automatic peer attachment. |
 | `splice launch claude` | Runs in this terminal, with a notice. `--direct` skips the notice. The console can still drive a session in tmux. |
 | `splice session` or a launch with `--name`, `--detach`, `--brief` or `--json` | Needs a seat. Exits 1 and names `splice setup --update`. |
 | `splice launch claude-desktop` | Opens the app and names the limitations, without prompting or downloading. |

@@ -30,11 +30,9 @@ import splice.desktop.catalog.DesktopProviders
 import splice.desktop.catalog.DoorCatalog
 import splice.desktop.catalog.ModelDiscovery
 import splice.desktop.record.CONFIG_REVISION_HEADER
-import splice.desktop.seatd.SeatdAdvice
 import splice.http.CappedBodies
 import splice.http.JsonReply
 import splice.http.RefusalVoice
-import splice.provider.antigravity.door.DoorAgyGuard
 import splice.storage.speed.SessionSpeeds
 
 public class DesktopDoor(
@@ -136,8 +134,7 @@ public class DesktopDoor(
         toProvider.send(call, caller, route, resolved, counting)
     }
 
-    /** Routes a `desktopOnly` (Antigravity) model for Claude Desktop Chat turns, while refusing Claude Code CLI
-     *  agent loops and non-Desktop callers with a clear explanation (desktop-antigravity.md). */
+    /** Desktop project Chat also uses Claude Code headers and tools. The Desktop key identifies the caller. */
     private suspend fun desktopOnlyRoute(
         call: ApplicationCall,
         caller: DoorCaller,
@@ -156,12 +153,8 @@ public class DesktopDoor(
             }
             return null
         }
-        val headers = call.request.headers
-        val isCli = DoorAgyGuard.isClaudeCodeRequest(headers[HttpHeaders.UserAgent], headers[X_APP_HEADER], ask.request)
-        if (caller !is DesktopCaller || isCli) {
-            val message = "model \"${ask.model}\" $DESKTOP_CHAT_ONLY. ${SeatdAdvice.about} " +
-                "${SeatdAdvice.TO_ADD} Then open a new Code session."
-            caller.voice.refuse(call, HttpStatus.BAD_REQUEST, message)
+        if (caller !is DesktopCaller) {
+            caller.voice.refuse(call, HttpStatus.BAD_REQUEST, "model \"${ask.model}\" requires Claude Desktop")
             return null
         }
         return DoorRoute(
@@ -219,6 +212,3 @@ private const val NOT_JSON = "the request body is not a JSON object"
 // The query a `/v1/models` page is asked with (Claude Code's gateway discovery).
 private const val LIMIT_PARAM = "limit"
 private const val AFTER_ID = "after_id"
-private const val X_APP_HEADER = "x-app"
-private const val DESKTOP_CHAT_ONLY =
-    "runs in Claude Desktop Chat, or in the Code tab through seatd, not through Claude Code's HTTP loop"

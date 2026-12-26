@@ -16,7 +16,7 @@ internal class LineupResolver(private val lineup: DesktopLineup) {
     }
 
     public fun canonicalId(selector: String): String {
-        val hit = findAny(selector) ?: findDesktopOnly(selector) ?: return selector
+        val hit = lineup.findInDesktop(selector) ?: return selector
         return canonicalOf(hit.first, hit.second.upstream)
     }
 

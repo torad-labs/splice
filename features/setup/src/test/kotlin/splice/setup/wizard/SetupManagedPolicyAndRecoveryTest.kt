@@ -217,7 +217,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
     @Test
     fun `DesktopCommand offers terminal launch and blocking path when org MDM blocks Desktop`() = inHome {
         val mdmPath = "/Library/Managed Preferences/com.anthropic.claudefordesktop.plist"
-        val mdmBody = """{"error":"$mdmPath exists: a managed configuration decides"}"""
+        val mdmBody = """{"error":"$mdmPath: exists, so a managed configuration decides"}"""
         withMockDesktopServer(status = 409, responseBody = mdmBody) { portEnv ->
             val out = mutableListOf<String>()
             val recovery = ChoicePrompt(TerminalOutput { out += it }, { true }) { "1" }

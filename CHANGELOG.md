@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **`splice desktop on` works with an Antigravity-only account.** It refused with "no provider is in the door"
+  while `splice desktop` listed the Gemini models. It now takes a Gemini model as Desktop's starting model too.
+- **A managed Desktop file that only turns features on no longer blocks `splice desktop on`,** such as one holding
+  `claudeCodeProcessWrapperEnabled` alone. A file that names a provider, sets any other key that makes Claude
+  Desktop ignore local configurations, or can't be used is still refused, and the refusal says which.
+
 ## splice v0.8.1: peer messaging for Desktop Projects - 2026-12-26
 
 ### Added

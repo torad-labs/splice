@@ -93,11 +93,11 @@ public data class DesktopLineup(
     public fun pinnedOf(provider: DoorProvider): String {
         val current = provider.catalog.live()
         val pin = pinnedId(provider, current)
-        val exact = pin.takeIf(String::isNotEmpty)?.let(provider.catalog::wrap)?.takeIf { find(it) != null }
+        val exact = pin.takeIf(String::isNotEmpty)?.let(provider.catalog::wrap)?.takeIf { findInDesktop(it) != null }
         return exact ?: if (current.client.firstModel?.pin == true || current.client.publishedOnly) {
             ""
         } else {
-            models.firstOrNull { it.provider == provider.key }?.model.orEmpty()
+            (models + desktopModels).firstOrNull { it.provider == provider.key }?.model.orEmpty()
         }
     }
 
@@ -148,6 +148,10 @@ public data class DesktopLineup(
 
     /** Like [find], plus bare Claude ids (`claude-opus-5-5`), for defaults, switches, and canonical id lookup. */
     public fun findAny(selector: String): Pair<DoorProvider, DoorModel>? = resolver.findAny(selector)
+
+    /** Like [findAny], plus the providers only Claude Desktop runs: every model Desktop lists. */
+    public fun findInDesktop(selector: String): Pair<DoorProvider, DoorModel>? =
+        findAny(selector) ?: findDesktopOnly(selector)
 
     /** The one canonical id for any spelling [selector] (exact, `[1m]`, legacy prefix, readable name, or raw backend
      *  id); returns [selector] unchanged when no provider in the door or Desktop lineup serves it. */

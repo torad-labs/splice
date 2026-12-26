@@ -29,6 +29,7 @@ import splice.core.wire.HttpStatus
 import splice.desktop.catalog.DesktopLineup
 import splice.desktop.catalog.DesktopProviders
 import splice.desktop.catalog.DoorCatalog
+import splice.desktop.catalog.StartingFor
 import splice.desktop.catalog.StartingModel
 import splice.desktop.record.DesktopKey
 import splice.desktop.record.DesktopRecords
@@ -58,7 +59,7 @@ public class DesktopSwitch(
 
     private val remoteDoors: RemoteDoorAsk = SharedRemoteDoors()
     private val lock = Mutex()
-    private val starting = StartingModel({ records.get().defaultModel }, picker = false)
+    private val starting = StartingModel({ records.get().defaultModel }, StartingFor.DESKTOP)
 
     public suspend fun on(
         model: String?,
@@ -109,13 +110,13 @@ public class DesktopSwitch(
      *  or the name Claude's clients keep for another lab's): the person's own pick from Desktop's list, never dropped
      *  for not being spelled as a selector. Null when it is no id Desktop lists. */
     private fun picked(lineup: DesktopLineup, model: String): String? =
-        lineup.findAny(model)?.second?.model
-            ?: DoorCatalog(lineup).served.firstOrNull { it.desktopId == model }?.rows?.firstOrNull()?.model
+        lineup.findInDesktop(model)?.second?.model
+            ?: DoorCatalog(lineup).desktop.firstOrNull { it.desktopId == model }?.rows?.firstOrNull()?.model
 
     /** Why `on` must change nothing: no provider in the door, a `--model` not in it, or Desktop's library can't take
      *  splice's configuration. Null when it may go on. */
     private fun refusal(lineup: DesktopLineup, model: String?, replaceDefault: Boolean): DesktopAct? {
-        if (lineup.models.isEmpty()) {
+        if (DoorCatalog(lineup).desktop.isEmpty()) {
             val empty = noProviders(lineup)
             val next = if (empty) {
                 "Connect a local provider with splice setup, or put Claude (Splice) on another machine's door with " +

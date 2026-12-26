@@ -11,8 +11,9 @@ import kotlinx.serialization.json.long
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import splice.modes.api.ModeStore
+import java.util.UUID
 
-/** Reading is not acknowledgement. Only acknowledge the exact page the model has had a chance to see. */
+/** Reading is not acknowledgement. Only acknowledge messages on a page the model has had a chance to see. */
 internal class Mailbox(private val route: MailRoute) {
     private val messageId = Regex("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
     private val local = Regex("[A-Za-z0-9_-]{1,128}")
@@ -22,15 +23,17 @@ internal class Mailbox(private val route: MailRoute) {
     fun pending(project: Project, store: ModeStore): Boolean =
         messages(project, store, 1).isNotEmpty()
 
+    private fun id(input: JsonObject): String =
+        Fields.text(input, "id")?.takeIf(messageId::matches) ?: throw MailFailure("Supply a send id")
+
     fun answer(project: Project, store: ModeStore, input: JsonObject): JsonObject {
-        fun id() = Fields.text(input, "id")?.takeIf(messageId::matches) ?: throw MailFailure("Supply a send id")
         return when (Fields.text(input, "action")?.trim()?.lowercase()) {
             "list" -> buildJsonObject {
                 put("self", project.name)
                 put("peers", peers(project))
             }
-            "send" -> send(project, input, id())
-            "status" -> receipt(route.call(project, "/self/sent/${id()}", null))
+            "send" -> send(project, input, if ("id" in input) id(input) else UUID.randomUUID().toString())
+            "status" -> receipt(route.call(project, "/self/sent/${id(input)}", null))
             "inbox" -> read(project, store)
             "ack" -> acknowledge(project, store, input)
             else -> throw MailFailure("Choose list, send, status, inbox or ack")
@@ -52,18 +55,31 @@ internal class Mailbox(private val route: MailRoute) {
     private fun send(project: Project, input: JsonObject, id: String): JsonObject {
         val requested = Fields.text(input, "to")?.trim().orEmpty()
         val text = Fields.text(input, "text")?.takeIf(String::isNotBlank) ?: throw MailFailure("Supply message text")
-        val target = recipient(project, requested)
+        val target = if ('@' in requested) null else recipient(project, requested)
         val payload = buildJsonObject {
             put("id", id)
-            put("to", target.getValue(PEER_ID))
+            put("to", target?.getValue(PEER_ID) ?: JsonPrimitive(requested))
             put("text", text)
-            put("pid", target.getValue("pid"))
+            target?.let { put("pid", it.getValue("pid")) }
         }
-        return receipt(route.call(project, "/self/send", payload))
+        return deliver(project, payload, id)
     }
 
+    private fun deliver(project: Project, payload: JsonObject, id: String): JsonObject {
+        return try {
+            receipt(route.call(project, "/self/send", payload))
+        } catch (failure: MailFailure) {
+            throw failedSend(id, failure.message.orEmpty(), failure)
+        } catch (failure: java.io.IOException) {
+            throw failedSend(id, failure.javaClass.simpleName, failure)
+        }
+    }
+
+    private fun failedSend(id: String, reason: String, failure: java.io.IOException) =
+        MailFailure("Send ID $id: $reason. Check status before resending.", failure)
+
     private fun recipient(project: Project, requested: String): JsonObject {
-        if (requested.isEmpty() || '@' in requested) throw MailFailure("Use a local peer ID or name from list")
+        if (requested.isEmpty()) throw MailFailure("Choose a recipient with list")
         val peers = directory(project)
         val ids = peers.filter { Fields.text(it, PEER_ID) == requested }
         val matches = ids.ifEmpty { peers.filter { Fields.text(it, "displayName") == requested } }
@@ -110,6 +126,8 @@ internal class Mailbox(private val route: MailRoute) {
     @Synchronized
     private fun acknowledge(project: Project, store: ModeStore, input: JsonObject): JsonObject {
         val through = readSequence(input, store, project)
+        val prior = store.read(project.name)?.toLong() ?: 0L
+        if (through <= prior) return buildJsonObject { put("acknowledged", prior) }
         val result = route.call(project, "/self/inbox/ack", buildJsonObject { put("through", through) })
         if (result.getValue("read").jsonPrimitive.long < through) throw MailFailure("Inbox changed; read again")
         store.write(project.name, through.toString())
@@ -118,9 +136,10 @@ internal class Mailbox(private val route: MailRoute) {
 
     private fun readSequence(input: JsonObject, store: ModeStore, project: Project): Long {
         val through = (input["through"] as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 }
-        val page = store.read(project.name + "-page") ?: throw MailFailure("Read inbox before acknowledging mail")
-        if (through == null || page != through.toString()) {
-            throw MailFailure("Last page ended at $page. Confirm you read it before using through=$page.")
+        val page = store.read(project.name + "-page")?.toLong() ?: throw MailFailure("Read inbox before ack")
+        if ("through" !in input) return page
+        if (through == null || through > page) {
+            throw MailFailure("Read through $page. Read the next page before acknowledging more.")
         }
         return through
     }

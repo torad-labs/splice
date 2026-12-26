@@ -2,13 +2,16 @@
 
 ## splice v0.8.1: peer messaging for Desktop Projects - 2026-12-26
 
+- **Desktop chats and Projects now get your MCP servers.** After upgrading Splice, quit and reopen Desktop.
+  Use `[desktop] mcp_exclude = ["name"]` in `splice.toml` to omit a server. Gemini Chat uses Desktop’s tools
+  without duplicating servers from agy’s own configuration.
 ### Added
 - **Linux Claude Desktop Project chats can exchange messages with Splice peers.** The optional
   [desktoppeers.jar](https://splice.torad.ai/download/v0.8.1/desktoppeers.jar) is a separate, checksummed
   download. It is not enabled by the installer. Follow the
   [setup and trust notes](https://github.com/torad-labs/splice/blob/v0.8.1/features/desktop/mods/desktoppeers/README.md)
-  to select Projects on a trusted, single-user Desktop installation.
-- Selected chats join on their next eligible request. Send to a peer ID or unique display name, check receipts,
+  before installing it on a trusted, single-user Desktop installation. No Project configuration is needed.
+- Project chats automatically join on their next eligible request. Send to a peer ID or unique display name, check receipts,
   and acknowledge messages after reading them. New mail is signalled on the next request; it does not wake
   idle chats or appear as instructions from you. Duplicate names return the IDs to choose from. One incomplete
   chat record no longer interrupts discovery of the others.

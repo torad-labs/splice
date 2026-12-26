@@ -259,6 +259,10 @@ label; an empty body retains the default sign-in behavior. The provider's config
 whether it can add logins, sign in to a single account, or has no interactive login.
 
 A login with a known reference has an opaque eight-character `ref`; the page never displays an account ID.
+For Claude, open a login or its menu and choose **Remove from Splice**, then **Remove**. This deletes only
+Splice's saved copy of an added login. For Claude Code's own login, Splice stops using it without signing
+Claude Code out. **Cancel** leaves the login alone.
+
 **Rename** and **Sign out** follow the login's separate permissions. For example, a shared primary file
 can be named but must be signed out through the application that owns it.
 

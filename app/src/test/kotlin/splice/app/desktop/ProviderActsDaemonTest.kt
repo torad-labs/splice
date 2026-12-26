@@ -293,12 +293,25 @@ class ProviderActsDaemonTest {
             )
             running(toml = full, accounts = accounts) {
                 assertEquals("5", retention("claude"), "`claude` reaches the provider forwarding Claude Code's login")
+                val login = savedClaudeLogin()
+                assertEquals("true", login.str("can_remove"))
+                assertEquals("true", login.str("can_rename"))
+                val target = login.getValue("edit_target").jsonObject
+                assertEquals("pool", target.str("kind"))
+                assertEquals("work", target.str("id"))
                 val signedOut = delete("/api/auth/claude/accounts/work")
                 assertEquals(200, signedOut.first, signedOut.second)
                 assertTrue(!Files.exists(account), "the account is removed")
                 assertEquals(404, get("/api/logs/nobody").first, "a name nothing serves is still unknown")
             }
         }
+
+    private suspend fun savedClaudeLogin(): JsonObject {
+        val (status, body) = get("/api/accounts")
+        assertEquals(200, status, body)
+        return json.parseToJsonElement(body).jsonObject.getValue("accounts").jsonArray
+            .map { it.jsonObject }.single { it.str("kind") == "claude-account" && it.str("provider") == CLAUDE }
+    }
 
     /** The trace retention [name]'s capture setting reads, from the config layer of what [name] reached. */
     private suspend fun retention(name: String): String {

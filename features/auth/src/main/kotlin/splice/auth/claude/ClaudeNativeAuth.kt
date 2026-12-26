@@ -7,6 +7,7 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonIgnoreUnknownKeys
+import splice.accounts.claude.CLAUDE_ACCOUNT_AUTH_KIND
 import splice.accounts.claude.ClaudeLoginPlaceId
 import splice.accounts.claude.TOKEN_RENEWS_FIELD
 import splice.core.auth.ACCOUNT_REF_FIELD

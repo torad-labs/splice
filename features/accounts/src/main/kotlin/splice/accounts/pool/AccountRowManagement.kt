@@ -4,6 +4,7 @@ package splice.accounts.pool
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import splice.accounts.claude.CLAUDE_ACCOUNT_AUTH_KIND
 import splice.core.topology.AuthKindRegistry
 
 // why: the label the edit routes name a command's first OAuth account by (OAuthAccountFiles reserves it).
@@ -36,11 +37,13 @@ internal class AccountRowManagement {
         }
     }
 
-    /** A gateway pool can be served without a head. Only a file-backed OAuth login with one
-     *  unambiguous provider and selector can be addressed by the provider edit routes. */
+    /** Provider-only pools use the same edit routes for stored Claude and OAuth logins. Native Claude
+     *  places have separate rows. Never guess which provider or selector owns a shared credential. */
     private fun hasEditRoute(row: JoinedAccount): Boolean {
         if (row.heads.isNotEmpty()) return true
-        if (row.credential.path.isNullOrBlank() || !AuthKindRegistry.isOAuth(row.credential.kind)) return false
+        val kind = row.credential.kind
+        if (kind != CLAUDE_ACCOUNT_AUTH_KIND && !AuthKindRegistry.isOAuth(kind)) return false
+        if (row.credential.path.isNullOrBlank()) return false
         return row.gatewayLabels.values.singleOrNull() == (row.label ?: PRIMARY_ID)
     }
 

@@ -873,10 +873,13 @@
     if (res.ok) read();
   }
 
+  const isClaudeLogin = a => a.row.kind === 'claude-account' || a.row.edit_target.kind === 'native';
+  const removalLabel = a => isClaudeLogin(a) ? 'Remove from Splice' : 'Sign out';
+  let removing = null;
   function editActions(a, acts, mk) {
     if (editable(a)) acts.append(mk('Rename', 'rename'));
     if (a.login) acts.append(mk('Copy login', 'copy'));
-    if (removable(a)) acts.append(mk('Sign out', 'signout', 'quiet'));
+    if (removable(a)) acts.append(mk(removalLabel(a), 'signout', 'quiet'));
   }
   function fillLens(a) {
     lens.textContent = '';
@@ -887,6 +890,19 @@
     hd.append(lamp(a.state), title, x);
     lens.append(hd);
     if (whereOf(a, false)) lens.append(h('div', 'login', whereOf(a, false)));
+    if (removing && removing.key === a.key && removing.row.ref === a.row.ref && removable(a) &&
+        removing.row.edit_target.kind === a.row.edit_target.kind && removing.row.edit_target.id === a.row.edit_target.id) {
+      const native = a.row.edit_target.kind === 'native';
+      lens.append(h('p', '', native
+        ? 'Splice will stop using this login. Claude Code stays signed in.'
+        : 'This deletes the copy of this login saved by Splice. To use it again, add the account again.'));
+      const acts = h('div', 'acts');
+      const cancel = h('button', 'btn quiet press', 'Cancel'), remove = h('button', 'btn primary press', 'Remove');
+      cancel.dataset.act = 'cancel-remove'; remove.dataset.act = 'remove';
+      acts.append(cancel, remove); lens.append(acts);
+      return;
+    }
+    removing = null;
     // while splice signs the login in, its glass holds the sign-in's steps and nothing to press twice
     const s = signs.get(a.key), signing = !!s && s.state !== 'left' && s.state !== 'done';
     if (signing) {
@@ -931,7 +947,7 @@
   function openLens(id) {
     const a = acct(id); if (!a) return;
     unmark();
-    openId = id; addAnchor = null; lens.dataset.id = id;
+    removing = null; openId = id; addAnchor = null; lens.dataset.id = id;
     mark(id);
     if (hasResets(a)) readResets(a, undefined, false, false);
     fillLens(a);
@@ -979,6 +995,7 @@
   function closeLens() {
     if (!openId) return;
     unmark();
+    removing = null;
     const id = openId, sKey = signKeyOf(id); openId = null; addAnchor = null;
     if (signs.get(sKey)?.state === 'done') signs.delete(sKey);
     lensOff && lensOff(); lensOff = null;
@@ -1149,11 +1166,18 @@
     };
     r.nm.addEventListener('keydown', done); r.nm.addEventListener('blur', done);
   }
+  function requestRemoval(id) {
+    const a = acct(id);
+    if (!isClaudeLogin(a)) return signOut(id);
+    removing = a;
+    refill();
+    lens.querySelector('[data-act="cancel-remove"]').focus();
+  }
   async function signOut(id) {
     const a = acct(id), t = a.row.edit_target, hd = headOf(a);
     const path = '/api/auth/' + enc(hd) + '/accounts/' + enc(t ? t.id : a.row.label) + (t ? '?target_kind=' + enc(t.kind) + '&target_id=' + enc(t.id) : '');
     const res = await said(id, () => API.del(path));
-    if (res.ok) closeLens();
+    if (openId === id) { if (res.ok) closeLens(); else refill(); }
     read();
   }
   const copyLogin = id => navigator.clipboard && navigator.clipboard.writeText(acct(id).login).then(() => composer.note('idle', 'Copied ' + acct(id).login, 2500), () => composer.note('stalled', 'Could not copy here', 2500));
@@ -1167,7 +1191,7 @@
     if (a.pool > 1) items.push({ label: 'Move to the top', run: () => moveTop(id) });
     if (a.login) items.push({ label: 'Copy login', run: () => copyLogin(id) });
     if (removable(a)) items.push('-',
-      { label: 'Sign out', danger: true, run: () => { openLens(id); signOut(id); } });
+      { label: removalLabel(a), danger: true, run: () => { openLens(id); requestRemoval(id); } });
     Deck.openMenu(btn, items);
   }
 
@@ -1276,7 +1300,9 @@
     if (k === 'use') { closeLens(); setServing(id); }
     if (k === 'rename') rename(id);
     if (k === 'copy') copyLogin(id);
-    if (k === 'signout') signOut(id);
+    if (k === 'signout') requestRemoval(id);
+    if (k === 'cancel-remove') { removing = null; refill(); }
+    if (k === 'remove') { act.disabled = true; removing = null; signOut(id); }
     if (k === 'add-pick') {
       addPick = act.dataset.key;
       if (signs.get('add')?.state === 'done') signs.delete('add');

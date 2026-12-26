@@ -6,6 +6,9 @@ import splice.accounts.signin.LoginStatus
 import splice.core.auth.AccountRef
 import splice.core.usage.QuotaSnapshot
 
+/** Auth description for Claude pool members, as distinct from the forwarded client credential. */
+public const val CLAUDE_ACCOUNT_AUTH_KIND: String = "claude-account"
+
 /** A native place's description field: "true" when its access token has expired beside a refresh token, which its
  *  own command renews the next time it runs. Such a login is not signed out, and the Accounts row says so. */
 public const val TOKEN_RENEWS_FIELD: String = "token_renews"

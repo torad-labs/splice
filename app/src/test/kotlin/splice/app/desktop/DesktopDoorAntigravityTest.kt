@@ -4,7 +4,6 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
-import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -40,7 +39,6 @@ import splice.desktop.record.DesktopKey
 import splice.desktop.record.DesktopRecords
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
-import splice.storage.install.seatdPipeRepository
 import splice.storage.speed.SessionSpeeds
 import splice.upstream.Waiter
 import java.nio.file.Files
@@ -51,7 +49,7 @@ class DesktopDoorAntigravityTest {
     lateinit var tempDir: Path
 
     @Test
-    fun `Desktop Chat routes claude-antigravity through agy while CLI and terminal are refused`() =
+    fun `Desktop Chat and its Code host loop reach agy while terminal callers cannot`() =
         UserHome.within(tempDir.resolve("home")) {
             testApplication {
                 val harness = buildHarness(delayedInstall = true)
@@ -83,13 +81,28 @@ class DesktopDoorAntigravityTest {
                     assertEquals(HttpStatusCode.OK, countRes.status)
                     assertTrue(countRes.bodyAsText().contains("input_tokens"))
 
-                    val cliRes = client.post("/door/v1/messages") {
-                        header(HttpHeaders.Authorization, "Bearer ${harness.desktopKey.get()}")
-                        header(HttpHeaders.UserAgent, "claude-cli/2.1.330 (external, cli)")
-                        contentType(ContentType.Application.Json)
-                        setBody(chatBody)
+                    val tools = listOf("Bash", "Read", "Edit").joinToString(",") {
+                        """{"name":"$it","input_schema":{"type":"object"}}"""
                     }
-                    assertCompanionRefusal(cliRes)
+                    val hostBody = """{"tools":[$tools],${chatBody.drop(1)}"""
+                    suspend fun hostPost(path: String, key: String) = client.post("/door/v1/messages$path") {
+                        header(HttpHeaders.Authorization, "Bearer $key")
+                        header(HttpHeaders.UserAgent, "claude-cli/2.1.358 (external, cli)")
+                        header("x-app", "cli")
+                        header(SESSION_HEADER, "desktop-project")
+                        contentType(ContentType.Application.Json)
+                        setBody(hostBody)
+                    }
+
+                    val key = harness.desktopKey.get()
+                    val counted = hostPost("/count_tokens", key)
+                    assertEquals(HttpStatusCode.OK, counted.status)
+                    assertTrue("input_tokens" in counted.bodyAsText())
+                    val reply = hostPost("", key)
+                    assertEquals(HttpStatusCode.OK, reply.status)
+                    val events = reply.bodyAsText()
+                    assertTrue("Hello from Gemini 4 Neon" in events && "event: message_stop" in events, events)
+                    assertEquals(HttpStatusCode.BadRequest, hostPost("/count_tokens", harness.termToken).status)
 
                     val termRes = client.post("/door/v1/messages") {
                         header(HttpHeaders.Authorization, "Bearer ${harness.termToken}")
@@ -233,21 +246,6 @@ class DesktopDoorAntigravityTest {
             "#!/bin/sh\nread -r line\necho '{\"jsonrpc\":\"2.0\",\"id\":1," +
                 "\"error\":{\"code\":-32000,\"message\":\"Authentication required\"}}'\n",
         )
-    }
-
-    private suspend fun assertCompanionRefusal(response: HttpResponse) {
-        assertEquals(HttpStatusCode.BadRequest, response.status)
-        assertEquals("application/json", response.headers[HttpHeaders.ContentType]?.substringBefore(';'))
-        val refusal = response.bodyAsText()
-        listOf(
-            "invalid_request_error",
-            "claude-antigravity--gem-4-neon",
-            "seatd",
-            "open-source",
-            seatdPipeRepository,
-            "splice setup --update",
-            "splice desktop on",
-        ).forEach { assertTrue(it in refusal, refusal) }
     }
 
     private suspend fun buildHarness(delayedInstall: Boolean = false): Harness {

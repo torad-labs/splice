@@ -609,7 +609,6 @@ integrations/observability/src/main/kotlin/splice/observability/runtime/RuntimeO
 integrations/observability/src/main/kotlin/splice/observability/runtime/RuntimeUnknowns.kt::RuntimeUnknowns
 integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/AgyLaunch.kt::AgyStartFailure
 integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/AntigravityModelMetadata.kt::AntigravityModelMetadata
-integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/door/DoorAgyRequest.kt::DoorAgyGuard
 integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/door/DoorAgyRequest.kt::DoorAgyRequestParser
 integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/door/DoorPromptReply.kt::DoorPromptReply
 integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/door/DoorToolRpc.kt::DoorToolRpc

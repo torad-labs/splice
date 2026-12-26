@@ -11,7 +11,6 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -23,37 +22,6 @@ import java.nio.file.Path
 class AntigravityDoorEngineTest {
     @TempDir
     lateinit var tempDir: Path
-
-    @Test
-    fun `guard blocks Claude Code CLI requests and allows Desktop Chat with custom tools`() {
-        val chatTools = buildJsonObject {
-            putJsonArray("tools") {
-                add(
-                    buildJsonObject {
-                        put("name", "create_artifact")
-                        putJsonObject("input_schema") { put("type", "object") }
-                    },
-                )
-            }
-        }
-        assertFalse(DoorAgyGuard.isClaudeCodeRequest("Anthropic/JS 0.39.0", null, chatTools))
-        assertTrue(DoorAgyGuard.isClaudeCodeRequest("claude-cli/2.1.330 (external, cli)", null, chatTools))
-        assertTrue(DoorAgyGuard.isClaudeCodeRequest("node-fetch", "cli", chatTools))
-
-        val cliTools = buildJsonObject {
-            putJsonArray("tools") {
-                listOf("Bash", "Read", "Edit").forEach { name ->
-                    add(
-                        buildJsonObject {
-                            put("name", name)
-                            putJsonObject("input_schema") { put("type", "object") }
-                        },
-                    )
-                }
-            }
-        }
-        assertTrue(DoorAgyGuard.isClaudeCodeRequest("Anthropic/JS 0.39.0", null, cliTools))
-    }
 
     @Test
     fun `parser includes Anthropic top-level system prompt and project instructions in initialPrefix`() {

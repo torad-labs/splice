@@ -8,7 +8,7 @@ For contributors, CI should finish the required verification sooner by starting 
 
 - Correct PR affected-project selection from declared production and test/fixture dependencies.
 - Independent source, tooling, browser, architecture, native and packaged checks.
-- Six JVM workers (four until Dec 17, 2026), with explicit partition ownership and complete result reconciliation.
+- Ten PR JVM workers and six main JVM workers, with explicit partition ownership and complete result reconciliation.
 - Independently sharded full instrumented coverage and report collection without test reruns.
 - Preserve macOS, CodeQL, Docker, required check names, fork trust, main artifacts and fresh release rehearsal.
 - No branch protection, version, release publication, local installation or restart changes.
@@ -17,7 +17,7 @@ For contributors, CI should finish the required verification sooner by starting 
 
 `bun tools/gate ci plan [base]` asks Gradle for the selected task graph in dry-run mode. It assigns executable verification boundaries and any otherwise-unowned terminal action, retaining the transitive inputs of every selected action. The plan records the candidate SHA and a content digest. It is not a compile-all producer: workers build their own prerequisite closure.
 
-`ci worker <id>` runs its owned tasks and excludes verification boundaries assigned to other workers—not compiler/resource prerequisites. The collector requires those other workers' successful receipts. Six JVM workers (`JVM_SHARDS` in `tools/gate/src/ci/plan.ts`) receive duration-balanced whole test tasks; App, Turns and Server ordinary tests are also split by compiled top-level class. The worker and the collector take the shard count from the plan's own JVM workers. Each shard preserves the task's existing includes/excludes and emits its complete candidate-class set and owned subset. Specialized tasks (packaged, architecture, laws, native) retain their behavior. Seed timings come from the successful PR476 and main42019952179 profiles; unknown tasks/classes receive a deterministic fallback, never get dropped.
+`ci worker <id>` runs its owned tasks and excludes verification boundaries assigned to other workers—not compiler/resource prerequisites. The collector requires those other workers' successful receipts. Ten PR and six main JVM workers (`PR_JVM_SHARDS` and `JVM_SHARDS` in `tools/gate/src/ci/plan.ts`) receive duration-balanced whole test tasks; App, Turns and Server ordinary tests are also split by compiled top-level class. The worker and the collector take the shard count from the plan's own JVM workers. Each shard preserves the task's existing includes/excludes and emits its complete candidate-class set and owned subset. Specialized tasks (packaged, architecture, laws, native) retain their behavior. Seed timings come from the successful PR476 and main42019952179 profiles; unknown tasks/classes receive a deterministic fallback, never get dropped.
 
 `ci collect <directory>` rejects wrong candidates, wrong plans, duplicate/missing workers and incomplete class-shard unions, validates report/product hashes, and reconstructs the source-relative report tree. On full main it runs the existing `verifyTestDiscovery` implementation against the checked same-run producer outputs, without repeating the test producers. Main product retention happens only after this succeeds and macOS is green. Build-logic remains an included-build obligation. The full-main release rehearsal runs independently in its own runner and joins the verdict; it publishes nothing.
 
@@ -43,7 +43,7 @@ For contributors, the PR gate should avoid downloading history and Gradle state 
 
 ## Measured balancing
 
-The next latency target is a successful full-scope PR gate below ten minutes on the existing hosted runners. Balance the JVM workers with task and class durations measured on a recent full main run rather than sparse seeds. Known compiled helper classes without test results carry zero test cost but remain assigned exactly once; new classes retain a nonzero fallback. Calibration must cover every JVM-owned task and every compiled candidate of a split suite from the same run, reject incomplete inputs, and preserve all specialized suites. Measured task durations overlap under Gradle parallelism and are scheduling weights, not additive wall-time savings.
+The latency target is a successful full-scope PR gate below ten minutes on the existing hosted runners. Balance the JVM workers with task and class durations measured on a recent full main run rather than sparse seeds. Known compiled helper classes without test results carry zero test cost but remain assigned exactly once; new classes retain a nonzero fallback. Calibration must cover every JVM-owned task and every compiled candidate of a split suite from the same run, reject incomplete inputs, and preserve all specialized suites. Measured task durations overlap under Gradle parallelism and are scheduling weights, not additive wall-time savings.
 
 Weights go stale as suites grow: by Dec 17, 2026 `:features-server:test` took 357 s with no weight, so the planner counted the 30 s fallback and one pull request's slowest JVM worker ran 723 s against 382 s for the fastest. Refresh them from a successful full main run:
 
@@ -61,3 +61,14 @@ Current calibration: [CI run 50214274053](https://github.com/torad-labs/splice/a
 The selected Gradle task closure and ladder are the obligation inventory, not a copied job list. Each executable verification obligation has a designated owner. Missing, duplicate, wrong-candidate or failed required receipts refuse a green gate. Empty scope is represented explicitly. Worker failures preserve results for diagnosis and cannot be disguised as unselected work. Full coverage stays outside `gate` and runs on main or by manual dispatch.
 
 New selection, partition and collector behaviors have failing-first tests. Hosted PR/main timing will be compared with the saved baseline (PR476 gate18m03s; main42019952179 Linux27m34s); no speedup is claimed before actual runs. All task and test counts are derived from the source/build inventory.
+
+## PR CI budget
+
+The **PR CI budget** job runs after a successful `gate` on the first attempt of a pull request’s `ci` workflow.
+It times run creation through the end of `gate`, including planning and runner waits. It does not time the
+separate Docker or CodeQL workflows. It skips reruns, which can reuse jobs from earlier attempts.
+The report is advisory and runs outside the merge path, with a read-only Actions token and no PR checkout.
+
+Check its Actions summary for a warning at 9m30s or a miss at 10m. Start with the last worker to finish,
+not the sum of worker durations. Compare queue time with execution time and the longest step before
+rebalancing shards. If a worker grows, move whole journeys or recalibrate test weights rather than dropping tests.

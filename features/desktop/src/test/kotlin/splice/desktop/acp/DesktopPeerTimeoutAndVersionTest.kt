@@ -1,5 +1,5 @@
-// Focused tests for DesktopPeerConnection timeout settlement (no delivery after a `dropped` receipt) and
-// ClaudeArgs/ClaudeSessionRecord version handling without `--stands-in-for`.
+// Focused tests for a message to a session that does not take it at once (held for as long as that lasts, then
+// delivered, over real sockets) and ClaudeArgs/ClaudeSessionRecord version handling without `--stands-in-for`.
 package splice.desktop.acp
 
 import kotlinx.coroutines.CompletableDeferred
@@ -14,7 +14,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -23,7 +22,7 @@ import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.provider.antigravity.DesktopAcp
-import splice.provider.antigravity.peer.DesktopPeerMessage
+import splice.provider.antigravity.peer.DesktopPeerOutcome
 import splice.provider.antigravity.peer.DesktopPeerWiring
 import splice.sessions.note.PeerNoteSocket
 import splice.sessions.note.PeerWire
@@ -59,29 +58,25 @@ class DesktopPeerTimeoutAndVersionTest {
     lateinit var tmp: Path
 
     @Test
-    fun `timed-out peer message expires atomically so it is never delivered after a dropped receipt`() {
-        val runtime = Files.createDirectories(tmp.resolve("runtime-timeout"))
-        val sessionsDir = Files.createDirectories(tmp.resolve("home-timeout/.claude/sessions"))
+    fun `a message no session takes yet leaves its sender's connection free, is held, and is then delivered`() {
+        val runtime = Files.createDirectories(tmp.resolve("runtime-wait"))
+        val sessionsDir = Files.createDirectories(tmp.resolve("home-wait/.claude/sessions"))
         val sender = bindSocket(runtime, sessionsDir, 999004L, "peer-sender-test-token")
         val inbox = bindSocket(runtime, sessionsDir, 999005L, null)
         try {
-            val messages = Channel<DesktopPeerMessage>(Channel.UNLIMITED)
-            val token = "peer-timeout-test-token"
+            val token = "peer-wait-test-token"
             val ctx = AcpPeerContext(
                 token = token,
                 user = System.getProperty("user.name").orEmpty(),
-                sender = PeerSender(inbox.second.toString(), "s-timeout"),
+                sender = PeerSender(inbox.second.toString(), "s-wait"),
                 outbox = PeerNoteSocket(Dispatchers.IO, registryDirs = listOf(sessionsDir)),
-                messages = messages,
+                queue = DesktopPeerQueue(Dispatchers.IO, LogSink {}),
                 io = Dispatchers.IO,
                 log = LogSink {},
             )
-            val receipt = runTimeoutDelivery(sender, inbox, token, ctx)
-            assertEquals(DeliveryStatus.DROPPED, receipt.status)
-            assertEquals("msg-to-1", receipt.origMsgId)
-            val queued = checkNotNull(messages.tryReceive().getOrNull())
-            assertTrue(queued.isExpired, "timed-out message must be marked expired")
-            assertFalse(queued.claimForDelivery(), "expired message must never be claimable for later delivery")
+            val receipts = runWaitingDelivery(sender, inbox, token, ctx)
+            assertEquals(listOf(DeliveryStatus.HELD, DeliveryStatus.DELIVERED), receipts.map { it.status })
+            assertEquals(setOf("msg-to-1"), receipts.map { it.origMsgId }.toSet())
         } finally {
             inbox.first.close()
             Files.deleteIfExists(inbox.second)
@@ -112,7 +107,7 @@ class DesktopPeerTimeoutAndVersionTest {
     }
 
     @Test
-    fun `blocked desktop output timing out sends dropped and never submits session prompt to agy`() {
+    fun `a message held behind blocked desktop output reaches agy once the output moves again`() {
         val runtime = Files.createDirectories(tmp.resolve("runtime-block"))
         val home = Files.createDirectories(tmp.resolve("home-block"))
         val project = Files.createDirectories(tmp.resolve("work-block"))
@@ -122,23 +117,20 @@ class DesktopPeerTimeoutAndVersionTest {
         Files.writeString(agent, markerOnPromptScript(promptMarker))
         val sender = bindSocket(runtime, sessionsDir, 999006L, "peer-block-test-token")
         try {
-            val receipt = runBlockedOutputRace(BlockedRun(agent, project, home, runtime, sessionsDir), sender)
-            assertEquals(DeliveryStatus.DROPPED, receipt.status)
-            assertEquals("msg-blk-1", receipt.origMsgId)
-            assertFalse(
-                Files.exists(promptMarker),
-                "agy must never receive session/prompt after a dropped receipt was sent",
-            )
+            val receipts = runBlockedOutput(BlockedRun(agent, project, home, runtime, sessionsDir), sender)
+            assertEquals(listOf(DeliveryStatus.HELD, DeliveryStatus.DELIVERED), receipts.map { it.status })
+            assertEquals(setOf("msg-blk-1"), receipts.map { it.origMsgId }.toSet())
+            assertTrue("blocked-output message" in Files.readString(promptMarker), "agy was prompted with it")
         } finally {
             sender.first.close()
             Files.deleteIfExists(sender.second)
         }
     }
 
-    private fun runBlockedOutputRace(
+    private fun runBlockedOutput(
         runSpec: BlockedRun,
         sender: Pair<ServerSocketChannel, Path>,
-    ): InboundFrame.Receipt {
+    ): List<InboundFrame.Receipt> {
         val env = blockedEnv(runSpec)
         val toSession = PipedOutputStream()
         val stdin = PipedInputStream(toSession, 1 shl 16)
@@ -151,7 +143,7 @@ class DesktopPeerTimeoutAndVersionTest {
             Dispatchers.IO,
             LogSink {},
             clock,
-            config = DesktopPeerSocketConfig(runtimeOverride = runSpec.runtime, deliveryTimeoutMs = 150L),
+            config = DesktopPeerSocketConfig(runtimeOverride = runSpec.runtime),
         )
         return runBlocking {
             withTimeout(15_000L) {
@@ -166,14 +158,18 @@ class DesktopPeerTimeoutAndVersionTest {
                 while (received.receive().str("type") != "control_response") {
                     // Wait until initialize opens the session and peer UDS inbox.
                 }
-                val receiptJob = async(Dispatchers.IO) { readReceipt(sender.first) }
+                val heldJob = async(Dispatchers.IO) { readReceipt(sender.first) }
                 sendBlockedFrame(runSpec.sessionsDir, sender.second, clock)
                 outBlocked.await()
-                val receipt = receiptJob.await()
+                val held = heldJob.await()
                 releaseOut.countDown()
+                val end = async(Dispatchers.IO) { readReceipt(sender.first) }.await()
+                while (received.receive().str("type") != "result") {
+                    // Wait until agy has answered, so its prompt is on disk.
+                }
                 toSession.close()
                 assertEquals(0, run.await())
-                receipt
+                listOf(held, end)
             }
         }
     }
@@ -222,7 +218,7 @@ class DesktopPeerTimeoutAndVersionTest {
             line.reset()
             if (parsed.str("type") == "user") {
                 outBlocked.complete(Unit)
-                releaseOut.await(5, TimeUnit.SECONDS)
+                releaseOut.await(10, TimeUnit.SECONDS)
             }
             received.trySend(parsed)
         }
@@ -236,7 +232,9 @@ class DesktopPeerTimeoutAndVersionTest {
         return listOf(
             """read l; echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'""",
             """read l; echo '{"jsonrpc":"2.0","id":2,"result":$sessionJson}'""",
-            """if read l; then echo "${'$'}l" > "$marker"; fi""",
+            """read l; echo "${'$'}l" > "$marker"""",
+            """echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'""",
+            "read l",
         ).joinToString("\n")
     }
 
@@ -248,18 +246,17 @@ class DesktopPeerTimeoutAndVersionTest {
         val sessionsDir: Path,
     )
 
-    private fun runTimeoutDelivery(
+    /** One message to an inbox no session reads yet: its first receipt, then, once it is taken, its last. */
+    private fun runWaitingDelivery(
         sender: Pair<ServerSocketChannel, Path>,
         inbox: Pair<ServerSocketChannel, Path>,
         token: String,
         ctx: AcpPeerContext,
-    ): InboundFrame.Receipt = runBlocking {
-        withTimeout(5_000L) {
+    ): List<InboundFrame.Receipt> = runBlocking {
+        withTimeout(15_000L) {
             val receiptJob = async(Dispatchers.IO) { readReceipt(sender.first) }
             val serverJob = async(Dispatchers.IO) {
-                inbox.first.accept().use { channel ->
-                    DesktopPeerConnection(channel, ctx, deliveryTimeoutMs = 50L).serve()
-                }
+                inbox.first.accept().use { channel -> DesktopPeerConnection(channel, ctx).serve() }
             }
             val frame = """{"msgV":1,"msg_id":"msg-to-1","type":"user","from":"uds:${sender.second}",""" +
                 """"message":{"role":"user","content":"late hello"}}"""
@@ -271,7 +268,9 @@ class DesktopPeerTimeoutAndVersionTest {
                 client.shutdownOutput()
             }
             serverJob.await()
-            receiptJob.await()
+            val first = receiptJob.await()
+            ctx.queue.incoming.receive().outcome.complete(DesktopPeerOutcome.Delivered)
+            listOf(first, async(Dispatchers.IO) { readReceipt(sender.first) }.await())
         }
     }
 

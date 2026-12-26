@@ -174,6 +174,22 @@ could reply to it.
   `id`s count it by that id. A bound peer's `POST /api/peers/self/send` is unchanged, and an unbound CLI send from a
   shell is still `shell@<machine>`.
 
+**Addendum, Dec 25, 2026: lost messages.** `POST /peers/send` answers when the message reached the session's socket. A
+session that lost it afterwards says so by receipt to the stand-in the message came from, and the stand-in let every
+receipt go, so the writer never learned of it.
+
+- **From another machine.** The stand-in remembers each message it carried (its id, the name its writer used for the
+  recipient, and the first 80 characters; the last 4,096 in all). On a receipt that says `dropped`, `refused`, `denied`
+  or `expired` it posts one line to the writer's machine as an ordinary `/peers/send`, to the writer's name or session
+  id, and forgets the message. On a 429 it waits for room and sends the line again.
+- **No loops.** The line carries no `from`, so the writer's machine delivers it as from `shell@<machine>`, with no reply
+  socket. No receipt for it can come back. A message whose writer is a shell has no stand-in: its loss is only logged.
+- **To another machine.** A message written to a stand-in here that the other machine refused, or that never reached it,
+  gets its writer a `refused` or `dropped` receipt with the reason.
+- **Not covered.** The wire has no receipt between machines, so `peer status` on the writer's machine still says
+  `accepted`, and `held` is not passed on. A daemon restart gives every stand-in a new socket, so a receipt for a message
+  carried before it reaches nobody.
+
 ## Not in this change
 
 - Server mode's keys, ledger, budgets and metrics for whoever reaches this door. They stay on the server-mode listener.

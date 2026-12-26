@@ -86,9 +86,10 @@ internal class DesktopSession(
     /** agy's messages, or null while there is no agy to hear from. */
     val fromAgy get() = state.session?.incoming
 
-    /** Authenticated peer UDS messages, or null while no inbox is open. */
+    /** The peer messages waiting for this session, or null while it takes none: no inbox is open, or it is answering.
+     *  A message that comes during an answer waits in the inbox and is taken, in its turn, when the answer ends. */
     val fromPeers: ReceiveChannel<DesktopPeerMessage>?
-        get() = if (state.peersClosed) null else state.parts?.peerInbox?.incoming
+        get() = if (state.peersClosed || state.prompts.isNotEmpty()) null else state.parts?.peerInbox?.incoming
 
     /** One line Desktop wrote. */
     suspend fun desktop(line: String) {
@@ -204,45 +205,53 @@ internal class DesktopSession(
     }
 
     override fun cancelOrSwitch(switchOut: Boolean) {
-        if (switchOut) switchingOut = true
+        if (switchOut) {
+            switchingOut = true
+            turnAwayWaiting()
+        }
         if (state.prompts.isNotEmpty()) {
             state.session?.cancel()
             state.questions?.dropped(state.session)
         }
     }
 
-    /** One cross-session peer message (or null once the inbox closed): replays into Desktop + transcript and steers
-     *  agy's prompt directly, bypassing [user] so slash-command hooks (e.g. `/login`) never intercept peer frames. */
+    /** Tells each peer message still waiting that it goes nowhere: the next model runs in another process, which this
+     *  one cannot hand a message to. */
+    private fun turnAwayWaiting() {
+        val waiting = state.parts?.peerInbox?.incoming ?: return
+        while (true) {
+            val message = waiting.tryReceive().getOrNull() ?: return
+            message.outcome.complete(lost(SWITCHED_MODEL))
+        }
+    }
+
+    /** One cross-session peer message (or null once the inbox closed), taken while no answer is running: replays into
+     *  Desktop + transcript and prompts agy directly, bypassing [user] so slash-command hooks (e.g. `/login`) never
+     *  intercept peer frames. */
     suspend fun peerMessage(message: DesktopPeerMessage?) {
         if (message == null) {
             state.peersClosed = true
             return
         }
-        if (message.isExpired) return
-        if (state.prompts.isNotEmpty()) {
-            message.abortIfUnsettled("the ACP session is busy")
-            return
-        }
         try {
-            val outcome = Cancellables.runCatchingCancellable {
-                val p = if (switchingOut) null else ensureOpen(emptyList())
-                if (!message.claimForDelivery()) {
-                    null
-                } else {
-                    val uuid = UUID.randomUUID().toString()
-                    val content = JsonPrimitive(message.content)
-                    val delivered = p != null && state.session != null &&
-                        submitUser(p, message.userFrame(uuid, content), uuid, content, message)
-                    message.outcomeFor(delivered, switchingOut, state.unusable ?: AGY_ENDED)
-                }
-            }.getOrElse { failure ->
-                DesktopPeerOutcome.Dropped("delivery failed: ${SafeFailureText.render(failure)}")
+            val delivered = Cancellables.runCatchingCancellable {
+                val p = ensureOpen(emptyList())
+                val uuid = UUID.randomUUID().toString()
+                val content = JsonPrimitive(message.content)
+                state.session != null && submitUser(p, message.userFrame(uuid, content), uuid, content, fromPeer = true)
             }
-            outcome?.let(message.outcome::complete)
+            val outcome = delivered.fold(
+                onSuccess = { if (it) DesktopPeerOutcome.Delivered else lost(state.unusable ?: AGY_ENDED) },
+                onFailure = { failure -> lost("delivery failed: ${SafeFailureText.render(failure)}") },
+            )
+            message.outcome.complete(outcome)
         } finally {
-            message.abortIfUnsettled(PEER_SESSION_CLOSED)
+            // Only a session that is being stopped leaves the message unsettled here.
+            message.outcome.complete(lost(PEER_SESSION_ENDED))
         }
     }
+
+    private fun lost(why: String): DesktopPeerOutcome = DesktopPeerOutcome.Dropped(why)
 
     private suspend fun user(line: JsonObject) {
         val p = ensureOpen(emptyList())
@@ -274,16 +283,12 @@ internal class DesktopSession(
         line: JsonObject,
         uuid: String,
         prompt: JsonElement,
-        peer: DesktopPeerMessage? = null,
+        fromPeer: Boolean = false,
     ): Boolean {
         p.replayUser(line, uuid, prompt)
         if (state.prompts.isEmpty()) begin(p)
-        if (peer?.beginSubmit() == false) {
-            if (state.prompts.isEmpty()) p.record.write(busy = false)
-            return false
-        }
         // Only the user's own turn may receive or consume the handoff.
-        val handoff = if (peer == null) state.pendingHandoff.also { state.pendingHandoff = null } else null
+        val handoff = if (!fromPeer) state.pendingHandoff.also { state.pendingHandoff = null } else null
         val sent = state.session?.prompt(prompt, handoff)
         return if (sent != null) {
             state.prompts += sent
@@ -377,4 +382,5 @@ internal class DesktopSession(
 private const val STOP_CANCELLED = "cancelled"
 private const val STOP_MAX_TURN_REQUESTS = "max_turn_requests"
 private const val AGY_ENDED = "agy has ended"
-private const val PEER_SESSION_CLOSED = "session closed"
+private const val PEER_SESSION_ENDED = "the session ended while it took this message"
+private const val SWITCHED_MODEL = "the session moved to another model before it took this message; send it again"

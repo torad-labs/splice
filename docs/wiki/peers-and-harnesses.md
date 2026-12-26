@@ -130,7 +130,7 @@ A send goes through the daemon (`POST /api/peers/self/send`), which checks it an
 
 ### Receipts and status
 
-A receiver answers a frame with a receipt to the frame's `from` socket: `delivered`, `held`, `unconfirmed`, `denied`, `refused`, `dropped` or `expired`. splice's own receivers (a named peer's helper, a Codex thread's helper, the Antigravity bridge) send `delivered` when they accept a message. Claude Code sends a receipt only when it holds, expires or drops a message, so for a Claude Code target the usual answer is no receipt.
+A receiver answers a frame with a receipt to the frame's `from` socket: `delivered`, `held`, `unconfirmed`, `denied`, `refused`, `dropped` or `expired`. splice's own receivers (a named peer's helper, a Codex thread's helper, the Antigravity bridge) send `delivered` when they accept a message. The Antigravity bridge sends `held` first when the session is answering: the message waits, with no time limit, and `delivered` follows when the answer ends, or `dropped` with the reason when the session ends first. At most 100 messages wait; the next one is `refused` at once. Claude Code sends a receipt only when it holds, expires or drops a message, so for a Claude Code target the usual answer is no receipt.
 
 `splice peer status <msgId>` and the `peer_status` tool read what the sender's journal holds for that send:
 
@@ -148,7 +148,7 @@ splice peer status req-1 --json   # look up by your own --id, as one line of JSO
 | `status` | From |
 | --- | --- |
 | `delivered` | A `delivered` receipt came back |
-| `queued` | A `held` receipt came back |
+| `queued` | A `held` receipt came back, and the message's end is not known yet |
 | `unconfirmed` | The receiver took the frame but could not confirm it; look before sending again |
 | `accepted` | The frame went out and no receipt came back (the normal case for a Claude Code target) |
 | `unavailable` | A `denied`, `refused`, `dropped` or `expired` receipt, or the send itself was refused or failed |
@@ -326,9 +326,10 @@ Claude Code sessions, Claude Desktop's Code-tab sessions included, are listed an
 | A plain-name send | This machine first; then the one machine that has it; several is 409 with `choices`; none is 404 |
 | Sender a session sees | The sender's plain name, or `<name>@<machine>` when a session here has that name; a plain Claude Code session by its session name (it sends `from` with `fromSession`, its session id); a shell is `shell@<machine>` |
 | Replies | By the name shown, from the CLI, the MCP tools or Claude Code's `SendMessage`; the sender is listed here from the moment its message arrives |
+| A lost message | When a message is lost after this machine took it, its writer on the other machine gets one line that names the recipient and the reason. The line comes from `shell@<machine>` and is never answered. A shell has no inbox and cannot be told |
 | Never | A machine lists only its own sessions in `GET /peers`: no other machine's, and no stand-in; never a socket, pid, path or working folder |
 
-The full rules are in [Sessions on your other machines](../peers.md#sessions-on-your-other-machines).
+The full rules are in [Sessions on your other machines](../peers.md#sessions-on-your-other-machines) and [When a message is lost](../peers.md#when-a-message-is-lost).
 
 ### Attach a harness or wrapper
 
@@ -491,7 +492,7 @@ Splice registers the Claude Code it launches as `cc-<pid>` against that process 
 
 When a Claude Code or Antigravity session sends through Splice, the recipient sees the session's own address, so a reply lands in that conversation, and receipts come back to a hidden return socket that `peer_status` and `splice peer status` read. Inside such a session, `splice peer send <to> <text>` acts as its peer without `--as`, because the session's process owns the registration.
 
-The registration belongs to the running process, not the catalog entry, and retires when the owner exits. The ACP inbox is also bound to the Desktop session ID and reports delivery when the prompt is admitted, not when the turn finishes. To deliver outside the ACP inbox, use `command` with an absolute executable and argv in `deliver_cmd`, or `webhook` with an HTTP loopback `webhook_url`. See the [configuration reference](configuration-reference.md#door-launch-profiles-local-harnesses-and-lan-sharing) for the fields and the [peer messaging spec](../specs/peer-messaging.md#harness-peers) for delivery and receipt semantics.
+The registration belongs to the running process, not the catalog entry, and retires when the owner exits. The ACP inbox is also bound to the Desktop session ID and reports delivery when the prompt is admitted, not when the turn finishes. A message that comes during an answer waits for its end; what the person types goes first. To deliver outside the ACP inbox, use `command` with an absolute executable and argv in `deliver_cmd`, or `webhook` with an HTTP loopback `webhook_url`. See the [configuration reference](configuration-reference.md#door-launch-profiles-local-harnesses-and-lan-sharing) for the fields and the [peer messaging spec](../specs/peer-messaging.md#harness-peers) for delivery and receipt semantics.
 
 Outside a turn, use `splice peer list --json` to find registrations, `splice peer send --as <name> --json <to> <text>` to send, and `splice peer status --as <name> --json <msgId>` to look up the outcome and any receipt.
 

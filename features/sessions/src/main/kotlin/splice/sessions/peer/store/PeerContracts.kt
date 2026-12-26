@@ -5,13 +5,15 @@ import splice.sessions.registry.SessionRecord
 // The shared types of docs/specs/peer-messaging.md section 6, transcribed from it. Packages A, B, C and D code
 // against these; a change to them is a change to the spec first.
 
-public enum class DeliveryStatus(public val wire: String) {
+/** What a receipt says became of a message. [lost] means it will not arrive; `held` is the one status another receipt
+ *  for the same message follows. */
+public enum class DeliveryStatus(public val wire: String, public val lost: Boolean = false) {
     HELD("held"),
-    DENIED("denied"),
-    EXPIRED("expired"),
+    DENIED("denied", lost = true),
+    EXPIRED("expired", lost = true),
     DELIVERED("delivered"),
-    REFUSED("refused"),
-    DROPPED("dropped"),
+    REFUSED("refused", lost = true),
+    DROPPED("dropped", lost = true),
     UNCONFIRMED("unconfirmed"),
 }
 

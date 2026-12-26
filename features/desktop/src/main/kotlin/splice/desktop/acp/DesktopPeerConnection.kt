@@ -1,23 +1,20 @@
 // NEW: desktop-antigravity peer inbox connection (docs/specs/desktop-antigravity.md). Handles one incoming UDS
 // connection to a Desktop Antigravity session using Splice's PeerWire contract: SO_PEERCRED same-user check, optional
-// auth line checked in constant time against peerToken, PeerWire decoding, forwarding into DesktopSession, and
-// PeerNoteSocket receipts (delivered / dropped / refused / denied).
+// auth line checked in constant time against peerToken, PeerWire decoding, and handing each message to the session's
+// DesktopPeerQueue, which tells its sender by PeerNoteSocket receipts (held / delivered / dropped / refused / denied).
 package splice.desktop.acp
 
 import jdk.net.ExtendedSocketOptions
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.provider.antigravity.peer.DesktopPeerMessage
-import splice.provider.antigravity.peer.DesktopPeerOutcome
 import splice.sessions.note.PEER_MAX_LINE_BYTES
 import splice.sessions.note.PEER_MAX_TEXT_BYTES
 import splice.sessions.note.PeerAuthLine
@@ -37,15 +34,10 @@ private const val ACP_PEER_IDLE_MS = 10_000L
 // why: one socket read chunk; PEER_MAX_LINE_BYTES caps the full line independently of this buffer size.
 private const val ACP_PEER_READ_BYTES = 8_192
 
-// why: bounds how long a connection waits for DesktopSession to hand off a peer frame before returning dropped.
-private const val ACP_PEER_DELIVERY_MS = 5_000L
-
 // why: newline delimiter separating one PeerWire JSON frame per line.
 private const val ACP_PEER_FRAME_END: Byte = 0x0A
 private const val ACP_PEER_DENIED_DETAIL = "bad peer token"
 private const val ACP_PEER_TOO_LARGE_DETAIL = "too large"
-private const val ACP_PEER_CLOSED_DETAIL = "session closed"
-private const val ACP_PEER_TIMEOUT_DETAIL = "session did not accept message in time"
 private const val ACP_PEER_DEFAULT_SENDER = "peer"
 
 private enum class AcpConnectionAuth { TOKEN, NONE, BAD }
@@ -61,7 +53,7 @@ internal data class AcpPeerContext(
     public val user: String,
     public val sender: PeerSender,
     public val outbox: PeerOutbox,
-    public val messages: SendChannel<DesktopPeerMessage>,
+    public val queue: DesktopPeerQueue,
     public val io: CoroutineDispatcher,
     public val log: LogSink,
 )
@@ -71,7 +63,6 @@ internal class DesktopPeerConnection(
     private val channel: SocketChannel,
     private val context: AcpPeerContext,
     private val receipts: AcpReceiptSink? = null,
-    private val deliveryTimeoutMs: Long = ACP_PEER_DELIVERY_MS,
 ) {
     private var auth: AcpConnectionAuth? = null
     private val pending = ByteArrayOutputStream()
@@ -169,27 +160,7 @@ internal class DesktopPeerConnection(
                 sendReceipt(frame, DeliveryStatus.DROPPED, "the ACP session no longer owns this inbox")
             frame.text.toByteArray(Charsets.UTF_8).size > PEER_MAX_TEXT_BYTES ->
                 sendReceipt(frame, DeliveryStatus.REFUSED, ACP_PEER_TOO_LARGE_DETAIL)
-            else -> handOff(frame)
-        }
-    }
-
-    private suspend fun handOff(frame: InboundFrame.Message) {
-        val outcome = CompletableDeferred<DesktopPeerOutcome>()
-        val message = DesktopPeerMessage(wrapEnvelope(frame), outcome)
-        val queued = context.messages.trySend(message)
-        if (queued.isFailure) {
-            sendReceipt(frame, DeliveryStatus.DROPPED, ACP_PEER_CLOSED_DETAIL)
-            return
-        }
-        val result = withTimeoutOrNull(deliveryTimeoutMs) { outcome.await() }
-            ?: if (message.expireBeforeSubmit(ACP_PEER_TIMEOUT_DETAIL)) {
-                DesktopPeerOutcome.Dropped(ACP_PEER_TIMEOUT_DETAIL)
-            } else {
-                outcome.await()
-            }
-        when (result) {
-            DesktopPeerOutcome.Delivered -> sendReceipt(frame, DeliveryStatus.DELIVERED, null)
-            is DesktopPeerOutcome.Dropped -> sendReceipt(frame, DeliveryStatus.DROPPED, result.detail)
+            else -> context.queue.add(wrapEnvelope(frame)) { status, detail -> sendReceipt(frame, status, detail) }
         }
     }
 
@@ -200,8 +171,12 @@ internal class DesktopPeerConnection(
     }
 
     private suspend fun sendReceipt(frame: InboundFrame.Message, status: DeliveryStatus, detail: String?) {
-        val to = frame.claimedAddress ?: return
-        val id = frame.msgId ?: return
+        val to = frame.claimedAddress
+        val id = frame.msgId
+        if (to == null || id == null) {
+            if (status.lost) untold(frame, status, detail)
+            return
+        }
         val sent = Cancellables.runCatchingCancellable {
             context.outbox.receipt(to, id, status, detail, context.sender)
         }.fold(
@@ -212,5 +187,14 @@ internal class DesktopPeerConnection(
             },
         )
         if (!sent) context.log("[antigravity] peer receipt ${status.wire} could not be sent\n")
+    }
+
+    /** A lost message whose sender has no inbox here, such as a shell on another machine: only the log can say so. */
+    private fun untold(frame: InboundFrame.Message, status: DeliveryStatus, detail: String?) {
+        val who = LogSafe.str(frame.claimedName ?: ACP_PEER_DEFAULT_SENDER)
+        context.log(
+            "[antigravity] a message from $who was ${status.wire} (${LogSafe.str(detail.orEmpty())}); " +
+                "it has no inbox, so it could not be told\n",
+        )
     }
 }

@@ -215,6 +215,8 @@ public class DesktopAcp(
         return handleHeard(nextHeard(session, lines), session, started)
     }
 
+    /** The next thing heard. When several wait, agy goes first, then a line of Desktop's, then a peer's message: what
+     *  the person typed is never put behind a message that waited for the answer to end. */
     private suspend fun nextHeard(session: DesktopSession, lines: ReceiveChannel<String>): Heard {
         val fromAgy = session.fromAgy
         val fromPeers = session.fromPeers

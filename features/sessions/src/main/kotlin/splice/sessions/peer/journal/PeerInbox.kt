@@ -1,9 +1,9 @@
 // NEW: Oct 19, 2026 (docs/specs/peer-messaging.md 4.3): what a helper does with each frame its inbox socket takes.
 // A message within the limits is journaled, flushed, and answered with `delivered`. One past a limit, or one the
 // journal could not keep, is answered `refused` or `dropped` and not journaled. A frame behind a bad token is
-// answered `denied`. A receipt for one of this peer's sends is journaled. This handler sends every receipt; its
-// caller sends none. Oct 27, 2026: the same message again under its msg_id, from the same sender, is answered
-// `delivered` as the first was and journaled once; another message under an id the journal holds is `refused`.
+// answered `denied`. A receipt for one of this peer's sends is journaled, under a rate of its own. This handler sends
+// every receipt; its caller sends none. Oct 27, 2026: the same message again under its msg_id, from the same sender, is
+// answered `delivered` as the first was and journaled once; another message under an id the journal holds is `refused`.
 package splice.sessions.peer.journal
 
 import splice.core.util.Cancellables
@@ -50,6 +50,7 @@ public class PeerInbox(
     private val receiptOnJournal: Boolean = true,
 ) : InboxHandler, ConnectionInbox {
     private val limits = InboundLimits(elapsed)
+    private val receiptLimits = InboundLimits(elapsed, InboundRate.RECEIPTS)
 
     private data class Verdict(val status: DeliveryStatus, val detail: String?)
 
@@ -79,7 +80,11 @@ public class PeerInbox(
 
     override suspend fun onReceipt(frame: InboundFrame.Receipt, sender: SenderCheck) {
         val orig = frame.origMsgId
-        if (orig == null || !limits.admit(frame.claimedAddress)) return
+        if (orig == null) return
+        if (!receiptLimits.admit(frame.claimedAddress)) {
+            note("a ${frame.status.wire} receipt was over the receipt rate and is not journaled")
+            return
+        }
         val detail = frame.detail?.take(PEER_INBOUND_DETAIL_CHARS)
         val entry = JournalRecords.ReceiptEntry(orig, frame.status, detail, sender)
         Cancellables.runCatchingCancellable { journal.appendReceipt(entry) }
@@ -101,7 +106,12 @@ public class PeerInbox(
         val to = frame.claimedAddress
         val id = frame.msgId
         val waitForDriver = !receiptOnJournal && verdict.status == DeliveryStatus.DELIVERED
-        if (to == null || id == null) return null
+        if (to == null || id == null) {
+            if (verdict.status.lost) {
+                note("a message was ${verdict.status.wire} (${verdict.detail}); its sender has no inbox to be told in")
+            }
+            return null
+        }
         if (waitForDriver) return null
         if (!outbox.receipt(to, id, verdict.status, verdict.detail, self)) {
             note("a ${verdict.status.wire} receipt could not be sent")

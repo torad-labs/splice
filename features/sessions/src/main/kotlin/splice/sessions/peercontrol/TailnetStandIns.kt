@@ -19,9 +19,14 @@
 // writes to a stand-in was sent on as `shell`, since its name is no peer name; it now goes as `from` its session name
 // with `fromSession` its session id, so the other machine shows it by that name and a reply reaches it. Its rate is
 // counted by that id; a named peer's send is as it was.
+//
+// Dec 25, 2026 (docs/peers.md, "When a message is lost"): a lost message is told to the session that wrote it, both
+// ways. One written to a stand-in here that could not be sent on gets a receipt. One that came from another machine
+// and was lost here, which the stand-in hears by receipt, is told to its writer there (TailnetLosses).
 package splice.sessions.peercontrol
 
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -47,6 +52,7 @@ import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.InboundFrame
 import splice.sessions.peer.store.InboxHandler
 import splice.sessions.peer.store.PeerConfig
+import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.SenderCheck
 import splice.share.client.ListedPeer
 import splice.share.client.RemotePeer
@@ -54,8 +60,10 @@ import splice.share.client.SessionNames
 import splice.share.client.TailnetPeerReply
 import splice.storage.process.ProcessRunner
 import splice.upstream.Ticker
+import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessTicker
+import splice.upstream.codemode.ProcessWaiter
 import java.nio.channels.ServerSocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
@@ -71,6 +79,7 @@ public class TailnetStandIns(
     private val clock: WallClock = WallClock { System.currentTimeMillis() },
     private val ticker: Ticker = ProcessTicker(),
     private val io: CoroutineDispatcher = ProcessDispatchers().io(),
+    waiter: Waiter = ProcessWaiter(),
 ) {
     private val lock = Mutex()
     private val held = LinkedHashMap<String, StandIn>()
@@ -79,6 +88,7 @@ public class TailnetStandIns(
     private val sessions = SessionNames()
     private val callerId = Regex(CALLER_ID_PATTERN)
     private val random = SecureRandom()
+    private val losses = TailnetLosses(parts.log, tailnet, waiter)
 
     /** One stand-in: the name its record shows, its anchor, its socket and the loop serving it, and its last beat. */
     private data class StandIn(
@@ -144,6 +154,9 @@ public class TailnetStandIns(
         }
     }
 
+    /** [message] is about to go to a session here as from [peer]'s stand-in: should it be lost, [peer] is told. */
+    internal fun carries(peer: RemotePeer, message: CarriedMessage): Unit = losses.carries(peer, message)
+
     /** A stand-in for [listed]: its anchor, its socket bound, its record and key file written, and its socket served. */
     private fun open(places: StandInPlaces, listed: ListedPeer): StandIn? {
         if (held.size >= MAX_STAND_INS) return null
@@ -168,7 +181,7 @@ public class TailnetStandIns(
             close(bound.channel, socket, anchor)
             return null
         }
-        val inbox = Forwarding(listed)
+        val inbox = Forwarding(listed, PeerSender(socket.toString(), listed.label), places.scope)
         val server =
             PeerInboxServer(bound.channel, token, inbox, PeerTargets(parts.registry), places.log, io, places.user)
         val serving = places.scope.launch { server.serve() }
@@ -208,26 +221,36 @@ public class TailnetStandIns(
         },
     )
 
+    /** What came of sending a message on: [word] for the log, and, when it was not taken, what its writer's receipt
+     *  says of it. */
+    private data class Forwarded(val word: String, val lost: DeliveryStatus? = null)
+
     /** A message written to [listed]'s stand-in, sent on to the session it stands for: from the named peer here that
      *  wrote it, or from a plain session of the registry by its session name and id, or else by the peer name it
-     *  claims (a shell's, there, when it has none), within a registered sender's sendTo and the sender's rate. No
-     *  receipt is written back: the other machine's answer is logged. */
-    private suspend fun forward(listed: ListedPeer, frame: InboundFrame.Message, sender: SenderCheck) {
+     *  claims (a shell's, there, when it has none), within a registered sender's sendTo and the sender's rate. */
+    private suspend fun forward(listed: ListedPeer, frame: InboundFrame.Message, sender: SenderCheck): Forwarded {
         val peer = listed.peer
         val origin = origin(sender)
-        val config = origin.config
         val who = origin.id ?: origin.name ?: sender.address ?: UNNAMED_SENDER
-        val refusal = when {
+        val outcome = refusal(listed, origin, who) ?: sent(peer, origin, frame)
+        parts.log(
+            "[peers] a message from ${LogSafe.str(who)} to ${LogSafe.str(peer.address)} through its stand-in: " +
+                "${LogSafe.str(outcome.word)}\n",
+        )
+        return outcome
+    }
+
+    /** Why a message from [origin], counted as [who], may not go to [listed]; null when it may. */
+    private fun refusal(listed: ListedPeer, origin: Origin, who: String): Forwarded? {
+        val peer = listed.peer
+        val config = origin.config
+        val why = when {
             config != null && !parts.store.mayReach(config, listed.label, null, listOf(peer.name, peer.address)) ->
                 "outside the sender's sendTo"
             rate.take(who) is SendAllowance.Wait -> "over the send rate"
-            else -> null
+            else -> return null
         }
-        val outcome = refusal ?: sent(peer, origin, frame)
-        parts.log(
-            "[peers] a message from ${LogSafe.str(who)} to ${LogSafe.str(peer.address)} through its stand-in: " +
-                "${LogSafe.str(outcome)}\n",
-        )
+        return Forwarded(why, DeliveryStatus.REFUSED)
     }
 
     /** Who a forwarded message names as its sender: a peer's or a plain session's [name], the session's [id], and a
@@ -246,7 +269,7 @@ public class TailnetStandIns(
         return Origin(sessions.shown(sender.name, session), session)
     }
 
-    private suspend fun sent(peer: RemotePeer, origin: Origin, frame: InboundFrame.Message): String {
+    private suspend fun sent(peer: RemotePeer, origin: Origin, frame: InboundFrame.Message): Forwarded {
         val body = buildJsonObject {
             origin.name?.let { put("from", it) }
             origin.id?.let { put("fromSession", it) }
@@ -255,23 +278,43 @@ public class TailnetStandIns(
             frame.msgId?.takeIf(callerId::matches)?.let { put("id", it) }
         }
         return when (val reply = tailnet.send(peer.machine, body)) {
-            is TailnetPeerReply.Answered -> "HTTP ${reply.status}"
-            is TailnetPeerReply.Unavailable -> reply.reason
+            is TailnetPeerReply.Answered -> PeerReplies.string(reply.body, "error")
+                ?.let { Forwarded(it, DeliveryStatus.REFUSED) } ?: Forwarded("HTTP ${reply.status}")
+            is TailnetPeerReply.Unavailable -> Forwarded(reply.reason, DeliveryStatus.DROPPED)
         }
     }
 
-    /** A stand-in's inbox: every connection's messages forwarded, receipts and refused frames let go. */
-    private inner class Forwarding(private val listed: ListedPeer) : ConnectionInbox, InboxHandler {
+    /** The inbox of [listed]'s stand-in, which answers as [self]. Every connection's messages are forwarded, and the
+     *  writer of one that could not be is told by receipt. A receipt that says a message was lost is passed on. */
+    private inner class Forwarding(
+        private val listed: ListedPeer,
+        private val self: PeerSender,
+        private val scope: CoroutineScope,
+    ) : ConnectionInbox, InboxHandler {
         override fun forConnection(tokenPresented: Boolean): InboxHandler = this
 
         override suspend fun onMessage(frame: InboundFrame.Message, sender: SenderCheck): DeliveryStatus? {
-            forward(listed, frame, sender)
-            return null
+            val outcome = forward(listed, frame, sender)
+            return outcome.lost?.also { status -> answer(frame, status, outcome.word) }
         }
 
-        override suspend fun onReceipt(frame: InboundFrame.Receipt, sender: SenderCheck) = Unit
+        /** Passed on apart from the connection: the other machine may take a while to answer. */
+        override suspend fun onReceipt(frame: InboundFrame.Receipt, sender: SenderCheck) {
+            scope.launch { losses.heard(listed.peer, frame) }
+        }
 
-        override suspend fun onDenied(frame: InboundFrame.Message) = Unit
+        override suspend fun onDenied(frame: InboundFrame.Message) {
+            answer(frame, DeliveryStatus.DENIED, "bad peer token")
+        }
+
+        private suspend fun answer(frame: InboundFrame.Message, status: DeliveryStatus, detail: String) {
+            val to = frame.claimedAddress
+            val id = frame.msgId
+            val told = if (to == null || id == null) null else parts.outbox?.receipt(to, id, status, detail, self)
+            if (told != true) {
+                parts.log("[peers] the writer of a ${LogSafe.str(status.wire)} message could not be told\n")
+            }
+        }
     }
 }
 

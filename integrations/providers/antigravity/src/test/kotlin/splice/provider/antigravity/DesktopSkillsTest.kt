@@ -5,7 +5,6 @@
 // reaches agy as it came, never expanded. The skill index itself is `DesktopSkillIndexTest`'s.
 package splice.provider.antigravity
 
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.serialization.json.Json
@@ -136,13 +135,13 @@ internal class DesktopSkillsTest {
             }
         }
         val peer = DesktopPeerWiring(inbox = DesktopPeerInboxFactory { _, _, _, _ -> inbox })
-        val delivered = CompletableDeferred<DesktopPeerOutcome>()
+        val message = DesktopPeerMessage("/probe peer-args")
         rig.run(ScriptedAgy(), peer = peer) {
             send(user("\"/probe x\"", "u-1"))
             result()
-            messages.send(DesktopPeerMessage("/probe peer-args", delivered))
+            messages.send(message)
             result()
-            assertEquals(DesktopPeerOutcome.Delivered, delivered.await())
+            assertEquals(DesktopPeerOutcome.Delivered, message.outcome.await())
         }
         val expanded = "<command-name>/probe</command-name>\n<command-args>x</command-args>\n" +
             "Base directory for this skill: $folder\n\nProbe x now."

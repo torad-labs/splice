@@ -826,7 +826,8 @@ by itself.
 
 1. `splice sessions`: only a LIVE session can be messaged; copy its `SendMessage(to="…")` line.
 2. `splice peer status <msgId>` for the outcome and receipt; `splice peer list` for each peer's state, transport and
-   unread count; `splice peer inbox --as <name>` for receipts and webhook results.
+   unread count; `splice peer inbox --as <name>` for receipts and webhook results. `held` (status `queued`) is not a
+   failure: the message waits until the session's current answer ends.
 3. `splice peer webhook test <name>` for a peer delivered by webhook.
 
 `splice peer` exits 3 when the daemon was unreachable (a retried send can arrive twice), 4 when rate limited and 5 on a

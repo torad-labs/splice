@@ -27,7 +27,6 @@ import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.provider.antigravity.DesktopAcp
-import splice.provider.antigravity.peer.DesktopPeerMessage
 import splice.provider.antigravity.peer.DesktopPeerWiring
 import splice.sessions.note.PeerNoteSocket
 import splice.sessions.note.PeerWire
@@ -208,19 +207,19 @@ class DesktopPeerResilienceTest {
         val inbox = bindSocket(runtime, sessionsDir, 999103L, null)
         try {
             for (badAuth in listOf("""{"type":"auth","token":12}""", """{"type":"auth"}""")) {
-                val messages = Channel<DesktopPeerMessage>(Channel.UNLIMITED)
+                val queue = DesktopPeerQueue(Dispatchers.IO, LogSink {})
                 val ctx = AcpPeerContext(
                     token = "peer-valid-test-token",
                     user = System.getProperty("user.name").orEmpty(),
                     sender = PeerSender(inbox.socket.toString(), "s-auth"),
                     outbox = PeerNoteSocket(Dispatchers.IO, registryDirs = listOf(sessionsDir)),
-                    messages = messages,
+                    queue = queue,
                     io = Dispatchers.IO,
                     log = LogSink {},
                 )
                 val receipt = runMalformedAuth(sender, inbox, badAuth, ctx)
                 assertEquals(DeliveryStatus.DENIED, receipt.status, "expected DENIED for $badAuth")
-                assertNull(messages.tryReceive().getOrNull(), "malformed auth must never enqueue message")
+                assertNull(queue.incoming.tryReceive().getOrNull(), "malformed auth must never enqueue message")
             }
         } finally {
             inbox.close()
@@ -262,7 +261,7 @@ class DesktopPeerResilienceTest {
                 }
                 val discovered = SessionRegistry(broken.sessionsDir, RouteOfPid { SessionRoute.Direct }, clock = clock)
                     .read().single { it.sessionId == "s-fail-1" }
-                val receiptJob = async(Dispatchers.IO) { readReceipt(sender.channel) }
+                val receiptJob = async(Dispatchers.IO) { readEnd(sender.channel) }
                 val outbox = PeerNoteSocket(Dispatchers.IO, registryDirs = listOf(broken.sessionsDir))
                 val sent = outbox.send(
                     discovered,
@@ -358,6 +357,10 @@ class DesktopPeerResilienceTest {
         }
         return BoundSocket(bound.channel, path)
     }
+
+    /** The receipt that says how the message ended, past a `held` one that a slow machine may bring first. */
+    private fun readEnd(server: ServerSocketChannel): InboundFrame.Receipt =
+        generateSequence { readReceipt(server) }.first { it.status != DeliveryStatus.HELD }
 
     private fun readReceipt(server: ServerSocketChannel): InboundFrame.Receipt {
         server.configureBlocking(false)

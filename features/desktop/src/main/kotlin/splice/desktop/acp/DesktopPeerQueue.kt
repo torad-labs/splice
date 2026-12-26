@@ -1,0 +1,82 @@
+// NEW: desktop-antigravity peer inbox queue (docs/specs/desktop-antigravity.md). Keeps the messages a Desktop
+// Antigravity session has not taken yet, in the order they came, and tells each sender what becomes of its message:
+// `held` while it waits, then `delivered`, or why it was lost. Waiting has no time limit; how many wait does.
+package splice.desktop.acp
+
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.future.asCompletableFuture
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import splice.core.util.LogSink
+import splice.provider.antigravity.peer.DesktopPeerMessage
+import splice.provider.antigravity.peer.DesktopPeerOutcome
+import splice.sessions.peer.store.DeliveryStatus
+import splice.upstream.LifecycleScope
+
+// why: one peer's largest send burst is 100 (`splice peer limit`), and 100 texts of 32 KiB stay near 3 MB.
+private const val ACP_PEER_WAITING_MAX = 100
+
+// why: an idle session takes a message within milliseconds; past this it is busy, and its sender hears so at once.
+private const val ACP_PEER_HELD_AFTER_MS = 250L
+
+// why: a receipt is one local socket write; this bounds a session's end by a sender that does not read.
+private const val ACP_PEER_LAST_RECEIPTS_MS = 2_000L
+
+private const val ACP_PEER_HELD_DETAIL = "the session is busy and takes this message when its current answer ends"
+private const val ACP_PEER_FULL_DETAIL =
+    "$ACP_PEER_WAITING_MAX messages already wait for this session; send it again later"
+private const val ACP_PEER_CLOSED_DETAIL = "the session ended before it took this message"
+
+/** Tells one message's sender what became of it. */
+internal fun interface AcpPeerReceipt {
+    public suspend fun tell(status: DeliveryStatus, detail: String?)
+}
+
+/** The messages waiting for one session, their senders told on [io]. */
+internal class DesktopPeerQueue(io: CoroutineDispatcher, private val log: LogSink) {
+    /** Outlives the session's own scope, so that a session that ends or fails still tells every sender. */
+    private val telling = LifecycleScope(io)
+    private val waiting = Channel<DesktopPeerMessage>(ACP_PEER_WAITING_MAX) { message ->
+        message.outcome.complete(DesktopPeerOutcome.Dropped(ACP_PEER_CLOSED_DETAIL))
+    }
+
+    public val incoming: ReceiveChannel<DesktopPeerMessage> get() = waiting
+
+    /** Puts [content] behind the messages already waiting, or tells [sender] at once why it can't. */
+    public suspend fun add(content: String, sender: AcpPeerReceipt) {
+        val message = DesktopPeerMessage(content)
+        val queued = waiting.trySend(message)
+        when {
+            queued.isSuccess -> telling.launch { follow(message, sender) }
+            queued.isClosed -> sender.tell(DeliveryStatus.DROPPED, ACP_PEER_CLOSED_DETAIL)
+            else -> sender.tell(DeliveryStatus.REFUSED, ACP_PEER_FULL_DETAIL)
+        }
+    }
+
+    /** Ends the queue: every message still waiting is lost, and its sender is told before this returns, because the
+     *  process may end right after. */
+    public fun close() {
+        waiting.cancel()
+        val untold = telling.coroutineContext.job.children.toList()
+        telling.launch { settle(untold) }.asCompletableFuture().join()
+    }
+
+    private suspend fun settle(untold: List<Job>) {
+        val told = withTimeoutOrNull(ACP_PEER_LAST_RECEIPTS_MS) { untold.joinAll() }
+        if (told == null) log("[antigravity] the session ended before every waiting message's sender was told\n")
+    }
+
+    private suspend fun follow(message: DesktopPeerMessage, sender: AcpPeerReceipt) {
+        val soon = withTimeoutOrNull(ACP_PEER_HELD_AFTER_MS) { message.outcome.await() }
+        if (soon == null) sender.tell(DeliveryStatus.HELD, ACP_PEER_HELD_DETAIL)
+        when (val outcome = message.outcome.await()) {
+            DesktopPeerOutcome.Delivered -> sender.tell(DeliveryStatus.DELIVERED, null)
+            is DesktopPeerOutcome.Dropped -> sender.tell(DeliveryStatus.DROPPED, outcome.detail)
+        }
+    }
+}

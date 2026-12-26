@@ -31,6 +31,7 @@ import splice.launch.HeadTrees
 import splice.launch.LaunchGateway
 import splice.launch.LaunchHead
 import splice.launch.LaunchModels
+import splice.launch.LaunchOutcome
 import splice.launch.LaunchSignIn
 import splice.launch.LaunchSpec
 import splice.launch.absentAuth
@@ -86,6 +87,26 @@ class LaunchServiceWrapTest(@param:TempDir private val tmp: Path) {
     )
 
     @Test
+    fun `a broken source asks a terminal and lets a script use only an existing good copy`() {
+        val service = LaunchService(ClaudeConfigMaterializer(tmp))
+        val settings = tmp.resolve(".claude").createDirectories().resolve("settings.json")
+        val spec = spec("test").copy(policy = ClaudePolicy(setOf("settings"), emptySet()))
+        fun start(terminal: Boolean): LaunchOutcome {
+            val ambient = LaunchCallerAmbient(choices = LaunchAnswers(terminal = terminal))
+            return service.launchOutcome(spec, emptyList(), false, caller = LaunchCaller(ambient = ambient))
+        }
+        settings.writeText("{")
+        val failed = start(false) as LaunchOutcome.Refused
+        assertTrue("SPLICE_CLAUDE_SETTINGS=none" in failed.reason)
+        assertEquals(2, (start(true) as LaunchOutcome.Refused).choices?.options?.size)
+        settings.writeText("""{"permissions":{"deny":["Read(.env)"]}}""")
+        assertTrue(start(false) is LaunchOutcome.Ready)
+        settings.writeText("{")
+        assertEquals(3, (start(true) as LaunchOutcome.Refused).choices?.options?.size)
+        assertTrue("last good" in (start(false) as LaunchOutcome.Ready).recipe.warning.orEmpty())
+    }
+
+    @Test
     fun `argv plants bare claude when no wrap state is wired - byte-identical default`() {
         val service = LaunchService(ClaudeConfigMaterializer(tmp))
         val argv = service.launch(spec("claudex"), emptyList(), dangerouslySkipPermissions = false).argv
@@ -133,7 +154,9 @@ class LaunchServiceWrapTest(@param:TempDir private val tmp: Path) {
         val vanilla = home.resolve(".claude").createDirectories()
         vanilla.resolve("settings.json").writeText("""{"theme":"dark"}""")
         val stateStore = WrapStateStore(file = tmp.resolve("wrapped-state/claude-head-wrap.json"))
-        stateStore.write(WrapState("/opt/claude/2.1.281", "/opt/claude/2.1.281", "/share/splice-launch", "", "", 0L))
+        val binary = Files.writeString(home.resolve("real-claude"), "#!/bin/sh\n").toAbsolutePath()
+        binary.toFile().setExecutable(true)
+        stateStore.write(WrapState(binary.toString(), binary.toString(), "/share/splice-launch", "", "", 0L))
         val service = LaunchService(
             ClaudeConfigMaterializer(home),
             wrap = WrappedHead(home, stateStore = stateStore),
@@ -156,7 +179,7 @@ class LaunchServiceWrapTest(@param:TempDir private val tmp: Path) {
             "a parent head's inherited config root must not hide vanilla state",
         )
         assertEquals("http://127.0.0.1:3104", recipe.env["ANTHROPIC_BASE_URL"], "it is the claude-splice head")
-        assertEquals(listOf("/opt/claude/2.1.281", "--settings"), recipe.argv.take(2))
+        assertEquals(listOf(binary.toString(), "--settings"), recipe.argv.take(2))
         assertEquals("-p", recipe.argv.last())
         val overlay = Json.parseToJsonElement(recipe.argv[2]).jsonObject
         assertFalse("availableModels" in overlay, "the client-login picker remains the client's own")

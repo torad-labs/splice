@@ -58,6 +58,19 @@ internal class InstallLinker(
         val topology = TopologyLoader.loadOrMaterialize(TopologyLoader.configPath(env))
         val requested = selected(topology, headArg) ?: return InstallResult.Declined
         unwrappedClaude(topology, headArg, env)?.let { return InstallResult.Refused(it) }
+        val targets = targets(requested, headArg, topology, env)
+        warnIfOffPath(env)
+        val installed = results(targets.map { command -> link(command, env, command in replace) })
+        installed.left.forEach { output.line("splice: left '${it.command}' alone: ${it.reason}") }
+        return installed
+    }
+
+    private fun targets(
+        requested: List<Pair<String, String>>,
+        headArg: String?,
+        topology: Topology,
+        env: EnvReader,
+    ): Set<String> {
         val kept = retired.kept(requested, topology, env)
         val owners = kept.groupBy({ it.second }, { it.first })
         owners.filterValues { it.size > 1 }.forEach { (name, keys) ->
@@ -65,13 +78,16 @@ internal class InstallLinker(
         }
         val names = owners.keys + SELF_COMMAND
         val whole = headArg == null || headArg == "--all"
-        val extra = whole && !retired.isCommandRetired(CLAUDE_SPLICE_COMMAND, env, topology)
-        val targets = if (extra) names + CLAUDE_SPLICE_COMMAND else names
+        val implicit = whole && requested.none { it.second == CLAUDE_SPLICE_COMMAND }
+        val extra = implicit && !retired.isCommandRetired(CLAUDE_SPLICE_COMMAND, env, topology)
+        return if (extra) names + CLAUDE_SPLICE_COMMAND else names
+    }
+
+    private fun warnIfOffPath(env: EnvReader) {
         val bin = layout.localBin(env)
         if (bin.toString() !in env("PATH").orEmpty().split(':')) {
             output.line("splice: add $bin to your PATH to use the wrappers")
         }
-        return results(targets.map { command -> link(command, env, command in replace) })
     }
 
     internal fun link(command: String, env: EnvReader, replace: Boolean = false): CommandLink {
@@ -83,9 +99,6 @@ internal class InstallLinker(
 
     private fun results(all: List<CommandLink>): InstallResult.Linked {
         val failures = all.filterIsInstance<CommandLink.Failed>()
-        all.filterIsInstance<CommandLink.Taken>().forEach {
-            output.line("splice: left '${it.command}' alone: ${it.reason}")
-        }
         failures.forEach { output.line("splice: ${it.reason}") }
         return InstallResult.Linked(all.filterIsInstance<CommandLink.Taken>(), failures.isNotEmpty())
     }

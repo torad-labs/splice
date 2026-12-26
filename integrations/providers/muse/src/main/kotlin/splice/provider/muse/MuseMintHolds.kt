@@ -65,10 +65,9 @@ internal class MuseMintHolds(private val clock: WallClock) {
         return snapshot.isRevision(current.identity, current.accessToken)
     }
 
-    /** An inactive subscription, for as long as its hold stands. After that the verdict is due to be asked again, and
-     *  the usage poll's own mint says what the account is now ([MusePollBackoff.description]). */
+    /** An inactive subscription, until a mint grants a key: a turn's own, or the usage poll's. */
     fun description(snapshot: MuseCredentialSnapshot): Map<String, String> {
-        val verdict = inactive?.takeIf { blocksCredentials(snapshot) && suppresses(snapshot) } ?: return emptyMap()
+        val verdict = inactive?.takeIf { blocksCredentials(snapshot) } ?: return emptyMap()
         return buildMap {
             put("subscription", "inactive")
             verdict.actionUrl?.let { put("action_url", it) }

@@ -24,8 +24,8 @@ counts-calls	integrations/providers/grok/src/test/kotlin/splice/provider/grok/Gr
 counts-calls	integrations/providers/grok/src/test/kotlin/splice/provider/grok/GrokPeerRotationExpiryTest.kt	1
 counts-calls	integrations/providers/kimi/src/test/kotlin/splice/provider/kimi/KimiAuthProviderTest.kt	2
 counts-calls	integrations/providers/muse/src/test/kotlin/splice/oauth/muse/MuseRefreshTest.kt	1
-counts-calls	integrations/providers/muse/src/test/kotlin/splice/provider/muse/MuseAuthProviderFixesTest.kt	9
-counts-calls	integrations/providers/muse/src/test/kotlin/splice/provider/muse/MuseAuthProviderTest.kt	9
+counts-calls	integrations/providers/muse/src/test/kotlin/splice/provider/muse/MuseAuthProviderFixesTest.kt	7
+counts-calls	integrations/providers/muse/src/test/kotlin/splice/provider/muse/MuseAuthProviderTest.kt	8
 counts-calls	integrations/upstream/src/test/kotlin/splice/upstream/sse/SseReaderTest.kt	1
 counts-calls	tools/codemode-parity/current-cli/mcp-contract.test.ts	1
 echo	.campaign/checks/custom/output.test.ts	1

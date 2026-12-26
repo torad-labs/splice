@@ -12,6 +12,7 @@ import splice.core.auth.LoginAnswer
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.budget.HeadBudget
 import splice.core.budget.NoHeadBudget
+import splice.core.config.SettingPlace
 import splice.core.failure.FailureCause
 import splice.core.failure.Lift
 import splice.core.failure.VoiceFacts
@@ -513,7 +514,9 @@ public class ScriptedHeads(
             policy = base.policy.copy(
                 stopDrainMs = 0,
                 forwardClientAuth = accounts.login == HeadLogin.FORWARDED,
-                leaveOutUnknownFields = { shape.leavesOutUnknown },
+                unknownFieldsOff = {
+                    if (shape.leavesOutUnknown) null else SettingPlace("heads.$key.overrides")
+                },
             ),
             quotaBundle = quotaFor(quota, pool, budget = accounts.budget ?: NoHeadBudget),
         )

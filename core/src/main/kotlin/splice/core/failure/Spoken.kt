@@ -59,10 +59,10 @@ internal class Spoken(private val time: LocalTimeText) {
     fun list(names: List<String>): String =
         if (names.size < 2) names.joinToString("") else names.dropLast(1).joinToString(", ") + " and " + names.last()
 
-    /** Request fields as a line names them, at most [MAX_NAMED_FIELDS]: "`a` and `b`", "`a`, `b`, `c` and more". */
-    fun fields(names: List<String>): String {
-        val quoted = names.take(MAX_NAMED_FIELDS).map { "`$it`" }
-        return if (names.size > MAX_NAMED_FIELDS) quoted.joinToString(", ") + " and more" else list(quoted)
+    /** Request fields as a line names them, at most [most]: "`a` and `b`", "`a`, `b`, `c` and more". */
+    fun fields(names: List<String>, most: Int): String {
+        val quoted = names.take(most).map { "`$it`" }
+        return if (names.size > most) quoted.joinToString(", ") + " and more" else list(quoted)
     }
 
     /** What a turn that waits [waitMs] from [now] says it does: a wait of an hour or more is said as a clock time. */
@@ -108,6 +108,3 @@ internal class Spoken(private val time: LocalTimeText) {
         return text.substring(0, room).trimEnd(',', ';', ':', ' ') + "."
     }
 }
-
-// why: a line has room for a few names; `splice doctor` lists them all.
-private const val MAX_NAMED_FIELDS = 3

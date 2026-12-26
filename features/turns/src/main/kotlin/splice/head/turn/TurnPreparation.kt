@@ -206,12 +206,11 @@ internal class TurnPreparation(
     }
 
     /** Why a turn that would run without [leftOut] is refused instead: only when the person turned that off. */
-    private fun unknownRefusal(leftOut: List<String>): FailureCause.Splice.Declined? =
-        if (leftOut.isEmpty() || deps.policy.leaveOutUnknownFields()) {
-            null
-        } else {
-            FailureCause.Splice.Declined(Decline.UnknownFields(leftOut))
-        }
+    private fun unknownRefusal(leftOut: List<String>): FailureCause.Splice.Declined? {
+        if (leftOut.isEmpty()) return null
+        val off = deps.policy.unknownFieldsOff() ?: return null
+        return FailureCause.Splice.Declined(Decline.UnknownFields(leftOut, off.table))
+    }
 
     private fun who(sessionId: String?): String = sessionId?.let { "session ${it.take(SESSION_TAG_CHARS)}, " } ?: ""
 }

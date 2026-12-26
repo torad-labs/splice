@@ -815,10 +815,10 @@ These 70 rows are every entry of `knobsByKey`. `GET /api/config` shows each one'
 
 A newer Claude Code can send a request field this splice has never read. On a provider whose requests splice translates (`openai-responses` and `openai-chat`), the turn runs without it. On `openai-responses` the same goes for four hints whose value splice does not know: `cache_control`, `tools.cache_control`, `reasoning.context`, and `service_tier` where the provider has tiers. A provider that takes Claude's own requests (`anthropic-passthrough`) gets every field as it was sent, so nothing is left out there.
 
-Splice says what it left out:
+Splice says which of these it left out:
 
 - The session reads one line about each field, before the first answer sent without it.
-- `splice doctor` warns with the field and how many turns ran without it since splice started. The provider's panel on the console's Providers page shows the same, and `GET /api/gateway` lists them in `left_out_fields`.
+- `splice doctor` warns with the field and how many turns ran without it since splice started, on the gateway and on every `[heads.<key>]` of the provider. The provider's panel on the console's Providers page shows the same, and `GET /api/gateway` lists them in `left_out_fields`.
 - `daemon.log` names each field once.
 
 To refuse such turns instead, turn off **Leave out unknown request fields** in the console (**Settings → Sessions**), which applies to the next request on every provider that sets no value of its own. For one provider, set it in `splice.toml` and run `splice restart`:
@@ -828,9 +828,14 @@ To refuse such turns instead, turn off **Leave out unknown request fields** in t
 leaveOutUnknownFields = "false"
 ```
 
-A refused turn answers HTTP 400 with `x-should-retry: false`, and its message names the field and this setting.
+A `[heads.<key>.overrides]` value beats its provider's on that head. A refused turn answers HTTP 400 with `x-should-retry: false`. Its message names every such field and the one place to turn the setting on: the `splice.toml` table that decides it for that provider or head, or the console when it is off for all.
 
-The setting covers top-level request fields and those four hints only. An unknown field inside `output_config` or a tool definition is dropped without a word, whatever the setting says. A field splice knows and the provider cannot carry, such as `top_k` on `openai-responses`, is refused either way.
+The setting covers top-level request fields and those four hints only. Whatever it says:
+
+- An unknown field inside `output_config` or a tool definition is dropped without a word.
+- `openai-responses` refuses a control splice knows and cannot carry, such as `top_k`.
+- `openai-chat` ignores such a control without a word: `top_k`, `service_tier`, `speed`, `container`, `inference_geo`, `user_profile_id` and `workspace_id`.
+- Both drop `context_management` and `diagnostics` without a word. Claude Code sends them with ordinary turns, and they do not change what a translated provider answers.
 
 Sources: [SourceFields.kt](../../core/src/main/kotlin/splice/core/parse/SourceFields.kt), [ResponsesLeftOut.kt](../../integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/admission/ResponsesLeftOut.kt), [LeftOutFields.kt](../../features/turns/src/main/kotlin/splice/head/admission/LeftOutFields.kt).
 

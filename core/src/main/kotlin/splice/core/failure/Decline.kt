@@ -74,8 +74,9 @@ public sealed class Decline {
     public data class Untranslatable(val what: RequestFeature) : Decline()
 
     /** The request carries [fields], which splice does not know or whose value it does not know, and the person turned
-     *  off running such turns without them (knob `leaveOutUnknownFields`). */
-    public data class UnknownFields(val fields: List<String>) : Decline()
+     *  off running such turns without them (knob `leaveOutUnknownFields`): in splice.toml's [table], or with none, for
+     *  every route that sets no value of its own. */
+    public data class UnknownFields(val fields: List<String>, val table: String?) : Decline()
 
     /** Capability [name] (docs/specs/harness.md, decision 6) refused the turn with its worker's own [reason]. */
     public data class CapabilityRefused(val name: String, val reason: String) : Decline()

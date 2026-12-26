@@ -220,7 +220,8 @@ found dead:
   ``[splice] This turn went to <head> without `<field>`, because splice does not know the field or its value.`` A
   session reads that once per field. Side queries, subagents, compactions, auto-mode reviews and callers that do not
   stream or name no session are not told in their answer; `splice doctor`, `daemon.log` and the provider's glass on the
-  console's Providers page name the field for all of them. `progressLine` does not turn this line off.
+  console's Providers page name the field for all of them, on the gateway and on a
+  `[heads.<key>]` listener alike. `progressLine` does not turn this line off.
 
 ## Wire capture
 

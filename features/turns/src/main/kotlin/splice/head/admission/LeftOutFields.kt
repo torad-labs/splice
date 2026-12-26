@@ -11,8 +11,10 @@ import splice.head.turn.review.AUTO_MODE_REVIEW
 import splice.head.turn.review.SIDE_REQUEST
 import splice.head.wire.OpeningNotice
 
-/** One provider's record of the request fields its turns ran without, since the daemon started it. */
-internal class LeftOutFields(private val provider: String, private val log: LogSink) {
+/** One provider's record of the request fields its turns ran without, since the daemon started. Every route on the
+ *  provider writes this one record, the gateway's and each head's, so a session sent to `splice doctor` finds its field
+ *  there whichever route it came in on. */
+public class LeftOutFields {
     private val turns = mutableMapOf<String, Long>()
     private val told = object : LinkedHashMap<String, MutableSet<String>>(
         LruSizing.INITIAL_CAPACITY,
@@ -23,16 +25,16 @@ internal class LeftOutFields(private val provider: String, private val log: LogS
             size > MAX_TOLD_SESSIONS
     }
 
-    /** A turn goes upstream without [fields]: each is counted, and logged the first time. */
+    /** A turn of [route] goes upstream without [fields]: each is counted, and logged the first time. */
     @Synchronized
-    fun sent(fields: List<String>) {
+    internal fun sent(route: String, fields: List<String>, log: LogSink) {
         for (field in fields) {
             val before = turns[field] ?: 0L
             if (before == 0L && turns.size >= MAX_LEFT_OUT_FIELDS) continue
             turns[field] = before + 1L
             if (before == 0L) {
                 log(
-                    "[$provider] sends turns without `$field`: splice does not know the field or its value " +
+                    "[$route] sends turns without `$field`: splice does not know the field or its value " +
                         "(said once per field until the daemon restarts)\n",
                 )
             }
@@ -41,12 +43,12 @@ internal class LeftOutFields(private val provider: String, private val log: LogS
 
     /** Each field to the turns sent without it. */
     @Synchronized
-    fun reading(): Map<String, Long> = turns.toMap()
+    internal fun reading(): Map<String, Long> = turns.toMap()
 
     /** The line [prepared]'s stream opens its answer with, or null where nobody would read it: the caller reads no
      *  stream, names no session, or is not the person's own turn. What the session has already read is asked only as
      *  the line is written, so a turn that fails before the model answers does not use it up. */
-    fun notice(prepared: Preparation.Ready, perf: TurnPerf, voice: TurnVoice): OpeningNotice? {
+    internal fun notice(prepared: Preparation.Ready, perf: TurnPerf, voice: TurnVoice): OpeningNotice? {
         val session = prepared.built.meta.scope.sessionId ?: return null
         if (prepared.leftOut.isEmpty() || !isRead(prepared, perf)) return null
         return OpeningNotice { untold(session, prepared.leftOut).takeIf { it.isNotEmpty() }?.let(voice::leftOut) }

@@ -9,9 +9,9 @@ package splice.head
 
 import splice.core.budget.HeadBudget
 import splice.core.config.Knob
-import splice.core.config.LeaveOutUnknownFields
 import splice.core.config.ProgressLineOn
 import splice.core.config.RequestByteCap
+import splice.core.config.UnknownFieldsOff
 import splice.core.perf.observation.PerfRecorder
 import splice.core.perf.observation.PerfRecorders
 import splice.core.prompt.HeadSystemPrompt
@@ -28,6 +28,7 @@ import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.core.util.MonoClock
 import splice.core.version.ClientVersionTracker
+import splice.head.admission.LeftOutFields
 import splice.head.admission.RequestMaterializationGate
 import splice.head.admission.TurnQuota
 import splice.head.compact.CompactStats
@@ -293,6 +294,8 @@ public data class HeadDeps(
          *  to has a board nobody waits on, which drops what it is told. */
         val served: ServedTurns = ServedTurnBoard(),
         val observers: TurnObservers = NoTurnObservers,
+        /** What the provider's turns ran without: the daemon hands every route on one provider the same record. */
+        val leftOut: LeftOutFields = LeftOutFields(),
     )
 
     /** Separate ticking consumers keep the pinger's cadence independent of watchdog progress. */
@@ -336,7 +339,7 @@ public data class HeadDeps(
         val stopDrainMs: Long = DEFAULT_STOP_DRAIN_MS,
         val mirrorReasoning: Boolean = false,
         val progressLine: ProgressLineOn = ProgressLineOn { true },
-        val leaveOutUnknownFields: LeaveOutUnknownFields = LeaveOutUnknownFields { true },
+        val unknownFieldsOff: UnknownFieldsOff = UnknownFieldsOff { null },
         val forwardClientAuth: Boolean = false,
         /** V4-124: the head layer plus any per-project layers, resolved per turn against the
          *  session's working directory ([SessionSeams.sessionProject]). No projects = the head layer

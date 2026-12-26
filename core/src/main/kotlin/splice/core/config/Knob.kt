@@ -151,7 +151,8 @@ public enum class Knob(
 
     // A turn whose request carries a field splice does not know runs without it, and the session, `splice doctor` and
     // the console name the field. Off refuses such a turn instead, for a person who would rather stop than have a
-    // control silently missing. A field splice knows and a provider cannot carry (top_k) is refused either way.
+    // control silently missing. A field splice knows is outside it: openai-responses refuses one it cannot carry
+    // (top_k) either way, and openai-chat ignores it either way.
     LEAVE_OUT_UNKNOWN_FIELDS(
         "leaveOutUnknownFields",
         listOf(),

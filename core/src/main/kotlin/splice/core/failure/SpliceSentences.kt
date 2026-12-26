@@ -7,6 +7,9 @@
 // in every dispatch.
 package splice.core.failure
 
+/** why: the caller has to remove each of them, and past this many a list is no longer one a person works through. */
+private const val MAX_REFUSED_FIELDS = 64
+
 /** The leaves splice decides itself. */
 internal class SpliceSentences(private val spoken: Spoken) {
     private val declines = DeclineSentences(spoken)
@@ -144,20 +147,24 @@ internal class DeclineSentences(private val spoken: Spoken) {
         -> said(why, facts)
     }
 
-    /** Said whole: the setting it names is what lets the turn run. */
+    /** Said whole: the caller needs every field's name to remove them, and the one place that turns the setting on. A
+     *  route's own table beats the shared value, and the console's value beats [defaults], so the other places would
+     *  change nothing. */
     private fun unknownFields(why: Decline.UnknownFields, facts: LineFacts): Said {
-        val table = facts.provider.key?.let { "[providers.$it.overrides] or " }.orEmpty() + "[defaults] in splice.toml"
-        val names = spoken.fields(why.fields)
+        val turnOn = if (why.table == null) {
+            "turn on \"Leave out unknown request fields\" in the console's Settings, or send " +
+                "{\"leaveOutUnknownFields\":\"true\"} to PATCH /api/config."
+        } else {
+            "set leaveOutUnknownFields to \"true\" under [${why.table}] in splice.toml, then run `splice restart`."
+        }
+        val names = spoken.fields(why.fields, MAX_REFUSED_FIELDS)
         val one = why.fields.size == 1
         val named = if (one) "field $names or its value" else "fields $names or their values"
         val them = if (one) "it" else "them"
         return Said(
             "${facts.head} refused this turn: splice does not know the request $named, " +
                 "and leaveOutUnknownFields is off",
-            next = Next.Then(
-                "To send such turns without $them, set leaveOutUnknownFields to \"true\" where it was turned off: " +
-                    "the console's Settings, or $table (then run `splice restart`).",
-            ),
+            next = Next.Then("To send such turns without $them, $turnOn"),
             whole = true,
         )
     }

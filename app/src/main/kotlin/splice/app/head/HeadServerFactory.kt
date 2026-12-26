@@ -11,6 +11,9 @@ import splice.app.head.route.RouteResources
 import splice.app.head.route.RouteScope
 import splice.app.provider.ProviderBuild
 import splice.core.budget.NoHeadBudget
+import splice.core.config.Knob
+import splice.core.config.KnobSource
+import splice.core.config.SettingPlace
 import splice.core.prompt.SystemPromptFileRead
 import splice.core.prompt.SystemPromptLayers
 import splice.core.server.ServedTurnBoard
@@ -22,6 +25,7 @@ import splice.head.HeadModels
 import splice.head.HeadServer
 import splice.head.OtherHeads
 import splice.head.ProviderRuntime
+import splice.head.admission.LeftOutFields
 import splice.head.admission.RequestMaterializationGate
 import splice.head.compact.CompactionRecordings
 import splice.head.compact.CompactionTail
@@ -34,6 +38,7 @@ import splice.storage.config.TurnKey
 import splice.upstream.Provider
 import splice.usage.budgets.BudgetPlans
 import java.nio.file.Files
+import java.util.concurrent.ConcurrentHashMap
 
 internal class HeadServerFactory(
     private val config: ConfigService,
@@ -68,6 +73,10 @@ internal class HeadServerFactory(
     /** Server mode (F5): the one board every head tells how a turn the server listener relayed went, and the listener
      *  waits on. */
     internal val served: ServedTurnBoard = ServedTurnBoard()
+
+    /** What each provider's turns ran without, by provider and not by route: a head and the gateway on one provider
+     *  write one record, which GET /api/gateway, the console and `splice doctor` read. */
+    private val leftOut = ConcurrentHashMap<String, LeftOutFields>()
 
     // v0.4.0: what a launched session holds, derived from the management key (see [TurnKey]).
     private val turnKey = TurnKey(mgmtKey)
@@ -148,7 +157,7 @@ internal class HeadServerFactory(
                 credentialAccountNames = HeadCredentialNames(key, credentialAccountNames, sentCredentials),
                 sessionFallbacks = stores.accounts.fallbacks,
             ),
-            seams = seams(key),
+            seams = seams(key, ctx.head.provider),
             policy = HeadDeps.HeadPolicy(
                 // Per HEAD, resolved once here: its own [heads.KEY] layer plus the V4-124
                 // project layers for this head. This constructor is where a missing
@@ -173,7 +182,7 @@ internal class HeadServerFactory(
                 forwardClientAuth = scope.forwardClientAuth,
                 mirrorReasoning = cfg.mirrorReasoning,
                 progressLine = { config.getConfig(scope.configKey).progressLine },
-                leaveOutUnknownFields = { config.getConfig(scope.configKey).leaveOutUnknownFields },
+                unknownFieldsOff = { unknownFieldsOff(ctx, scope) },
                 // These are re-read per head at EVERY request or heartbeat, the way the inflight ceiling is: these knobs belong to
                 // the operator, who may widen one for a big or slow request mid-session without a restart.
                 maxRequestBytes = { config.getConfig(scope.configKey).maxRequestBytes },
@@ -184,9 +193,23 @@ internal class HeadServerFactory(
         )
     }
 
+    /** Where [scope]'s route has `leaveOutUnknownFields` off, null while it is on. A gateway value taken from the heads
+     *  on the provider (HeadFallbacks) reads as the provider's: the provider's own table is what overrules it. */
+    private fun unknownFieldsOff(ctx: ProviderBuild, scope: RouteScope): SettingPlace? {
+        val now = config.getConfig(scope.configKey)
+        if (now.leaveOutUnknownFields) return null
+        return SettingPlace(
+            when (now.source(Knob.LEAVE_OUT_UNKNOWN_FIELDS)) {
+                KnobSource.HEAD -> "heads.${scope.configKey}.overrides"
+                KnobSource.PROVIDER -> "providers.${ctx.head.provider}.overrides"
+                KnobSource.RUNTIME, KnobSource.ENV, KnobSource.FILE, KnobSource.TOML, KnobSource.DEFAULT -> null
+            },
+        )
+    }
+
     /** The head's shared and per-head seams. Its own function since V4-134 added the console reporter,
      *  which took [headServerFor] past detekt's method-length ceiling. */
-    private fun seams(key: String): HeadDeps.HeadSeams {
+    private fun seams(key: String, provider: String): HeadDeps.HeadSeams {
         val modeHead = key.removePrefix(splice.core.config.PROVIDER_LAYER_PREFIX)
         return HeadDeps.HeadSeams(
             requestMaterializationGate = requestMaterializationGate,
@@ -204,6 +227,7 @@ internal class HeadServerFactory(
                 events = console?.forHead(key) ?: NoHeadEvents,
                 served = served,
                 observers = turnObservers,
+                leftOut = leftOut.computeIfAbsent(provider) { LeftOutFields() },
             ),
         )
     }

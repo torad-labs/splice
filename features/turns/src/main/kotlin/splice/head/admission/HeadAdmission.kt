@@ -49,9 +49,6 @@ internal class HeadAdmission(
     // request after one is told as its re-send (RequestFacts.repeated) and ends for good if it fails the same way.
     private val resends = ResendLedger(deps.seams.clock)
 
-    /** What this provider's turns ran without because splice does not know it. */
-    val leftOut: LeftOutFields = LeftOutFields(preparation.provider.key, deps.log)
-
     fun arrivalTime(): Long = telemetry.arrivalTime()
 
     /** The head's degraded reading while it refuses every request, null while it admits turns. */
@@ -271,7 +268,8 @@ internal class HeadAdmission(
         val otherLogin = hasOtherLogin(meta.route.relay.door)
         val request = admission.compactionPreflight.requestFacts(meta, prepared.hasPriorExchange, otherLogin)
         val voice = resends.voiceOf(driver.voice, meta.scope, request)
-        leftOut.sent(prepared.leftOut)
+        val leftOut = deps.seams.reports.leftOut
+        leftOut.sent(preparation.provider.key, prepared.leftOut, deps.log)
         val surface = prepared.reply.surface?.observedBy(admitted.perf.lifecycle)
         val inputs = TurnInputs(
             prepared.built,

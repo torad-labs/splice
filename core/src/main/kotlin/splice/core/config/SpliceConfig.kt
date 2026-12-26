@@ -42,11 +42,16 @@ public fun interface ProgressLineOn {
     public operator fun invoke(): Boolean
 }
 
-/** Whether a turn whose request carries a field splice does not know runs without it (knob `leaveOutUnknownFields`),
- *  ASKED FOR AT EVERY REQUEST: a person refused for one who turns this on is served on the next send. */
-public fun interface LeaveOutUnknownFields {
-    public operator fun invoke(): Boolean
+/** Where a turn whose request carries a field splice does not know is refused instead of run without it (knob
+ *  `leaveOutUnknownFields`), null while such a turn runs. ASKED FOR AT EVERY REQUEST: a person refused for one who
+ *  turns the setting on is served on the next send. */
+public fun interface UnknownFieldsOff {
+    public operator fun invoke(): SettingPlace?
 }
+
+/** Where a person changes a setting for the route it applied to: the splice.toml [table] of its own that decides it, or
+ *  with none, the value every route shares. */
+public data class SettingPlace(val table: String?)
 
 /** Typed view over the merged+normalized map. */
 public class SpliceConfig(

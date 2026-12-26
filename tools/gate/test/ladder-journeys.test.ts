@@ -21,7 +21,7 @@ const selects = (path: string, task: string): boolean =>
   prePushScope({ legs, modules: found.map((m) => m.path), moduleOf: (p) => moduleOf(found, p), changed: [path], graph })
     .decisions.find((decision) => decision.kind === "check" && decision.name === task)?.selected === true;
 
-const ENV = "envE2eMatrix", FULL = "e2eFullMatrix", ACCOUNTS = "accountJourneys", MOD = "modClientJourney", OWNER = "launchOwnerPackagedProof";
+const ENV = "envE2eMatrix", FULL = "e2eFullMatrix", ACCOUNTS = "accountJourneys", MOD = "modClientJourney", OWNER = "launchOwnerPackagedProof", RENEWAL = "loginRenewalPackaged";
 
 describe("a change to what a journey judges selects that journey", () => {
   test("the platform owners select the install and matrix rows, and the hub's gate the matrix that runs the hub", () => {
@@ -54,7 +54,7 @@ describe("a change to what a journey judges selects that journey", () => {
     }
   });
 
-  test("every place a login passes through selects the account journeys", () => {
+  test("every place a login passes through selects the account journeys, and where it is renewed the renewal turns", () => {
     for (const path of [
       "core/src/main/kotlin/splice/core/topology/AuthKind.kt",
       "features/accounts/src/main/kotlin/splice/accounts/Accounts.kt",
@@ -66,6 +66,15 @@ describe("a change to what a journey judges selects that journey", () => {
       "app/src/main/kotlin/splice/app/control/gateway/GatewayProviderSnapshots.kt",
       "app/src/main/resources/console/deck-accounts.js",
     ]) expect(selects(path, ACCOUNTS), `${path} ${ACCOUNTS}`).toBe(true);
+    for (const path of [
+      "integrations/providers/kimi/src/main/kotlin/splice/provider/kimi/KimiAuthProvider.kt",
+      "integrations/upstream/src/main/kotlin/splice/upstream/credentials/CredentialLock.kt",
+      "features/auth/src/main/kotlin/splice/auth/AuthProbeLoop.kt",
+      "features/desktop/src/main/kotlin/splice/desktop/catalog/DesktopLineup.kt",
+    ]) {
+      expect(existsSync(`${repoRoot}/${path}`), path).toBe(true);
+      expect(selects(path, RENEWAL), `${path} ${RENEWAL}`).toBe(true);
+    }
   });
 
   test("the registered sign-in kinds also select the gate tests that derive their cases from them", () => {
@@ -81,7 +90,7 @@ describe("a change to what a journey judges selects that journey", () => {
   });
 
   test("prose selects none of them", () => {
-    for (const task of [ENV, FULL, ACCOUNTS, MOD, OWNER]) expect(selects("docs/specs/platform-journeys.md", task), task).toBe(false);
+    for (const task of [ENV, FULL, ACCOUNTS, MOD, OWNER, RENEWAL]) expect(selects("docs/specs/platform-journeys.md", task), task).toBe(false);
   });
 });
 
@@ -91,6 +100,7 @@ describe("every hermetic arm of the journeys is in a row that a change to it sel
     "tools/desktop-sandbox/test/daemon-ownership.test.ts", "tools/codemode-parity/interactive-gateway-ownership.test.ts",
     "tools/e2e/test/matrix-wire.test.ts", "tools/e2e/test/signin-isolation.test.ts", "tools/e2e/docker/upgrade_064.test.ts",
     "tools/e2e/test/pict-generator.test.ts", "tools/e2e/test/mod-client-e2e.test.ts", "tools/e2e/test/launch-owner.test.ts",
+    "tools/e2e/test/login-renewal.test.ts",
   ];
   test("the test is named by a row's command, and editing it selects that row", () => {
     for (const arm of arms) {
@@ -123,7 +133,7 @@ describe("a journey row's inputs cover every local file its entry points import"
     return [...seen].map((file) => relative(repoRoot, file));
   };
 
-  for (const task of [ENV, FULL, ACCOUNTS, MOD, OWNER]) {
+  for (const task of [ENV, FULL, ACCOUNTS, MOD, OWNER, RENEWAL]) {
     test(task, () => {
       const row = legs.find((leg) => leg.task === task)!;
       const roots = [...(entries[task] ?? []), ...row.command.filter((arg) => arg.endsWith(".test.ts"))];

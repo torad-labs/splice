@@ -26,7 +26,6 @@ import splice.core.auth.RefreshAttempt
 import splice.core.auth.RefreshOutcome
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -194,48 +193,6 @@ class GrokAuthRefreshRecoveryTest {
         val onDisk = Json.parseToJsonElement(Files.readString(file)).jsonObject
         val persisted = onDisk["expires"]!!.jsonPrimitive.content.toLong()
         assertTrue(persisted > now, "expires must ADVANCE past now (was $oldExpires, got $persisted)")
-    }
-
-    // G15: a confirmed invalid_grant (post-G1 re-read: disk untouched, so the race check finds no
-    // peer pair to adopt) latches — the SECOND call must not re-POST the dead token.
-    @Test
-    fun `latched invalid_grant skips the network POST on the next call`(@TempDir dir: Path) = runTest {
-        val file = authFile(dir, refresh = "dead-refresh")
-        val calls = AtomicInteger()
-        val auth = GrokAuthProvider(authPath = file, authCacheMs = 30_000L, clock = { 1_000_000L }, refreshCall = {
-            calls.incrementAndGet()
-            RefreshAttempt.InvalidGrant("dead")
-        })
-        assertNull(auth.refresh())
-        assertEquals(1, calls.get())
-        assertNull(auth.refresh()) // file untouched: gate short-circuits before the lock/network
-        assertEquals(1, calls.get())
-    }
-
-    // G15: the latch is keyed on the auth file's mtime — a re-login rewrite (fresh refresh token,
-    // new mtime) clears it automatically, so the very next call attempts a real refresh again.
-    @Test
-    fun `latch clears when the auth file's mtime changes`(@TempDir dir: Path) = runTest {
-        val file = authFile(dir, refresh = "dead-refresh")
-        val calls = AtomicInteger()
-        var granted = false
-        val auth = GrokAuthProvider(authPath = file, authCacheMs = 30_000L, clock = { 1_000_000L }, refreshCall = {
-            calls.incrementAndGet()
-            if (granted) {
-                RefreshAttempt.Granted(GrokRefreshedTokens("rotated-access", "rotated-refresh", expiresIn = 21_600))
-            } else {
-                RefreshAttempt.InvalidGrant("dead")
-            }
-        })
-        assertNull(auth.refresh())
-        assertEquals(1, calls.get())
-        val before = Files.getLastModifiedTime(file).toMillis()
-        authFile(dir, access = "grok-access", refresh = "fresh-refresh") // re-login rewrites the file
-        // the mtime is STEPPED rather than waited for, so a coarse-grained filesystem still advances it
-        Files.setLastModifiedTime(file, FileTime.fromMillis(before + 1_000))
-        granted = true
-        assertEquals("rotated-access", bearerToken(auth.refresh()))
-        assertEquals(2, calls.get()) // the real POST fired — the latch did not suppress it
     }
 
     // G15: /mgmt/auth and /api/auth surface the suppressed state via describe().

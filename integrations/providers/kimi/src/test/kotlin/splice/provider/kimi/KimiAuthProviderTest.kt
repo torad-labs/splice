@@ -4,42 +4,25 @@
 // refreshes → one refreshCall). No network — refreshCall is injected (mirrors GrokProviderTest).
 package splice.provider.kimi
 
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.job
-import kotlinx.coroutines.joinAll
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshAttempt
 import splice.core.auth.RefreshCall
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.atomic.AtomicInteger
-
-// DR-186: the backstop InflightGateTest already puts on its racing arm ("a genuine leak hangs, and
-// must FAIL the suite, never wedge it"), applied to the other unbounded spin-wait. JUnit's
-// TimeoutInvocation schedules a real interrupt and runBlocking's joinBlocking tests
-// Thread.interrupted() on every turn of its event loop, so this bounds a spin that yield() alone
-// never will. Generous on purpose: it is a hang backstop, not a latency assertion.
-private const val HANG_BACKSTOP_S = 60L
 
 class KimiAuthProviderTest {
 
@@ -97,105 +80,6 @@ class KimiAuthProviderTest {
         assertEquals("device", desc.fields["login"])
         assertEquals(file.toString(), desc.fields["auth_path"])
         assertTrue(desc.fields.values.none { it.contains("kimi-access") || it.contains("kimi-refresh") })
-    }
-
-    // threshold = max(300, expires_in/2). expires_in = 1000 -> threshold = 500.
-    // now = 1_000_000_000s. token valid for 600s ahead -> NOT within threshold -> no refresh.
-    @Test
-    fun `token comfortably before the proactive threshold is served without refresh`(@TempDir dir: Path) = runTest {
-        val nowMs = 1_000_000_000_000L
-        val nowS = nowMs / 1000
-        val file = authFile(dir, access = "current", expiresAtS = nowS + 600, expiresInS = 1000)
-        val calls = AtomicInteger(0)
-        val auth = KimiAuthProvider(
-            authPath = file,
-            authCacheMs = 30_000L,
-            clock = { nowMs },
-            refreshCall = {
-                calls.incrementAndGet()
-                RefreshAttempt.Denied("test-denied")
-            },
-        )
-        assertEquals("current", (auth.credentials() as Credentials.ApiKey).key)
-        assertEquals(0, calls.get())
-    }
-
-    // token valid for only 400s ahead (< 500 threshold) -> proactive refresh fires.
-    @Test
-    fun `token within the proactive threshold triggers refresh and serves the rotated token`(
-        @TempDir dir: Path,
-    ) = runTest {
-        val nowMs = 1_000_000_000_000L
-        val nowS = nowMs / 1000
-        val file = authFile(dir, access = "current", expiresAtS = nowS + 400, expiresInS = 1000)
-        val calls = AtomicInteger(0)
-        val auth = KimiAuthProvider(
-            authPath = file,
-            authCacheMs = 30_000L,
-            clock = { nowMs },
-            refreshCall = {
-                calls.incrementAndGet()
-                RefreshAttempt.Granted(
-                    KimiRefreshedTokens(
-                        accessToken = "rotated-access",
-                        refreshToken = "rotated-refresh",
-                        expiresIn = 3600,
-                    ),
-                )
-            },
-        )
-        assertEquals("rotated-access", (auth.credentials() as Credentials.ApiKey).key)
-        assertEquals(1, calls.get())
-        // rotation persisted to disk, expires_at recomputed = now/1000 + 3600
-        val onDisk = Json.parseToJsonElement(Files.readString(file)).jsonObject
-        assertEquals("rotated-access", onDisk["access_token"]?.jsonPrimitive?.content)
-        assertEquals("rotated-refresh", onDisk["refresh_token"]?.jsonPrimitive?.content)
-        assertEquals("${nowS + 3600}", onDisk["expires_at"]?.jsonPrimitive?.content)
-        assertFalse("splice_auth_kind" in onDisk)
-        assertFalse("splice_account_label" in onDisk)
-    }
-
-    // G17 two-tier: in the proactive window with a prefetch scope, the REQUEST never waits — the
-    // current token returns immediately and the rotation lands in the background.
-    @Test
-    fun `proactive window with a prefetch scope serves the current token and rotates in background`(
-        @TempDir dir: Path,
-    ) = runTest {
-        val nowMs = 1_000_000_000_000L
-        val nowS = nowMs / 1000
-        val file = authFile(dir, access = "current", expiresAtS = nowS + 400, expiresInS = 1000)
-        val calls = AtomicInteger(0)
-        // a real dispatcher scope, as in production (probeScope) — virtual time cannot drive a
-        // prefetch that crosses Dispatchers.IO inside CredentialLock.
-        val prefetch = CoroutineScope(Dispatchers.IO + SupervisorJob())
-        try {
-            val auth = KimiAuthProvider(
-                authPath = file,
-                authCacheMs = 30_000L,
-                clock = { nowMs },
-                refreshCall = {
-                    calls.incrementAndGet()
-                    RefreshAttempt.Granted(
-                        KimiRefreshedTokens(
-                            accessToken = "rotated-access",
-                            refreshToken = "rotated-refresh",
-                            expiresIn = 3600,
-                        ),
-                    )
-                },
-                prefetchScope = prefetch,
-            )
-            // request path: current token, no waiting on the exchange
-            assertEquals("current", (auth.credentials() as Credentials.ApiKey).key)
-            // background: the rotation is a child of the prefetch scope, so joining that scope's
-            // children IS the rotation landing — an event, not a poll of real time.
-            prefetch.coroutineContext.job.children.toList().joinAll()
-            assertEquals(1, calls.get())
-            val onDisk = Json.parseToJsonElement(Files.readString(file)).jsonObject
-            assertEquals("rotated-access", onDisk["access_token"]?.jsonPrimitive?.content)
-        } finally {
-            prefetch.cancel()
-        }
     }
 
     // G17 hard floor: <=60s of validity left -> the refresh still BLOCKS the request even with a
@@ -363,73 +247,6 @@ class KimiAuthProviderTest {
             "rw-------",
             PosixFilePermissions.toString(Files.getPosixFilePermissions(file)),
         )
-    }
-
-    @Test
-    @Timeout(HANG_BACKSTOP_S) // DR-186: the wait below is a SPIN, and a spin that never ends wedges the suite
-    fun `two concurrent refreshes coalesce to a single refreshCall`(@TempDir dir: Path) = runBlocking {
-        val file = authFile(dir, expiresAtS = 0L)
-        val calls = AtomicInteger(0)
-        val proceed = CompletableDeferred<Unit>()
-        val auth = KimiAuthProvider(
-            authPath = file,
-            authCacheMs = 30_000L,
-            refreshCall = {
-                calls.incrementAndGet()
-                proceed.await()
-                RefreshAttempt.Granted(KimiRefreshedTokens("a", "r", 3600))
-            },
-        )
-        val a = launch { auth.refresh() }
-        val b = launch { auth.refresh() }
-        while (calls.get() == 0) yield() // first refresh block has entered
-        repeat(1000) { yield() } // let the second caller reach the mutex and coalesce
-        proceed.complete(Unit)
-        a.join()
-        b.join()
-        assertEquals(1, calls.get())
-    }
-
-    // G15: a confirmed invalid_grant (post-G1 re-read: disk untouched, so the race check finds no
-    // peer pair to adopt) latches — the SECOND call must not re-POST the dead token.
-    @Test
-    fun `latched invalid_grant skips the network POST on the next call`(@TempDir dir: Path) = runTest {
-        val file = authFile(dir, refresh = "dead-refresh", expiresAtS = 0L)
-        val calls = AtomicInteger()
-        val auth = KimiAuthProvider(authPath = file, authCacheMs = 30_000L, refreshCall = {
-            calls.incrementAndGet()
-            RefreshAttempt.InvalidGrant("dead")
-        })
-        assertNull(auth.refresh())
-        assertEquals(1, calls.get())
-        assertNull(auth.refresh()) // file untouched: gate short-circuits before the lock/network
-        assertEquals(1, calls.get())
-    }
-
-    // G15: the latch is keyed on the auth file's mtime — a re-login rewrite (fresh refresh token,
-    // new mtime) clears it automatically, so the very next call attempts a real refresh again.
-    @Test
-    fun `latch clears when the auth file's mtime changes`(@TempDir dir: Path) = runTest {
-        val file = authFile(dir, refresh = "dead-refresh", expiresAtS = 0L)
-        val calls = AtomicInteger()
-        var granted = false
-        val auth = KimiAuthProvider(authPath = file, authCacheMs = 30_000L, refreshCall = {
-            calls.incrementAndGet()
-            if (granted) {
-                RefreshAttempt.Granted(KimiRefreshedTokens("rotated-access", "rotated-refresh", expiresIn = 3600))
-            } else {
-                RefreshAttempt.InvalidGrant("dead")
-            }
-        })
-        assertNull(auth.refresh())
-        assertEquals(1, calls.get())
-        val before = Files.getLastModifiedTime(file).toMillis()
-        authFile(dir, access = "kimi-access", refresh = "fresh-refresh", expiresAtS = 0L) // re-login rewrites the file
-        // the mtime is STEPPED rather than waited for, so a coarse-grained filesystem still advances it
-        Files.setLastModifiedTime(file, FileTime.fromMillis(before + 1_000))
-        granted = true
-        assertEquals("rotated-access", (auth.refresh() as Credentials.ApiKey).key)
-        assertEquals(2, calls.get()) // the real POST fired — the latch did not suppress it
     }
 
     // G15: /mgmt/auth and /api/auth surface the suppressed state via describe().

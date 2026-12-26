@@ -17,12 +17,12 @@ counts-calls	features/usage/src/test/kotlin/splice/usage/sources/PerfTurnsProjec
 counts-calls	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/CodeModeJournalRecoveryTest.kt	2
 counts-calls	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/CodexCodeModeBridgeTest.kt	3
 counts-calls	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/CodexCodeModeHistoryTest.kt	2
-counts-calls	integrations/providers/codex/src/test/kotlin/splice/provider/codex/auth/CodexAuthTest.kt	10
-counts-calls	integrations/providers/grok/src/test/kotlin/splice/provider/grok/GrokAuthProviderTest.kt	3
-counts-calls	integrations/providers/grok/src/test/kotlin/splice/provider/grok/GrokAuthRefreshRecoveryTest.kt	3
+counts-calls	integrations/providers/codex/src/test/kotlin/splice/provider/codex/auth/CodexAuthTest.kt	5
+counts-calls	integrations/providers/grok/src/test/kotlin/splice/provider/grok/GrokAuthProviderTest.kt	1
+counts-calls	integrations/providers/grok/src/test/kotlin/splice/provider/grok/GrokAuthRefreshRecoveryTest.kt	1
 counts-calls	integrations/providers/grok/src/test/kotlin/splice/provider/grok/GrokBackoffExpiryTest.kt	1
 counts-calls	integrations/providers/grok/src/test/kotlin/splice/provider/grok/GrokPeerRotationExpiryTest.kt	1
-counts-calls	integrations/providers/kimi/src/test/kotlin/splice/provider/kimi/KimiAuthProviderTest.kt	8
+counts-calls	integrations/providers/kimi/src/test/kotlin/splice/provider/kimi/KimiAuthProviderTest.kt	2
 counts-calls	integrations/providers/muse/src/test/kotlin/splice/oauth/muse/MuseRefreshTest.kt	1
 counts-calls	integrations/providers/muse/src/test/kotlin/splice/provider/muse/MuseAuthProviderFixesTest.kt	9
 counts-calls	integrations/providers/muse/src/test/kotlin/splice/provider/muse/MuseAuthProviderTest.kt	9

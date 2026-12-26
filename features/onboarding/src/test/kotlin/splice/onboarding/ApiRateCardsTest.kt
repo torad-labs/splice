@@ -6,7 +6,6 @@
 package splice.onboarding
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.model.ModelCatalog
@@ -67,7 +66,7 @@ class ApiRateCardsTest {
     }
 
     @Test
-    fun `a half-declared tier is refused where the config is read, naming what is missing`() {
+    fun `a half-declared tier takes its provider off, naming what is missing`() {
         val halfTier = """
             [daemon]
             control_port = 3096
@@ -82,11 +81,8 @@ class ApiRateCardsTest {
             context_window = 500000
             rates = { input = 2.0, cache_read = 0.5, output = 6.0, long_context_input = 4.0 }
         """.trimIndent()
-        val failure = assertThrows(Exception::class.java) { TopologyLoader.parse(halfTier) }
-        val messages = generateSequence<Throwable>(failure) { it.cause }.map { it.message.orEmpty() }.toList()
-        assertTrue(
-            messages.any { "long_context_over_input_tokens" in it },
-            "a card priced at half a tier must not load silently: $messages",
-        )
+        val off = TopologyLoader.parse(halfTier).off.single()
+        assertEquals("providers.x", off.part)
+        assertTrue("long_context_over_input_tokens" in off.reason, off.text())
     }
 }

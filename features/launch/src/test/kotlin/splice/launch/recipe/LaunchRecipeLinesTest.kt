@@ -8,6 +8,15 @@ import splice.launch.LaunchRecipe
 
 class LaunchRecipeLinesTest {
     @Test
+    fun `choices stay separate from a reason with embedded newlines`() {
+        val options = listOf(LaunchOption("last", "Keep permissions"), LaunchOption("/x y", "Repair", edit = true))
+        val rendered = LaunchRecipeLines.renderError("why\nend", LaunchChoices("claudeSettings", options))
+        val expected = "splice-launch-error 1\nE why\\nend\nF claudeSettings\n" +
+            "O last\tKeep permissions\nX /x y\tRepair\nend\n"
+        assertEquals(expected, rendered)
+    }
+
+    @Test
     fun `a recipe is one record per line with newline, backslash and carriage return escaped`() {
         val recipe = LaunchRecipe(
             env = mapOf("FOO" to "a\nb\\c"),

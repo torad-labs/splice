@@ -27,12 +27,6 @@ elif [ -n "${seatd_bin_dir:-}" ] && [ -f "$seatd_bin_dir/seatd" ] && [ -x "$seat
   [ -f "$seatd_bin_dir/seatd-pipe" ] && [ -x "$seatd_bin_dir/seatd-pipe" ]; then
   active_pipe="$seatd_bin_dir/seatd-pipe"
 fi
-# A removed runtime must not silently turn a managed session into a direct launch.
-if [ -z "$active_pipe" ] && { on_door "${ANTHROPIC_BASE_URL:-}" || on_relay "${ANTHROPIC_BASE_URL:-}" ||
-  on_door "${ANTHROPIC_BEDROCK_MANTLE_BASE_URL:-}"; }; then
-  echo 'splice: seatd is required. Run splice setup --update to repair the installation.' >&2
-  exit 1
-fi
 # Hooks need one owner for the session, not a new one for each callback.
 if [ -n "$active_pipe" ]; then
   export SPLICE_STATE_DIR

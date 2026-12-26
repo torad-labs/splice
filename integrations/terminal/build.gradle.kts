@@ -4,7 +4,6 @@ plugins {
 }
 
 dependencies {
-    // implementation, not api: the public surface is this module's own widgets and seams; core's
-    // colours and Cancellables are used inside it and named by no public signature.
-    implementation(project(":core"))
+    // api: ChoicePrompt writes through core's TerminalOutput, which its callers hand it.
+    api(project(":core"))
 }

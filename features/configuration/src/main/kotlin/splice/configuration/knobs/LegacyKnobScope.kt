@@ -11,6 +11,7 @@ import splice.core.config.Knob
 import splice.core.config.LegacyKnobOwner
 import splice.core.topology.AuthKind
 import splice.core.topology.Topology
+import splice.core.topology.TopologyKnobLayer
 
 internal class LegacyKnobScope(private val topology: Topology) {
     /** Why [head] cannot take its own value for [knob], or null when it can. */
@@ -20,11 +21,14 @@ internal class LegacyKnobScope(private val topology: Topology) {
             LegacyKnobOwner.GROK -> AuthKind.GrokOAuth.wire
             null -> return null
         }
-        val sole = topology.heads.keys.singleOrNull { kindOf(it) == kind }
+        val sole = TopologyKnobLayer(topology).soleLegacyHeadKeys().singleOrNull { kindOf(it) == kind }
         return when {
             sole == head -> null
             sole != null ->
                 "only $sole reads this setting, as the one command that signs in this way; " +
+                    "set this command's own value in its [heads.$head] table"
+            topology.offHeads.isNotEmpty() ->
+                "no command reads this setting while one is off (${topology.offHeads.joinToString { it.label }}); " +
                     "set this command's own value in its [heads.$head] table"
             else ->
                 "no command reads this setting while two or more commands sign in this way; " +

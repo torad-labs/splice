@@ -23,6 +23,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.core.json.SpliceJson
+import splice.core.terminal.ANSWER_NEEDED_EXIT
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.lifecycle.release.ReleaseDirectories
@@ -50,7 +51,12 @@ private val ANSI = Regex("\u001B\\[[0-9;]*m")
 
 /** What the console asked for: a release (latest when [to] is null), or the previous one. [auto] is the daemon updater's
  *  run instead (UpgradeAuto), which names its release and checks it against the release sums only. */
-public data class UpgradeRequest(val to: String?, val rollback: Boolean, val auto: Boolean = false)
+public data class UpgradeRequest(
+    val to: String?,
+    val rollback: Boolean,
+    val auto: Boolean = false,
+    val option: UpgradeOption? = null,
+)
 
 /** Where a run stands, read off its directory. */
 public enum class UpgradeRunState(public val wire: String) {
@@ -67,7 +73,21 @@ public data class UpgradeRunView(
     val args: List<String>,
     val state: UpgradeRunState,
     val output: List<String>,
-)
+    val startedAt: Long,
+    val exit: Int?,
+) {
+    val said: String? get() {
+        if (exit == null) return null
+        val start = output.indexOfLast { it.startsWith("splice upgrade: ") }
+        return if (start < 0) null else output.drop(start).joinToString("\n").removePrefix("splice upgrade: ")
+    }
+
+    val choice: UpgradeOption? get() {
+        if (exit != ANSWER_NEEDED_EXIT) return null
+        val flag = said?.lineSequence()?.firstOrNull { it.startsWith("Run: ") }?.substringAfterLast(' ')
+        return UpgradeOption.entries.singleOrNull { it.flag == flag }
+    }
+}
 
 public sealed class UpgradeRunStart {
     public data class Started(val run: UpgradeRunView) : UpgradeRunStart()
@@ -122,7 +142,7 @@ public class UpgradeRuns(env: EnvReader, private val launcher: UpgradeRunLaunche
             request.rollback -> listOf("--rollback")
             request.to != null -> listOf("--to", request.to)
             else -> emptyList()
-        } + listOfNotNull("--auto".takeIf { request.auto })
+        } + listOfNotNull("--auto".takeIf { request.auto }, request.option?.flag)
         Files.writeString(dir.resolve(RUN_FILE), record(id, args, started).toString())
         val refused = launcher.launch(dir, args)
         if (refused != null) {
@@ -158,7 +178,7 @@ public class UpgradeRuns(env: EnvReader, private val launcher: UpgradeRunLaunche
         val started = JsonScalars.long(run, "started_at_epoch_millis") ?: 0L
         val state = state(dir, started)
         val args = (run["args"] as? JsonArray).orEmpty().mapNotNull(JsonScalars::str)
-        return UpgradeRunView(dir.fileName.toString(), args, state, output(dir))
+        return UpgradeRunView(dir.fileName.toString(), args, state, output(dir), started, exitCode(dir))
     }
 
     private fun state(dir: Path, started: Long): UpgradeRunState {

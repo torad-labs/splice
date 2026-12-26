@@ -20,11 +20,10 @@ import splice.desktop.setup.SideBySideLaunchers
 import splice.desktop.testing.DesktopFixtures
 import splice.lifecycle.seatd.SeatdRehearsal
 import splice.lifecycle.upgrade.aftercare.AftercareStep
-import splice.sessions.command.hook.StreamTerminal
 import splice.setup.TestHost
 import splice.setup.capability.CapabilityAftercare
 import splice.setup.desktop.DefaultDesktopHooks
-import splice.setup.wizard.SetupRecovery
+import splice.terminal.ChoicePrompt
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -125,7 +124,7 @@ class MacApplicationsLauncherTest {
             val hooks = DefaultDesktopHooks.create(
                 env = env,
                 out = TerminalOutput { lines += it },
-                recovery = SetupRecovery(TerminalOutput { lines += it }, StreamTerminal { false }),
+                recovery = ChoicePrompt(TerminalOutput { lines += it }, { false }),
                 seatd = SeatdRehearsal(env).installer(),
                 restart = DaemonRestart { error("this test restarts no daemon") },
             )

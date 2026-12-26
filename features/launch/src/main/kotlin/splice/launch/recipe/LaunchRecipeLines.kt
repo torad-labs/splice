@@ -28,9 +28,16 @@ internal object LaunchRecipeLines {
         append(RECIPE_END).append('\n')
     }
 
-    fun renderError(reason: String): String = buildString {
+    fun renderError(reason: String, choices: LaunchChoices? = null): String = buildString {
         append(ERROR_HEADER).append('\n')
         append("E ").append(escape(reason)).append('\n')
+        if (choices != null) {
+            append("F ").append(choices.field).append('\n')
+            choices.options.forEach { option ->
+                append(if (option.edit) "X " else "O ")
+                append(escape(option.value)).append('\t').append(escape(option.label)).append('\n')
+            }
+        }
         append(RECIPE_END).append('\n')
     }
 

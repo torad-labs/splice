@@ -35,7 +35,7 @@ internal const val SHIM_ASSET = "splice-launch"
 /** Where an upgrade saves a live shim that differed from its release's copy (UpgradeWrapper). */
 internal const val EDITED_SHIM = "splice-launch.edited"
 private const val STAGING_PREFIX = ".staging-"
-private const val ASIDE_PREFIX = ".displaced-"
+private const val DISPLACED_RELEASE_PREFIX = ".displaced-"
 internal const val UPGRADE_PAD = 11
 private const val CURRENT_LINK = "current"
 private const val PREVIOUS_LINK = "previous"
@@ -155,7 +155,7 @@ internal class UpgradeLayout(
             discard(dir)
             return null
         }
-        val aside = releases.resolve("$ASIDE_PREFIX${ProcessHandle.current().pid()}-${System.nanoTime()}")
+        val aside = releases.resolve("$DISPLACED_RELEASE_PREFIX${ProcessHandle.current().pid()}-${System.nanoTime()}")
         Files.move(dir, aside, StandardCopyOption.ATOMIC_MOVE)
         return aside
     }
@@ -195,7 +195,7 @@ internal class UpgradeLayout(
 }
 
 /** The releases this machine refused after trying them: one an upgrade put back because it did not come up serving and
- *  ready or its doctor was red, and one `--rollback` left. The updater skips them (UpgradeAuto); a newer release is not
+ *  ready, or the person chose to go back. The updater skips them (UpgradeAuto); a newer release is not
  *  on the list, so it is tried, and `--to` never reads the list, so a person can always install one by hand. One
  *  version per line; each write replaces the file whole, so a reader never sees half a list. */
 internal class RejectedReleases(private val file: Path) {

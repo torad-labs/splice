@@ -226,7 +226,7 @@ class WebuiContractTest {
         val payload = api("/api/claude-head")
         assertFields(
             payload,
-            listOf("mode", "shim_path"),
+            listOf("mode", "shim_path", "real_path", "settings_problem"),
             "ClaudeHeadPayload",
         )
         // The one VALUE this wall pins, because a name check could not have caught it: the webui's

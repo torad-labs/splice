@@ -22,17 +22,19 @@ public sealed class ClaudeToRun {
     public data object ThroughPath : ClaudeToRun()
 
     /** Wrapped: the real absolute binary, because bare `claude` on PATH IS the shim and would exec itself. */
-    public data class Wrapped(val path: String) : ClaudeToRun()
+    public data class Wrapped(val path: String, val said: String? = null) : ClaudeToRun()
 
     /** `claude` is the shim and the record cannot name the real binary: running bare `claude` would run the shim
      *  again. [reason] names the file and what is wrong with it. */
-    public data class Refused(val reason: String) : ClaudeToRun()
+    public data class Lost(val reason: String, val found: List<Path>) : ClaudeToRun()
 }
 
 /** [splice.launch.recipe.LaunchService]'s read seam, read once per launch (never cached: wrap and unwrap can flip
  *  between two requests) and acted on where argv[0] is chosen. */
 public fun interface WrapStateRead {
-    public fun claude(): ClaudeToRun
+    public fun claude(caller: CallerPath?): ClaudeToRun
+
+    public fun claude(): ClaudeToRun = claude(null)
 }
 
 /** What the wrap state file holds. Absent is a wrap never made (or already undone); [Unreadable] is a file that
@@ -135,12 +137,8 @@ public sealed class WrapResult {
     public data class Refused(val reason: String) : WrapResult()
 }
 
-public sealed class UnwrapResult {
-    public data class Ok(val status: ClaudeHeadStatus) : UnwrapResult()
-    public data class Refused(val reason: String) : UnwrapResult()
-}
+public data class Unwrapped(val status: ClaudeHeadStatus, val said: String)
 
-/** What [WrappedHead.reconcile] found. */
 public sealed class ReconcileResult {
     /** Nothing is wrapped, so there is nothing to keep wrapped. */
     public data object NotWrapped : ReconcileResult()

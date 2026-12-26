@@ -94,7 +94,7 @@ class KnobOverrideChecksTest {
     private fun assertRefusedLikeBoot(overrides: Map<String, String>, key: String) {
         val findings = refusal(write(topology(overrides)))
         val why = boot(head = overrides).getValue("heads.ex.$key")
-        assertEquals(listOf(TopologyFinding("heads.ex.overrides.$key", why)), findings, key)
+        assertEquals(listOf("heads.ex.overrides.$key" to why), findings.map { it.path to it.message }, key)
     }
 
     @Test

@@ -5,7 +5,6 @@ import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
-import splice.desktop.seatd.SeatdChoice
 import splice.desktop.setup.DesktopMode
 import splice.setup.capability.DesktopFacts
 import splice.setup.capability.Gap
@@ -57,20 +56,17 @@ internal object DefaultUpdateChecks {
 
 internal class SetupUpdateDesktop(
     private val frame: WizardFrame,
-    private val seatd: SetupSeatd,
     private val desktopOn: DesktopOn,
     private val checks: UpdateChecks,
 ) {
     /** Isolated Claude (Splice) gateway mode on splice, offered where Desktop is installed and off splice or on the
-     *  older Code-tab door. Never silently hides the offer when seatd is missing: explains that Desktop needs seatd
-     *  and lets the user opt in to install seatd and enable Claude (Splice) right here. */
+     *  older Code-tab door. */
     suspend fun desktop(desktop: DesktopFacts?): SetupUpdate.Outcome {
         if (desktop == null || !desktop.offersGateway()) return SetupUpdate.Outcome(SetupOffer.NOTHING)
         val question = if (desktop.mode == DesktopMode.STANDARD) MOVE_QUESTION else TURN_ON_QUESTION
         frame.step(DESKTOP_REASSURANCE)
         // Enter turns it on in every mode offered (Dec 9, 2026; only the move off the older door was Yes).
         return when {
-            !seatd.installed() -> desktopNeedingSeatd()
             !frame.confirm(question, true) -> SetupUpdate.Outcome(SetupOffer.DECLINED)
             Cancellables.runCatchingBestEffort { desktopOn() }
                 .onFailure { HandledFailures.record("setup.update_desktop.enable", it) }
@@ -102,17 +98,6 @@ internal class SetupUpdateDesktop(
             report.authStatus == AgyAuthStatus.SIGNED_OUT -> SetupUpdate.Outcome(SetupOffer.DECLINED, open = 1)
             else -> SetupUpdate.Outcome(SetupOffer.NOTHING)
         }
-    }
-
-    private suspend fun desktopNeedingSeatd(): SetupUpdate.Outcome {
-        frame.step("Claude (Splice) gateway mode needs seatd for Code-tab Gemini and live model switching.")
-        val optIn = frame.confirm("Install seatd and enable Claude (Splice) gateway mode?", true)
-        if (!optIn) return SetupUpdate.Outcome(SetupOffer.DECLINED)
-        val result = seatd.prepare(SeatdChoice.OPTED_IN)
-        val enabled = Cancellables.runCatchingBestEffort { desktopOn.enable(result) }
-            .onFailure { HandledFailures.record("setup.update_desktop.enable_with_seatd", it) }
-            .getOrDefault(false)
-        return if (enabled) SetupUpdate.Outcome(SetupOffer.DONE) else SetupUpdate.Outcome(SetupOffer.DECLINED, open = 1)
     }
 }
 

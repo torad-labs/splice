@@ -35,6 +35,6 @@ public class InstallLayout {
      *  install now refuses to create. */
     internal fun wrapperLinkOrNull(bin: Path, command: String): Path? =
         bin.resolve(command).takeIf { link ->
-            command.isNotEmpty() && link.normalize().parent == bin.normalize()
+            command == link.fileName?.toString() && link.normalize().parent == bin.normalize()
         }
 }

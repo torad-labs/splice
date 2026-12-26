@@ -128,7 +128,8 @@ public class FolderModes(
 
     private fun merge(jars: Collection<LoadedMod>): ModeCatalog {
         val modes = fixed.modes + jars.flatMap { it.catalog.modes }
-        return ModeCatalog(modes.sortedBy { it.name }, fixed.findings, modes.map { it.name }.sorted())
+        val listed = fixed.listed + modes.map { it.name }
+        return ModeCatalog(modes.sortedBy { it.name }, fixed.findings, listed.distinct().sorted())
     }
 
     private fun reject(path: Path, failure: Throwable) {

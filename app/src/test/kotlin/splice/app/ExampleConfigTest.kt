@@ -1,6 +1,6 @@
 // The committed app/src/main/resources/splice.example.toml is a TESTED artifact, not aspirational docs: it
 // must parse, keep operators on splice's own OAuth credential files, answer to the Knob vocabulary, and the
-// parser must refuse the malformed rosters an operator copying from it could produce.
+// parser must leave out a head with a malformed roster an operator copying from it could produce.
 package splice.app
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -25,6 +25,13 @@ class ExampleConfigTest {
         checkNotNull(javaClass.getResourceAsStream("/splice.example.toml")) {
             "splice.example.toml is not on the classpath"
         }.bufferedReader().use { it.readText() } + "\n" + OLD_GROK_HEAD
+
+    /** Why the old head is off in [toml], which has nothing else wrong: every provider beside it still reads. */
+    private fun grokOff(toml: String): String {
+        val read = TopologyLoader.parse(toml)
+        assertEquals(TopologyLoader.parse(exampleToml()).providers.keys, read.providers.keys)
+        return read.off.single().also { assertEquals("heads.claude-grok", it.part) }.text()
+    }
 
     /**
      * SPLICE OWNS ITS CREDENTIAL, in the file operators COPY FROM. AuthKind's header records why
@@ -82,31 +89,29 @@ class ExampleConfigTest {
     // and whitespace header variants already fail inside ktoml (probed); the exact respelling is
     // the one confirmed bypass, and this is its permanent counterexample.
     @Test
-    fun `a reopened head table fails loud instead of unioning rosters - DR-44`() {
+    fun `a reopened head table takes that head off instead of unioning rosters - DR-44`() {
         val doctored = exampleToml() + "\n[heads.claude-grok]\nmodels = [{ id = \"grok-4.3\", slot = \"opus\" }]\n"
-        val thrown = assertThrows(IllegalArgumentException::class.java) { TopologyLoader.parse(doctored) }
-        assertTrue(thrown.message!!.contains("defined twice"), thrown.message)
-        assertTrue(thrown.message!!.contains("[heads.claude-grok]"), thrown.message)
+        val off = grokOff(doctored)
+        assertTrue(off.contains("[heads.claude-grok]") && off.contains("defined twice"), off)
     }
 
     // DR-96's three direct preflight arms moved with TomlStructurePreflight to
     // integrations/topology (TomlStructurePreflightTest); they never read the example.
 
     @Test
-    fun `a duplicated models key in one head fails loud instead of silently unioning`() {
+    fun `a duplicated models key in one head takes it off instead of silently unioning`() {
         val valid = exampleToml()
         val roster =
             """models = [{ id = "grok-4.7" }, { id = "grok-4.6" }, { id = "grok-build-0.1" }]"""
         val malformed = valid.replace(roster, roster + "\n" + """models = [{ id = "grok-4.3", slot = "haiku" }]""")
         assertTrue(malformed != valid, "test must duplicate the shipped inline roster")
 
-        val failure = assertThrows(IllegalArgumentException::class.java) { TopologyLoader.parse(malformed) }
-        assertTrue(failure.message.orEmpty().contains("duplicate"), failure.message)
-        assertTrue(failure.message.orEmpty().contains("models"), failure.message)
+        val off = grokOff(malformed)
+        assertTrue(off.contains("duplicate") && off.contains("models"), off)
     }
 
     @Test
-    fun `a braces-dropped inline model roster fails promptly before ktoml`() {
+    fun `a braces-dropped inline model roster takes its head off before ktoml loops on it`() {
         val valid = exampleToml()
         val malformed = valid.replace(
             """models = [{ id = "grok-4.7" }, { id = "grok-4.6" }, { id = "grok-build-0.1" }]""",
@@ -114,15 +119,14 @@ class ExampleConfigTest {
         )
         assertTrue(malformed != valid, "test must mutate the shipped inline roster")
 
-        lateinit var failure: IllegalArgumentException
         assertTimeoutPreemptively(Duration.ofSeconds(30)) {
-            failure = assertThrows(IllegalArgumentException::class.java) { TopologyLoader.parse(malformed) }
+            val off = grokOff(malformed)
+            assertTrue(off.contains("models"), off)
         }
-        assertTrue(failure.message.orEmpty().contains("models"), failure.message)
     }
 
     @Test
-    fun `a quoted models key with a bare roster also fails promptly before ktoml`() {
+    fun `a quoted models key with a bare roster also takes its head off before ktoml`() {
         val valid = exampleToml()
         val malformed = valid.replace(
             """models = [{ id = "grok-4.7" }, { id = "grok-4.6" }, { id = "grok-build-0.1" }]""",
@@ -130,11 +134,10 @@ class ExampleConfigTest {
         )
         assertTrue(malformed != valid, "test must mutate the shipped inline roster")
 
-        lateinit var failure: IllegalArgumentException
         assertTimeoutPreemptively(Duration.ofSeconds(30)) {
-            failure = assertThrows(IllegalArgumentException::class.java) { TopologyLoader.parse(malformed) }
+            val off = grokOff(malformed)
+            assertTrue(off.contains("models"), off)
         }
-        assertTrue(failure.message.orEmpty().contains("models"), failure.message)
     }
 
     @Test
@@ -149,15 +152,14 @@ class ExampleConfigTest {
             """models = ["grok-4.6", "grok-4.5"]""",
         )
 
-        lateinit var failure: IllegalArgumentException
         assertTimeoutPreemptively(Duration.ofSeconds(30)) {
-            failure = assertThrows(IllegalArgumentException::class.java) { TopologyLoader.parse(malformed) }
+            val off = grokOff(malformed)
+            assertTrue(off.contains("models"), off)
         }
-        assertTrue(failure.message.orEmpty().contains("models"), failure.message)
     }
 
     @Test
-    fun `an inline-table head with a bare roster also fails promptly before ktoml`() {
+    fun `an inline-table head with a bare roster also goes off before ktoml`() {
         val tableHead = OLD_GROK_HEAD
         val inlineRoster =
             """models = [{ id = "grok-4.7" }, { id = "grok-4.6" }, { id = "grok-build-0.1" }]"""
@@ -170,11 +172,10 @@ class ExampleConfigTest {
         assertEquals("grok-4.7", TopologyLoader.parse(valid).heads.getValue("claude-grok").pinnedModel)
 
         val malformed = valid.replace(inlineRoster, """models = ["grok-4.6", "grok-4.5"]""")
-        lateinit var failure: IllegalArgumentException
         assertTimeoutPreemptively(Duration.ofSeconds(30)) {
-            failure = assertThrows(IllegalArgumentException::class.java) { TopologyLoader.parse(malformed) }
+            val off = grokOff(malformed)
+            assertTrue(off.contains("models"), off)
         }
-        assertTrue(failure.message.orEmpty().contains("models"), failure.message)
     }
 
     @Test

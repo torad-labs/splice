@@ -26,6 +26,7 @@ import splice.client.models.AnthropicTiers
 import splice.core.model.DesktopRosterRefresh
 import splice.core.model.ModelCatalog
 import splice.core.topology.ProviderFamilyRule
+import splice.core.topology.SwitchedOff
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
@@ -86,6 +87,10 @@ import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal fun interface DesktopOffParts {
+    operator fun invoke(): List<SwitchedOff>
+}
+
 internal class DaemonDesktop(
     internal val topology: Topology,
     internal val statePaths: StatePaths,
@@ -96,7 +101,10 @@ internal class DaemonDesktop(
     private val sessionSpeeds: SessionSpeeds? = null,
     private val background: CoroutineScope? = null,
     private val onDemandDesktopRefresh: DesktopRosterRefresh? = null,
+    private val offParts: DesktopOffParts = DesktopOffParts { topology.off },
 ) : DesktopPolicyTarget, HarnessTarget {
+    fun off() = offParts()
+
     private val key = DesktopKey(statePaths.desktopKeyFile, log)
     private val records = DesktopRecords(statePaths.desktopFile, log)
 
@@ -132,7 +140,12 @@ internal class DaemonDesktop(
 
     /** What reads an old selector as a provider's: the gateway's own table, built from splice.toml. */
     private val aliases =
-        SelectorAliases(topology.providers.keys, topology.door.selectorPrefixes, topology.heads.values)
+        SelectorAliases(
+            topology.providers.keys,
+            topology.door.selectorPrefixes,
+            topology.heads.values,
+            topology.offProviders,
+        )
 
     /** `claude` on its head, which hands the door's models to the door (door-default, decision 9). */
     val headLane = ClaudeHeadLane(topology, aliases)
@@ -197,7 +210,7 @@ internal class DaemonDesktop(
         val tiers = AnthropicTiers()
         val selectors = DoorSelectors { model -> tiers.tierOf(model) == null && aliases.of(model) != null }
         val tidy = DesktopSettingsTidy(DesktopSettingsFile(), records, selectors, log)
-        val runtime = DesktopRuntime(app) { SeatdInstaller(statePaths.envReader).ready() }
+        val runtime = DesktopRuntime(app) { SeatdInstaller(statePaths.envReader).onMachine() != null }
         val switch = DesktopSwitch(lineups, records, key, door, runtime, tidy, log)
         switch.tidy()
         // Under the lock every republication takes: one a roster or a drift asks for while the door opens is written

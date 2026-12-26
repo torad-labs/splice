@@ -80,6 +80,8 @@
 /* inside a lens: rows of name, state and control */
 .lens .lr-ask { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-small); color: var(--vermilion); }
 .lens .kvs { grid-column: 1 / -1; display: grid; gap: var(--sp-2); }
+.lens [data-item="route"] .kvs { min-width: 0; overflow-wrap: anywhere; }
+.lens [data-item="route"] .kvs .btn { white-space: normal; text-align: left; justify-content: flex-start; }
 .lens .lr-figs { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(var(--rt-val-w), 1fr)); gap: var(--sp-3); }
 .lens .lr-figs div { display: grid; gap: var(--sp-1); }
 .lens .lr-figs b { font-family: var(--font-data); font-size: var(--fs-figure); font-weight: var(--w-reg); line-height: var(--lh-figure); }

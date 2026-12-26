@@ -76,12 +76,11 @@ internal enum class FixKind(val wire: String) {
     ADVICE("advice"),
 }
 
-/** V4-220 item 4: the fixes the console may ask the daemon to run, each one the CLI verb it runs.
- *  Only a verb that is safe unattended belongs here — it creates or relinks splice's own files and
- *  refuses rather than replacing anything else. */
+/** Only replace_splice has permission to move a working command aside, keeping its backup. */
 public enum class DoctorFix(public val wire: String) {
     /** `splice install --all`: links every head's wrapper and `splice` onto the installed shim. */
     INSTALL_ALL("install_all"),
+    REPLACE_SPLICE("replace_splice"),
 }
 
 /** Resolved control port + the version the listener there reports (null = nothing answering).
@@ -124,5 +123,5 @@ internal data class DaemonSnapshot(
 internal sealed class DoctorTopology {
     data object Absent : DoctorTopology()
     data class Parsed(val topology: Topology) : DoctorTopology()
-    data class Broken(val problem: String, val fix: String? = null) : DoctorTopology()
+    data class Broken(val problem: String) : DoctorTopology()
 }

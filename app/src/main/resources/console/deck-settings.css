@@ -1,4 +1,6 @@
 :root {
+  --run-result-gap: 10px;
+  --run-feedback-limit: 16em;
   --mc-max: 100rem;
   --mc-wide: 204rem;
   --crv-h: 8rem;
@@ -327,3 +329,9 @@
 @media (prefers-reduced-motion: reduce) {
   .mods-modal, .mods-modal > * { transition: none; }
 }
+
+.lens .run-result { display: grid; gap: var(--run-result-gap); min-width: 0; }
+.lens .run-result .btn { justify-self: start; white-space: normal; }
+.lens .run-result summary { cursor: pointer; }
+.lens .run-feedback { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.lens pre.run-feedback { max-height: var(--run-feedback-limit); overflow: auto; }

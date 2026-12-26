@@ -81,17 +81,6 @@ public class DesktopFileRig(private val home: Path) {
         check(process.waitFor() == 0)
     }
 
-    public fun refused(extra: Map<String, String>) {
-        val child = ProcessBuilder(listOf(launch.toString()) + words).directory(home.toFile())
-            .redirectErrorStream(true).apply {
-                environment().clear()
-                environment().putAll(vars + ("PATH" to "/usr/bin:/bin") + extra)
-            }.start()
-        val output = child.inputStream.bufferedReader().readText()
-        check(child.waitFor() == 1)
-        check("seatd is required" in output) { output }
-    }
-
     public fun args(): List<String> = Files.readAllLines(home.resolve("argv"))
     public fun env(name: String): String = Files.readAllLines(home.resolve("environment"))
         .firstOrNull { it.startsWith("$name=") }?.substringAfter('=').orEmpty()

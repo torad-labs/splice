@@ -94,9 +94,10 @@ public class RemoteCommand(
             false
         }
         InstallResult.Declined -> false
-        InstallResult.Linked -> {
-            out.line("$GREEN✓$RESET $CYAN$command$RESET runs on $machine")
-            true
+        is InstallResult.Linked -> {
+            val ok = install.settle(linked, env)
+            if (ok) out.line("$GREEN✓$RESET $CYAN$command$RESET runs on $machine")
+            ok
         }
     }
 

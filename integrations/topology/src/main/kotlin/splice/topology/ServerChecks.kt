@@ -1,9 +1,9 @@
 // NEW: server mode (docs/specs/server-mode.md, decisions 1 to 3). What the decode accepts in `[server]` but the daemon
-// may not serve: a server beside an enabled share, a command no head here runs, a command whose head signs with one
-// person's plan, an address it cannot listen on, half a TLS pair, a proxy that is no address, an admin that is no
-// email, a minimum client (F9) that is no version, a sign-in (F2) no laptop could complete, a telemetry relay (F8) with
-// no collector to forward to. Each is a boot finding beside every other, naming its key and never a value an operator
-// wrote in confidence.
+// may not serve: a server beside an enabled share (neither then opens), a command no head here runs, a command whose
+// head signs with one person's plan, an address it cannot listen on, half a TLS pair, a proxy that is no address, an
+// admin that is no email, a minimum client (F9) that is no version, a sign-in (F2) no laptop could complete, a
+// telemetry relay (F8) with no collector to forward to. Each is a boot finding beside every other, naming its key and
+// never a value an operator wrote in confidence.
 package splice.topology
 
 import splice.core.listen.IpLiterals
@@ -33,8 +33,8 @@ internal class ServerChecks(
 ) {
     private val server = topology.server
 
-    fun findings(): List<TopologyFinding> = if (server.declared) {
-        listen() + exclusive() + ServerCommandCatalog(topology).findings() + tls() + people() + limits() +
+    fun findings(): List<TopologyFinding> = exclusive() + if (server.declared) {
+        listen() + ServerCommandCatalog(topology).findings() + tls() + people() + limits() +
             client() + signin() + telemetry() + ServerRoutingChecks(topology).findings() +
             ServerIdentityChecks(server).findings() + ServerLedgerChecks(server).findings() +
             ServerAvailabilityChecks(topology).findings() + ServerMeteringChecks(topology).findings()
@@ -52,14 +52,15 @@ internal class ServerChecks(
         return listOfNotNull(why?.let { TopologyFinding(SERVER_LISTEN_OWNER, it) })
     }
 
-    /** Decision 1: share answers anyone on the LAN and server answers only keys, so one daemon does one of them. */
-    private fun exclusive(): List<TopologyFinding> = listOfNotNull(
-        TopologyFinding(
-            SERVER_TABLE,
-            "[server] cannot run beside an enabled [share]: share mode answers anyone on the LAN and server mode " +
-                "answers only keys; turn sharing off (`splice share off`) or remove [server]",
-        ).takeIf { topology.share.enabled },
-    )
+    /** Decision 1: share answers anyone on the LAN and server answers only keys, so one daemon does one of them, and a
+     *  file that asks for both opens neither. A [server] that is off for another fault still asks. */
+    private fun exclusive(): List<TopologyFinding> {
+        val asked = server.declared || topology.switchedOff(SERVER_TABLE) != null
+        if (!asked || !topology.share.enabled) return emptyList()
+        val why = "[server] cannot run beside an enabled [share]: share mode answers anyone on the LAN and server " +
+            "mode answers only keys; turn sharing off (`splice share off`) or remove [server]"
+        return listOfNotNull(SERVER_TABLE.takeIf { server.declared }, SHARE_TABLE).map { TopologyFinding(it, why) }
+    }
 
     private fun tls(): List<TopologyFinding> {
         val certSet = !server.tlsCert.isNullOrBlank()

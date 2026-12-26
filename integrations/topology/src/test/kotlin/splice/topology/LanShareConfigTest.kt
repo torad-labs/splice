@@ -1,6 +1,6 @@
 // LAN share's two tables in splice.toml (docs/specs/lan-share.md): `[share]` on the machine that offers its heads to
 // its other machines, and `[remote.<command>]` on a machine that runs one of them, holding nothing but the address.
-// What each reads as, and what boot refuses, by key path, before anything listens or launches.
+// What each reads as, and what a start leaves out of them, by key path, before anything listens or launches.
 package splice.topology
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -12,7 +12,6 @@ import splice.core.topology.RemoteAddress
 import splice.core.topology.RemoteAddressRead
 import splice.core.topology.RemoteAddresses
 import splice.core.util.Cancellables
-import splice.core.util.TopologyRefusal
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.random.Random
@@ -44,10 +43,11 @@ class LanShareConfigTest {
         return Cancellables.runCatchingCancellable { TopologyLoader.loadForBoot(path).topology }
     }
 
-    /** The key paths boot refused, or empty when it booted. */
-    private fun refused(text: String): List<String> =
-        boot(text).exceptionOrNull()?.let { (it as TopologyRefusal).findings.map { finding -> finding.path } }
-            ?: emptyList()
+    /** The parts a start leaves out, with the head beside them serving. */
+    private fun off(text: String): List<String> = boot(text).getOrThrow().let { topology ->
+        assertEquals(setOf("local"), topology.heads.keys, "nothing else goes off with it")
+        topology.off.map { it.part }
+    }
 
     @Test
     fun `a share table that only turns sharing on listens on 3097`() {
@@ -58,11 +58,12 @@ class LanShareConfigTest {
     }
 
     @Test
-    fun `a share port outside the TCP range, or one a head here holds, refuses boot at share port`() {
-        assertEquals(listOf("share.port"), refused("[share]\nenabled = true\nport = 70000"))
-        assertTrue("share.port" in refused("[share]\nenabled = true\nport = 3101"))
-        val off = refused("[share]\nenabled = false\nport = 3101")
-        assertEquals(emptyList<String>(), off, "a share that is off holds no port")
+    fun `a share port outside the TCP range, or one a head here holds, keeps the share closed`() {
+        assertEquals(listOf("share"), off("[share]\nenabled = true\nport = 70000"))
+        assertEquals(listOf("share"), off("[share]\nenabled = true\nport = 3101"))
+        assertFalse(boot("[share]\nenabled = true\nport = 3101").getOrThrow().share.enabled)
+        val held = off("[share]\nenabled = false\nport = 3101")
+        assertEquals(emptyList<String>(), held, "a share that is off holds no port")
     }
 
     @Test
@@ -72,8 +73,8 @@ class LanShareConfigTest {
     }
 
     @Test
-    fun `a remote command a head here already runs refuses boot at its remote key`() {
-        assertEquals(listOf("remote.local"), refused("[remote.local]\nurl = \"http://torad:3097/claudex\""))
+    fun `a remote command a head here already runs is off, and the head keeps the name`() {
+        assertEquals(listOf("remote.local"), off("[remote.local]\nurl = \"http://torad:3097/claudex\""))
     }
 
     // 2026-10-25: plain `claude` runs on the server's Claude logins, so `claude` may name a remote command.
@@ -84,8 +85,8 @@ class LanShareConfigTest {
     }
 
     @Test
-    fun `a remote address that does not read refuses boot at its url`() {
-        assertEquals(listOf("remote.claudex.url"), refused("[remote.claudex]\nurl = \"torad:3097/claudex\""))
+    fun `a remote address that does not read takes only that command off`() {
+        assertEquals(listOf("remote.claudex"), off("[remote.claudex]\nurl = \"torad:3097/claudex\""))
     }
 
     @Test

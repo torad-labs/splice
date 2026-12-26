@@ -300,13 +300,27 @@ window.SETTINGS_LIVE = (() => {
     return { state: 'applied' };
   };
   S.checkVersion = async () => { const res = await API.post('/api/upgrade/check', {}); if (res.ok) readVersion(res.body); return res.ok ? { state: 'applied' } : { state: 'refused', why: why(res) }; };
-  S.upgrade = async () => { const res = await API.post('/api/upgrade', { to: S.version.latest }); return res.ok ? { state: 'applied', word: 'Upgrading' } : { state: 'refused', why: why(res) }; };
-  S.goBack = async () => { const res = await API.post('/api/upgrade', { rollback: true }); return res.ok ? { state: 'applied', word: 'Rolling back' } : { state: 'refused', why: why(res) }; };
+
+  S.startUpgrade = async body => {
+    const res = await API.post('/api/upgrade', body);
+    return res.ok ? { state: 'applied', word: body.rollback ? 'Rolling back' : 'Upgrading' } : { state: 'refused', why: why(res) };
+  };
+  S.upgrade = () => S.startUpgrade({ to: S.version.latest });
+  S.goBack = () => S.startUpgrade({ rollback: true });
+  S.runAgain = run => {
+    const args = run.args, pin = args.indexOf('--to');
+    const body = args.includes('--rollback') ? { rollback: true } : pin >= 0 ? { to: args[pin + 1] } : {};
+    if (run.choice) body.with = run.choice;
+    return S.startUpgrade(body);
+  };
   /** restart splice: default hands over at once under systemd (?wait=1 waits for all compactions; ?now=1 skips every wait). */
-  S.restart = async (mode = 'default') => {
-    const query = mode === 'wait' ? '?wait=1' : mode === true || mode === 'now' ? '?now=1' : '';
-    const res = await API.post('/api/daemon/restart' + query, {});
-    if (!res.ok) return { state: 'refused', why: why(res) };
+  S.restart = async (mode = 'default', leave = []) => {
+    const query = new URLSearchParams();
+    if (mode === 'wait') query.set('wait', '1');
+    else if (mode === true || mode === 'now') query.set('now', '1');
+    for (const name of leave) query.append('leave_out', name);
+    const res = await API.post('/api/daemon/restart' + (query.size ? '?' + query : ''), {});
+    if (!res.ok) return { state: 'refused', why: why(res), losing: res.body?.would_switch_off };
     if (res.body && typeof res.body.hands_over === 'boolean') S.restartState.handsOver = res.body.hands_over;
     for (let i = 0; i < 90; i++) {
       await new Promise(r => setTimeout(r, 2000));

@@ -24,6 +24,7 @@ package splice.configuration.topology
 
 import io.ktor.http.HttpStatusCode
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -38,6 +39,7 @@ import splice.core.topology.TopologyFinding
 import splice.core.topology.TopologyWriteResult
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.http.JsonReply
 import splice.topology.TopologyWriter
@@ -74,6 +76,37 @@ public class TopologyRoutes(private val source: TopologyWriterSource, private va
     } catch (failure: IllegalArgumentException) {
         HandledFailures.record("topology_routes.parse_body", failure)
         null
+    }
+
+    /** Removes only unused statements, leaving the provider and every known setting intact. */
+    public fun removeLines(body: String): JsonReply {
+        val writer = source() ?: return error(HttpStatusCode.ServiceUnavailable, TOPOLOGY_UNWIRED)
+        val parts = JsonScalars.objectOrNull(json, body)?.get("parts") as? JsonArray
+        val names = parts?.mapNotNull { JsonScalars.str(it) }.orEmpty()
+        if (names.isEmpty() || names.size != parts?.size) {
+            return error(HttpStatusCode.BadRequest, "name the unused lines in parts")
+        }
+        return Cancellables.runCatchingCancellable { remove(writer, names) }.getOrElse { failure ->
+            error(HttpStatusCode.InternalServerError, SafeFailureText.render(failure))
+        }
+    }
+
+    private fun remove(writer: TopologyWriter, names: List<String>): JsonReply {
+        val parts = writer.read().off.filter { it.inert && it.part in names }
+        if (parts.size != names.size) {
+            return error(HttpStatusCode.Conflict, "only unknown or retired settings can be removed here")
+        }
+        return when (val result = writer.removeLines(parts)) {
+            is TopologyWriteResult.Refused -> error(HttpStatusCode.Conflict, result.findings.first().text())
+            is TopologyWriteResult.Written -> {
+                val body = buildJsonObject {
+                    put("ok", true)
+                    put("backup_path", result.backup?.toString())
+                    put("switched_off", JsonArray(writer.read().off.map { it.json() }))
+                }
+                JsonReply(HttpStatusCode.OK, body.toString())
+            }
+        }
     }
 
     public fun write(body: String): JsonReply {

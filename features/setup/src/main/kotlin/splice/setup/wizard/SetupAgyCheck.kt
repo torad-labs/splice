@@ -12,6 +12,8 @@ import splice.launch.install.GeminiShim
 import splice.launch.install.GeminiShimLaid
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
+import splice.terminal.Choice
+import splice.terminal.ChoicePrompt
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -40,7 +42,7 @@ internal data class AgyCheckReport(
 internal class SetupAgyCheck(
     private val env: EnvReader,
     private val out: TerminalOutput,
-    private val recovery: SetupRecovery,
+    private val recovery: ChoicePrompt,
     private val seatd: SeatdCompanion = SeatdInstaller(env),
     private val managed: ManagedSettings = ManagedSettings(),
     private val restart: DaemonRestart,
@@ -72,7 +74,7 @@ internal class SetupAgyCheck(
             if (ok) {
                 "  ok: seatd is installed"
             } else {
-                "  ! seatd is not installed (run `splice setup --update` or `splice desktop on`)"
+                "  ! seatd is not installed (run `splice setup --update`)"
             },
         )
         return ok
@@ -123,8 +125,8 @@ internal class SetupAgyCheck(
         val picked = recovery.choose(
             "  ! agy is not signed in yet:",
             listOf(
-                RecoveryOption("Run 'agy acp --login' now & restart daemon"),
-                RecoveryOption("Skip for later"),
+                Choice("Run 'agy acp --login' now & restart daemon"),
+                Choice("Skip for later"),
             ),
             defaultIndex = 0,
         )

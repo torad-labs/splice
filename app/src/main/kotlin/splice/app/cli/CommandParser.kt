@@ -32,11 +32,25 @@ internal fun interface CommandFactory {
         override fun invoke(args: Array<String>): Command? = command.takeIf { args.size == 1 }
     }
 
-    /** `install` and `uninstall` take no word. `--all`, the word earlier releases gave their whole run, still reads
-     *  as the bare verb, so an installer, a script or a printed fix that spells it keeps working. */
-    class AloneOrAll(private val command: Command) : CommandFactory {
-        override fun invoke(args: Array<String>): Command? =
-            command.takeIf { args.size == 1 || (args.size == 2 && args[1] == "--all") }
+    /** Only named replacements may move an existing command. */
+    object LinkCommands : CommandFactory {
+        override fun invoke(args: Array<String>): Command? {
+            val flags = args.drop(1)
+            val rest = flags.filterNot { it == "--all" }
+            if (flags.size - rest.size > 1) return null
+            return if (args.first() == "uninstall") {
+                Command.Uninstall(rest.isNotEmpty()).takeIf { rest.isEmpty() || rest == listOf("--keep-claude") }
+            } else {
+                val pairs = rest.chunked(2)
+                Command.Install(pairs.map { it.last() }.toSet()).takeIf { pairs.all(::replacement) }
+            }
+        }
+
+        private fun replacement(pair: List<String>): Boolean =
+            pair.size == 2 && pair.first() == "--replace" && bareName(pair.last())
+
+        private fun bareName(name: String): Boolean =
+            name.isNotBlank() && !name.startsWith("-") && '/' !in name
     }
 }
 
@@ -115,17 +129,7 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
     "capabilities" to CommandRegistration("", CommandFactory.Alone(Command.Capabilities)),
     "shim-version" to CommandRegistration("", CommandFactory.Alone(Command.ShimVersion)),
     "init" to CommandRegistration("", CommandFactory.Alone(Command.Init)),
-    "require-seatd" to CommandRegistration("", CommandFactory.Alone(Command.RequireSeatd)),
-    "offer-seatd-pipe" to CommandRegistration(
-        "[--show]",
-        CommandFactory { a ->
-            when (a.drop(1)) {
-                emptyList<String>() -> Command.OfferSeatdPipe(showOnly = false)
-                listOf("--show") -> Command.OfferSeatdPipe(showOnly = true)
-                else -> null
-            }
-        },
-    ),
+    "install-seatd" to CommandRegistration("", CommandFactory.Alone(Command.InstallSeatd)),
     "offer-desktop" to CommandRegistration(
         "[--show]",
         CommandFactory { a ->
@@ -136,8 +140,8 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
             }
         },
     ),
-    "install" to CommandRegistration("", CommandFactory.AloneOrAll(Command.Install)),
-    "uninstall" to CommandRegistration("", CommandFactory.AloneOrAll(Command.Uninstall)),
+    "install" to CommandRegistration("[--replace <name>]...", CommandFactory.LinkCommands),
+    "uninstall" to CommandRegistration("[--keep-claude]", CommandFactory.LinkCommands),
     // `login [--no-browser | <head> [--label <name> [--discard]] | <server> [--key-stdin]]`: bare `splice login`
     // opens Splice Console's Accounts page (`--no-browser` prints the launch URL instead). `--label` / `--discard`
     // (V4-276) and `--key-stdin` (server mode, F7) apply to explicit head/server logins.
@@ -198,7 +202,7 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
         },
     ),
     "upgrade" to CommandRegistration(
-        "[--to vX.Y.Z] [--wait] [--now] [--rollback]",
+        "[--to vX.Y.Z] [--wait] [--now] [--rollback] [--set-aside] [--unchecked] [--leave-out-broken]",
         CommandFactory { a -> Command.Upgrade(a.drop(1)) },
     ),
     "status" to CommandRegistration("", CommandFactory.Alone(Command.Status)),
@@ -209,12 +213,14 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
         CommandFactory { a -> Command.Mcp(a.drop(1)) },
     ),
     "restart" to CommandRegistration(
-        "[--wait] [--now]",
+        "[--wait|--now] [--leave-out-broken]",
         CommandFactory { a ->
-            when (a.drop(1)) {
-                emptyList<String>() -> Command.Restart()
-                listOf("--now") -> Command.Restart(now = true)
-                listOf("--wait") -> Command.Restart(wait = true)
+            val args = a.drop(1)
+            val leave = "--leave-out-broken" in args
+            when (args - "--leave-out-broken") {
+                emptyList<String>() -> Command.Restart(leaveOutBroken = leave)
+                listOf("--now") -> Command.Restart(now = true, leaveOutBroken = leave)
+                listOf("--wait") -> Command.Restart(wait = true, leaveOutBroken = leave)
                 else -> null
             }
         },

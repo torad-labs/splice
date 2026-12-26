@@ -18,6 +18,7 @@ import splice.core.model.CLAUDE_CODE_ONE_MILLION
 import splice.core.model.ClientSpelling
 import splice.core.model.ModelCatalog
 import splice.core.util.JsonScalars
+import splice.launch.recipe.LaunchChoices
 import splice.storage.config.TurnKey
 import java.nio.file.Path
 
@@ -325,5 +326,5 @@ public sealed class LaunchOutcome {
     public data class Ready(val recipe: LaunchRecipe) : LaunchOutcome()
 
     /** The launch must not run: [reason] says why, in words the operator can act on. */
-    public data class Refused(val reason: String) : LaunchOutcome()
+    public data class Refused(val reason: String, val choices: LaunchChoices? = null) : LaunchOutcome()
 }

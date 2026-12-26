@@ -30,6 +30,12 @@ public class ClaudeAccountMigration(state: Path, private val log: LogSink) {
         topology.heads.forEach { (head, config) ->
             providers[config.provider]?.let { remember(head, binding(config.provider, it)) }
         }
+        // A head that is off is not removed, so its logins stay where they are.
+        if (topology.off.isEmpty()) adoptRemoved(topology, providers)
+    }
+
+    /** Moves the logins of a head that is gone to the provider it ran on. */
+    private fun adoptRemoved(topology: Topology, providers: Map<String, ProviderConfig>) {
         if (!Files.isDirectory(paths.root, NOFOLLOW_LINKS)) return
         val former = formerHeads(topology)
         val serving = topology.heads.values.map { it.provider }.toSet() + topology.heads.keys

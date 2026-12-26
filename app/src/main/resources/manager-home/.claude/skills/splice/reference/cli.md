@@ -51,7 +51,7 @@ You: `free` (run it), `ask` (person's yes first), `person` (the person runs it i
 | `capabilities` | What this build can do about inherited sockets | none | no | no | ask (read-only) |
 | `shim-version` | Prints the launch-shim version this jar expects | none | no | no | ask (read-only) |
 | `restart` | Restarts the daemon (hands over at once under systemd) | `--wait`, `--now` | starts it | yes | ask |
-| `upgrade` | Fetches, verifies and activates a release, restarts, runs doctor | `--to vX.Y.Z`, `--wait`, `--now`, `--rollback`, `--check` | no (restarts it) | yes | ask (`--check` is read-only) |
+| `upgrade` | Fetches, verifies and activates a release, restarts, runs doctor | `--to vX.Y.Z`, `--wait`, `--now`, `--rollback`, `--check`, `--set-aside`, `--unchecked`, `--leave-out-broken` | no (restarts it) | yes | ask (`--check` is read-only) |
 | `console` | Bare: starts the daemon if needed and opens the console in the person's browser, unlocked. With an action: drives the console the person has open | `<action> [words]`, `--note TEXT`, `--clear`, `--json` | yes (with an action) | yes | bare: person. Actions: free to look and point, ask before an act |
 | `claude` | The lane the terminal's `claude` runs on: the Splice gateway (the door), or its head, which is deprecated. The gateway's address and window, the model a session starts on and why, the gateway's models (the one list every session's `/model` discovers) and each head left out. `door` puts `claude` on the gateway and links it to splice; `head` puts it back on its head and replaces the terminal's key. `retire` retires custom heads (deprecated and will be removed in a coming release) into a dated backup, `restore` brings them back exactly as they were, `check` says how Claude Code starts on this machine and what list each start gets | `[--json]`, `door [--model <selector>]`, `head`, `retire <command\|key>... \| --all`, `restore <command\|key>... \| --all`, `check [--json]` | yes | yes | bare and `check`: free. `door`, `head`, `retire`, `restore`: ask |
 | `login` | Signs in to a head (browser or device flow, or a masked key prompt) | `<head>`, `--label <name>`, `--discard` | no | no | person |
@@ -63,8 +63,8 @@ You: `free` (run it), `ask` (person's yes first), `person` (the person runs it i
 | `peer` | Named peers every Claude Code session can message: register, list, revoke, rotate, webhooks, per-peer send limits, send and read as one, and a Codex thread's hooks | `register <name>`, `list`, `revoke <name>`, `rotate <name>`, `webhook set\|clear\|test`, `limit <name> <per-minute> <burst>\|--default`, `send --as`, `inbox --as`, `status --as`, `codex attach\|detach` | yes | yes (`--as` verbs use the peer's own key file) | `list`: free. Every other verb: ask |
 | `share` | LAN share, the server's side: offers this machine's heads to the person's other machines. `on` and `off` write `[share]` in `splice.toml` and restart a running daemon; `status` prints each command's address | `on [--port N]`, `off`, `status` (no word is `status`) | no (`status` asks the running daemon; a running daemon is restarted) | no | `on`, `off`: ask (they restart); `status`: ask (read-only) |
 | `remote` | LAN share, a node's side: commands this machine runs on another machine's heads. `add` writes one `[remote.<command>]` line and links the command, `remove` takes both out, each restarting a running daemon; the bare verb lists them and whether each server answers | `[list]`, `add <address> [--as <command>]`, `remove <command>` | no (a running daemon is restarted) | no | `add`, `remove`: ask (they restart); `list`: ask (read-only) |
-| `install` | Links head wrapper commands into `~/.local/bin`; with no head or `--all` on Linux it also lays splice's systemd user units | `[<head>\|--all]` | no | no | ask |
-| `uninstall` | Removes head wrapper links (never the jar, never config); with no head or `--all` on Linux it also stops, disables and removes the systemd user units splice laid | `[<head>\|--all]` | no | no | ask |
+| `install` | Link free commands and name conflicts | `[--all] [--replace <name>]...` | no | no | ask |
+| `uninstall` | Restore Claude and remove owned links and Linux user units | `[--all] [--keep-claude]` | no | no | ask |
 | `daemon` | Runs the daemon in the foreground (default with no verb) | none | is the daemon | no | never |
 | `start` | Starts the daemon through its systemd unit, else in the foreground | none | is the daemon | no | never |
 | `record-launch` | Internal: the launch shim calls it | internal | no | no | never |
@@ -423,8 +423,8 @@ splice uninstall
 ```
 
 `install` links the `splice` command and every command your `splice.toml` names (a door command, a remote command, and an old command an earlier release linked that is not retired) into `~/.local/bin`, pointing at the shared launch
-shim. A provider gets no command of its own: type `claude` and pick the model with `/model`. It refuses a name that a foreign file already
-holds and says which. On Linux it also lays splice's own systemd user units in
+shim. A provider gets no command of its own: type `claude` and pick the model with `/model`. Free names are linked first; use `splice install --replace <name>` to save and replace a command already
+there. Exit 4 names any commands still left out. On Linux it also lays splice's own systemd user units in
 `$XDG_DATA_HOME/systemd/user` (`~/.local/share/systemd/user` by default): `splice.service`, the daemon's unit, which
 runs the `splice` link this install made on the JDK it ran on (when the JDK or link path holds a character a unit
 cannot carry, no unit is laid and the verb says why), and the MCP hub's units when the hub front is installed beside
@@ -433,7 +433,8 @@ splice's and wins until its owner removes it; splice never writes there.
 `uninstall` removes `splice` and every command an earlier release linked, and never removes the jar, the shim,
 `splice.toml` or credentials. On Linux it also stops, disables and removes the systemd user units splice laid
 (sockets first), so neither the daemon nor the MCP hub starts again from the jar left on disk, and it names any
-override of the user's own that it leaves running. Neither takes a word (`--all`, the old spelling, reads the same).
+override of the user's own that it leaves running. Both accept `--all`. A wrapped `claude` is restored first unless you use `--keep-claude`. Both
+`splice claude use [<path>]` (choose the executable) and `splice claude unwrap [<path>]` work offline.
 Neither restarts anything, but `uninstall` stops the daemon when systemd is running it from `splice.service`, which
 cuts every turn in flight in every session, yours included.
 
@@ -453,10 +454,12 @@ splice upgrade --rollback
 
 `--check` is read-only: it prints the installed and the newest release on the update channel, and stages nothing.
 A plain `upgrade` fetches the release, verifies checksums against `sha256sums.txt`, stages it
-under `~/.local/share/splice/releases/<version>`, runs the new release's own `doctor` and `check-config`, waits up
-to 30 minutes for turns in flight (`--now` skips the wait), repoints the live jar, restarts, and runs doctor. A
-release that does not come up healthy is put back. `--rollback` restores the previous release and takes no `--to`.
-A second upgrade while one runs is refused. Config and credentials are never touched.
+under `~/.local/share/splice/releases/<version>`, checks the config with the target, then restarts. It waits for
+in-flight turns only with `--wait`. A version that cannot serve goes back automatically. A newly red doctor row
+asks at a terminal; without one the version stays. `--rollback` restores the previous release and takes no `--to`.
+Exit 4 means an answer is needed. Get a yes before retrying with the named option: `--set-aside` comments
+out listed settings after backing up the file, `--unchecked` proceeds without a config verdict and
+`--leave-out-broken` switches off the listed parts. Never infer a yes from the original upgrade request.
 
 `--auto` is the daemon's own updater, not for you. The usage line `splice upgrade --help` prints omits `--check`
 (it is accepted; see `UpgradeArgs.kt:32`). Install and rollback detail: reliability-mcp-install.md.

@@ -63,14 +63,14 @@ internal class UpgradeSocketRollbackTest : UpgradeRig() {
     }
 
     @Test
-    fun `a red doctor rolls back without interrupting healthy sockets`() {
+    fun `a release whose heads no longer serve rolls back without interrupting healthy sockets`() {
         val intact = install()
-        postUpgradeDoctor = 1
+        afterReady = false
 
         val (ok, said) = upgrade()
 
         assertFalse(ok, said)
-        assertTrue("red on $reportedVersion" in said, said)
+        assertTrue("never said its heads were ready" in said, said)
         assertTrue("restarted, serving $INSTALLED" in said, said)
         assertEquals(listeners.keys, inherited)
         assertFalse("handing splice's ports" in said, said)
@@ -295,7 +295,7 @@ internal class UpgradeSocketRollbackTest : UpgradeRig() {
                 true
             },
             status = DaemonStatusRead(
-                health = { serving?.let { DaemonHealth(it, ready = true) } },
+                health = { serving?.let { DaemonHealth(it, ready = it == INSTALLED || afterReady) } },
                 sockets = sockets,
             ),
             pacing = UpgradePacing(pollMs = 1, confirmPollMs = 1),
@@ -305,7 +305,7 @@ internal class UpgradeSocketRollbackTest : UpgradeRig() {
             out,
             env,
             daemon,
-            release = UpgradeRelease(out, JdkUpgradeFetch(), process(), "java", terminal = false),
+            release = UpgradeRelease(out, JdkUpgradeFetch(), process(), "java"),
             wrapper = UpgradeWrapper(out, process()),
             layout = UpgradeLayout(env, daemonUnits = units),
         )

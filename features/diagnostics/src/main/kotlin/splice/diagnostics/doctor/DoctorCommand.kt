@@ -8,14 +8,14 @@
 // owns composition, isolation and the verdict.
 package splice.diagnostics.doctor
 
+import splice.client.wrap.WrapProfile
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepthProbe
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
-import splice.core.util.TopologySlotsFailure
-import splice.core.util.TopologyTypeFailure
 import splice.daemonclient.DaemonSettings
 import splice.daemonclient.gateway.GatewayRead
 import splice.daemonclient.gateway.GatewayReadiness
@@ -45,21 +45,17 @@ import java.nio.file.Path
 public class DoctorCommand(
     private val output: TerminalOutput,
     private val errors: TerminalOutput,
-    jar: RunningJar,
+    private val jar: RunningJar,
     local: LocalRuntimeTransport,
     private val accountPools: AccountPoolRead = JdkAccountPoolRead(),
     reads: ExecutableReads = ExecutableReads(),
 ) {
 
-    private val probes = DoctorProbes(jar)
     private val lane = ClaudeLaneCheck(reads.lane)
     private val tools = DoctorToolChecks(reads.tools)
     private val codeMode = DoctorCodeModeCheck(reads.codeModeHost)
     private val findingRenderer = DoctorFindingRenderer(output)
 
-    // Install integrity is a separate section with separate inputs; it reads back into [probes] for
-    // the one thing the two share, the malformed-PATH-entry parser.
-    private val installProbes = DoctorInstallProbes(probes, jar)
     private val doctorRuntime = DoctorRuntime()
     private val config = DoctorConfigChecks(DoctorLocalRuntime(local))
     private val auth = DoctorAuth(output)
@@ -210,14 +206,18 @@ public class DoctorCommand(
     }
 
     /** Both JSON paths' report, over the state root the daemon itself resolves (V4-109). */
-    private fun jsonReport(envReader: EnvReader): DoctorJsonReport = DoctorJsonReport(
-        envReader,
-        claudeVersion = {
-            Cancellables.runCatchingCancellable { probes.claudeVersion(envReader) }
-                .getOrElse { "version unavailable: ${SafeFailureText.render(it)}" }
-        },
-        statePaths = TopologyStatePaths(envReader).current(),
-    )
+    private fun jsonReport(envReader: EnvReader): DoctorJsonReport {
+        val paths = TopologyStatePaths(envReader).current()
+        return DoctorJsonReport(
+            envReader,
+            claudeVersion = {
+                val probes = DoctorProbes(jar, WrapProfile(paths).head())
+                Cancellables.runCatchingCancellable { probes.claudeVersion(envReader) }
+                    .getOrElse { "version unavailable: ${SafeFailureText.render(it)}" }
+            },
+            statePaths = paths,
+        )
+    }
 
     /** Every section, collected once; both renderings read this. [answers] is the daemon's own, when
      *  the daemon is the one asking (V4-230); the CLI reads the daemon over loopback. */
@@ -252,6 +252,8 @@ public class DoctorCommand(
         val authRefusals = (pools as? AccountPoolsRead.Read)?.lastRefusals.orEmpty().filter { (head, answer) ->
             AccountHealthChecks.refusal(head, answer) in authChecks
         }
+        val probes = DoctorProbes(jar, WrapProfile(TopologyStatePaths(envReader).of(topology)).head())
+        val installProbes = DoctorInstallProbes(probes, jar)
         val sections = listOf(
             "prerequisites" to guarded { probes.prerequisiteChecks(envReader) },
             // The build is part of the install: whether it can run the code mode splice.toml turns on is read here.
@@ -263,7 +265,7 @@ public class DoctorCommand(
             TOOLS_SECTION to guarded { tools.checks(topology, envReader) },
             "configuration" to guarded {
                 config.configurationChecks(topo, configPath, live, runningTrace, unmapped) +
-                    lane.checks(topology, envReader)
+                    stillOff(snapshot, topology) + lane.checks(topology, envReader)
             },
             CHECK_DAEMON to guarded { daemon.daemonChecks(snapshot, envReader, topology, configPath) },
             "auth" to authChecks,
@@ -311,11 +313,18 @@ public class DoctorCommand(
             listOf(DoctorCheck("doctor", CheckStatus.FAIL, "check crashed: ${SafeFailureText.render(e)}"))
         }
 
+    /** A correction on disk has not brought this part back in the running daemon. */
+    private fun stillOff(snapshot: DaemonSnapshot, topology: Topology?): List<DoctorCheck> =
+        snapshot.health?.topology?.switchedOff.orEmpty().filter { topology?.switchedOff(it.part) == null }.map {
+            val status = if (it.setting) CheckStatus.WARN else CheckStatus.FAIL
+            DoctorCheck(it.part, status, "At startup: " + it.text(), "splice restart", fixKind = FixKind.COMMAND)
+        }
+
     // DR-69: doctor's contract is exact diagnosis — only proven absence is Absent; an
     // unreadable (or dangling-linked) splice.toml is a PRESENT config with an access problem
     // and reports Broken, so the auth checks are not silently skipped as first-run.
     private fun loadTopology(configPath: Path): DoctorTopology = Cancellables
-        .runCatchingCancellable { DoctorTopology.Parsed(TopologyLoader.read(configPath)) }
+        .runCatchingCancellable { DoctorTopology.Parsed(TopologyLoader.inspect(configPath).topology) }
         .getOrElse { e ->
             val genuinelyAbsent = e is java.nio.file.NoSuchFileException &&
                 !Files.exists(configPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)
@@ -325,12 +334,7 @@ public class DoctorCommand(
             if (genuinelyAbsent) {
                 DoctorTopology.Absent
             } else {
-                val fix = when (e) {
-                    is TopologyTypeFailure -> e.fix()
-                    is TopologySlotsFailure -> e.fix()
-                    else -> null
-                }
-                DoctorTopology.Broken(SafeFailureText.render(e), fix)
+                DoctorTopology.Broken(SafeFailureText.render(e))
             }
         }
 }

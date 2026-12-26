@@ -23,9 +23,9 @@ splice desktop on
 splice desktop
 ```
 
-If `seatd` is missing, `splice desktop on` first explains what it is and asks `Install seatd? [y/N]` (Enter means no). The `seatd` bundle powers Claude Code in Desktop gateway mode, live model switching across providers, Gemini through Antigravity, and Splice session launching and inspection. Splice verifies the download against the reviewed SHA-256 checksum in the running Splice version's release before installing it, and links `seatd` and `seat` into `~/.local/bin` only when those names are free or already point into splice's own `seatd` folder. The [seatd release pin](../../tools/release/seatd.json) records the reviewed release version, platform archives and checksums.
+If `seatd` is missing and you have not already answered, `splice desktop on` offers **Install seatd** (Enter), **Go on without seatd** and **Stop**. Without it, ordinary Code sessions run directly, without live switching, the native Gemini launcher, sign-in help or automatic peer attachment. Splice verifies the download against the reviewed SHA-256 checksum in the running Splice version's release before installing it, and links `seatd` and `seat` into `~/.local/bin` only when those names are free or already point into splice's own `seatd` folder. The [seatd release pin](../../tools/release/seatd.json) records the reviewed release version, platform archives and checksums.
 
-If you decline, the command exits 1 and leaves Desktop unchanged. A download failure offers **Retry** or **Cancel**. Without a terminal, install the runtime first with `splice setup --update` in an interactive shell. `--yes` only confirms Desktop configuration.
+A failed download with no existing copy offers **Try again**, **Go on without seatd** or **Stop**. Scripts install by default unless you declined earlier. Set `SPLICE_SEATD=no` to skip or `yes` to install. A failed download that needs your answer exits 4. `--yes` only confirms Desktop configuration.
 
 #### Your own seatd
 
@@ -88,7 +88,7 @@ splice launch claude-desktop
 
 Default `splice desktop on` already sets up this isolated profile, but doesn't start the app. `splice launch claude-desktop` does the same setup if `on` hasn't run yet, then starts the installed app with that separate profile, leaving your regular Desktop and its claude.ai sign-in alone. Arguments after `claude-desktop` go to the app unchanged. The profile is `~/.config/claude-splice` on Linux (`$XDG_CONFIG_HOME/claude-splice` if set) or `~/Library/Application Support/claude-splice` on macOS. Each launch:
 
-1. Checks for `seatd`. A terminal offers **Install seatd now** or **Cancel**. Cancelling or running without a terminal while the runtime is missing leaves Desktop unchanged and exits 1.
+1. Reports what is unavailable if `seatd` is missing. Launching never downloads it or asks about it.
 2. Starts the daemon if needed, offering a retry or the terminal `splice launch claude` command if it can't.
 3. Finds Claude Desktop: `claude-desktop` on your `PATH`, `/usr/bin/claude-desktop`, `/usr/local/bin/claude-desktop` or `/opt/Claude/claude-desktop` on Linux, and `/Applications/Claude.app` or `~/Applications/Claude.app` on macOS. If none is there it offers a retry or the terminal command.
 4. Writes splice's configuration (entry `splice`, under a UUID id, which is the only kind Desktop reads) into the profile's `Claude-3p/configLibrary/` and applies it, or refreshes it if the profile already points at the door, lays the helper scripts and the Desktop key, marks Desktop on in splice's record, and asks the daemon to publish the current model list into it.
@@ -362,22 +362,22 @@ When there is a choice, Desktop offers a numbered menu on a terminal. Type a num
 
 | Situation | Options |
 | --- | --- |
-| `splice desktop on` when the runtime is missing | Decline to stop. After a failed download choose **Retry** or **Cancel** |
+| `splice desktop on` when the runtime is missing | Install, go without or stop. Retry is offered after a failed download. |
 | `splice desktop on`: a managed Desktop configuration blocks gateway mode (including side-by-side) | **Use terminal splice launch claude** (prints that command), **Show blocking path** (prints the managed file's path) |
 | `splice desktop on`: no provider is in the door | The command exits without enabling Desktop. For a missing provider, run `splice setup`; for a provider without models, check `splice status`. To use another machine's door instead, run `splice desktop on --door <address>` ([Claude (Splice) on another machine's door](door-and-launchers.md#claude-splice-on-another-machines-door)). |
-| `splice launch claude-desktop` when the runtime is missing | **Install seatd now** or **Cancel** |
+| `splice launch claude-desktop` when the runtime is missing | Opens directly and says what is off |
 | `splice launch claude-desktop`: daemon not running | **Retry starting daemon / inspect doctor**, **Launch terminal claude instead** (prints `splice launch claude`), **Cancel** |
 | `splice launch claude-desktop`: Claude Desktop not found | **Retry / inspect doctor**, **Launch terminal claude instead**, **Cancel** |
-| `splice setup` if the runtime download fails | **Retry download** or **Cancel** |
+| `splice setup` if the runtime download fails | **Try again**, **Go on without seatd** or **Stop** |
 | `agy` installed but signed out | **Run 'agy acp --login' now & restart daemon**, **Skip for later** |
 
-The installer (run in a terminal), [`splice setup`](getting-started.md#guided-setup) and `splice setup --update` offer Claude (Splice) gateway mode when Claude Desktop is installed and splice doesn't run it yet: Desktop is off splice, on the older Code-tab door, or its regular app applies a configuration of your own, which Claude (Splice) leaves applied. A managed Desktop configuration decides Claude (Splice)'s provider too, so nothing is offered beside one. Each of these questions defaults to yes: Enter turns gateway mode on, and none of them opens the app. The installer asks `Turn on Claude (Splice) gateway mode now (`splice desktop on`)?` once a provider is connected, and before that offers to run `splice setup`; a piped install asks nothing and names the command to run. In setup, choosing it, or choosing the Claude (Splice) launcher, or having `agy` installed, makes the `seatd` question default to yes. Declining seatd in setup chooses basic Desktop without a second question. `splice setup --update` won't turn gateway mode on without `seatd`: it says `Claude (Splice) gateway mode needs seatd for Code-tab Gemini and live model switching.` and asks `Install seatd and enable Claude (Splice) gateway mode?` (default yes) before installing it and turning the mode on.
+The interactive installer and setup offer Claude (Splice) gateway mode when Claude Desktop is available and not already managed. Enter accepts the offer without launching the app. No provider yet? The installer offers `splice setup`; a pipe prints the command instead. Declining seatd does not decline Desktop. Run `splice setup --update` in a terminal to revisit a previous no.
 
 ## Use Gemini through Antigravity
 
 1. Install Google's `agy` and sign in using its own login (`agy acp --login`). The daemon asks agy for its models when it starts, in the background, and tries again after half a minute and after two more minutes if that fails; a signed-out agy isn't retried, so run `splice restart` after signing in. Reopen Desktop once the Gemini rows appear. Desktop lists them with `claude-antigravity--` IDs and reasoning metadata; agy's own Claude rows are not added.
 2. In **Chat**, select a Gemini row. The door sends the turn to a pool of `agy acp` sessions. Chat's system instructions seed the opening prompt, and a local MCP bridge lets agy request Desktop's Chat tools and continue when Desktop returns results, images included. If agy no longer offers the model you picked, the turn fails and says so.
-3. In the **Code tab**, install `seatd` and the [managed wrapper](#managed-code-tab-launcher), then select a Gemini row. `seatd` starts `agy` **instead of** Claude Code and translates Desktop's session protocol for streaming replies, tool cards, permission prompts, Stop and local history. If a Gemini submission reaches the Code-tab gateway instead, the Code tab shows how to install `seatd` and tells you to open a new Code session. You can keep using other models.
+3. In the **Code tab**, install `seatd` and the [managed wrapper](#managed-code-tab-launcher), then select a Gemini row. `seatd` starts `agy` **instead of** Claude Code and translates Desktop's session protocol for streaming replies, tool cards, permission prompts, Stop and local history. If Desktop sends the turn through the gateway instead, Splice uses the same ACP path as Chat.
 
 `splice setup`, `splice setup --update` and `splice desktop on` check Antigravity's readiness when `agy` is on your `PATH`. The check prints `Checking agy readiness for Claude Desktop (<path>):` and one `ok:` or `!` line each for `seatd`, the managed `processWrapper` and `"merge"` keys, the Gemini shim at `~/.local/lib/splice/gemini/claude` (laid again if missing or stale), and agy's sign-in. A signed-out agy gets the sign-in menu above; when its state can't be checked, the line says to run `agy acp --login` if Gemini models don't appear. `splice doctor` reports `agy` and **antigravity shim** rows.
 
@@ -467,7 +467,7 @@ protocol = "acp"
 argv = ["/path/to/agent", "--acp"]
 ```
 
-`name` is required, `description` is optional, `protocol` must be `acp`, and `argv` must start with an absolute executable path. The ID must start with a lowercase letter and use only lowercase letters, digits or hyphens, and cannot replace a shipped ID. The daemon validates the table at startup and refuses to boot on a finding. The version-1 Desktop map publishes only the ID, name and description for this entry. Declaring it doesn't route any models to it or add a console routing choice; an optional `peer` table makes it a [harness peer](peers-and-harnesses.md#harness-peers).
+`name` is required, `description` is optional, `protocol` must be `acp`, and `argv` must start with an absolute executable path. The ID must start with a lowercase letter and use only lowercase letters, digits or hyphens, and cannot replace a shipped ID. The daemon validates the table at startup and leaves that harness off on a finding. The version-1 Desktop map publishes only the ID, name and description for this entry. Declaring it doesn't route any models to it or add a console routing choice; an optional `peer` table makes it a [harness peer](peers-and-harnesses.md#harness-peers).
 
 ## Related pages
 

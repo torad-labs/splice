@@ -9,6 +9,8 @@
 // caller may drain.
 package splice.lifecycle.restart
 
+import splice.core.topology.SwitchedOff
+
 /** Why a restart was not taken on: the fixes differ, so the answers do too. */
 public enum class RestartRefusal {
     /** The next daemon would refuse to boot on splice.toml or on the sockets systemd holds for it. */
@@ -24,7 +26,11 @@ public enum class RestartRefusal {
 /** Whether a restart the daemon was asked to take on was taken on. */
 public sealed class RestartTaken {
     /** Not taken, and no drain requested. */
-    public data class Refused(val reason: String, val why: RestartRefusal) : RestartTaken()
+    public data class Refused(
+        val reason: String,
+        val why: RestartRefusal,
+        val losing: List<SwitchedOff> = emptyList(),
+    ) : RestartTaken()
 
     /** Taken on, in [phase]: [RestartPhase.Draining] means the CALLER requests the drain once its
      *  own answer is written; [RestartPhase.Waiting] means the wait requests it later. */
@@ -47,8 +53,9 @@ public class DaemonRestarts(
         supervised: DaemonSupervised?,
         waitAll: Boolean = false,
         handsOver: Boolean = false,
+        agreed: Set<String> = emptySet(),
     ): RestartTaken {
-        configCheck.refusal()?.let { return RestartTaken.Refused(it, RestartRefusal.NEXT_WOULD_NOT_BOOT) }
+        configCheck.check(agreed)?.let { return it }
         return synchronized(lock) {
             when {
                 supervised == null -> RestartTaken.Refused(RESTART_SUPERVISION_UNWIRED, RestartRefusal.UNWIRED)

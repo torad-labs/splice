@@ -56,7 +56,7 @@
   }
   function seatdBadge(desk) {
     if (!desk.seatd_installed) {
-      return { cls: 'is-warn', text: 'seatd missing', title: 'Run `splice setup --update` or `splice desktop on` to install seatd' };
+      return { cls: 'is-warn', text: 'without seatd', title: desk.seatd_detail || 'Run splice setup --update to add seatd' };
     }
     const text = desk.seatd_version
       ? `seatd ${desk.seatd_version}`
@@ -246,6 +246,7 @@
       deskSub,
     );
 
+    if (desk.enabled && desk.seatd_detail) sDesk.append(h('div', 'gw-stat-sub', desk.seatd_detail));
     strip.append(sDoor, sModels, sTerm, sDesk);
     return strip;
   }
@@ -338,7 +339,8 @@
     unbuilt.forEach(u => {
       if (q && !u.key.toLowerCase().includes(q)) return;
       if (filterMode !== 'all') return;
-      list.append(unbuiltCard(u));
+      const off = (d.switched_off || []).some(p => p.part === 'providers.' + u.key);
+      list.append(unbuiltCard(u, off));
       rendered++;
     });
     if (!rendered) {
@@ -349,11 +351,11 @@
     }
   }
 
-  function unbuiltCard(u) {
+  function unbuiltCard(u, off) {
     const card = h('article', 'gw-provider');
     card.dataset.provider = u.key;
     const head = h('div', 'gw-provider-head'), id = h('div', 'gw-provider-id');
-    id.append(h('span', 'gw-dot'), h('span', 'gw-provider-name', u.key), h('span', 'gw-pill is-warn', 'Could not start'));
+    id.append(h('span', 'gw-dot'), h('span', 'gw-provider-name', u.key), h('span', 'gw-pill is-warn', off ? 'Off' : 'Could not start'));
     const ctrls = h('div', 'gw-provider-ctrls');
     ctrls.append(h('span', 'gw-provider-count', 'Nothing served'));
     head.append(id, ctrls);

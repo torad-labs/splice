@@ -1,5 +1,4 @@
-// The doctor's "tools" section: the seatd splice requires and the optional programs it works beside, as the executable
-// reads them. A reader with nothing to say has no such section, and only a missing required tool turns the report red.
+// Optional tools never turn an otherwise healthy report red.
 package splice.diagnostics.doctor
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -22,12 +21,12 @@ class DoctorToolsSectionTest {
                 ToolReading("claude-desktop", ToolLevel.WARN, "not installed", "install Claude Desktop"),
                 ToolReading("agy", ToolLevel.INFO, "found"),
                 ToolReading("systemd", ToolLevel.OK, "found"),
-                ToolReading("seatd", ToolLevel.FAIL, "not installed", "install seatd"),
+                ToolReading("seatd", ToolLevel.WARN, "not installed", "install seatd"),
             )
         }
         val section = sections(tmp, tools).getValue(TOOLS_SECTION)
         assertEquals(
-            listOf(CheckStatus.WARN, CheckStatus.INFO, CheckStatus.OK, CheckStatus.FAIL),
+            listOf(CheckStatus.WARN, CheckStatus.INFO, CheckStatus.OK, CheckStatus.WARN),
             section.map { it.status },
             section.toString(),
         )

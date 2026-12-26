@@ -18,6 +18,7 @@ import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.storage.mcp.FileMcpRootsVerdicts
 import splice.storage.mcp.McpUserRegistry
+import splice.topology.HeldBack
 import splice.topology.TopologyLoader
 import splice.topology.TopologySnapshot
 import splice.topology.TopologyStatePaths
@@ -92,7 +93,7 @@ public class McpHarnessSharing(
         val snapshot = seams.snapshot ?: TopologySnapshot(TopologyLoader.configPath(env))
         if (seams.snapshot == null && Files.notExists(snapshot.path, LinkOption.NOFOLLOW_LINKS)) return null
         return try {
-            snapshot.read().daemon
+            HeldBack(snapshot.read()).daemon()
         } catch (failure: IllegalArgumentException) {
             throw IOException("Invalid MCP sharing configuration in splice.toml", failure)
         }

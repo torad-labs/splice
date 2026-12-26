@@ -75,7 +75,9 @@ class DetachedSuccessorRestartTest {
                 launches++
                 true
             },
-            configCheck = RestartConfigCheck { "the next daemon would refuse the sockets" },
+            configCheck = RestartConfigCheck {
+                RestartTaken.Refused("the next daemon would refuse the sockets", RestartRefusal.NEXT_WOULD_NOT_BOOT)
+            },
         )
         for (supervised in listOf(true, false)) {
             val shutdown = ShutdownDaemon { error("a refused restart must not drain") }
@@ -138,7 +140,7 @@ class DetachedSuccessorRestartTest {
             }
         }
         val command = RestartCommand(output, output, env, RunningJar { null })
-        assertEquals(false, command.restart(waitForCompactions = false))
+        assertEquals(false, command.restart(waitForCompactions = false) == RestartResult.DONE)
         assertTrue(lines.any { it.contains("splice.toml has") && it.contains("problem(s)") }, lines.toString())
         assertTrue(lines.any { it.contains("nothing was stopped") }, lines.toString())
         assertTrue(lines.none { it.contains("falling back to the running daemon") }, lines.toString())
@@ -158,7 +160,7 @@ class DetachedSuccessorRestartTest {
             }
         }
         val command = RestartCommand(output, output, env, RunningJar { null })
-        assertEquals(false, command.restart(waitForCompactions = false))
+        assertEquals(false, command.restart(waitForCompactions = false) == RestartResult.DONE)
         assertTrue(lines.any { it.contains("nothing was stopped") && it.contains(config.toString()) }, lines.toString())
         assertTrue(lines.none { it.contains("falling back to the running daemon") }, lines.toString())
         assertTrue(Files.isSymbolicLink(config) && !Files.exists(config), "the starter must not be written through")

@@ -1,6 +1,6 @@
 // NEW: 2026-09-23 — `discovery = { include, exclude }` on a provider, through the REAL topology
-// parser. The parser refuses keys it does not know, so a discovery key it could not decode would fail
-// every splice CLI call and the daemon's next boot on the operator's own splice.toml; the catalog
+// parser. The parser leaves out keys it does not know, so a discovery key it could not decode would
+// never reach a provider of the operator's own splice.toml; the catalog
 // tests build ModelDiscoveryConfig directly and cannot see that seam.
 package splice.topology
 
@@ -14,13 +14,12 @@ import splice.core.model.DiscoveredModel
 import splice.core.topology.HeadModel
 import splice.core.topology.ModelDiscoveryConfig
 import splice.core.topology.Topology
-import splice.core.util.TopologyRefusal
 import java.nio.file.Files
 import java.nio.file.Path
 
 class TopologyDiscoveryParseTest {
 
-    private fun provider(discovery: String) = TopologyLoader.parse(
+    private fun parsed(discovery: String) = TopologyLoader.parse(
         """
         [providers.openrouter]
         dialect = "openai-chat"
@@ -28,7 +27,9 @@ class TopologyDiscoveryParseTest {
         auth = { kind = "api-key", env = "OPENROUTER_API_KEY" }
         $discovery
         """.trimIndent(),
-    ).providers.getValue("openrouter")
+    )
+
+    private fun provider(discovery: String) = parsed(discovery).providers.getValue("openrouter")
 
     @Test
     fun `family is a discovery key, inline or as a sub-table, and its absence keeps the other keys`() {
@@ -56,8 +57,10 @@ class TopologyDiscoveryParseTest {
     }
 
     @Test
-    fun `a family written at the provider's top level, where it used to live, is refused rather than ignored`() {
-        assertThrows<Exception> { provider("""family = "vast"""") }
+    fun `a family written at the provider's top level, where it used to live, is left out and named`() {
+        val written = parsed("""family = "vast"""")
+        assertEquals(null, written.providers.getValue("openrouter").family)
+        assertEquals("providers.openrouter.family", written.off.single().part)
     }
 
     @Test
@@ -86,11 +89,11 @@ class TopologyDiscoveryParseTest {
         )
         assertEquals(400_000L, parsed.extraWindows.single().contextWindow)
         assertEquals(872_000L, parsed.extraWindows.single().maxContextWindow)
-        assertThrows<IllegalArgumentException> {
-            provider(
-                """extra_windows = [{ id = "synthetic-model", context_window = 400000, max_context_window = 0 }]""",
-            )
-        }
+        val none = parsed(
+            """extra_windows = [{ id = "synthetic-model", context_window = 400000, max_context_window = 0 }]""",
+        )
+        assertTrue(none.providers.isEmpty(), "a ceiling of nothing serves nothing")
+        assertEquals(listOf("providers.openrouter"), none.off.map { it.part })
     }
 
     @Test
@@ -108,16 +111,16 @@ class TopologyDiscoveryParseTest {
                opus = "m2" """,
         )
         invalid.forEach { extra ->
-            assertThrows<IllegalArgumentException>(extra) { withHead(extra) }
+            val read = withHead(extra)
+            assertTrue(read.heads.isEmpty(), extra)
+            assertEquals(setOf("heads.one"), read.off.map { it.part }.toSet(), extra)
+            assertEquals(setOf("p"), read.providers.keys, extra)
         }
-        val mixed = assertThrows<IllegalArgumentException> {
-            withHead(
-                """models = [{ id = "m1", slot = "opus" }]
+        val mixed = withHead(
+            """models = [{ id = "m1", slot = "opus" }]
                    model_slots = { sonnet = "m1" }""",
-            )
-        }
-        assertTrue(mixed.message.orEmpty().contains("keep"), mixed.message)
-        assertTrue(mixed.message.orEmpty().contains("model_slots"), mixed.message)
+        ).off.single().text()
+        assertTrue(mixed.contains("keep") && mixed.contains("model_slots"), mixed)
         // One model behind two tiers is a declaration, not a repeat (2026-10-15).
         val shared = withHead("""model_slots = { opus = "m1", sonnet = "m1" }""").heads.getValue("one")
         assertEquals(mapOf("opus" to "m1", "sonnet" to "m1"), shared.tierModels())
@@ -273,16 +276,15 @@ class TopologyDiscoveryParseTest {
         """.trimIndent()
         val file = dir.resolve("splice.toml")
         fun boot(config: String): Topology = TopologyLoader.loadForBoot(Files.writeString(file, config)).topology
-        val failure = assertThrows<TopologyRefusal> { boot(baseline) }
-        assertTrue(failure.message.orEmpty().contains("@first"), failure.message)
+        val off = boot(baseline).off.single()
+        assertTrue(off.part == "providers.box" && "@first" in off.reason, off.text())
         val provider = boot(
             baseline + "\ndiscovery = { local = true }\nquirks = { replay_reasoning = false }",
         ).providers.getValue("box")
         assertEquals("@first", provider.pinnedModel)
         assertEquals(mapOf("opus" to "@first"), provider.tierModels)
-        assertThrows<TopologyRefusal> {
-            boot(baseline + "\ndiscovery = { local = true, exclude = [\"*\"] }")
-        }
+        val excluded = boot(baseline + "\ndiscovery = { local = true, exclude = [\"*\"] }")
+        assertEquals(listOf("providers.box"), excluded.off.map { it.part })
     }
 
     private fun withHead(extra: String): Topology = TopologyLoader.parse(

@@ -193,7 +193,6 @@ class DesktopDoorAntigravityTest {
                 signOut(script)
                 val log = StringBuilder()
                 val config = ConfigService(StatePaths(baseOverride = tempDir.resolve("state")))
-                val door = ServingProviders { emptyList() }
                 val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
                 val join = AntigravityJoin(
                     config,
@@ -204,9 +203,9 @@ class DesktopDoorAntigravityTest {
                     command = listOf(script.toString(), "acp"),
                 )
                 try {
-                    join.restore(scope, door)
+                    join.restore(scope)
                     assertEquals("gemini-4-neon", join().single().catalog.models.single().id)
-                    assertTrue(join.join(scope, door), log.toString())
+                    assertTrue(join.join(scope), log.toString())
                     assertTrue("auth_required" in log && "keeping last known models" in log, log.toString())
                     assertEquals("gemini-4-flash", join().single().catalog.models.single().id)
                 } finally {
@@ -265,7 +264,7 @@ class DesktopDoorAntigravityTest {
             command = listOf(script.toString(), "acp"),
         )
         val serving = ServingProviders { emptyList() }
-        assertTrue(provider.join(engineScope, serving), "Gemini did not join after startup")
+        assertTrue(provider.join(engineScope), "Gemini did not join after startup")
         val published = PublishedCatalog(CatalogFile(statePaths.modelCatalogFile, log), Dispatchers.IO)
         val providers = DesktopProviders(
             serving = serving,
@@ -327,7 +326,7 @@ class DesktopDoorAntigravityTest {
         private val scope: CoroutineScope,
     ) : AutoCloseable {
         suspend fun refresh() {
-            if (provider.refresh(scope, ServingProviders { emptyList() })) providers.publish()
+            if (provider.refresh(scope)) providers.publish()
         }
 
         override fun close() {

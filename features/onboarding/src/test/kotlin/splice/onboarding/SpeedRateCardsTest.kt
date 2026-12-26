@@ -5,17 +5,17 @@ package splice.onboarding
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.model.TurnPrice
 import splice.core.perf.PerfKeys
 import splice.core.speed.Speed
+import splice.core.topology.Topology
 import splice.topology.TopologyLoader
 
 class SpeedRateCardsTest {
-    private fun priceOf(baseUrl: String, model: String, rates: String?): TurnPrice {
-        val parsed = TopologyLoader.parse(
+    private fun topologyOf(baseUrl: String, model: String, rates: String?): Topology =
+        TopologyLoader.parse(
             """
             [daemon]
             control_port = 3096
@@ -37,6 +37,9 @@ class SpeedRateCardsTest {
             pinned_model = "$model"
             """.trimIndent(),
         )
+
+    private fun priceOf(baseUrl: String, model: String, rates: String?): TurnPrice {
+        val parsed = topologyOf(baseUrl, model, rates)
         return TurnPrice(parsed.providers.getValue("x").catalogFor(parsed.heads.getValue("x")))
     }
 
@@ -87,15 +90,9 @@ class SpeedRateCardsTest {
     }
 
     @Test
-    fun `a half-declared speed card is refused where the config is read, naming what is missing`() {
-        val failure = assertThrows(Exception::class.java) {
-            val halfCard = "input = 10.0, cache_read = 1.0, output = 50.0, fast_input = 20.0"
-            priceOf("https://api.example.test/v1", "m", halfCard)
-        }
-        val messages = generateSequence<Throwable>(failure) { it.cause }.map { it.message.orEmpty() }.toList()
-        assertTrue(
-            messages.any { "fast_cache_read" in it },
-            "a card priced at half a speed must not load silently: $messages",
-        )
+    fun `a half-declared speed card takes its provider off, naming what is missing`() {
+        val halfCard = "input = 10.0, cache_read = 1.0, output = 50.0, fast_input = 20.0"
+        val off = topologyOf("https://api.example.test/v1", "m", halfCard).offProviders.getValue("x")
+        assertTrue("fast_cache_read" in off.reason, off.text())
     }
 }

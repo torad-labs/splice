@@ -6,13 +6,16 @@ translator and the Desktop Chat HTTP door path).
 ## What a person gets
 
 Antigravity's Gemini models show in Claude Desktop's picker, each with its reasoning levels, like any other
-login provider's models. Pick one in the Code tab and the session runs on the user's Google AI subscription through
+login provider's models. With seatd installed, pick one in the Code tab and the session runs on the user's Google AI subscription through
 Google's own `agy` (via `seatd-pipe --agy` in the managed launcher, which drives it over its stream-JSON pipe and hooks
 since seatd 0.3.0). It has streaming replies, tool cards, permission prompts,
 Stop and history, keeps the running-session record any tool that lists Claude sessions reads, and takes turns from
 Desktop's own paths. Pick one in Claude Desktop Chat and the turn runs through Splice's HTTP door
 (`AntigravityDoorEngine`), backed by a pooled unmodified `agy acp` session in an empty scratch folder with built-in
 `agy` shell/filesystem tools denied.
+
+Without seatd, Code starts Claude Code directly. Authenticated Desktop requests can still reach agy through
+the gateway, but a model change does not replace the running client with the native translator.
 
 ## Desktop identity and native agent boundaries
 

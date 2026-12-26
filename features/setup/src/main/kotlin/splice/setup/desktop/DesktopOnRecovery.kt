@@ -13,10 +13,10 @@ import splice.lifecycle.seatd.SeatdCompanion
 import splice.mcp.harness.McpHarnessDiscovery
 import splice.setup.mcp.sync.McpHarnessSync
 import splice.setup.wizard.ManagedPolicyOutcome
-import splice.setup.wizard.RecoveryOption
 import splice.setup.wizard.SetupAgyCheck
 import splice.setup.wizard.SetupManagedPolicy
-import splice.setup.wizard.SetupRecovery
+import splice.terminal.Choice
+import splice.terminal.ChoicePrompt
 import splice.topology.TopologyStatePaths
 
 /** Syncs Antigravity (`agy`) MCP servers right after Claude Desktop is enabled when `agy` is installed. */
@@ -31,17 +31,11 @@ internal fun interface SetupFallback {
 
 /** Recovery, managed-policy, and agy-readiness collaborators for `splice desktop on`. */
 internal data class DesktopCommandHooks(
-    val recovery: SetupRecovery,
+    val recovery: ChoicePrompt,
     val managedPolicy: SetupManagedPolicy,
     val agyCheck: SetupAgyCheck,
     val agyMcpSync: AgyMcpSyncHook = AgyMcpSyncHook {},
 ) {
-    fun chooseCompanionRecovery(failedMessage: String): Int? = recovery.choose(
-        "seatd install failed ($failedMessage). How would you like to proceed?",
-        SEATD_RECOVERY_OPTIONS,
-        defaultIndex = 0,
-    )
-
     /** Installs/merges the Code-tab wrapper, checks agy readiness, and syncs agy MCP servers after Desktop enable. */
     suspend fun afterEnabled(allowSudo: Boolean = true): ManagedPolicyOutcome {
         val outcome = managedPolicy.install(allowSudo = allowSudo)
@@ -90,7 +84,7 @@ internal object DefaultDesktopHooks {
     fun create(
         env: EnvReader,
         out: TerminalOutput,
-        recovery: SetupRecovery,
+        recovery: ChoicePrompt,
         seatd: SeatdCompanion,
         restart: DaemonRestart,
     ): DesktopCommandHooks = DesktopCommandHooks(
@@ -126,14 +120,9 @@ internal object DefaultDesktopHooks {
     }
 }
 
-private val SEATD_RECOVERY_OPTIONS = listOf(
-    RecoveryOption("Retry"),
-    RecoveryOption("Cancel"),
-)
-
 private val MDM_RECOVERY_OPTIONS = listOf(
-    RecoveryOption("Use terminal splice launch claude"),
-    RecoveryOption("Show blocking path"),
+    Choice("Use terminal splice launch claude"),
+    Choice("Show blocking path"),
 )
 
 private const val MDM_REFUSAL_MARKER = "a managed configuration decides"

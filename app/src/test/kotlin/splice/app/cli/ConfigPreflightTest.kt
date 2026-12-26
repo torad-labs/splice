@@ -25,6 +25,17 @@ class ConfigPreflightTest {
         return ConfigPreflight(env) { line: String -> lines += line }.check() to lines.joinToString("\n")
     }
 
+    @Test
+    fun `only an exact agreement or a previously off part permits the restart`(@TempDir root: Path) {
+        val path = root.resolve("splice.toml")
+        val read = ConfigPreflight(EnvReader { if (it == "SPLICE_CONFIG") path.toString() else null })
+        Files.writeString(path, "[providers.one]\nca_file = true\n[providers.two]\nca_file = true\n")
+        val need = checkNotNull(read.restart(emptyList(), setOf("providers.one")))
+        assertEquals(setOf("providers.one", "providers.two"), need.losing.map { it.part }.toSet())
+        assertNull(read.restart(need.losing, emptySet()))
+        assertNull(read.restart(emptyList(), need.losing.map { it.part }.toSet()))
+    }
+
     private val demo = """
         [providers.demo]
         dialect = "openai-chat"
@@ -46,7 +57,7 @@ class ConfigPreflightTest {
         val (code, said) = run(root, demo.replace("provider = \"demo\"", "provider = \"missing\""))
 
         assertEquals(CONFIG_REFUSED_EXIT, code)
-        assertTrue(said.contains("heads.one.provider"), said)
+        assertTrue(said.contains("splice: off: heads.one (line"), said)
         assertTrue(said.contains("line"), said)
         assertFalse(said.contains(SECRET), "no value reaches the report")
     }
@@ -94,11 +105,12 @@ class ConfigPreflightTest {
             "LISTEN_PID" to ProcessHandle.current().pid().toString(),
             "LISTEN_FDS" to "1",
         )
-        val refusal = ConfigPreflight(EnvReader(handed::get)).refusal().orEmpty()
+        val refusal = ConfigPreflight(EnvReader(handed::get)).restart(emptyList(), emptySet())?.reason.orEmpty()
 
         assertTrue(refusal.contains("LISTEN_FDNAMES is missing"), refusal)
         assertTrue(refusal.contains("`splice restart` from a terminal"), refusal)
-        assertNull(ConfigPreflight(EnvReader((handed - "LISTEN_PID")::get)).refusal())
+        val clean = ConfigPreflight(EnvReader((handed - "LISTEN_PID")::get))
+        assertNull(clean.restart(emptyList(), emptySet()))
     }
 
     @Test

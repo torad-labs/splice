@@ -41,6 +41,7 @@ import splice.core.topology.Topology
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
+import splice.topology.TopologyLoader
 import splice.topology.TopologyParse
 import splice.topology.TopologyWriter
 import java.net.Socket
@@ -93,7 +94,7 @@ class TopologyRoutesTest {
         )
     }
 
-    private fun serve(wired: Boolean, test: suspend (Call) -> Unit) {
+    private fun serve(wired: Boolean, real: Boolean = false, test: suspend (Call) -> Unit) {
         val paths = StatePaths(baseOverride = tmp.resolve("state"))
         val mgmt = MgmtKey(paths)
         // The OS picks the port at start, and it is read back below: no lease-then-bind window.
@@ -108,7 +109,11 @@ class TopologyRoutesTest {
                 file,
                 file.resolveSibling("backups"),
                 TopologyParse { text ->
-                    texts[text] ?: throw IllegalArgumentException("not a text this test predicted")
+                    if (real) {
+                        TopologyLoader.parse(text)
+                    } else {
+                        texts[text] ?: throw IllegalArgumentException("not a text this test predicted")
+                    }
                 },
             )
         }
@@ -131,6 +136,25 @@ class TopologyRoutesTest {
         } finally {
             client.close()
             control.stop()
+        }
+    }
+
+    @Test
+    fun `only the named unused line can be removed and its backup is identified`() {
+        val original = "[daemon]\ncontrol_port = 3096\nextra_word = true\n"
+        Files.writeString(file, original)
+        serve(wired = true, real = true) { call ->
+            val path = "$ROUTE/remove-lines"
+            val safe = """{"parts":["daemon.extra_word"]}"""
+            val known = """{"parts":["daemon.control_port"]}"""
+            assertEquals(401, call(HttpMethod.Post, safe, false, path).status.value)
+            assertEquals(409, call(HttpMethod.Post, known, true, path).status.value)
+            assertEquals(original, Files.readString(file))
+            val response = call(HttpMethod.Post, safe, true, path)
+            val body = json(response.bodyAsText())
+            assertEquals(200, response.status.value, body.toString())
+            assertEquals(original, Files.readString(Path.of(body.getValue("backup_path").jsonPrimitive.content)))
+            assertEquals("[daemon]\ncontrol_port = 3096\n", Files.readString(file))
         }
     }
 

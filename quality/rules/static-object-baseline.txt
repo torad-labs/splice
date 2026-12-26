@@ -655,10 +655,10 @@ integrations/topology/src/main/kotlin/splice/topology/ModeTables.kt::ModeTables
 integrations/topology/src/main/kotlin/splice/topology/OperatorTelemetryFindings.kt::OperatorTelemetryFindings
 integrations/topology/src/main/kotlin/splice/topology/ScopedSettings.kt::ScopedSettings
 integrations/topology/src/main/kotlin/splice/topology/TomlStructurePreflight.kt::TomlStructurePreflight
+integrations/topology/src/main/kotlin/splice/topology/TopologyBackup.kt::TopologyBackupName
+integrations/topology/src/main/kotlin/splice/topology/TopologyFindings.kt::TopologyFindings
 integrations/topology/src/main/kotlin/splice/topology/TopologyLoader.kt::TopologyLoader
-integrations/topology/src/main/kotlin/splice/topology/TopologyLoader.kt::TopologyTypeMismatch
-integrations/topology/src/main/kotlin/splice/topology/TopologyWriter.kt::TopologyBackupName
-integrations/topology/src/main/kotlin/splice/topology/TopologyWriter.kt::TopologyFindings
+integrations/topology/src/main/kotlin/splice/topology/TopologyTypeMismatch.kt::TopologyTypeMismatch
 integrations/upstream/src/main/kotlin/splice/upstream/codemode/CodeModeLimits.kt::CodeModeLimits
 integrations/upstream/src/main/kotlin/splice/upstream/codemode/CodeModeManual.kt::CodeModeManual
 integrations/upstream/src/main/kotlin/splice/upstream/codemode/CodeModeProtocol.kt::CodeModeProtocol

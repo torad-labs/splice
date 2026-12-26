@@ -28,7 +28,7 @@ class AntigravityOptInTest(@param:TempDir private val tmp: Path) {
         val said = mutableListOf<String>()
         val config = ConfigService(StatePaths(baseOverride = tmp.resolve("state")))
         val join = AntigravityJoin(config, LogSink { said += it }, enabled = false)
-        assertFalse(join.join(this, ServingProviders { emptyList() }))
+        assertFalse(join.join(this))
         assertTrue(join().isEmpty())
         assertEquals(1, said.size, said.toString())
         assertTrue(said.single().startsWith("[antigravity] off (Desktop harnesses"), said[0])

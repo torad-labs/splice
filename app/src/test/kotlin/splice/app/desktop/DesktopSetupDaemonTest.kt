@@ -35,7 +35,6 @@ import splice.desktop.record.DesktopKey
 import splice.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
 import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
-import splice.lifecycle.seatd.RuntimeFixture
 import splice.setup.testing.BesideDesktop
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
@@ -304,10 +303,6 @@ class DesktopSetupDaemonTest {
                     daemon.start()
                     try {
                         awaitListening(controlPort, headPort)
-                        refusedWithoutSeatd(mgmt, "{}")
-                        refusedWithoutSeatd(mgmt, """{"allow_without_seatd":true}""")
-                        refusedWithoutSeatd(mgmt, """{"allow_without_seatd":true,"door":"remote"}""")
-                        RuntimeFixture.install(home)
                         block(statePaths, mgmt)
                     } finally {
                         daemon.stop()
@@ -320,22 +315,9 @@ class DesktopSetupDaemonTest {
         }
     }
 
-    private suspend fun refusedWithoutSeatd(mgmt: String, request: String) {
-        val response = client.post("http://127.0.0.1:$controlPort/api/desktop/on") {
-            header("Authorization", "Bearer $mgmt")
-            setBody(request)
-        }
-        val body = response.bodyAsText()
-        assertEquals(409, response.status.value, body)
-        val parsed = json.parseToJsonElement(body).jsonObject
-        assertEquals("seatd_missing", parsed.str("code"), body)
-        assertTrue(parsed.str("error").contains("seatd"), body)
-        assertTrue(parsed.str("remediation").contains("POST /api/seatd/install"), body)
-        assertTrue(parsed.str("remediation").contains("splice desktop on"), body)
-    }
-
     private suspend fun on(mgmt: String, library: Path, theirs: String, statePaths: StatePaths) {
         val answer = post(mgmt, "/api/desktop/on", """{"replace_default":true}""")
+        assertTrue("Without seatd" in answer.str("said"), answer.toString())
         assertTrue(answer.str("said").contains("It replaces Work Bedrock while splice is on"), answer.toString())
         val meta = json.parseToJsonElement(Files.readString(library.resolve("_meta.json"))).jsonObject
         val ours = meta.str("appliedId")

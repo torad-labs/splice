@@ -209,7 +209,9 @@ private const val SEAT_GROUP_KEY = "seat_group"
 private val SETTING_KEYS =
     setOf(CODE_WINDOW_KEY, CODE_WINDOW_1M_KEY, CODE_CONFIG_DIR_KEY, SEAT_GROUP_KEY)
 
-private const val NOT_A_SETTING = "is not a splice.toml setting; remove the line"
+/** What a finding says of a key splice does not know, whichever table it is in. */
+public const val NOT_A_SETTING: String = "is not a splice.toml setting; remove the line"
+
 private const val NOT_A_TABLE = "is not a table; write it as a [desktop] table"
 private const val TABLE_TWICE = "[desktop] is already declared"
 private const val ALREADY_DECLARED = "already declared"

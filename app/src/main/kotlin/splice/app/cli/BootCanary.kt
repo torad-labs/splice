@@ -43,6 +43,7 @@ internal class BootCanary(
             said.line("splice: $refusal")
             return CONFIG_REFUSED_EXIT
         }
+        user.sayOff(said)
         return boot(user.topology ?: Topology())
     }
 

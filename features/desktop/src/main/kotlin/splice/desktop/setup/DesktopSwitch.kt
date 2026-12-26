@@ -32,6 +32,7 @@ import splice.desktop.catalog.DoorCatalog
 import splice.desktop.catalog.StartingModel
 import splice.desktop.record.DesktopKey
 import splice.desktop.record.DesktopRecords
+import splice.desktop.seatd.SeatdAdvice
 import splice.share.client.ShareAddress
 
 /** Whether the local `seatd` companion is installed for Claude Desktop Code-tab support. */
@@ -63,7 +64,6 @@ public class DesktopSwitch(
         model: String?,
         replaceDefault: Boolean = false,
     ): DesktopAct = lock.withLock {
-        seatdMissing()?.let { return@withLock it }
         val lineup = providers.lineup()
         val named = model?.let { picked(lineup, it) ?: it }
         refusal(lineup, named, replaceDefault)?.let { return@withLock it }
@@ -83,7 +83,7 @@ public class DesktopSwitch(
             app.publish(door, lineup, chosen)
             "Claude (Splice) gateway mode is on. $open; your regular Claude Desktop stays untouched$tidied"
         }
-        DesktopAct.Done(said, "$chosen ($why)")
+        DesktopAct.Done(withSeatdStatus(said), "$chosen ($why)")
     }
 
     /** desktop-remote-door: `on --door`, Claude (Splice) put on [remote], another machine's door (RemoteDoorOn). The
@@ -93,27 +93,17 @@ public class DesktopSwitch(
         model: String?,
         replaceDefault: Boolean = false,
     ): DesktopAct = lock.withLock {
-        seatdMissing()?.let { return@withLock it }
         if (replaceDefault) return@withLock DesktopAct.Refused(HttpStatus.BAD_REQUEST, REMOTE_BESIDE_ONLY)
         // Read as `splice remote add` reads an address, whoever sent it: the command reads it so already.
         val address = ShareAddress().door(remote)
             ?: return@withLock DesktopAct.Refused(HttpStatus.BAD_REQUEST, "$remote $NOT_A_DOOR")
         val done = RemoteDoorOn(records, app, remoteDoors, door).on(address, model)
         if (done !is DesktopAct.Done) return@withLock done
-        done.copy(said = "${done.said}${settingsTidy.tidied()}")
+        done.copy(said = withSeatdStatus("${done.said}${settingsTidy.tidied()}"))
     }
 
-    private fun seatdMissing(): DesktopAct.Refused? =
-        if (runtime.seatdInstalled()) {
-            null
-        } else {
-            DesktopAct.Refused(
-                status = HttpStatus.CONFLICT,
-                reason = SEATD_MISSING_REASON,
-                code = SEATD_MISSING_CODE,
-                remediation = SEATD_MISSING_REMEDIATION,
-            )
-        }
+    private fun withSeatdStatus(said: String): String =
+        if (runtime.seatdInstalled()) said else "$said. ${SeatdAdvice.CODE_TAB}"
 
     /** The selector [model] stands for when it is the id Claude Desktop lists a model under (a Claude model's own id,
      *  or the name Claude's clients keep for another lab's): the person's own pick from Desktop's list, never dropped
@@ -255,9 +245,3 @@ public const val NOT_A_DOOR: String = "is not the address of a machine's door: n
 private const val OFF_SIDE_BY_SIDE =
     "Desktop is off: the door is closed. Run `splice desktop on` (or `splice launch claude-desktop`) to reopen " +
         "Claude (Splice)"
-
-private const val SEATD_MISSING_CODE = "seatd_missing"
-private const val SEATD_MISSING_REASON =
-    "Splice requires seatd to enable Claude Desktop"
-private const val SEATD_MISSING_REMEDIATION =
-    "Install seatd with `splice desktop on`, `splice setup --update`, or `POST /api/seatd/install`."

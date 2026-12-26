@@ -122,7 +122,7 @@ class ClaudeLoginOwnerTest {
             live(location, "outgoing", "outgoing bytes")
             val scope = CoroutineScope(SupervisorJob() + ProcessDispatchers().io())
             val unusable = WrapStateRead {
-                ClaudeToRun.Refused("claude is the splice launch shim and the wrap state /x is missing")
+                ClaudeToRun.Lost("claude is the splice launch shim and the wrap state /x is missing", emptyList())
             }
             val owner = owner(
                 location,

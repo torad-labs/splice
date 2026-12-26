@@ -65,7 +65,7 @@ class SideBySideCliLinkTest {
             assertEquals(shim, bin.resolve("splice").readSymbolicLink())
             assertFalse(foreign.isSymbolicLink())
             assertEquals("#!/bin/sh\necho user-owned\n", Files.readString(foreign))
-            assertTrue(lines.any { "left foreign 'claude-splice' alone" in it }, "$lines")
+            assertTrue(lines.any { "left 'claude-splice' alone" in it }, "$lines")
         }
     }
 
@@ -81,7 +81,7 @@ class SideBySideCliLinkTest {
 
             assertTrue(cmd.install("--all", env = noEnv) is InstallResult.Linked)
             assertEquals(foreignTarget, foreignLink.readSymbolicLink())
-            assertTrue(lines.any { "left foreign 'claude-splice' alone" in it }, "$lines")
+            assertTrue(lines.any { "left 'claude-splice' alone" in it }, "$lines")
 
             assertTrue(cmd.uninstall("--all", env = noEnv))
             assertFalse(Files.exists(bin.resolve("splice"), NOFOLLOW_LINKS))
@@ -115,9 +115,10 @@ class SideBySideCliLinkTest {
                 ExclusiveSymlinkClaim(link, target)
             }
             val lines = mutableListOf<String>()
-            val outcome = SideBySideCliLink(claim = racingClaim).ensure(bin, shim, TerminalOutput { lines += it })
+            val outcome = CommandLinks(TerminalOutput { lines += it }, racingClaim)
+                .link(bin.resolve("claude-splice"), shim)
 
-            assertTrue(outcome is SideBySideCliResult.Failed, "$outcome")
+            assertTrue(outcome is CommandLink.Failed, "$outcome")
             val path = bin.resolve("claude-splice")
             assertFalse(path.isSymbolicLink())
             assertEquals(foreign, Files.readString(path))
@@ -177,7 +178,7 @@ class SideBySideCliLinkTest {
 
             assertTrue(cmd.install("--all", env = noEnv) is InstallResult.Linked)
             assertEquals(otherShim, foreignLink.readSymbolicLink(), "must not claim another checkout's splice-launch")
-            assertTrue(lines.any { "left foreign 'claude-splice' alone" in it }, "$lines")
+            assertTrue(lines.any { "left 'claude-splice' alone" in it }, "$lines")
 
             assertTrue(cmd.uninstall("--all", env = noEnv))
             assertTrue(foreignLink.isSymbolicLink(), "must not delete another checkout's splice-launch on uninstall")
@@ -221,7 +222,7 @@ class SideBySideCliLinkTest {
 
             assertTrue(result is InstallResult.Linked, "$result")
             assertEquals(foreignTarget, foreignLink.readSymbolicLink(), "legacy topology must not clobber foreign link")
-            assertTrue(lines.any { "left foreign 'claude-splice' alone" in it }, "$lines")
+            assertTrue(lines.any { "left 'claude-splice' alone" in it }, "$lines")
         }
     }
 
@@ -244,12 +245,11 @@ class SideBySideCliLinkTest {
             assertTrue(adminLink.isSymbolicLink(), "replaced splice admin symlink must survive uninstall")
             assertEquals(foreignAdmin, adminLink.readSymbolicLink())
             assertFalse(Files.exists(bin.resolve("claude-splice"), NOFOLLOW_LINKS))
-            assertTrue(lines.any { "left foreign 'splice' alone" in it }, "$lines")
         }
     }
 
     @Test
-    fun `install --all refuses a foreign splice admin symlink before mutating any wrapper`(@TempDir home: Path) {
+    fun `install --all links the other commands beside a foreign splice`(@TempDir home: Path) {
         UserHome.within(home) {
             val cfg = Files.createDirectories(home.resolve(".config/splice"))
             Files.writeString(
@@ -279,13 +279,15 @@ class SideBySideCliLinkTest {
 
             val result = InstallCommand(TerminalOutput { }, TerminalOutput { }).install("--all", env = noEnv)
 
-            assertTrue(result is InstallResult.Refused, "$result")
-            assertEquals(otherShim, foreignAdmin.readSymbolicLink(), "foreign splice admin link must stay untouched")
-            assertFalse(Files.exists(bin.resolve("claudex"), NOFOLLOW_LINKS), "no head wrapper may be mutated")
-            assertFalse(
-                Files.exists(bin.resolve("claude-splice"), NOFOLLOW_LINKS),
-                "claude-splice must not be created when preflight refuses splice",
-            )
+            assertEquals("splice", (result as InstallResult.Linked).left.single().command)
+            assertEquals(otherShim, foreignAdmin.readSymbolicLink())
+            assertTrue(bin.resolve("claudex").isSymbolicLink())
+            assertTrue(bin.resolve("claude-splice").isSymbolicLink())
+            val cmd = InstallCommand(TerminalOutput { }, TerminalOutput { })
+            assertTrue(cmd.settle(result, noEnv) { _, _ -> true })
+            assertTrue(cmd.runsShim("splice", noEnv))
+            val backup = Files.newDirectoryStream(bin, "splice.before-splice-*").use { it.single() }
+            assertEquals(otherShim, Files.readSymbolicLink(backup))
         }
     }
 
@@ -370,7 +372,7 @@ class SideBySideCliLinkTest {
             val relTarget = Path.of("../share/splice/splice-launch")
             val relLink = Files.createSymbolicLink(bin.resolve("splice"), relTarget)
 
-            assertTrue(SideBySideCliLink().isOwnedBySplice(relLink, shim))
+            assertTrue(splice.storage.config.LauncherLinks().owns(relLink, shim))
             assertTrue(InstallLinker(TerminalOutput { }).runsShim("splice", noEnv))
 
             // A dot-dot path traversing a symlinked directory resolves to a DIFFERENT file on disk even though
@@ -385,7 +387,7 @@ class SideBySideCliLinkTest {
             )
 
             assertFalse(
-                SideBySideCliLink().isOwnedBySplice(trickyLink, shim),
+                splice.storage.config.LauncherLinks().owns(trickyLink, shim),
                 "symlinked-directory dot-dot pointing to a different file must not be classified as owned",
             )
             assertFalse(InstallLinker(TerminalOutput { }).runsShim("claude-splice", noEnv))

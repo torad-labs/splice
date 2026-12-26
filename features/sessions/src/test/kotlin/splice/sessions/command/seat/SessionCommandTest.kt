@@ -211,7 +211,7 @@ class SessionCommandTest {
         )
         assertEquals(1, command.run(listOf("list")))
         assertTrue(err.single().contains("splice setup --update"))
-        assertTrue(err.single().contains("splice desktop on"))
+        assertTrue(err.single().contains("seatd is not installed"))
     }
 
     private class FakePeers : SessionPeerBridge {

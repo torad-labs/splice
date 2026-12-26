@@ -27,6 +27,9 @@ internal data class UnitDaemon(
  *  with a lambda; [SystemdUnitDaemon] asks the unit manager. */
 internal fun interface UnitDaemonReader {
     operator fun invoke(unit: String): UnitDaemon?
+
+    /** Read-only discovery for a launch that will not start, restart or stop a service. */
+    fun forExisting(config: Path): UnitDaemonReader = this
 }
 
 /** Whose the unit is, for one command that wants to act on it. */

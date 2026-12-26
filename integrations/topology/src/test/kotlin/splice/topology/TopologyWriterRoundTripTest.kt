@@ -223,4 +223,68 @@ class TopologyWriterRoundTripTest {
         assertEquals(2, names.size, "two writes, two backups: $names")
         names.forEach { assertTrue(it.startsWith("splice.toml.bak-20260918T120000Z-"), it) }
     }
+
+    /** What the writer makes of [broken], a file with a part that is off, once [change] is applied to what it
+     *  declares. */
+    private fun saved(broken: String, change: (Topology) -> Topology): TopologyWriteResult {
+        Files.writeString(file, broken)
+        return writer.edit(change(writer.read()))
+    }
+
+    @Test
+    fun `saving a setting while a bad line is in the file writes it and keeps the bad line as it is`() {
+        val broken = BASE.replace("summary = \"auto\"\n", "summary = \"auto\"\nshow_reasonng = \"x\" # mine\n")
+        val result = saved(broken) { it.copy(daemon = it.daemon.copy(effort = "low")) }
+        assertTrue(result is TopologyWriteResult.Written, "refused: $result")
+        assertEquals(broken.replace("\"high\"", "\"low\""), Files.readString(file))
+    }
+
+    @Test
+    fun `an edit that brings a finding of its own is refused, whatever is already off`() {
+        val broken = BASE.replace("summary = \"auto\"\n", "summary = \"auto\"\nshow_reasonng = \"x\"\n")
+        val clash = TopologyLoader.parse(BASE + head("ex2", 8801)).heads
+        val result = saved(broken) { it.copy(heads = clash) }
+        assertEquals(listOf("heads.ex2.port"), (result as TopologyWriteResult.Refused).findings.map { it.path })
+        assertEquals(broken, Files.readString(file))
+    }
+
+    @Test
+    fun `a provider added under the name of a broken one replaces its table, and one under another name keeps it`() {
+        val table = "\n[providers.work]\ndialect = \"openai-chat\"\nbase_url = 7\n"
+        val broken = BASE + table
+        val added = TopologyLoader.parse(BASE).providers.getValue("ex")
+        val replaced = saved(broken) { it.copy(providers = it.providers + ("work" to added)) }
+        assertEquals(broken, (replaced as TopologyWriteResult.Written).backup?.let(Files::readString))
+        val after = writer.read()
+        assertEquals(added, after.providers["work"])
+        assertTrue(after.off.isEmpty(), Files.readString(file))
+
+        val beside = saved(broken) { it.copy(providers = it.providers + ("work2" to added)) }
+        assertTrue(beside is TopologyWriteResult.Written, "refused: $beside")
+        assertTrue(table in Files.readString(file), "a part nobody named stays in the file")
+        assertEquals(listOf("providers.work"), writer.read().off.map { it.part })
+    }
+
+    @Test
+    fun `a setting whose value could not be read takes the new value it is given`() {
+        val broken = BASE.replace("summary = \"auto\"\n", "summary = \"auto\"\nmcp_share = \"false\"\n")
+        val result = saved(broken) { it.copy(daemon = it.daemon.copy(mcpShare = true)) }
+        assertTrue(result is TopologyWriteResult.Written, "refused: $result")
+        assertEquals(true, writer.read().daemon.mcpShare)
+        assertTrue(writer.read().off.isEmpty(), Files.readString(file))
+    }
+
+    @Test
+    fun `an unknown line is removed with a backup, and a line splice reads is not`() {
+        val unknown = BASE.replace("summary = \"auto\"\n", "summary = \"auto\"\nshow_reasonng = \"x\"\n")
+        Files.writeString(file, unknown)
+        val removed = writer.removeLines(writer.read().off)
+        assertEquals(BASE, Files.readString(file))
+        assertEquals(unknown, (removed as TopologyWriteResult.Written).backup?.let(Files::readString))
+
+        val used = BASE.replace("summary = \"auto\"\n", "summary = \"auto\"\nmcp_share = \"false\"\n")
+        Files.writeString(file, used)
+        assertTrue(writer.removeLines(writer.read().off) is TopologyWriteResult.Refused)
+        assertEquals(used, Files.readString(file))
+    }
 }

@@ -150,6 +150,61 @@ describe("the launch shim", () => {
     expect(code.filter((line) => /\bsystemctl\s+--user\s+(?:start|restart|stop)\b|\/api\/daemon\/shutdown/.test(line))).toEqual([]);
   });
 
+  test("a launch choice preserves arguments, lets the editor repair settings and never waits unattended", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "splice-choices-"));
+    workspaces.push(dir);
+    const edited = join(dir, "file to edit");
+    const editor = join(dir, "editor");
+    writeFileSync(editor, '#!/bin/sh\n[ -t 0 ] && touch "$1"\n', { mode: 0o755 });
+    const script = [
+      'SPLICE_LAUNCH_FUNCTIONS_ONLY=1',
+      '. "$SHIM"',
+      'read_key() { echo test; }',
+      'auth_config() { :; }',
+      'daemon_curl() {',
+      '  printf "%s\\n" "$@" >> "$CAPTURE"',
+      '  case "$*" in',
+      '    *claudeSettings=last*) echo "splice-launch 1"; echo end ;;',
+      '    *) if [ -e "$EDITED" ]; then echo "splice-launch 1"; echo end; else',
+      '       printf "splice-launch-error 1\\nE bad settings\\nF claudeSettings\\nO last\\tUse last\\nX %s\\tEdit\\nend\\n" "$EDITED"',
+      '       fi ;;',
+      '  esac',
+      '  echo SPLICE_HTTP_STATUS=200',
+      '}',
+      'request_launch "a b"',
+      'echo "$LAUNCH_RECIPE"',
+    ].join("\n");
+    async function ask(reply: string, quiet = false) {
+      const capture = join(dir, "args-" + reply + quiet);
+      let text = "", sent = false;
+      const proc = Bun.spawn(["sh", "-c", script], {
+        cwd: dir,
+        env: {
+          HOME: dir, SHIM: shipped, PATH: "/bin:/usr/bin", EDITOR: editor, EDITED: edited, CAPTURE: capture,
+          SPLICE_NONINTERACTIVE: quiet ? "1" : "0",
+        },
+        terminal: { data(terminal, bytes) {
+          text += Buffer.from(bytes).toString();
+          if (!sent && text.includes("q = cancel")) { sent = true; terminal.write(reply + "\n"); }
+        } },
+      });
+      const code = await proc.exited;
+      proc.terminal?.close();
+      return { code, sent, args: readFileSync(capture, "utf8") };
+    }
+    const skipped = await ask("1", true);
+    expect(skipped.code).toBe(4);
+    expect(skipped.sent).toBe(false);
+    const cancelled = await ask("q");
+    expect(cancelled.code).toBe(1);
+    const last = await ask("1");
+    expect(last.code).toBe(0);
+    expect(last.args).toContain("claudeSettings=last");
+    expect(last.args.match(/arg=a b/g)).toHaveLength(2);
+    expect((await ask("2")).code).toBe(0);
+    expect(existsSync(edited)).toBe(true);
+  });
+
   test("the shipped shim decodes splice-launch-error 1, escaped JSON errors, and blocks self-exec PATH loops", async () => {
     const dir = mkdtempSync(join(tmpdir(), "release-shim-errors-"));
     workspaces.push(dir);

@@ -15,8 +15,8 @@ import splice.auth.claude.NativeClaudeAuth
 import splice.auth.claude.NativeClaudeAuthRun
 import splice.auth.claude.NativeLoginHolders
 import splice.auth.claude.NativeSignIn
+import splice.client.wrap.WrapProfile
 import splice.client.wrap.WrapStateRead
-import splice.client.wrap.WrappedHead
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
@@ -65,7 +65,7 @@ internal class LocalClaudeSignIn(
             val held = NativeLoginHolders(ClaudeLoginLocations(paths).read(topology), profiles, log)
             val folders = ClaudeAccountFolders(paths.stateDir, profileRefresh = identities, held = held, log = log)
             val auth = NativeClaudeAuth(
-                wrapOverride ?: WrappedHead(home),
+                wrapOverride ?: WrapProfile(paths).head(),
                 mapOf("HOME" to home.toString()),
                 dispatcher,
                 start,

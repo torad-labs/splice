@@ -5,9 +5,8 @@
 
 package splice.setup.status
 
-import splice.client.wrap.WrappedHead
+import splice.client.wrap.WrapProfile
 import splice.core.GATEWAY_VERSION
-import splice.core.config.UserHome
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepthProbe
 import splice.core.terminal.TerminalOutput
@@ -30,6 +29,8 @@ import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
 import splice.diagnostics.probe.LocalRuntimeReach
 import splice.launch.install.InstallCommand
 import splice.storage.config.RunningJar
+import splice.storage.config.StatePaths
+import splice.topology.HeldBack
 import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths
 
@@ -54,7 +55,8 @@ internal class StatusCommand(
     private val modeLines = ModeLines()
 
     internal fun status(envReader: EnvReader) {
-        val topology = TopologyLoader.loadOrMaterialize(TopologyLoader.configPath(envReader))
+        val topology = TopologyLoader.loadForBoot(TopologyLoader.configPath(envReader)).topology
+        val paths = TopologyStatePaths(envReader).of(topology)
         val port = DaemonSettings(err).controlPort(envReader)
         val probe = healthProbe(port)
         val health = (probe as? HealthProbe.Up)?.view
@@ -66,18 +68,19 @@ internal class StatusCommand(
         // The daemon's state rides on the wordmark line rather than taking a labelled row of its own: it is one fact,
         // and a row per fact pushed the answer below the fold on a short terminal.
         out.line("  " + palette.paint(palette.strong, "splice $GATEWAY_VERSION") + "     " + daemon.line(palette))
+        health?.topology?.switchedOff?.forEach { out.line("  ! " + it.text()) }
         clientVersionWarning(health)?.let { out.line("  " + palette.paint(palette.strain, "! $it")) }
         out.line("")
         val lineup = if (health != null && daemon.up) {
             lineup(health, port, topology, envReader, palette)
         } else {
-            sayUnknown(daemon.unread(launchCommand(envReader)), palette)
+            sayUnknown(daemon.unread(launchCommand(paths)), palette)
             null
         }
         out.line("")
         val readiness = GatewayReadiness(topology, lineup)
         val next = if (readiness.state == GatewayState.MODELS) {
-            palette.paint(palette.live, start(lineup, launchCommand(envReader)))
+            palette.paint(palette.live, start(lineup, launchCommand(paths)))
         } else {
             palette.paint(palette.quiet, readiness.state.status)
         }
@@ -87,7 +90,6 @@ internal class StatusCommand(
         // The modes the door adds (modes/README.md), as the running daemon has them.
         if (daemon.up) modes(port, envReader)
         out.line("")
-        val paths = TopologyStatePaths(envReader).of(topology)
         // Paths sink below the table: they are reference, not the answer.
         out.line("  " + palette.paint(palette.quiet, "config   ${TopologyLoader.configPath(envReader)}"))
         out.line("  " + palette.paint(palette.quiet, "jar      ${jarLine()}"))
@@ -95,7 +97,7 @@ internal class StatusCommand(
         // are said where a person looks.
         val prices = PriceTableLine(
             paths.publishedRatesFile,
-            on = topology.daemon.refreshPrices != false,
+            on = HeldBack(topology).daemon().refreshPrices != false,
         )
         out.line("  " + palette.paint(palette.quiet, prices.line()))
         // The console is named here because nothing a person runs on a new install named it (Nov 11, 2026).
@@ -128,9 +130,10 @@ internal class StatusCommand(
         val quota = health.quota
         // V4-415: a local runtime is the operator's own process, so its silence is asked of it directly, at the
         // address its provider names.
+        val served = lineup.served.map { it.key }.toSet()
         val readings = StatusReadings(
             quota.refusedUntil,
-            localRuntimes.notAnswering(topology.providers, envReader),
+            localRuntimes.notAnswering(topology.providers.filterKeys { it in served }, envReader),
             quota.full,
             health.held,
             health.turns.refusing,
@@ -149,11 +152,11 @@ internal class StatusCommand(
         return if (desktop.isEmpty()) terminal else "$terminal; ${desktop.joinToString(", ")} in Claude Desktop"
     }
 
-    private fun launchCommand(envReader: EnvReader): String {
+    private fun launchCommand(paths: StatePaths): String {
         val quiet = TerminalOutput { }
         return when {
-            WrappedHead(UserHome.dir(envReader)).status().isWrapped -> CLAUDE_COMMAND
-            InstallCommand(quiet, quiet).runsShim(CLAUDE_SPLICE_COMMAND, envReader) -> CLAUDE_SPLICE_COMMAND
+            WrapProfile(paths).head().status().isWrapped -> CLAUDE_COMMAND
+            InstallCommand(quiet, quiet).runsShim(CLAUDE_SPLICE_COMMAND, paths.envReader) -> CLAUDE_SPLICE_COMMAND
             else -> "splice launch claude"
         }
     }

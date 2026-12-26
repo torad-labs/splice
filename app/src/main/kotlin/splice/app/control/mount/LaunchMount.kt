@@ -15,6 +15,7 @@ import splice.app.control.api.ControlAudit
 import splice.app.control.api.HeadResolver
 import splice.client.resume.TranscriptModelRewrite
 import splice.client.resume.originals.TranscriptOriginals
+import splice.core.topology.Topology
 import splice.core.util.LogSink
 import splice.http.JsonBody
 import splice.launch.recipe.DesktopMcpRoute
@@ -36,6 +37,7 @@ internal class LaunchMount(
     private val guard: ControlGuard,
     sessions: LaunchSessions,
     peerLaunch: LaunchService.PeerLaunch? = null,
+    private val topology: Topology? = null,
 ) {
     private val launchHeads = LaunchHeadAdapter.heads(heads, resolver)
     private val foregroundRoute = ForegroundHookRoute(launchHeads, sessions.activity)
@@ -81,8 +83,9 @@ internal class LaunchMount(
 
     private suspend fun launch(call: ApplicationCall) {
         val name = call.parameters["head"].orEmpty()
-        val retired = LaunchHeadAdapter.retired(name, stateDir) ?: return launchRoutes.launch(call)
-        launchRoutes.refuse(call, name, retired, HttpStatusCode.Conflict)
+        val reason = topology?.offReason(name) ?: LaunchHeadAdapter.retired(name, stateDir)
+        if (reason == null) return launchRoutes.launch(call)
+        launchRoutes.refuse(call, name, reason, HttpStatusCode.Conflict)
     }
 
     fun register(route: Route) {
@@ -98,6 +101,7 @@ internal class LaunchMount(
             }
         }
         route.get("/api/claude-head") { guard.guarded(call) { claudeHeadRoutes.status(call) } }
+        route.post("/api/claude-head/use") { guard.guarded(call) { claudeHeadRoutes.use(call) } }
         route.post("/api/claude-head/wrap") { guard.guarded(call) { claudeHeadRoutes.wrap(call) } }
         route.post("/api/claude-head/unwrap") { guard.guarded(call) { claudeHeadRoutes.unwrap(call) } }
     }

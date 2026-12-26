@@ -17,6 +17,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.app.control.ManagedHead
 import splice.app.control.SetupPorts
+import splice.app.control.api.ControlHealthReport
 import splice.app.daemon.ConfigPreflight
 import splice.app.daemon.Generations
 import splice.app.daemon.RETIRE_PREDECESSOR_PARAM
@@ -46,6 +47,7 @@ internal class LifecycleMount(
     private val guard: ControlGuard,
     private val heads: Map<String, ManagedHead>,
     log: LogSink,
+    health: ControlHealthReport,
 ) {
     /** Every route this daemon would stop: the heads and the gateway's provider routes, read per call. */
     private fun routes(): List<TurnRouteLifetime> =
@@ -69,7 +71,7 @@ internal class LifecycleMount(
     internal val restarts = DaemonRestarts(
         restart,
         ports.lifecycle.successor,
-        RestartConfigCheck { ConfigPreflight(EnvReader(System::getenv)).refusal() },
+        RestartConfigCheck { agreed -> ConfigPreflight(EnvReader(System::getenv)).restart(health.off(), agreed) },
     )
 
     // the drain cap the commands themselves stop with (HeadServerFactory builds every head on HeadPolicy's default)

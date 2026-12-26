@@ -90,12 +90,22 @@ class ListenerInventoryTest {
     }
 
     @Test
-    fun `a splice toml boot would refuse prints its findings and no inventory`(@TempDir root: Path) {
-        val (code, out, err) = run(root, demo.replace("provider = \"demo\"", "provider = \"missing\""))
+    fun `a broken head leaves the control socket and a healthy sibling`(@TempDir root: Path) {
+        val (code, out, err) = run(root, demo.replace("port = 3101", "port = -1"))
 
+        assertEquals(0, code)
+        assertTrue(err.contains("splice: off: heads.one"), err)
+        assertFalse(out.contains("head-one"), out)
+        assertTrue(out.contains("head-two"), out)
+        assertTrue(out.contains("control"), out)
+    }
+
+    @Test
+    fun `an unusable control port gives no inventory`(@TempDir root: Path) {
+        val (code, out, err) = run(root, "[daemon]\ncontrol_port = true")
         assertEquals(CONFIG_REFUSED_EXIT, code)
         assertEquals("", out)
-        assertTrue(err.contains("heads.one.provider"), err)
+        assertTrue(err.contains("daemon.control_port"), err)
     }
 
     @Test

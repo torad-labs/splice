@@ -394,6 +394,21 @@ installed_only() {
 }
 
 rollback() { splice upgrade --rollback </dev/null; }
+
+# The 0.7.3 jar has no client_scripts switch. Its checker must accept the trial before the candidate edits the file.
+rollback_with_new_setting() {
+  if [ "$FROM_VERSION" != 0.7.3 ]; then rollback; return; fi
+  local saved="$PRIVATE/before-set-aside.toml" refusal="$PRIVATE/rollback-refused" code=0
+  cp "$TOPOLOGY" "$saved" || return 1
+  sed '/^\[daemon\]$/a client_scripts = false' "$saved" > "$TOPOLOGY" || return 1
+  cp "$TOPOLOGY" "$PRIVATE/asked.toml" || return 1
+  rollback > "$refusal" 2>&1 || code=$?
+  [ "$code" -eq 4 ] && grep -q -- '--set-aside' "$refusal" && cmp -s "$PRIVATE/asked.toml" "$TOPOLOGY" ||
+    { echo "rollback needed an explicit set-aside with the file unchanged"; return 1; }
+  splice upgrade --rollback --set-aside </dev/null || return 1
+  grep -Fqx '# set aside for 0.7.3: client_scripts = false' "$TOPOLOGY" || return 1
+  cp "$saved" "$TOPOLOGY"
+}
 upgrade_http() {
   local before=0
   [ ! -f "$HTTP_LOG" ] || before=$(wc -l < "$HTTP_LOG")
@@ -429,7 +444,7 @@ need "B: the old CLI replaced its live daemon; candidate version, shim and all h
   "$CANDIDATE_VERSION" "$CANDIDATE_SHIM" "$CANDIDATE_JAR"
 need "CLI upgrade pointers and both archived jars are correct" links "$CANDIDATE_VERSION" "$FROM_VERSION"
 need "B: candidate still preserves the old config, credential and transcript bytes" unchanged
-need "CLI-upgraded candidate rolls back again" rollback
+need "CLI-upgraded candidate rolls back again" rollback_with_new_setting
 need "second rollback serves published baseline version and shim" handover "$FROM_VERSION" "$FROM_SHIM" "$FROM_JAR"
 rolled_back_kimi() {
   wrapper_at 2 || return 1

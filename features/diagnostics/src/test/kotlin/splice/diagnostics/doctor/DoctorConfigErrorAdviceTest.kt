@@ -23,6 +23,7 @@ private val TYPED_ERROR = """
     [heads.ex]
     provider = "ex"
     port = 8801
+    discovery_prefix = "claude-ex--"
     pinned_model = "m1"
 
     [heads.ex.overrides]
@@ -34,11 +35,26 @@ class DoctorConfigErrorAdviceTest {
     lateinit var tmp: Path
 
     @Test
-    fun `a type error reads the key, the line, the expected type and boot's own fix`() {
+    fun `a setting of the wrong type reads the key, the line, the expected type and the fix`() {
         val out = doctor(TYPED_ERROR)
-        assertTrue(out.contains("heads.ex.overrides.trace at line 16 expects quoted string"), out)
+        assertTrue(out.contains("heads.ex.overrides.trace is left out (line 17): expects quoted string"), out)
         assertTrue(out.contains("put the value in double quotes, as in trace = \"...\""), out)
+        assertTrue(out.contains("splice check-config --fix"), out)
         assertNoSourcePathOrDelete(out)
+    }
+
+    @Test
+    fun `a provider that is off is a red row of its own, and the command on it is not called a missing reference`() {
+        val out = doctor(TYPED_ERROR.replace("context_window = 128000", "context_window = \"128000\""))
+        assertTrue(out.contains("providers.ex is off (line 8)"), out)
+        assertTrue(out.contains("✗ providers.ex"), out)
+        assertFalse(out.contains("references missing provider"), out)
+    }
+
+    @Test
+    fun `a file with nothing wrong has no such row`() {
+        val out = doctor(TYPED_ERROR.replace("trace = true", "maxInflight = \"4\""))
+        assertFalse(out.contains("is left out (line") || out.contains("is off (line"), out)
     }
 
     @Test

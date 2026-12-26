@@ -50,7 +50,8 @@ private const val TIMEOUT_MS = 10_000L
 private const val POLL_MS = 25L
 private const val BUSY = "An upgrade is already running."
 private const val BAD_VERSION = "The version must be a release number like v0.4.1."
-private const val BAD_TYPES = "The version must be a release number like v0.4.1, and rollback true or false."
+private const val BAD_TYPES = "The version must be a release number like v0.4.1, and rollback true or false. " +
+    "with must be one of: set_aside, unchecked, leave_out_broken."
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class UpgradeRunRouteTest {
@@ -144,10 +145,33 @@ class UpgradeRunRouteTest {
         assertEquals(HttpStatusCode.Accepted, started.status, started.bodyAsText())
         val (dir, args) = launched.single()
         assertEquals(listOf("upgrade", "--rollback"), args)
+        Files.writeString(dir.resolve("output.log"), "splice upgrade: could not restart\n")
         Files.writeString(dir.resolve("exit"), "1\n")
         val failed = body(get("/api/upgrade/run"))["run"]!!.jsonObject
         assertEquals("failed", failed["state"]!!.jsonPrimitive.content)
+        assertEquals("could not restart", failed["said"]!!.jsonPrimitive.content)
+        assertEquals(JsonNull, failed["choice"])
         assertEquals(HttpStatusCode.Accepted, post("/api/upgrade", "{}").status, "an ended run holds nothing")
+    }
+
+    @Test
+    fun `the console can answer each question and keep the original rollback request`() = runBlocking {
+        for (choice in listOf("set_aside", "unchecked", "leave_out_broken")) {
+            val flag = "--" + choice.replace('_', '-')
+            assertEquals(HttpStatusCode.Accepted, post("/api/upgrade", """{"rollback":true}""").status)
+            val dir = launched.last().first
+            val said = "settings need an answer\nRun: splice upgrade --rollback $flag"
+            Files.writeString(dir.resolve("output.log"), "checked\nsplice upgrade: $said\n")
+            Files.writeString(dir.resolve("exit"), "4")
+            val failed = body(get("/api/upgrade/run")).getValue("run").jsonObject
+            assertEquals(choice, failed.getValue("choice").jsonPrimitive.content)
+            assertEquals(said, failed.getValue("said").jsonPrimitive.content)
+            assertTrue(failed.getValue("started_at_epoch_millis").jsonPrimitive.content.toLong() > 0)
+            val replied = post("/api/upgrade", """{"rollback":true,"with":"$choice"}""")
+            assertEquals(HttpStatusCode.Accepted, replied.status)
+            assertEquals(listOf("upgrade", "--rollback", flag), launched.last().second)
+            Files.writeString(launched.last().first.resolve("exit"), "0")
+        }
     }
 
     @Test
@@ -158,6 +182,7 @@ class UpgradeRunRouteTest {
             """{"to":"v01.2.3"}""" to (HttpStatusCode.BadRequest to BAD_VERSION),
             """{"to":"v1.2.3","rollback":true}""" to
                 (HttpStatusCode.BadRequest to "A rollback returns to the previous release, so it takes no version."),
+            """{"with":"wrong"}""" to (HttpStatusCode.BadRequest to BAD_TYPES),
             """{"to":5}""" to (HttpStatusCode.BadRequest to BAD_TYPES),
             """{"rollback":"yes"}""" to (HttpStatusCode.BadRequest to BAD_TYPES),
             "not json" to (HttpStatusCode.BadRequest to BAD_TYPES),

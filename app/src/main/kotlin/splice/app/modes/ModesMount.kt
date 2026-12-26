@@ -11,7 +11,6 @@ import io.ktor.server.request.path
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
-import io.ktor.server.routing.RoutingNode
 import io.ktor.server.routing.get
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
@@ -24,14 +23,12 @@ import splice.app.control.mount.ControlReplies
 import splice.app.control.mount.Door
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
-import splice.core.util.TopologyRefusal
 import splice.http.JsonReply
 import splice.modes.api.FoundMode
 import splice.modes.api.ModeKind
 import splice.modes.api.ModeStore
 import splice.modeshost.DaemonModes
 import splice.modeshost.FolderModes
-import splice.modeshost.ModeClaims
 import splice.modeshost.ModeHostServices
 import splice.modeshost.ModeRawRouteCall
 import splice.modeshost.ModeRouteCall
@@ -53,12 +50,10 @@ internal class ModesMount(private val ports: ModeMountPorts, private val guard: 
     }
 
     /** Every mode's own routes, under their exact paths, behind the same key, registered after every route of
-     *  splice's own, which they are checked against first: a path taken refuses the daemon, every claim at once. The
-     *  routing is built when the server starts, after ControlPlane assigned the modes. */
+     *  splice's own. A mode whose path is taken is not among them: ModeBoot left it out. The routing is built when the
+     *  server starts, after ControlPlane assigned the modes. */
     fun registerRoutes(route: Route) {
         val modes = ports.modes ?: return
-        val claims = (route as? RoutingNode)?.let { ModeClaims(it).findings(modes.catalog.modes) }.orEmpty()
-        if (claims.isNotEmpty()) throw TopologyRefusal(claims)
         // Keep Ktor's selectors (including parameterized visual feeds and pages) for permanent routes.
         val folder = modes.folder
         val host = ModeHostServices(ports.modLaunches) { ports.serverMode?.mode()?.nativeKeys }

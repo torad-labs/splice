@@ -315,6 +315,48 @@ class JsonStateReadsSafetyTest {
     }
 
     @Test
+    fun `a broken shared file cannot silently drop permissions or hooks`(@TempDir home: Path) {
+        seedGlobal(home)
+        val dir = home.resolve(".claude-head")
+        val input = home.resolve(".claude/settings.json")
+        val settings = dir.resolve("settings.json")
+        val agent = ClaudeConfigMaterializer(home)
+        val hook = """{"type":"command","command":"echo private-hook"}"""
+        input.writeText(
+            """{"permissions":{"deny":["Read(.env)"]},"hooks":{"Stop":[{"hooks":[$hook]}]}}""",
+        )
+        agent.materialize(spec(dir))
+        val saved = settings.readText()
+        assertTrue("private-hook" in saved && "Read(.env)" in saved)
+        input.writeText("{")
+        val state = dir.resolve(".claude.json").readText()
+        assertThrows(SettingsQuestion::class.java) { agent.materialize(spec(dir)) }
+        assertEquals(saved, settings.readText())
+        assertEquals(state, dir.resolve(".claude.json").readText())
+        val bypass = agent.materialize(spec(dir), broken = BrokenSettings.NONE)
+        assertTrue(bypass.warning.orEmpty().contains("without shared permissions"))
+        assertFalse("private-hook" in settings.readText())
+        agent.materialize(spec(dir), broken = BrokenSettings.LAST)
+        assertTrue("private-hook" in settings.readText() && "Read(.env)" in settings.readText())
+        Files.delete(input)
+        agent.materialize(spec(dir))
+        assertFalse("Read(.env)" in settings.readText())
+    }
+
+    @Test
+    fun `a first broken start writes no files without an explicit choice`(@TempDir home: Path) {
+        seedGlobal(home)
+        home.resolve(".claude/settings.json").writeText("{")
+        val dir = home.resolve(".claude-head")
+        val launcher = ClaudeConfigMaterializer(home)
+        val problem = assertThrows(SettingsQuestion::class.java) {
+            launcher.materialize(spec(dir), broken = BrokenSettings.LAST)
+        }
+        assertFalse(problem.hasLast)
+        assertFalse(Files.exists(dir))
+    }
+
+    @Test
     fun `an unreadable global claude json degrades loud, never silent`(@TempDir home: Path) {
         seedGlobal(home)
         val configDir = home.resolve(".claude-head")
@@ -322,7 +364,8 @@ class JsonStateReadsSafetyTest {
         Files.setPosixFilePermissions(home.resolve(".claude.json"), PosixFilePermissions.fromString("---------"))
         val log = mutableListOf<String>()
         try {
-            ClaudeConfigMaterializer(home, log = LogSink { log += it }).materialize(spec(configDir))
+            val result = ClaudeConfigMaterializer(home, log = LogSink { log += it }).materialize(spec(configDir))
+            assertTrue(result.warning.orEmpty().contains(".claude.json"))
         } finally {
             Files.setPosixFilePermissions(home.resolve(".claude.json"), PosixFilePermissions.fromString("rw-------"))
         }

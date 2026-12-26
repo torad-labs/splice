@@ -52,7 +52,7 @@ class SeatdPinnedLaunchTest(@param:TempDir private val home: Path) {
             val report = running.inputStream.bufferedReader()
             assertEquals("2.3.4:--program", report.readLine())
             boot("2.4.0")
-            assertEquals("claude:gemini-model", desktop()) // The old binary is still there but not selected.
+            assertEquals("2.3.4:--program", desktop()) // The old pipe stays in use until aftercare.
             assertEquals("claude:gemini-model", run(shim, "gemini-model"))
 
             companion("2.4.0") // Aftercare makes precisely the already-laid path executable.
@@ -107,7 +107,6 @@ class SeatdPinnedLaunchTest(@param:TempDir private val home: Path) {
                 assertTrue("ATOMIC_ACTIVATION_FAILED" in line, line)
                 assertTrue("The existing installation was not changed" in line, line)
                 assertTrue("directory-exchange library could not be loaded" in line, line)
-                assertTrue("splice setup --update" in line, line)
             }
             assertEquals(2, missing.size, missing.toString())
             for (line in missing) {

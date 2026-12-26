@@ -137,13 +137,12 @@ class WrappedHeadTest {
     }
 
     @Test
-    fun `wrap refuses when claude is already wrapped`(@TempDir home: Path) {
+    fun `wrap again succeeds when already wrapped`(@TempDir home: Path) {
         val rig = WrapRig(home)
         rig.linkCmdToReal()
         assertTrue(rig.head.wrap() is WrapResult.Ok)
         val second = rig.head.wrap()
-        assertTrue(second is WrapResult.Refused, "$second")
-        assertTrue((second as WrapResult.Refused).reason.contains("already wrapped"), second.reason)
+        assertTrue(second is WrapResult.Ok)
     }
 
     @Test
@@ -183,8 +182,7 @@ class WrappedHeadTest {
 
         assertTrue(rig.head.wrap() is WrapResult.Ok)
         val result = rig.head.unwrap()
-        assertTrue(result is UnwrapResult.Ok, "$result")
-        result as UnwrapResult.Ok
+        assertFalse(result.status.isWrapped)
         assertEquals("separate", result.status.mode)
 
         assertTrue(rig.cmd.isSymbolicLink())
@@ -200,7 +198,7 @@ class WrappedHeadTest {
         assertTrue(rig.head.wrap() is WrapResult.Ok)
         assertFalse(home.resolve(".claude").exists(), "no ~/.claude was made")
         assertFalse(home.resolve(".claude.json").exists(), "no ~/.claude.json was made")
-        assertTrue(rig.head.unwrap() is UnwrapResult.Ok)
+        assertFalse(rig.head.unwrap().status.isWrapped)
         assertFalse(home.resolve(".claude").exists())
     }
 
@@ -215,22 +213,22 @@ class WrappedHeadTest {
         vanilla.resolve("settings.json").writeText("""{"rewritten":"by the old wrap"}""")
         rig.stateStore.write(rig.stateStore.read().state!!.copy(settingsBackupPath = backup.toString()))
 
-        assertTrue(rig.head.unwrap() is UnwrapResult.Ok)
+        assertFalse(rig.head.unwrap().status.isWrapped)
         assertEquals("""{"before":"wrap"}""", vanilla.resolve("settings.json").readText())
         assertTrue(backup.exists(), "the legacy backup survives an interrupted unwrap and its retry")
         assertEquals("""{"before":"wrap"}""", backup.readText(), "the retained backup keeps its original contents")
     }
 
     @Test
-    fun `unwrap refuses when claude is not currently wrapped`(@TempDir home: Path) {
+    fun `unwrap preserves a command already running directly`(@TempDir home: Path) {
         val rig = WrapRig(home)
         rig.linkCmdToReal()
         val result = rig.head.unwrap()
-        assertTrue(result is UnwrapResult.Refused, "$result")
+        assertFalse(result.status.isWrapped)
     }
 
     @Test
-    fun `unwrap refuses honestly when the state file is missing, without touching the shim link`(
+    fun `unwrap recovers through the second record when the first is missing`(
         @TempDir home: Path,
     ) {
         val rig = WrapRig(home)
@@ -238,47 +236,43 @@ class WrappedHeadTest {
         assertTrue(rig.head.wrap() is WrapResult.Ok)
         Files.delete(home.resolve("state/claude-head-wrap.json"))
         val result = rig.head.unwrap()
-        assertTrue(result is UnwrapResult.Refused, "$result")
-        assertEquals("wrapped", rig.head.status().mode, "a refused unwrap must not have touched the live link")
+        assertFalse(result.status.isWrapped)
+        assertEquals(rig.realBinary, Files.readSymbolicLink(rig.cmd))
+        assertEquals(ReconcileResult.NotWrapped, rig.head.reconcile())
     }
 
     @Test
-    fun `an unusable state file under the shim refuses launch and unwrap, and never reads as unwrapped`(
-        @TempDir home: Path,
-    ) {
+    fun `missing or invalid state is repaired from claude-unwrapped`(@TempDir home: Path) {
         val rig = WrapRig(home)
         rig.linkCmdToReal()
         assertTrue(rig.head.wrap() is WrapResult.Ok)
-        val stateFile = home.resolve("state/claude-head-wrap.json")
-        listOf("[]", "not json {{{", "{}").forEach { body ->
-            stateFile.writeText(body)
-
-            assertEquals(null, rig.head.realBinaryPath(), "no binary can be named: $body")
-            val claude = rig.head.claude()
-            assertTrue(
-                claude is ClaudeToRun.Refused && claude.reason.contains(stateFile.toString()),
-                "the launch is refused, naming the file: $claude",
-            )
-            val unwrap = rig.head.unwrap()
-            assertTrue(unwrap is UnwrapResult.Refused && unwrap.reason.contains(stateFile.toString()), "$unwrap")
-            val reconcile = rig.head.reconcile()
-            val named = reconcile is ReconcileResult.Waiting && reconcile.reason.contains(stateFile.toString())
-            assertTrue(named, "$reconcile")
-            assertEquals("wrapped", rig.head.status().mode, "nothing touched the live link: $body")
+        val file = home.resolve("state/claude-head-wrap.json")
+        listOf(null, "[]", "not json {{{", "{}").forEach { body ->
+            if (body == null) Files.delete(file) else file.writeText(body)
+            val chosen = rig.head.claude() as ClaudeToRun.Wrapped
+            assertEquals(rig.realBinary.toString(), chosen.path)
+            assertEquals(chosen.path, rig.stateStore.read().state?.realBinaryPath)
         }
     }
 
     @Test
-    fun `a state file that is missing while the shim stands in refuses a launch too, since bare claude is the shim`(
-        @TempDir home: Path,
-    ) {
+    fun `two runnable installs need a choice and the launcher itself cannot be chosen`(@TempDir home: Path) {
         val rig = WrapRig(home)
         rig.linkCmdToReal()
-        assertTrue(rig.head.wrap() is WrapResult.Ok)
-        Files.delete(home.resolve("state/claude-head-wrap.json"))
-
-        val claude = rig.head.claude()
-        assertTrue(claude is ClaudeToRun.Refused && claude.reason.contains("is missing"), "$claude")
+        rig.head.wrap()
+        rig.stateStore.clear()
+        val one = Files.createDirectories(home.resolve("one"))
+        val two = Files.createDirectories(home.resolve("two"))
+        val first = Files.copy(rig.realBinary, one.resolve("claude"))
+        Files.copy(rig.realBinary, two.resolve("claude"))
+        val chosen = rig.head.claude(CallerPath("$one:$two:${rig.bin}")) as ClaudeToRun.Lost
+        assertEquals(first.toRealPath(), chosen.found.first().toRealPath())
+        assertFalse(rig.cmd in chosen.found)
+        assertTrue(rig.head.use(rig.shim) is WrapResult.Refused)
+        assertTrue(rig.head.use(home.resolve("gone")) is WrapResult.Refused)
+        assertTrue(rig.stateStore.read() is StoredWrap.Absent)
+        assertTrue(rig.head.use(first) is WrapResult.Ok)
+        assertEquals(first.toString(), rig.head.realBinaryPath())
     }
 
     @Test

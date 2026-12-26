@@ -45,14 +45,10 @@ internal class UpgradeSteadyStateTest : UpgradeRig() {
         assertEquals("9.9.9", link(home, "previous"))
     }
 
-    /** Pre-merge review, Oct 13: the doctor's verdict counts. Until then this test pinned the opposite, a red doctor
-     *  that left the new release active and the upgrade reported as done. */
     @Test
-    fun `a doctor that is red after the restart puts the previous release back and refuses the new one`(
-        @TempDir home: Path,
-    ) {
+    fun `a version that never answers is put back and refused`(@TempDir home: Path) {
         flatInstall(home)
-        postUpgradeDoctor = 1
+        offlineVersion = reportedVersion
         val base = release(home)
 
         val (ok, out) = captured { command(home, base).upgrade(listOf("--to", "v9.9.9", "--now")) }

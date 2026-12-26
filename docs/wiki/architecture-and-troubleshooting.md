@@ -52,7 +52,7 @@ flowchart LR
 | Modes | Built-in and installed modes run in the daemon: door hooks that see a request or a response, MCP-kind modes, and external JAR modes. See [Modes and extensions](modes-and-extensions.md). |
 | Mods host | Each TypeScript mod runs in its own Bun process that the daemon starts, watches and stops; a mod observes sessions and turns and cannot change them, and serves its own tools, `ui://` views and Sessions rows. |
 | MCP hub | Two native Linux x86-64 binaries, `splice-mcp-front` (on 127.0.0.1:3095, socket-activated by systemd) and `splice-mcp-holder`, run the sessions' MCP servers and share them between sessions. See [MCP hub and sync](mcp-hub-and-sync.md). |
-| seatd | A required open-source runtime that powers Claude Code in Claude Desktop's gateway mode, live model switching across providers, Gemini through Antigravity, and the named seats `splice launch claude` starts. `splice session` reads and controls those seats. See [The seatd runtime](getting-started.md#the-seatd-runtime). |
+| seatd | An optional open-source runtime for live model switching across providers, Gemini through Antigravity, and the named seats `splice launch claude` starts. `splice session` reads and controls those seats. See [The seatd runtime](getting-started.md#the-seatd-runtime). |
 | Peers | A peer host serves each named peer's inbox socket, record and webhook pusher, so any session or program can send and receive messages. See [Peers and harnesses](peers-and-harnesses.md). |
 | Team server | Admits teammates by key or sign-in, applies budgets and limits per person, and keeps the usage ledger. |
 
@@ -198,7 +198,8 @@ When a session's Claude Code is newer than the version this Splice release was t
 | --- | --- | --- |
 | Launch warns about a missing key; requests fail upstream though `echo $OPENROUTER_API_KEY` shows it | the daemon reads API-key env vars from **its own** environment; you exported the key after it started | store the key with `splice key set NAME` or `<command> login` (re-read per request, no restart), or `splice restart` from a shell that has it |
 | `splice restart` still does not see an exported key | a systemd user unit runs the daemon, so the unit's environment applies, not your shell's | use `~/.config/splice/keys.toml` (`splice key set`); `splice doctor` names this state |
-| Daemon refuses to boot | a config finding; boot fails closed and lists every finding at once | `splice check-config`, then `splice check-config --fix` |
+| Daemon refuses to boot | Unreadable file, unconfined syntax error, invalid control port, state folder or socket handoff | `splice check-config`, then `splice check-config --fix` |
+| A part is off | The daemon started without a broken provider, listener, mod or setting | Read `splice status` for the key and reason. Repair it and run `splice restart`. |
 | A `splice.toml` edit seems ignored | only the context windows, `[compaction]` and a few `[daemon]` keys are re-read live; every other key is read at boot | finish pending work, then `splice restart`; `splice doctor` reports the file stale until then |
 | A session stops working after `splice rotate-key` | sessions launched before the key helper hold the old turn key | `splice sessions relaunch`, repeated until it reports none left |
 | The header says `API Usage Billing` | Claude Code names only Anthropic's plans | nothing to fix: see [the billing word](getting-started.md#the-billing-word-in-claude-codes-header) |

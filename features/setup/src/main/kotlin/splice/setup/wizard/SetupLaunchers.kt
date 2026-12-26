@@ -11,8 +11,8 @@ import splice.core.util.SafeFailureText
 import splice.desktop.setup.AppLauncherInstall
 import splice.desktop.setup.SIDE_BY_SIDE_APP_NAME
 import splice.desktop.setup.SideBySideLaunchers
+import splice.launch.install.CommandLink
 import splice.launch.install.InstallCommand
-import splice.launch.install.SideBySideCliResult
 import splice.setup.capability.DesktopFacts
 import splice.terminal.MultiSelectOutcome
 import splice.terminal.SelectOption
@@ -109,11 +109,11 @@ internal class SetupLaunchers(
         val out = mutableListOf<String>()
         val err = mutableListOf<String>()
         val cmd = InstallCommand(TerminalOutput { out += it }, TerminalOutput { err += it })
-        when (val res = cmd.ensureSideBySideCli(env)) {
-            is SideBySideCliResult.Linked -> 0.also { frame.step("Installed CLI shortcut: $CLAUDE_SPLICE_COMMAND") }
-            SideBySideCliResult.Current -> 0
-            is SideBySideCliResult.SkippedForeign -> 1.also { frame.step("CLI shortcut skipped: ${res.reason}") }
-            is SideBySideCliResult.Failed -> 1.also { frame.step("CLI shortcut skipped: ${res.reason}") }
+        when (val res = cmd.linkShortcut(env)) {
+            is CommandLink.Linked -> 0.also { frame.step("Installed CLI shortcut: $CLAUDE_SPLICE_COMMAND") }
+            CommandLink.Current -> 0
+            is CommandLink.Taken -> 1.also { frame.step("CLI shortcut skipped: ${res.reason}") }
+            is CommandLink.Failed -> 1.also { frame.step("CLI shortcut skipped: ${res.reason}") }
         }
     } catch (failure: IOException) {
         frame.step("CLI shortcut skipped: ${SafeFailureText.render(failure)}")

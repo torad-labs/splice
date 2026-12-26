@@ -13,6 +13,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.ServerAddress
+import splice.core.topology.SwitchedOff
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
@@ -68,6 +69,7 @@ internal data class DaemonHealth(
     val launcher: String? = null,
     /** The only launcher that daemon hands over under; one an upgrade left under an older launcher never does. */
     val wantsLauncher: String? = launcher,
+    val switchedOff: List<SwitchedOff> = emptyList(),
 )
 
 internal data class RestartTarget(val version: String, val build: String? = null)
@@ -117,9 +119,6 @@ internal sealed class DaemonRestarted {
     /** The previously supervised installation could not be restored as it was. */
     data class RecoveryFailed(val reason: String) : DaemonRestarted()
 }
-
-// The CLI reports an unknown command with exit 2.
-private const val UNKNOWN_VERB = 2
 
 internal class UpgradeDaemon(
     private val output: TerminalOutput,
@@ -275,7 +274,7 @@ internal class UpgradeDaemon(
         }
         val last = seen?.version
         return when {
-            last == target.version && seen.ready -> DaemonRestarted.UnverifiedBuild
+            last == target.version && (seen.ready || target.build != null) -> DaemonRestarted.UnverifiedBuild
             last == target.version -> DaemonRestarted.NotReady
             last != null -> DaemonRestarted.StillOld(last)
             else -> DaemonRestarted.NotAnswering
@@ -301,28 +300,7 @@ internal class UpgradeDaemon(
         }
     }
 
-    /** Older jars report an unknown verb with exit 2. Only an unmarked legacy release can omit this step.
-     *  What the install said is passed on: aftercare finds seatd current by then and says nothing. */
-    fun requireSeatd(java: String, jar: Path): Upgraded<Unit> {
-        val result = process(listOf(java, "-jar", jar.toString(), "require-seatd"), false)
-        if (result.code == 0) {
-            result.stdout.lines().filter(String::isNotBlank).forEach(output::line)
-            return Upgraded.Ok(Unit)
-        }
-        if (result.code == UNKNOWN_VERB && legacyRuntime(jar)) return Upgraded.Ok(Unit)
-        return Upgraded.Refused("seatd is required. " + result.stdout.trim().ifBlank { "Run splice setup --update." })
-    }
-
-    private fun legacyRuntime(jar: Path): Boolean = try {
-        JarFile(jar.toFile()).use { it.getJarEntry("seatd-required") == null }
-    } catch (failure: IOException) {
-        HandledFailures.record("upgrade.read_runtime", failure)
-        false
-    }
-
-    /** The release's own doctor runs against the live jar. */
-    fun doctor(java: String, jar: Path): Boolean =
-        process(listOf(java, "-jar", jar.toString(), "doctor"), true).code == 0
+    fun health(): DaemonHealth? = status.health()
 
     /** The release's own aftercare (UpgradeAftercare), on the live jar: its lines are said when it ran; a jar that has
      *  no aftercare (an older release, after `--to` went back) answers with its usage and nothing is said. */

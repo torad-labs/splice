@@ -36,4 +36,5 @@ public data class LaunchCallerAmbient(
     val labels: List<String> = emptyList(),
     val modsOff: String? = null,
     val noHold: Boolean? = null,
+    val choices: LaunchAnswers = LaunchAnswers(),
 )

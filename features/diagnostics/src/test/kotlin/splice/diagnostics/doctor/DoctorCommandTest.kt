@@ -275,8 +275,8 @@ class DoctorCommandTest {
         bin.resolve("splice").toFile().setExecutable(true)
 
         val (_, out) = runDoctor(env(tmp, bin, share, mapOf("OPENROUTER_API_KEY" to "k")))
-        assertTrue(out.contains("not a splice-managed symlink"), out)
-        assertTrue(out.contains("move the foreign file aside, then: splice install --all"), out)
+        assertTrue(out.contains("not this install's launcher"), out)
+        assertTrue(out.contains("install --replace splice"), out)
     }
 
     @Test
@@ -465,9 +465,9 @@ class DoctorCommandTest {
         fakeBinaries(bin, "claude", "node", "curl", "bash")
         val (ok, out) = runDoctor(env(tmp, bin, share, hermetic(tmp, mapOf("OPENROUTER_API_KEY" to "k"))))
         assertTrue(!ok, "a duplicate port must be a doctor FAILURE:\n$out")
-        assertTrue(out.contains("port 4501 is claimed by"), out)
-        assertTrue(out.contains("openrouter") && out.contains("openrouter2"), out)
-        assertTrue(out.contains("change one head's port"), out)
+        assertTrue(out.contains("heads.openrouter2 is off"), out)
+        assertTrue(out.contains("port 4501 is shared by openrouter, openrouter2"), out)
+        assertTrue(out.contains("give each its own port"), out)
     }
 }
 
@@ -613,8 +613,9 @@ class DoctorTopologyLeakTest {
                 "SPLICE_CONTROL_PORT" to TestPorts.reserve().toString(),
             ),
         )
-        assertTrue(output.contains("does not parse"), output)
-        assertFalse(output.contains("sk-SENT-99"), "parse text must not quote config bytes: $output")
+        assertTrue(output.contains("providers.p is off (line 5)"), output)
+        assertFalse(output.contains("not set up yet"), output)
+        assertFalse(output.contains("sk-SENT-99"), "the reason must not quote config bytes: $output")
     }
 }
 

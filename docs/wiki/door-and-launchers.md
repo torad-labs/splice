@@ -15,7 +15,7 @@ splice runs as one JVM process, the daemon (`splice daemon`; `splice start` star
 | Share listener | `0.0.0.0:3097` | `[share]` (`enabled`, `port`), written by `splice share on` | The door only, to your LAN; see [Use one machine's door from another](#use-one-machines-door-from-another). |
 | Team server | the `listen` address | `[server]`; off without `listen` | A keyed door for other people; see [Team server mode](team-server-mode.md). |
 
-The control port, head ports, share port and server address share one port space: splice refuses to boot when two of them collide.
+The control port, head ports, share port and server address share one port space: a collision leaves the losing listener off, giving priority to the control port and then heads in file order.
 
 The **door** is one listener with one model list for every provider splice serves. A head is a listener per provider, each with its own Claude Code folder and command. With the door, Claude Code talks to one address, and the model id on each request decides the provider:
 
@@ -265,7 +265,7 @@ splice launch claude
 
 `splice setup` and `splice setup --update` can link the optional `claude-splice` shortcut. Both forms go straight to the gateway regardless of plain `claude`'s lane, passing remaining arguments to Claude Code. Without a profile they use your usual Claude folder without installing anything in it. Sign-in hooks ride the launch's `--settings` overlay; without splice's `commands/login.md` already present, the unprofiled side-by-side launch leaves Claude Code's own `/login` available. Use `splice login` or `splice console` for splice's logins. For the graphical app, use [Claude (Splice)](claude-desktop.md).
 
-The installed `splice` command is a link to the launch shim, which hands every `splice ...` command to splice's CLI program. `splice launch claude [args...]` therefore goes to the CLI's seat launcher: it reads the options below, and every word it does not know goes to Claude Code. The launcher checks for `seatd` and starts a seat by default. If the runtime is missing, the command exits 1. Run `splice setup --update` to repair it. The optional `claude-splice [args...]` command skips the CLI program: the shim starts Claude Code on the door itself, with no seat and no availability check, and every argument except one `--profile <name>` goes to Claude Code. `splice launch` alone prints the usage and exits 2.
+The installed `splice` command is a link to the launch shim, which hands every `splice ...` command to splice's CLI program. `splice launch claude [args...]` therefore goes to the CLI's seat launcher: it reads the options below, and every word it does not know goes to Claude Code. The launcher checks for `seatd` and starts a seat by default. Without it, plain launches run directly; inside tmux the console can still drive the pane. Seat options need `splice setup --update`. The optional `claude-splice [args...]` command skips the CLI program: the shim starts Claude Code on the door itself, with no seat and no availability check, and every argument except one `--profile <name>` goes to Claude Code. `splice launch` alone prints the usage and exits 2.
 
 ### Seat and availability options
 
@@ -384,7 +384,7 @@ The address is read as `splice remote add` reads one. splice first asks that mac
 
 Claude Desktop accepts a plain-http gateway only on loopback, so Claude (Splice) points at this machine's relay, `http://127.0.0.1:<control_port>/remote-door`. The relay checks Desktop's key as the door does, then sends each request on to the other machine's door with the bearer `splice-lan`, so the desktop key never leaves this machine. Code-tab launches on the relay get the key too, and nothing that names the other machine does. The other door's models are written into the profile when you run `on`. Discovery stays on, so Desktop follows that door at each launch. `<state>/desktop.json` records the door as `remote_door`, and `splice desktop`, `splice desktop --json` and `splice doctor` name the machine. `splice desktop off` forgets it. See [door-network, decision 6](../specs/door-network.md#6-claude-splice-on-another-machines-door-desktop-remote-door).
 
-The first sharing build (October 22–24) wrote imported commands as local heads. Splice refuses to boot with these entries and names each one. Use `splice remote add` with the serving machine's door address to replace an old head with a remote door entry of the same name and remove its old key from `keys.toml`. If you imported more than one name, repeat with `--as <command>` for each name.
+The first sharing build (October 22–24) wrote imported commands as local heads. Splice switches off these entries and names each one. Use `splice remote add` with the serving machine's door address to replace an old head with a remote door entry of the same name and remove its old key from `keys.toml`. If you imported more than one name, repeat with `--as <command>` for each name.
 
 ## What the launcher does
 

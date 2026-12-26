@@ -21,12 +21,8 @@ internal object TomlStructurePreflight {
         Regex("(?m)^[ \\t]*((?:[A-Za-z0-9_-]+|\\?[ ]*)(?:[ \\t]*\\.[ \\t]*(?:[A-Za-z0-9_-]+|\\?[ ]*))*)[ \\t]*=")
     private val TABLE_HEADER = Regex("(?m)^[ \\t]*\\[")
 
-    fun check(text: String) {
-        failures(text).firstOrNull()?.let { throw it }
-    }
-
-    /** EVERY structural problem in [text], in the order [check] reports the first of them. Each carries the
-     *  table and line it concerns and never a value, so a refusal can list them all at once. */
+    /** EVERY structural problem in [text], in file order within each guard. Each carries the table
+     *  and line it concerns and never a value, so they can all be listed at once. */
     fun failures(text: String): List<IllegalArgumentException> {
         val structure = TomlStructureMasker(text).mask()
         return inlineModelArrayFailures(structure) + duplicateKeyFailures(text, structure) +
@@ -75,11 +71,12 @@ internal object TomlStructurePreflight {
             }
             val written = KEY_ASSIGNMENT.findAll(section).map { assignment ->
                 val key = requireNotNull(assignment.groups[1]).range
-                unquoted(text.substring(sectionStart + key.first, sectionStart + assignment.range.last).trim())
+                val start = sectionStart + key.first
+                unquoted(text.substring(start, sectionStart + assignment.range.last).trim()) to start
             }
-            for (key in written.groupingBy { it }.eachCount().filterValues { it > 1 }.keys) {
+            for ((key, places) in written.groupBy({ it.first }, { it.second }).filterValues { it.size > 1 }) {
                 found += TopologyStructureFailure(
-                    "duplicate key $key in ${tableName(header)} (line ${lineOf(structure, sectionStart)}): " +
+                    "duplicate key $key in ${tableName(header)} (line ${lineOf(structure, places.last())}): " +
                         "TOML forbids writing a key twice in one table and ktoml silently keeps or merges them; " +
                         "keep exactly one $key line",
                 )

@@ -102,8 +102,9 @@ public class SupervisedStart internal constructor(
         port: Int? = null,
         stateDir: Path? = null,
         wrapper: Boolean = false,
+        existingOnly: Path? = null,
     ): ColdStartRoute {
-        val candidate = candidate(unit, stateDir)
+        val candidate = candidate(unit, stateDir, existingOnly)
         val selector = separateSelector(candidate.owner)
         if (selector != null) return isolated(candidate, selector, port)
         if (!systemctl.knows(unit)) return ColdStartRoute.Raw("no user manager serving $unit")
@@ -144,9 +145,14 @@ public class SupervisedStart internal constructor(
         }
     }
 
-    private fun candidate(unit: String, stateDir: Path? = null): ColdStartRoute.Unit {
+    private fun candidate(
+        unit: String,
+        stateDir: Path? = null,
+        existingOnly: Path? = null,
+    ): ColdStartRoute.Unit {
         val owner = unitDaemon?.let {
-            UnitOwner(unit, it, envReader, stateDir ?: TopologyStatePaths(envReader).current().stateDir)
+            val reader = existingOnly?.let(it::forExisting) ?: it
+            UnitOwner(unit, reader, envReader, stateDir ?: TopologyStatePaths(envReader).current().stateDir)
         }
         return ColdStartRoute.Unit(unit, owner)
     }

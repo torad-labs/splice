@@ -73,7 +73,8 @@ public class TerminalDoor(
     /** `splice launch claude --profile <name>`: [side], the side-by-side launch as the route extended it, over the
      *  profile's folder, rebuilt first from the Claude folder [inheritedConfigDir] names when it is the person's. */
     override suspend fun launchProfile(name: String, side: DoorLaunchSpec, inheritedConfigDir: String?): ProfileLaunch =
-        profiles.launch(name, side, inheritedConfigDir)
+        topology.switchedOff("launch.profiles.$name")?.let { ProfileLaunch.Refused(it.text()) }
+            ?: profiles.launch(name, side, inheritedConfigDir)
 
     /** A launch of `[door.commands.<name>]` on the door; null for a name splice.toml gives no door command, and before
      *  [open]. */

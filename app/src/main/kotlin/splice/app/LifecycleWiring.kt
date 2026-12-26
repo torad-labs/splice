@@ -19,9 +19,9 @@ import splice.diagnostics.probe.LocalRowBootFindings
 import splice.launch.install.InstallLayout
 import splice.lifecycle.prices.PriceRefresh
 import splice.lifecycle.prices.PriceRefreshSettings
-import splice.lifecycle.restart.ConfigRepair
 import splice.lifecycle.restart.RestartChecks
 import splice.lifecycle.restart.RestartCommand
+import splice.lifecycle.restart.RestartResult
 import splice.lifecycle.start.DaemonColdStart
 import splice.lifecycle.start.LaunchTargets
 import splice.lifecycle.units.UpgradeUnits
@@ -60,10 +60,17 @@ internal object LifecycleWiring {
     fun restart(
         expectedVersion: String = GATEWAY_VERSION,
         waitForCompactions: Boolean = true,
+        target: RestartTarget = RestartTarget.CURRENT_BUILD,
+    ): Boolean = restartResult(expectedVersion, waitForCompactions, target) == RestartResult.DONE
+
+    fun restartResult(
+        expectedVersion: String = GATEWAY_VERSION,
+        waitForCompactions: Boolean = true,
+        target: RestartTarget = RestartTarget.CURRENT_BUILD,
         now: Boolean = false,
         waitAll: Boolean = false,
-        target: RestartTarget = RestartTarget.CURRENT_BUILD,
-    ): Boolean {
+        leaveOutBroken: Boolean = false,
+    ): RestartResult {
         val env = EnvReader(System::getenv)
         val (launchJar, checks) = when (target) {
             RestartTarget.CURRENT_BUILD -> jar to BootRead(env).restartChecks()
@@ -77,11 +84,18 @@ internal object LifecycleWiring {
             errors,
             env,
             launchJar,
-            repair = ConfigRepair { ConfigFixOffer().offer() },
+            repair = ConfigFixOffer(),
             checks = checks,
         )
         val sockets = InstallWiring.listenerSockets(env)
-        return command.restart(expectedVersion, waitForCompactions, sockets, now = now, waitAll = waitAll)
+        return command.restart(
+            expectedVersion,
+            waitForCompactions,
+            sockets,
+            now = now,
+            waitAll = waitAll,
+            leaveOutBroken = leaveOutBroken || target == RestartTarget.UPGRADE,
+        )
     }
 
     internal enum class RestartTarget { CURRENT_BUILD, UPGRADE }

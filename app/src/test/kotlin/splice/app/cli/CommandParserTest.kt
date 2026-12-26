@@ -122,6 +122,9 @@ class CommandParserTest {
     @Test
     fun `the words a verb names still parse`() {
         assertEquals(Command.Restart(now = false), parser.parse(arrayOf("restart")))
+        val agreed = Command.Restart(wait = true, leaveOutBroken = true)
+        assertEquals(agreed, parser.parse(arrayOf("restart", "--wait", "--leave-out-broken")))
+        assertNull(parser.parse(arrayOf("restart", "--leave-out-broken", "--leave-out-broken")))
         assertEquals(Command.Restart(now = true), parser.parse(arrayOf("restart", "--now")))
         assertEquals(Command.Install, parser.parse(arrayOf("install")))
         assertEquals(Command.Uninstall, parser.parse(arrayOf("uninstall")))

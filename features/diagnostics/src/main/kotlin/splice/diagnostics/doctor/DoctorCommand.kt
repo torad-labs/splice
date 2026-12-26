@@ -11,6 +11,7 @@ package splice.diagnostics.doctor
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepthProbe
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
@@ -261,7 +262,7 @@ public class DoctorCommand(
             TOOLS_SECTION to guarded { tools.checks(topology, envReader) },
             "configuration" to guarded {
                 config.configurationChecks(topo, configPath, live, runningTrace, unmapped) +
-                    lane.checks(topology, envReader)
+                    stillOff(snapshot, topology) + lane.checks(topology, envReader)
             },
             CHECK_DAEMON to guarded { daemon.daemonChecks(snapshot, envReader, topology, configPath) },
             "auth" to authChecks,
@@ -309,11 +310,18 @@ public class DoctorCommand(
             listOf(DoctorCheck("doctor", CheckStatus.FAIL, "check crashed: ${SafeFailureText.render(e)}"))
         }
 
+    /** A correction on disk has not brought this part back in the running daemon. */
+    private fun stillOff(snapshot: DaemonSnapshot, topology: Topology?): List<DoctorCheck> =
+        snapshot.health?.topology?.switchedOff.orEmpty().filter { topology?.switchedOff(it.part) == null }.map {
+            val status = if (it.setting) CheckStatus.WARN else CheckStatus.FAIL
+            DoctorCheck(it.part, status, "At startup: " + it.text(), "splice restart", fixKind = FixKind.COMMAND)
+        }
+
     // DR-69: doctor's contract is exact diagnosis — only proven absence is Absent; an
     // unreadable (or dangling-linked) splice.toml is a PRESENT config with an access problem
     // and reports Broken, so the auth checks are not silently skipped as first-run.
     private fun loadTopology(configPath: Path): DoctorTopology = Cancellables
-        .runCatchingCancellable { DoctorTopology.Parsed(TopologyLoader.read(configPath)) }
+        .runCatchingCancellable { DoctorTopology.Parsed(TopologyLoader.inspect(configPath).topology) }
         .getOrElse { e ->
             val genuinelyAbsent = e is java.nio.file.NoSuchFileException &&
                 !Files.exists(configPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)

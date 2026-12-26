@@ -4,6 +4,7 @@ package splice.lifecycle.restart
 
 import splice.core.listen.IpLiterals
 import splice.core.listen.ListenerNames
+import splice.core.terminal.ANSWER_NEEDED_EXIT
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
@@ -21,6 +22,18 @@ import java.nio.file.Path
  *  wires the real session, which lives there with the terminal. */
 public fun interface ConfigRepair {
     public fun offer(): Boolean
+
+    public fun beforeRestart(): RestartChoice = RestartChoice.NEEDS_ANSWER
+}
+
+/** How a person answered a restart that would switch something off. */
+public enum class RestartChoice { FIX, GO, STAY, NEEDS_ANSWER }
+
+/** The outcome of the verb, including the script's distinct exit when it needs an answer. */
+public enum class RestartResult(public val exit: Int) {
+    DONE(0),
+    FAILED(1),
+    NEEDS_ANSWER(ANSWER_NEEDED_EXIT),
 }
 
 /** The successor's boot checks, shared by the first read and a re-read after repair. */

@@ -162,6 +162,9 @@ public data class DesktopLineup(
 
     /** The declared provider and model [selector] names (its prefix, or Desktop's spelling of it), whether or not that
      *  provider is signed in or lists the model now; null when it names none of splice.toml's providers. */
+    public fun offReason(selector: String?): String? =
+        selector?.let(::named)?.let { aliases.off[it.provider]?.text() }
+
     public fun named(selector: String): AliasedSelector? =
         aliases.of(selector) ?: discovery.selectorOf(selector)?.let(aliases::of)
 

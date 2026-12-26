@@ -26,7 +26,7 @@ public class TopologyStructureFailure(detail: String) : IllegalArgumentException
 public class TopologyRefusal(public val findings: List<splice.core.topology.TopologyFinding>) :
     IllegalArgumentException(
         (if (findings.all { it.inFile }) "splice.toml has" else "splice's settings have") +
-            " ${findings.size} problem(s); splice will not start until all are fixed:" +
+            " ${findings.size} problem(s); splice cannot start on this file. Run `splice check-config --fix`:" +
             findings.joinToString("") { "\n  - ${it.text()}" },
     ) {
     init {

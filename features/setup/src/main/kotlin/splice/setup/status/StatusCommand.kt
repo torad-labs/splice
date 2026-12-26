@@ -67,6 +67,7 @@ internal class StatusCommand(
         // The daemon's state rides on the wordmark line rather than taking a labelled row of its own: it is one fact,
         // and a row per fact pushed the answer below the fold on a short terminal.
         out.line("  " + palette.paint(palette.strong, "splice $GATEWAY_VERSION") + "     " + daemon.line(palette))
+        health?.topology?.switchedOff?.forEach { out.line("  ! " + it.text()) }
         clientVersionWarning(health)?.let { out.line("  " + palette.paint(palette.strain, "! $it")) }
         out.line("")
         val lineup = if (health != null && daemon.up) {

@@ -293,10 +293,17 @@ public sealed class Command {
 
     /** `splice restart [--wait] [--now]`: hands over at once under the unit (waiting only for compactions on
      *  commands that stop whole), or waits for all compactions with [wait] or off the unit; [now] skips the wait. */
-    public data class Restart(val now: Boolean = false, val wait: Boolean = false) : Command() {
-        override suspend fun run(): Int = outcomeExitCode(
-            LifecycleWiring.restart(waitForCompactions = !now, now = now, waitAll = wait),
-        )
+    public data class Restart(
+        val now: Boolean = false,
+        val wait: Boolean = false,
+        val leaveOutBroken: Boolean = false,
+    ) : Command() {
+        override suspend fun run(): Int = LifecycleWiring.restartResult(
+            waitForCompactions = !now,
+            now = now,
+            waitAll = wait,
+            leaveOutBroken = leaveOutBroken,
+        ).exit
     }
     public data class Key(val args: List<String>) : Command() {
         override suspend fun run(): Int = outcomeExitCode(machineVerbs.key(args))

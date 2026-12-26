@@ -41,6 +41,7 @@ import splice.core.model.LiveWindows
 import splice.core.model.ModelCatalog
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
+import splice.core.topology.SwitchedOff
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
@@ -100,6 +101,7 @@ internal class TopologyWindows(
     private val scope: CoroutineScope = LifecycleScope(ProcessDispatchers().background()),
     private val snapshot: TopologySnapshot? = path?.let { TopologySnapshot(it) },
     private val compaction: CompactionInstructions? = null,
+    private val bootOff: List<SwitchedOff> = boot.off,
 ) : RunningTopology {
 
     /** What one head booted with, or with [served] set, the gateway's build of a provider. */
@@ -167,6 +169,14 @@ internal class TopologyWindows(
         val key = servedAs ?: ctx.key
         heads[key] = Head(ctx.catalog, legacyKnobsGovern, ctx.providerCfg.isLocal, ctx.takeIf { servedAs != null })
         return LiveRosterCatalog(ctx, LiveWindows { current(key) }).attached()
+    }
+
+    @Volatile
+    private var currentOff = bootOff
+
+    override fun off(): List<SwitchedOff> {
+        refresh()
+        return currentOff
     }
 
     override fun digest(): String {
@@ -240,6 +250,7 @@ internal class TopologyWindows(
             }
             return
         }
+        currentOff = bootOff.filterNot { it.inert } + declared.off.filter { it.inert }
         share = HeldBack(declared).daemon().mcpShare
         val broken = declared.switchedOff("compaction")
         broken?.let { log("[topology] [compaction] unchanged: ${it.reason}\n") }

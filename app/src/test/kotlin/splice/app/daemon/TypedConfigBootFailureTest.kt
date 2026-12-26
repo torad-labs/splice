@@ -88,7 +88,7 @@ class TypedConfigBootFailureTest {
     }
 
     private fun assertOneSentence(shown: String, where: String) {
-        assertTrue(shown.contains("problem(s); splice will not start until all are fixed"), "$where: the list: $shown")
+        assertTrue(shown.contains("problem(s); splice cannot start on this file"), "$where: the list: $shown")
         assertFalse(shown.contains("UNCAUGHT"), "$where: a refusal is not an uncaught crash: $shown")
         assertFalse(shown.contains(FRAME), "$where: no stack frame: $shown")
         assertFalse(shown.contains(PLANTED), "$where: the operator's value never appears: $shown")

@@ -64,6 +64,7 @@ internal class ControlHealth(
         return ControlHealthReport(
             readiness = HeadReadiness(heads, failedHeads, headCount, TurnPathStalled { probes.stalledKeys() }),
             signals = signals,
+            running = running,
             topologyDigest = TopologyDigest { running?.digest() ?: topology.digest },
             topologyStale = running?.let { TopologyStale(it::stale) }
                 ?: TopologyStaleness.probe(topology.path, topology.digest),

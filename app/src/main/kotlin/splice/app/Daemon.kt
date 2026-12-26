@@ -193,6 +193,7 @@ public class Daemon internal constructor(
         },
         log,
         snapshot = snapshot,
+        bootOff = topology.off,
         compaction = compactionInstructions,
     )
 
@@ -296,6 +297,7 @@ public class Daemon internal constructor(
             overrides = DesktopPolicyOverrides(statePaths.desktopPolicyOverridesFile),
             log = log,
         ),
+        running = topologyWindows,
         turnKey = TurnKey(mgmtKey),
         sessionSpeeds = controlPlane.providerAssembly.sessionSpeeds,
         background = controlPlane.probeScope,

@@ -111,7 +111,11 @@ public class TopologyWriter(
             TopologyFinding(it.part, "is a setting splice reads; change it in $TOPOLOGY_FILE", it.line)
         }
         if (used.isNotEmpty()) return TopologyWriteResult.Refused(used)
-        return patched(TomlTextPatch { text -> ConfigParts(text).removed(parts.map { it.part }) })
+        val existing = Files.readString(path)
+        val current = parse(existing).off
+        if (!current.containsAll(parts)) return refused(CHANGED_SINCE_READ)
+        val changed = ConfigParts(existing).removed(parts.map { it.part })
+        return land(existing, changed, tree(parse(existing)))
     }
 
     /** splice.toml as [patch] makes it from the file as it is now, under the same lock and backup as [write]: a table

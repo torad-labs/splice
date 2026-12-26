@@ -48,6 +48,7 @@ internal class GatewaySnapshot {
             put("control_port", effective.controlPort)
             put("total_discovered_models", totalDiscovered)
             put("total_served_models", totalServed)
+            put("switched_off", JsonArray(daemon.off().map { it.json() }))
             put("terminal", terminalJson(opened, lineup, catalog))
             put("desktop", desktopJson(daemon, opened, lineup, catalog))
             put("defaults", defaultsJson(config))

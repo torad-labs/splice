@@ -27,6 +27,7 @@ import splice.auth.claude.ClaudeLoginLocation
 import splice.core.harness.HarnessCatalog
 import splice.core.topology.RemoteConfig
 import splice.core.topology.ShareConfig
+import splice.core.topology.SwitchedOff
 import splice.models.roster.DeclaredHeads
 import splice.topology.TopologySnapshot
 import java.nio.file.Path
@@ -83,4 +84,6 @@ internal interface RunningTopology {
     fun digest(): String
 
     fun stale(): Boolean
+
+    fun off(): List<SwitchedOff> = emptyList()
 }

@@ -138,7 +138,7 @@ internal class ControlServer(
         ports,
         LogFileSource(config.statePaths.logsDir.resolve("daemon.log")),
     )
-    private val lifecycle = LifecycleMount(shutdownDaemon, ports, guard, heads, log)
+    private val lifecycle = LifecycleMount(shutdownDaemon, ports, guard, heads, log, readings.health)
 
     // V4-220 item 3: the add's save restarts through lifecycle's own restarts, never a second path.
     private val add = AddMount(ports, guard, lifecycle.restarts, shutdownDaemon, log)
@@ -217,6 +217,7 @@ internal class ControlServer(
         log,
         guard,
         launchSessions,
+        topology = ports.desktop?.topology,
         peerLaunch = peers?.let { mount -> LaunchService.PeerLaunch(mount::launched) },
     )
 

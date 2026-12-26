@@ -1,5 +1,8 @@
 package splice.core.topology
 
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.nio.file.Path
 
 /** One reason a write was refused: the dotted path of the key it concerns and what is wrong. A boot finding can also
@@ -66,6 +69,15 @@ public data class SwitchedOff(
     public fun because(): String = reason + at("splice.toml line")
 
     private fun at(word: String): String = line?.let { " ($word $it)" }.orEmpty()
+
+    /** Only diagnostic fields, never the contents of the setting. */
+    public fun json(): JsonObject = buildJsonObject {
+        put("part", part)
+        put("line", line)
+        put("reason", reason)
+        put("setting", setting)
+        put("inert", inert)
+    }
 
     /** This part with what [other] says about it too. */
     public fun and(other: SwitchedOff): SwitchedOff = if (other.reason in reason) {

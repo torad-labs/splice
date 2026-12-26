@@ -8,6 +8,7 @@
 package splice.desktop.catalog
 
 import splice.core.topology.HeadConfig
+import splice.core.topology.SwitchedOff
 import splice.core.topology.gateway.GatewaySelectorPrefixes
 
 /** An old or current selector read as the provider and the provider's own model id it names. */
@@ -22,8 +23,9 @@ public class SelectorAliases(
     providers: Collection<String>,
     explicit: Map<String, String> = emptyMap(),
     heads: Collection<HeadConfig> = emptyList(),
+    public val off: Map<String, SwitchedOff> = emptyMap(),
 ) {
-    private val declared: Set<String> = providers.toSet()
+    private val declared: Set<String> = providers.toSet() + off.keys
 
     // The longest prefix first, so one that begins another (`claude-x--` and `claude-x-mini--`) is never taken for it.
     private val prefixes: List<Pair<String, String>> = (

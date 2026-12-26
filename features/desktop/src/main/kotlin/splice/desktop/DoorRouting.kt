@@ -156,6 +156,7 @@ internal class DoorRouting {
     /** [tier] in a session that named no selector: the default's provider's model for [tier] when its `model_slots`
      *  names one, else the default model; the first provider's model for [tier] when the default is out of the door. */
     private fun defaulted(lineup: DesktopLineup, tier: String, default: String?): DoorRoute? {
+        if (lineup.offReason(default) != null) return null
         val chosen = default?.let(lineup::findAny)
         val provider = chosen?.first ?: lineup.providers.firstOrNull() ?: return null
         val upstream = lineup.modelForTier(provider, tier, fallback = chosen?.second?.upstream) ?: return null

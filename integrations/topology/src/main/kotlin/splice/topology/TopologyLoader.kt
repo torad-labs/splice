@@ -110,7 +110,16 @@ historyRetentionDays = "$HISTORY_DEFAULT_DAYS"
         runtimes: LocalRowFindings = LocalRowFindings { emptyList() },
         beside: BootSettings = BootSettings(),
     ): LoadedTopology {
-        val bytes = readOrMaterialize(path, ExclusiveStarterWrite)
+        return inspect(path, readOrMaterialize(path, ExclusiveStarterWrite), runtimes, beside)
+    }
+
+    /** As at boot, but without creating a starter, for doctor, preflight and the desktop harness. */
+    public fun inspect(
+        path: Path,
+        bytes: ByteArray = Files.readAllBytes(path),
+        runtimes: LocalRowFindings = LocalRowFindings { emptyList() },
+        beside: BootSettings = BootSettings(),
+    ): LoadedTopology {
         val dir = path.toAbsolutePath().parent ?: path
         return when (val read = StartConfig(dir, runtimes, beside).read(bytes.toString(Charsets.UTF_8))) {
             is StartRead.Serves -> LoadedTopology(read.topology, sha256Hex(bytes), read.warnings, read.declared)

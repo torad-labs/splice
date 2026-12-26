@@ -8,7 +8,13 @@ import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.TopologyRefusal
+import splice.lifecycle.restart.ConfigRepair
+import splice.lifecycle.restart.RestartChoice
 import splice.storage.process.ProcessRunner
+import splice.terminal.Choice
+import splice.terminal.ChoicePrompt
+import splice.terminal.ConsolePresence
+import splice.terminal.LineReader
 import splice.topology.ConfigFindings
 import splice.topology.ConfigRead
 import splice.topology.TopologyBackup
@@ -19,12 +25,12 @@ import java.nio.file.Path
 
 internal class ConfigFixOffer(
     private val env: EnvReader = EnvReader(System::getenv),
-    private val interactive: Boolean = System.console() != null,
+    private val interactive: Boolean = System.console() != null && env("SPLICE_NONINTERACTIVE") != "1",
     private val prompter: FixPrompter = TerminalFixPrompter(env),
     private val backups: Path = TopologyStatePaths(env).current().configBackupsDir,
     /** Where the offer and its session speak: the terminal's error stream, where every refusal line goes. */
     private val output: TerminalOutput = TerminalOutput(System.err::println),
-) {
+) : ConfigRepair {
     private val boot by lazy { BootRead(env) }
     private val runtimes by lazy { boot.runtimes() }
     private val beside by lazy { boot.beside() }
@@ -48,7 +54,18 @@ internal class ConfigFixOffer(
     }
 
     /** True when the person fixed every finding, so the verb may run again. False off a terminal, or when they quit. */
-    fun offer(): Boolean {
+    override fun beforeRestart(): RestartChoice {
+        if (!interactive) return RestartChoice.NEEDS_ANSWER
+        val options = listOf(Choice("Fix it first"), Choice("Restart without it"), Choice("Leave Splice as it is"))
+        val prompt = ChoicePrompt(output, ConsolePresence { interactive }, LineReader(prompter::ask))
+        return when (prompt.choose("How should Splice restart?", options, defaultIndex = options.lastIndex)) {
+            0 -> RestartChoice.FIX
+            1 -> RestartChoice.GO
+            else -> RestartChoice.STAY
+        }
+    }
+
+    override fun offer(): Boolean {
         if (!interactive) return false
         val file = TopologyLoader.configPath(env)
         output.line("splice: a fix session can repair this now; your file is backed up before its first change.")

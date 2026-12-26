@@ -13,7 +13,7 @@
 
 # Hand-paired with splice.core.SHIM_VERSION (core/src/main/kotlin/splice/core/Versions.kt)
 # — bump both together whenever this shim's behavior changes. No code generation.
-SPLICE_SHIM_VERSION="shim-43"
+SPLICE_SHIM_VERSION="shim-44"
 # Hand-paired with splice.core.GATEWAY_VERSION. Release acceptance verifies the marker.
 SPLICE_GATEWAY_VERSION="0.7.3"
 
@@ -580,7 +580,7 @@ supervise_daemon() {
     fi
     if [ "$sd_watched" != "$sd_newest" ]; then continue; fi
     if [ "$sd_code" = "$SD_REFUSED" ]; then
-      warn "splice: the daemon refused its splice.toml or its sockets and did not start; the reasons are above. The installed release was kept. Fix them, then restart the user unit splice.service"
+      warn "splice: the daemon refused its splice.toml or its sockets and did not start; the reasons are above. The installed release was kept. Run splice check-config --fix, then restart the user unit splice.service"
     elif [ "$sd_code" != 0 ]; then
       sd_crashes=$(sd_record_crash)
       case $sd_crashes in '' | *[!0-9]*) sd_crashes=0 ;; esac
@@ -986,6 +986,8 @@ warnings() {
   if [ -n "$w_want" ] && [ "$w_want" != "$SPLICE_SHIM_VERSION" ]; then
     warn "splice: WARNING: installed launch shim ($SELF) is stale (marker=$SPLICE_SHIM_VERSION, daemon expects=$w_want). Run ./install.sh from a checkout, or re-run the release installer, to refresh it."
   fi
+  w_off=$(health_field switchedOffWarning)
+  [ -z "$w_off" ] || warn "splice: $w_off"
   # JW-04, same non-fatal shape: topology loads once by design, so an edited splice.toml is inert until a restart —
   # the daemon re-compares its booted digest to the file per /health request (topologyStale, fail-open), and this
   # names the fix instead of leaving the edit silently dead.

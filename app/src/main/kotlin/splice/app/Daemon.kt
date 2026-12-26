@@ -297,7 +297,7 @@ public class Daemon internal constructor(
             overrides = DesktopPolicyOverrides(statePaths.desktopPolicyOverridesFile),
             log = log,
         ),
-        running = topologyWindows,
+        offParts = topologyWindows::off,
         turnKey = TurnKey(mgmtKey),
         sessionSpeeds = controlPlane.providerAssembly.sessionSpeeds,
         background = controlPlane.probeScope,

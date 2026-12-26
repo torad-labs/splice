@@ -21,7 +21,7 @@ internal object ProviderBootIsolation {
     const val CHAT_ARM = "splice/app/provider/ChatArm.kt"
     const val DAEMON = "splice/app/Daemon.kt"
     const val METRICS_KEY = "splice/app/control/perf/MetricsKey.kt"
-    const val CONFIG_FINDINGS = "splice/topology/ConfigFindings.kt"
+    val READS = listOf("splice/topology/ConfigFindings.kt", "splice/topology/StartConfig.kt")
     private val THROW_PATTERNS = listOf("error(", "throw ", "check(")
 
     fun auditServedAssembly(source: String?, rel: String): List<String> {
@@ -71,16 +71,19 @@ internal object ProviderBootIsolation {
         }
     }
 
+    /** [runtimes] may reach the warnings and nothing else in a read of splice.toml, whichever read it is. */
     fun auditConfigFindings(source: String?, rel: String): List<String> {
         if (source == null) return listOf("$rel: missing")
         val code = KotlinText.stripComments(source)
-        val fn = sliceFunction(code, "public fun read(")
-            ?: return listOf("$rel: ConfigFindings.read not found")
+        val body = sliceFunction(code, "public fun read(")?.substringAfter("{")
+            ?: return listOf("$rel: read not found")
+        val asked = Regex("""\bruntimes\b""").findAll(body).count()
+        val warned = Regex("""\.warnings\([^)]*\bruntimes\b""").findAll(body).count()
         return buildList {
-            if (Regex("""return\s+refused\([^)]*\+\s*local\b""").containsMatchIn(fn)) {
+            if (warned == 0 || asked != warned) {
                 add(
-                    "$rel: LocalRowFindings (`local`) must be boot warnings, never boot-refusing findings — " +
-                        "a transient local server's state must not block daemon startup",
+                    "$rel: LocalRowFindings (`runtimes`) must only reach the start's warnings: a transient local " +
+                        "server's state must neither block a start nor take a part out of it",
                 )
             }
         }
@@ -172,12 +175,14 @@ class ProviderBootIsolationLawTest {
     }
 
     @Test
-    fun `ConfigFindings reports LocalRowFindings as warnings rather than boot refusals`() {
-        val file = File(map.mainSources(":integrations-topology"), ProviderBootIsolation.CONFIG_FINDINGS)
-        val problems = ProviderBootIsolation.auditConfigFindings(
-            file.takeIf { it.isFile }?.readText(),
-            KotlinText.rel(map, file),
-        )
+    fun `a read of splice toml reports LocalRowFindings as warnings and leaves nothing out over them`() {
+        val problems = ProviderBootIsolation.READS.flatMap { read ->
+            val file = File(map.mainSources(":integrations-topology"), read)
+            ProviderBootIsolation.auditConfigFindings(
+                file.takeIf { it.isFile }?.readText(),
+                KotlinText.rel(map, file),
+            )
+        }
         assertEquals(emptyList<String>(), problems, problems.joinToString("\n"))
     }
 
@@ -217,7 +222,7 @@ class ProviderBootIsolationLawTest {
         assertEquals(
             1,
             ProviderBootIsolation.auditConfigFindings(
-                "public fun read(): ConfigRead { return refused(checks + local + elsewhere, ready, warnings) }",
+                "public fun read(): StartRead { reading.leaveOut(runtimes.of(topology)); return served(checks) }",
                 "F.kt",
             ).size,
         )

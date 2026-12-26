@@ -30,7 +30,7 @@ internal class ConfigSchema(private val text: String) {
         } else {
             val broken = decoded?.exceptionOrNull()?.let { undecodable(parts.rest, it) }
             val schema = broken ?: if (structural.isEmpty()) emptyList() else TopologyTypeMismatch.all(parts.rest)
-            SchemaRead(null, structural + open + schema + desktop.findings)
+            SchemaRead(null, (structural + open + schema + desktop.findings).distinct())
         }
     }
 

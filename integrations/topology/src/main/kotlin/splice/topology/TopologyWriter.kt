@@ -73,8 +73,9 @@ public class TopologyWriter(
      *  The trees are compared, not the bytes, so a comment edited meanwhile neither refuses nor is lost.
      *
      *  A part of the file that is off is in neither tree. One [requested] does not name stays in the file as it is
-     *  written. One it names again, such as a provider added under the name of a broken one, replaces the broken
-     *  statements, which are in the backup; a second table of the same name beside them would be no file at all. */
+     *  written. One it names again, such as a provider added under the name of a broken one or a setting given a
+     *  new value, replaces the broken statements, which are in the backup; a second one beside them would be no file
+     *  at all. */
     public fun write(requested: Topology, basedOn: JsonObject): TopologyWriteResult {
         val existing = Files.readString(path)
         val (stored, held) = Cancellables.runCatchingCancellable { parse(existing).let { it to tree(it) } }
@@ -84,7 +85,7 @@ public class TopologyWriter(
             }
         val wanted = tree(requested)
         val parts = ConfigParts(existing)
-        val replaced = stored.off.filter { !it.setting && parts.statedIn(wanted, it.part) }.map { it.part }
+        val replaced = stored.off.filter { parts.statedIn(wanted, it.part) }.map { it.part }
         val left = requested.extensions.copy(off = stored.off.filterNot { it.part in replaced })
         val asked = requested.copy(extensions = left)
         // An edit is refused for what it brings: a finding the file already carries (a head whose roster the endpoint

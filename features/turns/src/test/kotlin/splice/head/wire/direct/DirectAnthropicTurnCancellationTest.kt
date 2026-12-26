@@ -27,6 +27,21 @@ class DirectAnthropicTurnCancellationTest {
     private val usagePayload = TurnWiring().usagePayloadBuilder("gem-4-neon", UsageSizing())
 
     @Test
+    fun `a client receives a comment before the provider answers and then a complete message`() = runBlocking {
+        val client = StringWriter()
+        turn.writeStream(client.buffered(), "gem-4-neon", usagePayload) { sink ->
+            assertEquals(": ping\n\n", client.toString())
+            val index = sink.openText()
+            sink.textDelta(index, "ready")
+            sink.closeBlock(index)
+            DirectTurnOutcome()
+        }
+
+        val stream = client.toString()
+        assertTrue("event: message_start" in stream && "ready" in stream && "event: message_stop" in stream, stream)
+    }
+
+    @Test
     fun `streaming turn rethrows CancellationException instead of swallowing it as IllegalStateException`() {
         val out = StringWriter()
         val caught = assertThrows<CancellationException> {

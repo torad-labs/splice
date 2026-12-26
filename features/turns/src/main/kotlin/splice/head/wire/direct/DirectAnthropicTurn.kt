@@ -23,6 +23,7 @@ import splice.head.wire.TurnTerminal
 import splice.head.wire.TurnWiring
 import splice.head.wire.UsagePayloadBuilder
 import splice.http.JsonReply
+import splice.http.SseFraming
 import splice.http.SseResponse
 import java.io.IOException
 import java.io.Writer
@@ -88,6 +89,9 @@ public class DirectAnthropicTurn(
             voice = voice.anyTurn,
         )
         try {
+            // Flush the pending HTTP response before ACP startup or a slow first token can hit Netty’s
+            // write deadline. An SSE comment opens the transport without starting a model message.
+            write(SseFraming.PING_COMMENT)
             finish(emitter, drive(emitter))
         } catch (cancelled: CancellationException) {
             emitter.abandon()

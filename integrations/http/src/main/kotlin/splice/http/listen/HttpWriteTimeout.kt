@@ -8,4 +8,4 @@ package splice.http.listen
 // slow one. The 300s bump quintupled dead-reader slot pinning for no live-client benefit
 // (review 2026-07-22); 60s already carries 6x headroom over the default-10s load-test
 // truncations (52/1000 stream tails).
-public const val RESPONSE_WRITE_TIMEOUT_S = 60
+public const val RESPONSE_WRITE_TIMEOUT_S: Int = 60

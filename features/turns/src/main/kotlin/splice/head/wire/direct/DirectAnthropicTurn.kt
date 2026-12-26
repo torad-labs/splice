@@ -8,6 +8,9 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.respond
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import splice.core.failure.HeadVoice
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelTierSuffix
@@ -22,6 +25,7 @@ import splice.head.wire.SseEmitterFactory
 import splice.head.wire.TurnTerminal
 import splice.head.wire.TurnWiring
 import splice.head.wire.UsagePayloadBuilder
+import splice.http.ClientConnectionClose
 import splice.http.JsonReply
 import splice.http.SseFraming
 import splice.http.SseResponse
@@ -68,7 +72,20 @@ public class DirectAnthropicTurn(
         usagePayload: UsagePayloadBuilder,
         drive: DirectTurnDrive,
     ) {
-        val response = SseResponse { out -> writeStream(out, model, usagePayload, drive) }
+        val response = SseResponse { out ->
+            coroutineScope {
+                // A quiet ACP prompt has no next write on which to discover a lost reader.
+                val disconnect = launch {
+                    ClientConnectionClose.await(call)
+                    this@coroutineScope.cancel("Desktop client disconnected")
+                }
+                try {
+                    writeStream(out, model, usagePayload, drive)
+                } finally {
+                    disconnect.cancel()
+                }
+            }
+        }
         call.respond(response)
     }
 

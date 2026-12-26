@@ -185,6 +185,13 @@ to `/door/v1/messages` and `/door/v1/messages/count_tokens` over HTTP using Desk
   (system prompt, every message and agy's own answer, compared by digest in `DoorAgyTranscript`) plus one new message,
   and only while its agy process still runs; any other request gets a fresh session with the full opening prefix. A
   model agy does not offer fails the turn, and so does a signed-out agy, each with its reason.
+- **Prompt size and compaction:** agy clips a single wrapped user request at 192,000 UTF-8 bytes,
+  independently of the model's context window. Before opening SSE, measure the ACP text blocks and
+  separators with the same session reservation used for delivery. Allow 420 bytes for agy's envelope.
+  Count history only on a fresh session, and never treat an MCP mailbox resume as a new prompt.
+  When the text won't fit, return the client's HTTP 400 compaction signal instead of sending a
+  partial request. An oversized summary gets the shorter-retry signal; a first exchange has no
+  history to compact. The gateway does not edit the conversation or change the advertised window.
 - **Strict tool isolation (`DoorToolPermission` + `DoorToolBridge`):** denies every built-in `agy` shell/filesystem
   tool, colliding native tool name, foreign MCP server, and request lacking a one-time `allow_once` option. Only
   registered tools on the session's virtual loopback MCP server are approved one call at a time. agy can name

@@ -63,21 +63,37 @@ public class AntigravityDoorEngine(
         upstreamModel: String,
         sink: DoorAgySink,
         sessionHint: String? = null,
-    ): DoorAgyTurnResult {
-        val ask = DoorAgyRequestParser.parse(request, upstreamModel, sessionHint, sink.localTools.keys)
+    ): DoorAgyTurnResult = withTurn(request, upstreamModel, sessionHint, sink.localTools.keys) { turn ->
+        when (turn) {
+            is DoorAgyDispatch.Ready -> turn.run(sink)
+            is DoorAgyDispatch.Overflow -> DoorAgyTurnResult.Failed("Gemini prompt is too long: ${turn.bytes} bytes")
+        }
+    }
+
+    /** Keep the same reservation from sizing through dispatch. Eviction between two lookups
+     *  could turn a short continuation into a large replay. */
+    public suspend fun <T> withTurn(
+        request: JsonObject,
+        upstreamModel: String,
+        sessionHint: String?,
+        localTools: Set<String>,
+        respond: DoorAgyResponder<T>,
+    ): T {
+        val ask = DoorAgyRequestParser.parse(request, upstreamModel, sessionHint, localTools)
         val entry = when (val acquired = acquire(ask)) {
             is AcquireResult.Acquired -> acquired.entry
-            AcquireResult.Closed -> return DoorAgyTurnResult.Failed("antigravity door engine is closed")
-            AcquireResult.Busy -> return DoorAgyTurnResult.Failed(
-                "antigravity door session pool is busy ($maxSessions active)",
-            )
+            AcquireResult.Closed -> return respond(failed("antigravity door engine is closed"))
+            AcquireResult.Busy -> return respond(failed("antigravity door session pool is busy ($maxSessions active)"))
         }
         return try {
-            entry.session.runTurn(ask, sink)
+            respond(entry.session.dispatch(ask))
         } finally {
             release(ask.conversationKey, entry)
         }
     }
+
+    private fun failed(reason: String): DoorAgyDispatch.Ready =
+        DoorAgyDispatch.Ready { DoorAgyTurnResult.Failed(reason) }
 
     override fun close() {
         val toClose = synchronized(poolLock) {

@@ -70,8 +70,21 @@ internal class DoorAgySession(
         }
     }
 
+    /** A pending tool result resumes the MCP mailbox; it is not another session/prompt. */
+    fun dispatch(ask: DoorAgyAsk): DoorAgyDispatch {
+        val snap = state.snapshot()
+        if (snap.activePrompt == null) {
+            val overflow = DoorPromptSize().overflow(ask, fresh = snap.heard.isEmpty())
+            if (overflow != null) {
+                if (snap.session == null) state.markDead()
+                return overflow
+            }
+        }
+        return DoorAgyDispatch.Ready { sink -> runTurn(ask, sink) }
+    }
+
     /** Runs one HTTP `/v1/messages` turn against this session (either fresh prompt or tool_result resume). */
-    suspend fun runTurn(ask: DoorAgyAsk, sink: DoorAgySink): DoorAgyTurnResult = mutex.withLock {
+    private suspend fun runTurn(ask: DoorAgyAsk, sink: DoorAgySink): DoorAgyTurnResult = mutex.withLock {
         if (!state.enterTurn()) return@withLock DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
         var promptForTurn: ActivePrompt? = null
         var openedMailbox: PromptMailbox? = null

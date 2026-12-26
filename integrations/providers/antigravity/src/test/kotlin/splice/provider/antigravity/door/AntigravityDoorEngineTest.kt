@@ -73,6 +73,23 @@ class AntigravityDoorEngineTest {
     }
 
     @Test
+    fun `a warm prompt fits even when replaying that conversation would overflow`() = runBlocking {
+        val script = writeFakeAgy(multiTurnAgyScript())
+        AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
+            val first = "界".repeat(63_860)
+            val history = listOf("user" to first)
+            val opened = engine.serve(chatRequest(history), "gem-4-neon", RecordingSink())
+            assertTrue(opened is DoorAgyTurnResult.Completed, opened.toString())
+            val next = chatRequest(history + listOf("assistant" to "reply-1", "user" to "keep this tail"))
+            val warm = RecordingSink()
+            engine.serve(next, "gem-4-neon", warm)
+            assertEquals(listOf("reply-2"), warm.text)
+            val cold = engine.serve(next, "gem-4-neon", RecordingSink(), sessionHint = "different-chat")
+            assertTrue(cold is DoorAgyTurnResult.Failed && "prompt is too long" in cold.message, cold.toString())
+        }
+    }
+
+    @Test
     fun `a model agy does not offer fails the turn, and the chat goes on once another is picked`() = runBlocking {
         val script = writeFakeAgy(multiTurnAgyScript())
         AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->

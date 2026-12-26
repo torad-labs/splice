@@ -6,6 +6,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.failure.CompactionFit
 import splice.core.failure.FailureCause
 import splice.core.failure.HeadVoice
 import splice.core.failure.LoginOwner
@@ -31,6 +32,7 @@ import splice.http.JsonReply
 import splice.http.RefusalVoice
 import splice.provider.antigravity.ANTIGRAVITY_KEY
 import splice.provider.antigravity.door.AntigravityDoorEngine
+import splice.provider.antigravity.door.DoorAgyDispatch
 import splice.provider.antigravity.door.DoorAgySink
 import splice.provider.antigravity.door.DoorAgyTurnResult
 import splice.provider.antigravity.door.DoorToolAnswer
@@ -57,9 +59,18 @@ public class AntigravityDoorAdapter(
             is DirectOffer.Ready -> prepared
         }
         val stream = JsonScalars.str(body, "stream") == "true"
-        surface.serve(directTurn, upstreamModel, stream) { wire ->
-            val sink = DoorWireSink(wire, offer.tools)
-            result(engine.serve(offer.request, upstreamModel, sink, surface.sessionHint))
+        engine.withTurn(offer.request, upstreamModel, surface.sessionHint, offer.tools.keys) { plan ->
+            when (plan) {
+                is DoorAgyDispatch.Overflow -> {
+                    // Only the input is byte-capped. agy's answer does not share that envelope.
+                    val input = (plan.bytes + CHARS_PER_TOKEN - 1) / CHARS_PER_TOKEN
+                    val fit = CompactionFit(input, plan.limit / CHARS_PER_TOKEN, summaryTokens = 0)
+                    directTurn.promptOverflow(call, body, fit)
+                }
+                is DoorAgyDispatch.Ready -> surface.serve(directTurn, upstreamModel, stream) { wire ->
+                    result(plan.run(DoorWireSink(wire, offer.tools)))
+                }
+            }
         }
     }
 

@@ -6,6 +6,7 @@ package splice.upstream.transport
 
 import splice.core.auth.CredentialKey
 import splice.core.auth.Credentials
+import splice.core.failure.FailureCause
 import splice.core.util.ElapsedClock
 import splice.upstream.RoundBody
 import splice.upstream.TurnRetry
@@ -46,6 +47,9 @@ internal class RetryState(var cooldown: RateLimitCooldown, val t0: Long, val ret
      *  (RefreshableAuthProvider.exchange(refused)); once a lookup's own renewal failed before anything was sent, the
      *  expired credential that lookup held instead. */
     var sentCredentials: Credentials? = null
+
+    /** Why the provider refused the latest token exchange, where it said (RefreshOutcome.Rejected.refusal). */
+    var loginRefusal: FailureCause.Provider? = null
 
     fun markResend(ctx: PostContext) {
         val retry = pendingRetry ?: return

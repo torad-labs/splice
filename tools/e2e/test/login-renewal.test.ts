@@ -28,6 +28,9 @@ class Provider {
   renewals: "work" | "are down" | "are refused" | "never end" = "work";
   /** Every login the login server turned down when asked to renew it. */
   readonly turnedDown: string[] = [];
+  /** Muse alone: whether the plan is paid, whether it is asked too often, and how often it was asked for a key. */
+  plan: "paid" | "ended" | "asked too often" = "paid";
+  keysAsked = 0;
   private made = 0;
   private readonly server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => this.answer(request) });
   readonly url = `http://127.0.0.1:${this.server.port}`;
@@ -105,6 +108,9 @@ class Provider {
   }
 
   private trade(access: string): Response {
+    this.keysAsked += 1;
+    if (this.plan === "asked too often") return new Response("slow down", { status: 429, headers: { "retry-after": "600" } });
+    if (this.plan === "ended") return Response.json({ is_subs_active: false, require_payment: true, action_url: `https://www.meta.ai/plan/${this.access}?account=${this.access}` });
     if (this.renewals === "are down") return new Response("bad gateway", { status: 502 });
     if (this.renewals === "are refused" || access !== this.access) return new Response(null, { status: 401 });
     this.made += 1;
@@ -236,9 +242,9 @@ async function withDaemon(all: readonly Provider[], endsAt: number, use: (daemon
 }
 
 /** One daemon for every provider at once, as a person runs it; each provider's test uses its own part of it. */
-function scenario(what: string, endsAt: () => number, before: (provider: Provider) => void, check: (provider: Provider, daemon: Running) => Promise<void>): void {
+function scenario(what: string, endsAt: () => number, before: (provider: Provider) => void, check: (provider: Provider, daemon: Running) => Promise<void>, only?: string): void {
   describe(what, () => {
-    const all = providers();
+    const all = providers().filter(({ name }) => only === undefined || name === only);
     let daemon: Running;
     let done = (): void => {};
     let closed: Promise<void>;
@@ -339,3 +345,35 @@ scenario("a token about to run out is renewed while chats go on, before anyone h
   while (daemon.file(provider).includes(first.get(provider.name)!)) await Bun.sleep(20);
   await expectAnswered(provider, daemon, AT_ONCE);
 });
+
+scenario("the plan ends: the chat says so, and works once it is renewed", later, (provider) => {
+  provider.endToken();
+  provider.plan = "ended";
+}, async (provider, daemon) => {
+  const refused = await daemon.turn(provider);
+  expect(refused.status).toBeGreaterThanOrEqual(400);
+  expect(refused.text).toMatch(/subscription is not active.*renew it/i);
+  const asked = provider.keysAsked;
+  await Promise.all(Array.from({ length: AT_ONCE }, () => daemon.turn(provider)));
+  expect(provider.keysAsked).toBe(asked);
+  provider.plan = "paid";
+  // As long as a person takes to pay, and far less than the hour it once stayed refused.
+  await Bun.sleep(6_000);
+  await expectAnswered(provider, daemon, AT_ONCE);
+}, "muse");
+
+scenario("the plan is asked too often: the chat says it is a limit, and does not ask again and again", later, (provider) => {
+  provider.endToken();
+  provider.plan = "asked too often";
+}, async (provider, daemon) => {
+  const refused = await daemon.turn(provider);
+  expect(refused.text).toMatch(/limit/i);
+  expect(refused.text).not.toMatch(/sign in/i);
+  const asked = provider.keysAsked;
+  for (let chat = 0; chat < AT_ONCE; chat++) await daemon.turn(provider);
+  expect(provider.keysAsked).toBe(asked);
+}, "muse");
+
+scenario("the plan cannot be read while the key works: chats do not notice", later, (provider) => {
+  provider.plan = "ended";
+}, async (provider, daemon) => expectAnswered(provider, daemon, AT_ONCE), "muse");

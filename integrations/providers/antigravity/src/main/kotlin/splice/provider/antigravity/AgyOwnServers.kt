@@ -6,13 +6,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.config.UserHome
 import splice.core.parse.lenientJson
+import splice.core.topology.profile.GEMINI_FOLDER
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** agy's folder in the person's home, the one that holds its configuration there, and its MCP servers' file. */
-internal const val GEMINI_FOLDER: String = ".gemini"
+/** The folder of `~/.gemini` that holds agy's configuration, and its MCP servers' file there. */
 internal const val AGY_CONFIG_FOLDER: String = "config"
 internal const val AGY_MCP_FILE: String = "mcp_config.json"
 

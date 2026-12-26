@@ -5,9 +5,9 @@
 // person's, as they were.
 package splice.provider.antigravity.door
 
+import splice.core.topology.profile.GEMINI_FOLDER
 import splice.provider.antigravity.AGY_CONFIG_FOLDER
 import splice.provider.antigravity.AGY_MCP_FILE
-import splice.provider.antigravity.GEMINI_FOLDER
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path

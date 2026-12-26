@@ -75,7 +75,7 @@ internal object ProviderBootIsolation {
     fun auditConfigFindings(source: String?, rel: String): List<String> {
         if (source == null) return listOf("$rel: missing")
         val code = KotlinText.stripComments(source)
-        val body = sliceFunction(code, "public fun read(")?.substringAfter("{")
+        val body = sliceFunction(code, "fun read(")?.substringAfter("{")
             ?: return listOf("$rel: read not found")
         val asked = Regex("""\bruntimes\b""").findAll(body).count()
         val warned = Regex("""\.warnings\([^)]*\bruntimes\b""").findAll(body).count()
@@ -222,7 +222,7 @@ class ProviderBootIsolationLawTest {
         assertEquals(
             1,
             ProviderBootIsolation.auditConfigFindings(
-                "public fun read(): StartRead { reading.leaveOut(runtimes.of(topology)); return served(checks) }",
+                "fun read(): StartRead { reading.leaveOut(runtimes.of(topology)); return served(checks) }",
                 "F.kt",
             ).size,
         )

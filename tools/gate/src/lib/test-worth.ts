@@ -387,7 +387,7 @@ export function testWorthProblems(findings: readonly TestFinding[], baseline: st
   }
   for (const [key, most] of allowed) {
     const count = counts.get(key) ?? 0;
-    if (count < most) problems.push(`${key.replace("\t", ": ")} is down from ${most} to ${count}: run \`bun tools/gate tests --shrink\` to keep it there`);
+    if (count < most) problems.push(`${key.replaceAll("\t", ": ")} is down from ${most} to ${count}: run \`bun tools/gate tests --shrink\` to keep it there`);
   }
   return problems;
 }

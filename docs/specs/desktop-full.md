@@ -139,6 +139,10 @@ Desktop has a supported way to put a provider under the whole app: **Claude Desk
 - Where the configuration lives on Linux: the per-user local configuration is `~/.config/Claude-3p/configLibrary/`
   (`_meta.json` names the applied config, one `.json` per config; the in-app window writes it, and other vendors'
   CLIs write it too). The managed configuration is `/etc/claude-desktop/managed-settings.json`, root-owned.
+  Desktop 20.3155.1 (read Dec 26, 2026) still reads the local configuration beside it when every key in it has
+  `deactivatesUserLevelSettings` other than "all" in its settings schema (`claudeCodeProcessWrapperEnabled` among
+  them), and reads none beside any other key or a file it can't use. splice refuses by the same rule
+  (`DesktopManagedFile`).
   The app opens in 3P mode at launch when a provider is configured; its data then lives under `~/.config/Claude-3p`.
 - What 3P mode costs the person: Chat and Cowork move to the provider as well, conversations are stored on the
   device, identity is local, Anthropic-hosted cloud environments and Remote Control aren't offered, and SSH sessions

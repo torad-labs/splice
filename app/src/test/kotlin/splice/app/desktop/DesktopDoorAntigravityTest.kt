@@ -21,15 +21,18 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.provider.AntigravityJoin
 import splice.app.provider.ServingProviders
+import splice.client.desktop.DesktopAppConfig
 import splice.core.client.AGENT_HEADER
 import splice.core.client.SESSION_HEADER
 import splice.core.config.UserHome
 import splice.core.topology.Topology
+import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.desktop.DesktopCaller
 import splice.desktop.DesktopDoor
@@ -40,6 +43,15 @@ import splice.desktop.catalog.SelectorAliases
 import splice.desktop.lane.TerminalDoor
 import splice.desktop.record.DesktopKey
 import splice.desktop.record.DesktopRecords
+import splice.desktop.setup.DesktopAct
+import splice.desktop.setup.DesktopAppLibrary
+import splice.desktop.setup.DesktopAppMode
+import splice.desktop.setup.DesktopPrograms
+import splice.desktop.setup.DesktopRuntime
+import splice.desktop.setup.DesktopSettingsFile
+import splice.desktop.setup.DesktopSettingsTidy
+import splice.desktop.setup.DesktopSwitch
+import splice.desktop.testing.DesktopFixtures
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.storage.speed.SessionSpeeds
@@ -262,6 +274,31 @@ class DesktopDoorAntigravityTest {
         }
 
     @Test
+    fun `desktop on sets up an account that has only Gemini, on a model Desktop lists`() {
+        val home = tempDir.resolve("home-gemini-only")
+        UserHome.within(home) {
+            DesktopFixtures.within(tempDir.resolve("no-managed.json")) {
+                runBlocking {
+                    buildHarness().use { harness ->
+                        harness.providers.publish()
+                        val switch = switchOver(harness, home)
+
+                        val refused = assertInstanceOf(DesktopAct.Refused::class.java, switch.on("gpt-nowhere"))
+                        assertTrue("which serves claude-antigravity--gem-4-neon" in refused.why, refused.why)
+
+                        val on = assertInstanceOf(DesktopAct.Done::class.java, switch.on(null))
+                        assertTrue(on.default.orEmpty().startsWith("claude-antigravity--gem-4-neon ("), on.default)
+
+                        assertInstanceOf(DesktopAct.Done::class.java, switch.on("claude-antigravity--gem-4-neon"))
+                        val kept = assertInstanceOf(DesktopAct.Done::class.java, switch.on(null))
+                        assertEquals("claude-antigravity--gem-4-neon (the one chosen the last time)", kept.default)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun `a chat turn of a signed-out agy says the command that signs it in`() =
         UserHome.within(tempDir.resolve("home-signed-out")) {
             testApplication {
@@ -283,6 +320,23 @@ class DesktopDoorAntigravityTest {
                 }
             }
         }
+
+    /** `splice desktop`'s switch over [harness]'s providers, with Claude Desktop's folders under [home]. */
+    private fun switchOver(harness: Harness, home: Path): DesktopSwitch {
+        val env = EnvReader { key -> home.toString().takeIf { key == "HOME" } }
+        val statePaths = StatePaths(baseOverride = tempDir.resolve("state"))
+        val log = LogSink {}
+        val records = DesktopRecords(statePaths.desktopFile, log)
+        val app = DesktopAppMode(
+            records,
+            DesktopAppLibrary(DesktopAppConfig(env, osName = "Linux")),
+            DesktopPrograms(statePaths.stateDir, env),
+        )
+        val tidy = DesktopSettingsTidy(DesktopSettingsFile(), records, { false }, log)
+        val door = "http://127.0.0.1:3096/door"
+        val runtime = DesktopRuntime(app) { true }
+        return DesktopSwitch(harness.providers, records, harness.desktopKey, door, runtime, tidy, log)
+    }
 
     /** Makes the agy at [script] answer the handshake as one signed in to no Google account does. */
     private fun signOut(script: Path) {

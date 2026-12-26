@@ -48,7 +48,7 @@ internal class DesktopPeers(
         if (call.tool != "mail") return ModeAnswer.Error("Unknown Project tool")
         return try {
             val project = project(call.session) ?: return ModeAnswer.Error(
-                "Open the selected Project. Check its account and space in ~/.splice/desktoppeers.json.",
+                "Open the Project chat in Desktop. Splice checks its live process on every request.",
             )
             ModeAnswer.Text(mail.answer(project, call.store, call.input).toString())
         } catch (failure: MailFailure) {

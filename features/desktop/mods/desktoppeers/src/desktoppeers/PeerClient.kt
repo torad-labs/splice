@@ -18,7 +18,7 @@ import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 
-internal class MailFailure(reason: String) : IOException(reason)
+internal class MailFailure(reason: String, cause: IOException? = null) : IOException(reason, cause)
 
 internal fun interface MailRoute {
     fun call(project: Project, path: String, body: JsonObject?): JsonObject

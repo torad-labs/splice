@@ -6,7 +6,6 @@ import desktoppeers.MailRoute
 import desktoppeers.Mailbox
 import desktoppeers.Projects
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -33,11 +32,10 @@ private class Store : ModeStore {
     override fun write(session: String, text: String) { rows[session] = text }
 }
 
-private class Fixture(private val home: Path, pid: Long) {
+private class Fixture(private val home: Path, pid: Long, val account: String = "01234567/01234567") {
     val id = UUID.randomUUID().toString()
     val session = ModeSession(id, null, "test", "model", ModeCaller.DESKTOP)
     val local = UUID.randomUUID().toString()
-    val account = "01234567/01234567"
     val space = "fixture"
     val profile = home.resolve(".config/claude-splice/Claude-3p")
     val root = profile.resolve("local-agent-mode-sessions/$account")
@@ -46,10 +44,8 @@ private class Fixture(private val home: Path, pid: Long) {
     val chat = root.resolve("local_$local.json")
     val owner = checkNotNull(PeerOwnerProcesses().capture(pid))
     val record = Files.createDirectories(dir.resolve(".claude/sessions")).resolve("$pid.json")
-    val config = Files.createDirectories(home.resolve(".splice")).resolve("desktoppeers.json")
 
     init {
-        Files.writeString(config, """{"account":"$account","spaces":["$space"]}""")
         Files.writeString(root.resolve("spaces.json"), """{"spaces":[{"id":"$space","name":"Test"}]}""")
         Files.writeString(
             chat,
@@ -90,8 +86,9 @@ object Checks {
         val worker = ProcessBuilder("node", "-e", "process.stdin.resume()").start()
         try {
             val a = Fixture(home, ProcessHandle.current().pid())
-            val b = Fixture(home, worker.pid())
+            val b = Fixture(home, worker.pid(), "01234567/89abcdef")
             val projects = Projects(home, proc = home.resolve("proc"))
+            verifyAutomatic(home, a, b)
             verifyMail(projects, a, b)
             verifyNames(projects, a)
             val intact = Files.readString(b.record)
@@ -103,12 +100,18 @@ object Checks {
             worker.outputStream.close()
             check(worker.waitFor() == 0)
             check(projects.find(b.id) == null)
-            if ("--discover" in args) discover(home)
+            if ("--discover" in args) discover()
         } finally {
             worker.destroy()
             home.toFile().deleteRecursively()
         }
         println("Desktop peer checks passed")
+    }
+
+    private fun verifyAutomatic(home: Path, a: Fixture, b: Fixture) {
+        val projects = Projects(home, proc = home.resolve("proc"))
+        check(projects.find(a.id)?.owner == a.owner)
+        check(projects.find(b.id)?.owner == b.owner)
     }
 
     private fun verifyMail(projects: Projects, a: Fixture, b: Fixture) {
@@ -138,10 +141,12 @@ object Checks {
         val mail = invoke(mode, a.session, store, inbox)
         check(mail is ModeAnswer.Text && "content" in mail.text && "forged" !in mail.text)
         val ack = """{"action":"ack","through":2}"""
+        val partial = invoke(mode, a.session, store, """{"action":"ack","through":1}""")
+        check(partial is ModeAnswer.Text)
+        check("1" in partial.text)
         check(invoke(mode, b.session, store, ack) is ModeAnswer.Error)
         check(invoke(mode, a.session, store, """{"action":"ack","through":42}""") is ModeAnswer.Error)
-        check(invoke(mode, a.session, store, ack) is ModeAnswer.Text)
-        check(invoke(mode, a.session, store, """{"action":"send","to":"x@host","id":"abc"}""") is ModeAnswer.Error)
+        check(invoke(mode, a.session, store, """{"action":"ack"}""") is ModeAnswer.Text)
         verifyRegistry(projects, a)
     }
 
@@ -164,13 +169,14 @@ object Checks {
             mode,
             a.session,
             Store(),
-            """{"action":"SEND","to":"$to","text":"hello","id":"one:1"}""",
+            """{"action":"SEND","to":"$to","text":"hello"}""",
         )
         val unique = send(" Unique ")
         check(unique is ModeAnswer.Text && "gamma" in unique.text)
         val choose = send("Same")
         check(choose is ModeAnswer.Error && "alpha, beta" in choose.text && "gamma" !in choose.text)
         check(send("beta") is ModeAnswer.Text)
+        check("beta@machine" in send("beta@machine").text)
     }
 
     private fun verifyRegistry(projects: Projects, a: Fixture) {
@@ -185,10 +191,6 @@ object Checks {
             check((projects.find(a.id) != null) == (archive == "null"))
         }
         Files.writeString(spaces, active)
-        val config = Files.readString(a.config)
-        Files.writeString(a.config, config.replace(a.space, "other"))
-        check(projects.find(a.id) == null)
-        Files.writeString(a.config, config)
     }
 
     private fun live(projects: Projects, a: Fixture, b: Fixture) {
@@ -222,17 +224,12 @@ object Checks {
             chats.mapNotNull { Fields.text(Fields.read(it), "cliSessionId") }.count { projects.find(it) != null }
         }
 
-    private fun discover(temp: Path) {
+    private fun discover() {
         val root = UserHome.dir().resolve(".config/claude-splice/Claude-3p/local-agent-mode-sessions")
-        val config = temp.resolve("discovery.json")
-        var matched = 0
-        Files.walk(root, 3).use { paths ->
-            paths.filter { it.fileName.toString() == "spaces.json" }.forEach { file ->
-                val account = root.relativize(file.parent)
-                val spaces = Fields.read(file).getValue("spaces").jsonArray.map { it.jsonObject.getValue("id") }
-                Files.writeString(config, """{"account":"$account","spaces":${JsonArray(spaces)}}""")
-                matched += countChats(file.parent, Projects(settings = config))
-            }
+        val projects = Projects()
+        val matched = Files.walk(root, 3).use { paths ->
+            paths.filter { it.fileName.toString() == "spaces.json" }
+                .mapToInt { countChats(it.parent, projects) }.sum()
         }
         check(matched > 0) { "No live Project matched" }
         println("Matched $matched live Desktop Projects without registering them")

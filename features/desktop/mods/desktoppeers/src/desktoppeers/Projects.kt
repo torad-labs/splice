@@ -30,10 +30,9 @@ internal data class Project(
     val owner: NativeProcess,
 )
 
-/** Linux, one explicitly selected Desktop account. No recursive search of user-controlled workspaces. */
+/** Linux Desktop Project chats. No recursive search of user-controlled workspaces. */
 internal class Projects(
     private val home: Path = UserHome.dir(),
-    private val settings: Path = home.resolve(".splice/desktoppeers.json"),
     private val proc: Path = Path.of("/proc"),
     private val processes: PeerOwnerProcesses = PeerOwnerProcesses(),
 ) {
@@ -42,19 +41,24 @@ internal class Projects(
     private val account = Regex("[0-9a-f]{8}/[0-9a-f]{8}")
     private val executable = Regex("claude-code/[^/]+/[0-9a-f]+/claude")
 
-    private fun configured(session: String) = uuid.matches(session) && Files.isRegularFile(settings, NOFOLLOW_LINKS)
+    private val accounts = profile.resolve("local-agent-mode-sessions")
 
     fun find(session: String): Project? {
-        if (!configured(session)) return null
-        val config = Fields.read(settings)
-        val selected = Fields.text(config, "account")?.takeIf(account::matches) ?: return null
-        val root = profile.resolve("local-agent-mode-sessions").resolve(selected)
-        if (root.toRealPath() != root) return null
-        val spaces = Fields.read(root.resolve("spaces.json")).getValue("spaces").jsonArray
-            .map { it.jsonObject }.filter { "archivedAt" !in it || it["archivedAt"] == JsonPrimitive(null) }
-            .filter { it["id"] in config.getValue("spaces").jsonArray }
-        return Files.newDirectoryStream(root, "local_*.json").use { files ->
-            files.mapNotNull { file -> candidate(file, session, spaces) }.singleOrNull()
+        if (!uuid.matches(session) || !Files.isDirectory(accounts, NOFOLLOW_LINKS)) return null
+        return Files.walk(accounts, ACCOUNT_DEPTH).use { paths ->
+            paths.filter { it.fileName.toString() == "spaces.json" }
+                .filter { account.matches(accounts.relativize(it.parent).toString()) }
+                .filter { Files.isRegularFile(it, NOFOLLOW_LINKS) }
+                .toList().flatMap { chats(it, session) }.singleOrNull()
+        }
+    }
+
+    private fun chats(index: Path, session: String): List<Project> {
+        val spaces = Fields.read(index).getValue("spaces").jsonArray.map { it.jsonObject }
+            .filter { "archivedAt" !in it || it["archivedAt"] == JsonPrimitive(null) }
+            .filter { Fields.text(it, "id") != null }
+        return Files.newDirectoryStream(index.parent, "local_*.json").use { files ->
+            files.mapNotNull { file -> candidate(file, session, spaces) }
         }
     }
 
@@ -89,13 +93,8 @@ internal class Projects(
         val dir = file.resolveSibling(local.take(PREFIX_LENGTH))
         if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) return null
         val chat = Fields.read(file)
-        if (Fields.text(
-                chat,
-                "sessionId",
-            ) != "local_$local" || Fields.text(chat, "cliSessionId") != session
-        ) {
-            return null
-        }
+        val matches = Fields.text(chat, "sessionId") == "local_$local" && Fields.text(chat, "cliSessionId") == session
+        if (!matches) return null
         if (chat["isArchived"] != JsonPrimitive(false) || chat["hostLoopMode"] != JsonPrimitive(true)) {
             return null
         }
@@ -142,3 +141,6 @@ private const val LABEL_LENGTH = 48
 
 // why: fit a stable identifier plus dp- within the 32-character peer name limit.
 private const val SUFFIX_LENGTH = 28
+
+// why: two account directories and the spaces.json file, never chat workspaces.
+private const val ACCOUNT_DEPTH = 3

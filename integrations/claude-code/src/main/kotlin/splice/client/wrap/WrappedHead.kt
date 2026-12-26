@@ -147,11 +147,14 @@ public class WrappedHead(
         }
     }
 
+    private fun shadowTarget(state: WrapState?, path: Path): String =
+        if (state?.shadowedSymlinkTarget?.isBlank() == true) "" else path.toString()
+
     private fun saveProgram(path: Path) {
         val old = stateStore.read().state
         val next = WrapState(
             path.toString(),
-            path.toString(),
+            shadowTarget(old, path),
             shimPath.toString(),
             old?.settingsBackupPath.orEmpty(),
             old?.claudeJsonBackupPath.orEmpty(),
@@ -321,7 +324,8 @@ public class WrappedHead(
         // This also publishes the native target for wraps made before that link existed.
         if (!links.isWrapShim(stateStore.unwrapped, live)) links.atomicSymlink(stateStore.unwrapped, live)
         if (live == recorded) return ReconcileResult.Intact
-        stateStore.write(state.copy(realBinaryPath = live.toString(), shadowedSymlinkTarget = live.toString()))
+        val shadow = shadowTarget(state, live)
+        stateStore.write(state.copy(realBinaryPath = live.toString(), shadowedSymlinkTarget = shadow))
         return ReconcileResult.Rewrapped(live.toString())
     }
 

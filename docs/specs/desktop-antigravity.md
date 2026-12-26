@@ -378,6 +378,9 @@ so a project alias into a personal toolkit's subfolder can be refused. The rules
 
 - Desktop's picker lists the Gemini rows with their reasoning levels.
 - A turn streams.
+- With a regular provider and Gemini both available, send the same buffered message, streaming message and
+  token count with the Desktop and terminal keys in a private gateway. Desktop succeeds. The terminal gets
+  HTTP 400 each time. Check the ACP fixture too: no refused prompt may reach it, even after the HTTP response.
 - Bash and Edit cards show, and a permission prompt appears in default mode.
 - Effort changes reach agy.
 - Stop works.

@@ -8,6 +8,7 @@ import splice.topology.TopologyStatePaths
 import java.nio.file.Path
 
 /** Locations, never authority to stop a listener. Both are derived from the same selected topology. */
+@ConsistentCopyVisibility
 public data class LaunchTarget internal constructor(internal val state: StatePaths, public val controlPort: Int) {
     public val stateDir: Path = state.stateDir.toAbsolutePath()
 }

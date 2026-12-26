@@ -35,9 +35,7 @@ fail() {
 CLAUDE_PLAIN=0
 without_splice() {
   [ "$CLAUDE_PLAIN" = 1 ] || return 0
-  ws_file=$STATE_DIR/claude-head-wrap.json
-  ws_binary=""
-  [ -r "$ws_file" ] && ws_binary=$(json_string real_binary_path "$ws_file")
+  ws_binary=$(real_path "$STATE_DIR/claude-unwrapped")
   case $ws_binary in /*) ;; *) return 0 ;; esac
   { [ -x "$ws_binary" ] && [ -f "$ws_binary" ] && ! [ "$ws_binary" -ef "$SELF" ]; } || return 0
   warn "splice: claude was not started. To run Claude Code without splice this once, on its own login: $ws_binary"
@@ -1001,7 +999,58 @@ LAUNCH_BUSY_DELAYS="0.2 0.4 0.8 1.6 2 2 2 2"
 # Asks the daemon for the exec recipe (env sets/unsets + argv), passing through the arguments and the working
 # directory (shim-4, V4-183): a bare -c is resolved by the daemon to this head's own newest session in this cwd, so it
 # never continues another head's session. Answers the recipe text in LAUNCH_RECIPE, or fails with what the daemon said.
+# A recipe may ask for a program or settings. Values are form data, never shell source.
+ask_choice() {
+  warn "splice: $rl_err"
+  [ "$rl_terminal" = true ] || exit 4
+  choice_tab=$(printf '\t')
+  count=0
+  while IFS= read -r line; do
+    case $line in
+      "O "*|"X "*) count=$((count + 1)); unescape "${line#*"$choice_tab"}"; warn "  [$count] $UNESCAPED" ;;
+    esac
+  done <<EOF
+$rl_body
+EOF
+  printf 'Choose [1-%s] (Enter = 1, q = cancel): ' "$count" >&2
+  IFS= read -r picked || exit 4
+  case $picked in q|Q) exit 1 ;; '') picked=1 ;; *[!0-9]*) exit 4 ;; esac
+  which_choice=0
+  while IFS= read -r line; do
+    case $line in "O "*|"X "*) ;; *) continue ;; esac
+    which_choice=$((which_choice + 1))
+    [ "$which_choice" = "$picked" ] || continue
+    opt=${line#??}
+    unescape "${opt%%"$choice_tab"*}"
+    case $line in
+      "X "*) "${VISUAL:-${EDITOR:-vi}}" "$UNESCAPED" || exit 1 ;;
+      *) case $rl_field in
+           claude) launch_claude=$UNESCAPED ;;
+           claudeSettings) launch_settings=$UNESCAPED ;;
+           *) exit 4 ;;
+         esac ;;
+    esac
+    return 0
+  done <<EOF
+$rl_body
+EOF
+  exit 4
+}
+
 request_launch() {
+  rl_terminal=false
+  if [ -t 0 ] && [ -t 2 ] && [ "${SPLICE_NONINTERACTIVE:-}" != 1 ]; then rl_terminal=true; fi
+  launch_claude=
+  launch_settings=${SPLICE_CLAUDE_SETTINGS-}
+  while :; do
+    request_recipe "$@"
+    [ -n "$rl_field" ] || return 0
+    ask_choice
+  done
+}
+
+request_recipe() {
+  rl_field=
   rl_key=$(read_key)
   [ -n "$rl_key" ] || fail "splice: mgmt-key not found at $KEY_FILE"
   # curl states the body's length itself, so the daemon's heap ingress never meets a chunked body of unknown size
@@ -1032,6 +1081,9 @@ request_launch() {
   done
   if [ -n "${SPLICE_MODS_OFF-}" ]; then set -- "$@" --data-urlencode "modsOff=$SPLICE_MODS_OFF"; fi
   if [ -n "${SPLICE_NO_HOLD-}" ]; then set -- "$@" --data-urlencode "noHold=$SPLICE_NO_HOLD"; fi
+  set -- "$@" --data-urlencode "path=$PATH" --data-urlencode "terminal=$rl_terminal"
+  if [ -n "$launch_claude" ]; then set -- "$@" --data-urlencode "claude=$launch_claude"; fi
+  if [ -n "$launch_settings" ]; then set -- "$@" --data-urlencode "claudeSettings=$launch_settings"; fi
   rl_try=0
   rl_delays=$LAUNCH_BUSY_DELAYS
   while :; do
@@ -1052,12 +1104,14 @@ request_launch() {
       while IFS= read -r rl_line; do
         case $rl_line in
           "E "*) unescape "${rl_line#E }"; rl_err=$UNESCAPED ;;
+          "F "*) rl_field=${rl_line#F } ;;
           end) rl_end=1; break ;;
         esac
       done <<EOF
 $rl_body
 EOF
       if [ "$rl_end" -eq 1 ] && [ -n "$rl_err" ]; then
+        [ -z "$rl_field" ] || return 0
         fail "splice: $rl_err"
       else
         fail "splice: launch failed (HTTP ${rl_status:-unknown})"
@@ -1272,19 +1326,7 @@ unwrapped_claude() {
   # unwrapped_claude PROFILE_HOME PROFILE_SPLICE_STATE_DIR PROFILE_CLAUDEX_STATE_DIR, then the caller's words
   uc_state=$(live_state_dir "$1" "$2" "$3")
   shift 3
-  uc_file=$uc_state/claude-head-wrap.json
-  [ -r "$uc_file" ] || fail "splice: wrapped Claude's wrap state is missing or unreadable; no daemon was contacted"
-  # A file that is not a JSON object is no wrap state at all, which is not the same finding as one with no binary in it.
-  uc_text=$(tr -d '[:space:]' <"$uc_file" 2>/dev/null)
-  case $uc_text in
-    "{"*"}") ;;
-    *) fail "splice: wrapped Claude's wrap state is missing or unreadable; no daemon was contacted" ;;
-  esac
-  uc_binary=$(json_string real_binary_path "$uc_file")
-  case $uc_binary in
-    /*) ;;
-    *) fail "splice: wrapped Claude's recorded real binary is missing or invalid; no daemon was contacted" ;;
-  esac
+  uc_binary=$(real_path "$uc_state/claude-unwrapped")
   if [ ! -x "$uc_binary" ] || [ ! -f "$uc_binary" ]; then
     fail "splice: wrapped Claude's recorded real binary is missing or not executable; no daemon was contacted"
   fi

@@ -43,12 +43,6 @@ import kotlin.io.path.isSymbolicLink
 
 private const val SHIM_NAME = "splice-launch"
 
-/** One lock for every state-changing wrap operation in this JVM (the daemon's): see the file header. */
-private val WRAP_LOCK = Any()
-
-// WrapState, WrapStateRead, ClaudeHeadStatus, WrapResult and UnwrapResult live in
-// WrappedHeadTypes.kt (concentration split, 2026-09-20) — same package, same FQCNs.
-
 /** Puts a pre-V4-445 wrap's backed-up operator files back. */
 private object WrapBackups {
     fun restore(target: Path, backupFrom: Path) {
@@ -100,39 +94,72 @@ public class WrappedHead(
     private val now: WallClock = WallClock(System::currentTimeMillis),
 ) : WrapStateRead {
     private val links = WrapLinks(symlink, now)
+    private val installs = ClaudeInstalls(home, stateStore.unwrapped, shimPath)
     private val commandPath: Path get() = installPaths.binDir.resolve(CLAUDE_COMMAND)
     private val shimPath: Path get() = installPaths.shareDir.resolve(SHIM_NAME)
     private val vanillaDir: Path get() = home.resolve(Keys.VANILLA_DIR)
 
-    /** The real claude binary while wrap is in place (its state file is the proof), else null. A recorded binary
-     *  the updater has since deleted, or one a newer installed version has passed, is put right first
-     *  ([reconcile]), so a launch never execs a dead path or an old release. A status answer only: what a launch
-     *  execs is [claude], which tells a wrap that is not there from a record that cannot be used. */
-    public fun realBinaryPath(): String? {
-        val state = stateStore.read().state ?: return null
-        val recorded = Paths.get(state.realBinaryPath)
-        val current = Files.isExecutable(recorded) && WrapBinaryVersions.newerBeside(recorded) == null
-        if (current) return state.realBinaryPath
-        reconcile()
-        return stateStore.read().state?.realBinaryPath
+    public fun realBinaryPath(): String? = (claude() as? ClaudeToRun.Wrapped)?.path
+
+    public fun found(caller: CallerPath?): List<Path> = installs.found(caller)
+
+    public fun runnable(path: Path): Boolean = installs.valid(path)
+
+    override fun claude(caller: CallerPath?): ClaudeToRun {
+        val recorded = current()
+        if (recorded != null) return ClaudeToRun.Wrapped(recorded)
+        if (!links.isWrapShim(commandPath, shimPath)) return ClaudeToRun.ThroughPath
+        return stateStore.locked { recover(caller) }
     }
 
-    /** What a launch execs: the real binary while wrapped, bare `claude` through PATH while not, and a refusal when
-     *  `claude` is the shim and the record of the real binary is missing or unusable. */
-    override fun claude(): ClaudeToRun {
-        val binary = realBinaryPath()
-        return when {
-            binary != null -> ClaudeToRun.Wrapped(binary)
-            !links.isWrapShim(commandPath, shimPath) -> ClaudeToRun.ThroughPath
+    private fun current(): String? {
+        val value = stateStore.read().state?.realBinaryPath ?: return null
+        val path = PathProbe.spelled(value) ?: return null
+        return value.takeIf { installs.valid(path) && WrapBinaryVersions.newerBeside(path) == null }
+    }
+
+    private fun recover(caller: CallerPath?): ClaudeToRun {
+        if (!links.isWrapShim(commandPath, shimPath)) return ClaudeToRun.ThroughPath
+        current()?.let { return ClaudeToRun.Wrapped(it) }
+        val state = stateStore.read()
+        val recorded = state.state?.realBinaryPath?.let(PathProbe::spelled)
+        val beside = recorded?.let(WrapBinaryVersions::newestBeside)?.takeIf(installs::valid)
+        val found = installs.found(caller)
+        val target = beside ?: installs.saved() ?: found.singleOrNull()
+        val problem = state.problem() ?: "the recorded program no longer works"
+        return if (target == null) {
+            ClaudeToRun.Lost("splice lost track of Claude Code: $problem. Choose with splice claude use <path>", found)
+        } else {
+            saveProgram(target)
+            ClaudeToRun.Wrapped(target.toString(), "Found Claude Code at $target. Change: splice claude use <path>")
+        }
+    }
+
+    public fun use(path: Path): WrapResult = stateStore.locked {
+        when {
+            !installs.valid(path) -> WrapResult.Refused("$path is not a runnable Claude Code program")
+            !links.isWrapShim(commandPath, shimPath) ->
+                WrapResult.Refused("claude already runs directly. To wrap it: splice claude door")
             else -> {
-                val why = stateStore.read().problem() ?: "recorded claude binary is gone and none sits beside it"
-                ClaudeToRun.Refused(
-                    "claude is the splice launch shim and the $why, so a launch cannot tell which claude to run " +
-                        "(bare claude would run the shim again); restore the state, or point $commandPath at your " +
-                        "real claude install by hand",
-                )
+                saveProgram(path.toAbsolutePath())
+                WrapResult.Ok(status())
             }
         }
+    }
+
+    private fun saveProgram(path: Path) {
+        val old = stateStore.read().state
+        val next = WrapState(
+            path.toString(),
+            path.toString(),
+            shimPath.toString(),
+            old?.settingsBackupPath.orEmpty(),
+            old?.claudeJsonBackupPath.orEmpty(),
+            now(),
+        )
+        stateStore.write(next)
+        stateStore.recordLauncherOwner(home, shimPath, installPaths.launcherProfile)
+        links.atomicSymlink(stateStore.unwrapped, path)
     }
 
     /** V4-129 review: the launch a `/launch/<[command]>` makes THROUGH the wrapped default command,
@@ -143,7 +170,7 @@ public class WrappedHead(
      *  reason, rather than answered as an unknown head). The caller then launches the splice-owned Claude head over
      *  [WrappedLaunch.configDir], the vanilla ~/.claude. */
     public fun launchThrough(command: String): WrappedLaunch? =
-        if (command == CLAUDE_COMMAND && claude() != ClaudeToRun.ThroughPath) WrappedLaunch(vanillaDir) else null
+        if (command == CLAUDE_COMMAND && wrapped()) WrappedLaunch(vanillaDir) else null
 
     /** The launch the Claude head makes by its own name: over the person's own ~/.claude, as a wrapped `claude`
      *  launches, whether `claude` is wrapped or not. The head has one Claude Code home, and so one login, whichever
@@ -153,6 +180,8 @@ public class WrappedHead(
 
     /** The person's `claude` command, where `splice install` links it, while it is wrapped: what a session started
      *  through it is started by again (a relaunch, Oct 26, 2026). Null while `claude` is not wrapped. */
+    private fun wrapped(): Boolean = stateStore.read().state != null || links.isWrapShim(commandPath, shimPath)
+
     public fun command(): Path? = commandPath.takeIf { launchThrough(CLAUDE_COMMAND) != null }
 
     public fun status(): ClaudeHeadStatus {
@@ -165,7 +194,7 @@ public class WrappedHead(
             mode = if (wrapped) "wrapped" else "separate",
             resolvesTo = resolvesTo,
             shimPath = shim.toString(),
-            realBinaryPath = if (wrapped) realBinaryPath() else null,
+            realBinaryPath = if (wrapped) current() else null,
         )
     }
 
@@ -173,9 +202,10 @@ public class WrappedHead(
      *  ~/.claude.json and ~/.claude are neither copied nor rewritten (V4-445). With the [caller]'s PATH, a bin folder
      *  with no `claude` gets a link to the shim that starts the `claude` that PATH runs, and a wrap that shell would
      *  never reach is refused, with what to change; with no PATH known, a missing `claude` is refused as before. */
-    public fun wrap(caller: CallerPath? = null): WrapResult = synchronized(WRAP_LOCK) {
+    public fun wrap(caller: CallerPath? = null): WrapResult = stateStore.locked {
         val cmd = commandPath
         val shim = shimPath
+        if (links.isWrapShim(cmd, shim)) return@locked WrapResult.Ok(status())
         when (val preflight = links.preflight(cmd, shim, CLAUDE_COMMAND, caller)) {
             is WrapPreflight.Refused -> WrapResult.Refused(preflight.reason)
             is WrapPreflight.Ready -> performWrap(cmd, shim, preflight)
@@ -184,19 +214,22 @@ public class WrappedHead(
 
     /** Puts `claude` back on the real binary the updater now points it at, or the newest one when the
      *  recorded one is gone. */
-    public fun unwrap(): UnwrapResult = synchronized(WRAP_LOCK) {
-        val cmd = commandPath
-        val shim = shimPath
-        val stored = stateStore.read()
-        val state = stored.state
-        when {
-            !links.isWrapShim(cmd, shim) -> UnwrapResult.Refused("claude is not currently wrapped")
-            state == null -> UnwrapResult.Refused(
-                "the ${stored.problem()}, so splice cannot recover the previous '$cmd' target or " +
-                    "the backed-up config; point $cmd at your real claude install by hand",
-            )
-            else -> performUnwrap(cmd, state)
+    public fun unwrap(path: Path? = null): Unwrapped = stateStore.locked {
+        val state = stateStore.read().state
+        if (!links.isWrapShim(commandPath, shimPath)) {
+            if (state != null) stateStore.clear()
+            Unwrapped(status(), "claude already runs directly")
+        } else {
+            val target = path ?: restoreTarget(state)
+            performUnwrap(commandPath, state, target)
         }
+    }
+
+    private fun restoreTarget(state: WrapState?): Path? {
+        // A blank shadow means there was no command in the bin directory before wrap.
+        if (state?.shadowedSymlinkTarget?.isBlank() == true) return null
+        val saved = state?.let { WrapBinaryVersions.liveTarget(commandPath, it) }
+        return saved?.takeIf { installs.valid(commandPath.resolveSibling(it)) } ?: found(null).firstOrNull()
     }
 
     /** Keeps `claude` wrapped across Claude Code's own updates (V4-445). The updater re-points
@@ -207,12 +240,20 @@ public class WrappedHead(
      *  ordering in the file header). Idempotent, and quiet when nothing changed, so a directory watch and a
      *  timer can both call it. It never invents a target: a `claude` that is missing, dangling or not a
      *  symlink is [ReconcileResult.Waiting], and left exactly as found. */
-    public fun reconcile(): ReconcileResult = synchronized(WRAP_LOCK) {
-        when (val stored = stateStore.read()) {
-            is StoredWrap.Absent -> ReconcileResult.NotWrapped
-            is StoredWrap.Unreadable -> ReconcileResult.Waiting("the ${stored.problem()}, so it is left as found")
-            is StoredWrap.Present -> reconcileFrom(stored.state)
+    public fun reconcile(): ReconcileResult = stateStore.locked {
+        val stored = stateStore.read()
+        when {
+            links.isWrapShim(commandPath, shimPath) && current() == null -> recoverWrap()
+            stored is StoredWrap.Present -> reconcileFrom(stored.state)
+            stored is StoredWrap.Unreadable -> ReconcileResult.Waiting("${stored.problem()}; left as found")
+            else -> ReconcileResult.NotWrapped
         }
+    }
+
+    private fun recoverWrap(): ReconcileResult = when (val chosen = recover(null)) {
+        ClaudeToRun.ThroughPath -> ReconcileResult.NotWrapped
+        is ClaudeToRun.Lost -> ReconcileResult.Waiting(chosen.reason)
+        is ClaudeToRun.Wrapped -> ReconcileResult.Rewrapped(chosen.path)
     }
 
     private fun reconcileFrom(state: WrapState): ReconcileResult {
@@ -250,27 +291,21 @@ public class WrappedHead(
         return WrapResult.Ok(status())
     }
 
-    private fun performUnwrap(cmd: Path, state: WrapState): UnwrapResult {
-        // A blank target is a wrap of a `claude` found elsewhere on PATH: nothing was at the command path, and nothing is.
-        val target = if (state.shadowedSymlinkTarget.isBlank()) {
-            null
-        } else {
-            WrapBinaryVersions.liveTarget(cmd, state) ?: return UnwrapResult.Refused(
-                "the claude that was wrapped (${state.shadowedSymlinkTarget}) is gone and no other version sits " +
-                    "beside it; point $cmd at your real claude install by hand",
-            )
-        }
+    private fun performUnwrap(cmd: Path, state: WrapState?, target: Path?): Unwrapped {
         if (target == null) Files.deleteIfExists(cmd) else links.atomicSymlink(cmd, target)
         // A wrap made before V4-445 copied the operator's settings.json and .claude.json aside and rewrote
         // both; its backups go back. A wrap now records none.
-        if (state.settingsBackupPath.isNotBlank()) {
+        if (state != null && state.settingsBackupPath.isNotBlank()) {
             WrapBackups.restore(vanillaDir.resolve(Keys.SETTINGS_FILE_NAME), Paths.get(state.settingsBackupPath))
         }
-        if (state.claudeJsonBackupPath.isNotBlank()) {
+        if (state != null && state.claudeJsonBackupPath.isNotBlank()) {
             WrapBackups.restore(vanillaDir.resolve(Keys.CLAUDE_JSON), Paths.get(state.claudeJsonBackupPath))
         }
         stateStore.clear()
-        return UnwrapResult.Ok(status())
+        val result = status()
+        val said = result.resolvesTo?.let { "claude runs Claude Code directly again ($it)" }
+            ?: "removed splice's claude link; your shell now uses PATH"
+        return Unwrapped(result, said)
     }
 
     /** `claude` is the shim: move the record onto the newest version installed, whether the recorded one was
@@ -319,8 +354,6 @@ internal class WrapLinks(private val symlink: SymlinkOp, private val now: WallCl
         val found = when {
             !Files.exists(shim, NOFOLLOW_LINKS) ->
                 WrapPreflight.Refused("launch shim not found at $shim (run: splice install)")
-            isWrapShim(cmd, shim) ->
-                WrapPreflight.Refused("claude is already wrapped ($cmd -> $shim)")
             !Files.exists(cmd, NOFOLLOW_LINKS) -> elsewhere(cmd, shim, commandName, caller)
             !cmd.isSymbolicLink() ->
                 WrapPreflight.Refused(

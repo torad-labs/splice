@@ -258,7 +258,7 @@ class HeadRemovalTest {
             .getValue(field).jsonPrimitive.content
 
     private fun link(command: String): Path = bin.resolve(command).also {
-        Files.createSymbolicLink(it, tmp.resolve("splice-launch"))
+        Files.createSymbolicLink(it, splice.storage.config.InstallPaths().shareDir.resolve("splice-launch"))
     }
 
     @Test
@@ -312,6 +312,15 @@ class HeadRemovalTest {
         assertEquals(listOf("gamma"), RetiredHeads(paths.stateDir).all().map { it.key })
         assertTrue(Files.list(tmp.resolve("backups")).use { it.count() } >= 1, "the topology writer took a backup")
         assertTrue(Files.exists(paths.perfStatsFile("gamma")), "the store stays in place")
+    }
+
+    @Test
+    fun `removing a head does not remove a foreign symlink of the same name`() {
+        val other = Files.createSymbolicLink(bin.resolve("claude-gamma"), tmp.resolve("other-launcher"))
+        serve { call ->
+            assertEquals(200, call(HttpMethod.Delete, "/api/heads/gamma").status.value)
+        }
+        assertEquals(tmp.resolve("other-launcher"), Files.readSymbolicLink(other))
     }
 
     @Test

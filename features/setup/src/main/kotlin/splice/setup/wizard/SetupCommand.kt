@@ -255,6 +255,8 @@ internal class SetupCommand(
         if (installed) prompts.spinner.stop("Installed wrappers") else prompts.spinner.fail("Install failed")
         said.forEach { frame.step(it.removePrefix("splice: ")) }
         result.getOrNull()?.let { if (it is InstallResult.Refused) host.err.line("splice: ${it.sentence}") }
+        val linked = result.getOrNull()
+        if (linked is InstallResult.Linked) InstallCommand(host.err, host.err).settle(linked, env)
         result.exceptionOrNull()?.let { throw it }
         return installed
     }

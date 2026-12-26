@@ -90,7 +90,7 @@ public class TmuxTerminal(
         val made = tmux.must(
             listOf(
                 "new-session", "-d", "-s", name, "-x", OPEN_COLUMNS, "-y", OPEN_ROWS, "-c", directory,
-                "-P", "-F", "#{pane_id} #{pane_pid} #{socket_path}", "--",
+                "-e", QUIET_START, "-P", "-F", "#{pane_id} #{pane_pid} #{socket_path}", "--",
             ) + command,
             beside?.let(::paneOf)?.socket,
         ).trim()
@@ -199,7 +199,8 @@ public class TmuxTerminal(
         }
         if (!ended) return null
         // `--` before the command, as in open: the session's own arguments start with dashes
-        tmux.must(listOf("respawn-pane", "-t", at.id, "-c", directory, "--") + command, at.socket)
+        val respawn = listOf("respawn-pane", "-t", at.id, "-c", directory, "-e", QUIET_START, "--")
+        tmux.must(respawn + command, at.socket)
         val pid = tmux.must(listOf(ASK, "-p", "-t", at.id, "#{pane_pid}"), at.socket)
             .trim().toLongOrNull()
         return TmuxPane(at.id, at.socket, requireNotNull(pid) { "tmux named no process for ${at.id}" }).pane
@@ -294,3 +295,5 @@ private val PANE_ID = Regex("%[0-9]+")
 
 // why: a pane id, then the pid splice started in it when it opened the pane; eighteen digits always fit a Long.
 private val PANE_HELD = Regex("(%[0-9]+)(?:\\+([0-9]{1,18}))?")
+
+private const val QUIET_START = "SPLICE_NONINTERACTIVE=1"

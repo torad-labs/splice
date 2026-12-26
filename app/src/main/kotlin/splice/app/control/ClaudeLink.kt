@@ -8,6 +8,7 @@
 package splice.app.control
 
 import splice.client.wrap.CallerPath
+import splice.client.wrap.ClaudeToRun
 import splice.client.wrap.WrapResult
 import splice.client.wrap.WrappedHead
 import splice.core.wire.HttpStatus
@@ -47,7 +48,11 @@ internal class ClaudeLink(private val wrap: DaemonWrap) {
     private fun already(head: WrappedHead, cmd: Path, caller: CallerPath?): DesktopAct {
         val unreached = caller?.passesOver(cmd)
         return if (unreached == null) {
-            DesktopAct.Done("`claude` at $cmd is splice's, and starts Claude Code at ${head.status().realBinaryPath}")
+            when (val chosen = head.claude(caller)) {
+                is ClaudeToRun.Lost -> DesktopAct.Refused(HttpStatus.CONFLICT, chosen.reason)
+                is ClaudeToRun.Wrapped -> DesktopAct.Done("claude at $cmd starts Claude Code at ${chosen.path}")
+                ClaudeToRun.ThroughPath -> DesktopAct.Done("claude runs directly")
+            }
         } else {
             DesktopAct.Refused(HttpStatus.CONFLICT, "`claude` at $cmd is splice's, but $unreached")
         }

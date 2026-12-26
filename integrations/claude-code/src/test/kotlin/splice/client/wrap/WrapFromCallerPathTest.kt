@@ -46,7 +46,7 @@ class WrapFromCallerPathTest {
         assertEquals(brew.toString(), state.realBinaryPath, "a launch starts the claude PATH ran, as PATH spells it")
         assertEquals(ClaudeToRun.Wrapped(brew.toString()), rig.head.claude())
 
-        assertTrue(rig.head.unwrap() is UnwrapResult.Ok)
+        assertFalse(rig.head.unwrap().status.isWrapped)
         assertFalse(Files.exists(rig.cmd, NOFOLLOW_LINKS), "nothing was there before")
         assertTrue(brew.exists(), "the package manager's claude is untouched")
         assertTrue(rig.stateStore.read() is StoredWrap.Absent)

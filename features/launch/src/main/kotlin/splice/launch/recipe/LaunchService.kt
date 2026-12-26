@@ -126,7 +126,7 @@ public class LaunchService(
         caller: LaunchCaller = LaunchCaller(),
     ): LaunchOutcome {
         val prepared = when (val stage = prep.prepare(spec, extraArgs, keyPresentNow, caller)) {
-            is PreparedLaunch.Refused -> return LaunchOutcome.Refused(stage.reason)
+            is PreparedLaunch.Refused -> return stage.refusal
             is PreparedLaunch.Ready -> stage
         }
         val skipFlag = SKIP_PERMISSIONS_FLAG.takeIf { dangerouslySkipPermissions }

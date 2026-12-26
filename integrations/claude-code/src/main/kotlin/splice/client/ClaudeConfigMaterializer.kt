@@ -117,6 +117,7 @@ public class ClaudeConfigMaterializer(
         trust: TrustedLaunch? = null,
         helpers: SessionHelpers = SessionHelpers(),
         speedTiers: List<ServiceTier>? = null,
+        broken: BrokenSettings? = null,
     ): MaterializeResult {
         requireIsolatedDir(spec.configDir)
         // Validate every ABORTING source BEFORE any mutation (DR-11 redo, codex ordering catch).
@@ -134,6 +135,7 @@ public class ClaudeConfigMaterializer(
         // here and writeSettings can change what this read observes.
         val existingSettings = readSettingsModelBase(spec.configDir.resolve(Keys.SETTINGS_FILE_NAME))
         val hookOrigins = jsonReads.tolerant(spec.configDir.resolve(HookSettings.ORIGINS))
+        val global = GlobalSettings(home).inherited(hookOrigins, spec.policy.shares(Keys.SETTINGS_FILE_NAME), broken)
         Files.createDirectories(spec.configDir)
         linkShared(spec.configDir, spec.policy, spec.signIn.headKey)
         speed.skills(spec.configDir, speedTiers, spec.policy.shares(Keys.SKILLS))
@@ -155,14 +157,16 @@ public class ClaudeConfigMaterializer(
             resumeHook?.let { ResumeHook.install(spec.configDir, it, spec.signIn.headKey, hooks) }.orEmpty(),
             speed.hook(spec.configDir, spec.signIn.headKey, speedTiers),
         )
-        writeSettings(spec, hookAdditions, existingSettings, helpers, hookOrigins)
+        writeSettings(spec, hookAdditions, existingSettings, helpers, global)
+        var warning = global.warning
         val mcpCount = writeClaudeJson(
             spec.configDir,
             mcpHead = spec.signIn.headKey.takeIf { spec.policy.sharesMcp() },
             local = localClaudeJson,
+            onWarning = { warning = listOfNotNull(warning, it).joinToString("; ") },
             trust = trust,
         )
-        return MaterializeResult(spec.configDir, mcpCount)
+        return MaterializeResult(spec.configDir, mcpCount, warning)
     }
 
     /** A wrapped launch's one hook (round 6 of #247): the head's resume hook on `startup` only, its script staged in
@@ -287,14 +291,11 @@ public class ClaudeConfigMaterializer(
         hookAdditions: Map<String, List<JsonObject>>,
         existing: JsonObject,
         helpers: SessionHelpers,
-        hookOrigins: JsonObject,
+        shared: InheritedSettings,
     ) {
         val dst = spec.configDir.resolve(Keys.SETTINGS_FILE_NAME)
-        val global = if (spec.policy.shares(Keys.SETTINGS_FILE_NAME)) {
-            jsonReads.tolerant(globalDir().resolve(Keys.SETTINGS_FILE_NAME))
-        } else {
-            EMPTY_JSON
-        }
+        val global = shared.settings
+        val hookOrigins = shared.origins
         // head-catalog: the saved model choice is no longer read back: settings.json carries no model of splice's, and
         // the session starts on ANTHROPIC_MODEL. The person's other keys, and the head's own, still carry as before.
         val fromGlobal = ClaudeModelSettings.inherited(global)
@@ -333,7 +334,7 @@ public class ClaudeConfigMaterializer(
         )
         SecureFile.writeAtomic0600(
             spec.configDir.resolve(HookSettings.ORIGINS),
-            json.encodeToString(JsonObject.serializer(), origins) + "\n",
+            json.encodeToString(JsonObject.serializer(), shared.recorded(origins)) + "\n",
         )
         SecureFile.writeAtomic0600(dst, json.encodeToString(JsonObject.serializer(), merged) + "\n")
     }
@@ -376,9 +377,10 @@ public class ClaudeConfigMaterializer(
         mcpHead: String?,
         local: JsonObject,
         trust: TrustedLaunch?,
+        onWarning: LogSink,
     ): Int {
         val statePath = configDir.resolve(Keys.CLAUDE_JSON)
-        val global = jsonReads.tolerant(home.resolve(Keys.CLAUDE_JSON))
+        val global = jsonReads.tolerant(home.resolve(Keys.CLAUDE_JSON), onWarning)
         // [local] is the strict read of statePath, hoisted to materialize() and validated BEFORE any
         // mutation (DR-11 redo). global stays a tolerant SOURCE read here — it never aborts.
         var mcpCount = 0

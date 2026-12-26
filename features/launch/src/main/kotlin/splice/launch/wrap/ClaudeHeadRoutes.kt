@@ -11,16 +11,22 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.respondText
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import splice.client.GlobalSettings
 import splice.client.wrap.ClaudeHeadStatus
-import splice.client.wrap.UnwrapResult
+import splice.client.wrap.ClaudeToRun
 import splice.client.wrap.WrapResult
 import splice.client.wrap.WrappedHead
 import splice.core.config.UserHome
+import splice.core.util.JsonScalars
+import splice.http.JsonBody
 import splice.launch.LaunchHeads
 import splice.launch.LaunchReplies
 import splice.launch.recipe.DoorNow
+import splice.storage.io.PathProbe
 import java.nio.file.Path
 
 /** The one head wrap targets (app/src/main/resources/splice.example.toml): the splice-owned Claude head, which a
@@ -58,9 +64,16 @@ public class ClaudeHeadRoutes(
     }
 
     public suspend fun unwrap(call: ApplicationCall) {
-        when (val result = wrappedHead.unwrap()) {
-            is UnwrapResult.Ok -> call.respondText("{}", ContentType.Application.Json)
-            is UnwrapResult.Refused -> respondRefused(call, result.reason)
+        val result = wrappedHead.unwrap()
+        call.respondText(buildJsonObject { put("said", result.said) }.toString(), ContentType.Application.Json)
+    }
+
+    public suspend fun use(call: ApplicationCall) {
+        val path = JsonScalars.str(JsonBody().parse(call), "path")?.let(PathProbe::spelled)
+            ?: return respondRefused(call, "name the path to Claude Code")
+        when (val result = wrappedHead.use(path)) {
+            is WrapResult.Ok -> call.respondText(statusJson(result.status), ContentType.Application.Json)
+            is WrapResult.Refused -> respondRefused(call, result.reason)
         }
     }
 
@@ -85,5 +98,12 @@ public class ClaudeHeadRoutes(
         put("mode", status.mode)
         put("resolves_to", status.resolvesTo)
         put("shim_path", status.shimPath)
+        val program = wrappedHead.claude()
+        put("real_path", (program as? ClaudeToRun.Wrapped)?.path ?: status.realBinaryPath)
+        put("settings_problem", GlobalSettings(wrappedHead.ownHome().configDir.parent).problem())
+        if (program is ClaudeToRun.Lost) {
+            put("problem", program.reason)
+            putJsonArray("found") { program.found.forEach { add(JsonPrimitive(it.toString())) } }
+        }
     }.toString()
 }

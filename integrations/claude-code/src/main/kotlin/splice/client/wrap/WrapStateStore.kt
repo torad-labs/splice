@@ -13,6 +13,7 @@ import splice.core.util.JsonScalars
 import splice.storage.config.StatePaths
 import splice.storage.io.FileTightening
 import splice.storage.io.SecureFile
+import splice.storage.io.TopologyFileLock
 import java.io.IOException
 import java.nio.charset.CharacterCodingException
 import java.nio.file.AccessDeniedException
@@ -31,6 +32,10 @@ public const val UNWRAPPED_CLAUDE: String = "claude-unwrapped"
  *  not in-memory state: the daemon's LaunchService is constructed once at boot while wrap/unwrap are
  *  per-request actions, possibly from a different process (`splice` CLI) — only a file both can
  *  reach keeps them from disagreeing. */
+internal fun interface WrapAction<T> {
+    operator fun invoke(): T
+}
+
 public class WrapStateStore(
     private val file: Path = StatePaths().stateDir.resolve(WRAP_STATE_FILE),
 ) {
@@ -41,6 +46,11 @@ public class WrapStateStore(
     }
 
     /** Absent only when the file is not there; a file that is there and cannot be used is [StoredWrap.Unreadable]. */
+    internal fun <T> locked(action: WrapAction<T>): T {
+        Files.createDirectories(file.parent)
+        return TopologyFileLock.held(file) { action() }
+    }
+
     public fun read(): StoredWrap = try {
         parse(Files.readString(file))
     } catch (failure: NoSuchFileException) {

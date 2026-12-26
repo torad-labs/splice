@@ -1,4 +1,4 @@
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { writeStub } from "../sandbox.ts";
@@ -94,11 +94,17 @@ export const homeArms: readonly Arm[] = [
         [undefined, ["login", "--label", "synthetic"], undefined],
       ] as const;
       for (const [port, words, config] of launches) {
-        writeFileSync(state, JSON.stringify({ real_binary_path: binary, shim_path: ctx.shim }));
+        writeFileSync(state, "not json");
+        const record = join(ctx.dir, "home", ".splice", "state", "claude-unwrapped");
+        rmSync(record, { force: true });
+        symlinkSync(binary, record);
         const unitState = port === undefined ? undefined : join(ctx.dir, "unit selected state");
         if (unitState !== undefined) {
           mkdirSync(unitState, { recursive: true });
-          writeFileSync(join(unitState, "claude-head-wrap.json"), readFileSync(state));
+          const saved = join(unitState, "claude-unwrapped");
+          rmSync(saved, { force: true });
+          symlinkSync(binary, saved);
+          rmSync(record);
           if (config) writeFileSync(config, `[daemon]\nstate_dir = "${unitState}"\n`);
           writeFileSync(state, JSON.stringify({ real_binary_path: join(ctx.dir, "wrong-default") }));
         }
@@ -146,7 +152,10 @@ export const homeArms: readonly Arm[] = [
       mkdirSync(join(ctx.dir, "plain"), { recursive: true });
       symlinkSync(ctx.shim, wrapped);
       writeStub(binary, `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(ran)}, "ran");\n`);
-      writeFileSync(state, JSON.stringify({ real_binary_path: binary, shim_path: ctx.shim }));
+      writeFileSync(state, "not json");
+      const saved = join(ctx.dir, "home", ".splice", "state", "claude-unwrapped");
+      rmSync(saved, { force: true });
+      symlinkSync(binary, saved);
       const refusal = "this -r names a session another command wrote, so it was not opened here";
 
       ctx.daemon.forget();
@@ -196,7 +205,7 @@ export const homeArms: readonly Arm[] = [
       writeFileSync(join(share, "splice-launch-owner.json"), JSON.stringify({
         home: ctx.env.HOME, state_dir: state, selectors: { SPLICE_CONFIG: customConfig },
       }));
-      writeFileSync(join(state, "claude-head-wrap.json"), JSON.stringify({ real_binary_path: binary, shim_path: installed }));
+      symlinkSync(binary, join(state, "claude-unwrapped"));
       writeStub(binary,
         'import { writeFileSync } from "node:fs";\n' +
         `writeFileSync(${JSON.stringify(capture)}, JSON.stringify({ argv: process.argv.slice(2), home: process.env.HOME, runtime: process.env.XDG_RUNTIME_DIR, bus: process.env.DBUS_SESSION_BUS_ADDRESS }));\n` +
@@ -337,20 +346,18 @@ export const homeArms: readonly Arm[] = [
     name: "wrapped Claude refuses missing or recursive recorded binaries before daemon contact",
     run: async (ctx) => {
       const otherHome = join(ctx.dir, "wrapped-other-home");
-      const state = join(ctx.dir, "home", ".splice", "state", "claude-head-wrap.json");
+      const state = join(ctx.dir, "home", ".splice", "state", "claude-unwrapped");
       const alias = join(ctx.dir, "recursive-claude");
       symlinkSync(ctx.shim, alias);
       const cases: readonly (readonly [string | null, string])[] = [
-        [null, "wrap state"],
-        ["not json", "wrap state"],
-        [JSON.stringify({}), "real binary"],
-        [JSON.stringify({ real_binary_path: join(ctx.dir, "gone") }), "real binary"],
-        [JSON.stringify({ real_binary_path: ctx.dir }), "real binary"],
-        [JSON.stringify({ real_binary_path: alias }), "launcher"],
+        [null, "real binary"],
+        [join(ctx.dir, "gone"), "real binary"],
+        [ctx.dir, "real binary"],
+        [alias, "launcher"],
       ];
-      for (const [body, reason] of cases) {
-        if (body === null) rmSync(state, { force: true });
-        else writeFileSync(state, body);
+      for (const [target, reason] of cases) {
+        rmSync(state, { force: true });
+        if (target !== null) symlinkSync(target, state);
         ctx.cold();
         const reads = ctx.daemon.healthPorts.length;
         const run = await ctx.launch({ HOME: otherHome, SPLICE_HEAD: "claude" });

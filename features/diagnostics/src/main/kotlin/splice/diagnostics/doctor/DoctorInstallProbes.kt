@@ -60,7 +60,7 @@ internal class DoctorInstallProbes(private val probes: DoctorProbes, private val
             listOfNotNull(probes.wrappedCommand())
         val orphans = if (topology == null) emptyList() else path.orphanWrappers(paths.binDir, shim, claimed)
         return listOf(jarCheck(), shimCheck(shim, envReader)) +
-            commands.map { path.wrapperCheck(paths.binDir.resolve(it), it) } +
+            commands.map { path.wrapperCheck(paths.binDir.resolve(it), it, shim) } +
             orphans +
             path.check(paths.binDir, envReader)
     }

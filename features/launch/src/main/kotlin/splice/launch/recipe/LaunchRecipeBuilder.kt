@@ -60,7 +60,7 @@ internal class LaunchRecipeBuilder(
             addAll(resume.resumingAs(resumed.asked, resumed.adoption))
         }
         val warnings = listOf(resume.warning(resumed.adoption), resumed.bounded.warning, hub.warning)
-        val warning = warningOf(spec, skipPermissionsFlag != null, warnings, caller)
+        val warning = warningOf(spec, skipPermissionsFlag != null, warnings + prepared.notices, caller)
         onGateway.record(caller.launch, spec.signIn.headKey, caller.gateway)
         return LaunchOutcome.Ready(environment.recipe(argv, warning, caller, plugins.launchNotices))
     }

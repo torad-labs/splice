@@ -14,7 +14,6 @@ import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import java.nio.file.Files
 import java.nio.file.Path
-import kotlin.io.path.isSymbolicLink
 
 /** The deprecated custom heads of [topology] on this machine, as [env] reads its bin folder and home. */
 public class DeprecatedHeads(
@@ -51,7 +50,7 @@ public class DeprecatedHeads(
         val path = bin.resolve(command)
         return path.takeIf {
             command.isNotEmpty() && command != CLAUDE_COMMAND && path.normalize().parent == bin.normalize() &&
-                path.isSymbolicLink()
+                LauncherLinks.owns(path, InstallPaths(envReader = env).shareDir.resolve("splice-launch"))
         }
     }
 

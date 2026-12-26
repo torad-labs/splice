@@ -344,10 +344,28 @@
       const { r, sv, ctl } = row('route', 'Send the claude command through splice', 'Off: claude goes straight to Anthropic');
       let c; c = Deck.choice([{ v: false, label: 'Off' }, { v: true, label: 'On' }], on, v => commit(sv, async () => {
         const res = await API.post('/api/claude-head/' + (v ? 'wrap' : 'unwrap'), {});
-        const again = await API.get('/api/claude-head'); if (again.ok) P.claude = again.body;
+        const again = await API.get('/api/claude-head'); if (again.ok) { P.claude = again.body; showProgram(); }
         return res;
       }, () => c.set(P.claude.mode === 'wrapped')));
-      ctl.append(c); el.append(r);
+      ctl.append(c);
+      const details = h('div', 'kvs');
+      function showProgram() {
+        details.replaceChildren();
+        for (const text of [P.claude.settings_problem, P.claude.problem, P.claude.real_path]) {
+          if (text) details.append(h('div', '', text));
+        }
+        for (const path of P.claude.found || []) {
+          const button = h('button', 'btn quiet press', 'Use ' + path);
+          button.onclick = () => commit(sv, async () => {
+            const res = await API.post('/api/claude-head/use', { path });
+            if (res.ok) { P.claude = res.body; showProgram(); }
+            return res;
+          }, showProgram);
+          details.append(button);
+        }
+      }
+      showProgram();
+      r.append(details); el.append(r);
     }
     // last 24 h and last 7 days, where splice keeps them under this provider
     if (p.day.requests) {

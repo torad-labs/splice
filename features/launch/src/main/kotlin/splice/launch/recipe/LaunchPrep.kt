@@ -3,15 +3,17 @@
 package splice.launch.recipe
 
 import splice.client.ClaudeConfigMaterializer
+import splice.client.GlobalSettings
 import splice.client.MaterializeSignIn
 import splice.client.MaterializeSpec
 import splice.client.SessionHelpers
+import splice.client.SettingsQuestion
 import splice.client.TrustedLaunch
 import splice.client.resume.ContinueResolution
 import splice.client.resume.SessionAdoption
-import splice.client.wrap.ClaudeToRun
 import splice.client.wrap.WrapStateRead
 import splice.client.wrap.WrappedLaunch
+import splice.launch.LaunchOutcome
 import splice.launch.LaunchSpec
 
 /** Progressive views of one [LaunchSpec] computed during [LaunchPrep.prepare]. */
@@ -32,7 +34,7 @@ internal data class PreparedResume(
 
 /** Output of [LaunchPrep.prepare]: either refused before touching disk, or materialized and ready for recipe assembly. */
 internal sealed class PreparedLaunch {
-    data class Refused(val reason: String) : PreparedLaunch()
+    data class Refused(val refusal: LaunchOutcome.Refused) : PreparedLaunch()
 
     data class Ready(
         val claude: String,
@@ -40,6 +42,7 @@ internal sealed class PreparedLaunch {
         val slots: List<Pair<String, String>>,
         val speed: SpeedOffer,
         val resume: PreparedResume,
+        val notices: List<String?>,
     ) : PreparedLaunch()
 }
 
@@ -61,9 +64,11 @@ internal class LaunchPrep(
     ): PreparedLaunch {
         // ONE read, acted on here: argv[0] is chosen from it below, and a record that cannot name the real binary
         // while the shim stands in for `claude` ends the launch before anything is materialized.
-        val chosen = wrapState.claude()
-        if (chosen is ClaudeToRun.Refused) return PreparedLaunch.Refused(chosen.reason)
-        val claude = (chosen as? ClaudeToRun.Wrapped)?.path ?: claudeBinary
+        val choices = caller.ambient.choices
+        val program = when (val chosen = choices.choose(wrapState, claudeBinary)) {
+            is Program.Failed -> return PreparedLaunch.Refused(chosen.refusal)
+            is Program.Ready -> chosen
+        }
         val wrapped = caller.wrapped
         val captured = if (keyPresentNow) withoutTokenCapture(spec) else spec
         // head-catalog: a session on the gateway holds the gateway's key alone, as `claude` does: the head folder's
@@ -96,7 +101,11 @@ internal class LaunchPrep(
             ?.let { TrustedLaunch(it, effective.trees.siblings, resume.movingFolder(extraArgs)) }
         // V4-445: a wrapped launch materializes NOTHING: it runs over the operator's own ~/.claude and ~/.claude.json,
         // which stay as they are, and carries the head's settings as a --settings overlay below.
-        val speed = materializeLaunch(materialize, trust, onGateway.folderHelpers(effective, captured), wrapped)
+        val built = try {
+            materializeLaunch(materialize, trust, onGateway.folderHelpers(effective, captured), wrapped, choices)
+        } catch (question: SettingsQuestion) {
+            return PreparedLaunch.Refused(choices.settingsChoice(question))
+        }
         // V4-276: a launch never writes a head's .credentials.json. V4-129 copied the selected stored
         // login over it here, and Claude Code's refresh tokens rotate, so every launch put back a
         // superseded token and upstream revoked the login (V4-237, V4-250). The live login is
@@ -112,10 +121,11 @@ internal class LaunchPrep(
         val asked = resume.named(held, bounded.args, caller.cwd)
         val adoption = resume.adopt(held, asked, caller.cwd)
         return PreparedLaunch.Ready(
-            claude = claude,
+            claude = program.file,
+            notices = listOf(program.notice, built.second),
             specs = PreparedSpecs(spec = spec, captured = captured, keyed = keyed, effective = effective, held = held),
             slots = slots,
-            speed = speed,
+            speed = built.first,
             resume = PreparedResume(bounded = bounded, asked = asked, adoption = adoption),
         )
     }
@@ -128,10 +138,15 @@ internal class LaunchPrep(
         trust: TrustedLaunch?,
         helpers: SessionHelpers,
         wrapped: WrappedLaunch?,
-    ): SpeedOffer {
+        choices: LaunchAnswers,
+    ): Pair<SpeedOffer, String?> {
         val tiers = plugins.speeds?.takeIf { wrapped == null }?.offered(spec.signIn.headKey)
-        if (wrapped == null) materializer.materialize(spec, trust, helpers, tiers)
-        return SpeedOffer(tiers)
+        val warning = if (wrapped == null) {
+            materializer.materialize(spec, trust, helpers, tiers, choices.broken()).warning
+        } else {
+            GlobalSettings(wrapped.configDir.parent).problem()
+        }
+        return SpeedOffer(tiers) to warning
     }
 
     /** [spec] with no telemetry of splice's where its config tree's managed settings set telemetry of their own. */

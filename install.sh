@@ -1177,10 +1177,17 @@ install_commands() {
 
   # 3. Materialize the topology + atomically link the wrapper commands (+ the `splice` command).
   # A CLI/preflight failure rolls the jar and shim back as one installation generation.
-  if ! run_jar "$JAR_DST" init ||
-    ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" install --all; then
-    roll_back "command installation failed"
+  run_jar "$JAR_DST" init || roll_back "initialization failed"
+  local linked=0
+  if [ "${SPLICE_NONINTERACTIVE:-}" = 1 ]; then
+    SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" install --all </dev/null || linked=$?
+  else
+    SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" install --all || linked=$?
   fi
+  case "$linked" in
+    0|4) ;;
+    *) roll_back "command installation failed" ;;
+  esac
 
   # 3b. A running hub front takes the new binary by reload (USR2), never a restart, which would drop every session's
   #     MCP connection (the host supervisor's contract, Oct 12). `splice init` above already wrote its settings file.
@@ -1190,10 +1197,8 @@ install_commands() {
       echo "splice: warning: splice-mcp-front.service did not reload; it keeps its old binary until it next starts" >&2
   fi
 
-  # 4. Fail loudly rather than report success when nothing actually landed. `install --all`
-  #    always links the `splice` admin command itself, so its absence means the install failed
-  #    (counting arbitrary symlinks would false-pass on unrelated tools already in BIN_DIR).
-  if [ ! -L "$BIN_DIR/splice" ] || [ ! -e "$BIN_DIR/splice" ]; then
+  # A working command belonging to someone else is left alone until they choose to replace it.
+  if [ ! -e "$BIN_DIR/splice" ]; then
     roll_back "install failed — $BIN_DIR/splice missing or dangling"
   fi
 }

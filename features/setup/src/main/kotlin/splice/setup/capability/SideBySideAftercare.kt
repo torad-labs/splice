@@ -12,8 +12,8 @@ import splice.desktop.setup.AppLauncherInstall
 import splice.desktop.setup.AppLauncherRefresh
 import splice.desktop.setup.DesktopMode
 import splice.desktop.setup.SideBySideLaunchers
+import splice.launch.install.CommandLink
 import splice.launch.install.InstallCommand
-import splice.launch.install.SideBySideCliResult
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.storage.config.InstallPaths
 import java.nio.file.Path
@@ -63,7 +63,7 @@ internal class SideBySideAftercare(
             installer.isCommandRetired(CLAUDE_SPLICE_COMMAND, env)
         }.onFailure { HandledFailures.record("capability.aftercare.side_by_side_retired", it) }.getOrDefault(false)
         if (retired) return emptyList()
-        val attempt = Cancellables.runCatchingBestEffort { installer.ensureSideBySideCli(env) }
+        val attempt = Cancellables.runCatchingBestEffort { installer.linkShortcut(env) }
             .onFailure { HandledFailures.record("capability.aftercare.side_by_side_cli", it) }
         val result = attempt.getOrElse { failure ->
             return listOf(
@@ -72,18 +72,18 @@ internal class SideBySideAftercare(
             )
         }
         return when (result) {
-            is SideBySideCliResult.Linked -> listOf(cliSummaryLine(result.link))
-            SideBySideCliResult.Current -> if (auto) {
+            is CommandLink.Linked -> listOf(cliSummaryLine(result.link))
+            CommandLink.Current -> if (auto) {
                 emptyList()
             } else {
                 listOf(cliSummaryLine(InstallPaths(envReader = env).binDir.resolve(CLAUDE_SPLICE_COMMAND)))
             }
-            is SideBySideCliResult.SkippedForeign -> if (auto) {
+            is CommandLink.Taken -> if (auto) {
                 emptyList()
             } else {
                 listOf("left foreign $CLAUDE_SPLICE_COMMAND alone (${result.reason}); use `splice launch claude`")
             }
-            is SideBySideCliResult.Failed -> listOf(
+            is CommandLink.Failed -> listOf(
                 "could not link $CLAUDE_SPLICE_COMMAND (${result.reason}); use `splice launch claude`",
             )
         }

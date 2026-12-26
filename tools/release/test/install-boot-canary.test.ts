@@ -90,3 +90,14 @@ describe("install.sh refuses a candidate that fails its isolated boot check", ()
     expect(existsSync(slot)).toBe(false);
   });
 });
+
+test("a name awaiting a choice keeps the installed jar, while an install failure rolls back", async () => {
+  for (const code of ["4", "1"]) {
+    const box = sandbox();
+    releasedInstall(box, "9.8.0");
+    const before = readFileSync(join(box.share, "splice.jar"));
+    const result = await install(box, { FAKE_INSTALL_EXIT: code });
+    expect(result.code).toBe(code === "4" ? 0 : 1);
+    expect(readFileSync(join(box.share, "splice.jar")).equals(before)).toBe(code === "1");
+  }
+});

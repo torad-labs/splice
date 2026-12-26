@@ -7,7 +7,7 @@ package splice.client
 import splice.client.login.TokenCaptureSpec
 import java.nio.file.Path
 
-public data class MaterializeResult(val configDir: Path, val mcpServers: Int)
+public data class MaterializeResult(val configDir: Path, val mcpServers: Int, val warning: String? = null)
 
 public data class ClaudePolicy(
     val share: Set<String>,

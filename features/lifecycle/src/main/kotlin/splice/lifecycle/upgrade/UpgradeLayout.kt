@@ -35,7 +35,7 @@ internal const val SHIM_ASSET = "splice-launch"
 /** Where an upgrade saves a live shim that differed from its release's copy (UpgradeWrapper). */
 internal const val EDITED_SHIM = "splice-launch.edited"
 private const val STAGING_PREFIX = ".staging-"
-private const val ASIDE_PREFIX = ".displaced-"
+private const val DISPLACED_RELEASE_PREFIX = ".displaced-"
 internal const val UPGRADE_PAD = 11
 private const val CURRENT_LINK = "current"
 private const val PREVIOUS_LINK = "previous"
@@ -155,7 +155,7 @@ internal class UpgradeLayout(
             discard(dir)
             return null
         }
-        val aside = releases.resolve("$ASIDE_PREFIX${ProcessHandle.current().pid()}-${System.nanoTime()}")
+        val aside = releases.resolve("$DISPLACED_RELEASE_PREFIX${ProcessHandle.current().pid()}-${System.nanoTime()}")
         Files.move(dir, aside, StandardCopyOption.ATOMIC_MOVE)
         return aside
     }

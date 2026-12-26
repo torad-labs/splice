@@ -4,7 +4,7 @@
 
 splice is one local gateway between Claude Code (and Claude Desktop) and the models and subscriptions you already use. These pages hold everything the project README points to: how to install and upgrade, how each part works, and every key, command, route and file. Pick the reading path that fits you, look your task up in the table, or read the directory of pages.
 
-This wiki describes splice 0.7.0.
+This wiki describes splice 0.8.0.
 
 ## Reading paths
 
@@ -17,6 +17,10 @@ Each path lists pages in the order that makes sense for that reader. Every page 
 3. [Door and launchers](door-and-launchers.md): how `claude` reaches the gateway, the one model list, running splice beside your usual `claude`.
 4. [Console and sessions](console-and-sessions.md): the web console, usage, budgets.
 5. [Architecture and troubleshooting](architecture-and-troubleshooting.md#troubleshooting): `splice doctor` and what to do when something fails.
+
+### Upgrading from 0.7.3
+
+[Upgrading to v0.8.0 and back](upgrading-to-0.8.0.md): health checks, optional seatd and rollback.
 
 ### Upgrading from 0.6.x
 

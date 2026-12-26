@@ -128,9 +128,10 @@ public class RestartCommand(
      *  warm listener, then carry that route and the first observed process through replacement. */
     public fun ensureLaunch(): LaunchTarget? {
         val warm = WarmLaunch(env)
-        val attempt = topologyRead.attempt()
-        val topology = attempt.getOrNull()
-        val location = topology?.let(locations::of) ?: warm.last() ?: locations.of(null)
+        val topology = topologyRead.attempt().getOrElse { failure ->
+            return useRunning(warm.last() ?: locations.of(null), failure)
+        }
+        val location = locations.of(topology)
         val port = location.controlPort
         val route = when (val choice = coldStart.restartRoute(port, location, wrapper = true)) {
             is RestartRoute.Selected -> choice
@@ -140,7 +141,6 @@ public class RestartCommand(
             }
         }
         val serving = daemonStop.running(port)
-        if (topology == null) return useRunning(location, serving, checkNotNull(attempt.exceptionOrNull()))
         val current = serving?.version == GATEWAY_VERSION
         val up = current || launch(topology, location, serving, route)
         if (up) warm.remember(location, serving?.process.takeIf { current })
@@ -158,7 +158,13 @@ public class RestartCommand(
         replaceStale(route, targets(topology, location), serving)
     }
 
-    private fun useRunning(location: LaunchTarget, serving: StopTarget?, failure: Throwable): LaunchTarget? {
+    private fun useRunning(location: LaunchTarget, failure: Throwable): LaunchTarget? {
+        val refusal = coldStart.existingRefusal(location, locations.configFile)
+        if (refusal != null) {
+            output.line("$refusal Run splice check-config --fix.")
+            return null
+        }
+        val serving = daemonStop.running(location.controlPort)
         output.line("splice: the last edit to splice.toml is not in use: ${SafeFailureText.render(failure)}")
         val usable = serving?.version == GATEWAY_VERSION &&
             MgmtKeyFile().read(location.state.mgmtKeyFile) is MgmtKeyRead.Present

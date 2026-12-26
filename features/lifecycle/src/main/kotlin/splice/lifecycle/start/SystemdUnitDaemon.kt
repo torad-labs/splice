@@ -56,17 +56,25 @@ internal object ManagerEnvironment {
 internal class SystemdUnitDaemon(
     private val environment: ManagerEnvironmentBlock = SystemctlEnvironmentBlock(),
 ) : UnitDaemonReader {
-    override fun invoke(unit: String): UnitDaemon? {
+    override fun invoke(unit: String): UnitDaemon? = read(null)
+
+    override fun forExisting(config: Path): UnitDaemonReader = UnitDaemonReader { read(config) }
+
+    private fun read(existing: Path?): UnitDaemon? {
         val block = environment() ?: return null
-        return daemonUnder(ManagerEnvironment.parse(block))
+        return daemonUnder(ManagerEnvironment.parse(block), existing)
     }
 
-    private fun daemonUnder(manager: Map<String, String>): UnitDaemon? {
+    private fun daemonUnder(manager: Map<String, String>, existing: Path?): UnitDaemon? {
         val env = EnvReader { manager[it] }
         // No HOME in the block would let UserHome fall back to THIS JVM's, and the answer would be ours.
         val home = UserHome.environmentHome(env) ?: return null
         val targets = LaunchTargets(env)
-        val target = Cancellables.runCatchingCancellable { targets.read() }.getOrElse { failure ->
+        // The caller already found that this exact file won't boot. Resolve the manager independently from
+        // its environment and record. This answer is only for discovery, never permission to change a service.
+        val target = Cancellables.runCatchingCancellable {
+            if (existing == targets.configFile) WarmLaunch(env).last() ?: targets.of(null) else targets.read()
+        }.getOrElse { failure ->
             HandledFailures.record("systemd_unit_daemon.read_topology", failure)
             return null
         }

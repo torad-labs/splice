@@ -412,7 +412,12 @@ internal class UpgradeCommand(
     private fun reportSuccess(result: Finished.Passed) {
         val file = TopologyLoader.configPath(env)
         if (Files.isRegularFile(file)) {
-            val lines = Files.readAllLines(file).count { it.startsWith(ASIDE_PREFIX) }
+            val lines = try {
+                Files.readAllLines(file).count { it.startsWith(ASIDE_PREFIX) }
+            } catch (failure: IOException) {
+                output.line("  Could not count settings set aside in $file: ${SafeFailureText.render(failure)}")
+                0
+            }
             if (lines > 0) {
                 output.line("  $lines lines set aside in $file. Remove prefixes, then run splice restart.")
             }

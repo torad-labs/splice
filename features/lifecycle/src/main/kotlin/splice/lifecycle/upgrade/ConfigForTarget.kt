@@ -6,10 +6,12 @@ import splice.core.topology.SwitchedOff
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
 import splice.lifecycle.restart.RestartParts
+import splice.storage.io.SecureFile
 import splice.topology.TopologyLoader
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.UUID
 
 // why: check-config reserves 3 for a file with findings. An unknown verb or a crash is not a config verdict.
 private const val CONFIG_FINDINGS = 3
@@ -116,20 +118,19 @@ internal class ConfigForTarget(
     private fun trial(command: List<String>, version: String, result: UpgradeExit): Upgraded<ConfigChange?>? {
         val text = Files.readString(path)
         val settings = TrialSettings(text, version)
-        var verdict = result
-        var draft = settings.next(verdict.stdout) ?: return null
-        val copy = Files.createTempFile(path.parent, ".splice-upgrade-", ".toml")
+        var draft = settings.next(result.stdout) ?: return null
+        val copy = path.resolveSibling(".splice-upgrade-${UUID.randomUUID()}.toml")
         try {
             val check = listOf("env", "SPLICE_CONFIG=$copy") + command
             do {
-                Files.writeString(copy, draft)
-                verdict = process(check, false)
+                SecureFile.writeAtomic0600(copy, draft)
+                val verdict = process(check, false)
                 if (verdict.code == 0) break
                 if (verdict.code != CONFIG_FINDINGS) return null
                 draft = settings.next(verdict.stdout) ?: return null
             } while (true)
         } finally {
-            Files.delete(copy)
+            Files.deleteIfExists(copy)
         }
         return questions.approve(
             UpgradeOption.SET_ASIDE,

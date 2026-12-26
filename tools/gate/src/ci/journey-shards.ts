@@ -5,6 +5,7 @@ import type { Plan, Worker } from "./plan.ts";
 // manager, but keep the two halves of each sign-in and the entire host matrix together.
 function supervisor(id: string): string {
   if (id.startsWith("H4a")) return "handover";
+  if (id.startsWith("H4b.reject")) return "services";
   if (id.startsWith("H4b")) return id.endsWith(".nonsocket") ? "self-bound" : "sockets";
   if (id.startsWith("H6a")) return "continuity";
   return "services";
@@ -17,7 +18,7 @@ function lane(row: JourneyCase, accounts: string[]): [string, string] {
     return ["signin-" + accounts.indexOf(row.seed) % 2, "accountJourneys"];
   }
   if (row.id === "H1a") return ["install", "envE2eMatrix"];
-  if (row.id.startsWith("H5a")) return ["fresh", "envE2eMatrix"];
+  if (row.id === "H1a.recut" || row.id.startsWith("H5a")) return ["fresh", "envE2eMatrix"];
   if (row.platform === "darwin" && (row.id === "H2a" || row.id.startsWith("macos."))) {
     return ["host", "e2eFullMatrix"];
   }
@@ -60,7 +61,8 @@ export function shardCommand(worker: Worker, leg: string, command: readonly stri
     return "matrix";
   };
   const shard = worker.cases!.some(c => c.isolation === "linux-systemd") ? "systemd" : worker.id.split("-")[1];
-  const selected = args.filter(arg => !arg.endsWith(".test.ts") || belongs(arg) === shard);
+  const selected = args.filter(arg => !arg.endsWith(".test.ts") || belongs(arg) === shard ||
+    (shard === "fresh" && arg.endsWith("/env-e2e.test.ts")));
   if (!selected.some(arg => arg.endsWith(".test.ts"))) throw new Error("Empty shard " + worker.id);
   return selected;
 }

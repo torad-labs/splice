@@ -23,7 +23,7 @@ import { RIGS } from "../src/commands/conformance.ts";
 import { waitForDaemonHealth } from "../src/lib/private-daemon.ts";
 import { stopChild } from "../fixtures/owned-nohup.ts";
 import { consoleKey } from "../src/lib/console-key.ts";
-import { journey } from "../src/matrix/journey-results.ts";
+import { journey, ownsJourney } from "../src/matrix/journey-results.ts";
 import {
   createEnvSandbox,
   currentSeatdPlatform,
@@ -134,7 +134,7 @@ afterAll(() => {
   if (scratchRoot) rmSync(scratchRoot, { recursive: true, force: true });
 });
 
-describe("Tier 1 Environment E2E Matrix", () => {
+describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
   test("H1a. file, XDG and home roots each win by selector order, and CLI and Console keys stay beside the winner", () =>
     journey("H1a", "packaged", keyLocation), 300_000);
 
@@ -674,9 +674,11 @@ describe("Tier 1 Environment E2E Matrix", () => {
     expect(run.text).toContain("[2] Show blocking path");
     expect(run.text).toContain("Run: splice launch claude");
   }, 60_000);
+});
 
+describe.skipIf(!ownsJourney("H1a.recut"))("Seatd recut and doctor", () => {
   // ── 8. A recut of the SAME version: the route a person actually has from a published 0.7.0 ────
-  test("8. a same-version recut reaches a consented seatd through install.sh only, after verification, and a failure or repeat changes nothing more", async () => {
+  test("8. a same-version recut reaches a consented seatd through install.sh only, after verification, and a failure or repeat changes nothing more", () => journey("H1a.recut", "packaged", async () => {
     const sb = newSandbox();
     sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
     sb.seedMinimalProviderTopology();
@@ -734,7 +736,7 @@ describe("Tier 1 Environment E2E Matrix", () => {
     expect(seatdRequests()).toBe(0);
     expect(readdirSync(join(sb.box.share, "seatd", ".rollback")).length).toBe(1);
     expect(seatdOutput(program)).toBe(`${r2.seatdVersion} ${currentSeatdPlatform()}`);
-  }, 360_000);
+  }), 360_000);
 
   // ── 8b. Someone who never took seatd is not given it by a recut ───────────────────────────────
   test("8b. re-running install.sh over a same-version install does not fetch seatd for someone who never took it", async () => {

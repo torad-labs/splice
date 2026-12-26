@@ -35,7 +35,14 @@ const sha = () => {
   if (result.exitCode !== 0) throw new Error("Cannot bind candidate");
   return result.stdout.toString().trim();
 };
-const gradle = (args: string[], env: Record<string,string> = {}) => runUnderSlot({ layout: layout(), label: "ci-partition", args: ["--no-build-cache", "--no-configuration-cache", "--console=plain", "--continue", ...args], env: { ...env, SPLICE_CI_ROOT: root() } });
+// Hosted workers run a single-use Gradle JVM; leave the test JVMs and Kotlin compiler alone.
+const gradle = (args: string[], env: Record<string,string> = {}) => runUnderSlot({
+  layout: layout(), label: "ci-partition",
+  args: ["--no-build-cache", "--no-configuration-cache", "--console=plain", "--continue",
+    ...(process.env.GITHUB_EVENT_NAME === "pull_request"
+      ? ["-Dorg.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m -XX:TieredStopAtLevel=1"] : []), ...args],
+  env: { ...env, SPLICE_CI_ROOT: root() },
+});
 function stagedAssets(): StagedAssets | undefined {
   const raw = process.env.SPLICE_CI_STAGED;
   if (!raw) {

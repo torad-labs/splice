@@ -93,14 +93,50 @@ class DesktopGeminiTransportTest {
         assertEquals(pieces.joinToString("") + "The end.", reply.rest())
     }
 
-    private fun chat(talk: (Desktop, Agy) -> Unit) = UserHome.within(tempDir.resolve("home")) {
+    @Test
+    fun `a reply agy could not write goes on in the same chat, and the person sends nothing again`() =
+        chat { desktop, agy ->
+            val reply = desktop.send(listOf("Which build is live?"))
+            agy.says(0, 0, "Let me look. ")
+            agy.givesUp(0, 1, BROKEN)
+            agy.givesUp(1, 0, BROKEN)
+            agy.says(2, 0, "Build 7.")
+            agy.ends(2, 1)
+            assertEquals("Let me look. Build 7.", reply.rest())
+            assertEquals("", reply.failure)
+            for (turn in 1..2) assertTrue(agy.given(turn).single().startsWith("Continue the interrupted turn"))
+
+            val next = desktop.send(listOf("Which build is live?", "Let me look. Build 7.", "Since when?"))
+            assertEquals(listOf("Since when?"), agy.given(3))
+            agy.says(3, 0, "Noon.")
+            agy.ends(3, 1)
+            assertEquals("Noon.", next.rest())
+        }
+
+    @Test
+    fun `a reply that stays broken ends with agy's words, and a blocked one is not asked for again`() {
+        for ((words, tries) in listOf(BROKEN to 4, BLOCKED to 1)) {
+            chat(tempDir.resolve("tries-$tries")) { desktop, agy ->
+                val reply = desktop.send(listOf("Which build is live?"))
+                agy.says(0, 0, "Let me look.")
+                agy.givesUp(0, 1, words)
+                for (turn in 1 until tries) agy.givesUp(turn, 0, words)
+                assertEquals("Let me look.", reply.rest())
+                assertTrue(words in reply.failure, reply.failure)
+            }
+        }
+    }
+
+    private fun chat(talk: (Desktop, Agy) -> Unit) = chat(tempDir, talk)
+
+    private fun chat(dir: Path, talk: (Desktop, Agy) -> Unit) = UserHome.within(dir.resolve("home")) {
         runBlocking {
             val log = LogSink {}
-            val state = StatePaths(baseOverride = tempDir.resolve("state"))
+            val state = StatePaths(baseOverride = dir.resolve("state"))
             val key = DesktopKey(state.desktopKeyFile, log)
             val records = DesktopRecords(state.desktopFile, log).also { kept -> kept.update { it.copy(on = true) } }
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            val agy = Agy(tempDir)
+            val agy = Agy(Files.createDirectories(dir))
             val gemini = AntigravityJoin(ConfigService(state), log, command = listOf(agy.program.toString(), "acp"))
             val published = PublishedCatalog(CatalogFile(state.modelCatalogFile, log), Dispatchers.IO)
             val none = ServingProviders { emptyList() }
@@ -157,13 +193,19 @@ class DesktopGeminiTransportTest {
     /** The text of one reply, as its events come in. */
     private class Reply(private val http: HttpURLConnection) {
         private val shown = StringBuilder()
+
+        /** What Desktop was told went wrong; empty when nothing did. */
+        var failure: String = ""
+            private set
         private val lines by lazy { http.inputStream.bufferedReader().lineSequence().iterator() }
 
         /** Reads on until [length] characters of the reply are here, or it is over. */
         fun until(length: Int): String {
             while (shown.length < length && lines.hasNext()) {
                 val event = lines.next().removePrefix("data: ").takeIf { it.startsWith("{") } ?: continue
-                val delta = Json.parseToJsonElement(event).jsonObject["delta"] as? JsonObject
+                val told = Json.parseToJsonElement(event).jsonObject
+                (told["error"] as? JsonObject)?.let { failure = it.getValue("message").jsonPrimitive.content }
+                val delta = told["delta"] as? JsonObject
                 delta?.get("text")?.let { shown.append(it.jsonPrimitive.content) }
             }
             return shown.toString()
@@ -221,6 +263,18 @@ class DesktopGeminiTransportTest {
             }
         }
 
+        /** `agy` fails the prompt after its own tries, and stays. */
+        fun givesUp(turn: Int, line: Int, words: String) {
+            val asked = prompt(turn).getValue("id")
+            write(turn, line) {
+                put("id", asked)
+                putJsonObject("error") {
+                    put("code", -32603)
+                    put("message", words)
+                }
+            }
+        }
+
         private fun write(turn: Int, line: Int, fill: JsonObjectBuilder.() -> Unit) {
             val whole = buildJsonObject {
                 put("jsonrpc", "2.0")
@@ -234,6 +288,8 @@ class DesktopGeminiTransportTest {
     private companion object {
         const val MODEL = "claude-antigravity--gem-4-neon"
         const val WAIT_MS = 20_000
+        const val BROKEN = "A response attempt was discarded due to a generation error"
+        const val BLOCKED = "A response attempt was blocked by content safety filters"
 
         /** What a careless hop would change. */
         @JvmStatic
@@ -262,7 +318,7 @@ class DesktopGeminiTransportTest {
                   for ((at = 0; ; at++)); do
                     until [[ -e "@DIR@/line.${'$'}turn.${'$'}at" ]]; do sleep 0.01; done
                     cat "@DIR@/line.${'$'}turn.${'$'}at"
-                    if grep -q '"stopReason"' "@DIR@/line.${'$'}turn.${'$'}at"; then break; fi
+                    if grep -qE '"(stopReason|code)":' "@DIR@/line.${'$'}turn.${'$'}at"; then break; fi
                   done
                   turn=${'$'}((turn + 1)) ;;
                 *'"id":'*) answer '{}' ;;

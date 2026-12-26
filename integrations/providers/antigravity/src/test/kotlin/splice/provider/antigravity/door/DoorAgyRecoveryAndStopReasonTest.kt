@@ -240,49 +240,6 @@ class DoorAgyRecoveryAndStopReasonTest {
         }
     }
 
-    @Test
-    fun `a chat whose reply came out broken goes on by itself and needs no replay after`() = runBlocking {
-        val promptLog = tempDir.resolve("broken.jsonl")
-        val script = writeFakeAgy(brokenRepliesAgyScript(promptLog, BROKEN_REPLY, failures = 2))
-        AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
-            val answered = DoorAgyTurnResult.Completed(false, false, 10, 5)
-            assertEquals(answered, engine.serve(chat(listOf("hi")), "gem-4-neon", NoopSink))
-            assertEquals(answered, engine.serve(chat(listOf("hi", "partial", "and then?")), "gem-4-neon", NoopSink))
-        }
-        val prompts = Files.readAllLines(promptLog).map { promptTexts(it).single() }
-        assertEquals(listOf("hi", "and then?"), listOf(prompts.first(), prompts.last()))
-        assertEquals(4, prompts.size, "$prompts")
-        assertTrue(prompts.slice(1..2).all { it.startsWith("Continue the interrupted turn") }, "$prompts")
-    }
-
-    @Test
-    fun `a reply that stays broken ends the chat turn with agy's words, and a blocked one is not asked for again`() =
-        runBlocking {
-            for ((words, asked) in listOf(BROKEN_REPLY to 4, BLOCKED_REPLY to 1)) {
-                val promptLog = tempDir.resolve("given-up-$asked.jsonl")
-                val script = writeFakeAgy(brokenRepliesAgyScript(promptLog, words, failures = 9))
-                AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
-                    val outcome = engine.serve(chat(listOf("hi")), "gem-4-neon", NoopSink)
-                    assertEquals(DoorAgyTurnResult.Failed(words), outcome)
-                }
-                assertEquals(asked, Files.readAllLines(promptLog).size, words)
-            }
-        }
-
-    /** An agy that gives its first [failures] prompts up in [words], and answers the others with "partial". */
-    private fun brokenRepliesAgyScript(promptLog: Path, words: String, failures: Int): String {
-        val answered = "id=${'$'}(echo \"${'$'}line\" | sed -n 's/.*\"id\":\\([0-9]*\\).*/\\1/p')\n"
-        val refusal = """
-            if [[ ${'$'}(wc -l < "$promptLog") -le $failures ]]; then
-              echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"error\":{\"code\":-32603,\"message\":\"$words\"}}"
-              continue
-            fi
-        """.trimIndent()
-        val script = recordingAgyScript(promptLog, "end_turn").trim()
-        val logged = "echo \"${'$'}line\" >> \"$promptLog\"\n"
-        return script.replace(logged, logged + answered + refusal + "\n")
-    }
-
     private suspend fun runWithStopReason(stopReason: String?): DoorAgyTurnResult {
         val promptLog = tempDir.resolve("stop-${stopReason ?: "missing"}-${System.nanoTime()}.jsonl")
         val script = writeFakeAgy(recordingAgyScript(promptLog, stopReason))
@@ -396,11 +353,6 @@ class DoorAgyRecoveryAndStopReasonTest {
         Files.writeString(file, script + "\n")
         file.toFile().setExecutable(true)
         return file
-    }
-
-    private companion object {
-        const val BROKEN_REPLY = "A response attempt was discarded due to a generation error"
-        const val BLOCKED_REPLY = "A response attempt was blocked by content safety filters"
     }
 
     private object NoopSink : DoorAgySink {

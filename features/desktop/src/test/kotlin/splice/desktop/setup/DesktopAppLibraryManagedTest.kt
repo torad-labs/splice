@@ -1,5 +1,5 @@
-// Verifies DesktopAppLibrary managed-configuration existence checks across multi-path platform lists (e.g. macOS MDM
-// plists) when DesktopManagedPolicy.redirected is null, as well as the test seam override.
+// Verifies DesktopAppLibrary's managed-configuration check: the multi-path platform lists (e.g. macOS MDM plists) when
+// DesktopManagedPolicy.redirected is null, the Linux file read for what it sets, and the test seam override.
 package splice.desktop.setup
 
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -33,12 +33,33 @@ class DesktopAppLibraryManagedTest {
         Files.writeString(userPlist, "<plist/>")
         assertTrue(desktop.managed())
         val userRefusal = desktop.refusal().orEmpty()
-        assertTrue(userRefusal.startsWith("$userPlist "), userRefusal)
+        assertTrue(userRefusal.startsWith("$userPlist: "), userRefusal)
 
         Files.writeString(machinePlist, "<plist/>")
         assertTrue(desktop.managed())
         val machineRefusal = desktop.refusal().orEmpty()
-        assertTrue(machineRefusal.startsWith("$machinePlist "), machineRefusal)
+        assertTrue(machineRefusal.startsWith("$machinePlist: "), machineRefusal)
+    }
+
+    @Test
+    fun `a wrapper-only Linux policy lets splice in, and one that sets a provider refuses it`(@TempDir tmp: Path) {
+        val env = EnvReader { key -> if (key == "HOME") tmp.resolve("home").toString() else null }
+        val config = DesktopAppConfig(env, osName = "Linux")
+        Files.createDirectories(config.library)
+        val policy = Files.writeString(
+            tmp.resolve("managed-settings.json"),
+            """{"claudeCodeProcessWrapperEnabled":true}""",
+        )
+        val desktop = DesktopAppLibrary(config, managedPaths = listOf(policy))
+
+        assertFalse(desktop.managed())
+        assertNull(desktop.refusal())
+
+        Files.writeString(policy, """{"inferenceProvider":"bedrock"}""")
+        assertTrue(desktop.managed())
+        val refusal = desktop.refusal().orEmpty()
+        assertTrue(refusal.startsWith("$policy: sets inferenceProvider, "), refusal)
+        assertTrue("a managed configuration decides" in refusal, refusal)
     }
 
     @Test

@@ -347,5 +347,5 @@ private const val OPEN_IN_APPLICATIONS = "Open Claude (Splice) in Applications (
 private const val OPEN_BY_COMMAND =
     "Open Claude (Splice) with `splice launch claude-desktop`; it is not in Applications"
 
-// What a managed configuration is called where its name is said: splice never opens it.
+// What a managed configuration is called where its name is said.
 private const val MANAGED_NAME = "a managed configuration"

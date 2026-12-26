@@ -15,6 +15,7 @@ import kotlinx.coroutines.sync.withLock
 import splice.core.wire.HttpStatus
 import splice.desktop.catalog.DesktopLineup
 import splice.desktop.catalog.DesktopProviders
+import splice.desktop.catalog.StartingFor
 import splice.desktop.catalog.StartingModel
 import splice.desktop.setup.DesktopAct
 import splice.storage.config.FileHeldKey
@@ -36,7 +37,7 @@ public class ClaudeLane(
     public val login: ClaudeLogin,
 ) {
     private val lock = Mutex()
-    private val chain = StartingModel({ records.get().defaultModel }, picker = true)
+    private val chain = StartingModel({ records.get().defaultModel }, StartingFor.TERMINAL)
 
     /** [DOOR_LANE] or [HEAD_LANE]: the person's choice, or with none the head when there is one to run on. */
     public fun lane(): String = records.lane(headHere)

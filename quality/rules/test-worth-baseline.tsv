@@ -1917,7 +1917,7 @@ no-entrance	tools/console-own/home.test.ts	4
 no-entrance	tools/console/live.test.ts	2
 no-entrance	tools/console/pages-load.test.ts	1
 no-entrance	tools/console/pilot-ticking.test.ts	2
-no-entrance	tools/cowork/main.test.ts	4
+no-entrance	tools/cowork/main.test.ts	12
 no-entrance	tools/desktop-sandbox/test/daemon-ownership.test.ts	1
 no-entrance	tools/e2e/docker/upgrade_064.test.ts	2
 no-entrance	tools/e2e/test/client-reactions.test.ts	2

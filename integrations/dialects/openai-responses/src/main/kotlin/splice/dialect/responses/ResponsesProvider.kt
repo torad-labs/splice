@@ -7,6 +7,7 @@ import splice.core.turn.ReasoningDisplay
 import splice.core.turn.TurnMeta
 import splice.core.util.DaemonLog
 import splice.core.util.LogSink
+import splice.dialect.responses.admission.ResponsesLeftOut
 import splice.dialect.responses.request.ResponsesDynamicToolChanges
 import splice.dialect.responses.request.ResponsesOutputSchema
 import splice.dialect.responses.request.ResponsesParts
@@ -79,7 +80,7 @@ public abstract class ResponsesProvider(
      *  HERE, never on shared state. */
     protected open fun perTurnHeaders(meta: TurnMeta): Map<String, String> = emptyMap()
 
-    private val droppedFields = splice.dialect.responses.admission.ResponsesDroppedFields(log)
+    private val unknowns = ResponsesLeftOut(quirks)
 
     final override fun admitRequest(body: AnthropicTurnBody): RequestAdmission {
         val source = body.typed
@@ -95,10 +96,9 @@ public abstract class ResponsesProvider(
     protected open fun requestRefusal(
         body: AnthropicTurnBody,
         availability: ResponsesDynamicToolChanges.Availability,
-    ): RequestRefusal? {
-        droppedFields.say(key, body.raw)
-        return ResponsesOutputSchema.refusal(body.typed, body.raw, quirks, availability)
-    }
+    ): RequestRefusal? = ResponsesOutputSchema.refusal(body.typed, body.raw, quirks, availability)
+
+    final override fun leftOut(body: AnthropicTurnBody): List<String> = unknowns.of(body)
 
     override fun buildTurn(body: AnthropicTurnBody, compact: Boolean, sessionId: String?): BuiltTurn =
         buildResponsesTurn(body, compact, sessionId, availability = null)

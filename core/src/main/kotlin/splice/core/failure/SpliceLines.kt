@@ -111,6 +111,9 @@ public data class QuietTurn(val elapsedMs: Long, val answering: Boolean, val aga
 /** What a waiting session is told to do once it can go on. */
 private const val CARRY_ON = "Continue where you left off."
 
+// why: a line has room for a few names; `splice doctor` lists them all.
+private const val MAX_LINE_FIELDS = 3
+
 /** A note splice sends a session that is waiting on it. */
 public enum class SessionNote { NEW_LOGIN, RESET, RETRY, FREED }
 
@@ -192,6 +195,17 @@ internal class SpliceLines(time: LocalTimeText = LocalTimeText()) {
             else -> "No answer from $head yet"
         }
         return fit("$what, ${spoken.span(turn.elapsedMs)} into the turn", null, null)
+    }
+
+    /** The line a session reads once about each request field its turns run without. */
+    fun leftOut(fields: List<String>, facts: LineFacts): SpliceLine {
+        val named = spoken.fields(fields, MAX_LINE_FIELDS)
+        val why = if (fields.size == 1) "the field or its value" else "the fields or their values"
+        return fit(
+            "This turn went to ${facts.head} without $named, because splice does not know $why",
+            null,
+            "Run `splice doctor` to see what is left out.",
+        )
     }
 
     /** The note a waiting session reads. */

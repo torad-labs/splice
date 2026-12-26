@@ -79,7 +79,7 @@ internal object FailureFamilies {
         is Decline.TooLarge, is Decline.Unfit, is Decline.Budget, is Decline.BadBody, is Decline.UnknownModel,
         Decline.ForeignHost, Decline.LivenessProbe, Decline.NoSharedLogin, is Decline.Untranslatable,
         is Decline.CapabilityRefused, is Decline.CapabilityFailed, is Decline.ModeRefused,
-        is Decline.ToolPolicyDisallowed,
+        is Decline.ToolPolicyDisallowed, is Decline.UnknownFields,
         -> ClientWire.Family.P
     }
 }

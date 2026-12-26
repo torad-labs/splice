@@ -7,6 +7,9 @@
 // in every dispatch.
 package splice.core.failure
 
+/** why: the caller has to remove each of them, and past this many a list is no longer one a person works through. */
+private const val MAX_REFUSED_FIELDS = 64
+
 /** The leaves splice decides itself. */
 internal class SpliceSentences(private val spoken: Spoken) {
     private val declines = DeclineSentences(spoken)
@@ -107,7 +110,7 @@ internal class DeclineSentences(private val spoken: Spoken) {
             is Decline.SpliceKeyAsLogin, Decline.LivenessProbe, Decline.NoSharedLogin, Decline.NotLaunched,
             -> local(why, facts)
             is Decline.CapabilityRefused, is Decline.CapabilityFailed, is Decline.ModeRefused,
-            is Decline.ToolPolicyDisallowed,
+            is Decline.ToolPolicyDisallowed, is Decline.UnknownFields,
             -> refused(why, facts)
         }
     }
@@ -132,6 +135,7 @@ internal class DeclineSentences(private val spoken: Spoken) {
             Said("${why.name} refused this turn: ${why.reason.trimEnd().removeSuffix(".")}")
         is Decline.CapabilityFailed ->
             Said("${why.name} could not finish its work (${why.why}), so the turn was not sent")
+        is Decline.UnknownFields -> unknownFields(why, facts)
         is Decline.ModeRefused ->
             Said("mode ${why.name} refused this turn: ${why.reason.trimEnd().removeSuffix(".")}")
         is Decline.TooLarge, is Decline.Budget, is Decline.Preflight, is Decline.UnknownModel,
@@ -141,6 +145,28 @@ internal class DeclineSentences(private val spoken: Spoken) {
         Decline.ForeignHost, Decline.BadLocalKey, is Decline.SpliceKeyAsLogin, Decline.LivenessProbe,
         Decline.NoSharedLogin, Decline.NotLaunched,
         -> said(why, facts)
+    }
+
+    /** Said whole: the caller needs every field's name to remove them, and the one place that turns the setting on. A
+     *  route's own table beats the shared value, and the console's value beats [defaults], so the other places would
+     *  change nothing. */
+    private fun unknownFields(why: Decline.UnknownFields, facts: LineFacts): Said {
+        val turnOn = if (why.table == null) {
+            "turn on \"Leave out unknown request fields\" in the console's Settings, or send " +
+                "{\"leaveOutUnknownFields\":\"true\"} to PATCH /api/config."
+        } else {
+            "set leaveOutUnknownFields to \"true\" under [${why.table}] in splice.toml, then run `splice restart`."
+        }
+        val names = spoken.fields(why.fields, MAX_REFUSED_FIELDS)
+        val one = why.fields.size == 1
+        val named = if (one) "field $names or its value" else "fields $names or their values"
+        val them = if (one) "it" else "them"
+        return Said(
+            "${facts.head} refused this turn: splice does not know the request $named, " +
+                "and leaveOutUnknownFields is off",
+            next = Next.Then("To send such turns without $them, $turnOn"),
+            whole = true,
+        )
     }
 
     /** The head's door: a splice key that is not this head's, or a session that proved nothing on a head holding logins
@@ -172,7 +198,7 @@ internal class DeclineSentences(private val spoken: Spoken) {
         is Decline.Budget, is Decline.Preflight, is Decline.UnknownModel, is Decline.ModelUnavailable,
         is Decline.Untranslatable, Decline.HeapBusy, is Decline.UpstreamsFull, Decline.ReadTimeout,
         is Decline.CapabilityRefused, is Decline.CapabilityFailed, is Decline.ModeRefused,
-        is Decline.ToolPolicyDisallowed,
+        is Decline.ToolPolicyDisallowed, is Decline.UnknownFields,
         -> said(why, facts)
     }
 
@@ -234,17 +260,15 @@ internal class DeclineSentences(private val spoken: Spoken) {
             "$head cannot enforce a mid-conversation tool removal for this request, so the turn was not sent"
         RequestFeature.TOP_K, RequestFeature.STOP_SEQUENCES,
         RequestFeature.SERVICE_TIER, RequestFeature.SPEED,
-        RequestFeature.CONTAINER, RequestFeature.UNKNOWN_FIELD,
+        RequestFeature.CONTAINER, RequestFeature.WORKSPACE_ID,
         RequestFeature.INFERENCE_GEO, RequestFeature.USER_PROFILE_ID,
-        RequestFeature.WORKSPACE_ID, RequestFeature.CACHE_CONTROL,
         RequestFeature.CACHE_ONLY_WARMUP, RequestFeature.TOOL_STRICTNESS,
         RequestFeature.TOOL_ALLOWED_CALLERS, RequestFeature.TOOL_TYPE,
         RequestFeature.TOOL_INPUT_EXAMPLES, RequestFeature.TOOL_EAGER_INPUT_STREAMING,
-        RequestFeature.TOOL_CACHE_CONTROL, RequestFeature.REASONING_CONTEXT,
         -> untranslatableControls(what, head)
     }
 
-    /** Sampling, reasoning, and request-policy controls retain their own existing sentences. */
+    /** Sampling and request-policy controls retain their own existing sentences. */
     private fun untranslatableControls(what: RequestFeature, head: String): String = when (what) {
         RequestFeature.TOP_K ->
             "$head cannot carry top_k sampling for this request, so the turn was not sent"
@@ -254,20 +278,15 @@ internal class DeclineSentences(private val spoken: Spoken) {
             "$head cannot carry the service tier this request asks for, so the turn was not sent"
         RequestFeature.SPEED ->
             "$head cannot carry the speed setting this request asks for, so the turn was not sent"
-        RequestFeature.CACHE_CONTROL ->
-            "$head cannot carry this request's cache-control breakpoint, so the turn was not sent"
         RequestFeature.CACHE_ONLY_WARMUP ->
             "$head cannot carry a cache-only warmup request, so the turn was not sent"
-        RequestFeature.REASONING_CONTEXT ->
-            "$head cannot carry this reasoning context, so the turn was not sent"
         RequestFeature.OUTPUT_FORMAT, RequestFeature.STRUCTURED_OUTPUT,
         RequestFeature.DOCUMENT_CITATIONS, RequestFeature.TOOL_CHOICE,
-        RequestFeature.CONTAINER, RequestFeature.UNKNOWN_FIELD,
+        RequestFeature.CONTAINER, RequestFeature.WORKSPACE_ID,
         RequestFeature.INFERENCE_GEO, RequestFeature.USER_PROFILE_ID,
-        RequestFeature.WORKSPACE_ID, RequestFeature.TOOL_STRICTNESS,
-        RequestFeature.TOOL_ALLOWED_CALLERS, RequestFeature.TOOL_TYPE,
-        RequestFeature.TOOL_INPUT_EXAMPLES, RequestFeature.TOOL_EAGER_INPUT_STREAMING,
-        RequestFeature.TOOL_CACHE_CONTROL, RequestFeature.DYNAMIC_TOOL_REMOVAL,
+        RequestFeature.TOOL_STRICTNESS, RequestFeature.TOOL_ALLOWED_CALLERS,
+        RequestFeature.TOOL_TYPE, RequestFeature.TOOL_INPUT_EXAMPLES,
+        RequestFeature.TOOL_EAGER_INPUT_STREAMING, RequestFeature.DYNAMIC_TOOL_REMOVAL,
         -> untranslatableMetadata(what, head)
     }
 
@@ -275,8 +294,6 @@ internal class DeclineSentences(private val spoken: Spoken) {
     private fun untranslatableMetadata(what: RequestFeature, head: String): String = when (what) {
         RequestFeature.CONTAINER ->
             "$head cannot carry the container this request asks for, so the turn was not sent"
-        RequestFeature.UNKNOWN_FIELD ->
-            "$head cannot carry a request field it does not recognize, so the turn was not sent"
         RequestFeature.INFERENCE_GEO ->
             "$head cannot carry the inference region this request asks for, so the turn was not sent"
         RequestFeature.USER_PROFILE_ID ->
@@ -287,11 +304,10 @@ internal class DeclineSentences(private val spoken: Spoken) {
         RequestFeature.DOCUMENT_CITATIONS, RequestFeature.TOOL_CHOICE,
         RequestFeature.TOP_K, RequestFeature.STOP_SEQUENCES,
         RequestFeature.SERVICE_TIER, RequestFeature.SPEED,
-        RequestFeature.CACHE_CONTROL, RequestFeature.CACHE_ONLY_WARMUP,
+        RequestFeature.CACHE_ONLY_WARMUP, RequestFeature.DYNAMIC_TOOL_REMOVAL,
         RequestFeature.TOOL_STRICTNESS, RequestFeature.TOOL_ALLOWED_CALLERS,
         RequestFeature.TOOL_TYPE, RequestFeature.TOOL_INPUT_EXAMPLES,
-        RequestFeature.TOOL_EAGER_INPUT_STREAMING, RequestFeature.TOOL_CACHE_CONTROL,
-        RequestFeature.REASONING_CONTEXT, RequestFeature.DYNAMIC_TOOL_REMOVAL,
+        RequestFeature.TOOL_EAGER_INPUT_STREAMING,
         -> untranslatableTools(what, head)
     }
 
@@ -307,17 +323,13 @@ internal class DeclineSentences(private val spoken: Spoken) {
             "$head cannot carry this tool's input examples, so the turn was not sent"
         RequestFeature.TOOL_EAGER_INPUT_STREAMING ->
             "$head cannot carry eager tool-input streaming for this request, so the turn was not sent"
-        RequestFeature.TOOL_CACHE_CONTROL ->
-            "$head cannot carry this tool's cache-control breakpoint, so the turn was not sent"
         RequestFeature.OUTPUT_FORMAT, RequestFeature.STRUCTURED_OUTPUT,
         RequestFeature.DOCUMENT_CITATIONS, RequestFeature.TOOL_CHOICE,
         RequestFeature.TOP_K, RequestFeature.STOP_SEQUENCES,
         RequestFeature.SERVICE_TIER, RequestFeature.SPEED,
-        RequestFeature.CONTAINER, RequestFeature.UNKNOWN_FIELD,
+        RequestFeature.CONTAINER, RequestFeature.WORKSPACE_ID,
         RequestFeature.INFERENCE_GEO, RequestFeature.USER_PROFILE_ID,
-        RequestFeature.WORKSPACE_ID, RequestFeature.CACHE_CONTROL,
-        RequestFeature.CACHE_ONLY_WARMUP, RequestFeature.REASONING_CONTEXT,
-        RequestFeature.DYNAMIC_TOOL_REMOVAL,
+        RequestFeature.CACHE_ONLY_WARMUP, RequestFeature.DYNAMIC_TOOL_REMOVAL,
         -> untranslatable(what, head)
     }
 }

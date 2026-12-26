@@ -98,6 +98,9 @@ public class TurnVoice internal constructor(
 
     public fun toolInput(): SpliceLine = lines.toolInput(voice.lineFacts(request))
 
+    /** The line that says this turn runs without [fields] of its request. */
+    public fun leftOut(fields: List<String>): SpliceLine = lines.leftOut(fields, voice.lineFacts(request))
+
     /** The note a session waiting on splice reads. */
     public fun note(note: SessionNote): SpliceLine = lines.note(note, voice.lineFacts(request))
 }

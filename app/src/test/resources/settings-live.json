@@ -3,6 +3,7 @@
   "showReasoning": "text",
   "replayReasoning": true,
   "progressLine": true,
+  "leaveOutUnknownFields": true,
   "quotaPollIntervalMs": 60000,
   "maxInflight": 12,
   "maxQueued": 512,

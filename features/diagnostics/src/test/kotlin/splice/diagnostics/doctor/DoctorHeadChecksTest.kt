@@ -56,6 +56,28 @@ class DoctorHeadChecksTest {
     }
 
     @Test
+    fun `a provider whose turns ran without a field is a warning naming it, and any other draws no row`() {
+        val lineup = GatewayLineup(
+            listOf(
+                GatewayProvider("codex", servedModels = 3, leftOutFields = mapOf("tone" to 12L, "seed" to 1L)),
+                GatewayProvider("deepseek", servedModels = 1),
+            ),
+        )
+        val rows = checks.gatewayChecks(gatewayOn(GatewayRead.Read(lineup)))
+
+        val codex = rows.single { it.name == "provider codex" }
+        assertEquals(CheckStatus.WARN, codex.status, "the turns ran, so the report does not fail")
+        assertTrue("without `tone` (12 turns), `seed` (1 turn): " in codex.detail, codex.detail)
+        assertTrue(
+            "leaveOutUnknownFields = \"false\" under [providers.codex.overrides] and run `splice restart`" in
+                codex.detail,
+            codex.detail,
+        )
+        assertEquals("splice upgrade", codex.fix)
+        assertTrue(rows.none { it.name == "provider deepseek" }, rows.toString())
+    }
+
+    @Test
     fun `a configured provider without models needs diagnosis not another setup`() {
         val lineup = GatewayLineup(listOf(GatewayProvider("kimi", leftOut = "it is signed out")))
         val summary = checks.gatewayChecks(gatewayOn(GatewayRead.Read(lineup))).single { it.name == "gateway" }

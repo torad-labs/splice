@@ -14,7 +14,6 @@ import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.ResponsesServiceTierSupport
-import splice.dialect.responses.request.ResponsesCacheHints
 import splice.upstream.RequestRefusal
 import splice.upstream.sse.RequestedStops
 import java.security.MessageDigest
@@ -31,9 +30,10 @@ internal data class ResponsesWireRequestControls(
     val stopSequences: List<String> = emptyList(),
 )
 
-// A top-level field is carried, refused here, dropped and said once, or refused as unknown: the rule is
-// ResponsesSourceFields'. These are the controls Responses has no equivalent for.
-internal val sourceOnlyControls = mapOf(
+// The fields splice knows and Responses has no equivalent for, each refused whatever `leaveOutUnknownFields` says: the
+// person asked for them, and an answer without them answers another question. A field splice does not know is
+// ResponsesLeftOut's.
+private val sourceOnlyControls = mapOf(
     SOURCE_REQUEST_CONTAINER to RequestFeature.CONTAINER,
     SOURCE_REQUEST_INFERENCE_GEO to RequestFeature.INFERENCE_GEO,
     SOURCE_REQUEST_USER_PROFILE_ID to RequestFeature.USER_PROFILE_ID,
@@ -43,17 +43,12 @@ internal val sourceOnlyControls = mapOf(
     SOURCE_REQUEST_TOP_K to RequestFeature.TOP_K,
 )
 
-/** Admission and wire projection stay together so an unrepresentable raw control is never dropped. */
+/** Admission and wire projection stay together so a control splice knows and Responses cannot represent is never
+ *  dropped. */
 internal class ResponsesRequestControls(private val quirks: ResponsesQuirks) {
 
     fun refusal(raw: JsonObject): RequestRefusal? = refusedFeature(raw)?.let { feature ->
         RequestRefusal(FailureCause.Splice.Declined(Decline.Untranslatable(feature)))
-    } ?: ResponsesSourceFields.unknown(raw)?.let { field ->
-        RequestRefusal(
-            FailureCause.Splice.Declined(Decline.Untranslatable(RequestFeature.UNKNOWN_FIELD)),
-            "the request carries `${ResponsesSourceFields.nameOf(field)}`, " +
-                "a top-level field no Responses rule classifies",
-        )
     }
 
     fun wire(raw: JsonObject): ResponsesWireRequestControls = ResponsesWireRequestControls(
@@ -97,31 +92,21 @@ internal class ResponsesRequestControls(private val quirks: ResponsesQuirks) {
         sourceOnlyControls.entries.firstOrNull { value(raw, it.key) != null }?.value ?: refusedPolicy(raw)
 
     private fun refusedPolicy(raw: JsonObject): RequestFeature? = when {
-        !ResponsesCacheHints.accepts(value(raw, SOURCE_REQUEST_CACHE_CONTROL)) -> RequestFeature.CACHE_CONTROL
         JsonScalars.long(raw, SOURCE_REQUEST_MAX_TOKENS) == 0L -> RequestFeature.CACHE_ONLY_WARMUP
-        value(raw, SOURCE_REQUEST_SERVICE_TIER) != null && serviceTier(raw) == null -> RequestFeature.SERVICE_TIER
+        // Where the provider has tiers, a tier splice does not know is a hint it leaves out (ResponsesLeftOut).
+        value(raw, SOURCE_REQUEST_SERVICE_TIER) != null &&
+            quirks.request.serviceTier == ResponsesServiceTierSupport.UNSUPPORTED -> RequestFeature.SERVICE_TIER
         // Anthropic speed controls output throughput. Responses service_tier is a processing tier,
         // so its similarly named fast mode is not an equivalent control.
         value(raw, SOURCE_REQUEST_SPEED) != null -> RequestFeature.SPEED
-        unsupportedReasoningContext(raw) -> RequestFeature.REASONING_CONTEXT
         // Only explicit source user attribution is projected, separately from resource metadata.
         // Other caller annotation becomes neither splice session identity nor a prompt-cache key.
         else -> null
     }
 
     private fun serviceTier(raw: JsonObject): String? = when (quirks.request.serviceTier) {
-        ResponsesServiceTierSupport.OPENAI -> when (JsonScalars.str(value(raw, SOURCE_REQUEST_SERVICE_TIER))) {
-            "auto" -> "auto"
-            "standard_only" -> "default"
-            else -> null
-        }
+        ResponsesServiceTierSupport.OPENAI -> sourceServiceTiers[JsonScalars.str(raw, SOURCE_REQUEST_SERVICE_TIER)]
         ResponsesServiceTierSupport.UNSUPPORTED -> null
-    }
-
-    private fun unsupportedReasoningContext(raw: JsonObject): Boolean {
-        val reasoning = raw[SOURCE_REQUEST_REASONING] as? JsonObject ?: return false
-        val context = value(reasoning, SOURCE_REQUEST_CONTEXT) ?: return false
-        return JsonScalars.str(context) !in SUPPORTED_CONTEXTS
     }
 
     private fun value(raw: JsonObject, key: String): JsonElement? =
@@ -132,17 +117,16 @@ internal class ResponsesRequestControls(private val quirks: ResponsesQuirks) {
 private const val SOURCE_REQUEST_TEMPERATURE = "temperature"
 private const val SOURCE_REQUEST_TOP_P = "top_p"
 private const val SOURCE_REQUEST_TOP_K = "top_k"
-private const val SOURCE_REQUEST_SERVICE_TIER = "service_tier"
+internal const val SOURCE_REQUEST_SERVICE_TIER = "service_tier"
 private const val SOURCE_REQUEST_SPEED = "speed"
 private const val SOURCE_REQUEST_CONTAINER = "container"
 private const val SOURCE_REQUEST_INFERENCE_GEO = "inference_geo"
 private const val SOURCE_REQUEST_USER_PROFILE_ID = "user_profile_id"
 private const val SOURCE_REQUEST_WORKSPACE_ID = "workspace_id"
-private const val SOURCE_REQUEST_CACHE_CONTROL = "cache_control"
 private const val SOURCE_REQUEST_MAX_TOKENS = "max_tokens"
-private const val SOURCE_REQUEST_REASONING = "reasoning"
-private const val SOURCE_REQUEST_CONTEXT = "context"
-private val SUPPORTED_CONTEXTS = setOf("auto", "current_turn", "all_turns")
+
+/** Each source service tier splice knows, to the Responses tier it asks for. */
+internal val sourceServiceTiers = mapOf("auto" to "auto", "standard_only" to "default")
 
 // Claude Code's user_id before its JSON envelope: user_<device digest>_account_<account uuid, or empty>_session_<uuid>.
 private val LEGACY_USER_ID = Regex("user_([0-9a-f]+)_account_([0-9a-f-]*)_session_[0-9a-f-]+")

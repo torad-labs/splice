@@ -13,6 +13,7 @@ import splice.head.live.LiveReply
 import splice.head.port.HarnessRequest
 import splice.head.usage.QuotaTracker
 import splice.head.wire.NATIVE_CLIENT_PING_MS
+import splice.head.wire.OpeningNotice
 import splice.head.wire.TurnTrace
 import splice.upstream.BuiltTurn
 import splice.upstream.credentials.AccountSelection
@@ -64,11 +65,12 @@ internal data class TurnInputs(
     val policyDigest: String? get() = surface?.policyDigest
 }
 
-/** Usage units and the live view of the reply a client receives. */
+/** Usage units, the live view of the reply a client receives, and the line that reply opens with, if any. */
 internal data class TurnReply(
     val usage: UsageSizing = UsageSizing(),
     val live: LiveReply? = null,
     val surface: ActiveToolSurface? = null,
+    val opening: OpeningNotice? = null,
 )
 
 /** The admission slot a turn holds, the admission-time facts that travel with it, and the mark its drive calls when

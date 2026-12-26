@@ -24,10 +24,15 @@ import splice.head.wire.ClientInbound
 import splice.upstream.BuiltTurn
 import splice.upstream.Provider
 
-/** The request arrived with, beyond its parsed body: the client's session, and the request itself
- *  when the head's trace will want it (V4-174) — one value, so the build path's signatures did not
- *  grow a parameter each. */
-internal data class TurnArrival(val sessionId: String?, val inbound: ClientInbound?, val surface: SessionSurface?)
+/** The request arrived with, beyond its parsed body: the client's session, the request itself
+ *  when the head's trace will want it (V4-174), and what of it the turn runs without ([leftOut]) — one value, so
+ *  the build path's signatures did not grow a parameter each. */
+internal data class TurnArrival(
+    val sessionId: String?,
+    val inbound: ClientInbound?,
+    val surface: SessionSurface?,
+    val leftOut: List<String>,
+)
 
 /** Builds the provider's turn from a parsed request, applies its routing and hidden-round state,
  *  and answers byte-identical retries from the held/recorded answer when one matches. */
@@ -155,6 +160,7 @@ internal class TurnBuilder(
                     ),
                 ),
             ),
+            leftOut = arrival.leftOut,
         )
     }
 

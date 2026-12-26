@@ -103,6 +103,7 @@ internal class TurnStreamer(
                 toolInput = ToolInputNotices(deps.seams.clock, deps.policy.progressLine) {
                     pending.channel.lastFrameOr(inputs.t0)
                 },
+                opening = inputs.slot.reply.opening,
             ),
             model = meta.route.relay.askedModel?.let(ModelTierSuffix::strip)
                 ?: meta.route.originalModel,

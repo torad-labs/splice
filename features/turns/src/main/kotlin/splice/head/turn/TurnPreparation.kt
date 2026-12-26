@@ -35,6 +35,7 @@ package splice.head.turn
 
 import io.ktor.server.application.ApplicationCall
 import kotlinx.coroutines.CompletableDeferred
+import splice.core.failure.Decline
 import splice.core.failure.FailureCause
 import splice.core.model.UsageSizing
 import splice.core.perf.PerfKeys
@@ -74,6 +75,8 @@ internal sealed class Preparation {
         val own: Boolean = true,
         /** What the harness's capabilities read of the request (docs/specs/harness.md, decision 2). */
         val harness: HarnessAsked? = null,
+        /** What of the request this turn runs without, because splice does not know it ([Provider.leftOut]). */
+        val leftOut: List<String> = emptyList(),
     ) : Preparation() {
         val stream: Boolean get() = reply.stream
     }
@@ -193,12 +196,20 @@ internal class TurnPreparation(
         val sessionId = asked.sessionId
         guards.refusalOf(parsed, asked)?.let { return it }
         val admission = builder.admit(parsed)
-        admission.refusal?.let { refused ->
-            return Preparation.Rejected(refused.cause, refused.detail?.let { asked.copy(detail = it) } ?: asked)
-        }
+        val leftOut = provider.leftOut(parsed)
+        val refused = admission.refusal?.cause ?: unknownRefusal(leftOut)
+        if (refused != null) return Preparation.Rejected(refused, asked)
         guards.observeMessages(parsed, sessionId)
         guards.activity(parsed, sessionId, perf)?.let { return it }
-        return builder.build(call, parsed, TurnArrival(sessionId, asked.inbound, shape.surface), perf, admission.build)
+        val arrival = TurnArrival(sessionId, asked.inbound, shape.surface, leftOut)
+        return builder.build(call, parsed, arrival, perf, admission.build)
+    }
+
+    /** Why a turn that would run without [leftOut] is refused instead: only when the person turned that off. */
+    private fun unknownRefusal(leftOut: List<String>): FailureCause.Splice.Declined? {
+        if (leftOut.isEmpty()) return null
+        val off = deps.policy.unknownFieldsOff() ?: return null
+        return FailureCause.Splice.Declined(Decline.UnknownFields(leftOut, off.table))
     }
 
     private fun who(sessionId: String?): String = sessionId?.let { "session ${it.take(SESSION_TAG_CHARS)}, " } ?: ""

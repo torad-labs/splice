@@ -26,16 +26,12 @@ class RequestFeatureWordingTest {
             "cannot carry the speed setting this request asks for, so the turn was not sent",
         RequestFeature.CONTAINER to
             "cannot carry the container this request asks for, so the turn was not sent",
-        RequestFeature.UNKNOWN_FIELD to
-            "cannot carry a request field it does not recognize, so the turn was not sent",
         RequestFeature.INFERENCE_GEO to
             "cannot carry the inference region this request asks for, so the turn was not sent",
         RequestFeature.USER_PROFILE_ID to
             "cannot carry the user profile this request asks for, so the turn was not sent",
         RequestFeature.WORKSPACE_ID to
             "cannot carry the workspace this request asks for, so the turn was not sent",
-        RequestFeature.CACHE_CONTROL to
-            "cannot carry this request's cache-control breakpoint, so the turn was not sent",
         RequestFeature.CACHE_ONLY_WARMUP to
             "cannot carry a cache-only warmup request, so the turn was not sent",
         RequestFeature.TOOL_STRICTNESS to
@@ -48,10 +44,6 @@ class RequestFeatureWordingTest {
             "cannot carry this tool's input examples, so the turn was not sent",
         RequestFeature.TOOL_EAGER_INPUT_STREAMING to
             "cannot carry eager tool-input streaming for this request, so the turn was not sent",
-        RequestFeature.TOOL_CACHE_CONTROL to
-            "cannot carry this tool's cache-control breakpoint, so the turn was not sent",
-        RequestFeature.REASONING_CONTEXT to
-            "cannot carry this reasoning context, so the turn was not sent",
         RequestFeature.DYNAMIC_TOOL_REMOVAL to
             "cannot enforce a mid-conversation tool removal for this request, so the turn was not sent",
     )

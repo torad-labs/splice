@@ -34,7 +34,7 @@
 
   /* ---------- which settings each part holds ---------- */
   const PARTS = {
-    cc: ['effort', 'progressLine', 'verbosity'],
+    cc: ['effort', 'progressLine', 'leaveOutUnknownFields', 'verbosity'],
     reasoning: ['reasoning', 'replayReasoning'],
     gates: ['maxInflight', 'maxQueued', 'maxRequestBytes', 'requestReadTimeoutMs', 'ingressReadIdleMs', 'materializationHeapBytes'],
     watch: ['stallLine'],
@@ -1249,7 +1249,7 @@
   clock(); setInterval(clock, 30000);
   S.onWeek(() => { if (!busy) { draw(); reopen(); } });
   /* an address names a part to open (other pages' doors: #data, #projects), and only a part this page has */
-  const HASH = { data: 'storage', storage: 'storage', projects: 'projects', mcp: 'mcp', modes: 'modes', mods: 'modes', 'splice-mods': 'modes', desktop: 'desktop', 'desktop-policy': 'desktop', 'claude-code-desktop-policy': 'desktop', harnesses: 'harnesses', 'desktop-harnesses': 'harnesses', limits: 'limits', alerts: 'limits', version: 'splice', splice: 'splice', reasoning: 'reasoning', stalls: 'watch', gates: 'gates', advanced: 'internals' };
+  const HASH = { sessions: 'cc', data: 'storage', storage: 'storage', projects: 'projects', mcp: 'mcp', modes: 'modes', mods: 'modes', 'splice-mods': 'modes', desktop: 'desktop', 'desktop-policy': 'desktop', 'claude-code-desktop-policy': 'desktop', harnesses: 'harnesses', 'desktop-harnesses': 'harnesses', limits: 'limits', alerts: 'limits', version: 'splice', splice: 'splice', reasoning: 'reasoning', stalls: 'watch', gates: 'gates', advanced: 'internals' };
   let hashDone = false;
   const openFromHash = () => {
     if (hashDone) return; hashDone = true;

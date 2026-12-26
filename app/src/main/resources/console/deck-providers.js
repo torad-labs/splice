@@ -328,6 +328,16 @@
       if ((g.unbuilt || (g.status && g.status !== 'ready')) && g.detail) { const d = h('div', 'faint small'); d.append(SP.sentence(g.unbuilt ? `Why: ${g.detail}. Splice tries it again when it restarts (\`splice restart\`).` : g.detail)); r.append(d); }
       el.append(r);
     }
+    // what its turns ran without, and the setting that refuses them instead
+    if (g.leftOut.length) {
+      const r = h('div', 'lr'); r.dataset.item = 'left-out';
+      const nm = h('div', 'lr-nm'); nm.append(h('span', '', 'Left out of requests'), h('small', '', 'Splice does not know these fields or their values, so turns ran without them'));
+      const go = h('a', 'btn quiet press', 'Open Settings'); go.href = 'settings.html#sessions';
+      const k = h('div', 'kvs');
+      g.leftOut.forEach(({ field, turns }) => { const d = h('div'); d.append(h('span', '', field), h('b', '', turns === 1 ? '1 turn' : `${n(turns)} turns`)); k.append(d); });
+      r.append(nm, go, k, h('div', 'lr-sub faint small', 'Counted since splice started. To refuse such turns instead, turn off "Leave out unknown request fields" (leaveOutUnknownFields)'));
+      el.append(r);
+    }
     // accounts
     {
       const r = h('div', 'lr'); r.dataset.item = 'accounts'; r.append(h('div', 'lr-nm', p.accounts.length ? `Accounts · ${p.accounts.length}` : 'Accounts'));

@@ -46,6 +46,8 @@ window.SPLICE = (() => {
         heads, route: g.desktop_only === true || why.has(g.key) ? null : g.books_key || g.key, launch: heads[0] || null,
         models: (Array.isArray(g.models) ? g.models : []).filter(m => m && m.id && m.served !== false)
           .map(m => [m.label || m.id, m.id, m.selector || null, m.gateway_id || null, m.context_window || null]),
+        // the request fields its turns ran without because splice does not know them, [{field, turns}]
+        leftOut: g.left_out_fields || [],
       });
     }
   }

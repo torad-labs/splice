@@ -42,6 +42,17 @@ public fun interface ProgressLineOn {
     public operator fun invoke(): Boolean
 }
 
+/** Where a turn whose request carries a field splice does not know is refused instead of run without it (knob
+ *  `leaveOutUnknownFields`), null while such a turn runs. ASKED FOR AT EVERY REQUEST: a person refused for one who
+ *  turns the setting on is served on the next send. */
+public fun interface UnknownFieldsOff {
+    public operator fun invoke(): SettingPlace?
+}
+
+/** Where a person changes a setting for the route it applied to: the splice.toml [table] of its own that decides it, or
+ *  with none, the value every route shares. */
+public data class SettingPlace(val table: String?)
+
 /** Typed view over the merged+normalized map. */
 public class SpliceConfig(
     private val values: KnobValues,
@@ -75,6 +86,7 @@ public class SpliceConfig(
     public val replayReasoning: Boolean get() = bool(Knob.REPLAY_REASONING)
     public val mirrorReasoning: Boolean get() = bool(Knob.MIRROR_REASONING)
     public val progressLine: Boolean get() = bool(Knob.PROGRESS_LINE)
+    public val leaveOutUnknownFields: Boolean get() = bool(Knob.LEAVE_OUT_UNKNOWN_FIELDS)
 
     public val maxInflight: Int get() = long(Knob.MAX_INFLIGHT).toInt()
     public val maxQueued: Int get() = long(Knob.MAX_QUEUED).toInt()

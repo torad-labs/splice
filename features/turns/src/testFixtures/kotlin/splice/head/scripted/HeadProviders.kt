@@ -5,6 +5,7 @@
 package splice.head.scripted
 
 import splice.core.parse.AnthropicTurnBody
+import splice.core.parse.SourceFields
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.TurnMeta
 import splice.core.util.LogSink
@@ -49,6 +50,8 @@ internal class ScriptedChatProvider(
     override val showReasoning: ReasoningDisplay = ReasoningDisplay.TEXT
 
     private val builder = ChatRequestBuilder(quirks)
+
+    override fun leftOut(body: AnthropicTurnBody): List<String> = SourceFields().unknown(body.raw)
 
     override fun buildTurn(body: AnthropicTurnBody, compact: Boolean, sessionId: String?): BuiltTurn {
         val built = builder.build(body.typed, catalog.stripSuffixes(body.typed.model), compact, sessionId, body.raw)

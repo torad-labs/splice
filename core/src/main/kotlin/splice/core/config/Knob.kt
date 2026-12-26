@@ -149,6 +149,16 @@ public enum class Knob(
         KnobDefault.Flag(true),
     ),
 
+    // A turn whose request carries a field splice does not know runs without it, and the session, `splice doctor` and
+    // the console name the field. Off refuses such a turn instead, for a person who would rather stop than have a
+    // control silently missing. A field splice knows is outside it: openai-responses refuses one it cannot carry
+    // (top_k) either way, and openai-chat ignores it either way.
+    LEAVE_OUT_UNKNOWN_FIELDS(
+        "leaveOutUnknownFields",
+        listOf(),
+        KnobDefault.Flag(true),
+    ),
+
     // Tool-surface kill switch. ONE-WAY OFF ONLY: "off" forces the selected provider back to the
     // full eager tool array without editing TOML; any other value honours each provider's own
     // [providers.*.quirks.tool_surface] table. It can never turn the feature ON — forcing it on

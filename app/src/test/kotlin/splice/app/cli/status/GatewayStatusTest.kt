@@ -61,7 +61,7 @@ class GatewayStatusTest {
         StubProvider(
             "codex",
             listOf("gpt-6.2", "gpt-6.2-codex"),
-            health = ProviderHealth(0, 2, RateLimitHealth(1, 0), GateHealth()),
+            health = ProviderHealth(0, 2, RateLimitHealth(1, 0), GateHealth(), mapOf("tone" to 1L, "seed" to 12L)),
         ),
         StubProvider("deepseek", listOf("deepseek-v4")),
         StubProvider("kimi", listOf("kimi-k3"), ProviderLogin.Missing(signedOut)),
@@ -139,6 +139,20 @@ class GatewayStatusTest {
 
         assertEquals(listOf("codex", "deepseek"), lineup.served.map { it.key })
         assertEquals(listOf(signedOut), lineup.providers.mapNotNull { it.leftOut })
+    }
+
+    /** Doctor and the console name what a provider's turns ran without from this list. */
+    @Test
+    fun `the lineup carries the request fields each provider's turns ran without`(@TempDir tmp: Path) {
+        val answer = gatewayAnswer(tmp, Topology(providers = providers))
+        val lineup = checkNotNull(GatewayLineupJson().parse(answer))
+
+        assertTrue(
+            """"left_out_fields":[{"field":"seed","turns":12},{"field":"tone","turns":1}]""" in answer,
+            "most turns first: $answer",
+        )
+        assertEquals(mapOf("seed" to 12L, "tone" to 1L), lineup.owning("codex")?.leftOutFields)
+        assertEquals(emptyMap<String, Long>(), lineup.owning("deepseek")?.leftOutFields)
     }
 
     /** Doctor reports a provider's errors from these counters, which only a head's /api/heads entry carried. */

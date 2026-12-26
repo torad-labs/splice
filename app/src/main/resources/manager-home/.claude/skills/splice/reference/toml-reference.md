@@ -163,6 +163,7 @@ renews the cap, and a live connection is held to the session's client timeout.
 | `streamIdleMs` | `90000` | yes | mid-stream silence before the watchdog probes; a live path is held |
 | `stallReanchorMs` | `20000` | yes | mid-output silence before a re-anchor; only for a `reanchor_prefill` head; 0 off |
 | `progressLine` | `true` | yes | splice's status line on a quiet wire |
+| `leaveOutUnknownFields` | `true` | yes | run a turn without the request fields splice does not know, and name them; `"false"` refuses the turn |
 | `showReasoning` / `summary` / `replayReasoning` | as `[daemon]` | yes | reasoning display |
 | `effort` | none | no | default effort |
 | `verbosity` | none | no | `low`, `medium` or `high`: how long a Responses head's answers run, sent as `text.verbosity` on each turn, as Codex's `model_verbosity`. Unset sends what the head always has: `low` on a ChatGPT model that speaks responses-lite, as its backend's list marks it or, with no list, as its name reads, and nothing elsewhere. Best set per head in `[heads.<key>.overrides]`, since a backend or model that does not take it may refuse the request |

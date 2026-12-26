@@ -218,6 +218,24 @@ class ProviderRuntimeTest {
     }
 
     @Test
+    fun `its health counts the turns each unknown field was left out of, and holds none when none was`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        withScriptedHeads(tmp) {
+            provider.script(reply { chatAnswer("answered") })
+            val runtime = headless.chat().runtime
+            fun asking(fields: String) = body("claude-scripted-headless-chat--scripted-model").dropLast(1) + "$fields}"
+
+            post(runtime, GatewayTurn(asking(""","diagnostics":{}""").toByteArray(), "claude", null))
+            assertEquals(emptyMap<String, Long>(), runtime.health().leftOutFields)
+
+            post(runtime, GatewayTurn(asking(""","sampling_seed":7""").toByteArray(), "claude", null))
+            post(runtime, GatewayTurn(asking(""","sampling_seed":7,"tone":"dry"""").toByteArray(), "claude", null))
+            assertEquals(mapOf("sampling_seed" to 2L, "tone" to 1L), runtime.health().leftOutFields)
+        }
+    }
+
+    @Test
     fun `a body over the limit is refused with the size answer, not served`(@TempDir tmp: Path) = runTest {
         withScriptedHeads(tmp) {
             // The cap is smaller than the body the gateway hands over, so it meets the limit a head's own read would.

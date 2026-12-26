@@ -6,7 +6,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
-import splice.core.failure.Decline
 import splice.core.parse.AnthropicParse
 import splice.core.turn.ReasoningDisplay
 import splice.dialect.responses.ResponsesLiteQuirks
@@ -58,13 +57,13 @@ class ResponsesReasoningContextTest {
     }
 
     @Test
-    fun `unsupported reasoning context is declined instead of omitted`() {
+    fun `a reasoning context splice does not know is omitted and the turn is admitted`() {
         val body = AnthropicParse.parseAnthropicBody(
             """{"model":"m","reasoning":{"context":"session"},"messages":[{"role":"user","content":"hi"}]}""",
         )
-        val cause = ResponsesOutputSchema.refusal(body.typed, body.raw)?.cause
 
-        assertEquals("REASONING_CONTEXT", (cause?.why as? Decline.Untranslatable)?.what?.name)
+        assertNull(ResponsesOutputSchema.refusal(body.typed, body.raw))
+        assertNull(build("session", ordinary, "gpt-4.1")["reasoning"]?.jsonObject?.get("context"))
     }
 
     private fun build(context: String, quirks: ResponsesQuirks, model: String): JsonObject {

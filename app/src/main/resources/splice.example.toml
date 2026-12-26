@@ -888,6 +888,8 @@ context_window = 1000000
 #     [providers.<key>.auth], where splice login writes it; boot refuses these keys, their CODEX_AUTH_PATH and
 #     GROK_AUTH_PATH variables and a saved value of either
 # progressLine = "true"                                     # bool; splice's own status line on a quiet wire (HOT, per heartbeat)
+# leaveOutUnknownFields = "true"                            # bool; run a turn without the request fields splice does not know (HOT, per request)
+#     and name them in the session, `splice doctor` and the console. "false" refuses such a turn. For one provider only, set it under [providers.<key>.overrides].
 # retired: foldReasoningModels, foldMaxContinue, foldMarkerText and foldMaxTier — since 0.4.0 splice continues on its
 #     own a codex answer whose reasoning the backend cut short, on the models that cut it; boot refuses these keys,
 #     their [daemon] fold_* spellings, their CLAUDEX_FOLD_* variables and a saved value of any of them

@@ -73,6 +73,11 @@ public sealed class Decline {
     /** A request feature the head cannot carry or guarantee. */
     public data class Untranslatable(val what: RequestFeature) : Decline()
 
+    /** The request carries [fields], which splice does not know or whose value it does not know, and the person turned
+     *  off running such turns without them (knob `leaveOutUnknownFields`): in splice.toml's [table], or with none, for
+     *  every route that sets no value of its own. */
+    public data class UnknownFields(val fields: List<String>, val table: String?) : Decline()
+
     /** Capability [name] (docs/specs/harness.md, decision 6) refused the turn with its worker's own [reason]. */
     public data class CapabilityRefused(val name: String, val reason: String) : Decline()
 
@@ -95,21 +100,14 @@ public enum class RequestFeature {
     SERVICE_TIER,
     SPEED,
     CONTAINER,
-
-    /** A top-level request field the head's dialect has not classified (2026-11-09 audit): it may be a control over
-     *  the answer, and a dropped control answers a different question than the one asked, so it is refused. */
-    UNKNOWN_FIELD,
     INFERENCE_GEO,
     USER_PROFILE_ID,
     WORKSPACE_ID,
-    CACHE_CONTROL,
     CACHE_ONLY_WARMUP,
     TOOL_STRICTNESS,
     TOOL_ALLOWED_CALLERS,
     TOOL_TYPE,
     TOOL_INPUT_EXAMPLES,
     TOOL_EAGER_INPUT_STREAMING,
-    TOOL_CACHE_CONTROL,
-    REASONING_CONTEXT,
     DYNAMIC_TOOL_REMOVAL,
 }

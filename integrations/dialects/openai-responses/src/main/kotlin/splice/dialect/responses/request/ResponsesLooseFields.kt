@@ -52,7 +52,7 @@ internal class ResponsesLooseFields(private val effort: ResponsesEffort) {
     }
 
     fun reasoningContext(raw: JsonObject): String? =
-        JsonScalars.str(raw[FIELD_REASONING] as? JsonObject, FIELD_CONTEXT)?.takeIf { it in SUPPORTED_CONTEXTS }
+        JsonScalars.str(raw[FIELD_REASONING] as? JsonObject, FIELD_CONTEXT)?.takeIf { it in supportedContexts }
 }
 
-private val SUPPORTED_CONTEXTS = setOf("auto", "current_turn", CONTEXT_ALL_TURNS)
+internal val supportedContexts = setOf("auto", "current_turn", CONTEXT_ALL_TURNS)

@@ -268,6 +268,8 @@ internal class HeadAdmission(
         val otherLogin = hasOtherLogin(meta.route.relay.door)
         val request = admission.compactionPreflight.requestFacts(meta, prepared.hasPriorExchange, otherLogin)
         val voice = resends.voiceOf(driver.voice, meta.scope, request)
+        val leftOut = deps.seams.reports.leftOut
+        leftOut.sent(preparation.provider.key, prepared.leftOut, deps.log)
         val surface = prepared.reply.surface?.observedBy(admitted.perf.lifecycle)
         val inputs = TurnInputs(
             prepared.built,
@@ -277,7 +279,12 @@ internal class HeadAdmission(
                 pace = GatewayTurns.clientPace(call),
                 heapLease = admitted.heapLease,
                 harness = prepared.harness,
-                reply = TurnReply(prepared.reply.usage, admitted.live, surface),
+                reply = TurnReply(
+                    prepared.reply.usage,
+                    admitted.live,
+                    surface,
+                    leftOut.notice(prepared, admitted.perf, voice),
+                ),
             ) { admitted.markHandedOff() },
             admitted.t0,
             admitted.perf,

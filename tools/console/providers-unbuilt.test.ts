@@ -65,3 +65,23 @@ test("a configuration problem names the disabled provider and offers removal of 
     service.stop();
   }
 }, 30_000);
+
+test("account and session sidebars leave configuration actions clickable", async () => {
+  const gateway = s.answers["/api/gateway"] as object;
+  const service = stub({
+    ...s.answers,
+    "/api/gateway": { ...gateway, switched_off: [{ part: "daemon.typo", reason: "unknown", inert: true }] },
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    for (const name of ["accounts", "sessions"]) {
+      await page.goto(service.url + "/" + name + ".html");
+      const notice = page.getByRole("region", { name: "Configuration problems" });
+      await notice.getByRole("button", { name: "Remove unused line" }).click({ trial: true });
+      await notice.getByRole("link", { name: "Restart options" }).click({ trial: true });
+    }
+  } finally {
+    await page.close();
+    service.stop();
+  }
+}, 30_000);

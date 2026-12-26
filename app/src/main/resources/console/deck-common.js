@@ -74,7 +74,7 @@ window.SPLICE = (() => {
     go.href = 'settings.html#splice';
     tools.append(h('b', '', 'Check splice.toml'), copy, go);
     notice.append(tools, ...off.map(offRow));
-    document.querySelector('main.field').prepend(notice);
+    document.querySelector('main.field > .centre').prepend(notice);
   }
   const rows = res => (res && res.ok && Array.isArray(res.body && res.body.providers) ? res.body.providers : []);
   function fill(list, topology, unbuilt) {

@@ -104,8 +104,7 @@ internal class DoorAgySession(
             promptForTurn = prompt
             val driver = PromptDriver(
                 agy = activeSession,
-                promptId = prompt.id,
-                mailbox = prompt.mailbox,
+                prompt = prompt,
                 mcpApplied = state.snapshot().mcpApplied,
                 bridge = bridge,
                 sink = sink,
@@ -258,13 +257,15 @@ private class DoorSessionOpener(
 /** Drives one active ACP prompt until it finishes or pauses on bridged MCP tool calls. */
 private class PromptDriver(
     private val agy: AgySession,
-    private val promptId: Long,
-    private val mailbox: PromptMailbox,
+    prompt: ActivePrompt,
     mcpApplied: Boolean,
     private val bridge: DoorToolBridge,
     private val sink: DoorAgySink,
     private val state: DoorAgySessionState,
 ) {
+    private val mailbox = prompt.mailbox
+    private var promptId = prompt.id
+    private var continuations = 0
     private val counts = UsageCounts()
     private val said = StringBuilder()
 
@@ -366,8 +367,21 @@ private class PromptDriver(
         return null
     }
 
-    private fun promptReply(incoming: AcpIncoming.Answer): DoorAgyTurnResult? =
-        if (incoming.id == promptId) DoorPromptReply.read(incoming.message, counts.input, counts.output) else null
+    /** The turn's result; null while it goes on. */
+    private fun promptReply(incoming: AcpIncoming.Answer): DoorAgyTurnResult? {
+        if (incoming.id != promptId) return null
+        val result = DoorPromptReply.read(incoming.message, counts.input, counts.output)
+        return if (DoorPromptReply.isBroken(result) && goOn()) null else result
+    }
+
+    /** Asks agy to go on with the turn it gave up, in the session that holds the question and every tool result. */
+    private fun goOn(): Boolean {
+        if (continuations == MAX_CONTINUATIONS) return false
+        continuations += 1
+        val next = agy.prompt(JsonPrimitive(GO_ON)) ?: return false
+        promptId = next
+        return state.publishPrompt(ActivePrompt(next, mailbox))
+    }
 
     private suspend fun handleSideEffect(incoming: AcpIncoming) {
         when (incoming) {
@@ -414,4 +428,9 @@ private const val OPEN_TIMEOUT_MS = 30_000L
 
 // why: short coalescing window to collect parallel MCP tool calls emitted together by agy into one tool_use turn.
 private const val PARALLEL_TOOL_BATCH_MS = 40L
+
+// why: agy has tried each prompt five times itself, so this is up to twenty tries at one reply.
+private const val MAX_CONTINUATIONS = 3
+private const val GO_ON = "Continue the interrupted turn from the last completed step. Use the existing conversation " +
+    "and tool results. Do not repeat completed actions."
 private const val PROMPT_REJECTED_MSG = "agy ended before accepting prompt"

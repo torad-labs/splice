@@ -180,7 +180,7 @@ internal class DoorAgySessionState(
             return DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
         }
         synchronized(lock) {
-            if (activePrompt === prompt) activePrompt = null
+            if (activePrompt?.mailbox === prompt.mailbox) activePrompt = null
             if (!closed) heard = ask.transcript.said + digests.answer(answer)
         }
         bridge.endPrompt(prompt.mailbox, "prompt completed")

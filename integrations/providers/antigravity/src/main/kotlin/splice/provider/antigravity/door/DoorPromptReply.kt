@@ -8,6 +8,11 @@ import splice.provider.antigravity.AUTH_REQUIRED
 
 /** Decodes the terminal JSON-RPC reply to an ACP prompt, including its final usage when available. */
 internal object DoorPromptReply {
+    /** Whether agy gave the prompt up because each reply it wrote came out broken, which another try can mend. A reply
+     *  its safety filters blocked is worded otherwise, and stands. */
+    fun isBroken(result: DoorAgyTurnResult): Boolean =
+        result is DoorAgyTurnResult.Failed && BROKEN_REPLY in result.message
+
     fun read(msg: JsonObject, previousInput: Long, previousOutput: Long): DoorAgyTurnResult {
         val error = msg["error"] as? JsonObject
         if (JsonScalars.int(error, "code") == AUTH_REQUIRED) {
@@ -42,6 +47,8 @@ internal object DoorPromptReply {
             )
         }
 }
+
+private const val BROKEN_REPLY = "A response attempt was discarded"
 
 /** ACP `session/prompt` stop reasons as names this driver reads; lowercased enum names avoid repeating wire terminal
  *  literals outside SseEmitter (kt-l3-end-turn-literal). */

@@ -172,9 +172,9 @@ class CliExitCodeTest {
  *  decode fails — so a renderer that quotes the offending line would leak it. */
 private const val CONFIG_SENTINEL = "sk-PROD-99-SENTINEL"
 
-/** `extra_headers` is `Map<String, String>`; a bare string is a decode-type failure, which is the
- *  malformed-config shape DR-99 was opened against (a raw TomlDecodingException stack trace). */
-private val MALFORMED_CONFIG_TOML = """
+/** A quote nothing closes on the line that holds a secret: the statements after it may be read as its value, so the
+ *  file cannot be read at all, and that is a refusal DR-99 keeps from ending in a raw stack trace. */
+private const val MALFORMED_CONFIG_TOML = """
 [daemon]
 control_port = 3096
 
@@ -182,7 +182,7 @@ control_port = 3096
 dialect = "openai-chat"
 base_url = "https://example.invalid"
 auth = { kind = "api-key" }
-extra_headers = "$CONFIG_SENTINEL"
+extra_headers = { x_probe = " }
 
 [heads.fast]
 provider = "openrouter"

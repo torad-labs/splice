@@ -168,7 +168,7 @@ class StartConfigTest {
             [projects."/home/me/my.app"]
             system_prompt_file = "gone.md"
             [projects."/home/me/other.app"]
-            system_prompt_file = "ok.md"
+            system_prompt_file = "${root.resolve("ok.md")}"
             """,
         )
         assertEquals(setOf("/home/me/other.app"), started.projects.keys.map { it.trim('"') }.toSet())

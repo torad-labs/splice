@@ -23,6 +23,7 @@ private val TYPED_ERROR = """
     [heads.ex]
     provider = "ex"
     port = 8801
+    discovery_prefix = "claude-ex--"
     pinned_model = "m1"
 
     [heads.ex.overrides]
@@ -36,7 +37,7 @@ class DoctorConfigErrorAdviceTest {
     @Test
     fun `a setting of the wrong type reads the key, the line, the expected type and the fix`() {
         val out = doctor(TYPED_ERROR)
-        assertTrue(out.contains("heads.ex.overrides.trace is left out (line 16): expects quoted string"), out)
+        assertTrue(out.contains("heads.ex.overrides.trace is left out (line 17): expects quoted string"), out)
         assertTrue(out.contains("put the value in double quotes, as in trace = \"...\""), out)
         assertTrue(out.contains("splice check-config --fix"), out)
         assertNoSourcePathOrDelete(out)

@@ -21,6 +21,7 @@ import kotlinx.serialization.json.buildJsonArray
 import splice.core.util.JsonWire
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.provider.antigravity.AGY_PROMPT_TOO_LONG_PREFIX
 import splice.provider.antigravity.AGY_SIGN_IN
 import splice.provider.antigravity.AcpConnection
 import splice.provider.antigravity.AcpDispatch
@@ -147,7 +148,12 @@ internal class DoorAgySession(
             DoorStep.Ready(existing)
         } else {
             if (existing != null) state.endPrompt(existing.mailbox, "replaced by new prompt", markDead = false)
-            startNewPrompt(activeSession, ask, onOpened)
+            val overflow = DoorPromptSize().overflow(ask, fresh = state.snapshot().heard.isEmpty())
+            if (overflow != null) {
+                DoorStep.Failed(DoorAgyTurnResult.Failed("$AGY_PROMPT_TOO_LONG_PREFIX: ${overflow.bytes} bytes"))
+            } else {
+                startNewPrompt(activeSession, ask, onOpened)
+            }
         }
     }
 

@@ -97,6 +97,89 @@ pending="${'$'}id""""
         assertTrue("agy offers no model gem-9-gone" in text && GEMINI in text, text)
     }
 
+    @Test
+    fun `handoff skips pre-compaction turns and bounds large history so the live prompt is never clipped`() {
+        val rig = AgyRig(tmp)
+        val preCompaction = listOf(
+            """{"parentUuid":null,"isSidechain":false,"type":"user",""" +
+                """"message":{"role":"user","content":"ANCIENT-PRE-COMPACT"},"uuid":"old-1"}""",
+            """{"type":"system","subtype":"compact_boundary","uuid":"cb-1"}""",
+        )
+        val manyTurns = (1..25).flatMap { idx ->
+            val blob = "界".repeat(3_500)
+            listOf(
+                """{"parentUuid":null,"isSidechain":false,"type":"user",""" +
+                    """"message":{"role":"user","content":"TURN-$idx-$blob"},"uuid":"u-$idx"}""",
+                """{"parentUuid":"u-$idx","isSidechain":false,"type":"assistant","message":{"role":"assistant",""" +
+                    """"model":"claude-opus-5-5","content":[{"type":"text","text":"ANS-$idx"}]},"uuid":"a-$idx"}""",
+            )
+        }
+        writeTranscript(rig, preCompaction + manyTurns)
+        rig.run(ScriptedAgy(), extra = listOf("--resume=$SESSION")) {
+            control("init-1", """{"subtype":"initialize"}""")
+            answer("init-1")
+            send(userMsg("TAIL-USER-QUESTION-INTACT"))
+            result()
+        }
+        val prompt = promptTexts(rig)
+        assertEquals(2, prompt.size)
+        val handoff = prompt[0]
+        assertFalse("ANCIENT-PRE-COMPACT" in handoff, "turns before compact_boundary must be dropped")
+        assertTrue("Earlier pre-switch turns omitted" in handoff, "omission notice must be present")
+        assertTrue("TURN-25-" in handoff, "most recent pre-switch turns must be preserved")
+        assertEquals("TAIL-USER-QUESTION-INTACT", prompt[1])
+        val totalBytes = prompt.sumOf { it.encodeToByteArray().size } + 1
+        assertTrue(totalBytes <= AgyPromptBudget().limitBytes, "combined prompt bytes ($totalBytes) must fit budget")
+    }
+
+    @Test
+    fun `handoff after a compaction carries its summary and the messages the client kept with it`() {
+        val rig = AgyRig(tmp)
+        fun user(uuid: String, text: String, extra: String = "") =
+            """{"isSidechain":false,"type":"user",$extra"message":{"role":"user","content":"$text"},"uuid":"$uuid"}"""
+        writeTranscript(
+            rig,
+            listOf(
+                user("old-1", "DROPPED"),
+                user("kept-1", "KEPT"),
+                """{"type":"system","subtype":"compact_boundary","uuid":"cb-1",""" +
+                    """"compactMetadata":{"preservedMessages":{"uuids":["kept-1"]}}}""",
+                user(
+                    "sum-1",
+                    "This session is being continued from a previous conversation. SUMMARY",
+                    """"isCompactSummary":true,""",
+                ),
+                user("new-1", "SINCE"),
+            ),
+        )
+        rig.run(ScriptedAgy(), extra = listOf("--resume=$SESSION")) {
+            control("init-1", """{"subtype":"initialize"}""")
+            answer("init-1")
+            send(userMsg("go on"))
+            result()
+        }
+        val handoff = promptTexts(rig).first()
+        assertFalse("DROPPED" in handoff, handoff)
+        val order = listOf("SUMMARY", "KEPT", "SINCE").map(handoff::indexOf)
+        assertTrue(order.first() >= 0 && order == order.sorted(), handoff)
+    }
+
+    @Test
+    fun `oversized single message in Code tab is refused before agy can silently clip its tail`() {
+        val rig = AgyRig(tmp)
+        val oversized = "A".repeat(AgyPromptBudget().limitBytes.toInt() + 500)
+        val seen = rig.run(ScriptedAgy()) {
+            control("init-1", """{"subtype":"initialize"}""")
+            answer("init-1")
+            send(userMsg(oversized))
+            result()
+        }
+        assertEquals(emptyList<JsonObject>(), rig.asked("session/prompt"), "oversized prompt must not be sent to agy")
+        val said = seen.lines.filter { it.str("type") == "assistant" }.single().obj("message")
+        val text = said.array("content").single().jsonObject.str("text").orEmpty()
+        assertTrue("exceeds Antigravity's" in text, text)
+    }
+
     private fun promptTexts(rig: AgyRig): List<String> =
         rig.asked("session/prompt").single().array("prompt").map { it.jsonObject.str("text").orEmpty() }
 

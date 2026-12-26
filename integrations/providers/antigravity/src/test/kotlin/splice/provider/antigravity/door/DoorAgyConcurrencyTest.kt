@@ -187,34 +187,37 @@ class DoorAgyConcurrencyTest {
     }
 
     @Test
-    fun `pool refuses to evict active session when full and evicts it once idle`() = runBlocking {
-        val gate = TestGate()
-        try {
-            val script = DoorTestFixtures.writeScript(tempDir, DoorTestFixtures.gatedPromptScript(gate.port))
-            AntigravityDoorEngine(
-                scope = this,
-                io = Dispatchers.IO,
-                log = LogSink {},
-                agy = listOf(script.toString()),
-                maxSessions = 1,
-            ).use { engine ->
-                val activeTurn = async(Dispatchers.IO) {
-                    engine.serve(DoorTestFixtures.chatRequest("conv-1"), "gem-4-neon", RecordingSink())
+    fun `pool queues behind active session when full without evicting it and serves next conversation once idle`() =
+        runBlocking {
+            val gate = TestGate()
+            try {
+                val script = DoorTestFixtures.writeScript(tempDir, DoorTestFixtures.gatedPromptScript(gate.port))
+                AntigravityDoorEngine(
+                    scope = this,
+                    io = Dispatchers.IO,
+                    log = LogSink {},
+                    agy = listOf(script.toString()),
+                    maxSessions = 1,
+                ).use { engine ->
+                    val activeTurn = async(Dispatchers.IO) {
+                        engine.serve(DoorTestFixtures.chatRequest("conv-1"), "gem-4-neon", RecordingSink())
+                    }
+                    withTimeout(WAIT_MS) { gate.reached("entered").await() }
+
+                    val queuedTurn = async(Dispatchers.IO) {
+                        engine.serve(DoorTestFixtures.chatRequest("conv-2"), "gem-4-neon", RecordingSink())
+                    }
+                    assertFalse(queuedTurn.isCompleted, "queued turn waits while single slot is in flight")
+
+                    gate.release()
+                    val done = DoorAgyTurnResult.Completed(false, false, 10, 5)
+                    assertEquals(done, withTimeout(WAIT_MS) { activeTurn.await() })
+                    assertEquals(done, withTimeout(WAIT_MS) { queuedTurn.await() })
                 }
-                withTimeout(WAIT_MS) { gate.reached("entered").await() }
-
-                val busy = engine.serve(DoorTestFixtures.chatRequest("conv-2"), "gem-4-neon", RecordingSink())
-                assertTrue(busy is DoorAgyTurnResult.Failed && "busy" in busy.message, "$busy")
-
-                gate.release()
-                val done = DoorAgyTurnResult.Completed(false, false, 10, 5)
-                assertEquals(done, withTimeout(WAIT_MS) { activeTurn.await() })
-                assertEquals(done, engine.serve(DoorTestFixtures.chatRequest("conv-2"), "gem-4-neon", RecordingSink()))
+            } finally {
+                gate.close()
             }
-        } finally {
-            gate.close()
         }
-    }
 
     @Test
     fun `idle ttl eviction skips active session whose turn outlived idleTtlMs`() = runBlocking {
@@ -330,6 +333,32 @@ class DoorAgyConcurrencyTest {
             assertEquals("image/jpeg", content[1].getValue("mimeType").jsonPrimitive.content)
             val note = content[2].getValue("text").jsonPrimitive.content
             assertTrue("document" in note && "UERG" !in note, note)
+        }
+    }
+
+    @Test
+    fun `a message sent while agy works reaches it with the tool result it waits on`() = runBlocking {
+        val request = Json.parseToJsonElement(
+            """{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"first","content":"one"},""" +
+                """{"type":"tool_result","tool_use_id":"second","content":"$142.50"},""" +
+                """{"type":"text","text":"check AMD too"}]}]}""",
+        ).jsonObject
+        val (first, second) = DoorAgyRequestParser.parse(request, "gem-4-neon").trailingToolResults
+        assertEquals(listOf(DoorToolRpc.text("one")), first.content)
+        DoorToolBridge().use { bridge ->
+            bridge.setTools(listOf(AnthropicToolDef("lookup_price", "Lookup ticker", JsonObject(emptyMap()))))
+            val mailbox = requireNotNull(bridge.openPrompt())
+            val client = HttpClient.newHttpClient()
+            val call = async(Dispatchers.IO) { postToolCall(client, bridge, "lookup_price", "NVDA") }
+            val asked = withTimeout(WAIT_MS) { mailbox.calls.receive() }
+            val answer = listOf(second.copy(toolUseId = asked.id))
+            assertTrue(bridge.matchesAll(mailbox, answer), "the call agy waits on is answered, not replaced")
+            bridge.supplyResults(mailbox, answer)
+            val said = Json.parseToJsonElement(withTimeout(WAIT_MS) { call.await() }).jsonObject
+                .getValue("result").jsonObject.getValue("content").jsonArray
+                .map { it.jsonObject.getValue("text").jsonPrimitive.content }
+            assertEquals("$142.50", said.first())
+            assertEquals("check AMD too", said.last())
         }
     }
 

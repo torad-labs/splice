@@ -6,7 +6,7 @@ Keep the Kotlin structural rules, behavioral suites and byte-exact migration fix
 
 - Reasoning replay defaults on but remains configurable; mirror_reasoning defaults off. Preserve provider order, encrypted server history and legacy replay compatibility. Both stream and non-stream use the single Mirror.mirrorInto implementation via StreamHonesty.mirrorGated on clean turns. Use willMirror for the empty-turn decision too. ReasoningThresholds: mirror 20, promote 40.
 - SseEmitter alone writes message_stop, message_delta and end_turn. Use emitTerminal for clean completion, emitError for failure or truncation, abandon for a disconnected client. CollectingTerminal uses the same TerminalEnvelope. Never invent a clean ending, summary or text.
-- Detect compaction by the positive summarizer marker alone. Change compactMarkers and its fixture together. Keep model, effort, tools, code-mode declaration and prefix stable across compaction. No transcript shrinking or retrying an overflow in Splice. Preserve the client's distinct overflow responses.
+- Detect compaction by the positive summarizer marker alone. Change compactMarkers and its fixture together. Keep model, effort, tools, code-mode declaration and prefix stable across compaction. No transcript shrinking or retrying an overflow in Splice, except agy's opening prompt after a compaction ([why](docs/specs/desktop-antigravity.md)). Preserve the client's distinct overflow responses.
 
 ## Gateway
 

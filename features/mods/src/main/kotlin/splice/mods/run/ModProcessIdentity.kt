@@ -7,6 +7,8 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.storage.process.ProcessRequest
 import splice.storage.process.ProcessRunner
+import java.io.IOException
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -76,7 +78,8 @@ internal class ModProcessTable(
         buildMap { all.forEach { handle -> groupFromStat(handle.pid())?.let { put(handle.pid(), it) } } }
     }
 
-    // A process that exits between the listing and this read is simply not there any more.
+    // A process that exits between the listing and this read, or belongs to a hidden foreign user under hidepid,
+    // is left out without aborting the table scan.
     private fun groupFromStat(pid: Long): Long? {
         val statPath = procRoot.resolve("$pid/stat")
         if (!Files.exists(statPath)) return null
@@ -88,6 +91,17 @@ internal class ModProcessTable(
         } catch (failure: NoSuchFileException) {
             HandledFailures.record("mods.process_table.stat_vanished", failure, log)
             null
+        } catch (failure: AccessDeniedException) {
+            if (pid == ProcessHandle.current().pid()) throw failure
+            HandledFailures.record("mods.process_table.stat_denied", failure, log)
+            null
+        } catch (failure: IOException) {
+            if (!Files.exists(statPath) || ProcessHandle.of(pid).map { !it.isAlive }.orElse(true)) {
+                HandledFailures.record("mods.process_table.stat_vanished_esrch", failure, log)
+                null
+            } else {
+                throw failure
+            }
         }
     }
 

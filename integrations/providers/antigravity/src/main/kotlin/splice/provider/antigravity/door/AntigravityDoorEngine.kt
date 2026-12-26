@@ -4,11 +4,13 @@
 // every child process cleanly on daemon shutdown.
 package splice.provider.antigravity.door
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.provider.antigravity.AGY_PROMPT_TOO_LONG_PREFIX
 import splice.provider.antigravity.agyCommand
 
 /** A tool the gateway answers on the active prompt rather than sending back to the client. */
@@ -55,6 +57,7 @@ public class AntigravityDoorEngine(
 ) : AutoCloseable {
     private val poolLock = Any()
     private val sessions = LinkedHashMap<String, PooledSession>()
+    private val waiters = ArrayDeque<CompletableDeferred<Unit>>()
     private var closed = false
 
     /** Runs one Anthropic Messages request against a pooled `agy acp` session. */
@@ -63,27 +66,28 @@ public class AntigravityDoorEngine(
         upstreamModel: String,
         sink: DoorAgySink,
         sessionHint: String? = null,
-    ): DoorAgyTurnResult = withTurn(request, upstreamModel, sessionHint, sink.localTools.keys) { turn ->
-        when (turn) {
-            is DoorAgyDispatch.Ready -> turn.run(sink)
-            is DoorAgyDispatch.Overflow -> DoorAgyTurnResult.Failed("Gemini prompt is too long: ${turn.bytes} bytes")
+        compaction: Boolean = false,
+    ): DoorAgyTurnResult =
+        withTurn(request, upstreamModel, DoorTurnScope(sessionHint, sink.localTools.keys, compaction)) { turn ->
+            when (turn) {
+                is DoorAgyDispatch.Ready -> turn.run(sink)
+                is DoorAgyDispatch.Overflow ->
+                    DoorAgyTurnResult.Failed("$AGY_PROMPT_TOO_LONG_PREFIX: ${turn.bytes} bytes")
+            }
         }
-    }
 
     /** Keep the same reservation from sizing through dispatch. Eviction between two lookups
      *  could turn a short continuation into a large replay. */
     public suspend fun <T> withTurn(
         request: JsonObject,
         upstreamModel: String,
-        sessionHint: String?,
-        localTools: Set<String>,
+        turn: DoorTurnScope = DoorTurnScope(),
         respond: DoorAgyResponder<T>,
     ): T {
-        val ask = DoorAgyRequestParser.parse(request, upstreamModel, sessionHint, localTools)
+        val ask = DoorAgyRequestParser.parse(request, upstreamModel, turn)
         val entry = when (val acquired = acquire(ask)) {
             is AcquireResult.Acquired -> acquired.entry
             AcquireResult.Closed -> return respond(failed("antigravity door engine is closed"))
-            AcquireResult.Busy -> return respond(failed("antigravity door session pool is busy ($maxSessions active)"))
         }
         return try {
             respond(entry.session.dispatch(ask))
@@ -96,28 +100,41 @@ public class AntigravityDoorEngine(
         DoorAgyDispatch.Ready { DoorAgyTurnResult.Failed(reason) }
 
     override fun close() {
+        var toWake: List<CompletableDeferred<Unit>> = emptyList()
         val toClose = synchronized(poolLock) {
             if (closed) return
             closed = true
+            toWake = waiters.toList()
+            waiters.clear()
             val entries = sessions.values.toList()
             sessions.clear()
             entries.forEach { it.retired = true }
             entries.map { it.session }
         }
         closeAll(toClose)
+        toWake.forEach { it.complete(Unit) }
     }
 
-    private fun acquire(ask: DoorAgyAsk): AcquireResult {
-        val first = reserve(ask, candidate = null)
-        val finalStep = if (first != AcquireStep.NeedCreate) {
-            first
-        } else {
-            reserve(ask, DoorAgySession(agy, scope, io, log, ask.tools, clock))
+    private suspend fun acquire(ask: DoorAgyAsk): AcquireResult {
+        var candidate: DoorAgySession? = null
+        while (true) {
+            when (val step = reserve(ask, candidate)) {
+                is AcquireStep.Acquired -> return AcquireResult.Acquired(step.entry)
+                AcquireStep.Closed -> return AcquireResult.Closed
+                AcquireStep.NeedCreate -> candidate = DoorAgySession(agy, scope, io, log, ask.tools, clock)
+                is AcquireStep.Wait -> {
+                    candidate = null
+                    awaitSlot(step.waiter)
+                }
+            }
         }
-        return when (finalStep) {
-            is AcquireStep.Acquired -> AcquireResult.Acquired(finalStep.entry)
-            AcquireStep.Closed -> AcquireResult.Closed
-            AcquireStep.Busy, AcquireStep.NeedCreate -> AcquireResult.Busy
+    }
+
+    private suspend fun awaitSlot(waiter: CompletableDeferred<Unit>) {
+        try {
+            waiter.await()
+        } finally {
+            synchronized(poolLock) { waiters.remove(waiter) }
         }
     }
 
@@ -161,7 +178,9 @@ public class AntigravityDoorEngine(
     ): AcquireStep = when {
         !makeRoomLocked(toClose) -> {
             candidate?.let { toClose += it }
-            AcquireStep.Busy
+            val waiter = CompletableDeferred<Unit>()
+            waiters.addLast(waiter)
+            AcquireStep.Wait(waiter)
         }
         candidate == null -> AcquireStep.NeedCreate
         else -> {
@@ -202,8 +221,13 @@ public class AntigravityDoorEngine(
     }
 
     private fun release(key: String, entry: PooledSession) {
+        var toWake: List<CompletableDeferred<Unit>> = emptyList()
         val toClose = synchronized(poolLock) {
             entry.inFlight = (entry.inFlight - 1).coerceAtLeast(0)
+            if (entry.inFlight == 0 && waiters.isNotEmpty()) {
+                toWake = waiters.toList()
+                waiters.clear()
+            }
             if (closed || entry.isDisposable()) {
                 if (sessions[key] === entry) sessions.remove(key)
                 entry.retired = true
@@ -213,6 +237,7 @@ public class AntigravityDoorEngine(
             }
         }
         toClose?.close()
+        toWake.forEach { it.complete(Unit) }
     }
 
     private fun closeAll(toClose: List<DoorAgySession>) {
@@ -237,13 +262,12 @@ public class AntigravityDoorEngine(
         data class Acquired(val entry: PooledSession) : AcquireStep()
         data object NeedCreate : AcquireStep()
         data object Closed : AcquireStep()
-        data object Busy : AcquireStep()
+        data class Wait(val waiter: CompletableDeferred<Unit>) : AcquireStep()
     }
 
     private sealed class AcquireResult {
         data class Acquired(val entry: PooledSession) : AcquireResult()
         data object Closed : AcquireResult()
-        data object Busy : AcquireResult()
     }
 }
 

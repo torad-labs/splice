@@ -61,7 +61,10 @@ sub apply_windows {
     my @layers;
     for my $source (['user', "$home/settings.json"], ['project', '.claude/settings.json'],
                     ['local', '.claude/settings.local.json']) {
-        push @layers, read_object($source->[1]) if $enabled{$source->[0]} && -f $source->[1];
+        next unless $enabled{$source->[0]} && -f $source->[1];
+        my $layer = eval { read_object($source->[1]) };
+        if ($layer) { push @layers, $layer }
+        else { warn "Splice: skipped unreadable settings file $source->[1]\n" }
     }
     push @layers, $inline;
     @layers = map { caps_of($_) } @layers;

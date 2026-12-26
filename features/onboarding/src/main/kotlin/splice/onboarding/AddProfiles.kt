@@ -33,6 +33,9 @@ internal data class AddModel(
     val rates: ModelRates? = null,
     /** V4-232: the Claude model the client resolves this row as (ModelEntry.clientModel). Null = none. */
     val clientModel: String? = null,
+    /** False when the operator omitted `:window` (or `context_window` in JSON) so the endpoint's served window
+     *  should be adopted when smaller than [DEFAULT_WINDOW]. */
+    val windowDeclared: Boolean = true,
 ) {
     /** The rate card emitted INLINE on the model row — never as a `[providers.X.models.rates]`
      *  sub-table. That spelling repeats its header once per model, and splice's own

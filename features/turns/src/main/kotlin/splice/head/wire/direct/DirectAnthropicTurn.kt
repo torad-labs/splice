@@ -71,13 +71,24 @@ public class DirectAnthropicTurn(
         }
     }
 
+    /** True when [request] carries Claude Code's positive summarizer marker. */
+    public fun isCompaction(request: JsonObject): Boolean =
+        CompactClassifier().classifyCompact(AnthropicParse.fromRaw(request).typed).compact
+
     /** Reactive compaction is an HTTP admission response, even for a streaming request.
-     *  A transport limit is not a new model window. Use the estimate only to size a summary retry. */
-    public suspend fun promptOverflow(call: ApplicationCall, request: JsonObject, fit: CompactionFit) {
+     *  A transport limit is not a new model window. Use the estimate only to size a summary retry.
+     *  When [singleMessageOverflow] is true, the latest user message overflows on its own so history compaction
+     *  cannot fit it; marking `firstExchange` emits the non-compacting refusal instead of destroying history. */
+    public suspend fun promptOverflow(
+        call: ApplicationCall,
+        request: JsonObject,
+        fit: CompactionFit,
+        singleMessageOverflow: Boolean = false,
+    ) {
         val body = AnthropicParse.fromRaw(request).typed
         val facts = RequestFacts(
             compaction = CompactClassifier().classifyCompact(body).compact,
-            firstExchange = body.messages.none { it.role == "assistant" },
+            firstExchange = singleMessageOverflow || body.messages.none { it.role == "assistant" },
             compactionFit = fit,
         )
         val cause = FailureCause.Provider.TooLong(limitTokens = null, whileAnswering = false)

@@ -190,19 +190,16 @@ public class DesktopAppLibrary(
      *  and the values they set in the console over that. */
     private fun policy(): JsonObject = layers.effective()
 
-    /** Why [library] can't be read: it can't be listed, a file in it can't be read, or its `_meta.json` holds no JSON
-     *  object. Null when it can. */
+    /** Why [library] can't be read: it can't be listed, or its `_meta.json` can't be read as a JSON object.
+     *  Unrelated files or dangling links in [library] that splice never reads do not block Desktop setup. */
     private fun unreadable(library: Path): String? {
-        val listed = Cancellables.runCatchingCancellable { Files.list(library).use { it.toList() } }
+        Cancellables.runCatchingCancellable { Files.list(library).close() }
             .getOrElse { return "$library can't be read (${SafeFailureText.render(it)})" }
-        val unread = listed.firstOrNull { !Files.isReadable(it) }
-        val meta = files.read(config.meta)
-        val metaExists = Files.exists(config.meta, LinkOption.NOFOLLOW_LINKS)
-        val metaRegular = !metaExists || Files.isRegularFile(config.meta, LinkOption.NOFOLLOW_LINKS)
         return when {
-            unread != null -> "$unread can't be read"
-            !metaRegular -> "${config.meta} is not a regular file"
-            metaExists && meta == null -> "${config.meta} can't be read as a JSON object"
+            !Files.exists(config.meta, LinkOption.NOFOLLOW_LINKS) -> null
+            !Files.isRegularFile(config.meta, LinkOption.NOFOLLOW_LINKS) -> "${config.meta} is not a regular file"
+            !Files.isReadable(config.meta) -> "${config.meta} can't be read"
+            files.read(config.meta) == null -> "${config.meta} can't be read as a JSON object"
             else -> null
         }
     }

@@ -53,7 +53,7 @@ public class TailscaleCli(
     override fun invoke(args: List<String>): TailscaleReply {
         val cli = located() ?: return TailscaleReply.Failed(TAILSCALE_MISSING)
         if (!runs.tryAcquire(timeoutMs, TimeUnit.MILLISECONDS)) {
-            return TailscaleReply.Failed("Tailscale is busy answering other lookups; try again")
+            return TailscaleReply.Failed("timed out after $timeoutMs ms waiting for an open Tailscale lookup slot")
         }
         return try {
             run(listOf(cli) + args, args.firstOrNull().orEmpty())

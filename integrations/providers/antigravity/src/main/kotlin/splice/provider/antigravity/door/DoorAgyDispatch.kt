@@ -1,13 +1,15 @@
 package splice.provider.antigravity.door
 
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonObject
-import splice.core.util.JsonScalars
-import splice.provider.antigravity.PromptBlocks
+import splice.provider.antigravity.AgyPromptBudget
 
 /** The HTTP door must see the overflow before it commits a streaming response. */
 public sealed class DoorAgyDispatch {
-    public data class Overflow(val bytes: Long, val limit: Long) : DoorAgyDispatch()
+    public data class Overflow(
+        val bytes: Long,
+        val limit: Long,
+        val singleMessage: Boolean = false,
+    ) : DoorAgyDispatch()
 
     public class Ready(internal val drive: Drive) : DoorAgyDispatch() {
         public suspend fun run(sink: DoorAgySink): DoorAgyTurnResult = drive(sink)
@@ -18,6 +20,13 @@ public sealed class DoorAgyDispatch {
     }
 }
 
+/** Per-request routing and compaction context supplied to [AntigravityDoorEngine.withTurn]. */
+public data class DoorTurnScope(
+    val sessionHint: String? = null,
+    val localTools: Set<String> = emptySet(),
+    val compaction: Boolean = false,
+)
+
 /** Handles a plan while its ACP session is reserved. */
 public fun interface DoorAgyResponder<T> {
     public suspend operator fun invoke(turn: DoorAgyDispatch): T
@@ -26,19 +35,20 @@ public fun interface DoorAgyResponder<T> {
 /** agy combines ACP text blocks into one user request before applying its byte cap.
  *  Images are separate payloads; tool schemas are served through the MCP bridge. */
 internal class DoorPromptSize {
-    private val textBlocks = PromptBlocks(images = false)
+    private val budget = AgyPromptBudget()
 
     fun overflow(ask: DoorAgyAsk, fresh: Boolean): DoorAgyDispatch.Overflow? {
+        val content = ask.latestUserContent ?: JsonPrimitive("")
         val prefix = if (fresh) ask.transcript.openingPrefix else null
-        val blocks = textBlocks.of(ask.latestUserContent ?: JsonPrimitive(""), prefix)
-        val textBytes = blocks.sumOf { block ->
-            JsonScalars.str(block.jsonObject, ASK_TEXT).orEmpty().encodeToByteArray().size.toLong()
+        val bytes = budget.measureTextBytes(content, prefix)
+        val limit = budget.limitBytes
+        if (bytes <= limit) return null
+        val nonHistoryPrefix = if (fresh) ask.transcript.systemOnlyPrefix else null
+        val nonHistoryBytes = if (nonHistoryPrefix == prefix) {
+            bytes
+        } else {
+            budget.measureTextBytes(content, nonHistoryPrefix)
         }
-        val bytes = textBytes + (blocks.size - 1).coerceAtLeast(0)
-        return if (bytes > PROMPT_BYTES) DoorAgyDispatch.Overflow(bytes, PROMPT_BYTES) else null
+        return DoorAgyDispatch.Overflow(bytes, limit, singleMessage = nonHistoryBytes > limit)
     }
 }
-
-// why: agy clips its wrapped USER_REQUEST at 192,000 bytes. The Desktop ACP envelope
-// (tags and environment) occupied 418–420 bytes in the captured sessions.
-private const val PROMPT_BYTES = 192_000L - 420L

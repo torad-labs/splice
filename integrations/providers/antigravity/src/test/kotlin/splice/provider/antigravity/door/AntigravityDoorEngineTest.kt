@@ -76,7 +76,7 @@ class AntigravityDoorEngineTest {
     fun `a warm prompt fits even when replaying that conversation would overflow`() = runBlocking {
         val script = writeFakeAgy(multiTurnAgyScript())
         AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
-            val first = "界".repeat(63_860)
+            val first = "界".repeat(63_650)
             val history = listOf("user" to first)
             val opened = engine.serve(chatRequest(history), "gem-4-neon", RecordingSink())
             assertTrue(opened is DoorAgyTurnResult.Completed, opened.toString())
@@ -87,6 +87,52 @@ class AntigravityDoorEngineTest {
             val cold = engine.serve(next, "gem-4-neon", RecordingSink(), sessionHint = "different-chat")
             assertTrue(cold is DoorAgyTurnResult.Failed && "prompt is too long" in cold.message, cold.toString())
         }
+    }
+
+    @Test
+    fun `dispatch distinguishes compactions that can shrink history from oversized single messages`() {
+        val budget = splice.provider.antigravity.AgyPromptBudget()
+        val hugeSingle = DoorAgyRequestParser.parse(
+            chatRequest(
+                listOf(
+                    "user" to "hi",
+                    "assistant" to "ok",
+                    "user" to "界".repeat((budget.limitBytes / 3).toInt() + 10),
+                ),
+            ),
+            "gem-4-neon",
+        )
+        val singleOverflow = requireNotNull(DoorPromptSize().overflow(hugeSingle, fresh = false))
+        assertTrue(singleOverflow.singleMessage, "single message exceeding budget must set singleMessage=true")
+
+        val longHistory = DoorAgyRequestParser.parse(
+            chatRequest(
+                listOf(
+                    "user" to "界".repeat(63_650),
+                    "assistant" to "ok",
+                    "user" to "short follow-up",
+                ),
+            ),
+            "gem-4-neon",
+        )
+        val historyOverflow = requireNotNull(DoorPromptSize().overflow(longHistory, fresh = true))
+        org.junit.jupiter.api.Assertions.assertFalse(
+            historyOverflow.singleMessage,
+            "history replay overflow with short latest message must allow reactive compaction",
+        )
+    }
+
+    @Test
+    fun `a compacted chat whose kept messages still overflow keeps its summary, newest messages and question`() {
+        val summary = "<system-reminder>rules</system-reminder>\n" +
+            "This session is being continued from a previous conversation that ran out of context. SUMMARY"
+        val kept = (1..100).map { (if (it % 2 == 1) "assistant" else "user") to "kept-$it " + "界".repeat(2_000) }
+        val request = chatRequest(listOf("user" to summary) + kept + ("user" to "the question"))
+        val ask = DoorAgyRequestParser.parse(request, "gem-4-neon")
+        assertEquals(null, DoorPromptSize().overflow(ask, fresh = true))
+        val prefix = requireNotNull(ask.transcript.openingPrefix)
+        assertTrue("SUMMARY" in prefix && "kept-100 " in prefix, prefix.take(400))
+        assertTrue("were left out" in prefix && "kept-1 " !in prefix, prefix.take(400))
     }
 
     @Test

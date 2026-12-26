@@ -119,7 +119,8 @@ internal class DesktopHarnessRouteOps {
         HARNESS_KEY_HARNESS -> harnessRefusal(family, value)
         HARNESS_KEY_ENABLED -> when {
             words.switchOf(value) == null -> "enabled must be true or false"
-            !family.toggleable -> "${family.wire} sessions always run; only their harness changes"
+            !family.toggleable && words.switchOf(value) == false ->
+                "${family.wire} sessions always run; only their harness changes"
             else -> null
         }
         else -> "`$field` is not a harness setting; set harness or enabled"

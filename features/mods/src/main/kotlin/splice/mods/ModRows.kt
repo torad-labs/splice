@@ -17,9 +17,11 @@ internal const val MOD_RUNTIME_STATE_FIELD: String = "state"
 /** The catalog carries the declaration unmodified, alongside current process state. */
 public class ModRows(private val mods: InstalledMods) {
     public fun all(): JsonObject = buildJsonObject {
+        val allMods = mods.all().sortedBy(InstalledMod::name)
+        mods.rosterWarning?.let { put("rosterError", it) }
         val dropped = mods.runtime.handoverDropped
         if (dropped > 0) put(MOD_HANDOVER_DROPPED, dropped)
-        putJsonArray("mods") { mods.all().sortedBy(InstalledMod::name).forEach { add(row(it)) } }
+        putJsonArray("mods") { allMods.forEach { add(row(it)) } }
     }
 
     public fun row(mod: InstalledMod): JsonObject {

@@ -194,12 +194,10 @@ public class ModRunner(
         ModLeftCopies(source.generations, active.setup.records, log).clear(scope, recoveredSessions)
         run = active
         installed.runtime = this
-        installed.unreadable?.let { log("[mods] $it\n") }
+        installed.rosterWarning?.let { log("[mods] $it\n") }
         installed.all().filter { it.enabled }.forEach { changed(it.name) }
-        if (installed.unreadable == null) {
-            folders.start(scope)
-            projectFolders?.start(scope)
-        }
+        folders.start(scope)
+        projectFolders?.start(scope)
     }
 
     @Synchronized

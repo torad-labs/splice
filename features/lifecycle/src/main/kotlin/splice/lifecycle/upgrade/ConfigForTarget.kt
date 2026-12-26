@@ -57,6 +57,9 @@ internal class ConfigForTarget(
     private val path = TopologyLoader.configPath(env).toAbsolutePath()
     private val offLine = Regex("""^(.+?)(?: \(line (\d+)\))?: (.+)$""")
 
+    private val agreed = mutableSetOf<String>()
+    private var acceptedUnchecked = false
+
     fun settle(jar: Path, version: String): Upgraded<ConfigChange?> {
         val command = listOf(java, "-jar", jar.toString(), "check-config")
         val result = process(command, false)
@@ -80,7 +83,10 @@ internal class ConfigForTarget(
     }
 
     private fun off(said: String): List<SwitchedOff>? {
-        val lines = said.lines().filter(String::isNotBlank)
+        val lines = said.lines().filter(String::isNotBlank).filterNot {
+            it.startsWith("splice: warning: ") ||
+                it == "splice: splice boots past these; `splice check-config --fix` offers each one's fix"
+        }
         if (lines.isEmpty() || lines.any { !it.startsWith(OFF_PREFIX) }) return null
         return lines.map {
             val match = offLine.matchEntire(it.removePrefix(OFF_PREFIX)) ?: return null
@@ -96,22 +102,31 @@ internal class ConfigForTarget(
             parts.forEach { output.line("  ${it.text()}") }
             return Upgraded.Ok(null)
         }
-        val names = losing.joinToString("\n") { "  ${it.text()}" }
+        val pending = losing.filterNot { it.part in agreed }
+        if (pending.isEmpty()) return Upgraded.Ok(null)
+        val names = pending.joinToString("\n") { "  ${it.text()}" }
         return questions.approve(
             UpgradeOption.LEAVE_OUT_BROKEN,
             "This change would switch off parts that run now:\n$names",
             "Restart without them? To fix them first, run splice check-config --fix.",
-        ).then { Upgraded.Ok(null) }
+        ).then {
+            pending.mapTo(agreed) { it.part }
+            Upgraded.Ok(null)
+        }
     }
 
     private fun unchecked(version: String, result: UpgradeExit): Upgraded<ConfigChange?> {
+        if (acceptedUnchecked) return Upgraded.Ok(null)
         val why = result.stdout.trim().ifEmpty { "no answer" }
         return questions.approve(
             UpgradeOption.UNCHECKED,
             "$version could not check your splice.toml (exit ${result.code}: $why). " +
                 "If it does not start, Splice puts the current version back. Requests can fail in the meantime.",
             "Go on without the check?",
-        ).then { Upgraded.Ok(null) }
+        ).then {
+            acceptedUnchecked = true
+            Upgraded.Ok(null)
+        }
     }
 
     /** Ask the older jar about the draft, never about a half-written original. Relative paths use the same directory. */

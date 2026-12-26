@@ -16,12 +16,23 @@ internal data class RedRow(val id: String, val command: String?, val detail: Str
     fun text(): String = listOfNotNull(id, command, detail, fix?.let { "fix: $it" }).joinToString("  ")
 }
 
+internal fun interface ConfigRecheck {
+    operator fun invoke(jar: Path): Upgraded<ConfigChange?>
+}
+
 internal data class TargetChecks(
     val ready: Boolean,
     val red: List<RedRow>?,
     val change: ConfigChange?,
     val hasDoctor: Boolean = true,
-)
+    val recheck: ConfigRecheck? = null,
+) {
+    /** A proposed edit already compares the original under lock. Otherwise ask the jar at its final location. */
+    fun afterWait(jar: Path): Upgraded<TargetChecks> {
+        if (change != null || recheck == null) return Upgraded.Ok(this)
+        return recheck(jar).then { Upgraded.Ok(copy(change = it)) }
+    }
+}
 
 internal class UpgradeHealth(
     private val process: UpgradeProcess,

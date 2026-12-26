@@ -200,12 +200,12 @@ internal class UpgradeCommand(
         }
         output.line("  $GREEN✓$RESET ${"staged".padEnd(UPGRADE_PAD)} $version -> $dir")
         release.recordArchive(dir.resolve(JAR_ASSET))
-        if (!waitIfRequested(a)) {
-            layout.settleAside(dir, aside, activated = false)
-            return Upgraded.Refused(STILL_BUSY)
+        val ready = afterWait(a, checks, dir.resolve(JAR_ASSET))
+        if (ready is Upgraded.Refused) layout.settleAside(dir, aside, activated = false)
+        return ready.then {
+            val displaced = DisplacedSlot(dir, aside, priorPrevious = layout.pointedVersion(layout.previous))
+            activateAndVerify(a, it, installed, displaced)
         }
-        val displaced = DisplacedSlot(dir, aside, priorPrevious = layout.pointedVersion(layout.previous))
-        return activateAndVerify(a, checks, installed, displaced)
     }
 
     private fun activateAndVerify(
@@ -249,16 +249,17 @@ internal class UpgradeCommand(
         }
     }
 
-    private fun waitIfRequested(a: UpgradeArgs): Boolean {
-        if (!a.wait || daemon.waitIdle(a.now)) return true
+    private fun afterWait(a: UpgradeArgs, checks: TargetChecks, jar: Path): Upgraded<TargetChecks> {
+        if (!a.wait) return Upgraded.Ok(checks)
+        if (daemon.waitIdle(a.now)) return checks.afterWait(jar)
         if (!a.auto) {
             output.line("  $YELLOW!$RESET ${"waiting".padEnd(UPGRADE_PAD)} $STILL_BUSY")
-            return false
+            return Upgraded.Refused(STILL_BUSY)
         }
         // The updater restarts at the first moment no turn is in flight, or once the wait is spent.
         val label = "waiting".padEnd(UPGRADE_PAD)
         output.line("  $YELLOW!$RESET $label the wait for turns is spent; auto-update restarts now")
-        return true
+        return checks.afterWait(jar)
     }
 
     /** [version] was activated and failed its checks: [installed] is activated again with its original `previous`,
@@ -293,9 +294,9 @@ internal class UpgradeCommand(
             val from = (release.reportedVersion(layout.liveJar) as? Upgraded.Ok)?.value
             target(jar, from).then { target ->
                 val questions = UpgradeQuestions(a, release.ask, output)
-                release.check(jar, target.version, env, daemon, questions).then {
-                    rollBackTo(previous, installed, target, a, it)
-                }
+                release.check(jar, target.version, env, daemon, questions)
+                    .then { afterWait(a, it, jar) }
+                    .then { rollBackTo(previous, installed, target, a, it) }
             }
         }
     }
@@ -310,10 +311,6 @@ internal class UpgradeCommand(
         a: UpgradeArgs,
         checks: TargetChecks,
     ): Upgraded<Boolean> {
-        if (a.wait && !daemon.waitIdle(a.now)) {
-            output.line("  $YELLOW!$RESET ${"waiting".padEnd(UPGRADE_PAD)} $STILL_BUSY; nothing changed")
-            return Upgraded.Refused(STILL_BUSY)
-        }
         return activateWithConfig(previous, installed, checks.change).then {
             when (val verdict = finish(target, installed, a, checks)) {
                 is Finished.Passed -> Upgraded.Ok(true).also {
@@ -410,7 +407,7 @@ internal class UpgradeCommand(
         val file = TopologyLoader.configPath(env)
         if (Files.isRegularFile(file)) {
             val lines = try {
-                Files.readAllLines(file).count { it.startsWith(ASIDE_PREFIX) }
+                Files.readAllLines(file).count { it.startsWith(CONFIG_ASIDE_PREFIX) }
             } catch (failure: IOException) {
                 output.line("  Could not count settings set aside in $file: ${SafeFailureText.render(failure)}")
                 0

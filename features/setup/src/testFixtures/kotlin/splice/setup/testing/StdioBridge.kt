@@ -23,6 +23,10 @@ public class StdioBridge(
     public suspend fun run(server: String, input: InputStream, output: OutputStream, err: TerminalOutput): Int =
         McpStdioCommand(err, env, home, seams, McpStdioPipes(input, output)).run(listOf(server))
 
+    /** The command the bridge starts for [server], or null when it reaches it at an address or not at all. */
+    public fun starts(server: String, paths: StatePaths): List<String>? =
+        (McpStdioTargets(home, paths, env, LogSink {}, seams).resolve(server) as? McpStdioResolution.Started)?.command
+
     /** Why [server] is not bridged, or null when it is. */
     public fun refusal(server: String, paths: StatePaths): String? =
         (McpStdioTargets(home, paths, env, LogSink {}, seams).resolve(server) as? McpStdioResolution.Missing)?.why

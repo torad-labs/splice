@@ -4,10 +4,9 @@
 // settings, never follows symlinks, and never reads cookies, credentials, or keyring stores.
 //
 // desktop-3p-parity (Nov 23, 2026): the profile is given the 1P Desktop's connectors and settings it lacks, and
-// Desktop-only MCP modes through the stdio bridge (DesktopMcpSource), keeping `claude_desktop_config.json` separate
-// from general Splice MCP servers (which translate to Claude Code, Codex, and agy) and pruning any stale Splice bridge
-// entries at each sync (DesktopMcpEntries). Extensions are copied with their programs runnable (DesktopExtensionsSync),
-// and the person's own skills are given to its skills plugins (DesktopSkillsSync).
+// the person's own MCP servers and the mcp modes through the stdio bridge (DesktopMcpSource), taking out any stale
+// Splice bridge entry at each sync (DesktopMcpEntries). Extensions are copied with their programs runnable
+// (DesktopExtensionsSync), and the person's own skills are given to its skills plugins (DesktopSkillsSync).
 package splice.desktop.setup
 
 import kotlinx.serialization.json.JsonArray
@@ -33,7 +32,7 @@ public class DesktopProfileSync(
     private val extensionsSync = DesktopExtensionsSync(files, DesktopTreeCopy())
     private val skillsSync = DesktopSkillsSync(files, DesktopTreeCopy(), resolveClaudeDir(env, home))
 
-    /** Migrates safe non-auth 1P Desktop settings and connectors, Desktop-only MCP modes, missing 1P Desktop
+    /** Migrates safe non-auth 1P Desktop settings and connectors, Splice's MCP servers, missing 1P Desktop
      *  extensions and the person's skills into [targetAppData] (e.g. `~/.config/claude-splice/Claude-3p`). Returns
      *  true if any file under [targetAppData] was created or updated. */
     public fun syncInto(targetAppData: Path): Boolean {
@@ -43,8 +42,8 @@ public class DesktopProfileSync(
         return configChanged || extensionsChanged || skillsChanged
     }
 
-    /** [targetAppData]'s `claude_desktop_config.json` updated with Desktop-only MCP modes (pruning stale Splice
-     *  bridge entries) and the 1P Desktop's connectors and settings it lacks; whether it changed. */
+    /** [targetAppData]'s `claude_desktop_config.json` updated with Splice's MCP servers (taking out stale bridge
+     *  entries) and the 1P Desktop's connectors and settings it lacks; whether it changed. */
     public fun syncConfigInto(targetAppData: Path): Boolean {
         val source = sourceConfigPath()
         val target = configIn(targetAppData)
@@ -79,8 +78,8 @@ public class DesktopProfileSync(
     public fun serversIn(appData: Path): JsonObject =
         files.read(configIn(appData))?.get(KEY_MCP_SERVERS) as? JsonObject ?: JsonObject(emptyMap())
 
-    /** [current] with [wanted]'s servers (bridged ones through [bridge], when there is one) and [upstreamDesktop]'s
-     *  servers, preferences and settings it lacks. */
+    /** [current] with [wanted]'s servers through [bridge], when there is one, and [upstreamDesktop]'s servers,
+     *  preferences and settings it lacks. */
     internal fun mergeConfig(
         current: JsonObject,
         upstreamDesktop: JsonObject?,
@@ -89,8 +88,8 @@ public class DesktopProfileSync(
     ): JsonObject {
         val additions = mutableMapOf<String, JsonElement>()
         val upstreamServers = (upstreamDesktop?.get(KEY_MCP_SERVERS) as? JsonObject).orEmpty()
-        val missing = JsonObject(wanted.stdio + upstreamServers)
-        // A server the person set up in the 1P Desktop keeps that setup, as it does over Claude Code's stdio entry.
+        val missing = JsonObject(upstreamServers)
+        // A server the person set up in the 1P Desktop keeps that setup.
         val bridged = wanted.bridged.filter { it !in upstreamServers }
         servers(current, missing, bridged, bridge)?.let { additions[KEY_MCP_SERVERS] = it }
         JsonMapMerger.mergeMissing(current, upstreamDesktop?.get(KEY_PREFERENCES) as? JsonObject, KEY_PREFERENCES)

@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "action": {"type": "string", "enum": ["list", "send", "inbox", "ack", "status"]},
+    "to": {"type": "string", "description": "Peer ID, unique display name, or peer@machine. Ask the user to choose if ambiguous."},
+    "text": {"type": "string", "description": "Message to send."},
+    "id": {"type": "string", "description": "Optional send ID, generated if omitted. Use the same ID for retries and status."},
+    "through": {"type": "integer", "minimum": 1, "description": "Acknowledge through this sequence. Defaults to the end of the page you read."}
+  },
+  "required": ["action"]
+}

@@ -43,6 +43,21 @@ class DesktopSaidTest {
         )
     }
 
+    @Test
+    fun `the MCP servers Desktop has are said, and that they wait for a reopen while they do`() {
+        fun said(loaded: Boolean): String {
+            val lines = mutableListOf<String>()
+            val servers = """"mcp_servers":["notes","exa"],"mcp_servers_loaded":$loaded"""
+            DesktopSaid(TerminalOutput { lines += it }).state(Json.parseToJsonElement("{$servers}").jsonObject)
+            return lines.single { it.startsWith("MCP servers") }
+        }
+        assertEquals("MCP servers: notes, exa", said(loaded = true))
+        assertEquals(
+            "MCP servers: notes, exa (changed since Claude Desktop last started; quit and reopen it to load them)",
+            said(loaded = false),
+        )
+    }
+
     // desktop-remote-door: on another machine's door, `splice desktop` names that machine and its door, and lists none
     // of this machine's models, which are not what Claude (Splice) runs on.
     @Test

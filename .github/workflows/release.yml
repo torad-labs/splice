@@ -95,6 +95,7 @@ jobs:
     if: needs.preflight.outputs.skip != 'true'
     permissions:
       contents: read
+      actions: read # Reusable CI declares this for its PR-only timing job.
     uses: ./.github/workflows/ci.yml
     with:
       staged: ${{ needs.build.outputs.assets }}

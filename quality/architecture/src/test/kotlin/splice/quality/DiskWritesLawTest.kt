@@ -452,6 +452,9 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "Files.move(" to 1,
         "Files.writeString(" to 1,
     ),
+    // Dec 26, 2026: links to the person's own agy folder, without its MCP servers' file, for Desktop's Gemini chats.
+    "integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/door/AgyChatFolder.kt" to
+        mapOf("Files.createSymbolicLink(" to 1),
     // Nov 21, 2026: a Claude Desktop session on agy keeps a `claude`'s transcript and running record, in the
     // projects/<folder>/<session id>.jsonl and sessions/<pid>.json disk page rows.
     "integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/ClaudeTranscript.kt" to

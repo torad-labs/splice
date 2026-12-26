@@ -83,6 +83,18 @@ with a mode's name keeps the name there and at the daemon's address, and the mod
 the server stops answering at once. Not yet read in the real app: which of Chat, Cowork and the Code tab list these
 servers and draw their pages waits for the sandbox of outcome 8.
 
+The person's own servers (Dec 26, 2026): Chat and projects read MCP servers from that file alone, so each server of the
+person's (imported into Splice, in `~/.claude.json`, a registered service) has the same kind of entry there, by name
+only; `splice mcp stdio` starts one Splice does not host itself, so its command and environment stay out of the file.
+From Nov 29 to Dec 26, 2026 they were left out, because Claude Code, Codex and agy have them from elsewhere, and Chat and
+projects had none. `[desktop] mcp_exclude` in splice.toml keeps one out, and an entry the person wrote is never touched.
+No session has a server twice: Claude Code keeps one server of a name and one tool of a name (read from 2.1.358, with the
+name in `~/.claude.json`, the hub's `--mcp-config` and Desktop's hand-over at once); agy 1.6.4 keeps both, the second as
+`<name>_<hash>`, so `seatd` and `splice desktop acp` hand over none that agy's own `mcp_config.json` names, and the
+door runs a chat's agy on a folder without that file (AgyChatFolder). Desktop asks the door for its models once as it
+starts, and the names in the file then are kept in `<state>/desktop.json` (`mcp_read`): while the file holds others,
+`splice desktop` and `splice doctor` say to reopen it.
+
 ## Who it is for and why
 
 Someone who uses Claude Desktop (Chat, Cowork and the Code tab) and runs splice. Asked for on Nov 18, 2026: Desktop

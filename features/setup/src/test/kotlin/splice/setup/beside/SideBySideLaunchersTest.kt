@@ -141,7 +141,8 @@ class SideBySideLaunchersTest {
             assertTrue(configText.contains("\"projectsEnabled\": true"), configText)
             val syncedCfg = Files.readString(profile.resolve("Claude-3p/claude_desktop_config.json"))
             assertTrue(syncedCfg.contains("desktop-mcp"), syncedCfg)
-            assertFalse(syncedCfg.contains("cli-stdio"), syncedCfg)
+            assertTrue(syncedCfg.contains("cli-stdio"), syncedCfg)
+            assertFalse(syncedCfg.contains("uvx"), "by name alone, never its command: $syncedCfg")
             assertTrue(Files.isRegularFile(profile.resolve("Claude-3p/Claude Extensions/demo.ext/manifest.json")))
 
             // Simulate an older side-by-side config missing projectsEnabled while keeping user's custom effort.

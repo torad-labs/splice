@@ -35,13 +35,16 @@ const sha = () => {
   if (result.exitCode !== 0) throw new Error("Cannot bind candidate");
   return result.stdout.toString().trim();
 };
+// C1-only startup cuts JDK 21's code cache to 48 MiB. Keep its normal 240 MiB reservation
+// for a cold PR graph, which compiles the build plugins and needs room for method adapters.
+const PLAN_JVM = "-Xmx1536m -XX:MaxMetaspaceSize=512m -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=240m";
 // The PR dry run builds the plugins. Workers get only that plan-local cache, never cached checks.
 const gradle = (args: string[], env: Record<string,string> = {}) => runUnderSlot({
   layout: layout(), label: "ci-partition",
   args: [process.env.GITHUB_EVENT_NAME === "pull_request" ? "--build-cache" : "--no-build-cache", "--no-configuration-cache", "--console=plain", "--continue",
     ...(env.SPLICE_CI_GRAPH && process.env.GITHUB_EVENT_NAME === "pull_request"
-      ? ["-Dorg.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m -XX:TieredStopAtLevel=1",
-         "-Pkotlin.daemon.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m -XX:TieredStopAtLevel=1"] : []), ...args],
+      ? ["-Dorg.gradle.jvmargs=" + PLAN_JVM,
+         "-Pkotlin.daemon.jvmargs=" + PLAN_JVM] : []), ...args],
   env: { ...env, SPLICE_CI_ROOT: root() },
 });
 function stagedAssets(): StagedAssets | undefined {

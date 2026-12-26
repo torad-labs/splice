@@ -17,8 +17,12 @@
 //
 // It also names the seatd group those sessions' seats start in, so a machine that caps its seats' CPU and memory by
 // group can place Desktop's with the rest. Unset, the launcher passes no group and seatd places the seat as it would.
+//
+// And it names the MCP servers to keep out of Desktop, whose chats and projects are otherwise given every server the
+// person has (DesktopMcpSource).
 package splice.core.topology.desktop
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -44,6 +48,8 @@ public data class DesktopConfig(
     /** `[desktop] seat_group` as written: the seatd group Desktop Code sessions start their seats in, or null
      *  when they take seatd's default placement. */
     val seatGroup: String? = null,
+    /** `[desktop] mcp_exclude`: the MCP servers kept out of Desktop, by name. */
+    val mcpExclude: List<String> = emptyList(),
 ) {
     /** Bar a provider's real window must reach before splice advertises a 1M variant for it in Desktop's picker. */
     public val millionVariantBar: Long
@@ -147,7 +153,7 @@ private class DesktopTableCheck {
                 lines[CODE_WINDOW_1M_KEY] ?: lines[CODE_WINDOW_KEY] ?: tableLine,
             )
         }
-        return DesktopRead(DesktopConfig(standard, million, folder(), group()), findings)
+        return DesktopRead(DesktopConfig(standard, million, folder(), group(), excluded()), findings)
     }
 
     /** The folder `code_config_dir` states: null when the table is silent or the value cannot be one, with its
@@ -172,6 +178,16 @@ private class DesktopTableCheck {
         if (written != null && SEAT_GROUP_NAME.matches(written)) return written
         fault(listOf(SEAT_GROUP_KEY), GROUP_NAME, lines[SEAT_GROUP_KEY])
         return null
+    }
+
+    /** The servers `mcp_exclude` names: none when the table is silent or the value is no list of names, with its
+     *  finding. */
+    private fun excluded(): List<String> {
+        val value = keys[MCP_EXCLUDE_KEY] ?: return emptyList()
+        val names = (value as? JsonArray)?.map { (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content }
+        if (names != null && null !in names) return names.filterNotNull()
+        fault(listOf(MCP_EXCLUDE_KEY), SERVER_NAMES, lines[MCP_EXCLUDE_KEY])
+        return emptyList()
     }
 
     // The launcher is a POSIX shell script, so an absolute path is one from the root; `~` is the person's home.
@@ -205,9 +221,10 @@ private const val CODE_WINDOW_KEY = "code_window"
 private const val CODE_WINDOW_1M_KEY = "code_window_1m"
 private const val CODE_CONFIG_DIR_KEY = "code_config_dir"
 private const val SEAT_GROUP_KEY = "seat_group"
+private const val MCP_EXCLUDE_KEY = "mcp_exclude"
 
 private val SETTING_KEYS =
-    setOf(CODE_WINDOW_KEY, CODE_WINDOW_1M_KEY, CODE_CONFIG_DIR_KEY, SEAT_GROUP_KEY)
+    setOf(CODE_WINDOW_KEY, CODE_WINDOW_1M_KEY, CODE_CONFIG_DIR_KEY, SEAT_GROUP_KEY, MCP_EXCLUDE_KEY)
 
 /** What a finding says of a key splice does not know, whichever table it is in. */
 public const val NOT_A_SETTING: String = "is not a splice.toml setting; remove the line"
@@ -220,6 +237,7 @@ private const val WHOLE_NUMBER = "must be a whole number of tokens"
 private const val POSITIVE = "must be positive"
 private const val FOLDER_PATH = "must be a folder's path, in quotes"
 private const val ANCHORED_PATH = "must be an absolute path or start with ~/"
+private const val SERVER_NAMES = "must be a list of MCP server names, each in quotes"
 private const val GROUP_NAME =
     "must be a seatd group name in quotes: lower-case letters, digits and '_' in runs joined by single dashes, " +
         "at most 64 characters"

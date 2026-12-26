@@ -36,3 +36,22 @@ dependencies {
     implementation(libs.ktor.client.core)
     api(libs.ktor.server.core)
 }
+
+// Publish the opt-in mod separately. No service registration or mod classes on the daemon's classpath.
+val desktopPeers = sourceSets.create("desktopPeers") {
+    resources.srcDir("mods/desktoppeers/resources")
+}
+kotlin.sourceSets.named("desktopPeers") { kotlin.srcDir("mods/desktoppeers/src") }
+kotlin.target.compilations.named("desktopPeers") {
+    associateWith(kotlin.target.compilations.getByName("main"))
+}
+tasks.register<Jar>("desktopPeersJar") {
+    archiveFileName.set("desktoppeers.jar")
+    from(desktopPeers.output)
+}
+
+// Test the same sources without exposing the archive's service descriptor to other Desktop tests.
+kotlin.sourceSets.named("test") {
+    kotlin.srcDir("mods/desktoppeers/src")
+    kotlin.srcDir("mods/desktoppeers/test")
+}

@@ -13,6 +13,15 @@ Keep the Kotlin structural rules, behavioral suites and byte-exact migration fix
 - Terminal and Desktop use one model catalog and separate keys. Preserve exact IDs, supplied metadata, reasoning options, discovery prefix, state filenames, head config directories, ports and health version. Resolve the state root with StatePaths. Keep launch overlays free of credentials. Preserve user-owned files.
 - Respect each setting's live or restart disposition and per-head overrides. Use the shared ConfigService and HeadLifecycle. Preserve all route and authentication boundaries. Verify gateway changes with a successful operation on the affected machine and profile, not just the local config or picker.
 
+## Releases: Cloudflare first
+
+A release is a promotion from upstream `main` to upstream `prod` **by merge commit**, not a GitHub Release.
+Follow [Releasing](.github/CONTRIBUTING.md#releasing). The prod workflow publishes the accepted artifacts to
+Cloudflare R2. Before announcing a release or creating a GitHub mirror, verify the version in
+`https://splice.torad.ai/download/releases.json`, the installer’s `/download/latest/` checksums and launcher
+against the versioned download, and the tag against the promoted commit. A GitHub-only release does not
+update the installer or `splice upgrade`. Never substitute it if promotion fails.
+
 ## Landing
 
 Use short-lived branches off main. PR titles and squash subjects use an allowed Conventional Commit type (tools/gate/src/lib/conventional.ts). Read the actual result, not a filtered pipe. Never weaken a wall or fixture to pass. See .github/CONTRIBUTING.md for commands and release responsibilities. Maintainers cut releases.

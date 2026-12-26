@@ -136,8 +136,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # Attribution reads ancestry; retain the release rehearsal's existing checkout too.
-          fetch-depth: ${{ (matrix.worker == 'direct' || matrix.worker == 'rehearsal' || (matrix.worker == 'source' && github.event_name != 'pull_request')) && '0' || '1' }}
+          # Attribution reads ancestry. The PR rehearsal checks the hub tree at HEAD.
+          fetch-depth: ${{ (matrix.worker == 'direct' || ((matrix.worker == 'source' || matrix.worker == 'rehearsal') && github.event_name != 'pull_request')) && '0' || '1' }}
       - uses: ./.github/actions/ci-setup
         with:
           browser: ${{ matrix.worker == 'browser' || matrix.worker == 'rehearsal' || matrix.browser }}
@@ -319,6 +319,54 @@ jobs:
             test-results/macos-conformance.json
           retention-days: 14
           if-no-files-found: warn
+
+  # Advisory only. Read timing metadata after gate, without a checkout or access to PR artifacts.
+  timing:
+    name: PR CI budget
+    needs: gate
+    if: github.event_name == 'pull_request' && github.run_attempt == '1'
+    permissions:
+      actions: read
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Report wall time and the last workers to finish
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { data: run } = await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: context.runId });
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
+              ...context.repo, run_id: run.id, attempt_number: 1, per_page: 100,
+            });
+            const seconds = (start, end) => (Date.parse(end) - Date.parse(start)) / 1000;
+            const duration = job => seconds(job.started_at, job.completed_at);
+            const fmt = s => Math.floor(s / 60) + 'm ' + String(s % 60).padStart(2, '0') + 's';
+            const completed = jobs.filter(j => j.conclusion === 'success');
+            const gate = completed.find(j => j.name === 'gate');
+            if (!gate) throw new Error('Successful CI run has no gate timing');
+            const wall = seconds(run.created_at, gate.completed_at);
+            const workers = completed.filter(j => j.name.startsWith('verify (') || j.name.startsWith('macos'))
+              .sort((a, b) => Date.parse(b.completed_at) - Date.parse(a.completed_at));
+            if (!workers.length) throw new Error('No worker timings in successful CI run');
+            const verdict = wall >= 600 ? 'Over budget' : wall >= 570 ? 'Near budget' : 'Within budget';
+            const message = verdict + ': ' + fmt(wall) + ' from run creation through gate (target < 10m).';
+            const last = workers[0];
+            if (wall >= 570) core.warning(message + ' Last worker: ' + last.name +
+              ', queued ' + fmt(seconds(last.created_at, last.started_at)) + ', ran ' + fmt(duration(last)) + '.');
+            // Keep job labels as plain text in the HTML summary.
+            const label = text => text.replace(/[^a-zA-Z0-9 ()._:/-]/g, ' ');
+            const summary = core.summary.addHeading(message, 2).addLink('View CI run', run.html_url);
+            const rows = [completed.find(j => j.name === 'plan'), ...workers.slice(0, 5), gate];
+            summary.addTable([
+              ['Job', 'Queued', 'Running', 'Finished at', 'Longest step'].map(data => ({data, header: true})),
+              ...rows.map(job => {
+                const step = job.steps.filter(s => s.conclusion === 'success').sort((a, b) => duration(b) - duration(a))[0];
+                return [label(job.name), fmt(seconds(job.created_at, job.started_at)), fmt(duration(job)),
+                  fmt(seconds(run.created_at, job.completed_at)), step ? label(step.name) + ' · ' + fmt(duration(step)) : '—'];
+              }),
+            ]);
+            await summary.write();
 
   walls-annotate:
     # Annotation-only surface for ast-grep wall violations.

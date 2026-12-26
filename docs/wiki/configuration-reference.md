@@ -556,6 +556,17 @@ Set it on a machine that caps CPU and memory per seatd group, so Desktop's sessi
 
 splice reads the setting each time it lays the launcher. Run `splice desktop on` (or restart the daemon) to lay it again; new Code sessions take the group, and sessions already running stay where they started. `splice desktop wrapper --check` reports a launcher that does not carry the group splice.toml names.
 
+### MCP servers kept out of Desktop
+
+Claude Desktop's chats and projects are given every MCP server of yours that splice knows, and each mcp mode offered to Desktop. `mcp_exclude` names those to leave out:
+
+```toml
+[desktop]
+mcp_exclude = ["name"]
+```
+
+The server stays in Claude Code, `agy` and Codex. splice reads the setting each time it updates Desktop's file: at the daemon's start, or at once with `splice mcp sync --to claude`. Then quit and reopen Desktop. An entry you wrote in `claude_desktop_config.json` yourself is not touched. See [how Desktop gets splice's servers](mcp-hub-and-sync.md#claude-desktop-gets-splices-servers-through-a-stdio-bridge).
+
 ## Modes and capabilities
 
 `[modes.<name>]` ([ModeSetting.kt](../../core/src/main/kotlin/splice/core/mode/ModeSetting.kt)) takes:

@@ -52,7 +52,7 @@ class AgyMcpRegistryTest {
         )
 
         val env = EnvReader { key -> if (key == "HOME") home.toString() else null }
-        val loaded = ClaudeMcpFiles(cwd, env, {}, registry).load(strictMcpConfig = false)
+        val loaded = ClaudeMcpFiles(cwd, env, {}, registry).load(strictMcpConfig = false).person
             .associateBy(AgyMcpSpec::name)
 
         assertEquals(setOf("codex-tool", "shared"), loaded.keys)

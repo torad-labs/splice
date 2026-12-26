@@ -2,11 +2,9 @@ package splice.setup.beside
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -41,14 +39,15 @@ class DesktopProfileSyncTest {
         val text = Files.readString(targetAppData.resolve("claude_desktop_config.json"))
         val written = Json.parseToJsonElement(text).jsonObject
         val servers = written.getValue("mcpServers").jsonObject
-        assertEquals(setOf("shared", "filesystem"), servers.keys)
+        assertEquals(setOf("shared", "filesystem", "ast-grep", "scoped", "remote-http"), servers.keys)
         assertEquals("custom-3p-cmd", command(servers, "shared"))
         assertEquals("npx", command(servers, "filesystem"))
-        assertFalse("ast-grep" in servers, "general Splice MCP servers stay out of claude_desktop_config.json")
-        assertFalse("remote-http" in servers, "general Splice MCP servers stay out of claude_desktop_config.json")
-        assertFalse("scoped" in servers, "general Splice MCP servers stay out of claude_desktop_config.json")
+        val bridge = tmp.resolve("state/desktop-mcp")
+        listOf("ast-grep", "scoped", "remote-http").forEach { name ->
+            assertEquals("""{"command":"$bridge","args":["$name"]}""", servers.getValue(name).toString())
+        }
         assertFalse("example.invalid" in text || "Authorization" in text || "SECRET" in text, "no address or header")
-        assertFalse(Files.exists(tmp.resolve("state/desktop-mcp")), "no bridge laid when no Desktop mode is bridged")
+        assertTrue(Files.isExecutable(bridge))
         val prefs = written.getValue("preferences").jsonObject
         assertEquals("light", prefs.getValue("theme").jsonPrimitive.content)
         assertEquals("true", prefs.getValue("quickEntry").jsonPrimitive.content)
@@ -70,19 +69,18 @@ class DesktopProfileSyncTest {
             """{"mcpServers":{"mine":{"command":"my-own","args":["x"]},""" +
                 """"stale":{"command":"$bridge","args":["stale"]}}}""",
         )
-        var wanted = DesktopMcpWanted(stdio(), listOf("hosted", "mine", "remote"), program)
+        var wanted = DesktopMcpWanted(listOf("hosted", "mine", "remote"), program)
         val sync = DesktopProfileSync(testEnv(tmp, tmp), "Linux", tmp, mcp = { wanted })
 
         assertTrue(sync.syncConfigInto(target))
         val first = servers(target)
-        assertEquals(setOf("mine", "hosted", "remote", "started"), first.keys)
+        assertEquals(setOf("mine", "hosted", "remote"), first.keys)
         assertEquals("my-own", command(first, "mine"), "a server the person has under the same name keeps theirs")
         assertEquals(bridge, command(first, "hosted"))
-        assertEquals("stdio-cmd", command(first, "started"))
 
-        wanted = DesktopMcpWanted(stdio(), listOf("hosted"), program)
+        wanted = DesktopMcpWanted(listOf("hosted"), program)
         assertTrue(sync.syncConfigInto(target))
-        assertEquals(setOf("mine", "hosted", "started"), servers(target).keys, "a server that is gone is taken out")
+        assertEquals(setOf("mine", "hosted"), servers(target).keys, "a server that is gone is taken out")
         assertFalse(sync.syncConfigInto(target), "a sync with nothing new writes nothing")
     }
 
@@ -173,11 +171,6 @@ class DesktopProfileSyncTest {
 
     private fun command(servers: JsonObject, name: String): String =
         servers.getValue(name).jsonObject.getValue("command").jsonPrimitive.content
-
-    private fun stdio(): JsonObject = buildJsonObject {
-        put("started", buildJsonObject { put("command", "stdio-cmd") })
-        put("mine", buildJsonObject { put("command", "would-not-replace") })
-    }
 
     private fun none(): DesktopMcpWanted = DesktopMcpWanted()
 

@@ -27,6 +27,10 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
+/** The servers Claude Code's files declare for a session: the person's own, everywhere, and the folder's, which win a
+ *  name over them. */
+internal data class ClaudeMcpSpecs(val person: List<AgyMcpSpec>, val project: List<AgyMcpSpec>)
+
 /** Loads Claude Code's file-based MCP server declarations for [cwd], seeded with opt-in Splice MCP registry entries. */
 internal class ClaudeMcpFiles(
     cwd: Path,
@@ -44,8 +48,8 @@ internal class ClaudeMcpFiles(
     private val project: List<Path> =
         upward.take(upward.indexOfFirst { Files.exists(it.resolve(".git")) }.coerceAtLeast(0) + 1)
 
-    fun load(strictMcpConfig: Boolean): List<AgyMcpSpec> {
-        if (strictMcpConfig) return emptyList()
+    fun load(strictMcpConfig: Boolean): ClaudeMcpSpecs {
+        if (strictMcpConfig) return ClaudeMcpSpecs(emptyList(), emptyList())
         val customConfig = env(CLAUDE_CONFIG_ENV)?.takeIf(String::isNotBlank)?.let(Path::of)
         val claudeJsonDir = customConfig ?: UserHome.dir(env)
         val settingsDir = customConfig ?: UserHome.claudeDir(env)
@@ -53,13 +57,15 @@ internal class ClaudeMcpFiles(
         val projects = claudeJson?.get("projects") as? JsonObject ?: JsonObject(emptyMap())
         val projectEntry = projects[project.last().toString()] as? JsonObject
 
-        val merged = LinkedHashMap<String, AgyMcpSpec>()
-        reader.fromConfigMap(registry.entries()).forEach { merged[it.name] = it }
-        reader.fromConfigMap(claudeJson?.get("mcpServers") as? JsonObject).forEach { merged[it.name] = it }
+        val person = LinkedHashMap<String, AgyMcpSpec>()
+        reader.fromConfigMap(registry.entries()).forEach { person[it.name] = it }
+        reader.fromConfigMap(claudeJson?.get("mcpServers") as? JsonObject).forEach { person[it.name] = it }
+        val folder = LinkedHashMap<String, AgyMcpSpec>()
         val approvals = approvalSettings(settingsDir, trusted(projects)) + listOfNotNull(projectEntry)
-        approvedRepoServers(approvals).forEach { merged[it.name] = it }
-        reader.fromConfigMap(projectEntry?.get("mcpServers") as? JsonObject).forEach { merged[it.name] = it }
-        return (merged - turnedOff(merged.keys, projectEntry)).values.toList()
+        approvedRepoServers(approvals).forEach { folder[it.name] = it }
+        reader.fromConfigMap(projectEntry?.get("mcpServers") as? JsonObject).forEach { folder[it.name] = it }
+        val off = turnedOff(person.keys + folder.keys, projectEntry)
+        return ClaudeMcpSpecs((person - off).values.toList(), (folder - off).values.toList())
     }
 
     /** Those of [names] the person turned off for this folder in /mcp, which [projectEntry] keeps. */

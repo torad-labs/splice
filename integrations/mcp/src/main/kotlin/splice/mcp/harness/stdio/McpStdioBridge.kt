@@ -33,6 +33,10 @@ public class McpStdioBridge(
 ) {
     private val replies = McpStdioReplies()
 
+    /** Set once the bridge is ending, when it closes the server's stream itself. */
+    @Volatile
+    private var ending = false
+
     /** Bridges [input] to the server and the server to [output] until [input] ends; false when the server could not
      *  be reached at all, which a client sees as a server that failed to start. */
     public suspend fun run(input: BufferedReader, output: OutputStream): Boolean = coroutineScope {
@@ -55,6 +59,7 @@ public class McpStdioBridge(
             refused == null
         } finally {
             // However the bridge ends, cancelled included, the session is ended and every stream stopped.
+            ending = true
             withContext(NonCancellable) {
                 reached("end its session") { transport.close() }
                 listening.stop()
@@ -105,7 +110,15 @@ public class McpStdioBridge(
 
     /** What the server sends on its own, heard under [listening] so the bridge can stop hearing it when it ends. */
     private fun listen(listening: McpStdioListening, out: TerminalOutput) {
-        listening.start { reached("keep its stream open") { transport.listen(out) } }
+        listening.start {
+            reached("keep its stream open") {
+                try {
+                    transport.listen(out)
+                } catch (closed: IOException) {
+                    if (!ending) throw closed
+                }
+            }
+        }
     }
 
     /** [message] handed to the server; a request it can't take answered with an error naming why. */

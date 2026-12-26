@@ -48,6 +48,13 @@ public enum class DesktopMode(public val wire: String) {
     }
 }
 
+/** The MCP servers a Desktop on the gateway has, by [names], and whether the one open now has read them ([loaded]):
+ *  null where the door sees no start of it. */
+public data class DesktopServers(public val names: Set<String>, public val loaded: Boolean?) {
+    /** The servers as `splice doctor` says them. */
+    public fun said(): String = "MCP servers: ${names.joinToString().ifEmpty { "none" }}"
+}
+
 public class DesktopAppMode(
     private val records: DesktopRecords,
     private val library: DesktopAppLibrary,
@@ -310,6 +317,17 @@ public class DesktopAppMode(
      *  file; null when Desktop applies splice's or none. */
     public fun other(record: DesktopRecord = records.get()): String? =
         if (library.managed()) MANAGED_NAME else library.appliedOther(record.appId)
+
+    /** The MCP servers of the Desktop on the gateway; null outside gateway modes. It reads them only at launch, when
+     *  it also asks the door for its models (DesktopCaller.discovered), unless another machine's door answers it. */
+    public fun servers(record: DesktopRecord = records.get()): DesktopServers? {
+        val names = when (mode()) {
+            DesktopMode.APP -> library.servers()
+            DesktopMode.SIDE_BY_SIDE -> library.isolated.servers()
+            DesktopMode.OFF, DesktopMode.STANDARD, DesktopMode.OTHER -> return null
+        }
+        return DesktopServers(names, (record.mcpRead.orEmpty() == names).takeIf { record.remoteDoor == null })
+    }
 
     /** Whether Desktop has been reopened since splice last changed its configuration, as a request on that change says:
      *  null outside gateway modes, since only 3P gateway requests say they are Desktop's. */

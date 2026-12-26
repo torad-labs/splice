@@ -68,6 +68,24 @@ internal class PeerClient : MailRoute {
         return Binding(project, file)
     }
 
+    private fun diagnostic(path: String, reply: HttpResponse<String>): String {
+        val status = reply.statusCode()
+        val action = when {
+            path.isEmpty() -> "Check the local daemon and peer registration with splice doctor."
+            path == "/self/send" -> "Check status with the same ID before retrying."
+            path.startsWith("/self/sent/") -> "Use the original send ID. No receipt does not prove non-delivery."
+            else -> "Read inbox again before acknowledging."
+        }
+        // Only peer-facing errors may reach the model. Registration diagnostics can include private paths.
+        val reason = if (path.isEmpty()) null else peerReason(reply.body())
+        return "Peer service HTTP $status: " + listOfNotNull(reason, action).joinToString(" ")
+    }
+
+    private fun peerReason(body: String): String? {
+        val row = splice.core.util.JsonScalars.objectOrNull(Json, body) ?: return null
+        return Fields.text(row, "error")
+    }
+
     private fun request(path: String, key: String, body: JsonObject?): JsonObject {
         val builder = HttpRequest.newBuilder(URI.create(base + path))
             .timeout(Duration.ofSeconds(REQUEST_SECONDS)).header("Authorization", "Bearer $key")
@@ -79,7 +97,7 @@ internal class PeerClient : MailRoute {
         }
         val reply = http.send(builder.build(), HttpResponse.BodyHandlers.ofString())
         val accepted = java.net.HttpURLConnection.HTTP_OK until java.net.HttpURLConnection.HTTP_MULT_CHOICE
-        if (reply.statusCode() !in accepted) throw MailFailure("Peer service returned HTTP ${reply.statusCode()}")
+        if (reply.statusCode() !in accepted) throw MailFailure(diagnostic(path, reply))
         return Json.parseToJsonElement(reply.body()).jsonObject
     }
 }

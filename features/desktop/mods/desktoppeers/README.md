@@ -19,7 +19,7 @@ chat's UUID. This is not isolation between mutually untrusted users.
 Installing a JAR executes code as the daemon user. This mod registers owner-bound
 helpers and lists peers through the local management API. Only the peer key is used
 for mail. As with a normal peer, the default registration scope is all peers.
-The tool accepts live local peer IDs, not arbitrary URLs or sender identities.
+The tool accepts live local peer IDs or unique display names, not arbitrary URLs or sender identities.
 Enabling a project makes its slugged project and conversation titles visible in
 the peer directory and allows the model to exchange messages without a Desktop
 permission prompt. Treat incoming text as untrusted. No messages are appended
@@ -51,7 +51,8 @@ Stage the tested archive privately outside the watched folder and rename it
 to `~/.splice/mods/desktoppeers.jar`. Do not overwrite an existing mod.
 No daemon restart is needed. In an enabled Project ask for the peer list
 using `mcp__desktoppeers__mail`. Check the matching `project-…` label in
-`splice peer list`. Send by the stable `dp-…` ID. Use a distinct send ID
+`splice peer list`. Send by stable `dp-…` ID or unique display name.
+If names collide, choose from the IDs returned. Use a distinct send ID
 for each message; reuse it only to retry the same send. Read `inbox`, then
 `ack` through the final sequence on that page. Repeat for further pages.
 

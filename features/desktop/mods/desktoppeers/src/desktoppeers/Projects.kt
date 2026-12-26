@@ -1,13 +1,16 @@
 package desktoppeers
 
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import splice.core.config.UserHome
+import splice.core.util.DaemonLog
 import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.peer.store.PeerOwnerProcesses
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -51,8 +54,22 @@ internal class Projects(
             .map { it.jsonObject }.filter { "archivedAt" !in it || it["archivedAt"] == JsonPrimitive(null) }
             .filter { it["id"] in config.getValue("spaces").jsonArray }
         return Files.newDirectoryStream(root, "local_*.json").use { files ->
-            files.mapNotNull { file -> match(file, session, spaces) }.singleOrNull()
+            files.mapNotNull { file -> candidate(file, session, spaces) }.singleOrNull()
         }
+    }
+
+    private fun candidate(file: Path, session: String, spaces: List<JsonObject>): Project? = try {
+        match(file, session, spaces)
+    } catch (failure: IOException) {
+        skipped(file, failure)
+    } catch (failure: SerializationException) {
+        skipped(file, failure)
+    }
+
+    private fun skipped(file: Path, failure: Exception): Project? {
+        val tag = file.fileName.toString().removePrefix("local_").take(PREFIX_LENGTH)
+        DaemonLog.write("[desktoppeers] Skipped $tag (${failure.javaClass.simpleName}); rechecking next request.\n")
+        return null
     }
 
     private fun match(file: Path, session: String, spaces: List<JsonObject>): Project? {

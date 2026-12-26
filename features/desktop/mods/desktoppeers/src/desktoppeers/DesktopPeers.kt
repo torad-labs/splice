@@ -46,8 +46,10 @@ internal class DesktopPeers(
 
     override fun answer(call: ModeCall): ModeAnswer {
         if (call.tool != "mail") return ModeAnswer.Error("Unknown Project tool")
-        val project = project(call.session) ?: return ModeAnswer.Error("Not an enabled live Desktop Project chat")
         return try {
+            val project = project(call.session) ?: return ModeAnswer.Error(
+                "Open the selected Project. Check its account and space in ~/.splice/desktoppeers.json.",
+            )
             ModeAnswer.Text(mail.answer(project, call.store, call.input).toString())
         } catch (failure: MailFailure) {
             ModeAnswer.Error(failure.message.orEmpty())

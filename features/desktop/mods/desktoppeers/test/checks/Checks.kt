@@ -93,6 +93,12 @@ object Checks {
             val b = Fixture(home, worker.pid())
             val projects = Projects(home, proc = home.resolve("proc"))
             verifyMail(projects, a, b)
+            verifyNames(projects, a)
+            val intact = Files.readString(b.record)
+            Files.writeString(b.record, "{")
+            check(projects.find(a.id)?.owner == a.owner)
+            Files.writeString(b.record, intact)
+            check(projects.find(b.id)?.owner == b.owner)
             if ("--live" in args) live(projects, a, b)
             worker.outputStream.close()
             check(worker.waitFor() == 0)
@@ -137,6 +143,34 @@ object Checks {
         check(invoke(mode, a.session, store, ack) is ModeAnswer.Text)
         check(invoke(mode, a.session, store, """{"action":"send","to":"x@host","id":"abc"}""") is ModeAnswer.Error)
         verifyRegistry(projects, a)
+    }
+
+    private fun verifyNames(projects: Projects, a: Fixture) {
+        val route = MailRoute { _, path, body ->
+            when (path) {
+                "" -> json(
+                    """{"peers":[
+                        {"pid":1,"alive":true,"peerId":"alpha","displayName":"Same"},
+                        {"pid":2,"alive":true,"peerId":"beta","displayName":"Same"},
+                        {"pid":3,"alive":true,"peerId":"gamma","displayName":"Unique"}
+                    ]}""",
+                )
+                "/self/send" -> checkNotNull(body)
+                else -> error("Unexpected route")
+            }
+        }
+        val mode = DesktopPeers(projects, Mailbox(route))
+        fun send(to: String) = invoke(
+            mode,
+            a.session,
+            Store(),
+            """{"action":"SEND","to":"$to","text":"hello","id":"one:1"}""",
+        )
+        val unique = send(" Unique ")
+        check(unique is ModeAnswer.Text && "gamma" in unique.text)
+        val choose = send("Same")
+        check(choose is ModeAnswer.Error && "alpha, beta" in choose.text && "gamma" !in choose.text)
+        check(send("beta") is ModeAnswer.Text)
     }
 
     private fun verifyRegistry(projects: Projects, a: Fixture) {

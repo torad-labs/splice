@@ -372,7 +372,7 @@ class SideBySideCliLinkTest {
             val relTarget = Path.of("../share/splice/splice-launch")
             val relLink = Files.createSymbolicLink(bin.resolve("splice"), relTarget)
 
-            assertTrue(splice.storage.config.LauncherLinks.owns(relLink, shim))
+            assertTrue(splice.storage.config.LauncherLinks().owns(relLink, shim))
             assertTrue(InstallLinker(TerminalOutput { }).runsShim("splice", noEnv))
 
             // A dot-dot path traversing a symlinked directory resolves to a DIFFERENT file on disk even though
@@ -387,7 +387,7 @@ class SideBySideCliLinkTest {
             )
 
             assertFalse(
-                splice.storage.config.LauncherLinks.owns(trickyLink, shim),
+                splice.storage.config.LauncherLinks().owns(trickyLink, shim),
                 "symlinked-directory dot-dot pointing to a different file must not be classified as owned",
             )
             assertFalse(InstallLinker(TerminalOutput { }).runsShim("claude-splice", noEnv))

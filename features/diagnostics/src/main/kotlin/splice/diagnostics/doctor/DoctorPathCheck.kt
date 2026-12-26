@@ -89,7 +89,7 @@ internal class DoctorPathCheck(private val probes: DoctorProbes) {
                     "'$command' at $link is unreadable (${SafeFailureText.render(entryStat)}), not missing",
                     "fix access to $link and its parents, then re-run doctor",
                 )
-            shim != null && Files.exists(link) && !LauncherLinks.owns(link, shim) ->
+            shim != null && Files.exists(link) && !LauncherLinks().owns(link, shim) ->
                 DoctorCheck(
                     CHECK_WRAPPER,
                     CheckStatus.WARN,

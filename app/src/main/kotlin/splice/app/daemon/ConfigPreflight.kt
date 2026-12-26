@@ -53,7 +53,7 @@ internal class ConfigPreflight(
         val seen = inspect()
         val refusal = seen.refusal ?: seen.topology?.let(::socketsRefusal)
         if (refusal != null) return RestartTaken.Refused(refusal, RestartRefusal.NEXT_WOULD_NOT_BOOT)
-        val losing = RestartParts.newlyOff(seen.topology?.off.orEmpty(), alreadyOff)
+        val losing = RestartParts().newlyOff(seen.topology?.off.orEmpty(), alreadyOff)
         if (losing.all { it.part in agreed }) return null
         val parts = losing.joinToString(", ") { it.part }
         return RestartTaken.Refused(

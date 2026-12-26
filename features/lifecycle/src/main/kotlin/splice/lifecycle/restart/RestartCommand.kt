@@ -90,7 +90,7 @@ public class RestartCommand(
         if (leaveOutBroken || topology.off.isEmpty()) return RestartChoice.GO
         val port = locations.of(topology).controlPort
         val serving = DaemonProbe.healthView(port) ?: return RestartChoice.GO
-        val losing = RestartParts.newlyOff(topology.off, serving.topology.switchedOff)
+        val losing = RestartParts().newlyOff(topology.off, serving.topology.switchedOff)
         if (losing.isEmpty()) return RestartChoice.GO
         output.line("splice: a restart would leave out:")
         losing.forEach { output.line("  - " + it.text()) }

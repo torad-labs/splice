@@ -30,7 +30,7 @@ internal class CommandLinks(
     fun link(link: Path, shim: Path, replace: Boolean = false): CommandLink = try {
         Files.createDirectories(link.parent)
         when {
-            LauncherLinks.owns(link, shim) -> CommandLink.Current
+            LauncherLinks().owns(link, shim) -> CommandLink.Current
             Files.notExists(link, NOFOLLOW_LINKS) -> create(link, shim)
             else -> existing(link, shim, replace)
         }

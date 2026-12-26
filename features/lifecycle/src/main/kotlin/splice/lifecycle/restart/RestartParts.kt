@@ -3,7 +3,7 @@ package splice.lifecycle.restart
 
 import splice.core.topology.SwitchedOff
 
-public object RestartParts {
+public class RestartParts {
     /** An unknown or retired setting had no effect, so leaving it out costs the person nothing. */
     public fun newlyOff(next: List<SwitchedOff>, alreadyOff: List<SwitchedOff>): List<SwitchedOff> {
         val previous = alreadyOff.filterNot { it.inert }.map { it.part }.toSet()

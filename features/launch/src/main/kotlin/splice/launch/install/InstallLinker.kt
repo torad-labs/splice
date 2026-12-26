@@ -119,7 +119,7 @@ internal class InstallLinker(
 
     internal fun runsShim(command: String, env: EnvReader): Boolean {
         val link = layout.wrapperLinkOrNull(layout.localBin(env), command) ?: return false
-        return LauncherLinks.owns(link, layout.launchShimPath(env))
+        return LauncherLinks().owns(link, layout.launchShimPath(env))
     }
 
     private fun unwrappedClaude(topology: Topology, headArg: String?, env: EnvReader): String? {

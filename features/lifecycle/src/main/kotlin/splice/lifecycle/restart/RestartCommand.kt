@@ -17,6 +17,7 @@ import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
 import splice.lifecycle.start.ColdStartRoute
 import splice.lifecycle.start.DaemonColdStart
+import splice.lifecycle.start.LastLaunch
 import splice.lifecycle.start.LaunchTarget
 import splice.lifecycle.start.LaunchTargets
 import splice.lifecycle.start.RestartRoute
@@ -129,7 +130,7 @@ public class RestartCommand(
     public fun ensureLaunch(): LaunchTarget? {
         val warm = WarmLaunch(env)
         val topology = topologyRead.attempt().getOrElse { failure ->
-            return useRunning(warm.last() ?: locations.of(null), failure)
+            return useRunning(warm.last(), failure)
         }
         val location = locations.of(topology)
         val port = location.controlPort
@@ -158,7 +159,10 @@ public class RestartCommand(
         replaceStale(route, targets(topology, location), serving)
     }
 
-    private fun useRunning(location: LaunchTarget, failure: Throwable): LaunchTarget? {
+    private fun recoveryLocation(last: LastLaunch?): LaunchTarget = last?.target ?: locations.of(null)
+
+    private fun useRunning(last: LastLaunch?, failure: Throwable): LaunchTarget? {
+        val location = recoveryLocation(last)
         val refusal = coldStart.existingRefusal(location, locations.configFile)
         if (refusal != null) {
             output.line("$refusal Run splice check-config --fix.")
@@ -166,12 +170,14 @@ public class RestartCommand(
         }
         val serving = daemonStop.running(location.controlPort)
         output.line("splice: the last edit to splice.toml is not in use: ${SafeFailureText.render(failure)}")
-        val usable = serving?.version == GATEWAY_VERSION &&
+        val owned = last?.owns(serving?.process) != false
+        val usable = serving?.version == GATEWAY_VERSION && owned &&
             MgmtKeyFile().read(location.state.mgmtKeyFile) is MgmtKeyRead.Present
         val message = when {
             usable -> "This session runs on the settings already loaded."
             serving == null -> "Splice is not running and cannot start with this file."
             serving.version != GATEWAY_VERSION -> "${serving.version} is running. Cannot start $GATEWAY_VERSION."
+            !owned -> "Cannot verify the listener on :${location.controlPort} belongs to ${location.stateDir}."
             else -> "Cannot read the running daemon's management key in ${location.stateDir}."
         }
         output.line("splice: $message Fix the file with: splice check-config --fix")

@@ -11,6 +11,7 @@ import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.GATEWAY_VERSION
@@ -28,8 +29,10 @@ import splice.lifecycle.units.ListenerSocketTarget
 import splice.lifecycle.units.RestartSockets
 import splice.storage.config.RunningJar
 import java.net.InetSocketAddress
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -179,6 +182,30 @@ internal open class UnitRestartRig {
 
 internal class EnsureLaunchTest : UnitRestartRig() {
     @Test
+    fun `a handover can recover after a bad edit only with this installation's lock`(@TempDir tmp: Path) {
+        assumeTrue(System.getProperty("os.name") == "Linux")
+        val daemon = FakeDaemon(GATEWAY_VERSION)
+        try {
+            val verb = command(tmp, daemon.port, FakeSystemctl(active = false))
+            val state = tmp.resolve(LEGACY_STATE)
+            val pid = ProcessHandle.current().pid()
+            daemon.process = ""","pid":$pid"""
+            Files.writeString(state.resolve("launch-target"), "${pid + 1} ${daemon.port} digest -\n")
+            Files.writeString(tmp.resolve(".config/splice/splice.toml"), "broken = \"unclosed")
+            val lock = Files.createFile(state.resolve("daemon.lock"))
+            FileChannel.open(lock, StandardOpenOption.WRITE).use { channel ->
+                assertEquals(null, verb.ensureLaunch(), lines.toString())
+                channel.lock().use {
+                    assertEquals(daemon.port, verb.ensureLaunch()?.controlPort, lines.toString())
+                }
+                assertEquals(null, verb.ensureLaunch(), lines.toString())
+            }
+        } finally {
+            daemon.close()
+        }
+    }
+
+    @Test
     fun `a broken edit can use this running version but never replaces another one`(@TempDir tmp: Path) {
         val daemon = FakeDaemon(GATEWAY_VERSION)
         val ctl = FakeSystemctl(active = false)
@@ -203,6 +230,12 @@ internal class EnsureLaunchTest : UnitRestartRig() {
             val verb = command(tmp, daemon.port, FakeSystemctl(active = false))
             Files.writeString(tmp.resolve(LEGACY_STATE).resolve("launch-target"), "101 ${daemon.port} digest -\n")
             Files.writeString(tmp.resolve(".config/splice/splice.toml"), "broken = \"unclosed")
+            assertEquals(null, verb.ensureLaunch(), "a version alone cannot identify the remembered daemon")
+            daemon.process = ""","pid":202"""
+            assertEquals(null, verb.ensureLaunch(), "another installation has taken the remembered port")
+            assertTrue(lines.any { "Cannot verify the listener" in it && "check-config --fix" in it })
+            assertEquals(0, daemon.shutdowns.get())
+            daemon.process = ""","pid":101"""
             assertEquals(daemon.port, verb.ensureLaunch()?.controlPort, lines.toString())
         } finally {
             daemon.close()

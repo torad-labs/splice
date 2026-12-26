@@ -565,7 +565,10 @@
     bodyEl.append(...blocked.map(SP.offRow));
     const list = S.modes;
     if (!list) { bodyEl.append(h('div', 'mods-empty faint', 'Not read')); return; }
-    if (!list.length) { bodyEl.append(h('div', 'mods-empty faint', 'This Splice carries no mods')); return; }
+    if (!list.length) {
+      if (!blocked.length) bodyEl.append(h('div', 'mods-empty faint', 'This Splice carries no mods'));
+      return;
+    }
     const { real, templates } = visibleMods();
     if (!real.length && !templates.length) {
       bodyEl.append(h('div', 'mods-empty faint', `No Splice Mods match "${modsQuery.trim()}"`));

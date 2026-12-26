@@ -4,6 +4,7 @@
 package splice.setup.capability
 
 import splice.core.mcp.McpHarness
+import splice.desktop.seatd.SeatdChoice
 import splice.desktop.setup.DesktopMode
 import splice.lifecycle.seatd.SeatdAnswer
 import splice.sessions.peercontrol.CodexHooksReading
@@ -57,4 +58,5 @@ public data class Capabilities(
     public val seatd: SeatdOnMachine.Found? = null,
     public val seatdReady: Boolean = false,
     public val seatdSaid: SeatdAnswer? = null,
+    public val seatdChoice: SeatdChoice? = null,
 )

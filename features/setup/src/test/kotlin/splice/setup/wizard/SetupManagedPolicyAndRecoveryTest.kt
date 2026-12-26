@@ -164,7 +164,12 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
     }
 
     @Test
-    fun `declining seatd never posts Desktop on or writes managed settings`() = inHome {
+    fun `stopping before seatd never posts Desktop on or writes managed settings`() = desktopChoice("3", false)
+
+    @Test
+    fun `going on without seatd enables Desktop and writes managed settings`() = desktopChoice("2", true)
+
+    private fun desktopChoice(answer: String, enabled: Boolean) = inHome {
         val postedBodies = mutableListOf<String>()
         withMockDesktopServer(
             status = 200,
@@ -172,7 +177,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
             onBody = { postedBodies += it },
         ) { portEnv ->
             val out = mutableListOf<String>()
-            val recovery = ChoicePrompt(TerminalOutput { out += it }, { true }) { "2" }
+            val recovery = ChoicePrompt(TerminalOutput { out += it }, { true }) { answer }
             val cmd = DesktopCommand(
                 env = portEnv,
                 host = TestHost.host.copy(
@@ -202,9 +207,9 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
                     ),
                 ),
             )
-            assertEquals(1, cmd.run(listOf("on", "--yes")), out.toString())
-            assertTrue(postedBodies.isEmpty())
-            assertFalse(Files.exists(platformDir.resolve("managed-settings.json")))
+            assertEquals(if (enabled) 0 else 1, cmd.run(listOf("on", "--yes")), out.toString())
+            assertEquals(enabled, postedBodies.isNotEmpty())
+            assertEquals(enabled, Files.exists(platformDir.resolve("managed-settings.json")))
         }
     }
 
@@ -251,7 +256,6 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
         val recovery = ChoicePrompt(TerminalOutput { said.appendLine(it) }, { false })
         val step = SetupUpdateDesktop(
             frame = prompts.frame,
-            seatd = SetupSeatd(prompts, env, seatd),
             desktopOn = DesktopOn {
                 enabled = true
                 true
@@ -302,10 +306,10 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
     }
 
     @Test
-    fun `SideBySideDesktop prompts for seatd and falls back to terminal claude when binary is missing`() = inHome {
+    fun `SideBySideDesktop explains missing seatd and falls back to terminal claude when binary is missing`() = inHome {
         val out = mutableListOf<String>()
         val err = mutableListOf<String>()
-        val answers = ArrayDeque(listOf("1", "2"))
+        val answers = ArrayDeque(listOf("2"))
         val recovery = ChoicePrompt(TerminalOutput { out += it }, { true }) { answers.removeFirst() }
         var terminalLaunched = false
         val sideBySide = SideBySideDesktop(
@@ -323,14 +327,13 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
                     terminalLaunched = true
                     0
                 },
-                seatd = SeatdRehearsal(env).installer(),
             ),
         )
         DesktopFixtures.within(home.resolve("no-managed.json")) {
             assertEquals(0, sideBySide.launch(emptyList()))
         }
         assertTrue(terminalLaunched, out.toString())
-        assertTrue(out.any { "Install seatd now" in it }, out.toString())
+        assertTrue(out.any { "Without seatd" in it }, out.toString())
         assertTrue(out.any { "Launch terminal claude instead" in it }, out.toString())
     }
 

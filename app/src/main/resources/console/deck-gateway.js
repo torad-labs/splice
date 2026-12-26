@@ -56,7 +56,7 @@
   }
   function seatdBadge(desk) {
     if (!desk.seatd_installed) {
-      return { cls: 'is-warn', text: 'seatd missing', title: 'Run `splice setup --update` or `splice desktop on` to install seatd' };
+      return { cls: 'is-warn', text: 'without seatd', title: desk.seatd_detail || 'Run splice setup --update to add seatd' };
     }
     const text = desk.seatd_version
       ? `seatd ${desk.seatd_version}`
@@ -246,6 +246,7 @@
       deskSub,
     );
 
+    if (desk.enabled && desk.seatd_detail) sDesk.append(h('div', 'gw-stat-sub', desk.seatd_detail));
     strip.append(sDoor, sModels, sTerm, sDesk);
     return strip;
   }

@@ -22,6 +22,7 @@ import splice.setup.capability.CapabilityAftercare
 import splice.setup.desktop.DesktopCommand
 import splice.setup.desktop.DesktopConfirm
 import splice.storage.install.seatdPipeRepository
+import splice.terminal.ChoicePrompt
 import splice.terminal.ConfirmPrompt
 import splice.terminal.MultiSelectOutcome
 import splice.terminal.Spinner
@@ -79,48 +80,27 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
     }
 
     @Test
-    fun `setup update defaults to No and remembers an explicit decline only on a terminal`() = inHome {
+    fun `an unattended update remembers a decline and an interactive update can change it`() = inHome {
         seedToml()
         val installer = SeatdRehearsal(env).installer()
-        assertFalse(update(installer, answer = null))
-        assertFalse("Install seatd?" in said, said.toString())
-        assertFalse(Files.exists(state.resolve("seatd.json")))
-        said.clear()
-        assertFalse(update(installer, answer = false))
+        assertTrue(update(installer, answer = false))
         assertOffer()
-        assertFalse(Files.exists(target))
         assertTrue("declined" in Files.readString(state.resolve("seatd.json")))
-    }
-
-    @Test
-    fun `setup update reports failure when the archive checksum is wrong`() = inHome {
-        seedToml()
-        val installer = SeatdRehearsal(env).mismatched()
-        assertFalse(update(installer, answer = true))
-        assertTrue("checksum" in said && "splice setup --update" in said, said.toString())
+        said.clear()
+        assertTrue(update(installer, answer = null))
+        assertTrue("you said no earlier" in said, said.toString())
         assertFalse(Files.exists(target))
+        assertTrue(update(installer, answer = true))
+        assertTrue(Files.isExecutable(target))
     }
 
     @Test
-    fun `desktop yes is not install consent on a terminal or without one`() = inHome {
+    fun `desktop yes still offers a choice, and going without reaches the daemon`() = inHome {
         val installer = SeatdRehearsal(env).installer()
         assertEquals(1, desktop(installer, answer = false, flags = listOf("--yes")))
         assertOffer()
-        assertTrue("run `splice desktop on`" in said, said.toString())
-        said.clear()
-        assertEquals(1, desktop(installer, answer = null, flags = listOf("--yes")))
-        assertNoTerminalRefusal()
-        said.clear()
-        assertEquals(1, desktop(installer, answer = null))
-        assertNoTerminalRefusal()
+        assertTrue("daemon isn't running" in said, said.toString())
         assertFalse(Files.exists(target))
-    }
-
-    // A script cannot answer the seatd question, so it must be able to tell from the exit code that Desktop is unchanged.
-    private fun assertNoTerminalRefusal() {
-        val text = said.toString()
-        assertTrue("nothing was changed" in text, text)
-        assertTrue("run `splice desktop on` in a terminal, or `splice setup --update` first" in text, text)
     }
 
     @Test
@@ -133,16 +113,9 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
     }
 
     @Test
-    fun `desktop on refuses a missing release or unwritable install before enabling`() = inHome {
-        val fixture = SeatdRehearsal(env)
-        assertEquals(1, desktop(fixture.missingAsset(), answer = true))
-        assertTrue("splice desktop on" in said && "release" in said, said.toString())
-        assertFalse("daemon isn't running" in said || "all of Claude Desktop will run" in said, said.toString())
-        said.clear()
-        Files.move(share.resolve("seatd"), share.resolve("previous-attempt"))
-        Files.writeString(share.resolve("seatd"), "not a directory")
-        assertEquals(1, desktop(fixture.installer(), answer = true))
-        assertTrue("writ" in said && "splice desktop on" in said, said.toString())
+    fun `unattended Desktop needs an answer when a download fails without a usable copy`() = inHome {
+        assertEquals(4, desktop(SeatdRehearsal(env).missingAsset(), answer = null))
+        assertTrue("SPLICE_SEATD=no" in said && "release" in said, said.toString())
         assertFalse("daemon isn't running" in said, said.toString())
     }
 
@@ -152,7 +125,7 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
         val fixture = SeatdRehearsal(env)
         val next = fixture.installer("0.2.0")
         assertTrue(aftercare(next, auto = false))
-        assertTrue("What's new / action needed" in said && "splice desktop on" in said, said.toString())
+        assertTrue("What's new / action needed" in said, said.toString())
         assertTrue(seatdPipeRepository in said && "splice setup --update" in said, said.toString())
         assertTrue(fixture.installer().install() is SeatdInstaller.Result.Installed)
         said.clear()
@@ -160,7 +133,7 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
         val newTarget = share.resolve("seatd/0.2.0/seatd-pipe")
         assertFalse(Files.exists(newTarget))
         assertFalse("seatd" in said || "What's new / action needed" in said, said.toString())
-        assertFalse(update(next, answer = false))
+        assertTrue(update(next, answer = false))
         assertTrue(aftercare(next, auto = true))
         assertFalse(Files.exists(newTarget))
     }
@@ -204,7 +177,7 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
             override fun installed() = location
             override fun current() = false
             override fun hasInstallation() = true
-            override fun install(retryCommand: String) = SeatdInstaller.Result.Installed(location, notice)
+            override fun install() = SeatdInstaller.Result.Installed(location, notice)
         }
         assertTrue(aftercare(withCleanupNotice, auto = true))
         assertTrue(notice in said, said.toString())
@@ -212,7 +185,7 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
     }
 
     private fun assertOffer() {
-        listOf("Install seatd?", "open-source", seatdPipeRepository, "requires seatd", "Gemini").forEach {
+        listOf("Install seatd?", "open-source", seatdPipeRepository, "Go on without seatd", "Gemini").forEach {
             assertTrue(said.contains(it, ignoreCase = true), said.toString())
         }
     }
@@ -239,13 +212,9 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
             TestHost.err,
             frame = WizardFrame(
                 out = said,
-                ask = ConfirmPrompt { question, default ->
+                ask = ConfirmPrompt { question, _ ->
                     said.appendLine(question)
                     when (question) {
-                        "Install seatd?" -> {
-                            assertFalse(default)
-                            checkNotNull(answer)
-                        }
                         "Continue without connecting a local provider?" -> true
                         "Install now?" -> confirmPlan
                         else -> false
@@ -257,6 +226,7 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
             pickMcpHarnesses = HeadPicker { _, _ -> MultiSelectOutcome.Chosen(emptyList()) },
             spinner = Spinner(tty = false),
             hasConsole = { answer != null },
+            readLine = { if (checkNotNull(answer)) "1" else "2" },
         )
     private fun effects(installer: SeatdCompanion, checkup: () -> Unit): SetupEffects = SetupEffects(
         TestHost.host,
@@ -298,6 +268,13 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
                 checkNotNull(answer)
             },
             seatd = installer,
+            hooks = splice.setup.desktop.DefaultDesktopHooks.create(
+                env,
+                output,
+                ChoicePrompt(output, { answer != null }) { if (checkNotNull(answer)) "1" else "2" },
+                installer,
+                TestHost.host.restart,
+            ),
         ).run(listOf("on") + flags)
     }
 

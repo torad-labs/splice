@@ -197,7 +197,7 @@ internal class DaemonDesktop(
         val tiers = AnthropicTiers()
         val selectors = DoorSelectors { model -> tiers.tierOf(model) == null && aliases.of(model) != null }
         val tidy = DesktopSettingsTidy(DesktopSettingsFile(), records, selectors, log)
-        val runtime = DesktopRuntime(app) { SeatdInstaller(statePaths.envReader).ready() }
+        val runtime = DesktopRuntime(app) { SeatdInstaller(statePaths.envReader).onMachine() != null }
         val switch = DesktopSwitch(lineups, records, key, door, runtime, tidy, log)
         switch.tidy()
         // Under the lock every republication takes: one a roster or a drift asks for while the door opens is written

@@ -12,6 +12,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.client.ManagedFile
 import splice.client.ManagedReading
 import splice.core.mcp.McpHarness
+import splice.desktop.seatd.SeatdChoice
 import splice.desktop.setup.DesktopMode
 import splice.diagnostics.doctor.ToolLevel
 import splice.lifecycle.seatd.SeatdAnswer
@@ -22,19 +23,22 @@ import java.nio.file.Path
 class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
 
     @Test
-    fun `a machine without Desktop still requires seatd and sees how to install it`() {
+    fun `a machine without Desktop also gets a warning and sees how to install it`() {
         val row = CapabilityTools(bare()).readings().single()
         assertEquals("seatd", row.name)
-        assertEquals(ToolLevel.FAIL, row.level)
+        val declined = bare().copy(seatdChoice = SeatdChoice.DECLINED)
+        assertTrue("as you chose" in CapabilityTools(declined).readings().single().said)
+        assertTrue(CapabilityGaps(declined, claudeWrapped = false).afterUpgrade().isEmpty())
+        assertEquals(ToolLevel.WARN, row.level)
         val item = CapabilityGaps(bare(), claudeWrapped = false).afterUpgrade().single().text
-        assertTrue("splice setup --update" in item && "splice desktop on" in item, item)
+        assertTrue("splice setup --update" in item && "Without seatd" in item, item)
     }
 
     @Test
-    fun `Desktop on without the companion is a failure with a fix`() {
+    fun `Desktop on without the companion is a warning with a fix`() {
         val facts = bare().copy(desktop = desktop(mode = DesktopMode.APP))
         val row = CapabilityTools(facts).readings().single { it.name == "seatd" }
-        assertEquals(ToolLevel.FAIL, row.level)
+        assertEquals(ToolLevel.WARN, row.level)
         assertTrue("splice setup --update" in row.fix.orEmpty(), row.fix)
     }
 
@@ -43,7 +47,7 @@ class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
     @Test
     fun `a regular app on the person's own configuration still needs seatd and is told of Claude (Splice)`() {
         val theirs = bare().copy(desktop = desktop(mode = DesktopMode.OTHER))
-        assertEquals(ToolLevel.FAIL, CapabilityTools(theirs).readings().single { it.name == "seatd" }.level)
+        assertEquals(ToolLevel.WARN, CapabilityTools(theirs).readings().single { it.name == "seatd" }.level)
         val told = CapabilityGaps(theirs, claudeWrapped = false).all().map { it.text }
         assertTrue(told.any { "Claude (Splice) gateway mode" in it }, told.toString())
         val managed = bare().copy(desktop = desktop(mode = DesktopMode.OTHER).copy(managedDesktop = true))

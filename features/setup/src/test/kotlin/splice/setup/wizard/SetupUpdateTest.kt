@@ -286,9 +286,9 @@ class SetupUpdateTest {
             runBlocking { update(said, facts = desktop(cli = true, app = true), console = true).run() }
         }
         assertTrue("Install seatd?" in said, "the prerequisite offer was made: $said")
-        assertFalse("Put all of Claude Desktop" in said, "declining the companion leaves Desktop alone: $said")
+        assertTrue("Turn on Claude (Splice)" in said, said.toString())
         assertFalse("Nothing new to set up" in said, said.toString())
-        assertTrue("Splice requires seatd" in said, said.toString())
+        assertTrue("Nothing changed" in said, said.toString())
     }
 
     private fun seedToml(home: Path, autoUpdate: Boolean?) {
@@ -305,7 +305,10 @@ class SetupUpdateTest {
         // A question is said into the same log, so a test can see what was offered.
         frame = WizardFrame(
             out = said,
-            ask = ConfirmPrompt { question, default -> default.also { said.append(question) } },
+            ask = ConfirmPrompt { question, default ->
+                said.append(question)
+                !question.startsWith("Turn on Claude (Splice)") && default
+            },
         ),
         pickLaunchers = HeadPicker { options, _ ->
             launchers(options)
@@ -313,6 +316,7 @@ class SetupUpdateTest {
         },
         spinner = Spinner(tty = false),
         hasConsole = { console },
+        readLine = { "2" },
     )
 
     private fun desktop(

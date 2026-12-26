@@ -17,6 +17,9 @@
 package splice.setup.wizard
 
 import splice.core.terminal.TerminalOutput
+import splice.core.util.EnvReader
+import splice.lifecycle.seatd.SeatdCompanion
+import splice.lifecycle.seatd.SeatdInstaller
 import splice.terminal.ChoicePrompt
 import splice.terminal.ConsoleLineReader
 import splice.terminal.ConsolePresence
@@ -56,6 +59,9 @@ internal data class SetupPrompts(
     val hasConsole: ConsolePresence = ConsolePresence { System.console() != null },
     val readLine: LineReader = ConsoleLineReader,
 ) {
+    fun seatd(env: EnvReader, installer: SeatdCompanion = SeatdInstaller(env)): SetupSeatd =
+        SetupSeatd(env, installer, TerminalOutput { frame.step(it) }, recovery(), hasConsole())
+
     /** Numbered interactive choice helper wired to this prompt bundle's frame and console. */
     fun recovery(): ChoicePrompt = ChoicePrompt(
         out = TerminalOutput { frame.step(it) },

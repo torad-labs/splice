@@ -115,17 +115,7 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
     "capabilities" to CommandRegistration("", CommandFactory.Alone(Command.Capabilities)),
     "shim-version" to CommandRegistration("", CommandFactory.Alone(Command.ShimVersion)),
     "init" to CommandRegistration("", CommandFactory.Alone(Command.Init)),
-    "require-seatd" to CommandRegistration("", CommandFactory.Alone(Command.RequireSeatd)),
-    "offer-seatd-pipe" to CommandRegistration(
-        "[--show]",
-        CommandFactory { a ->
-            when (a.drop(1)) {
-                emptyList<String>() -> Command.OfferSeatdPipe(showOnly = false)
-                listOf("--show") -> Command.OfferSeatdPipe(showOnly = true)
-                else -> null
-            }
-        },
-    ),
+    "install-seatd" to CommandRegistration("", CommandFactory.Alone(Command.InstallSeatd)),
     "offer-desktop" to CommandRegistration(
         "[--show]",
         CommandFactory { a ->

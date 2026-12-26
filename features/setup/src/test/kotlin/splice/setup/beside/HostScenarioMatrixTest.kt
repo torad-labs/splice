@@ -213,7 +213,7 @@ class HostScenarioMatrixTest(@param:TempDir private val tmp: Path) {
             override fun installed(): SeatdInstaller.Location? = null
             override fun current(): Boolean = false
             override fun hasInstallation(): Boolean = true
-            override fun install(retryCommand: String): SeatdInstaller.Result {
+            override fun install(): SeatdInstaller.Result {
                 installCalled = true
                 error("should not download into store when external seatd wins")
             }

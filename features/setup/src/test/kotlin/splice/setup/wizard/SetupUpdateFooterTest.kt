@@ -268,16 +268,18 @@ class SetupUpdateFooterTest {
     }
 
     @Test
-    fun `a failed seatd install leaves an open item instead of green Up to date`(@TempDir home: Path) {
+    fun `stopping after a failed seatd install never says Up to date`(@TempDir home: Path) {
         val said = StringBuilder()
         UserHome.within(home) {
             seedToml(home)
+            val answers = ArrayDeque(listOf("1", "3"))
             val env = EnvReader { null }
             val prompts = SetupPrompts(
                 TestHost.err,
                 frame = WizardFrame(out = said, ask = ConfirmPrompt { _, _ -> true }),
                 spinner = Spinner(tty = false),
                 hasConsole = { true },
+                readLine = { answers.removeFirst() },
             )
             val caps = Capabilities(
                 desktop(program = null, cli = true, app = true),
@@ -297,7 +299,7 @@ class SetupUpdateFooterTest {
         }
         assertTrue("seatd" in said && "splice setup --update" in said, said.toString())
         assertFalse("Up to date." in said, said.toString())
-        assertTrue("Splice requires seatd" in said, said.toString())
+        assertTrue("Go on without seatd" in said, said.toString())
     }
 
     /** [confirmDesktop] is the person's answer at the Desktop question; null is Enter, which takes its default. */

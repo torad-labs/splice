@@ -61,7 +61,8 @@ internal class SetupCommand(
     private val headChoices = SetupHeadChoices(prompts, profiles, host.prompt, DoorLiveTurn(host.daemon, host.err))
     private val modes = SetupModes(prompts, env)
     private val autoUpdate = SetupAutoUpdate(prompts, env)
-    private val seatd = SetupSeatd(prompts, env, effects.seatd)
+    private val seatd = prompts.seatd(env, effects.seatd)
+    val failureExit: Int get() = seatd.failureExit
     private val managedPolicy = SetupManagedPolicy(env, stepOut, prompts.recovery(), effects.desktop.managed)
     private val agyCheck = SetupAgyCheck(
         env,
@@ -74,10 +75,10 @@ internal class SetupCommand(
 
     /** The wizard, or with [update] the checkup of an existing install that offers only what is new (SetupUpdate). */
     internal suspend fun setup(update: Boolean = false): Boolean =
-        if (update) SetupUpdate(prompts, env, effects, detect).run() else runWizard()
+        if (update) SetupUpdate(prompts, env, effects, detect).run(seatd) else runWizard()
 
     private suspend fun runWizard(): Boolean = when (val answer = ask()) {
-        is WizardAnswer.Cancelled -> frame.cancel(answer.reason)
+        is WizardAnswer.Cancelled -> frame.cancel(answer.reason) && !answer.failed
         is WizardAnswer.Plan -> install(answer)
     }
 
@@ -119,13 +120,14 @@ internal class SetupCommand(
         val share = mcpShare.ask(path) ?: return WizardAnswer.Cancelled("cancelled")
         val hooksChoice = codexHooks.offer(facts)
         val agyBinary = facts.capabilities?.harness?.agy
-        val wantsSeatd = enableDesktop || launcherChoice.desktopApp || agyBinary != null
+        val choice = seatd.answer()
+        if (choice == SeatdAnswer.STOP) return WizardAnswer.Cancelled("setup stopped", failed = true)
         val extras = SetupExtras(
             share,
             modes.offer(path).orEmpty(),
             autoUpdate.offer(path),
             hooksChoice,
-            seatd.offer(defaultYes = wantsSeatd),
+            choice,
             enableDesktop,
         )
         val desktopLine = listOf("Enable Claude Desktop gateway (splice desktop on)").filter { enableDesktop }
@@ -133,7 +135,7 @@ internal class SetupCommand(
             selection.choices.values.map { it.summary } + desktopLine +
             mcpShare.summary(share) + codexHooks.summary(hooksChoice) + modes.summary(extras.modes) +
             autoUpdate.summary(extras.autoUpdate)
-        frame.note("Summary", summary + seatd.summary(extras.seatd))
+        frame.note("Summary", summary + listOfNotNull(choice?.summary))
         return if (frame.confirm("Install now?", true)) {
             effects.choose(selection.choices)
             WizardAnswer.Plan(path, launchers, launcherChoice, selection.picker, selection.heads, extras, agyBinary)
@@ -173,11 +175,7 @@ internal class SetupCommand(
     }
 
     private suspend fun install(plan: WizardAnswer.Plan): Boolean {
-        val companion = seatd.prepare(plan.extras.seatd)
-        if (companion == SetupSeatd.Result.CANCELLED) {
-            frame.outroWarn("Setup requires seatd. Run splice setup to resume.")
-            return false
-        }
+        if (!seatd.apply(plan.extras.seatd)) return false
         if (!linked()) return false
         val added = plan.picker.addAll(plan.heads)
         val complete = added.restarted && added.landed.size == plan.heads.size
@@ -194,7 +192,7 @@ internal class SetupCommand(
         )
         // Without a terminal there is no consent to launch OAuth. The next steps still name each missing login.
         val signedIn = !prompts.hasConsole() || signIn.signInPending(topology)
-        val desktop = applyDesktopAndAgy(plan, companion)
+        val desktop = applyDesktopAndAgy(plan)
         val live = headChoices.checkLive(added.landed, topology, env)
         effects.checkup(env)
         val ok = listOf(complete, linked, saved, signedIn, desktop, live).all { it }
@@ -224,10 +222,10 @@ internal class SetupCommand(
         return ok && readiness.state != GatewayState.EMPTY
     }
 
-    private suspend fun applyDesktopAndAgy(plan: WizardAnswer.Plan, companion: SetupSeatd.Result): Boolean {
+    private suspend fun applyDesktopAndAgy(plan: WizardAnswer.Plan): Boolean {
         if (plan.extras.enableDesktop) {
             val enabled = Cancellables.runCatchingBestEffort {
-                effects.desktop.on.enable(companion)
+                effects.desktop.on()
             }.getOrElse { failure ->
                 HandledFailures.record("cli.setup.enable_desktop", failure)
                 false

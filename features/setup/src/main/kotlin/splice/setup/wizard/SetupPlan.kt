@@ -2,13 +2,12 @@
 // Split from SetupCommand.kt (Nov 23, 2026, concentration).
 package splice.setup.wizard
 
-import splice.desktop.seatd.SeatdChoice
 import splice.terminal.WizardFrame
 import java.nio.file.Path
 
 /** What the wizard's questions end in: a plan the operator said go to, or the reason it ends without installing. */
 internal sealed class WizardAnswer {
-    class Cancelled(val reason: String) : WizardAnswer()
+    class Cancelled(val reason: String, val failed: Boolean = false) : WizardAnswer()
 
     class Plan(
         val path: Path,
@@ -29,7 +28,7 @@ internal data class SetupExtras(
     val modes: List<String>,
     val autoUpdate: Boolean,
     val codexHooks: CodexHooksChoice = CodexHooksChoice(),
-    val seatd: SeatdChoice? = null,
+    val seatd: SeatdAnswer? = null,
     val enableDesktop: Boolean = false,
 )
 

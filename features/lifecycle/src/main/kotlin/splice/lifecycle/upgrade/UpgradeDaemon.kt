@@ -116,9 +116,6 @@ internal sealed class DaemonRestarted {
     data class RecoveryFailed(val reason: String) : DaemonRestarted()
 }
 
-// The CLI reports an unknown command with exit 2.
-private const val UNKNOWN_VERB = 2
-
 internal class UpgradeDaemon(
     private val output: TerminalOutput,
     private val process: UpgradeProcess,
@@ -295,25 +292,6 @@ internal class UpgradeDaemon(
             status.servingBuild(pid) == expectedBuild -> DaemonRestarted.Serving
             else -> DaemonRestarted.UnverifiedBuild
         }
-    }
-
-    /** Older jars report an unknown verb with exit 2. Only an unmarked legacy release can omit this step.
-     *  What the install said is passed on: aftercare finds seatd current by then and says nothing. */
-    fun requireSeatd(java: String, jar: Path): Upgraded<Unit> {
-        val result = process(listOf(java, "-jar", jar.toString(), "require-seatd"), false)
-        if (result.code == 0) {
-            result.stdout.lines().filter(String::isNotBlank).forEach(output::line)
-            return Upgraded.Ok(Unit)
-        }
-        if (result.code == UNKNOWN_VERB && legacyRuntime(jar)) return Upgraded.Ok(Unit)
-        return Upgraded.Refused("seatd is required. " + result.stdout.trim().ifBlank { "Run splice setup --update." })
-    }
-
-    private fun legacyRuntime(jar: Path): Boolean = try {
-        JarFile(jar.toFile()).use { it.getJarEntry("seatd-required") == null }
-    } catch (failure: IOException) {
-        HandledFailures.record("upgrade.read_runtime", failure)
-        false
     }
 
     /** The release's own doctor runs against the live jar. */

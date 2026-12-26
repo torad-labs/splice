@@ -6,6 +6,7 @@ package splice.setup.capability
 
 import splice.core.mcp.McpHarness
 import splice.desktop.seatd.SeatdAdvice
+import splice.desktop.seatd.SeatdChoice
 import splice.desktop.setup.DesktopMode
 import splice.sessions.peercontrol.CodexHooksState
 
@@ -36,8 +37,8 @@ internal class CapabilityGaps(private val facts: Capabilities, private val claud
 
     private fun seatd(): Gap? = Gap(
         GapKind.SEATD,
-        "seatd is not installed. ${SeatdAdvice.about} ${SeatdAdvice.how}",
-    ).takeUnless { facts.seatdReady }
+        "seatd is not installed. ${SeatdAdvice.about} ${SeatdAdvice.WITHOUT}",
+    ).takeUnless { facts.seatdReady || facts.seatdChoice == SeatdChoice.DECLINED }
 
     private fun desktop(): Gap? = Gap(
         GapKind.DESKTOP_STANDARD,

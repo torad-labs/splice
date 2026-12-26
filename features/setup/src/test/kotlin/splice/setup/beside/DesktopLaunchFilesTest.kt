@@ -147,7 +147,8 @@ class DesktopLaunchFilesTest {
             f.args(),
         )
         Files.delete(f.pipe)
-        f.refused(door)
+        f.run(door)
+        assertEquals(f.doorWords.drop(1), f.args())
     }
 
     @Test
@@ -170,7 +171,7 @@ class DesktopLaunchFilesTest {
     }
 
     @Test
-    fun `removing seatd refuses the gateway launch before credentials or arguments reach Claude`() =
+    fun `without seatd the gateway still passes its key and arguments directly to Claude`() =
         UserHome.within(home) {
             val f = DesktopFileRig(home)
             f.putIn(5678)
@@ -186,9 +187,10 @@ class DesktopLaunchFilesTest {
                 "ANTHROPIC_BASE_URL" to "http://localhost:5678/door",
                 "CLAUDE_CONFIG_DIR" to "sessions",
             )
-            f.refused(profile + door)
-            assertFalse(Files.exists(home.resolve("argv")))
-            assertFalse(Files.exists(home.resolve("environment")))
+            f.run(profile + door)
+            assertEquals("fixture", f.env("ANTHROPIC_AUTH_TOKEN"))
+            assertEquals(f.doorWords.drop(1), f.args())
+            assertEquals("", f.env("SPLICE_FOREGROUND_OWNER"))
         }
 
     @Test

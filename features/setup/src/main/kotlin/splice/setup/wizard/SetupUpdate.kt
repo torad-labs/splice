@@ -34,8 +34,7 @@ internal class SetupUpdate(
     private val sync = SetupMcpSync(env)
     private val codexHooks = SetupCodexHooks(prompts)
     private val autoUpdate = SetupAutoUpdate(prompts, env)
-    private val seatd = SetupSeatd(prompts, env, effects.seatd)
-    private val desktopUpdate = SetupUpdateDesktop(frame, seatd, desktopOn, checks)
+    private val desktopUpdate = SetupUpdateDesktop(frame, desktopOn, checks)
 
     private val claudeWrapped: Boolean
         get() = Cancellables.runCatchingBestEffort {
@@ -43,8 +42,8 @@ internal class SetupUpdate(
             InstallCommand(quiet, quiet).runsShim(CLAUDE_COMMAND, env)
         }.onFailure { HandledFailures.record("setup.update.check_claude_wrapped", it) }.getOrDefault(false)
 
-    /** Optional offers may be declined after the required runtime is ready. */
-    suspend fun run(): Boolean {
+    /** Declining one offer never prevents the others. */
+    suspend fun run(seatd: SetupSeatd = prompts.seatd(env, effects.seatd)): Boolean {
         frame.intro("splice setup --update")
         val path = TopologyLoader.configPath(env)
         if (!Files.exists(path)) {
@@ -52,15 +51,17 @@ internal class SetupUpdate(
             frame.outro("Run `splice setup` first.")
             return false
         }
-        val runtime = seatd.update()
-        if (runtime == SetupSeatd.UpdateOutcome.FAILED || !seatd.installed()) {
-            frame.outroWarn("Splice requires seatd. Run `splice setup --update` in a terminal to install it.")
-            return false
+        val answer = seatd.answer(SeatdStep.UPDATE)
+        if (!seatd.apply(answer)) return false
+        val offer = when (answer) {
+            SeatdAnswer.INSTALL -> SetupOffer.DONE
+            SeatdAnswer.WITHOUT, SeatdAnswer.STOP -> SetupOffer.DECLINED
+            null -> SetupOffer.NOTHING
         }
-        return finishUpdate(path, runtime)
+        return finishUpdate(path, offer)
     }
 
-    private suspend fun finishUpdate(path: Path, runtime: SetupSeatd.UpdateOutcome): Boolean {
+    private suspend fun finishUpdate(path: Path, runtime: SetupOffer): Boolean {
         val shimFailed = !shim()
         val facts = detect().capabilities
         val allGaps = facts?.let { CapabilityGaps(it, claudeWrapped).all() }.orEmpty()
@@ -82,7 +83,7 @@ internal class SetupUpdate(
         facts: Capabilities?,
         gaps: List<Gap>,
         shimFailed: Boolean,
-        seatdResult: SetupSeatd.UpdateOutcome,
+        seatdResult: SetupOffer,
     ): Int {
         val kinds = gaps.map { it.kind }.toSet()
         val desktop = facts?.desktop
@@ -93,7 +94,7 @@ internal class SetupUpdate(
         val currentFacts = refreshed ?: facts
         val currentGaps = refreshed?.let { CapabilityGaps(it, claudeWrapped).all() } ?: gaps
         val outcomes = listOf(
-            Outcome(seatdResult.offer, seatdResult.open),
+            Outcome(seatdResult),
             launcherOutcome,
             desktopOutcome,
             desktopUpdate.managedPolicyOffer(currentGaps, currentFacts?.desktop?.managed),

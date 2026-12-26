@@ -1,7 +1,6 @@
 package splice.setup.capability
 
 import splice.core.util.EnvReader
-import splice.desktop.seatd.SeatdAdvice
 import splice.desktop.seatd.SeatdChoice
 import splice.desktop.seatd.SeatdConsent
 import splice.lifecycle.seatd.SeatdCompanion
@@ -24,6 +23,6 @@ internal class SeatdRefresh(private val env: EnvReader, private val seatd: Seatd
             seatd.onMachine()?.ours == false ||
             seatd.current() ||
             !seatd.hasInstallation()
-        return if (skip) null else seatd.install(SeatdAdvice.SETUP)
+        return if (skip) null else seatd.install()
     }
 }

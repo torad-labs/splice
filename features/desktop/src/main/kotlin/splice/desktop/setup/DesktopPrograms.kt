@@ -67,8 +67,14 @@ public class DesktopPrograms(
         if (clientScripts) scripts.lay(port)
         val merger = checkNotNull(javaClass.getResource("/desktop-code-launch.pl")).readText()
         SecureFile.writeAtomic(codeLaunch, merger, ownerOnlyExecutable)
-        val resolvedPipe = pipe ?: SeatdOnMachine(env).launcherPipe()
-        val fallbackPipe = installPaths.desktopPipe?.takeIf { pipe == null && it != resolvedPipe }
+        val machine = SeatdOnMachine(env)
+        val resolvedPipe = pipe ?: machine.launcherPipe()
+        val fallbackPipe = if (pipe == null) {
+            installPaths.desktopPipe?.takeUnless { it == resolvedPipe }
+                ?: machine.find()?.pipe?.takeUnless { it == resolvedPipe }
+        } else {
+            null
+        }
         val binDirForSeatd = installPaths.binDir.takeIf { pipe == null }
         SecureFile.writeAtomic(
             credential,

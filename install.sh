@@ -10,6 +10,7 @@
 #   SPLICE_JAR=/path/to.jar SPLICE_SHIM=/path/to/splice-launch ./install.sh
 #   curl -fsSL https://splice.torad.ai/download/install.sh | bash   # release mode: downloads from splice.torad.ai/download
 #   SPLICE_VERSION=v0.4.0 bash install.sh                   # release mode, pinned to one release
+#   SPLICE_SEATD=yes|no         install seatd or go without it, overriding the remembered answer
 set -euo pipefail
 
 SHARE_DIR="${SPLICE_SHARE_DIR:-$HOME/.local/share/splice}"
@@ -49,13 +50,17 @@ elif command -v zypper >/dev/null 2>&1; then PKG="sudo zypper install -y"
 elif command -v brew >/dev/null 2>&1; then PKG="brew install"
 fi
 
+interactive() {
+  [ "${SPLICE_NONINTERACTIVE:-0}" != 1 ] && [ -t 0 ] && [ -t 1 ]
+}
+
 # read_prompt <prompt> — reads one answer into PROMPT_REPLY when both stdin and stdout are terminals,
 # unless SPLICE_NONINTERACTIVE=1 disables prompts. Piped installs (`curl ... | bash`) never block on /dev/tty.
 PROMPT_REPLY=""
 read_prompt() {
   local prompt="$1"
   PROMPT_REPLY=""
-  if [ "${SPLICE_NONINTERACTIVE:-0}" != 1 ] && [ -t 0 ] && [ -t 1 ]; then
+  if interactive; then
     printf '%s' "$prompt"
     read -r PROMPT_REPLY || return 1
   else
@@ -1000,17 +1005,47 @@ validate_candidate() {
   #   exit 1  the candidate daemon exited or never became healthy.
   #   exit 0  the candidate booted healthy in isolation.
   #   exit 2  a jar from before this verb cannot say, and installs as it always did.
-  BOOT_CHECK_EXIT=0
-  BOOT_CHECK_SAID="$("$JAVA_BIN" -Duser.home="$HOME" -jar "$JAR_TMP" check-boot 2>/dev/null </dev/null)" || BOOT_CHECK_EXIT=$?
-  if [ "$BOOT_CHECK_EXIT" != 0 ] && [ "$BOOT_CHECK_EXIT" != 2 ]; then
-    if [ -n "$BOOT_CHECK_SAID" ]; then
-      printf '%s\n' "$BOOT_CHECK_SAID" >&2
-    else
-      echo "splice: the candidate jar failed its isolated boot check (exit $BOOT_CHECK_EXIT)" >&2
+  boot_check
+}
+
+boot_check() {
+  local check_exit=0 said fix_exit=0
+  said="$(run_jar "$JAR_TMP" check-boot 2>/dev/null </dev/null)" || check_exit=$?
+  if [ "$check_exit" = 2 ]; then return 0; fi
+  if [ -n "$said" ]; then printf '%s\n' "$said"; fi
+  if [ "$check_exit" = 0 ] && [[ "$said" != *"splice: off:"* ]]; then return 0; fi
+  if [ "$check_exit" = 3 ] || [ "$check_exit" = 0 ]; then
+    if [ "$#" = 0 ] && read_prompt "splice: fix splice.toml now? It is backed up first. [Y/n] "; then
+      case "$PROMPT_REPLY" in
+        ""|y|Y|yes|YES|Yes)
+          run_jar "$JAR_TMP" check-config --fix || fix_exit=$?
+          if [ "$fix_exit" != 0 ]; then echo "splice: some settings still need attention" >&2; fi
+          boot_check checked
+          return ;;
+      esac
     fi
+    if [ "$check_exit" = 0 ]; then return 0; fi
+    echo "splice: nothing was installed. To repair splice.toml, run the installer in a terminal:" >&2
+    echo "  bash <(curl -fsSL https://splice.torad.ai/download/install.sh)" >&2
+    if ! interactive; then exit 4; fi
+  else
+    echo "splice: the candidate jar failed its isolated boot check (exit $check_exit)" >&2
     echo "splice: nothing was installed" >&2
-    exit 1
   fi
+  exit 1
+}
+
+seatd_step() {
+  local result=0
+  if interactive; then
+    SPLICE_JAR="$JAR_TMP" run_jar "$JAR_TMP" install-seatd || result=$?
+  else
+    SPLICE_JAR="$JAR_TMP" run_jar "$JAR_TMP" install-seatd </dev/null || result=$?
+  fi
+  case "$result" in
+    0|2) return 0 ;; # An older pinned release has no such command.
+    *) echo "splice: nothing was installed" >&2; exit "$result" ;;
+  esac
 }
 
 # 1c. From here to the end of the change this script is the one writer to the install: it holds the lock `splice upgrade`
@@ -1339,9 +1374,9 @@ post_install() {
   fi
 
   _interactive_tty=0
-  if [ "${SPLICE_NONINTERACTIVE:-0}" != 1 ] && [ -t 0 ] && [ -t 1 ]; then _interactive_tty=1; fi
+  if interactive; then _interactive_tty=1; fi
   # On upgrades, refresh managed launchers, plugins, shims, and hub units identically to `splice upgrade`.
-  # The candidate already verified its runtime before publication.
+  # The candidate already settled the seatd choice before publication.
   if [ "$HAD_JAR" = 1 ]; then
     if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" upgrade --aftercare --auto --skip-seatd; then
       echo "splice: post-install maintenance did not finish; run 'splice setup --update' to check" >&2
@@ -1366,7 +1401,7 @@ post_install() {
   # Offer Claude Desktop support when Desktop is detected and not already on Splice (with upfront reassurance).
   # Piped/non-interactive installs pass --show so they never block on stdin.
   desktop_offer=(offer-desktop)
-  if [ "${SPLICE_NONINTERACTIVE:-0}" = 1 ] || [ ! -t 0 ] || [ ! -t 1 ]; then
+  if ! interactive; then
     desktop_offer+=(--show)
   fi
   if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" "${desktop_offer[@]}"; then
@@ -1453,10 +1488,7 @@ main() {
   validate_candidate
   acquire_lock
   # Use the candidate's own pin, under the writer lock, before replacing any running Splice files.
-  if ! SPLICE_JAR="$JAR_TMP" run_jar "$JAR_TMP" require-seatd </dev/null; then
-    echo "splice: required seatd runtime unavailable. Splice was not activated." >&2
-    exit 1
-  fi
+  seatd_step
   prepare_commit
   commit_artifacts
   install_commands

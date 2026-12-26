@@ -38,11 +38,45 @@ describe("install.sh refuses a candidate that fails its isolated boot check", ()
       FAKE_BOOT_SAID: "splice: splice.toml refuses boot:\n  heads.demo.provider: no such provider",
     });
 
-    expect(r.code).toBe(1);
+    expect(r.code).toBe(4);
+    expect(r.out).toContain("bash <(curl");
+    expect(r.out).not.toContain("opened the fix session");
     expect(r.out).toContain("heads.demo.provider: no such provider");
     expect(r.out).toContain("splice: nothing was installed");
     expect(tree(box.share)).toEqual(before);
     expect(existsSync(box.binDir) ? tree(box.binDir) : {}).toEqual(binBefore);
+  });
+
+  for (const repair of [true, false]) {
+    test(`repair runs once in the terminal, then the check ${repair ? "passes" : "still fails"}`, async () => {
+      const box = sandbox();
+      let output = "";
+      let answered = false;
+      const proc = Bun.spawn([process.env.INSTALL_TEST_BASH ?? "bash", box.installer], {
+        cwd: box.dir,
+        env: { ...box.env, FAKE_BOOT_EXIT: "3", FAKE_BOOT_SAID: "bad config", FAKE_BOOT_REPAIR: repair ? "1" : "0" },
+        terminal: { data(terminal, data) {
+          output += Buffer.from(data).toString();
+          if (!answered && output.includes("backed up first. [Y/n] ")) {
+            answered = true;
+            terminal.write("y\n");
+          }
+        } },
+      });
+      try {
+        expect(await proc.exited, output).toBe(repair ? 0 : 1);
+        expect(output.match(/opened the fix session/g)?.length).toBe(1);
+        expect(existsSync(join(box.share, "splice.jar"))).toBe(repair);
+      } finally { proc.terminal?.close(); }
+    });
+  }
+
+  test("a partial start tells a piped installer what is off and goes on", async () => {
+    const box = sandbox();
+    const r = await install(box, { FAKE_BOOT_SAID: "splice: off: providers.work" });
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain("splice: off: providers.work");
+    expect(r.out).not.toContain("opened the fix session");
   });
 
   test("a jar from before check-boot exits 2 and installs as before", async () => {

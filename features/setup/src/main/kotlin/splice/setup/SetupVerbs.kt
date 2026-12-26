@@ -7,13 +7,16 @@ import splice.setup.claude.ClaudeCommand
 import splice.setup.desktop.DesktopCommand
 import splice.setup.mcp.McpServiceCommand
 import splice.setup.wizard.DesktopOfferCommand
-import splice.setup.wizard.SeatdInstallCommand
+import splice.setup.wizard.SeatdStep
 import splice.setup.wizard.SetupCommand
 import splice.setup.wizard.SetupPrompts
 
 public class SetupVerbs(private val host: SetupHost, private val env: EnvReader) {
     /** The wizard, or with [update] the checkup of an existing install. */
-    public suspend fun setup(update: Boolean): Boolean = SetupCommand(host, env).setup(update)
+    public suspend fun setup(update: Boolean): Int {
+        val wizard = SetupCommand(host, env)
+        return if (wizard.setup(update)) 0 else wizard.failureExit
+    }
 
     public suspend fun desktop(args: List<String>): Int = DesktopCommand(env, host).run(args)
 
@@ -29,10 +32,14 @@ public class SetupVerbs(private val host: SetupHost, private val env: EnvReader)
 
     public suspend fun mcp(args: List<String>): Int = McpServiceCommand(host.out, host.err, env).run(args)
 
-    /** The runtime every install includes, laid unless the person refused it. */
-    public fun requireSeatd(): Int = seatd().requireRuntime()
+    /** The installer uses the bundled pin unless the person opted out. */
+    public fun installSeatd(): Int {
+        val step = SetupPrompts(host.err).seatd(env)
+        return if (step.apply(step.answer(SeatdStep.INSTALLER))) 0 else step.failureExit
+    }
 
-    public suspend fun offerSeatd(showOnly: Boolean): Int = seatd().run(showOnly)
-
-    private fun seatd() = SeatdInstallCommand(env, SetupPrompts(host.err))
+    public fun offerSeatd() {
+        val step = SetupPrompts(host.err).seatd(env)
+        step.apply(step.answer(SeatdStep.AFTERCARE))
+    }
 }

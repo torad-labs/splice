@@ -1,13 +1,8 @@
-// NEW: interactive pre-launch seatd prompt, daemon/binary recovery menus, and managed-policy offer for side-by-side.
+// NEW: daemon/binary recovery menus, and managed-policy offer for side-by-side.
 package splice.setup.beside
 
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
-import splice.desktop.seatd.SeatdAdvice
-import splice.desktop.seatd.SeatdChoice
-import splice.desktop.seatd.SeatdConsent
-import splice.lifecycle.seatd.SeatdCompanion
-import splice.lifecycle.seatd.SeatdInstaller
 import splice.sessions.command.hook.StreamDevice
 import splice.sessions.command.hook.StreamTerminal
 import splice.setup.DaemonUp
@@ -29,19 +24,7 @@ internal data class SideBySideUi(
     public val recovery: ChoicePrompt,
     public val managedPolicy: SetupManagedPolicy,
     public val terminalFallback: TerminalClaudeFallback,
-    public val seatd: SeatdCompanion,
 ) {
-    /** A missing runtime must never silently change the launch path. */
-    public fun ensureSeatdBeforeLaunch(env: EnvReader, out: TerminalOutput): Boolean {
-        if (seatd.ready()) return true
-        if (!stdin.isTerminal()) {
-            out.line("splice: seatd is required. " + SeatdAdvice.how)
-            return false
-        }
-        val picked = recovery.choose("Splice requires seatd.", SIDE_BY_SIDE_SEATD_OPTIONS)
-        return picked == 0 && installSeatdWithRecovery(env, out)
-    }
-
     /** Ensures the daemon is running on [port], offering retry or terminal fallback instead of a dead-end exit. */
     public fun ensureDaemonReady(port: Int, daemon: DaemonUp, out: TerminalOutput, err: TerminalOutput): Int? {
         while (!daemon.ensure(port)) {
@@ -87,24 +70,6 @@ internal data class SideBySideUi(
     public fun ensureManagedPolicy(launch: Path) {
         managedPolicy.install(launch, allowSudo = stdin.isTerminal())
     }
-
-    private fun installSeatdWithRecovery(env: EnvReader, out: TerminalOutput): Boolean {
-        SeatdConsent(env).save(SeatdChoice.OPTED_IN)?.let(out::line)
-        while (true) {
-            val result = seatd.install(SeatdAdvice.SETUP)
-            SeatdAdvice.lines(result).forEach(out::line)
-            if (result !is SeatdInstaller.Result.Failed) return true
-            val next = recovery.choose(
-                "seatd install failed. How would you like to proceed?",
-                SIDE_BY_SIDE_SEATD_RETRY_OPTIONS,
-                defaultIndex = 0,
-            )
-            when (next) {
-                0 -> continue
-                else -> return false
-            }
-        }
-    }
 }
 
 internal object DefaultSideBySideUi {
@@ -119,7 +84,6 @@ internal object DefaultSideBySideUi {
                 out.line("Run: splice launch claude")
                 0
             },
-            seatd = SeatdInstaller(env),
         )
     }
 
@@ -130,16 +94,6 @@ internal object DefaultSideBySideUi {
 }
 
 private const val OPTION_CANCEL = "Cancel"
-
-private val SIDE_BY_SIDE_SEATD_OPTIONS = listOf(
-    Choice("Install seatd now"),
-    Choice(OPTION_CANCEL),
-)
-
-private val SIDE_BY_SIDE_SEATD_RETRY_OPTIONS = listOf(
-    Choice("Retry download"),
-    Choice(OPTION_CANCEL),
-)
 
 private val DAEMON_RECOVERY_OPTIONS = listOf(
     Choice("Retry starting daemon / inspect doctor"),

@@ -80,7 +80,7 @@
 :features-diagnostics -> :core :integrations-http :integrations-daemon-client :integrations-topology :integrations-upstream :integrations-claude-code :integrations-dialects-openai-chat :features-accounts :features-auth :features-launch :features-turns :features-usage :integrations-storage
 # launching Claude Code against a head: the exec recipe, the Claude head's wrap, the resume hook,
 # and the wrapper commands `splice install` links to the launch shim from splice.toml's heads.
-:features-launch -> :core :integrations-claude-code :integrations-daemon-client :integrations-http :integrations-storage :integrations-topology
+:features-launch -> :core :integrations-claude-code :integrations-daemon-client :integrations-http :integrations-storage :integrations-terminal :integrations-topology
 # the daemon's knobs and splice.toml, read and written as data.
 :features-configuration -> :core :integrations-http :integrations-storage :integrations-topology
 # `splice add`, which appends a provider to splice.toml after the operator signs in and the checks pass, and

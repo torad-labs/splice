@@ -31,11 +31,12 @@ internal class JsonStateReads(private val json: Json, private val log: LogSink) 
     // and skipped readable dotfiles symlinks; strict read a symlinked local as "fresh head" and
     // seeded OVER the operator's link. Now the read is attempted first and only a proven absence
     // (NoSuch + no NOFOLLOW entry) is quiet-empty.
-    fun tolerant(path: Path): JsonObject = Cancellables
+    fun tolerant(path: Path, onWarning: LogSink? = null): JsonObject = Cancellables
         .runCatchingCancellable { json.parseToJsonElement(Files.readString(path)).jsonObject }
         .getOrElse { failure ->
             val genuinelyAbsent = failure is NoSuchFileException && !Files.exists(path, NOFOLLOW_LINKS)
             if (!genuinelyAbsent) {
+                onWarning?.invoke("$path unreadable; using only the MCP servers already saved for this command")
                 log(
                     "[materialize] $path unreadable (${SafeFailureText.render(failure)}): " +
                         "global state NOT inherited by this head\n",

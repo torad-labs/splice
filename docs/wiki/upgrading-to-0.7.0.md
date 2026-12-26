@@ -573,7 +573,7 @@ An explicit `--to` installs a release listed in `upgrade-rejected` and takes it 
 Use this when an upgrade or a rollback leaves an install you would rather rebuild. It keeps your configuration unless you remove it.
 
 1. Stop your `seatd` seats with `splice session list` and `splice session stop <name>`; uninstalling does not stop them.
-2. `splice uninstall`. It removes every command link in `~/.local/bin` (your own `claude` stays), the systemd user units on Linux, Splice's `/login`, the bundled plugin files, the `Claude (Splice)` app launcher and what `splice desktop on` changed in Claude Desktop. It leaves the jar, your topology, keys, sign-ins, state and the `seatd` bundle.
+2. `splice uninstall`. It removes every command link in `~/.local/bin` (a wrapped `claude` is put back on Claude Code unless you choose `--keep-claude`), the systemd user units on Linux, Splice's `/login`, the bundled plugin files, the `Claude (Splice)` app launcher and what `splice desktop on` changed in Claude Desktop. It leaves the jar, your topology, keys, sign-ins, state and the `seatd` bundle.
 3. To keep nothing, move `~/.local/share/splice`, `~/.config/splice` and `~/.splice` to the trash as [Clean uninstall](disk-and-privacy.md#clean-uninstall) lists them, and remove the two `seatd` links if `ls -l ~/.local/bin/seatd ~/.local/bin/seat` shows they point into the folder you removed.
 4. Install again with the one-liner from [Getting started](getting-started.md#install-a-release). With your configuration kept it ends on `splice setup --update`; on a clean machine it ends on `splice setup`.
 

@@ -32,11 +32,25 @@ internal fun interface CommandFactory {
         override fun invoke(args: Array<String>): Command? = command.takeIf { args.size == 1 }
     }
 
-    /** `install` and `uninstall` take no word. `--all`, the word earlier releases gave their whole run, still reads
-     *  as the bare verb, so an installer, a script or a printed fix that spells it keeps working. */
-    class AloneOrAll(private val command: Command) : CommandFactory {
-        override fun invoke(args: Array<String>): Command? =
-            command.takeIf { args.size == 1 || (args.size == 2 && args[1] == "--all") }
+    /** Only named replacements may move an existing command. */
+    object LinkCommands : CommandFactory {
+        override fun invoke(args: Array<String>): Command? {
+            val flags = args.drop(1)
+            val rest = flags.filterNot { it == "--all" }
+            if (flags.size - rest.size > 1) return null
+            return if (args.first() == "uninstall") {
+                Command.Uninstall(rest.isNotEmpty()).takeIf { rest.isEmpty() || rest == listOf("--keep-claude") }
+            } else {
+                val pairs = rest.chunked(2)
+                Command.Install(pairs.map { it.last() }.toSet()).takeIf { pairs.all(::replacement) }
+            }
+        }
+
+        private fun replacement(pair: List<String>): Boolean =
+            pair.size == 2 && pair.first() == "--replace" && bareName(pair.last())
+
+        private fun bareName(name: String): Boolean =
+            name.isNotBlank() && !name.startsWith("-") && '/' !in name
     }
 }
 
@@ -126,8 +140,8 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
             }
         },
     ),
-    "install" to CommandRegistration("", CommandFactory.AloneOrAll(Command.Install)),
-    "uninstall" to CommandRegistration("", CommandFactory.AloneOrAll(Command.Uninstall)),
+    "install" to CommandRegistration("[--replace <name>]...", CommandFactory.LinkCommands),
+    "uninstall" to CommandRegistration("[--keep-claude]", CommandFactory.LinkCommands),
     // `login [--no-browser | <head> [--label <name> [--discard]] | <server> [--key-stdin]]`: bare `splice login`
     // opens Splice Console's Accounts page (`--no-browser` prints the launch URL instead). `--label` / `--discard`
     // (V4-276) and `--key-stdin` (server mode, F7) apply to explicit head/server logins.

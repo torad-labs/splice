@@ -276,7 +276,7 @@ class DoctorCommandTest {
 
         val (_, out) = runDoctor(env(tmp, bin, share, mapOf("OPENROUTER_API_KEY" to "k")))
         assertTrue(out.contains("not a splice-managed symlink"), out)
-        assertTrue(out.contains("move the foreign file aside, then: splice install --all"), out)
+        assertTrue(out.contains("install --replace splice"), out)
     }
 
     @Test

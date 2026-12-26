@@ -91,6 +91,7 @@ case "$*" in
     mkdir -p "$SPLICE_BIN_DIR"
     ln -sfn "$SPLICE_SHARE_DIR/splice-launch" "$SPLICE_BIN_DIR/splice"
     ln -sfn "$SPLICE_SHARE_DIR/splice-launch" "$SPLICE_BIN_DIR/claude-splice"
+    exit "\${FAKE_INSTALL_EXIT:-0}"
     ;;
   *) : ;;
 esac

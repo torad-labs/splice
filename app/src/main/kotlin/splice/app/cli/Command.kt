@@ -15,6 +15,7 @@ import splice.app.TraceWiring
 import splice.app.daemon.ConfigPreflight
 import splice.core.GATEWAY_VERSION
 import splice.core.SHIM_VERSION
+import splice.core.terminal.ANSWER_NEEDED_EXIT
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.diagnostics.logs.LogsCommand
@@ -160,27 +161,30 @@ public sealed class Command {
     public data class OfferDesktop(val showOnly: Boolean) : Command() {
         override suspend fun run(): Int = setupVerbs.offerDesktop(showOnly)
     }
-    public data object Install : Command() {
+    public data class Install(val replace: Set<String> = emptySet()) : Command() {
         override suspend fun run(): Int {
             val env = environment
             val command = InstallWiring.command()
-            command.missingShim(env)?.let { return refusal(it) }
-            val result = command.install(null, env)
-            if (result == InstallResult.Linked) {
-                InstallWiring.layUnits(env)
-                splice.launch.plugin.PluginInstallWiring(printed).lay(env)
-            }
-            return when (result) {
-                InstallResult.Linked -> 0
+            return when (val result = command.install(null, env, replace)) {
+                is InstallResult.Linked -> {
+                    val done = command.settle(result, env)
+                    if (command.runsShim("splice", env)) {
+                        InstallWiring.layUnits(env)
+                    } else {
+                        warned.line("splice: the background service is not set up until splice is linked")
+                    }
+                    splice.launch.plugin.PluginInstallWiring(printed).lay(env)
+                    if (done) 0 else ANSWER_NEEDED_EXIT
+                }
                 InstallResult.Declined -> 1
                 is InstallResult.Refused -> refusal(result.sentence)
             }
         }
     }
-    public data object Uninstall : Command() {
+    public data class Uninstall(val keepClaude: Boolean = false) : Command() {
         override suspend fun run(): Int {
             val env = environment
-            val removed = InstallWiring.command().uninstall(null, env)
+            val removed = InstallWiring.command().uninstall(null, env, keepClaude)
             if (removed) InstallWiring.retireUnits(env)
             if (removed) InstallWiring.retireLogin(env)
             if (removed) splice.launch.plugin.PluginInstallWiring(printed).retire(env)

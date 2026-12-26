@@ -6,11 +6,15 @@
 package splice.storage.config
 
 import splice.core.config.UserHome
+import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.storage.install.seatdPipePinDocument
+import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import kotlin.io.path.isSymbolicLink
 
 /** The selected Splice configuration file. Its siblings belong to the same installation. */
 public class ConfigPaths {
@@ -62,3 +66,21 @@ public class InstallPaths(
 
 // The pin is trusted release data, but a version must still be one path segment.
 private val SEATD_VERSION_SEGMENT = Regex("""[0-9]+(?:\.[0-9]+){2}(?:[-+][0-9A-Za-z.+-]+)?""")
+
+/** Ownership is proved by the destination, never just by the command name. */
+public object LauncherLinks {
+    public fun owns(link: Path, launchShim: Path): Boolean {
+        if (!link.isSymbolicLink()) return false
+        val target = Cancellables.runCatchingBestEffort { Files.readSymbolicLink(link) }
+            .onFailure { HandledFailures.record("launcher_links.read_symlink", it) }
+            .getOrNull() ?: return false
+        val normalizedShim = launchShim.toAbsolutePath().normalize()
+        return when {
+            target == launchShim || target == normalizedShim -> true
+            !target.isAbsolute -> Cancellables.runCatchingBestEffort { Files.isSameFile(link, launchShim) }
+                .onFailure { HandledFailures.record("launcher_links.is_same_file", it) }
+                .getOrDefault(false)
+            else -> false
+        }
+    }
+}

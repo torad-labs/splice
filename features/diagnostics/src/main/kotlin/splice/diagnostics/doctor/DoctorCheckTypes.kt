@@ -82,6 +82,7 @@ internal enum class FixKind(val wire: String) {
 public enum class DoctorFix(public val wire: String) {
     /** `splice install --all`: links every head's wrapper and `splice` onto the installed shim. */
     INSTALL_ALL("install_all"),
+    REPLACE_SPLICE("replace_splice"),
 }
 
 /** Resolved control port + the version the listener there reports (null = nothing answering).

@@ -227,9 +227,10 @@ An upgrade changes no lane and retires no head by itself: retiring is the person
 
 ### 8. Install
 
-`splice setup` on a machine with no splice.toml links `claude` to splice on the door and adds no head keyed
-`claude`. The Claude plan leaves its tick list; `splice add claude` still adds that head for someone who runs Claude
-models on their plan. An upgrade changes no lane.
+`splice install` links every free name before asking whether to replace an existing program. A script can choose
+`--replace <name>`. Each replacement is kept in a dated backup. Plain `claude` is handled separately: use
+`splice claude door` to wrap it, `splice claude use <path>` to repair the stored program, and `splice claude unwrap`
+to undo the wrap. A lost record never prevents the undo. An upgrade changes no lane.
 
 ## Not in this change
 

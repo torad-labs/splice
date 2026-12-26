@@ -268,7 +268,7 @@ These files hold settings and statistics. Custom compaction instructions and tea
 | File | What it holds | Who can read it | How long it stays | Written by |
 | --- | --- | --- | --- | --- |
 | `~/.claude-<head>/settings.json` and `.claude.json` | The head's settings: its models, status line and hooks. `.claude.json` carries Claude Code's own keys forward. The `claude` head has no such folder: it runs over `~/.claude`, which splice does not rewrite, and carries its settings on the command line | Only you (0600) | Rewritten at each launch | `ClaudeConfigMaterializer.kt` |
-| `~/.claude-<head>/.splice-hook-origins.json` | Hook settings before and after the last materialization, with only the inherited entries splice actually appended; no callback IDs or launch owner | Only you (0600) | Rewritten at each launch, before the atomic settings swap | `ClaudeConfigMaterializer.kt` |
+| `~/.claude-<head>/.splice-hook-origins.json` | Hook origins and `last_good`, a snapshot of the settings and hooks this command inherits, including permissions. A broken read never replaces the last good snapshot | Only you (0600) | Rewritten at each launch, before the atomic settings swap | `ClaudeConfigMaterializer.kt` |
 | Links in `~/.claude-<head>/` to `~/.claude/` | The config a head shares: agents, commands, skills, hooks, plugins, `CLAUDE.md`, and, when shared, `sessions` and `projects`, whose existing files are merged into `~/.claude` the first time | Links only | Until you change what the head shares | `ClaudeConfigMaterializer.kt`, `SessionRegistryLink.kt`, `ProjectsLink.kt` |
 | `~/.claude-<head>/splice-*-hook.sh` | The sign-in, key-capture, resume and speed hook scripts (a foreground hook script from before its retirement may remain for sessions started then). They hold the daemon's local address and a path to the turn key's file, never a key | Only you (0700) | Rewritten at each launch | `HookScriptFiles.kt` |
 | `~/.claude-<head>/commands/login.md`, and links to your own commands | The head's `/login` command | Only you (0600) | Rewritten at each launch | `HeadCommandsDir.kt`, `GlobalEntryLinks.kt` |
@@ -589,9 +589,14 @@ Changed in Settings or with `PATCH /api/config`, `historyRetentionDays`, `activi
 | Splice's `/login` command in `~/.claude` (one you wrote stays) | `~/.splice/state/` and `~/.splice/logs/` |
 | Claude Desktop's Splice configuration, put back as before `splice desktop on`, and the `Claude (Splice)` app launcher | each head's `~/.claude-<head>/` folder |
 
-If `claude` itself is wrapped, uninstall leaves it and says how to unwrap it (`POST /api/claude-head/unwrap` on the control plane).
+If `claude` itself is wrapped, uninstall offers to restore the native executable before removing Splice's links.
+Without a terminal the default is to restore it. To keep it wrapped, use `splice uninstall --keep-claude`. Keep
+the launcher until you undo that choice: `SPLICE_HEAD=splice ~/.local/share/splice/splice-launch claude unwrap`.
 
-The full uninstall also removes the bundled Splice plugin and skills it laid (`~/.claude/skills/splice/` and the `splice`, `splice-peer`, `splice-mods` and `splice-desktop-policy` skills under `~/.agents/skills/`, only where splice's marker is present). Where one of the systemd units is overridden by a unit of the same name in `~/.config/systemd/user`, that one is yours: uninstall says so and leaves it running. `splice uninstall --all` refuses to remove the head commands, and says so, when `splice.toml` cannot be read, so fix or delete the file and run it again.
+The backups made by `splice install --replace <name>`, and those of replaced dangling links, stay in the bin
+folder as `<name>.before-splice-<time>`, retaining the original file's permissions.
+
+The full uninstall also removes the bundled Splice plugin and skills it laid (`~/.claude/skills/splice/` and the `splice`, `splice-peer`, `splice-mods` and `splice-desktop-policy` skills under `~/.agents/skills/`, only where splice's marker is present). Where one of the systemd units is overridden by a unit of the same name in `~/.config/systemd/user`, that one is yours: uninstall says so and leaves it running. A missing or unreadable `splice.toml` does not affect removal: the destination of each link proves ownership.
 
 What uninstall does **not** touch, even though splice put it there:
 

@@ -112,8 +112,9 @@ What the Mac showed on 2026-10-24 that this replaces: the relay modeled as an ap
   Anthropic through the server's Claude head. `/login` and `/logout` stay hidden, as on every remote command:
   the node holds no login, and signing in there would change nothing about where its turns go. Only a
   wrapped `claude` asks splice where to run, so on a node whose `claude` is Claude Code itself the add is
-  refused, naming `splice setup`, which wraps it. `claude` stays Claude Code's own link, which no remote
-  command makes, replaces or removes, `splice install` and `splice uninstall` included. An add that names the
+  directed to `splice claude door`, which wraps it. `claude` stays Claude Code's own link, which no remote
+  command makes, replaces or removes. Uninstall restores the native command unless asked to leave it wrapped.
+  For a different name already taken, the linker offers to save and replace its previous owner. An add that names the
   server alone takes the Claude head under its own command name, `claude-splice`, like any other command: a
   node with a head of that name refuses it as a name already taken, and plain `claude` takes it by its own
   address, `--as claude`.

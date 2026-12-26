@@ -120,6 +120,7 @@ internal class ClaudeSeatLauncher(
         val peerBrief = options.seat.brief.takeIf { peerCaller }
         val attachNow = !options.seat.detach && peerBrief == null
         val seatEnv = buildMap {
+            if (!attachNow) put("SPLICE_NONINTERACTIVE", "1")
             put(SPLICE_HEAD_ENV, CLAUDE_SPLICE_COMMAND)
             put(PEER_NAME_ENV, seatName)
             options.profile?.let { put(SPLICE_LAUNCH_PROFILE_ENV, it) }

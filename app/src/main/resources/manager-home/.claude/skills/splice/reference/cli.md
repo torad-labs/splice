@@ -63,8 +63,8 @@ You: `free` (run it), `ask` (person's yes first), `person` (the person runs it i
 | `peer` | Named peers every Claude Code session can message: register, list, revoke, rotate, webhooks, per-peer send limits, send and read as one, and a Codex thread's hooks | `register <name>`, `list`, `revoke <name>`, `rotate <name>`, `webhook set\|clear\|test`, `limit <name> <per-minute> <burst>\|--default`, `send --as`, `inbox --as`, `status --as`, `codex attach\|detach` | yes | yes (`--as` verbs use the peer's own key file) | `list`: free. Every other verb: ask |
 | `share` | LAN share, the server's side: offers this machine's heads to the person's other machines. `on` and `off` write `[share]` in `splice.toml` and restart a running daemon; `status` prints each command's address | `on [--port N]`, `off`, `status` (no word is `status`) | no (`status` asks the running daemon; a running daemon is restarted) | no | `on`, `off`: ask (they restart); `status`: ask (read-only) |
 | `remote` | LAN share, a node's side: commands this machine runs on another machine's heads. `add` writes one `[remote.<command>]` line and links the command, `remove` takes both out, each restarting a running daemon; the bare verb lists them and whether each server answers | `[list]`, `add <address> [--as <command>]`, `remove <command>` | no (a running daemon is restarted) | no | `add`, `remove`: ask (they restart); `list`: ask (read-only) |
-| `install` | Links head wrapper commands into `~/.local/bin`; with no head or `--all` on Linux it also lays splice's systemd user units | `[<head>\|--all]` | no | no | ask |
-| `uninstall` | Removes head wrapper links (never the jar, never config); with no head or `--all` on Linux it also stops, disables and removes the systemd user units splice laid | `[<head>\|--all]` | no | no | ask |
+| `install` | Link free commands and name conflicts | `[--all] [--replace <name>]...` | no | no | ask |
+| `uninstall` | Restore Claude and remove owned links and Linux user units | `[--all] [--keep-claude]` | no | no | ask |
 | `daemon` | Runs the daemon in the foreground (default with no verb) | none | is the daemon | no | never |
 | `start` | Starts the daemon through its systemd unit, else in the foreground | none | is the daemon | no | never |
 | `record-launch` | Internal: the launch shim calls it | internal | no | no | never |
@@ -423,8 +423,8 @@ splice uninstall
 ```
 
 `install` links the `splice` command and every command your `splice.toml` names (a door command, a remote command, and an old command an earlier release linked that is not retired) into `~/.local/bin`, pointing at the shared launch
-shim. A provider gets no command of its own: type `claude` and pick the model with `/model`. It refuses a name that a foreign file already
-holds and says which. On Linux it also lays splice's own systemd user units in
+shim. A provider gets no command of its own: type `claude` and pick the model with `/model`. Free names are linked first; use `splice install --replace <name>` to save and replace a command already
+there. Exit 4 names any commands still left out. On Linux it also lays splice's own systemd user units in
 `$XDG_DATA_HOME/systemd/user` (`~/.local/share/systemd/user` by default): `splice.service`, the daemon's unit, which
 runs the `splice` link this install made on the JDK it ran on (when the JDK or link path holds a character a unit
 cannot carry, no unit is laid and the verb says why), and the MCP hub's units when the hub front is installed beside
@@ -433,7 +433,8 @@ splice's and wins until its owner removes it; splice never writes there.
 `uninstall` removes `splice` and every command an earlier release linked, and never removes the jar, the shim,
 `splice.toml` or credentials. On Linux it also stops, disables and removes the systemd user units splice laid
 (sockets first), so neither the daemon nor the MCP hub starts again from the jar left on disk, and it names any
-override of the user's own that it leaves running. Neither takes a word (`--all`, the old spelling, reads the same).
+override of the user's own that it leaves running. Both accept `--all`. A wrapped `claude` is restored first unless you use `--keep-claude`. Both
+`splice claude use [<path>]` (choose the executable) and `splice claude unwrap [<path>]` work offline.
 Neither restarts anything, but `uninstall` stops the daemon when systemd is running it from `splice.service`, which
 cuts every turn in flight in every session, yours included.
 

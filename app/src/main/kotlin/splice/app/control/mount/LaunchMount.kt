@@ -101,6 +101,7 @@ internal class LaunchMount(
             }
         }
         route.get("/api/claude-head") { guard.guarded(call) { claudeHeadRoutes.status(call) } }
+        route.post("/api/claude-head/use") { guard.guarded(call) { claudeHeadRoutes.use(call) } }
         route.post("/api/claude-head/wrap") { guard.guarded(call) { claudeHeadRoutes.wrap(call) } }
         route.post("/api/claude-head/unwrap") { guard.guarded(call) { claudeHeadRoutes.unwrap(call) } }
     }

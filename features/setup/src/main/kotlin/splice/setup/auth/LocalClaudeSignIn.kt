@@ -65,7 +65,7 @@ internal class LocalClaudeSignIn(
             val held = NativeLoginHolders(ClaudeLoginLocations(paths).read(topology), profiles, log)
             val folders = ClaudeAccountFolders(paths.stateDir, profileRefresh = identities, held = held, log = log)
             val auth = NativeClaudeAuth(
-                wrapOverride ?: WrapProfile.head(paths),
+                wrapOverride ?: WrapProfile(paths).head(),
                 mapOf("HOME" to home.toString()),
                 dispatcher,
                 start,

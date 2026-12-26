@@ -172,7 +172,7 @@ internal class ControlPlane(
         log,
     )
 
-    private val wrap = WrapProfile.head(statePaths)
+    private val wrap = WrapProfile(statePaths).head()
     private val loginChanges = ClaudePoolChanges(LoginJoined(ownership::joined))
     private val claudeLogin = ClaudeLoginWiring(
         statePaths,

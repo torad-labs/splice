@@ -35,8 +35,8 @@ internal fun interface WrapAction<T> {
 }
 
 /** Bind the command and its lock to the same resolved profile, including a declared daemon.state_dir. */
-public object WrapProfile {
-    public fun head(paths: StatePaths, install: InstallPaths = InstallPaths(envReader = paths.envReader)): WrappedHead =
+public class WrapProfile(private val paths: StatePaths) {
+    public fun head(install: InstallPaths = InstallPaths(envReader = paths.envReader)): WrappedHead =
         WrappedHead(paths.homeDir, install, WrapStateStore(paths.stateDir.resolve(WRAP_STATE_FILE)))
 }
 

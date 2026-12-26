@@ -121,7 +121,7 @@ internal class SetupCommand(
         val hooksChoice = codexHooks.offer(facts)
         val agyBinary = facts.capabilities?.harness?.agy
         val choice = seatd.answer()
-        if (choice == SeatdAnswer.STOP) return WizardAnswer.Cancelled("setup stopped", failed = true)
+        if (choice == SeatdSetupAnswer.STOP) return WizardAnswer.Cancelled("setup stopped", failed = true)
         val extras = SetupExtras(
             share,
             modes.offer(path).orEmpty(),

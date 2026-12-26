@@ -55,7 +55,7 @@ internal object DoctorWiring {
             lane = ClaudeLaneRead { topology, env ->
                 val paths = TopologyStatePaths(env).of(topology)
                 val log = LogSink { System.err.print(it) }
-                val wrapped = WrapProfile.head(paths).status().isWrapped
+                val wrapped = WrapProfile(paths).head().status().isWrapped
                 ClaudeLaneLook(topology, paths, log, claudeWrapped = wrapped).reading()
                     .copy(desktop = DesktopLook(paths, env, log).reading())
             },

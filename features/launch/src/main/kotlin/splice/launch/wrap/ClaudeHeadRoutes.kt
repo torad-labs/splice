@@ -43,7 +43,7 @@ internal const val CLAUDE_HEAD_KEY = "claude"
 public class ClaudeHeadRoutes(
     private val heads: LaunchHeads,
     home: Path = UserHome.dir(),
-    private val wrappedHead: WrappedHead = WrapProfile.head(TopologyStatePaths(homeDir = home).current()),
+    private val wrappedHead: WrappedHead = WrapProfile(TopologyStatePaths(homeDir = home).current()).head(),
     /** The door, read at each wrap since the daemon assigns it after the routes are built; null where there is none. */
     private val door: DoorNow = DoorNow { null },
 ) {

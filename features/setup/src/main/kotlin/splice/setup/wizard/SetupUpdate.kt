@@ -54,8 +54,8 @@ internal class SetupUpdate(
         val answer = seatd.answer(SeatdStep.UPDATE)
         if (!seatd.apply(answer)) return false
         val offer = when (answer) {
-            SeatdAnswer.INSTALL -> SetupOffer.DONE
-            SeatdAnswer.WITHOUT, SeatdAnswer.STOP -> SetupOffer.DECLINED
+            SeatdSetupAnswer.INSTALL -> SetupOffer.DONE
+            SeatdSetupAnswer.WITHOUT, SeatdSetupAnswer.STOP -> SetupOffer.DECLINED
             null -> SetupOffer.NOTHING
         }
         return finishUpdate(path, offer)

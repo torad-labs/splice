@@ -28,7 +28,7 @@ internal data class SetupExtras(
     val modes: List<String>,
     val autoUpdate: Boolean,
     val codexHooks: CodexHooksChoice = CodexHooksChoice(),
-    val seatd: SeatdAnswer? = null,
+    val seatd: SeatdSetupAnswer? = null,
     val enableDesktop: Boolean = false,
 )
 

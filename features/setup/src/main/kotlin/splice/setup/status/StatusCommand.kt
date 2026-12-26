@@ -155,7 +155,7 @@ internal class StatusCommand(
     private fun launchCommand(paths: StatePaths): String {
         val quiet = TerminalOutput { }
         return when {
-            WrapProfile.head(paths).status().isWrapped -> CLAUDE_COMMAND
+            WrapProfile(paths).head().status().isWrapped -> CLAUDE_COMMAND
             InstallCommand(quiet, quiet).runsShim(CLAUDE_SPLICE_COMMAND, paths.envReader) -> CLAUDE_SPLICE_COMMAND
             else -> "splice launch claude"
         }

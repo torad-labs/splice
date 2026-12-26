@@ -204,7 +204,7 @@ internal class DaemonProcess(
         // V4-445: keeps a wrapped plain `claude` wrapped across Claude Code's own updates. Production only: it
         // watches the real ~/.local/bin, which a test daemon must never do.
         val install = InstallPaths(envReader = statePaths.envReader)
-        WrapGuard(WrapProfile.head(statePaths, install), install.binDir, log).use { guard ->
+        WrapGuard(WrapProfile(statePaths).head(install), install.binDir, log).use { guard ->
             guard.start()
             if (container != null) containerStart = ContainerStart(statePaths, controlPort)
             DaemonRun(this, boundary, container = container).serve(daemon, lock, shutdownSignal, retireSignal)

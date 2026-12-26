@@ -20,7 +20,7 @@ import java.nio.file.Path
 /** The terminal's choice of native binary for use, unwrap and uninstall. */
 public class ClaudeOffSplice(private val env: EnvReader, private val output: TerminalOutput) {
     private val install = InstallPaths(envReader = env)
-    private val wrap = WrapProfile.head(TopologyStatePaths(env).current(), install)
+    private val wrap = WrapProfile(TopologyStatePaths(env).current()).head(install)
     private val shell = env("PATH")?.let(::CallerPath)
     private val interactive = ConsolePresence { env("SPLICE_NONINTERACTIVE") != "1" && System.console() != null }
     private val prompt = ChoicePrompt(output, interactive)

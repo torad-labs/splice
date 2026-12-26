@@ -13,7 +13,7 @@ import splice.terminal.ChoicePrompt
 
 internal enum class SeatdStep { SETUP, UPDATE, INSTALLER, AFTERCARE }
 
-internal enum class SeatdAnswer(val summary: String) {
+internal enum class SeatdSetupAnswer(val summary: String) {
     INSTALL("Install seatd"),
     WITHOUT("Go on without seatd"),
     STOP("Stop"),
@@ -35,10 +35,10 @@ internal class SetupSeatd(
 
     /** Null means no action. The installer includes seatd by default. An upgrade only offers it to a person who
      *  has not decided yet; aftercare handles refreshing an existing installation. */
-    fun answer(mode: SeatdStep = SeatdStep.SETUP): SeatdAnswer? {
+    fun answer(mode: SeatdStep = SeatdStep.SETUP): SeatdSetupAnswer? {
         if (option != null && option !in listOf("yes", "no")) {
             out.line("SPLICE_SEATD must be yes or no.")
-            return SeatdAnswer.STOP
+            return SeatdSetupAnswer.STOP
         }
         if (installer.onMachine()?.ours == false || installer.current()) return null
         val saved = consent.choice()
@@ -48,38 +48,38 @@ internal class SetupSeatd(
 
     private fun skipOffer(saved: SeatdChoice?) = !attended || saved != null
 
-    private fun choose(saved: SeatdChoice?, mode: SeatdStep): SeatdAnswer? {
+    private fun choose(saved: SeatdChoice?, mode: SeatdStep): SeatdSetupAnswer? {
         return when (option) {
-            "yes" -> SeatdAnswer.INSTALL
-            "no" -> SeatdAnswer.WITHOUT
+            "yes" -> SeatdSetupAnswer.INSTALL
+            "no" -> SeatdSetupAnswer.WITHOUT
             else -> remembered(saved, mode) ?: offered(mode)
         }
     }
 
     private fun offered(mode: SeatdStep) =
-        if (mode == SeatdStep.INSTALLER || !attended) SeatdAnswer.INSTALL else ask()
+        if (mode == SeatdStep.INSTALLER || !attended) SeatdSetupAnswer.INSTALL else ask()
 
-    private fun remembered(saved: SeatdChoice?, mode: SeatdStep): SeatdAnswer? = when (saved) {
-        SeatdChoice.OPTED_IN -> SeatdAnswer.INSTALL
-        SeatdChoice.DECLINED -> if (mode == SeatdStep.UPDATE && attended) null else SeatdAnswer.WITHOUT
+    private fun remembered(saved: SeatdChoice?, mode: SeatdStep): SeatdSetupAnswer? = when (saved) {
+        SeatdChoice.OPTED_IN -> SeatdSetupAnswer.INSTALL
+        SeatdChoice.DECLINED -> if (mode == SeatdStep.UPDATE && attended) null else SeatdSetupAnswer.WITHOUT
         null -> null
     }
 
-    private fun ask(retry: Boolean = false): SeatdAnswer {
+    private fun ask(retry: Boolean = false): SeatdSetupAnswer {
         if (!retry) out.line(SeatdAdvice.about)
         out.line(SeatdAdvice.WITHOUT)
         val title = if (retry) "How would you like to go on?" else "Install seatd?"
         val choices = listOf(
-            Choice(if (retry) "Try again" else SeatdAnswer.INSTALL.summary),
-            Choice(SeatdAnswer.WITHOUT.summary),
-            Choice(SeatdAnswer.STOP.summary),
+            Choice(if (retry) "Try again" else SeatdSetupAnswer.INSTALL.summary),
+            Choice(SeatdSetupAnswer.WITHOUT.summary),
+            Choice(SeatdSetupAnswer.STOP.summary),
         )
-        return menu.choose(title, choices)?.let { SeatdAnswer.entries[it] } ?: SeatdAnswer.STOP
+        return menu.choose(title, choices)?.let { SeatdSetupAnswer.entries[it] } ?: SeatdSetupAnswer.STOP
     }
 
-    fun apply(answer: SeatdAnswer?): Boolean {
+    fun apply(answer: SeatdSetupAnswer?): Boolean {
         var choice = answer
-        while (choice == SeatdAnswer.INSTALL) {
+        while (choice == SeatdSetupAnswer.INSTALL) {
             val result = installer.install()
             SeatdAdvice.lines(result).forEach(out::line)
             if (result !is SeatdInstaller.Result.Failed) {
@@ -97,8 +97,8 @@ internal class SetupSeatd(
             }
             choice = ask(retry = true)
         }
-        if (choice == SeatdAnswer.WITHOUT) without()
-        return choice != SeatdAnswer.STOP
+        if (choice == SeatdSetupAnswer.WITHOUT) without()
+        return choice != SeatdSetupAnswer.STOP
     }
 
     private fun without() {

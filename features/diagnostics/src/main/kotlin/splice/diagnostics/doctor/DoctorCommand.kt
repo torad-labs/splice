@@ -211,7 +211,7 @@ public class DoctorCommand(
         return DoctorJsonReport(
             envReader,
             claudeVersion = {
-                val probes = DoctorProbes(jar, WrapProfile.head(paths))
+                val probes = DoctorProbes(jar, WrapProfile(paths).head())
                 Cancellables.runCatchingCancellable { probes.claudeVersion(envReader) }
                     .getOrElse { "version unavailable: ${SafeFailureText.render(it)}" }
             },
@@ -252,7 +252,7 @@ public class DoctorCommand(
         val authRefusals = (pools as? AccountPoolsRead.Read)?.lastRefusals.orEmpty().filter { (head, answer) ->
             AccountHealthChecks.refusal(head, answer) in authChecks
         }
-        val probes = DoctorProbes(jar, WrapProfile.head(TopologyStatePaths(envReader).of(topology)))
+        val probes = DoctorProbes(jar, WrapProfile(TopologyStatePaths(envReader).of(topology)).head())
         val installProbes = DoctorInstallProbes(probes, jar)
         val sections = listOf(
             "prerequisites" to guarded { probes.prerequisiteChecks(envReader) },

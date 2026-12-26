@@ -15,11 +15,12 @@ class DesktopTomlTest {
 
     @Test
     fun `a table that reads right records no failed read`() {
-        val text = "[daemon]\ncontrol_port = 3096\n\n[desktop]\ncode_window = 320000\nseat_group = \"crew\"\n"
+        val text = "[daemon]\ncontrol_port = 3096\n\n[desktop]\ncode_window = 320000\nseat_group = \"crew\"\n" +
+            "mcp_exclude = [\"exa\"]\n"
 
         val read = DesktopToml.split(text).read
 
-        assertEquals(DesktopConfig(codeWindow = 320_000, seatGroup = "crew"), read.config)
+        assertEquals(DesktopConfig(codeWindow = 320_000, seatGroup = "crew", mcpExclude = listOf("exa")), read.config)
         assertEquals(emptyList<String>(), read.findings.map { it.path })
         assertEquals(emptyList<String>(), HandledFailures.recent().map { it.operation })
     }
@@ -29,6 +30,10 @@ class DesktopTomlTest {
         assertEquals(
             listOf("desktop.code_window"),
             DesktopToml.split("[desktop]\ncode_window = nonsense\n").read.findings.map { it.path },
+        )
+        assertEquals(
+            listOf("desktop.mcp_exclude"),
+            DesktopToml.split("[desktop]\nmcp_exclude = \"exa\"\n").read.findings.map { it.path },
         )
         assertEquals(listOf("desktop"), DesktopToml.split("[[desktop]]\n").read.findings.map { it.path })
     }

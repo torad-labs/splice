@@ -163,18 +163,21 @@ class DesktopModeServersTest {
     @Test
     fun `a server of the person's by a mode's name keeps the name in Desktop and at the bridge`() {
         Files.createDirectories(home)
-        // A server in `~/.claude.json` keeps the mode's name without being duplicated into `claude_desktop_config.json`.
         val project = Files.createDirectories(tmp.resolve("project"))
         val theirs = """{"command":"uvx","args":["their-harbor","$project"]}"""
         Files.writeString(home.resolve(".claude.json"), """{"mcpServers":{"harbor":$theirs}}""")
         val held = modes(PersonMcpNames(home, paths, env, "Linux"))
-        assertFalse(daemonSync(held), "general ~/.claude.json servers are not written into claude_desktop_config.json")
-        assertFalse(Files.exists(profile.resolve("claude_desktop_config.json")))
+        assertTrue(daemonSync(held))
+        assertEquals(mapOf("harbor" to listOf("harbor")), bridged(), "by name alone, one entry")
         assertEquals("true", ModeRows(held).row(checkNotNull(held.mode("harbor"))).getValue("server_taken").toString())
         assertNull(ModeMcp { held }.server("harbor", null, null), "the daemon's address for the name is theirs too")
         val seams = McpHarnessSyncSeams(osName = "Linux", frontLive = McpFrontCheck { _, _ -> false })
-        val why = checkNotNull(StdioBridge(env, home, seams).refusal("harbor", paths))
-        assertTrue("Claude Desktop starts it itself" in why, "the bridge reaches theirs, never the mode: $why")
+        val started = StdioBridge(env, home, seams).starts("harbor", paths)
+        assertEquals(listOf("uvx", "their-harbor", "$project"), started, "the bridge starts theirs, never the mode")
+
+        Files.writeString(tmp.resolve("splice.toml"), "[desktop]\nmcp_exclude = [\"harbor\"]\n")
+        assertTrue(daemonSync(held))
+        assertEquals(emptySet<String>(), servers().keys, "kept out of Desktop, theirs still takes the name")
     }
 
     @Test

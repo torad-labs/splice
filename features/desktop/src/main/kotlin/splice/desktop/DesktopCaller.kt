@@ -2,7 +2,8 @@
 // (docs/specs/desktop-door.md, desktop-full.md): its desktop key, its switch (`splice desktop on` and `off`), its own
 // default model, and what the door has seen of it, kept for `splice desktop`: the last turn, when a request last came
 // from a Desktop that had loaded the configuration splice wrote last (which says whether Desktop has been reopened
-// since) and the rows its last discovery was answered with (which say whether the picker changed since).
+// since), the rows its last discovery was answered with (which say whether the picker changed since) and the MCP
+// servers its file held then (which say whether those did).
 package splice.desktop
 
 import splice.core.storage.RecordChange
@@ -21,11 +22,17 @@ import splice.desktop.record.DesktopRecords
 import splice.http.RefusalVoice
 import java.time.Instant
 
+/** The MCP servers in the file of the Desktop on the gateway now, by name; null when none is on it. */
+public fun interface DesktopServersRead {
+    public operator fun invoke(): Set<String>?
+}
+
 public class DesktopCaller(
     private val key: DesktopKey,
     private val records: DesktopRecords,
     private val log: LogSink,
     private val now: WallClockIso = WallClockIso { Instant.now().toString() },
+    private val servers: DesktopServersRead = DesktopServersRead { null },
 ) : DoorCaller(RefusalVoice(DESKTOP_ERROR_PREFIX), DESKTOP_DOOR) {
     override fun presents(header: String?): Boolean = key.matchesBearer(header)
 
@@ -59,11 +66,16 @@ public class DesktopCaller(
         kept("Claude Desktop's request") { it.copy(appSeenAt = now()) }
     }
 
-    /** An app-mode discovery answered with [rows]: what Desktop's picker now lists. */
+    /** An app-mode discovery, which Desktop makes once as it starts, answered with [rows]: what its picker now lists,
+     *  beside the MCP servers it has just read from its file. */
     override fun discovered(rows: List<DesktopPickerRow>, revision: String?) {
         appSeen(revision)
-        if (records.get().pickerRead?.rows == rows) return
-        kept("the picker Claude Desktop read") { it.copy(pickerRead = DesktopPickerRead(now(), rows)) }
+        val started = servers()
+        val before = records.get()
+        if (before.pickerRead?.rows != rows) {
+            kept("the picker Claude Desktop read") { it.copy(pickerRead = DesktopPickerRead(now(), rows)) }
+        }
+        if (before.mcpRead != started) kept("the MCP servers Claude Desktop read") { it.copy(mcpRead = started) }
     }
 
     /** [change] kept in the record. A record the disk refuses is said in the log, and the request goes on: what it is

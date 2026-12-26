@@ -250,7 +250,7 @@ splice mcp sync                    # the harnesses already connected, else the o
 
 | Harness | What sync writes |
 | --- | --- |
-| `claude` | Claude Code sessions load Splice MCP servers through splice's launch overlay. Each Claude Desktop gateway profile (`Claude-3p`, and each folder beside it for a second Desktop) keeps Claude Desktop connectors and Desktop-only MCP modes in its `claude_desktop_config.json`, pruning any legacy Splice bridge entries for general servers so they are not dual-registered alongside `agy`. A profile Desktop has not made is not created |
+| `claude` | Claude Code sessions load Splice MCP servers through splice's launch overlay. Each Claude Desktop gateway profile (`Claude-3p`, and each folder beside it for a second Desktop) is given them by name in its `claude_desktop_config.json`, for Desktop's chats and projects, beside your own connectors. A profile Desktop has not made is not created |
 | `agy` | `~/.gemini/config/mcp_config.json`, in agy's own shape. Keeps unrelated keys and the servers you wrote. Backs up first to `~/.splice/state/mcp-sync-backups/`; writes owner-only. Refuses to overwrite a malformed file. Tracks the names it manages in `~/.splice/state/agy-mcp-managed.json` |
 | `codex` | Through Codex's config API when its app-server is reachable, else directly into `config.toml` `[mcp_servers.<name>]` (HTTP headers go to `http_headers`). Keeps other sections and per-server restriction keys. Backs up to `~/.splice/state/native-codex-config-backups/` |
 
@@ -264,12 +264,29 @@ agy counts as installed only when `agy` is an executable on `PATH`, or `~/.gemin
 
 ### Claude Desktop gets splice's servers through a stdio bridge
 
-General Splice MCP servers (imported, `~/.claude.json`, registered services) translate to Claude Code (via splice's launch overlay), Codex, and agy (`~/.gemini/config/mcp_config.json`). A gateway profile's `claude_desktop_config.json` is kept for Claude Desktop connectors (migrating missing entries from your usual Desktop without overwriting your own) and Desktop-only MCP modes:
+Claude Desktop's chats and projects read MCP servers only from the gateway profile's `claude_desktop_config.json`. splice gives them every server of yours (imported, in `~/.claude.json`, or a registered service) and each [mcp mode](modes-and-extensions.md#an-mcp-mode) offered to Desktop, beside the connectors copied from your usual Desktop:
 
-- Each [mcp mode](modes-and-extensions.md#an-mcp-mode) the daemon gives Desktop becomes an entry whose `command` is `~/.splice/state/desktop-mcp` and whose `args` is `[<name>]`. For a server the daemon answers itself, that program is a small Perl relay to the daemon (about 18 MB). For any other server, or where Perl is missing or the daemon does not answer, it runs `splice mcp stdio <name>`, the Java stdio-to-HTTP bridge.
-- Splice keeps those Desktop-mode bridge entries current at every sync and prunes any stale or legacy `desktop-mcp` bridge entries (including general Splice servers written by earlier versions), without touching Claude Desktop connectors you configured yourself. Bridge entries contain only the local bridge path and server name, not the upstream address, headers or credentials. Direct stdio and migrated entries from your usual Desktop may retain existing URLs or credentials.
+- Each becomes an entry whose `command` is `~/.splice/state/desktop-mcp` and whose `args` is `[<name>]`. The entry holds no address, header, command or key of the server's. For a server the daemon answers itself (an mcp mode), that program is a small Perl relay to the daemon. For any other, or where Perl is missing or the daemon does not answer, it runs `splice mcp stdio <name>`, a Java bridge.
+- splice keeps its own entries current at every sync and takes them out when the server is gone. An entry you wrote yourself, or changed in any way, is yours: it stays as it is and its name is not bridged. Entries copied from your usual Desktop may hold URLs or credentials, as they do there.
+- To keep a server out of Desktop, name it in `splice.toml` and run `splice mcp sync --to claude`. It stays in Claude Code, agy and Codex:
 
-This runs at `splice desktop on`, each time the daemon publishes the Desktop configuration, and at `splice mcp sync --to claude`. Quit and reopen Desktop to pick up mode or connector changes. See [Claude Desktop](claude-desktop.md).
+  ```toml
+  [desktop]
+  mcp_exclude = ["name"]
+  ```
+- A WebSocket server (`"type": "ws"`) is left out: the bridge doesn't speak it.
+
+Desktop starts two processes for each server, for the whole app rather than one for each chat. The Java bridge takes about 80 MB each, so a server costs about 165 MB while Desktop is open, and five cost about 0.8 GB. An mcp mode's relay takes about 3.5 MB each.
+
+A server you have in several places is still one in a session:
+
+| Session | What happens |
+| --- | --- |
+| Code tab, on Claude Code | Desktop hands its servers to Claude Code, which keeps one server for a name and one tool for each of its names. Desktop's copy answers, also over one your project declares under the same name; exclude the server from Desktop if a project's must win |
+| Code tab, on Gemini | `agy` starts the servers in its own `mcp_config.json`. `seatd` and `splice desktop acp` don't hand it another by such a name |
+| Chat, on Gemini | The chat brings Desktop's servers, and splice runs `agy` without its own |
+
+This runs at `splice desktop on`, each time the daemon publishes the Desktop configuration, and at `splice mcp sync --to claude`. Desktop reads the file only when it starts. `splice desktop` and `splice doctor` list the servers in it, and say so when they changed since Desktop last started: quit the whole app and reopen it. See [Claude Desktop](claude-desktop.md).
 
 #### What the bridge does
 
@@ -278,9 +295,9 @@ This runs at `splice desktop on`, each time the daemon publishes the Desktop con
 - A server splice hosts is reached at `/mcp/<name>` with the MCP access key. A server the daemon answers itself for Desktop (an MCP-kind mode, see [Modes and extensions](modes-and-extensions.md)) is reached at the daemon's own `/mcp/<name>` with Desktop named as the caller. A server of yours with the same name is yours, and is reached as before.
 - A server you reach at an http(s) URL is reached at that URL with the headers you gave it. `${VAR}` and `${VAR:-default}` in the URL and header values are filled from the bridge's environment, as Claude Code does. A server of type `sse` is spoken to over legacy SSE; every other one over Streamable HTTP.
 - A header whose name is not an HTTP token, or whose value holds a line break or control character, is refused without printing the value.
-- A stdio server that splice does not host has no URL to bridge. The bridge exits 1 saying Desktop starts it itself, which is why sync adds such a server to Desktop as a plain stdio entry.
+- A stdio server that splice does not host is started by the bridge itself, with the command, arguments, environment and `cwd` you gave it, on the bridge's own input and output. `${VAR}` is filled in as above.
 
-Standard output carries only JSON-RPC. Everything else goes to standard error, which Desktop keeps in its MCP log, and it never holds a header value or the access key. A connection that cannot be made within 10 seconds is reported to Desktop as unreachable. The command exits 0 when the stream ends after the server was reached, 1 when the server was not found or never reached, and 2 for a missing or flag-like name.
+Standard output carries only JSON-RPC. Everything else goes to standard error, which Desktop keeps in its MCP log, and it never holds a header value or the access key. A connection that cannot be made within 10 seconds is reported to Desktop as unreachable. The command exits 0 when the stream ends after the server was reached, 1 when the server was not found, never reached or could not be started, and 2 for a missing or flag-like name.
 
 ### The splice-peers server on agy, Codex and Claude
 

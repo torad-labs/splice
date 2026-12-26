@@ -55,6 +55,9 @@ public data class DesktopRecord(
     @SerialName("app_seen_at") val appSeenAt: String? = null,
     /** The rows the door answered Desktop's last app-mode discovery with, kept across daemon restarts. */
     @SerialName("picker_read") val pickerRead: DesktopPickerRead? = null,
+    /** The MCP servers in Desktop's `claude_desktop_config.json` when it last started, by name: it reads that file
+     *  only then. Null while no start has been seen. */
+    @SerialName("mcp_read") val mcpRead: Set<String>? = null,
     /** desktop-remote-door (door-network, decision 6): the other machine's door Claude (Splice) runs on, set by
      *  `splice desktop on --door` and reached through this machine's relay beside its own door; null while it runs on
      *  this machine's own door, which every other `on` puts it back on. */

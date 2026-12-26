@@ -32,12 +32,17 @@ runs:
     - name: Install Chromium when this worker needs it
       if: inputs.browser == 'true'
       shell: bash
-      run: bunx playwright install --with-deps chromium
+      # Hosted Ubuntu already supplies Chromium libraries. --with-deps spent
+      # 5m36 refreshing apt and adding font packages in run 51902400497.
+      run: bunx playwright install chromium
     - name: Install Linux namespace and user-bus tools when this worker needs them
       if: inputs.sandbox == 'true' && runner.os == 'Linux'
       shell: bash
       run: |
-        sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap dbus-user-session
+        if [[ "$(dpkg-query -W -f='${db:Status-Status}\n' bubblewrap dbus-user-session)" != $'installed\ninstalled' ]]; then
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap dbus-user-session
+        fi
         if command -v apparmor_parser >/dev/null 2>&1 && [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = "1" ]; then
           printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' 'profile bwrap /usr/bin/bwrap flags=(unconfined) {' '  userns,' '}' | sudo tee /etc/apparmor.d/bwrap >/dev/null
           sudo apparmor_parser -r /etc/apparmor.d/bwrap

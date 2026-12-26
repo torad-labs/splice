@@ -17,6 +17,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import splice.app.daemon.RunningTopology
 import splice.app.models.PoolCatalogRosters
 import splice.app.provider.ModelRosters
 import splice.app.provider.ServingProviders
@@ -96,7 +97,10 @@ internal class DaemonDesktop(
     private val sessionSpeeds: SessionSpeeds? = null,
     private val background: CoroutineScope? = null,
     private val onDemandDesktopRefresh: DesktopRosterRefresh? = null,
+    private val running: RunningTopology? = null,
 ) : DesktopPolicyTarget, HarnessTarget {
+    fun off() = running?.off() ?: topology.off
+
     private val key = DesktopKey(statePaths.desktopKeyFile, log)
     private val records = DesktopRecords(statePaths.desktopFile, log)
 
@@ -132,7 +136,12 @@ internal class DaemonDesktop(
 
     /** What reads an old selector as a provider's: the gateway's own table, built from splice.toml. */
     private val aliases =
-        SelectorAliases(topology.providers.keys, topology.door.selectorPrefixes, topology.heads.values)
+        SelectorAliases(
+            topology.providers.keys,
+            topology.door.selectorPrefixes,
+            topology.heads.values,
+            topology.offProviders,
+        )
 
     /** `claude` on its head, which hands the door's models to the door (door-default, decision 9). */
     val headLane = ClaudeHeadLane(topology, aliases)

@@ -193,9 +193,9 @@ internal class DaemonServer(
     private fun bind(topology: Topology, attached: ServerAttachments, adopted: AdoptedBootstrap?): String? {
         val address = topology.server.address ?: return NO_LISTEN_REASON
         val poll = topology.server.state?.let { UpstreamStatePoll(it, configDir) }
-        val directoryPolls = topology.server.upstreams.map { (provider, source) ->
-            UpstreamDirectoryPoll(provider, source, configDir, pools, log)
-        }
+        // The directory of a provider that is off is not asked for.
+        val directoryPolls = topology.server.upstreams.filterKeys { it in topology.providers }
+            .map { (provider, source) -> UpstreamDirectoryPoll(provider, source, configDir, pools, log) }
         return Cancellables.runCatchingBestEffort {
             binding.open(topology, address, attached, adopted, poll)
         }.fold(

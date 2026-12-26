@@ -4,6 +4,7 @@ package splice.daemonclient
 import splice.core.auth.CredentialVerdict
 import splice.core.head.HeldTurnReading
 import splice.core.head.TraceSetting
+import splice.core.topology.SwitchedOff
 import splice.core.usage.QuotaFull
 
 /** JW-02: what /health actually says — the version AND the head counters the launch shim
@@ -67,6 +68,7 @@ public data class HealthHeads(
 public data class HealthTopology(
     public val digest: String? = null,
     public val stale: Boolean? = null,
+    public val switchedOff: List<SwitchedOff> = emptyList(),
 )
 
 /** V4-452: what /health says about each head's quota, the two facts kept apart. [refusedUntil] is the reset of

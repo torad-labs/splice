@@ -28,7 +28,11 @@ internal class ModArtifacts(private val stateDir: Path) {
             PinnedMod(path, read(path), false)
         }
         val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(artifact.bytes))
-        if (digest != mod.sha256) throw ModFileFailure("SHA-256 does not match the configured pin", "sha256")
+        if (digest != mod.sha256) {
+            val hashes = "Pinned ${mod.sha256}, found $digest"
+            val trust = "To trust the new file, set sha256 to the found value"
+            throw ModFileFailure("its file is not the one you pinned. $hashes. It was not run. $trust", "sha256")
+        }
         return artifact
     }
 
@@ -50,14 +54,14 @@ internal class ModArtifacts(private val stateDir: Path) {
     public fun read(path: Path): ByteArray {
         if (!Files.isRegularFile(path, NOFOLLOW_LINKS)) {
             if (Files.notExists(path, NOFOLLOW_LINKS)) throw NoSuchFileException("")
-            throw ModFileFailure("expected a readable regular JAR file")
+            throw ModFileFailure("its file is not a readable regular JAR file")
         }
         return Files.newInputStream(path, NOFOLLOW_LINKS).use(::bounded)
     }
 
     private fun bounded(source: InputStream): ByteArray {
         val bytes = source.readNBytes(MAX_JAR_BYTES + 1)
-        if (bytes.size > MAX_JAR_BYTES) throw ModFileFailure("archive exceeds the 32 MiB size limit")
+        if (bytes.size > MAX_JAR_BYTES) throw ModFileFailure("its archive exceeds the 32 MiB size limit")
         return bytes
     }
 }
@@ -73,9 +77,21 @@ internal class ModDirectory(private val config: ModsConfig, private val configDi
     private val configured = config.dir != null || config.jars.any { it.path?.let(::isRelative) == true }
     public val root: Result<Path?> = Cancellables.runCatchingBestEffort { if (configured) root() else null }
 
+    /** Every path the archive at [raw] may be found under, its links followed, so a pin that did not load never runs
+     *  as a loose archive of the mods folder either. Null when [raw] is no path. */
+    public fun paths(raw: String): Set<Path>? = Cancellables.runCatchingBestEffort {
+        val requested = configDir.resolve(config.dir ?: DEFAULT_DIR).resolve(raw).normalize()
+        val folder = requested.parent
+        val named = if (Files.exists(folder)) folder.toRealPath().resolve(requested.fileName) else requested
+        if (Files.exists(requested)) setOf(named, requested.toRealPath()) else setOf(named)
+    }.getOrElse { failure ->
+        HandledFailures.record("modes.directory.pinned_paths", failure)
+        null
+    }
+
     public fun jar(raw: String): Path {
         val declared = path(raw)
-        val root = root.getOrThrow()
+        val root = if (declared.isAbsolute) root.getOrNull() else relativeRoot()
         val requested = (if (declared.isAbsolute) declared else checkNotNull(root).resolve(declared)).normalize()
         val anchor = if (declared.isAbsolute && root?.let(requested::startsWith) != true) {
             requireDirectory(parent(requested)).toRealPath()
@@ -92,8 +108,13 @@ internal class ModDirectory(private val config: ModsConfig, private val configDi
         return actual
     }
 
+    private fun relativeRoot(): Path? = root.getOrElse { failure ->
+        val reason = (failure as? ModFileFailure)?.reason ?: "directory cannot be read"
+        throw ModFileFailure("its folder, mods.dir, cannot be used: $reason", "path", failure)
+    }
+
     private fun root(): Path {
-        val declared = path(config.dir ?: "mods")
+        val declared = path(config.dir ?: DEFAULT_DIR)
         val requested = configDir.toRealPath().resolve(declared).normalize()
         val resolved = requireDirectory(requested).toRealPath()
         if (!declared.isAbsolute && resolved != requested) {
@@ -139,6 +160,9 @@ internal class ModDirectory(private val config: ModsConfig, private val configDi
 /** Safe diagnostic; neither a URL, a local path, nor an exception from mod code is part of a finding. */
 internal class ModFileFailure(public val reason: String, public val field: String = "", cause: Throwable? = null) :
     IOException(reason, cause)
+
+// The folder a relative path is under when `mods.dir` is not set, beside splice.toml.
+private const val DEFAULT_DIR = "mods"
 
 // Bound the raw bytes held during verification, before any ZIP expansion.
 internal const val MAX_JAR_BYTES: Int = 32 * 1024 * 1024

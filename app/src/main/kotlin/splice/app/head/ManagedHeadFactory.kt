@@ -66,6 +66,8 @@ internal class ManagedHeadFactory(
     sessionFallbacks: SessionFallbacks = SessionFallbacks { null },
     traceStores: HeadTraceStores = HeadTraceStores(statePaths),
     probes: QuotaProbes? = null,
+    /** True while a part of splice.toml is off (HeadKeptFiles). */
+    keepsFiles: Boolean = false,
 ) {
     private val quotaProbes = probes ?: QuotaProbes(AuthHttpClientFactory().create())
     private val accountPools = HeadAccountPools(HeadAccountPools.EvidenceLoadFactory(quotaSeams::evidenceLoads))
@@ -86,6 +88,7 @@ internal class ManagedHeadFactory(
         object : CodeModeLiveStores {
             override fun open(): Map<String, CodeModeKeptStore> = providerAssembly.codeModeControls.keptStores()
         },
+        keepsFiles,
     )
 
     /** Pool evidence owns only the daemon lifetime, and is settled after every head has drained. */

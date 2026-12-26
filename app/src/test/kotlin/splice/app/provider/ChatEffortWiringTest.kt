@@ -5,7 +5,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicParse
@@ -153,7 +152,7 @@ class ChatEffortWiringTest {
         )) {
             val vocabulary = "[providers.glml53.quirks.chat_effort_vocabulary]\ndefault = \"max\"\n" +
                 "[providers.glml53.quirks.chat_effort_vocabulary.levels]\n$levels\n"
-            assertThrows<IllegalArgumentException> { providerFromToml(baseToml + vocabulary) }
+            assertEquals(setOf("glml53"), TopologyLoader.parse(baseToml + vocabulary).offProviders.keys, levels)
         }
     }
 

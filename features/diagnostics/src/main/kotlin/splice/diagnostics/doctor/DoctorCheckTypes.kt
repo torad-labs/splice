@@ -124,5 +124,5 @@ internal data class DaemonSnapshot(
 internal sealed class DoctorTopology {
     data object Absent : DoctorTopology()
     data class Parsed(val topology: Topology) : DoctorTopology()
-    data class Broken(val problem: String, val fix: String? = null) : DoctorTopology()
+    data class Broken(val problem: String) : DoctorTopology()
 }

@@ -12,6 +12,8 @@ import splice.setup.desktop.ManagedInstallResult
 import splice.setup.desktop.ManagedSettingsInstaller
 import splice.setup.desktop.ManagedUninstallResult
 import splice.setup.desktop.SudoRunner
+import splice.terminal.Choice
+import splice.terminal.ChoicePrompt
 import splice.topology.TopologyStatePaths
 import java.nio.file.Path
 
@@ -28,7 +30,7 @@ internal enum class ManagedPolicyOutcome {
 internal class SetupManagedPolicy(
     private val env: EnvReader,
     private val out: TerminalOutput,
-    private val recovery: SetupRecovery,
+    private val recovery: ChoicePrompt,
     private val managed: ManagedSettings = ManagedSettings(),
     private val installer: ManagedSettingsInstaller = ManagedSettingsInstaller(env, SudoRunner(out), managed = managed),
 ) {
@@ -186,9 +188,9 @@ private const val WRAPPER_MISSING_IMPACT =
 private val AFTER_CHANGE_SENTENCE = "${AFTER_CHANGE.replaceFirstChar(Char::uppercase)}."
 
 private val POLICY_OPTIONS = listOf(
-    RecoveryOption("Install/merge managed policy now (uses sudo, backs up existing file)"),
-    RecoveryOption("Show exact command to run manually later"),
-    RecoveryOption(
+    Choice("Install/merge managed policy now (uses sudo, backs up existing file)"),
+    Choice("Show exact command to run manually later"),
+    Choice(
         "Skip for now (Claude Desktop will show a policy warning and Code-tab Gemini/live-switch stays off)",
     ),
 )

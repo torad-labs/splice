@@ -1,6 +1,6 @@
-// Failure-handling slice 4: the retry and fold knobs left the schema, so a splice.toml key that still names one refuses
-// boot, every one listed at once with its fix, and the fix session a CLI verb offers removes the lines. upgrade-compat
-// (Nov 23, 2026): an environment alias or a value saved in the state folder's config.json is a warning, never a refusal,
+// Failure-handling slice 4: the retry and fold knobs left the schema, so a splice.toml line that still names one is
+// left out, every one named at once with its fix, and the fix session a CLI verb offers removes the lines.
+// upgrade-compat (Nov 23, 2026): an environment alias or a value saved in the state folder's config.json is a warning,
 // since splice reads neither: the variable is named to unset where it is set, and the daemon clears the saved value at
 // its start after a copy. The boot is the real one (a splice.toml on disk, DaemonProcess.prepare).
 package splice.app.cli
@@ -11,13 +11,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import splice.app.DaemonProcess
 import splice.app.daemon.BootWarnings
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
-import splice.core.util.TopologyRefusal
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -63,11 +61,11 @@ private const val SAVED = """{"foldMarkerText":"planted saved marker","maxQueued
 /** Every value written above; none of them is ever repeated, since a setting can hold a secret. */
 private val PLANTED = listOf("5917", "20917", "9173", "7351", "8429", "planted saved marker")
 
-/** Where each retired setting in splice.toml is, as the refusal names it: a key path and its line. */
+/** Where each retired setting in splice.toml is, as the start names it: a key path and its line. */
 private val PLACES = listOf(
-    "daemon.fold_max_tier (line 2)",
-    "defaults.retryBackoffCapMs (line 5)",
-    "heads.one.overrides.upstreamRetries (line 24)",
+    "daemon.fold_max_tier is left out (line 2)",
+    "defaults.retryBackoffCapMs is left out (line 5)",
+    "heads.one.overrides.upstreamRetries is left out (line 24)",
 )
 
 /** Where each retired setting splice reads past is, as the warnings name it: a variable, a saved key. */
@@ -92,26 +90,26 @@ class RetiredKnobBootTest {
         return EnvReader { all[it] }
     }
 
-    /**
-     * The slice's tests-first entry: "a splice.toml that sets upstreamRetries, a retry backoff key or a fold key refuses
-     * to boot, lists every finding at once and offers the fix session"; since upgrade-compat, an environment alias or a
-     * state override of one is warned of, and the saved one cleared at the daemon's start.
-     */
+    /** Splice starts without the retired lines and names each one with its fix, which the fix session then makes. An
+     *  environment alias or a state override of one is warned of, and the saved one cleared at the daemon's start. */
     @Test
-    fun `a retired knob in splice toml refuses boot with its fix, and one set elsewhere is warned of and cleared`() {
+    fun `a retired knob in splice toml is left out with its fix, and one set elsewhere is warned of and cleared`() {
         Files.writeString(config, CONFIG)
         Files.createDirectories(state)
         Files.writeString(state.resolve("config.json"), SAVED)
 
-        val refusal = assertThrows<TopologyRefusal> { DaemonProcess().prepare(env(ALIASES)) }
+        val started = DaemonProcess().prepare(env(ALIASES)).loaded.topology
 
-        val shown = refusal.message.orEmpty().replace(tmp.toString(), "<tmp>")
-        assertEquals(PLACES.size, refusal.findings.size, "one finding for each place a retired knob is set: $shown")
+        assertEquals(setOf("one"), started.heads.keys, "splice starts without them")
+        assertEquals("4", started.heads.getValue("one").overrides["maxInflight"], "a live setting beside one applies")
+        val off = started.off
+        val shown = off.joinToString("\n") { it.text() }
+        assertEquals(PLACES.size, off.size, "one finding for each place a retired knob is set: $shown")
         PLACES.forEach { place ->
-            assertEquals(1, refusal.findings.count { place in it.text() }, "$place is listed once: $shown")
+            assertEquals(1, off.count { place in it.text() }, "$place is listed once: $shown")
         }
-        refusal.findings.forEach { assertTrue("retired in 0.4.0" in it.message, "it says why: ${it.text()}") }
-        PLANTED.forEach { value -> assertFalse(value in shown, "no value reaches the refusal: $value in $shown") }
+        off.forEach { assertTrue("retired in 0.4.0" in it.reason && it.inert, "it says why: ${it.text()}") }
+        PLANTED.forEach { value -> assertFalse(value in shown, "no value reaches the notice: $value in $shown") }
 
         val said = mutableListOf<String>()
         val offer = ConfigFixOffer(
@@ -123,7 +121,7 @@ class RetiredKnobBootTest {
         )
         val fixed = offer.offer()
 
-        assertTrue(fixed, "the file's lines were all it took; what is set elsewhere never refuses boot: $said")
+        assertTrue(fixed, "the file's lines were all it took: $said")
         assertTrue(said.any { "a fix session can repair this now" in it }, "the session is offered: $said")
         val toml = Files.readString(config)
         listOf("fold_max_tier", "retryBackoffCapMs", "upstreamRetries").forEach { key ->
@@ -144,7 +142,7 @@ class RetiredKnobBootTest {
             assertTrue(warned.single { name in it.text() }.message.contains("unset it"), "it says to unset $name")
         }
         val logged = mutableListOf<String>()
-        BootWarnings { logged += it }.say(warned, started.statePaths)
+        BootWarnings { logged += it }.say(started.loaded, started.statePaths)
         val shown = logged.joinToString("").replace(tmp.toString(), "<tmp>")
         PLANTED.forEach { value -> assertFalse(value in shown, "no value reaches the log: $value in $shown") }
         assertTrue(WARNED.all { it in shown }, "each one is said: $shown")
@@ -182,14 +180,14 @@ class RetiredKnobBootTest {
     fun `a retired key in a splice toml that decodes is named as retired, with its line and how to fix it`() {
         Files.writeString(config, CONFIG.removePrefix("[daemon]\nfold_max_tier = 5917\n\n"))
 
-        val refusal = assertThrows<TopologyRefusal> { DaemonProcess().prepare(env(emptyMap())) }
+        val off = DaemonProcess().prepare(env(emptyMap())).loaded.topology.off
 
-        val shown = refusal.message.orEmpty()
-        assertTrue(shown.startsWith("splice.toml has 2 problem(s)"), "both are the file's: $shown")
-        assertTrue("defaults.retryBackoffCapMs (line 2): was retired in 0.4.0" in shown, shown)
-        assertTrue("heads.one.overrides.upstreamRetries (line 21): was retired in 0.4.0" in shown, shown)
-        refusal.findings.forEach { assertTrue(it.message.endsWith("; remove the line"), "its fix: ${it.text()}") }
-        PLANTED.forEach { value -> assertFalse(value in shown, "no value reaches the refusal: $value in $shown") }
+        val shown = off.joinToString("\n") { it.text() }
+        assertEquals(2, off.size, "both are the file's: $shown")
+        assertTrue("defaults.retryBackoffCapMs is left out (line 2): was retired in 0.4.0" in shown, shown)
+        assertTrue("heads.one.overrides.upstreamRetries is left out (line 21): was retired in 0.4.0" in shown, shown)
+        off.forEach { assertTrue(it.reason.endsWith("; remove the line"), "its fix: ${it.text()}") }
+        PLANTED.forEach { value -> assertFalse(value in shown, "no value reaches the notice: $value in $shown") }
     }
 
     /** A person at the session who takes the fix each finding offers, clearing a saved setting or removing a line,

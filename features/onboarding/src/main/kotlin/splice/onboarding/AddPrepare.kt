@@ -16,7 +16,9 @@ import splice.core.topology.ProviderFamilyRule
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
+import splice.topology.ConfigParts
 import splice.topology.TopologyLoader
+import splice.topology.TopologyStatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -41,13 +43,21 @@ internal data class AddCandidate(
 }
 
 /** The config file an add edits: its [path], the text it held when the add was prepared ([existing]), the tables the
- *  add appends to it ([appended]) and what those are, in the save's own line ([adds]). */
+ *  add appends to it ([appended]) and what those are, in the save's own line ([adds]). [replaces] is the broken table
+ *  of the same name they take the place of. */
 internal data class AddFileEdit(
     val path: Path,
     val existing: String,
     val appended: String,
     val adds: String,
-)
+    val replaces: AddReplaced? = null,
+) {
+    /** The file with the add in it. */
+    val text: String get() = ConfigParts(existing).removed(listOfNotNull(replaces?.part)) + appended
+}
+
+/** A part of the file that is off, and the folder a copy of the file goes to before it is taken out. */
+internal data class AddReplaced(val part: String, val backups: Path)
 
 /** What preparing an add decided, before any side effect: a candidate, or why there is none. */
 internal sealed class AddPrepared {
@@ -84,8 +94,12 @@ internal class AddPrepare(
         val file = current(TopologyLoader.configPath(env))
         // A key an older file's head still holds is taken too: the gateway keeps a provider's books under its key, and
         // that head's books are kept under the same name.
-        val taken = key in file.topology.providers || key in file.topology.heads
-        return if (taken) extended(asked, profile, key, file) else added(asked, profile, key, file)
+        val headed = key in file.topology.heads || file.topology.switchedOff("heads.$key") != null
+        return if (headed || key in file.topology.providers) {
+            extended(asked, profile, key, file)
+        } else {
+            added(asked, profile, key, file, env)
+        }
     }
 
     /** The operator's file as it stands, before the add. */
@@ -96,8 +110,15 @@ internal class AddPrepare(
         return CurrentFile(path, topology, Files.readString(path).trimEnd('\n') + "\n")
     }
 
-    /** A provider the file does not hold: its own table, with its model rows. */
-    private fun added(asked: AddArgs, profile: AddProfile, key: String, file: CurrentFile): AddPrepared {
+    /** A provider the file does not hold: its own table, with its model rows. One the file holds in a table that cannot
+     *  be read is off, and the new table takes that one's place. */
+    private fun added(
+        asked: AddArgs,
+        profile: AddProfile,
+        key: String,
+        file: CurrentFile,
+        env: EnvReader,
+    ): AddPrepared {
         val args = discovered(asked, profile)
         val models = when (val rows = modelRows.resolve(args, profile)) {
             is AddRows.Resolved -> rows.models
@@ -108,9 +129,17 @@ internal class AddPrepare(
         refused(resolved, key, sibling)?.let { return it }
         val family = sibling?.let { ProviderFamilyRule().of(it.key, it.config) }
         val rendered = sibling?.let { onSibling(resolved, it.config) } ?: resolved
-        val edit = AddFileEdit(file.path, file.existing, profiles.toml(rendered, key, family), "[providers.$key]")
+        val broken = broken(key, file.topology, env)
+        val adds = "[providers.$key]" +
+            broken?.let { " in place of the one that was off; the file as it was is in ${it.backups}" }.orEmpty()
+        val edit = AddFileEdit(file.path, file.existing, profiles.toml(rendered, key, family), adds, broken)
         return candidate(edit, key, args, rendered)
     }
+
+    /** The table that is off under [key], which this add replaces. */
+    private fun broken(key: String, topology: Topology, env: EnvReader): AddReplaced? =
+        topology.switchedOff("providers.$key")
+            ?.let { AddReplaced(it.part, TopologyStatePaths(env).of(topology).configBackupsDir) }
 
     /** Why a new provider cannot be written; null when nothing stands in its way. */
     private fun refused(resolved: AddProfile, key: String, sibling: Sibling?): AddPrepared.Refused? {
@@ -173,7 +202,7 @@ internal class AddPrepare(
         address == null || address.trimEnd('/') == provider.baseUrl.trimEnd('/')
 
     private fun candidate(edit: AddFileEdit, key: String, args: AddArgs, resolved: AddProfile): AddPrepared =
-        checks.parses(edit.existing + edit.appended).fold(
+        checks.parses(edit.text).fold(
             onSuccess = { topology ->
                 AddPrepared.Ready(
                     AddCandidate(

@@ -28,9 +28,9 @@ import splice.setup.beside.SideBySideUi
 import splice.setup.beside.TerminalClaudeFallback
 import splice.setup.wizard.SetupAgyCheck
 import splice.setup.wizard.SetupManagedPolicy
-import splice.setup.wizard.SetupRecovery
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
+import splice.terminal.ChoicePrompt
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
@@ -84,7 +84,7 @@ class DesktopOnManagedInstallTest(@param:TempDir private val home: Path) {
         withMockOnServer { portEnv ->
             val out = mutableListOf<String>()
             val output = TerminalOutput { out += it }
-            val recovery = SetupRecovery(output, StreamTerminal { true }) {
+            val recovery = ChoicePrompt(output, { true }) {
                 error("wrapper install must not prompt with a separate menu")
             }
             val failingInstaller = ManagedSettingsInstaller(
@@ -137,7 +137,7 @@ class DesktopOnManagedInstallTest(@param:TempDir private val home: Path) {
         val pathEnv = EnvReader { key -> if (key == "PATH") binDir.toString() else env(key) }
         val out = mutableListOf<String>()
         val output = TerminalOutput { out += it }
-        val failOnPrompt = SetupRecovery(output, StreamTerminal { true }) {
+        val failOnPrompt = ChoicePrompt(output, { true }) {
             error("side-by-side wrapper install must not show a separate menu")
         }
         val seatd = installedSeatd(pathEnv)
@@ -178,7 +178,7 @@ class DesktopOnManagedInstallTest(@param:TempDir private val home: Path) {
         isTerminal: Boolean,
     ): DesktopCommand {
         val output = TerminalOutput { out += it }
-        val recovery = SetupRecovery(output, StreamTerminal { isTerminal }) {
+        val recovery = ChoicePrompt(output, { isTerminal }) {
             error("wrapper install must not prompt with a separate menu")
         }
         val seatd = installedSeatd(portEnv)

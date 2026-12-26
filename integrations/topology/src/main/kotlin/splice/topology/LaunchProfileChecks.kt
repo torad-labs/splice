@@ -14,8 +14,8 @@ import splice.storage.config.StatePaths
 import splice.storage.io.PathProbe
 import java.nio.file.Path
 
-/** Why a `[launch.profiles.<name>]` table cannot run, each finding at its dotted path, so boot refuses them all at
- *  once. */
+/** Why a `[launch.profiles.<name>]` table cannot run, each finding at its dotted path, so all of them are
+ *  told at once. */
 internal class LaunchProfileChecks(
     private val topology: Topology,
     private val home: Path = UserHome.dir(),
@@ -32,7 +32,7 @@ internal class LaunchProfileChecks(
         val each = profiles.flatMap { (name, profile) ->
             listOfNotNull(name(name), dir(name, profile), keepHooks(name, profile)) + entries(name, profile)
         }
-        return each + sourceFindings(profiles) + shared(profiles)
+        return each + sourceFindings(profiles)
     }
 
     private fun name(name: String): TopologyFinding? =
@@ -89,12 +89,12 @@ internal class LaunchProfileChecks(
         return blank + marker + prefix
     }
 
-    /** Two profiles over one folder would rebuild each other's. One folder is one folder however it is reached, a
-     *  link included. */
-    private fun shared(profiles: Map<String, LaunchProfileConfig>): List<TopologyFinding> =
-        profiles.entries.groupBy { (name, profile) -> PathProbe.real(profile.folder(name, home, defaultRoot)) }
-            .values.filter { it.size > 1 }
-            .flatMap { same -> same.map { it.key } }
+    /** Two profiles over one folder would rebuild each other's: the first in the file keeps it. One folder is one
+     *  folder however it is reached, a link included. */
+    fun shared(): List<TopologyFinding> =
+        topology.launch.profiles.entries
+            .groupBy { (name, profile) -> PathProbe.real(profile.folder(name, home, defaultRoot)) }
+            .values.flatMap { same -> same.drop(1).map { it.key } }
             .map { TopologyFinding("launch.profiles.$it.dir", "is another profile's folder too; give each its own") }
 }
 

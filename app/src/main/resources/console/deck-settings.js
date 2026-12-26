@@ -561,6 +561,8 @@
   /** render the scrollable mod groups inside [bodyEl], filtered by modsQuery */
   function paintModsBody(bodyEl, syncExpandBtn) {
     bodyEl.replaceChildren();
+    const blocked = SP.off.filter(p => /^(mods|modes)\./.test(p.part));
+    bodyEl.append(...blocked.map(SP.offRow));
     const list = S.modes;
     if (!list) { bodyEl.append(h('div', 'mods-empty faint', 'Not read')); return; }
     if (!list.length) { bodyEl.append(h('div', 'mods-empty faint', 'This Splice carries no mods')); return; }
@@ -1156,12 +1158,24 @@
     const run = h('span', 'faint small mono', `${n0(S.running.requests)} running`);
     // the row keeps saying Back once splice answers again; what waited for the restart has gone from it
     const back = res => { if (res.state !== 'refused') r.querySelectorAll('.ch').forEach(x => x.remove()); };
-    const startNow = () => {
-      if (seamless) sv.set('saving', 'Answers in progress finish');
-      return S.restart(S.restartState.handsOver ? 'default' : 'now');
+    const restart = async (mode, leave = []) => {
+      r.querySelector('.lr-ask')?.remove();
+      const result = await commit(r, sv, () => S.restart(mode, leave));
+      back(result);
+      if (!result.losing?.length) return;
+      const ask = h('div', 'lr-ask');
+      const parts = result.losing.map(part => part.part);
+      const no = h('button', 'btn quiet press', 'Cancel');
+      const yes = h('button', 'btn primary press', 'Restart without ' + (parts.length === 1 ? parts[0] : 'these parts'));
+      no.type = yes.type = 'button';
+      no.addEventListener('click', () => { ask.remove(); r.querySelector('.lr-why')?.remove(); sv.set('idle'); });
+      yes.addEventListener('click', () => restart(mode, parts));
+      ask.append(...result.losing.map(part => h('span', '', part.part + ': ' + part.reason)), no, yes);
+      r.append(ask);
+      no.focus();
     };
-    now.addEventListener('click', () => askIfRunning(r, 'Restart now', () => commit(r, sv, startNow).then(back)));
-    idle.addEventListener('click', () => commit(r, sv, () => S.restart('wait')).then(back));
+    now.addEventListener('click', () => askIfRunning(r, 'Restart now', () => restart(S.restartState.handsOver ? 'default' : 'now')));
+    idle.addEventListener('click', () => restart('wait'));
     ctl.append(now, idle, run); out.push(r);
     return out;
   }
@@ -1256,6 +1270,11 @@
     const k = decodeURIComponent(location.hash.slice(1));
     if (Object.hasOwn(HASH, k)) open(HASH[k]);
   };
+  document.addEventListener('click', event => {
+    if (!event.target.closest('#configOff a')) return;
+    event.preventDefault();
+    open('splice');
+  });
   let reading = false;
   const readNow = async () => {
     if (reading || busy || typing() || document.hidden || document.body.classList.contains('locked')) return;

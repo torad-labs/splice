@@ -20,8 +20,10 @@ import splice.core.topology.HeadConfig
 import splice.core.topology.HeadModel
 import splice.core.topology.ProviderConfig
 import splice.core.topology.QuirksConfig
+import splice.core.topology.SwitchedOff
 import splice.core.topology.ToolSurfaceConfig
 import splice.core.topology.Topology
+import splice.core.topology.TopologyExtensions
 import splice.core.topology.TopologyKnobLayer
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
@@ -85,13 +87,27 @@ class TopologyConfigOverridesTest {
         assertEquals("4101", layer["port"])
         assertEquals("toml-codex", layer["pinnedModel"])
         assertEquals("https://toml.example/codex", layer["chatgptApiBase"])
-        // The sign-in files are not seeded: codexAuthPath and grokAuthPath retired on Nov 9, 2026, and a head signs in with
-        // its provider's auth.file, so a seeded key would only be a knob nothing reads.
+        // The sign-in files are not seeded: codexAuthPath and grokAuthPath retired on Nov 9, 2026, and a head signs in
+        // with its provider's auth.file, so a seeded key would only be a knob nothing reads.
         assertFalse("codexAuthPath" in layer)
         assertEquals("4102", layer["grokPort"])
         assertEquals("toml-grok", layer["grokModel"])
         assertEquals("https://toml.example/grok", layer["xaiApiBase"])
         assertFalse("grokAuthPath" in layer)
+    }
+
+    /** Two ChatGPT heads never took the old single-head settings. With one of them off, the other is not the only one:
+     *  its port, model and base address stay its own. */
+    @Test
+    fun `a head beside one that is off keeps its own settings, and a head alone still takes the old ones`() {
+        val alone = topology.copy(heads = topology.heads - "grok", providers = topology.providers - "grok")
+        assertEquals(setOf("codex"), TopologyKnobLayer(alone).soleLegacyHeadKeys())
+        assertEquals("4101", TopologyKnobLayer(alone).configOverrides()["port"])
+
+        val second = SwitchedOff("heads.second", "port expects integer", names = setOf("second"), runsOn = "codex")
+        val beside = TopologyKnobLayer(alone.copy(extensions = TopologyExtensions(off = listOf(second))))
+        assertEquals(emptySet<String>(), beside.soleLegacyHeadKeys())
+        listOf("port", "pinnedModel", "chatgptApiBase").forEach { assertNull(beside.configOverrides()[it], it) }
     }
 
     @Test

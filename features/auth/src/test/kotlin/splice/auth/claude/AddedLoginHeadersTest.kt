@@ -16,7 +16,9 @@ import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
+import splice.core.topology.SwitchedOff
 import splice.core.topology.Topology
+import splice.core.topology.TopologyExtensions
 import splice.core.util.WallClock
 import splice.models.roster.DeclaredHead
 import splice.models.roster.DeclaredHeads
@@ -104,6 +106,23 @@ class AddedLoginHeadersTest {
         assertEquals("live-token", folders.token("anthropic", "work"))
         folders.remove("anthropic", "work")
         assertNull(headers.watched("anthropic"))
+    }
+
+    @Test
+    fun `the logins of a head that is off stay where they are, and move once it is gone from a clean file`(
+        @TempDir tmp: Path,
+    ) {
+        add(tmp, "work", "live-token", NOW + 60_000, 1)
+        val boot = ClaudeAccountMigration(tmp) {}
+        val gone = Topology(providers = mapOf("anthropic" to forwarding))
+        val misspelled = SwitchedOff("heads.$HEAD", "port expects integer", names = setOf(HEAD))
+        boot.beforeDiscovery(gone.copy(extensions = TopologyExtensions(off = listOf(misspelled))))
+        val headers = AddedLoginHeaders(tmp, now = WallClock { NOW })
+        assertEquals(listOf("Bearer live-token"), tried(headers), "its folder is still its own")
+        assertEquals(emptyList<String>(), tried(headers, "anthropic"))
+
+        boot.beforeDiscovery(gone)
+        assertEquals(listOf("Bearer live-token"), tried(headers, "anthropic"))
     }
 
     @Test

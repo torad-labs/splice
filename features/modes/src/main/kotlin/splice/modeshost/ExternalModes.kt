@@ -12,7 +12,8 @@ import splice.modes.api.ModeCatalog
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
-/** Adds independently verified catalogs, keeping their source row for conflicts and cache writes. */
+/** Adds independently verified catalogs, keeping their source row for conflicts and cache writes. An archive with any
+ *  finding is not loaded and holds no name, so the mods beside it run (0.8.0). */
 internal class ExternalModes(
     private val parent: ClassLoader,
     private val builtIn: ModeCatalog,
@@ -25,21 +26,25 @@ internal class ExternalModes(
 
     public fun read(): LoadedMods {
         val findings = mutableListOf<TopologyFinding>()
-        val loaded = mods.jars.mapNotNull { mod ->
-            if (mod.path != null && directory.root.isFailure) null else readJar(mod, findings)
-        }
-        directory.root.exceptionOrNull()?.let { failure ->
+        directory.root.exceptionOrNull()?.takeIf { mods.dirLine != null }?.let { failure ->
             val reason = (failure as? ModFileFailure)?.reason ?: "directory cannot be read"
             findings += TopologyFinding("mods.dir", reason, mods.dirLine)
         }
-        val names = ModeClaimsAcrossJars(builtIn)
-        loaded.forEach { jar ->
-            jar.catalog.findings.mapTo(findings) { jar.mod.finding(it) }
-            findings += names.add(jar)
+        val claims = ModeClaimsAcrossJars(builtIn)
+        val loaded = mods.jars.mapNotNull { readJar(it, findings) }.filter { jar ->
+            val found = jar.catalog.findings.map { jar.mod.finding(it) }.ifEmpty { claims.add(jar) }
+            findings += found
+            found.isEmpty()
         }
-        val catalogs = listOf(builtIn) + loaded.map { it.catalog }
-        val catalog = ModeCatalog(catalogs.flatMap { it.modes }.sortedBy { it.name }, builtIn.findings, names.listed())
-        return LoadedMods(catalog, findings, loaded)
+        val modes = builtIn.modes + loaded.flatMap { it.catalog.modes }
+        val catalog = ModeCatalog(modes.sortedBy { it.name }, builtIn.findings, claims.listed())
+        return LoadedMods(catalog, findings, loaded, pinned())
+    }
+
+    /** Every path a pin names, loaded or not; null when one names no path, so no archive can be told from it. */
+    private fun pinned(): Set<Path>? {
+        val named = (mods.jars.mapNotNull { it.path } + mods.withheld).map(directory::paths)
+        return if (mods.unlocated || null in named) null else named.filterNotNull().flatten().toSet()
     }
 
     private fun readJar(mod: ModJar, findings: MutableList<TopologyFinding>): LoadedMod? {
@@ -47,20 +52,23 @@ internal class ExternalModes(
         val artifact = Cancellables.runCatchingBestEffort { artifacts.acquire(mod, directory) }.getOrElse { failure ->
             findings += when (failure) {
                 is ModFileFailure -> mod.finding(failure.reason, failure.field.ifEmpty { field })
-                is NoSuchFileException -> mod.finding("JAR file does not exist", field)
-                else -> mod.finding("could not read mod source", field)
+                is NoSuchFileException -> mod.finding("its JAR file does not exist", field)
+                else -> mod.finding("its file could not be read", field)
             }
             return null
         }
         val loader = Cancellables.runCatchingBestEffort {
             ModJarClassLoader(parent, artifact.bytes)
         }.getOrElse { failure ->
-            val reason = (failure as? ModFileFailure)?.reason ?: "archive is not a valid JAR"
+            val reason = (failure as? ModFileFailure)?.reason ?: "its file is not a valid JAR"
             findings += mod.finding(reason, field)
             return null
         }
         val catalog = loader.catalog()
-        if (catalog.listed.isEmpty()) findings += mod.finding("archive has no modes in splice-modes/index")
+        if (catalog.listed.isEmpty()) {
+            findings += mod.finding("its archive has no modes in splice-modes/index")
+            return null
+        }
         return LoadedMod(mod, artifact.path, artifact.takeIf { it.downloaded }, catalog)
     }
 }
@@ -73,16 +81,27 @@ internal class ModeClaimsAcrossJars(builtIn: ModeCatalog) {
 
     public fun listed(): List<String> = names.sorted()
 
-    public fun add(jar: LoadedMod): List<TopologyFinding> = buildList {
-        jar.catalog.listed.filterNot(names::add).forEach { name ->
+    /** What [jar] clashes over. One that clashes takes no name, so a later mod may. */
+    public fun add(jar: LoadedMod): List<TopologyFinding> {
+        val clashes = clashes(jar)
+        if (clashes.isEmpty()) {
+            names += jar.catalog.listed
+            servers += jar.catalog.modes.map { it.manifest.server }
+            tools += jar.catalog.modes.flatMap(::toolsOf)
+        }
+        return clashes
+    }
+
+    private fun clashes(jar: LoadedMod): List<TopologyFinding> = buildList {
+        jar.catalog.listed.filter { it in names }.forEach { name ->
             add(jar.mod.finding("mode name '$name' is already provided by a built-in mode or another mod"))
         }
         jar.catalog.modes.forEach { mode ->
-            if (!servers.add(mode.manifest.server)) {
-                val server = mode.manifest.server
+            val server = mode.manifest.server
+            if (server in servers) {
                 add(jar.mod.finding("mode '${mode.name}' uses an already claimed server name '$server'"))
             }
-            toolsOf(mode).filterNot(tools::add).forEach { tool ->
+            toolsOf(mode).filter { it in tools }.forEach { tool ->
                 add(jar.mod.finding("mode '${mode.name}' uses an already claimed tool name '$tool'"))
             }
         }
@@ -95,9 +114,10 @@ internal class LoadedMods(
     public val catalog: ModeCatalog,
     public val findings: List<TopologyFinding>,
     jars: List<LoadedMod>,
+    /** Where every pinned archive may be, one that did not load included; null when that cannot be told. */
+    public val pinnedPaths: Set<Path>?,
 ) {
     public val externalNames: Set<String> = jars.flatMap { it.catalog.modes }.mapTo(LinkedHashSet()) { it.name }
-    public val pinnedPaths: Set<Path> = jars.mapTo(mutableSetOf()) { it.path }
     private val paths = jars.map { it.path to it.mod.sha256 }
     private val downloads = jars.mapNotNull { mod -> mod.download?.let { mod.mod to it } }.toMutableList()
 

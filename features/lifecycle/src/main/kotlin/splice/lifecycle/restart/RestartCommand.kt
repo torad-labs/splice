@@ -64,13 +64,48 @@ public class RestartCommand(
         sockets: RestartSockets? = null,
         now: Boolean = false,
         waitAll: Boolean = false,
-    ): Boolean {
+        leaveOutBroken: Boolean = false,
+    ): RestartResult {
         if (now) output.line("splice: --now is no longer needed; restarting without waiting")
-        // Load topology once: controlPort AND the FALLBACK head ports come from it. The head ports feed
-        // the stop check so a restart never declares success while a head port is still bound (F3).
-        // A file that cannot serve stops the verb here, before anything is stopped: the daemon that
-        // comes back reads the same file before it boots.
-        val topology = topologyRead.read() ?: return false
+        val topology = topologyRead.read() ?: return RestartResult.FAILED
+        val choice = permission(topology, leaveOutBroken)
+        return when (choice) {
+            RestartChoice.NEEDS_ANSWER -> RestartResult.NEEDS_ANSWER
+            RestartChoice.STAY -> RestartResult.FAILED
+            RestartChoice.FIX -> if (repair.offer()) {
+                restart(expectedVersion, waitForCompactions, sockets, waitAll = waitAll)
+            } else {
+                RestartResult.FAILED
+            }
+            RestartChoice.GO -> {
+                val started = start(topology, expectedVersion, waitForCompactions, sockets, waitAll)
+                if (started) RestartResult.DONE else RestartResult.FAILED
+            }
+        }
+    }
+
+    private fun permission(topology: Topology, leaveOutBroken: Boolean): RestartChoice {
+        if (leaveOutBroken || topology.off.isEmpty()) return RestartChoice.GO
+        val port = locations.of(topology).controlPort
+        val serving = DaemonProbe.healthView(port) ?: return RestartChoice.GO
+        val losing = RestartParts.newlyOff(topology.off, serving.topology.switchedOff)
+        if (losing.isEmpty()) return RestartChoice.GO
+        output.line("splice: a restart would leave out:")
+        losing.forEach { output.line("  - " + it.text()) }
+        val answer = repair.beforeRestart()
+        if (answer == RestartChoice.NEEDS_ANSWER) {
+            output.line("splice: run splice restart --leave-out-broken or splice check-config --fix")
+        }
+        return answer
+    }
+
+    private fun start(
+        topology: Topology,
+        expectedVersion: String,
+        waitForCompactions: Boolean,
+        sockets: RestartSockets?,
+        waitAll: Boolean,
+    ): Boolean {
         val location = locations.of(topology)
         val targets = targets(topology, location)
         val policy = when {

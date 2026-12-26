@@ -209,12 +209,14 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
         CommandFactory { a -> Command.Mcp(a.drop(1)) },
     ),
     "restart" to CommandRegistration(
-        "[--wait] [--now]",
+        "[--wait|--now] [--leave-out-broken]",
         CommandFactory { a ->
-            when (a.drop(1)) {
-                emptyList<String>() -> Command.Restart()
-                listOf("--now") -> Command.Restart(now = true)
-                listOf("--wait") -> Command.Restart(wait = true)
+            val args = a.drop(1)
+            val leave = "--leave-out-broken" in args
+            when (args - "--leave-out-broken") {
+                emptyList<String>() -> Command.Restart(leaveOutBroken = leave)
+                listOf("--now") -> Command.Restart(now = true, leaveOutBroken = leave)
+                listOf("--wait") -> Command.Restart(wait = true, leaveOutBroken = leave)
                 else -> null
             }
         },

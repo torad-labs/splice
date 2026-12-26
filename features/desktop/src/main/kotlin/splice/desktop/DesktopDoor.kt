@@ -126,7 +126,8 @@ public class DesktopDoor(
             autoModeReview = AutoModeReviewMarker.matchesRequest(request),
         )
         caller.asked(ask)
-        val route = routing.of(lineup, ask, caller.default(lineup), caller.runsNamedModels)
+        val default = caller.default(lineup)
+        val route = routing.of(lineup, ask, default, caller.runsNamedModels)
             ?: desktopOnlyRoute(call, caller, lineup, ask)
             ?: return
         val project = if (local && !counting) projects.witness(call, caller, request) else null
@@ -145,7 +146,10 @@ public class DesktopDoor(
     ): DoorRoute? {
         val desktopHit = lineup.findDesktopOnly(ask.model)
         if (desktopHit == null) {
-            if (providers.waiting(lineup, ask.model) != null) {
+            val off = lineup.offReason(ask.model) ?: lineup.offReason(caller.default(lineup))
+            if (off != null) {
+                caller.voice.refuse(call, HttpStatus.BAD_REQUEST, "model not served: $off")
+            } else if (providers.waiting(lineup, ask.model) != null) {
                 caller.voice.refuse(call, HttpStatus.SERVICE_UNAVAILABLE, DOOR_MODEL_WAITING)
             } else {
                 caller.voice.refuse(call, HttpStatus.BAD_REQUEST, "model \"${ask.model}\" ${caller.notInDoor}")

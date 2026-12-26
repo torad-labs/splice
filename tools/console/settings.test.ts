@@ -745,3 +745,30 @@ test("fresh null effort shows Default, partial provider reasoning deduplicates, 
     await page.close();
   }
 }, 30_000);
+
+test("restart offers the exact parts that would go off and preserves the chosen wait", async () => {
+  const path = "/api/daemon/restart";
+  const post = "POST " + path;
+  s.answers[post] = (url: URL) => url.searchParams.has("leave_out") ? { status: "draining" }
+    : Response.json({ error: "Would switch off work", would_switch_off: [
+      { part: "providers.work", reason: "missing certificate" },
+    ] }, { status: 422 });
+  const page = await at();
+  try {
+    await page.locator('[data-part="splice"]').click();
+    const row = glass(page).locator('[data-item="restart"]');
+    const wait = row.getByRole("button", { name: "Restart when idle" });
+    await wait.click();
+    await expect(row).toContainText("missing certificate");
+    await row.getByRole("button", { name: "Cancel" }).click();
+    bunExpect(sent("POST", path)).toHaveLength(1);
+    await wait.click();
+    await row.getByRole("button", { name: "Restart without providers.work" }).click();
+    await expect.poll(() => sent("POST", path).map(c => c.query.toString()))
+      .toEqual(["wait=1", "wait=1", "wait=1&leave_out=providers.work"]);
+    await expect(row.locator(".sv")).toContainText("Back", { timeout: 10_000 });
+  } finally {
+    delete s.answers[post];
+    await page.close();
+  }
+}, 30_000);

@@ -9,27 +9,26 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
 import splice.app.DaemonProcess
-import splice.app.cli.ListenerInventory
-import splice.app.daemon.BootRead
+import splice.app.DaemonStartup
+import splice.app.StartState
 import splice.app.daemon.CONFIG_REFUSED_EXIT
 import splice.app.daemon.ConfigPreflight
 import splice.core.server.ModAnswer
 import splice.core.server.ModCaller
 import splice.core.server.ModRequest
 import splice.core.server.ModResponse
-import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.core.util.TopologyRefusal
 import splice.daemonclient.DaemonProbe
 import splice.harness.agent.AgentSession
-import splice.lifecycle.restart.RestartCommand
 import splice.modes.api.Mode
 import splice.modes.api.ModeAnswer
 import splice.modes.api.ModeCall
@@ -44,7 +43,6 @@ import splice.modeshost.DaemonModes
 import splice.modeshost.ModeServerRoutes
 import splice.modeshost.ModeTools
 import splice.mods.sessions.InstalledModNames
-import splice.storage.config.RunningJar
 import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -55,7 +53,13 @@ import java.util.HexFormat
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 
+private const val NOT_PINNED = "its file is not the one you pinned"
+
 class ExternalModesTest {
+    /** A row that pins [bytes] as they are, at [file]. */
+    private fun healthy(name: String, bytes: ByteArray, file: String = "${name.lowercase()}.jar"): String =
+        modRow(name, "path", file, pin(bytes))
+
     @Test
     fun `a configured pin in the drop folder cannot be hot replaced or reloaded under a different name`(
         @TempDir root: Path,
@@ -73,7 +77,8 @@ class ExternalModesTest {
         checkNotNull(boot.folder).refresh()
         assertFalse("renamed" in boot.catalog.listed)
         assertEquals("pinned", boot.catalog.mode("demo")?.handler?.resource("ui://demo"))
-        fixture.assertRefuses("SHA-256 does not match")
+        val replaced = fixture.assertOff("mod archive is off", NOT_PINNED)
+        assertFalse("renamed" in replaced.boot.modes.catalog.listed, "a pin that does not hold is no loose archive")
     }
 
     @Test
@@ -215,13 +220,13 @@ class ExternalModesTest {
                 modRow("missing", "path", "missing.jar", pin(bytes)) +
                 modRow("wrong", "path", "wrong.jar", pin(bytes)),
         )
-        fixture.assertRefuses(
-            "mods.jar[1].url",
+        fixture.assertOff(
+            "mod url is off",
             "URL port must be in 1..65535",
-            "mods.jar[2].path",
-            "JAR file does not exist",
-            "mods.jar[3].sha256",
-            "SHA-256 does not match",
+            "mod missing is off",
+            "its JAR file does not exist",
+            "mod wrong is off",
+            NOT_PINNED,
         )
     }
 
@@ -233,9 +238,9 @@ class ExternalModesTest {
         fixture.store("core.jar", core)
         fixture.store("api.jar", api)
         fixture.config(modRow("core", "path", "core.jar", pin(core)) + modRow("api", "path", "api.jar", pin(api)))
-        fixture.assertRefuses(
-            "mods.jar[1].path",
-            "mods.jar[2].path",
+        fixture.assertOff(
+            "mod core is off",
+            "mod api is off",
             "reserved splice.core or splice.modes.api packages",
         )
     }
@@ -246,78 +251,62 @@ class ExternalModesTest {
         val bytes = modJar(extraProvider = PinnedDemoMode::class.java.name)
         fixture.store("parent.jar", bytes)
         fixture.config(modRow("parent", "path", "parent.jar", pin(bytes)))
-        fixture.assertRefuses("mods.jar[1]", "service provider is not defined in its mod archive")
+        fixture.assertOff("mod parent is off", "service provider is not defined in its mod archive")
     }
 
     @Test
-    fun `restart refuses a missing mod before stopping anything`(@TempDir root: Path) {
+    fun `a missing mod is off and named, and the pinned mod beside it runs`(@TempDir root: Path) {
         val fixture = ModFixture(root)
-        fixture.store("other.jar", modJar())
-        fixture.config(modRow("missing", "path", "missing.jar", pin(modJar())))
-        val lines = mutableListOf<String>()
-        val output = TerminalOutput { lines += it }
-        val checks = BootRead(fixture.env).restartChecks()
-        val command = RestartCommand(output, output, fixture.env, RunningJar { null }, checks = checks)
+        val bytes = modJar()
+        fixture.store("other.jar", bytes)
+        fixture.config(modRow("missing", "path", "missing.jar", pin(bytes)) + healthy("other", bytes))
 
-        assertFalse(command.restart())
-        val said = lines.joinToString("\n")
-        assertTrue("mods.jar[1].path" in said, said)
-        assertTrue("nothing was stopped" in said, said)
+        val start = fixture.assertOff("mod missing is off (line 6)", "its JAR file does not exist")
+
+        assertEquals("from the pinned archive", start.demo())
+        assertEquals(1, start.loaded.topology.off.size, "nothing else goes off with it")
     }
 
     @Test
-    fun `restart and check-config refuse a pinned mod that claims a control route`(@TempDir root: Path) = runTest {
+    fun `a pinned mod that claims a route of splice's own is off, and the routes answer as before`(
+        @TempDir root: Path,
+    ) = runTest {
         val fixture = ModFixture(root)
         val port = TestPorts.reserve()
-        val daemonConfig = "control_port = $port"
-        fixture.config("", daemonConfig)
-        val start = DaemonProcess().prepare(fixture.env)
-        val daemon = Daemon(start.loaded.topology, start.statePaths, log = {})
+        val claims = listOf("GET /api/modes", "GET /api/mcp", "POST /hooks/speed/claude")
+        val bytes = modJar(extras = mapOf("pinned-claim.txt" to claims.joinToString("\n").toByteArray()))
+        fixture.store("demo.jar", bytes)
+        fixture.config(healthy("Demo", bytes), "control_port = $port")
+
+        val taken = claims.map { "$it is splice's own" }
+        val start = fixture.assertOff("mode demo is off", *taken.toTypedArray())
+        assertNull(start.boot.modes.catalog.mode("demo"))
+
+        val startup = DaemonStartup(modeBoot = start.boot.modes)
+        val daemon = Daemon(start.loaded.topology, start.statePaths, log = {}, startup = startup)
         daemon.start()
         try {
-            val original = requireNotNull(DaemonProbe.healthView(port))
-            val claims = "GET /api/modes\nGET /api/mcp\nPOST /hooks/speed/claude"
-            val bytes = modJar(extras = mapOf("pinned-claim.txt" to claims.toByteArray()))
-            fixture.store("demo.jar", bytes)
-            fixture.config(modRow("Demo", "path", "demo.jar", pin(bytes)), daemonConfig)
-
-            val lines = mutableListOf<String>()
-            val output = TerminalOutput { lines += it }
-            val checks = BootRead(fixture.env).restartChecks()
-            val command = RestartCommand(output, output, fixture.env, RunningJar { null }, checks = checks)
-            assertFalse(command.restart())
-            val said = lines.joinToString("\n")
-            assertTrue("nothing was stopped" in said, said)
-            lines.clear()
-            assertEquals(null, command.ensureLaunch())
-            val launch = lines.joinToString("\n")
-            lines.clear()
-            val inventory = ListenerInventory(fixture.env, { error("unexpected listeners: $it") }, output)
-            assertEquals(CONFIG_REFUSED_EXIT, inventory.print())
-            val listeners = lines.joinToString("\n")
-
-            val (code, preflight) = fixture.preflight()
-            assertEquals(CONFIG_REFUSED_EXIT, code, preflight)
-            claims.lineSequence().forEach { claim ->
-                listOf(said, launch, listeners, preflight).forEach { report ->
-                    assertTrue("$claim is splice's own" in report, report)
-                }
-            }
-            val stillServing = requireNotNull(DaemonProbe.healthView(port))
-            assertEquals(true, stillServing.ok)
-            assertEquals(ProcessHandle.current().pid(), original.process.pid)
-            assertEquals(original.process, stillServing.process)
+            assertEquals(true, DaemonProbe.healthView(port)?.ok)
         } finally {
             daemon.stop()
         }
     }
 
     @Test
-    fun `a tampered file refuses boot with the same pin finding as preflight`(@TempDir root: Path) {
+    fun `a tampered file never runs, and says both hashes and how to trust it`(@TempDir root: Path) {
         val fixture = ModFixture(root)
-        fixture.store("demo.jar", modJar(message = "changed"))
-        fixture.config(modRow("demo", "path", "demo.jar", pin(modJar())))
-        fixture.assertRefuses("mods.jar[1].sha256", "SHA-256 does not match")
+        val changed = modJar(message = "changed")
+        fixture.store("demo.jar", changed)
+        fixture.config(healthy("demo", modJar(), file = "demo.jar"))
+
+        val hashes = "Pinned ${pin(modJar())}, found ${pin(changed)}"
+        val start = fixture.assertOff("mod demo is off", NOT_PINNED, hashes, "set sha256 to the found value")
+        assertNull(start.demo())
+
+        fixture.config(healthy("demo", changed, file = "demo.jar"))
+        val trusted = DaemonProcess().prepare(fixture.env)
+        assertEquals("changed", trusted.demo())
+        assertTrue(trusted.loaded.topology.off.isEmpty())
     }
 
     @Test
@@ -328,7 +317,7 @@ class ExternalModesTest {
         fixture.config(
             modRow("broken", "path", "broken.jar", pin(bytes)) + modRow("absent", "path", "absent.jar", pin(bytes)),
         )
-        fixture.assertRefuses("mods.jar[1].path", "valid JAR", "mods.jar[2].path", "does not exist")
+        fixture.assertOff("mod broken is off", "not a valid JAR", "mod absent is off", "does not exist")
     }
 
     @Test
@@ -340,7 +329,7 @@ class ExternalModesTest {
         fixture.config(modRow("demo", "path", "demo.jar", pin(bytes)))
 
         try {
-            fixture.assertRefuses("mods.dir", "world-writable")
+            fixture.assertOff("mod demo is off", "world-writable")
         } finally {
             Files.setPosixFilePermissions(path.parent, PosixFilePermissions.fromString("rwx------"))
         }
@@ -356,9 +345,9 @@ class ExternalModesTest {
         Files.createSymbolicLink(root.resolve("alias"), path.parent)
         val row = modRow("demo", "path", "escape.jar", pin(bytes))
         fixture.config(row)
-        fixture.assertRefuses("mods.jar[1].path", "symlink escapes")
+        fixture.assertOff("mod demo is off", "symlink escapes")
         fixture.config("[mods]\ndir = 'alias'\n" + row)
-        fixture.assertRefuses("mods.dir", "symbolic link")
+        fixture.assertOff("mods.dir is left out", "mod demo is off", "symbolic link")
     }
 
     @Test
@@ -389,7 +378,9 @@ class ExternalModesTest {
     }
 
     @Test
-    fun `boot reports duplicate mode names, reserved routes and invalid Desktop windows together`(@TempDir root: Path) {
+    fun `duplicate mode names, a reserved route and a bad Desktop window each take only themselves off`(
+        @TempDir root: Path,
+    ) {
         val fixture = ModFixture(root)
         val shipped = modJar(name = "template")
         val first = modJar()
@@ -406,15 +397,16 @@ class ExternalModesTest {
                 modRow("release D", "path", "door.jar", pin(reserved)) +
                 "[modes.door]\nserver_routes = true\n[desktop]\ncode_window = 0",
         )
-        fixture.assertRefuses(
-            "mods.jar[1]",
+        val start = fixture.assertOff(
+            "mod release A is off",
             "mode name 'template' is already provided",
-            "mods.jar[3]",
+            "mod release C is off",
             "mode name 'demo' is already provided",
-            "modes.door.server_routes",
+            "mode door is off",
             "the server's listener already answers that name",
-            "desktop.code_window",
+            "desktop.code_window is left out",
         )
+        assertEquals("from the pinned archive", start.demo(), "the first pinned mod keeps the name")
     }
 
     @Test
@@ -432,7 +424,7 @@ class ExternalModesTest {
         val url = "http://127.0.0.1:${server.address.port}/demo.jar"
         try {
             fixture.config(modRow("demo", "url", url, wrongPin))
-            fixture.assertRefuses("mods.jar[1].sha256", "SHA-256 does not match")
+            assertTrue(NOT_PINNED in fixture.preflight().second)
             assertFalse(Files.exists(fixture.state))
             fixture.config(modRow("demo", "url", url, pin(bytes)))
             assertEquals(0, fixture.preflight().first)
@@ -448,7 +440,7 @@ class ExternalModesTest {
         assertEquals(0, fixture.preflight().first, "a matching cache works without the download server")
         assertNotNull(DaemonProcess().prepare(fixture.env).boot.modes.catalog.mode("demo"))
         Files.write(cache, modJar(message = "tampered cache"))
-        fixture.assertRefuses("mods.jar[1].sha256", "SHA-256 does not match")
+        assertNull(fixture.assertOff("mod demo is off", NOT_PINNED).demo())
     }
 
     @Test
@@ -498,6 +490,16 @@ internal class ModFixture(private val root: Path) {
         return ConfigPreflight(env) { lines += it }.check() to lines.joinToString("\n")
     }
 
+    /** The start goes on without what [expected] names, and `check-config` still says it. */
+    fun assertOff(vararg expected: String): StartState {
+        val start = DaemonProcess().prepare(env)
+        val said = start.loaded.topology.off.joinToString("\n") { it.text() }
+        expected.forEach { assertTrue(it in said, said) }
+        assertEquals(CONFIG_REFUSED_EXIT, preflight().first)
+        return start
+    }
+
+    /** The start stops, with every finding of the file in both. */
     fun assertRefuses(vararg expected: String) {
         val boot = assertThrows<TopologyRefusal> { DaemonProcess().prepare(env) }
         val (code, output) = preflight()
@@ -508,6 +510,9 @@ internal class ModFixture(private val root: Path) {
         }
     }
 }
+
+/** What the demo mod answers when it runs. */
+private fun StartState.demo(): String? = boot.modes.catalog.mode("demo")?.handler?.resource("ui://demo")
 
 internal fun modRow(name: String, source: String, location: String, pin: String) = """
     [[mods.jar]]

@@ -24,11 +24,14 @@ package splice.lifecycle.restart
 
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.encodeURLParameter
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.respondText
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.topology.SwitchedOff
 
 /** The status word an accepted restart answers with: the phase the daemon is entering, not one it has
  *  reached. */
@@ -66,7 +69,7 @@ public fun interface DaemonSupervised {
 
 /** Checks whether splice.toml can boot on the next daemon before a restart asks the launcher; null when valid. */
 public fun interface RestartConfigCheck {
-    public fun refusal(): String?
+    public fun check(agreed: Set<String>): RestartTaken.Refused?
 }
 
 /** [restarts] is the daemon's one decision and wait-then-drain: every restart the daemon itself takes
@@ -94,14 +97,15 @@ public class DaemonRoutes(
             return
         }
         // DaemonRestarts arms the detached successor before accepting an unsupervised drain.
-        when (val taken = restarts.take(now, shutdown, supervised, waitAll = wait, handsOver = handsOver)) {
+        val agreed = call.request.queryParameters.getAll("leave_out").orEmpty().toSet()
+        when (val taken = restarts.take(now, shutdown, supervised, wait, handsOver, agreed)) {
             is RestartTaken.Refused -> {
                 val status = when (taken.why) {
                     RestartRefusal.NEXT_WOULD_NOT_BOOT -> HttpStatusCode.UnprocessableEntity
                     RestartRefusal.UNWIRED -> HttpStatusCode.ServiceUnavailable
                     RestartRefusal.STAYS_DOWN -> HttpStatusCode.Conflict
                 }
-                refuse(call, taken.reason, status)
+                refuse(call, taken.reason, status, taken.losing)
             }
             is RestartTaken.Accepted -> {
                 val body = phaseJson(taken.phase, handsOver).toString()
@@ -130,9 +134,20 @@ public class DaemonRoutes(
         drainMs?.let { put("drain_ms", it) }
     }
 
-    private suspend fun refuse(call: ApplicationCall, message: String, status: HttpStatusCode) {
+    private suspend fun refuse(
+        call: ApplicationCall,
+        message: String,
+        status: HttpStatusCode,
+        losing: List<SwitchedOff> = emptyList(),
+    ) {
         call.respondText(
-            buildJsonObject { put("error", message) }.toString(),
+            buildJsonObject {
+                put("error", message)
+                if (losing.isNotEmpty()) {
+                    put("would_switch_off", JsonArray(losing.map { it.json() }))
+                    put("go_ahead", losing.joinToString("&") { "leave_out=" + it.part.encodeURLParameter() })
+                }
+            }.toString(),
             ContentType.Application.Json,
             status,
         )

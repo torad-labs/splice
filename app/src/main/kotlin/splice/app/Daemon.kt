@@ -83,6 +83,7 @@ import splice.modeshost.ModeTools
 import splice.modeshost.ProjectTools
 import splice.mods.events.ModSecretSources
 import splice.oauth.codex.CodexRefresh
+import splice.provider.antigravity.ANTIGRAVITY_KEY
 import splice.share.client.RemoteTrees
 import splice.storage.compaction.CompactionInstructions
 import splice.storage.compaction.SessionProject
@@ -105,6 +106,8 @@ internal data class DaemonStartup(
     val modeBoot: ModeBoot? = null,
     val accounts: ConsoleAccounts? = null,
     val traceStores: splice.app.head.HeadTraceStores? = null,
+    /** What splice.toml declares, which a later read of it is compared with, where the daemon runs less than that. */
+    val declared: Topology? = null,
 )
 
 public class Daemon internal constructor(
@@ -149,8 +152,9 @@ public class Daemon internal constructor(
     private val mgmtKey = MgmtKey(statePaths)
     private val clientVersions = ClientVersionTracker()
 
+    private val declared = startup.declared ?: topology
     private val snapshot = topologyPath?.let {
-        TopologySnapshot(it, TopologyLoader.LoadedTopology(topology, topologyDigest))
+        TopologySnapshot(it, TopologyLoader.LoadedTopology(topology, topologyDigest, declared = declared))
     }
 
     // Nov 12, 2026: the price table follows the project's main branch between releases (PriceRefresh). The table the
@@ -174,7 +178,7 @@ public class Daemon internal constructor(
      *  it; its catalogs resolve through [buildInputs] at re-read time, after start() built the heads. */
     private val topologyWindows: TopologyWindows = TopologyWindows(
         topologyPath,
-        topology,
+        declared,
         topologyDigest,
         object : HeadCatalogs {
             override fun catalogFor(
@@ -189,6 +193,7 @@ public class Daemon internal constructor(
         },
         log,
         snapshot = snapshot,
+        bootOff = topology.off,
         compaction = compactionInstructions,
     )
 
@@ -292,6 +297,7 @@ public class Daemon internal constructor(
             overrides = DesktopPolicyOverrides(statePaths.desktopPolicyOverridesFile),
             log = log,
         ),
+        running = topologyWindows,
         turnKey = TurnKey(mgmtKey),
         sessionSpeeds = controlPlane.providerAssembly.sessionSpeeds,
         background = controlPlane.probeScope,
@@ -303,7 +309,7 @@ public class Daemon internal constructor(
     }
 
     private suspend fun refreshDesktop() {
-        antigravity.refresh(controlPlane.probeScope, providers)
+        antigravity.refresh(controlPlane.probeScope)
     }
 
     private val headServerFactory =
@@ -357,6 +363,7 @@ public class Daemon internal constructor(
         perfSources = controlPlane.perfRows,
         sessionFallbacks = controlPlane.sessionFallbacks,
         traceStores = startup.traceStores ?: splice.app.head.HeadTraceStores(statePaths),
+        keepsFiles = topology.off.isNotEmpty(),
     )
 
     // #525 (Nov 13, 2026): the heads in splice.toml's order whatever order they were assembled in, and safe to read
@@ -400,6 +407,7 @@ public class Daemon internal constructor(
         config,
         log,
         enabled = desktop.harnesses.boot(),
+        declared = topology.declaresProvider(ANTIGRAVITY_KEY),
         policies = controlPlane.modePolicies.desktop(),
     )
     private val stopLock = Mutex()
@@ -447,7 +455,7 @@ public class Daemon internal constructor(
         retiredHeads.all().filter { it.key in topology.heads }.forEach { retiredHeads.rejoin(it.key) }
         val retired = retiredHeads.all().map { it.key }
         // The providers a gateway turn runs on keep their state under their own keys, which no head of that name held.
-        val traces = HeadKeptFiles(statePaths, log).ofRemovedHeads(topology, retired)
+        val traces = HeadKeptFiles(statePaths, log, keeps = topology.off.isNotEmpty()).ofRemovedHeads(topology, retired)
         TranscriptOriginals(statePaths).sweep(log)
         // 2026-09-22: every head's endpoint is asked what it serves — all at once, bounded, before any
         // catalog exists — so each picker is its declared rows plus what its provider lists.
@@ -503,7 +511,7 @@ public class Daemon internal constructor(
         val changes = controlPlane.providerAssembly.upstreamPools.modelChanges
         val openingRevision = changes.value
         val openingMods = controlPlane.ownMcp.modNames(ModeCaller.DESKTOP.wire)
-        antigravity.restore(controlPlane.probeScope, providers)
+        antigravity.restore(controlPlane.probeScope)
         desktop.open(providers, antigravity, controlPort, controlPlane.modelRosters, controlPlane.poolCatalogRosters)
         modes?.folder?.let { folder ->
             controlPlane.probeScope.launch(ProcessDispatchers().io()) {
@@ -525,10 +533,9 @@ public class Daemon internal constructor(
      *  once they arrive Desktop's list is published again with them, and refreshed periodically afterwards. */
     private fun joinAntigravity() {
         controlPlane.probeScope.launch {
-            if (antigravity.join(controlPlane.probeScope, providers)) desktop.republish()
+            if (antigravity.join(controlPlane.probeScope)) desktop.republish()
             antigravity.startRefresh(
                 controlPlane.probeScope,
-                providers,
                 splice.app.provider.AntigravityChanged { desktop.republish() },
             )
         }

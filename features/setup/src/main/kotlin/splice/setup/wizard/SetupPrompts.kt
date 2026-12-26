@@ -17,9 +17,11 @@
 package splice.setup.wizard
 
 import splice.core.terminal.TerminalOutput
-import splice.sessions.command.hook.StreamTerminal
+import splice.terminal.ChoicePrompt
+import splice.terminal.ConsoleLineReader
 import splice.terminal.ConsolePresence
 import splice.terminal.KeyReader
+import splice.terminal.LineReader
 import splice.terminal.MultiSelectPrompt
 import splice.terminal.Spinner
 import splice.terminal.TerminalMode
@@ -55,9 +57,9 @@ internal data class SetupPrompts(
     val readLine: LineReader = ConsoleLineReader,
 ) {
     /** Numbered interactive choice helper wired to this prompt bundle's frame and console. */
-    fun recovery(): SetupRecovery = SetupRecovery(
+    fun recovery(): ChoicePrompt = ChoicePrompt(
         out = TerminalOutput { frame.step(it) },
-        interactive = StreamTerminal { hasConsole() },
+        interactive = hasConsole,
         readLine = readLine,
     )
 }

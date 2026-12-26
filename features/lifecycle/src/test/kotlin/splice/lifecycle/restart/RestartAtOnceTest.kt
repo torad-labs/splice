@@ -95,7 +95,9 @@ internal class RestartAtOnceTest {
             var configErr: String? = "unknown provider nobody for head ghost"
             val restarts = DaemonRestarts(
                 RestartAfterCompactions(compactions, scope, LogSink {}, pollMs = 5),
-                configCheck = RestartConfigCheck { configErr },
+                configCheck = RestartConfigCheck {
+                    configErr?.let { RestartTaken.Refused(it, RestartRefusal.NEXT_WOULD_NOT_BOOT) }
+                },
             )
             val routes = DaemonRoutes(restarts, drainMs = 0L)
             val shutdowns = AtomicInteger()

@@ -18,6 +18,8 @@ import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
+import splice.core.util.SafeFailureText
+import splice.core.util.TopologyRefusal
 import splice.desktop.acp.DesktopPeerReceiptStore
 import splice.desktop.acp.DesktopPeerSocketConfig
 import splice.desktop.acp.DesktopPeerSocketFactory
@@ -26,14 +28,11 @@ import splice.provider.antigravity.peer.DesktopPeerWiring
 import splice.sessions.command.peer.PEER_NAME_ENV
 import splice.sessions.peerhost.PeerMcpLaunch
 import splice.storage.config.KeyStorePath
-import splice.topology.ConfigFindings
-import splice.topology.ConfigRead
 import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.IOException
-import java.nio.file.Files
 import java.nio.file.Path
 
 internal class DesktopAcpCommand(private val env: EnvReader, private val err: TerminalOutput) {
@@ -66,8 +65,8 @@ internal class DesktopAcpCommand(private val env: EnvReader, private val err: Te
     }
 
     private fun localSelection(args: List<String>): AcpLaunch? {
-        val catalog = readCatalog() ?: return null
         val id = args.getOrNull(1)
+        val catalog = readCatalog(id) ?: return null
         val harness = catalog.entries.firstOrNull { it.wire == id }
         val command = id?.let(catalog::acpCommand)
         return if (harness == null || command == null) {
@@ -78,22 +77,22 @@ internal class DesktopAcpCommand(private val env: EnvReader, private val err: Te
         }
     }
 
-    private fun readCatalog(): HarnessCatalog? {
+    private fun readCatalog(id: String?): HarnessCatalog? {
         val path = TopologyLoader.configPath(env).toAbsolutePath()
         val read = try {
-            ConfigFindings.read(Files.readString(path), path.parent, path.parent)
+            TopologyLoader.inspect(path).topology
+        } catch (failure: TopologyRefusal) {
+            err.line("splice desktop acp: " + SafeFailureText.render(failure))
+            return null
         } catch (failure: IOException) {
             HandledFailures.record("desktop.acp.read_catalog", failure)
             err.line("splice desktop acp: cannot read the harness catalog")
             return null
         }
-        return when (read) {
-            is ConfigRead.Ready -> read.topology.harnessCatalog
-            is ConfigRead.Refused -> {
-                read.findings.forEach { err.line(it.text()) }
-                null
-            }
-        }
+        val off = read.switchedOff("harnesses.$id")
+        if (off == null) return read.harnessCatalog
+        err.line("splice desktop acp: " + off.text())
+        return null
     }
 
     private fun peerWiring(

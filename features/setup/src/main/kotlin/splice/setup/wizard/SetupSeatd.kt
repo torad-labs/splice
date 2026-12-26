@@ -7,6 +7,7 @@ import splice.desktop.seatd.SeatdConsent
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.setup.capability.SeatdRefresh
+import splice.terminal.Choice
 
 /** The companion question is separate from confirming the setup plan. Only applying a plan records the answer. */
 internal class SetupSeatd(
@@ -111,6 +112,6 @@ internal class SetupSeatd(
 }
 
 private val SEATD_SETUP_RECOVERY = listOf(
-    RecoveryOption("Retry download"),
-    RecoveryOption("Cancel"),
+    Choice("Retry download"),
+    Choice("Cancel"),
 )

@@ -81,7 +81,8 @@ private const val VERBS_USAGE =
         "  session <list|read|screen|stop|resume>|sessions [relaunch|--json]|perf|usage --json|\n" +
         "  wire <head> [--last N] [--json]|peer <verb>|server <key|person> <verb>|\n" +
         "  share [on|off|status]|remote [add|remove]|desktop [on|off|rotate-key]|\n" +
-        "  claude [door]|restart [--now]|console [<action>]\n" +
+        "  claude [door]|restart [--wait|--now] [--leave-out-broken]|\n" +
+        "  console [<action>]|check-config [--fix]|\n" +
         "  trace <provider> [--last N] [--session S] [--turn ID] [--json] [--purge]|\n" +
         "  login [--no-browser | <provider> [--label <name> [--discard]]]|\n" +
         "  key <set|list|unset>|rotate-key|logs [--provider <key>] [--tail N] [--follow]|\n" +

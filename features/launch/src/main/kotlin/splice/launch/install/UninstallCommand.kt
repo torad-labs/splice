@@ -6,6 +6,7 @@ package splice.launch.install
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.CLAUDE_SPLICE_COMMAND
+import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
@@ -145,14 +146,21 @@ internal class UninstallCommand(
             HandledFailures.record("uninstall_command.read_topology", failure)
             return listOf(headArg)
         }
+        val off = topology.offHeads.firstOrNull { headArg in it.names }
         return when {
             // A remote `claude`'s link is Claude Code's own, which no remote command removes (Topology.remoteLinks).
             headArg in topology.remote -> listOf(headArg).filter { it in topology.remoteLinks }
+            topology.resolveHeadKeys(headArg).isEmpty() && off != null -> off.names.toList()
             else -> heads.resolveSpecificHead(topology, headArg)?.let { key ->
                 listOf(topology.heads.getValue(key).claude.command ?: key)
             }
         }
     }
+
+    /** The commands of what is off, which splice.toml still declares: a head's, a door command and a remote one, but
+     *  never a remote `claude`, whose link is Claude Code's own. */
+    private fun offCommands(topology: Topology): List<String> =
+        topology.offHeads.flatMap { it.names } + (topology.off.flatMap { it.names } - CLAUDE_COMMAND)
 
     /** DR-101: --all with no readable topology must never silently shrink to the self-link (the
      *  old fallback was the literal "--all", so head wrappers stayed installed while the command
@@ -160,13 +168,13 @@ internal class UninstallCommand(
      *  absence) is a fresh box: self-link only, but SAID. Anything else is an unreadable/corrupt
      *  config: refuse loudly with nothing removed, so the retry after the fix removes everything. */
     private fun allTargets(
-        attempt: Result<splice.core.topology.Topology>,
+        attempt: Result<Topology>,
         configPath: java.nio.file.Path,
     ): List<String>? {
         val topology = attempt.getOrNull()
         if (topology != null) {
             val commands = topology.heads.map { (k, h) -> h.claude.command ?: k } + topology.remoteLinks +
-                topology.door.commands.keys
+                topology.door.commands.keys + offCommands(topology)
             return (commands + SELF_COMMAND + CLAUDE_SPLICE_COMMAND).distinct()
         }
         if (attempt.exceptionOrNull() is java.nio.file.NoSuchFileException) {

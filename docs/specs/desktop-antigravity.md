@@ -14,19 +14,17 @@ Desktop's own paths. Pick one in Claude Desktop Chat and the turn runs through S
 (`AntigravityDoorEngine`), backed by a pooled unmodified `agy acp` session in an empty scratch folder with built-in
 `agy` shell/filesystem tools denied.
 
-## The rules it keeps (Google's terms)
+## Desktop identity and native agent boundaries
 
 Two distinct paths run unmodified `agy`, and both uphold the same core boundary:
 
-- **agy is never in a Claude Code loop.**
+- **agy owns its ACP session and tool decisions.**
   - **Code-tab translator:** for a Gemini row, the managed launcher runs `seatd-pipe --agy` *instead of*
     `claude`. The separate `splice desktop launch` command uses `splice desktop acp` for this role.
   - **Desktop Chat HTTP Door (`AntigravityDoorEngine` / `DoorAgyRequest.kt` via `DesktopDoor.desktopOnlyRoute`):**
-    accepts only Claude Desktop Chat HTTP turns authenticated with Desktop's key (`DesktopCaller`), and refuses every
-    non-Desktop caller (`TerminalCaller`, `NetworkCaller` without Desktop's key) and every Claude Code CLI loop via
-    `DoorAgyGuard.isClaudeCodeRequest` (`User-Agent: claude-cli/...`, `x-app: cli`, or payloads carrying Claude Code's
-    `Bash` + `Read` + (`Edit` | `Write`) toolset). Team Server Mode (`TeamDoor`) never exposes or routes `desktopOnly`
-    providers.
+    accepts requests authenticated with Desktop’s key (`DesktopCaller`), including project Chat’s host loop.
+    Claude Code headers and file tools also occur in Desktop and cannot identify the caller. Terminal, unkeyed
+    network and team callers do not gain access.
 - **agy is Google's binary, unmodified, and `~/.gemini` is never touched.** `agy` signs in by itself and splice never
   reads or writes `~/.gemini`. System-prompt handling is path-specific:
   - **Code-tab ACP translator (`splice desktop acp`):** Desktop's Code-tab system prompt is **never** sent. The only
@@ -45,8 +43,7 @@ Prompts reach a Code-tab Gemini session through the user typing, Desktop's own p
 Code-tab scheduled tasks), and Splice's local peer messaging (`splice peer` / `PeerNoteSocket` via `splice desktop acp`'s
 in-process UDS inbox and ACP `session/prompt`, framed as `<cross-session-message>`). Inbound peer delivery was approved
 on Nov 23, 2026 (reversing the Nov 21 note that kept inbound Splice peer delivery out) so `agy` sessions can both send
-and receive `splice peer` messages natively while preserving all three rules above (`agy` unmodified, never in a Claude
-Code loop, never reading or writing `~/.gemini`, honest `clientInfo`). Peer messages never traverse HTTP
+nand receive `splice peer` messages natively while preserving the boundaries above. Peer messages never traverse HTTP
 `/door/v1/messages` or `DoorAgyRequest.kt`. Every inbound peer connection is checked against `SO_PEERCRED` same-user
 ownership and constant-time `peerToken` validation when an `auth` line is sent (see section 3 and `docs/peers.md`,
 "Trust boundary"), and every inbound peer message stays wrapped in a defused `<cross-session-message>` envelope so it is
@@ -91,8 +88,8 @@ Antigravity is added as one more source:
 - **It's a provider only Desktop runs.** `AntigravityJoin` hands it to the door as `DesktopLineup.desktopOnly`, apart
   from the door's providers. Its models are in Desktop's lists (`inferenceModels`, discovery, `splice desktop --json`)
   and in nothing else: not the terminal's picker, another machine's, the team door's or a starting model. `DoorRouting`
-  itself routes no turn to it; `DesktopDoor.desktopOnlyRoute` routes only non-CLI `DesktopCaller` (Desktop Chat) HTTP
-  turns to `AntigravityDoorEngine` and refuses Claude Code CLI loops (`DoorAgyGuard`) and non-Desktop callers.
+  itself routes no turn to it; `DesktopDoor.desktopOnlyRoute` routes authenticated Desktop requests to
+  `AntigravityDoorEngine` and refuses non-Desktop callers.
 
 The code is in `integrations/providers/antigravity`: `AcpConnection` (the ACP client), `AgyModels`, `AgyRoster`,
 `AntigravityCatalog`, and `door/` (`AntigravityDoorEngine`, `DoorAgyRequest`, `DoorAgySession`, `DoorToolBridge`). App
@@ -103,8 +100,8 @@ side: `app/.../provider/AntigravityProvider.kt` (`AntigravityJoin`, `Antigravity
 
 For launchers that explicitly call `splice desktop launch` (`DesktopLaunch`, `app/.../desktop/pipe/`), when the command line has
 `--model=claude-antigravity--*` (or `--model claude-antigravity--*`), the session runs on `splice desktop acp
---stands-in-for=<claude> <Desktop's arguments>` instead of Claude Code, so Code-tab turns never reach the HTTP door
-(where `DoorAgyGuard` refuses Claude Code CLI turns on Antigravity models). On Linux, a launch that carries the
+--stands-in-for=<claude> <Desktop's arguments>` instead of Claude Code, so those turns use ACP directly.
+On Linux, a launch that carries the
 no-new-privileges bit (Desktop after an in-app restart) first runs itself again as a transient user service,
 `systemd-run --user --pipe --wait --quiet --collect --same-dir`, passing the environment by name only (`-E NAME`) and
 relaying TERM, INT and HUP (and QUIT where the Java runtime gives it up) to it (`PrivilegeEscape`, `EscapedLaunch`).
@@ -172,11 +169,9 @@ that module beside it, and its `splice desktop acp` subcommand in `app/.../deskt
 Claude Desktop Chat (unlike the Code tab and Cowork, which launch Claude Code through `processWrapper`) talks directly
 to `/door/v1/messages` and `/door/v1/messages/count_tokens` over HTTP using Desktop's key (`DesktopCaller`).
 
-- **Gating (`DesktopDoor.desktopOnlyRoute` + `DoorAgyGuard.isClaudeCodeRequest`):** runs on both `/door/v1/messages` and
-  `/door/v1/messages/count_tokens` (and on the LAN share listener's `answerAs`). Any caller that is not `DesktopCaller`
-  (`TerminalCaller`, `NetworkCaller`) or any request matching Claude Code CLI (`User-Agent` starting with `claude-cli/`,
-  `x-app: cli`, or `tools` containing `Bash` + `Read` + (`Edit` | `Write`)) is refused with HTTP 400 and `seatd` setup
-  instructions. Team Server Mode (`TeamDoor`) never reads `desktopOnly` and cannot route Antigravity models.
+- **Gating (`DesktopDoor.desktopOnlyRoute`):** both messages and token counts require a Desktop caller, including
+  on the share listener. Desktop project Chat and Code can send `claude-cli/`, `x-app: cli` and tools such as
+  `Bash`, `Read` and `Edit`. Those are not credentials. Team Server Mode never routes desktop-only providers.
 - **Session pool and prompt handling (`AntigravityDoorEngine`, `DoorAgySession`, `DoorAgyRequestParser`):** keeps a
   bounded pool (default 8 sessions, 10-minute idle TTL) of unmodified `agy acp` processes, each in an empty scratch
   directory (`AgyFolders().make()`). `AgyOpener` receives `append = null` (nothing appended to `agy`'s system prompt via
@@ -198,9 +193,7 @@ Desktop changes a running Code-tab session's model with `set_model` on the stdin
 starts no new process, so the program itself has to change underneath the session. The managed launcher uses
 `seatd-pipe` for the switch. The separate `splice desktop launch` relays Desktop's stdin (`DesktopPipe`, `PipeSession`) and
 gives the session's stdout straight to the program, so it can give that same stdout to a new program without ever
-reading it. splice can't do a Code-tab live switch from the HTTP door: a Code-tab turn that reaches the door comes from
-Claude Code CLI, which `DoorAgyGuard` refuses on Antigravity models because Claude Code driving `agy` is what Google
-forbids.
+reading it. An HTTP turn routes to the selected model but does not replace the running client process.
 
 - **The launch pipe (splice):** it keeps the session's first line (`initialize`). When it relays a
   `set_model` to a `claude-antigravity--` model, it ends `claude`, starts the translator with the same session id,
@@ -222,8 +215,7 @@ Each of these came up and was dropped. They stay out unless explicitly requested
 - **No new provider type, dialect or `splice add` profile.** Antigravity is a `ServedProvider` held apart from the
   door's, in `DesktopLineup.desktopOnly`, because `DoorCatalog` builds Desktop's list from served providers.
 - **No change to `DoorRouting`.** `DoorRouting` itself still serves only regular `lineup.providers` and refuses
-  Antigravity models; `DesktopDoor.desktopOnlyRoute` handles `desktopOnly` exclusively for non-CLI `DesktopCaller`
-  (Desktop Chat) HTTP requests.
+  Antigravity models; `DesktopDoor.desktopOnlyRoute` handles `desktopOnly` exclusively for `DesktopCaller`.
 - **No profile for the translator in any session tool.** It keeps Claude Code's session files.
 - **No sender check of any kind** on Desktop's stream-json stdin (the peer UDS inbox enforces `SO_PEERCRED` same-user
   and constant-time `peerToken` verification when an `auth` line is sent, and keeps inbound peer frames wrapped in

@@ -150,7 +150,9 @@ async function withSignInDaemon<T>(
     // Some ancillary vendor probes (notably Grok billing) have no loopback override.
     const hosts = join(home, "hosts");
     writeFileSync(hosts, "127.0.0.1 localhost\n");
-    const java = [Bun.which("java")!, `-Duser.home=${home}`, `-Djdk.net.hosts.file=${hosts}`, "-jar", jar];
+    // These private CLI and daemon generations live for only a few seconds each.
+    const startup = process.env.GITHUB_EVENT_NAME === "pull_request" ? ["-XX:TieredStopAtLevel=1"] : [];
+    const java = [Bun.which("java")!, ...startup, `-Duser.home=${home}`, `-Djdk.net.hosts.file=${hosts}`, "-jar", jar];
     const env = daemonEnv({
       HOME: home,
       XDG_CONFIG_HOME: join(home, ".config"),
@@ -767,8 +769,7 @@ export async function signin(argv: readonly string[]): Promise<number> {
 
   jarPath = journeyJar(jarPath);
   const jarSha256 = createHash("sha256").update(readFileSync(jarPath)).digest("hex");
-  const kinds: KindReport[] = [];
-  for (const kind of selected) {
+  async function check(kind: string): Promise<KindReport> {
     const profile = PROFILES[kind];
     if (!profile) {
       const step: Step = {
@@ -779,19 +780,25 @@ export async function signin(argv: readonly string[]): Promise<number> {
         seen: {},
       };
       console.error(formatFailure(kind, step));
-      kinds.push({ kind, flow: "unknown", head: kind, ok: false, steps: [step] });
-      continue;
+      return { kind, flow: "unknown", head: kind, ok: false, steps: [step] };
     }
     const result = await runKind(jarPath, profile);
-    kinds.push(result);
     if (result.ok) {
       console.log(`signin: PASS ${kind} (4 steps)`);
     } else {
       const firstFail = result.steps.find((s) => !s.ok) ?? result.steps[0]!;
       console.error(formatFailure(kind, firstFail));
     }
+    return result;
   }
 
+  // Each profile has its own home, daemon, browser and stand-in. Keep A1 and A7
+  // sequential within it, and preserve registry order in the combined report.
+  const width = process.env.GITHUB_EVENT_NAME === "pull_request" ? 3 : 1;
+  const kinds: KindReport[] = [];
+  for (let i = 0; i < selected.length; i += width) {
+    kinds.push(...await Promise.all(selected.slice(i, i + width).map(check)));
+  }
   const ok = missing.length === 0 && kinds.length > 0 && kinds.every((k) => k.ok);
   const report: Report = { ok, jar: jarPath, jarSha256, missing, kinds };
   if (jsonFile) {

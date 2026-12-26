@@ -37,6 +37,9 @@ import kotlin.coroutines.CoroutineContext
 internal const val DEFAULT_RATE_HOLD_MS = 60_000L
 internal const val MAX_MINT_HOLD_MS = 3_600_000L
 
+/** A person told to renew the plan sends the message again once they have, so this only joins one burst of chats. */
+internal const val INACTIVE_HOLD_MS = 5_000L
+
 /** Reads and re-mints one Muse account's persisted inference key. */
 public class MuseAuthProvider(
     private val authPath: Path,
@@ -136,7 +139,7 @@ public class MuseAuthProvider(
         return when {
             renewal.latch.isLatched(snapshot.identity) ->
                 RefreshAttempt.InvalidGrant().rejection
-            holds.suppresses(snapshot) -> RefreshOutcome.Rejected("key mint held")
+            holds.suppresses(snapshot) -> RefreshOutcome.Rejected("key mint held", refusal = holds.refusal(snapshot))
             replacing != null -> RefreshOutcome.Refreshed(Credentials.Bearer(replacing))
             // V4-292: only a missing token says so; a failed exchange ran `?:` into this line too.
             accessToken == null -> {
@@ -168,6 +171,7 @@ public class MuseAuthProvider(
         } ?: return null
         return when (val attempt = attemptFor(accessToken, snapshot)) {
             is MuseMintAttempt.Granted -> {
+                holds.clear()
                 pollBackoff.clear()
                 attempt.key.fields["subs_usage"] as? JsonObject ?: JsonObject(emptyMap())
             }

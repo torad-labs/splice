@@ -48,4 +48,4 @@ integrations/storage/src/main/kotlin/splice/storage/io/TopologyFileAccess.kt	2
 integrations/topology/src/main/kotlin/splice/topology/TopologyWriter.kt	3
 integrations/upstream/src/main/kotlin/splice/upstream/failure/CodeModeToolException.kt	1
 modes/ccdsession/src/main/kotlin/splice/modes/ccdsession/CcdSessionMode.kt	2
-tools/cowork/composer.js	2
+tools/cowork/main.ts	1

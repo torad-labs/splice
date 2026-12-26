@@ -174,7 +174,7 @@ internal class RetrySteps(
                     endings.done(asked.failed, null, state, ctx)
             }
             RetryStep.SwitchLogin -> LoopStep.Done(UpstreamPost.Refused(endings.moved(asked.failed, state, ctx)))
-            is RetryStep.End -> endings.done(asked.failed, ctx.limits.ending(step.cause, asked.at), state, ctx)
+            is RetryStep.End -> endings.end(asked.failed, ctx.limits.ending(step.cause, asked.at), state, ctx)
             is RetryStep.Hold -> hold(step, asked, ctx, state)
             RetryStep.Keep -> endings.done(asked.failed, null, state, ctx)
         }
@@ -228,7 +228,7 @@ internal class RetrySteps(
         // earlier send of this post carried, nor the one the login served last, which another turn's renewal moves.
         state.sentCredentials = answer.held
         state.ledger.took(RetryStep.Again(0L, How.REFRESH_LOGIN), cause)
-        state.ledger.exchanged(exchange(ctx, asked.failed, outcome))
+        state.ledger.exchanged(exchange(ctx, state, asked.failed, outcome))
         return take(next(cause, asked.at, ctx, state), asked, ctx, state)
     }
 
@@ -260,7 +260,7 @@ internal class RetrySteps(
     ): LoopStep<Nothing> {
         state.ledger.took(first, asked.cause)
         if (first.afterMs > 0L) ctx.timedBackoff { state.retry.waits.wait(first.afterMs, asked.cause, asked.at) }
-        val outcome = exchange(ctx, asked.failed, refused = state.sentCredentials)
+        val outcome = exchange(ctx, state, asked.failed, refused = state.sentCredentials)
         state.ledger.exchanged(outcome)
         if (outcome == Exchange.RENEWED) return LoopStep.Continue
         return take(next(asked.cause, asked.at, ctx, state), asked, ctx, state)
@@ -276,6 +276,7 @@ internal class RetrySteps(
      *  renewal instead of spending the next refresh token (Nov 10, 2026). */
     private suspend fun exchange(
         ctx: PostContext,
+        state: RetryState,
         failed: RetryOutcome.Failed?,
         known: RefreshOutcome? = null,
         refused: Credentials? = null,
@@ -289,6 +290,7 @@ internal class RetrySteps(
                     .getOrElse { RefreshOutcome.TransportFailed(it) }
             }
         }
+        state.loginRefusal = (outcome as? RefreshOutcome.Rejected)?.refusal
         return when (outcome) {
             is RefreshOutcome.Refreshed -> Exchange.RENEWED.also { ctx.observers.authRefreshObserver() }
             is RefreshOutcome.Unavailable, is RefreshOutcome.TransportFailed -> Exchange.UNAVAILABLE

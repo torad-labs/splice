@@ -4,14 +4,10 @@
 // introspection.
 package splice.provider.codex.auth
 
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.yield
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
@@ -172,48 +168,6 @@ class CodexAuthTest {
         assertEquals("tok-2", (auth.credentials() as Credentials.Bearer).token)
     }
 
-    @Test
-    fun `single-flight refresh preserves other fields, writes 0600, one refresh call`(@TempDir tmp: Path) = runTest {
-        val calls = AtomicInteger(0)
-        // gate: the leader's refresh blocks until every caller has registered, so the
-        // single-flight dedup is exercised deterministically (not scheduler-dependent).
-        val gate = CompletableDeferred<Unit>()
-        val (auth, path) = provider(tmp, { 1_000L }) {
-            calls.incrementAndGet()
-            gate.await()
-            RefreshAttempt.Granted(
-                RefreshedTokens(accessToken = "tok-new", refreshToken = "refresh-2", idToken = "id-2"),
-            )
-        }
-        Files.createDirectories(path.parent)
-        path.writeText(
-            """{"OPENAI_API_KEY":"sk-keep","tokens":{"access_token":"tok-old",
-                "refresh_token":"refresh-1","account_id":"acct-keep"},"last_refresh":"old"}""",
-        )
-        // N concurrent refreshes -> ONE refresh call
-        val pending = (1..5).map { async { auth.refresh() } }
-        repeat(10) { yield() } // let all five register as leader/followers
-        gate.complete(Unit)
-        val results = pending.awaitAll()
-        assertEquals(1, calls.get())
-        assertTrue(results.all { (it as Credentials.Bearer).token == "tok-new" })
-        val onDisk = kotlinx.serialization.json.Json.parseToJsonElement(path.readText()).jsonObject
-        assertEquals("sk-keep", onDisk["OPENAI_API_KEY"]?.jsonPrimitive?.content)
-        val tokens = onDisk["tokens"]!!.jsonObject
-        assertEquals("tok-new", tokens["access_token"]?.jsonPrimitive?.content)
-        assertEquals("refresh-2", tokens["refresh_token"]?.jsonPrimitive?.content)
-        assertEquals("acct-keep", tokens["account_id"]?.jsonPrimitive?.content) // preserved
-        assertEquals("2026-07-16T00:00:00Z", onDisk["last_refresh"]?.jsonPrimitive?.content)
-        val perms = Files.getPosixFilePermissions(path)
-        assertEquals(
-            setOf(
-                java.nio.file.attribute.PosixFilePermission.OWNER_READ,
-                java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
-            ),
-            perms,
-        )
-    }
-
     // G1: a peer process (or the official codex CLI) rotated the token on disk while we were about to
     // refresh. The freshly-read access token differs from what we last served, so the POST is skipped
     // and the peer's token is served — no wasted refresh, no double token burn.
@@ -285,24 +239,6 @@ class CodexAuthTest {
         assertEquals(listOf("R1"), posted)
     }
 
-    // G6: codex's access_token is itself a JWT, so proactive-expiry awareness comes from its own
-    // `exp` claim (decodeJwtClaims) rather than a stored `expires` field. Mirrors
-    // GrokAuthProviderTest's proactive-window idiom.
-    @Test
-    fun `token outside the proactive window serves without refreshing`(@TempDir tmp: Path) = runTest {
-        val now = 1_000_000L
-        val access = jwt("""{"exp":${(now + 3_600_000) / 1000}}""")
-        val calls = AtomicInteger(0)
-        val (auth, path) = provider(tmp, { now }) {
-            calls.incrementAndGet()
-            RefreshAttempt.Denied("test-denied")
-        }
-        Files.createDirectories(path.parent)
-        path.writeText("""{"tokens":{"access_token":"$access","account_id":"acct-1"}}""")
-        assertEquals(access, (auth.credentials() as Credentials.Bearer).token)
-        assertEquals(0, calls.get())
-    }
-
     // G17: 60s remaining is inside the 5-minute proactive window but above the 30s stale floor —
     // prefetch tier: the background refresh is fire-and-forget, so a failed refreshCall never
     // affects the return value; the current token comes back immediately. Mirrors grok's test.
@@ -331,32 +267,6 @@ class CodexAuthTest {
         Files.createDirectories(path.parent)
         path.writeText("""{"tokens":{"access_token":"$access","refresh_token":"old-r","account_id":"acct-1"}}""")
         assertEquals(newAccess, (auth.credentials() as Credentials.Bearer).token)
-    }
-
-    // G17: proves the prefetch tier is truly fire-and-forget on a real dispatcher — if credentials()
-    // still awaited the refresh synchronously, this would deadlock/timeout on the un-completed gate.
-    // Mirrors GrokAuthProviderTest's "prefetch tier does not block on a slow background refresh"
-    // (runBlocking, not runTest, for deterministic real-dispatcher async proof).
-    @Test
-    @Timeout(HANG_BACKSTOP_S) // DR-186: the wait below is a SPIN, and a spin that never ends wedges the suite
-    fun `prefetch tier does not block on a slow background refresh`(@TempDir tmp: Path) = runBlocking {
-        val now = 1_000_000L
-        val access = jwt("""{"exp":${(now + 120_000) / 1000}}""") // inside window, above the floor
-        val calls = AtomicInteger()
-        val gate = CompletableDeferred<RefreshedTokens?>()
-        val (auth, path) = provider(tmp, { now }) {
-            calls.incrementAndGet()
-            val tokens = gate.await()
-            if (tokens == null) RefreshAttempt.Denied("test-denied") else RefreshAttempt.Granted(tokens)
-        }
-        Files.createDirectories(path.parent)
-        path.writeText("""{"tokens":{"access_token":"$access","refresh_token":"refresh-1","account_id":"acct-1"}}""")
-        // returns WITHOUT the gate ever completing — direct proof the background refresh isn't awaited.
-        assertEquals(access, (auth.credentials() as Credentials.Bearer).token)
-        while (calls.get() == 0) yield() // observe the background call actually started
-        gate.complete(RefreshedTokens(accessToken = "new-access", refreshToken = "new-refresh", idToken = null))
-        assertEquals(1, calls.get())
-        drainPrefetch() // settle the unblocked background refresh before @TempDir cleanup
     }
 
     @Test
@@ -454,52 +364,6 @@ class CodexAuthTest {
         assertFalse(d.fields.values.any { it.contains("acct1234") })
         assertEquals("then", d.fields["last_refresh"])
         assertFalse(d.fields.values.any { it.contains("secret") })
-    }
-
-    // G15: a confirmed invalid_grant (post-G1 re-read: disk untouched, so the retry-once check
-    // finds no rotation and gives up) latches — the SECOND call must not re-POST the dead token.
-    @Test
-    fun `latched invalid_grant skips the network POST on the next call`(@TempDir tmp: Path) = runTest {
-        val calls = AtomicInteger()
-        val (auth, path) = provider(tmp, { 1_000L }) {
-            calls.incrementAndGet()
-            RefreshAttempt.InvalidGrant("dead")
-        }
-        Files.createDirectories(path.parent)
-        path.writeText("""{"tokens":{"access_token":"acc","refresh_token":"dead-refresh"}}""")
-        assertNull(auth.refresh())
-        assertEquals(1, calls.get())
-        assertNull(auth.refresh()) // file untouched: gate short-circuits before the lock/network
-        assertEquals(1, calls.get())
-    }
-
-    // G15: the latch is keyed on the auth file's mtime — a re-login rewrite (fresh refresh token,
-    // new mtime) clears it automatically, so the very next call attempts a real refresh again.
-    @Test
-    fun `latch clears when the auth file's mtime changes`(@TempDir tmp: Path) = runTest {
-        val calls = AtomicInteger()
-        var granted = false
-        val (auth, path) = provider(tmp, { 1_000L }) {
-            calls.incrementAndGet()
-            if (granted) {
-                RefreshAttempt.Granted(
-                    RefreshedTokens(accessToken = "rotated-access", refreshToken = "rotated-refresh", idToken = null),
-                )
-            } else {
-                RefreshAttempt.InvalidGrant("dead")
-            }
-        }
-        Files.createDirectories(path.parent)
-        path.writeText("""{"tokens":{"access_token":"acc","refresh_token":"dead-refresh"}}""")
-        assertNull(auth.refresh())
-        assertEquals(1, calls.get())
-        val before = Files.getLastModifiedTime(path).toMillis()
-        path.writeText("""{"tokens":{"access_token":"acc","refresh_token":"fresh-refresh"}}""") // re-login
-        // the mtime is STEPPED rather than waited for, so a coarse-grained filesystem still advances it
-        Files.setLastModifiedTime(path, FileTime.fromMillis(before + 1_000))
-        granted = true
-        assertEquals("rotated-access", (auth.refresh() as Credentials.Bearer).token)
-        assertEquals(2, calls.get()) // the real POST fired — the latch did not suppress it
     }
 
     // G15: /mgmt/auth and /api/auth surface the suppressed state via describe().

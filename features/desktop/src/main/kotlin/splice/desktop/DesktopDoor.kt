@@ -149,7 +149,8 @@ public class DesktopDoor(
             } else if (providers.waiting(lineup, ask.model) != null) {
                 caller.voice.refuse(call, HttpStatus.SERVICE_UNAVAILABLE, DOOR_MODEL_WAITING)
             } else {
-                caller.voice.refuse(call, HttpStatus.BAD_REQUEST, "model \"${ask.model}\" ${caller.notInDoor}")
+                val why = lineup.awayReason(ask.model) ?: "model \"${ask.model}\" ${caller.notInDoor}"
+                caller.voice.refuse(call, HttpStatus.BAD_REQUEST, why)
             }
             return null
         }

@@ -169,6 +169,14 @@ public data class DesktopLineup(
     public fun offReason(selector: String?): String? =
         selector?.let(::named)?.let { aliases.off[it.provider]?.text() }
 
+    /** Why the provider [selector] names cannot answer now, in words that say what to do: it is signed out. Null for one
+     *  that can, that splice.toml does not declare, or that is not this caller's to use. */
+    public fun awayReason(selector: String): String? {
+        val provider = named(selector)?.provider ?: return null
+        val away = leftOut.firstOrNull { it.provider == provider && it.reason != NOT_OFFERED_HERE } ?: return null
+        return "$provider cannot answer: ${away.reason}"
+    }
+
     public fun named(selector: String): AliasedSelector? =
         aliases.of(selector) ?: discovery.selectorOf(selector)?.let(aliases::of)
 

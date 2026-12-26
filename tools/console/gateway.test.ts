@@ -88,6 +88,7 @@ function makeFixture() {
       starting_model_label: "Claude Opus 5.5",
       seatd_installed: true,
       seatd_version: "0.1.0",
+      seatd_detail: null as string | null,
       managed_policy_status: "current",
       managed_policy_detail: "Code-tab wrapper is current",
       restart_pending: false,
@@ -306,7 +307,7 @@ test("gateway.html shows standalone PATH seatd and wrapper states accurately and
     await page.goto(`${s.url}/gateway.html`);
     await expect(page.locator("h1")).toHaveText("Gateway", { timeout: 10_000 });
     await expect(page.locator(".gw-summary")).toContainText("seatd on PATH");
-    await expect(page.locator(".gw-summary")).not.toContainText("seatd missing");
+    await expect(page.locator(".gw-summary")).not.toContainText("without seatd");
     await expect(page.locator(".gw-summary")).toContainText("Other wrapper");
     await expect(page.locator(".gw-summary")).not.toContainText("Policy missing");
     await expect(page.locator(".gw-summary")).not.toContainText("Wrapper not installed");
@@ -316,12 +317,16 @@ test("gateway.html shows standalone PATH seatd and wrapper states accurately and
 
     // Missing wrapper while Desktop is On shows "Wrapper not installed" (never "Policy missing").
     Object.assign(fixture.state.desktop, {
+      seatd_installed: false,
+      seatd_detail: "Run splice setup --update to add seatd.",
       enabled: true,
       managed_policy_status: "missing",
       managed_policy_detail: "Code-tab wrapper is not installed; run `splice desktop wrapper --install` to install it",
     });
     await page.reload();
     await expect(page.locator(".gw-summary")).toContainText("Wrapper not installed");
+    await expect(page.locator(".gw-summary")).toContainText("without seatd");
+    await expect(page.locator(".gw-stat-sub")).toContainText(["Run splice setup --update to add seatd."]);
     await expect(page.locator(".gw-summary")).not.toContainText("Policy missing");
     await expect(page.locator(".gw-pill", { hasText: "Wrapper not installed" })).toHaveAttribute("title", /Code-tab wrapper/);
 
@@ -335,6 +340,7 @@ test("gateway.html shows standalone PATH seatd and wrapper states accurately and
     await page.reload();
     await expect(page.locator(".gw-summary")).toContainText("Off");
     await expect(page.locator(".gw-summary")).not.toContainText("Wrapper not installed");
+    await expect(page.locator(".gw-summary")).not.toContainText("Run splice setup --update to add seatd.");
     await expect(page.locator(".gw-summary")).not.toContainText("Policy missing");
   } finally {
     Object.assign(fixture.state.desktop, prevDesktop);

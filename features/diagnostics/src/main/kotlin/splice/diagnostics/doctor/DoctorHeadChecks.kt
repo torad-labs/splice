@@ -109,7 +109,7 @@ internal class DoctorHeadChecks(private val doctorRuntime: DoctorRuntime) {
             CheckStatus.WARN,
             "since splice started, turns ran without $named: this splice does not know these request fields or their " +
                 "values. A newer splice may. To refuse such turns instead, set leaveOutUnknownFields = \"false\" " +
-                "under [providers.${provider.key}.overrides]",
+                "under [providers.${provider.key}.overrides] and run `splice restart`",
             "splice upgrade",
             fixKind = FixKind.COMMAND,
         )

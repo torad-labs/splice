@@ -635,7 +635,7 @@ the **Restart · N** float counts what waits for a restart.
 
 | Part | What its panel holds | Address |
 | --- | --- | --- |
-| Sessions | **Default effort** (Low, Medium, High, Extra high, Max; `effort`), **Thinking status line** (`progressLine`) and **Leave out unknown request fields** (`leaveOutUnknownFields`): off refuses a turn whose request carries a field splice does not know | none |
+| Sessions | **Default effort** (Low, Medium, High, Extra high, Max; `effort`), **Thinking status line** (`progressLine`) and **Leave out unknown request fields** (`leaveOutUnknownFields`): off refuses a turn whose request carries a field splice does not know | `#sessions` |
 | Reasoning display | **Detail** (Full, Short, Auto, None; `summary`), **Show in** (Thinking block, Reply, Hidden; `showReasoning`) and **Reuse previous reasoning** (`replayReasoning`) | `settings.html#reasoning` |
 | Concurrent requests | One bar per command of today's peak against its limit; **Default limit** and a limit per command (`maxInflight`), **Queue size** (`maxQueued`), **Max request size** (`maxRequestBytes`) | `#gates` |
 | Stalled responses | This week's stalls and the four timeouts on one scale: **First response timeout**, **Stalled stream timeout**, **Request timeout** | `#stalls` |

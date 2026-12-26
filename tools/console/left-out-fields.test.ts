@@ -41,6 +41,8 @@ test("a provider whose turns ran without a field names it, how many turns, and t
     await expect(row).toContainText("reasoning.context");
     await expect(row.locator(".kvs b").nth(1)).toHaveText("1 turn");
     await expect(row).toContainText("leaveOutUnknownFields");
+    await row.getByRole("link", { name: "Open Settings" }).click();
+    await expect(page.locator('.lens:not([hidden]) [data-item="leaveOutUnknownFields"]')).toBeVisible({ timeout: 15_000 });
   } finally { await page.close(); }
 }, 60_000);
 

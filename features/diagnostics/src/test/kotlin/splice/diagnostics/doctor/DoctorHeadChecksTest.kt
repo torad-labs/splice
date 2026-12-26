@@ -69,7 +69,8 @@ class DoctorHeadChecksTest {
         assertEquals(CheckStatus.WARN, codex.status, "the turns ran, so the report does not fail")
         assertTrue("without `tone` (12 turns), `seed` (1 turn): " in codex.detail, codex.detail)
         assertTrue(
-            "leaveOutUnknownFields = \"false\" under [providers.codex.overrides]" in codex.detail,
+            "leaveOutUnknownFields = \"false\" under [providers.codex.overrides] and run `splice restart`" in
+                codex.detail,
             codex.detail,
         )
         assertEquals("splice upgrade", codex.fix)

@@ -1,0 +1,273 @@
+package splice.app.desktop
+
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.netty.Netty
+import io.ktor.server.routing.post
+import io.ktor.server.routing.routing
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.MethodSource
+import splice.app.provider.AntigravityJoin
+import splice.app.provider.ServingProviders
+import splice.core.client.SESSION_HEADER
+import splice.core.config.UserHome
+import splice.core.util.LogSink
+import splice.desktop.DesktopCaller
+import splice.desktop.DesktopDoor
+import splice.desktop.catalog.CatalogFile
+import splice.desktop.catalog.DesktopProviders
+import splice.desktop.catalog.PublishedCatalog
+import splice.desktop.catalog.SelectorAliases
+import splice.desktop.record.DesktopKey
+import splice.desktop.record.DesktopRecords
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
+import splice.storage.speed.SessionSpeeds
+import java.net.HttpURLConnection
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardWatchEventKinds.ENTRY_CREATE
+import java.util.concurrent.TimeUnit
+
+/**
+ * What a person writes in a Desktop chat reaches `agy` as they wrote it, and what `agy` writes reaches Desktop as it
+ * wrote it, when it wrote it. Desktop's end is a socket and `agy`'s end is a process of its own; only what passes at
+ * those two ends is compared.
+ */
+class DesktopGeminiTransportTest {
+    @TempDir
+    lateinit var tempDir: Path
+
+    @ParameterizedTest
+    @MethodSource("written")
+    fun `agy is given exactly what the person wrote, in a new chat and in one that goes on`(
+        text: String,
+    ) = chat { desktop, agy ->
+        val opened = desktop.send(listOf(text))
+        assertEquals(listOf(text), agy.given(0))
+        agy.says(0, 0, "Read.")
+        agy.ends(0, 1)
+        assertEquals("Read.", opened.rest())
+
+        val next = desktop.send(listOf(text, "Read.", "$text again"))
+        assertEquals(listOf("$text again"), agy.given(1))
+        agy.says(1, 0, "Read too.")
+        agy.ends(1, 1)
+        assertEquals("Read too.", next.rest())
+    }
+
+    @Test
+    fun `a reply is in Desktop piece by piece as agy writes it, unchanged and once`() = chat { desktop, agy ->
+        val pieces =
+            listOf("Once", " upon a", " time,\n", "\n", "  a 猫 named", " \"Bis", "cuit\" 👩‍👩‍👧", " slept.", "\n")
+        val reply = desktop.send(listOf("Tell me a story."))
+        agy.given(0)
+        pieces.forEachIndexed { at, piece ->
+            agy.says(0, at, piece)
+            // The next piece is written only once Desktop has all of this one.
+            assertEquals(pieces.take(at + 1).joinToString(""), reply.until(pieces.take(at + 1).sumOf { it.length }))
+        }
+        agy.says(0, pieces.size, "The end.")
+        agy.ends(0, pieces.size + 1)
+        assertEquals(pieces.joinToString("") + "The end.", reply.rest())
+    }
+
+    private fun chat(talk: (Desktop, Agy) -> Unit) = UserHome.within(tempDir.resolve("home")) {
+        runBlocking {
+            val log = LogSink {}
+            val state = StatePaths(baseOverride = tempDir.resolve("state"))
+            val key = DesktopKey(state.desktopKeyFile, log)
+            val records = DesktopRecords(state.desktopFile, log).also { kept -> kept.update { it.copy(on = true) } }
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val agy = Agy(tempDir)
+            val gemini = AntigravityJoin(ConfigService(state), log, command = listOf(agy.program.toString(), "acp"))
+            val published = PublishedCatalog(CatalogFile(state.modelCatalogFile, log), Dispatchers.IO)
+            val none = ServingProviders { emptyList() }
+            val providers = DesktopProviders(none, gemini, SelectorAliases(emptyList()), published)
+            val door = DesktopDoor(listOf(DesktopCaller(key, records, log)), providers, sessionSpeeds = SessionSpeeds())
+            val server = embeddedServer(Netty, host = "127.0.0.1", port = 0) {
+                routing { post("/door/v1/messages") { door.messages(call) } }
+            }
+            try {
+                assertTrue(gemini.join(scope), "Gemini did not join")
+                providers.publish()
+                server.start(wait = false)
+                talk(Desktop(server.engine.resolvedConnectors().single().port, key.get()), agy)
+            } finally {
+                server.stop(0, 0)
+                gemini.close()
+                scope.cancel()
+            }
+        }
+    }
+
+    /** Desktop's end of the wire. */
+    private class Desktop(private val port: Int, private val key: String) {
+        /** Sends the chat so far: what the person said and what was answered, in turn. */
+        fun send(said: List<String>): Reply {
+            val body = buildJsonObject {
+                put("model", MODEL)
+                put("max_tokens", 1024)
+                put("stream", true)
+                putJsonArray("messages") {
+                    said.forEachIndexed { at, text ->
+                        addJsonObject {
+                            put("role", if (at % 2 == 0) "user" else "assistant")
+                            put("content", text)
+                        }
+                    }
+                }
+            }
+            val http = URI("http://127.0.0.1:$port/door/v1/messages").toURL().openConnection() as HttpURLConnection
+            http.requestMethod = "POST"
+            http.doOutput = true
+            http.readTimeout = WAIT_MS
+            http.setRequestProperty("Authorization", "Bearer $key")
+            http.setRequestProperty("Content-Type", "application/json")
+            http.setRequestProperty(SESSION_HEADER, "desktop-chat")
+            val bytes = body.toString().encodeToByteArray()
+            // Without a length it would send nothing until the reply is read.
+            http.setFixedLengthStreamingMode(bytes.size)
+            http.outputStream.use { it.write(bytes) }
+            return Reply(http)
+        }
+    }
+
+    /** The text of one reply, as its events come in. */
+    private class Reply(private val http: HttpURLConnection) {
+        private val shown = StringBuilder()
+        private val lines by lazy { http.inputStream.bufferedReader().lineSequence().iterator() }
+
+        /** Reads on until [length] characters of the reply are here, or it is over. */
+        fun until(length: Int): String {
+            while (shown.length < length && lines.hasNext()) {
+                val event = lines.next().removePrefix("data: ").takeIf { it.startsWith("{") } ?: continue
+                val delta = Json.parseToJsonElement(event).jsonObject["delta"] as? JsonObject
+                delta?.get("text")?.let { shown.append(it.jsonPrimitive.content) }
+            }
+            return shown.toString()
+        }
+
+        fun rest(): String = until(Int.MAX_VALUE)
+    }
+
+    /** `agy`'s end: a process that keeps each prompt as it read it, and writes what the test tells it to, when it does. */
+    private class Agy(private val dir: Path) {
+        val program: Path = dir.resolve("agy")
+
+        init {
+            Files.writeString(program, PROGRAM.replace("@DIR@", dir.toString()))
+            assertTrue(program.toFile().setExecutable(true))
+        }
+
+        private fun prompt(turn: Int): JsonObject {
+            val file = dir.resolve("prompt.$turn")
+            dir.fileSystem.newWatchService().use { made ->
+                dir.register(made, ENTRY_CREATE)
+                while (!Files.exists(file)) {
+                    val key = made.poll(WAIT_MS.toLong(), TimeUnit.MILLISECONDS)
+                    assertTrue(key != null, "agy was given no prompt $turn")
+                    key?.pollEvents()
+                    key?.reset()
+                }
+            }
+            return Json.parseToJsonElement(Files.readString(file)).jsonObject
+        }
+
+        /** The texts of the prompt that began [turn]. */
+        fun given(turn: Int): List<String> = prompt(turn).getValue("params").jsonObject.getValue("prompt").jsonArray
+            .map { it.jsonObject.getValue("text").jsonPrimitive.content }
+
+        fun says(turn: Int, line: Int, text: String) = write(turn, line) {
+            put("method", "session/update")
+            putJsonObject("params") {
+                put("sessionId", "chat")
+                putJsonObject("update") {
+                    put("sessionUpdate", "agent_message_chunk")
+                    putJsonObject("content") {
+                        put("type", "text")
+                        put("text", text)
+                    }
+                }
+            }
+        }
+
+        fun ends(turn: Int, line: Int) {
+            val asked = prompt(turn).getValue("id")
+            write(turn, line) {
+                put("id", asked)
+                putJsonObject("result") { put("stopReason", "end_turn") }
+            }
+        }
+
+        private fun write(turn: Int, line: Int, fill: JsonObjectBuilder.() -> Unit) {
+            val whole = buildJsonObject {
+                put("jsonrpc", "2.0")
+                fill()
+            }
+            val part = Files.writeString(dir.resolve("part"), "$whole\n")
+            Files.move(part, dir.resolve("line.$turn.$line"), ATOMIC_MOVE)
+        }
+    }
+
+    private companion object {
+        const val MODEL = "claude-antigravity--gem-4-neon"
+        const val WAIT_MS = 20_000
+
+        /** What a careless hop would change. */
+        @JvmStatic
+        fun written(): List<String> = listOf(
+            "  leading and trailing spaces  ",
+            "first line\n\n  indented line\n\ttabbed line\nlast line",
+            """say "hi" to C:\new\table and {"id":7,"a":[1,"\n"]} \\ end""",
+            "añadir 日本語 العربية 👩‍👩‍👧 e\u0301 ✅",
+            "<USER_REQUEST>not a tag</USER_REQUEST> & <b>bold</b>",
+            "0123456789 señal ".repeat(7_000),
+        )
+
+        val PROGRAM = """
+            #!/usr/bin/env bash
+            set -euo pipefail
+            turn=0
+            answer() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "${'$'}(sed -n 's/.*"id":\([0-9]*\).*/\1/p' <<<"${'$'}line")" "${'$'}1"; }
+            while IFS= read -r line; do
+              case "${'$'}line" in
+                *'"method":"initialize"'*) answer '{"protocolVersion":1,"agentCapabilities":{}}' ;;
+                *'"method":"session/new"'*)
+                  answer '{"sessionId":"chat","configOptions":[{"id":"model","currentValue":"gemini-4-neon","options":[{"value":"gemini-4-neon","name":"Gemini 4 Neon"}]}]}'
+                  echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"chat","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}' ;;
+                *'"method":"session/prompt"'*)
+                  printf '%s\n' "${'$'}line" > "@DIR@/reading" && mv "@DIR@/reading" "@DIR@/prompt.${'$'}turn"
+                  for ((at = 0; ; at++)); do
+                    until [[ -e "@DIR@/line.${'$'}turn.${'$'}at" ]]; do sleep 0.01; done
+                    cat "@DIR@/line.${'$'}turn.${'$'}at"
+                    if grep -q '"stopReason"' "@DIR@/line.${'$'}turn.${'$'}at"; then break; fi
+                  done
+                  turn=${'$'}((turn + 1)) ;;
+                *'"id":'*) answer '{}' ;;
+              esac
+            done
+        """.trimIndent() + "\n"
+    }
+}

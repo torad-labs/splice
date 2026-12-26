@@ -3,27 +3,24 @@ package splice.launch.install
 
 import splice.client.wrap.CallerPath
 import splice.client.wrap.ClaudeToRun
+import splice.client.wrap.WrapProfile
 import splice.client.wrap.WrapResult
-import splice.client.wrap.WrapStateStore
-import splice.client.wrap.WrappedHead
-import splice.core.config.UserHome
 import splice.core.terminal.ANSWER_NEEDED_EXIT
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.storage.config.InstallPaths
-import splice.storage.config.StatePaths
 import splice.storage.io.PathProbe
 import splice.terminal.Choice
 import splice.terminal.ChoicePrompt
 import splice.terminal.ConsoleConfirm
 import splice.terminal.ConsolePresence
+import splice.topology.TopologyStatePaths
 import java.nio.file.Path
 
 /** The terminal's choice of native binary for use, unwrap and uninstall. */
 public class ClaudeOffSplice(private val env: EnvReader, private val output: TerminalOutput) {
     private val install = InstallPaths(envReader = env)
-    private val state = StatePaths(envReader = env).stateDir.resolve("claude-head-wrap.json")
-    private val wrap = WrappedHead(UserHome.dir(env), install, WrapStateStore(state))
+    private val wrap = WrapProfile.head(TopologyStatePaths(env).current(), install)
     private val shell = env("PATH")?.let(::CallerPath)
     private val interactive = ConsolePresence { env("SPLICE_NONINTERACTIVE") != "1" && System.console() != null }
     private val prompt = ChoicePrompt(output, interactive)

@@ -21,9 +21,9 @@ import splice.client.mcp.OwnMcpLaunch
 import splice.client.resume.MovingTrust
 import splice.client.resume.ResumeAcrossHeads
 import splice.client.resume.TranscriptModelRewrite
+import splice.client.wrap.WrapProfile
 import splice.client.wrap.WrapStateRead
 import splice.client.wrap.WrappedHead
-import splice.core.config.UserHome
 import splice.core.util.EnvReader
 import splice.launch.LaunchNotices
 import splice.launch.LaunchOutcome
@@ -48,7 +48,7 @@ public class LaunchService(
      *  the wrap that is written and the wrap a launch reads are one object over one home (ControlPlane
      *  passes the daemon's). Carried here because LaunchService is the one launch object the control
      *  server is handed; the default is the real home, exactly what ClaudeHeadRoutes defaulted to. */
-    public val wrap: WrappedHead = WrappedHead(UserHome.dir()),
+    public val wrap: WrappedHead = WrapProfile.head(TopologyStatePaths(envReader).current()),
     /** V4-129: the real absolute claude binary when the default `claude` command is WRAPPED —
      *  app/src/main/dist/bin/splice-launch execs argv[0] by resolving it through PATH, and a wrapped `claude` on PATH
      *  IS the shim, so planting the bare [claudeBinary] string there would make EVERY head's launch

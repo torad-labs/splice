@@ -18,6 +18,7 @@ import kotlinx.serialization.json.putJsonArray
 import splice.client.GlobalSettings
 import splice.client.wrap.ClaudeHeadStatus
 import splice.client.wrap.ClaudeToRun
+import splice.client.wrap.WrapProfile
 import splice.client.wrap.WrapResult
 import splice.client.wrap.WrappedHead
 import splice.core.config.UserHome
@@ -27,6 +28,7 @@ import splice.launch.LaunchHeads
 import splice.launch.LaunchReplies
 import splice.launch.recipe.DoorNow
 import splice.storage.io.PathProbe
+import splice.topology.TopologyStatePaths
 import java.nio.file.Path
 
 /** The one head wrap targets (app/src/main/resources/splice.example.toml): the splice-owned Claude head, which a
@@ -41,7 +43,7 @@ internal const val CLAUDE_HEAD_KEY = "claude"
 public class ClaudeHeadRoutes(
     private val heads: LaunchHeads,
     home: Path = UserHome.dir(),
-    private val wrappedHead: WrappedHead = WrappedHead(home),
+    private val wrappedHead: WrappedHead = WrapProfile.head(TopologyStatePaths(homeDir = home).current()),
     /** The door, read at each wrap since the daemon assigns it after the routes are built; null where there is none. */
     private val door: DoorNow = DoorNow { null },
 ) {

@@ -8,6 +8,7 @@
 // owns composition, isolation and the verdict.
 package splice.diagnostics.doctor
 
+import splice.client.wrap.WrapProfile
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepthProbe
 import splice.core.terminal.TerminalOutput
@@ -44,21 +45,17 @@ import java.nio.file.Path
 public class DoctorCommand(
     private val output: TerminalOutput,
     private val errors: TerminalOutput,
-    jar: RunningJar,
+    private val jar: RunningJar,
     local: LocalRuntimeTransport,
     private val accountPools: AccountPoolRead = JdkAccountPoolRead(),
     reads: ExecutableReads = ExecutableReads(),
 ) {
 
-    private val probes = DoctorProbes(jar)
     private val lane = ClaudeLaneCheck(reads.lane)
     private val tools = DoctorToolChecks(reads.tools)
     private val codeMode = DoctorCodeModeCheck(reads.codeModeHost)
     private val findingRenderer = DoctorFindingRenderer(output)
 
-    // Install integrity is a separate section with separate inputs; it reads back into [probes] for
-    // the one thing the two share, the malformed-PATH-entry parser.
-    private val installProbes = DoctorInstallProbes(probes, jar)
     private val doctorRuntime = DoctorRuntime()
     private val config = DoctorConfigChecks(DoctorLocalRuntime(local))
     private val auth = DoctorAuth(output)
@@ -209,14 +206,18 @@ public class DoctorCommand(
     }
 
     /** Both JSON paths' report, over the state root the daemon itself resolves (V4-109). */
-    private fun jsonReport(envReader: EnvReader): DoctorJsonReport = DoctorJsonReport(
-        envReader,
-        claudeVersion = {
-            Cancellables.runCatchingCancellable { probes.claudeVersion(envReader) }
-                .getOrElse { "version unavailable: ${SafeFailureText.render(it)}" }
-        },
-        statePaths = TopologyStatePaths(envReader).current(),
-    )
+    private fun jsonReport(envReader: EnvReader): DoctorJsonReport {
+        val paths = TopologyStatePaths(envReader).current()
+        return DoctorJsonReport(
+            envReader,
+            claudeVersion = {
+                val probes = DoctorProbes(jar, WrapProfile.head(paths))
+                Cancellables.runCatchingCancellable { probes.claudeVersion(envReader) }
+                    .getOrElse { "version unavailable: ${SafeFailureText.render(it)}" }
+            },
+            statePaths = paths,
+        )
+    }
 
     /** Every section, collected once; both renderings read this. [answers] is the daemon's own, when
      *  the daemon is the one asking (V4-230); the CLI reads the daemon over loopback. */
@@ -251,6 +252,8 @@ public class DoctorCommand(
         val authRefusals = (pools as? AccountPoolsRead.Read)?.lastRefusals.orEmpty().filter { (head, answer) ->
             AccountHealthChecks.refusal(head, answer) in authChecks
         }
+        val probes = DoctorProbes(jar, WrapProfile.head(TopologyStatePaths(envReader).of(topology)))
+        val installProbes = DoctorInstallProbes(probes, jar)
         val sections = listOf(
             "prerequisites" to guarded { probes.prerequisiteChecks(envReader) },
             // The build is part of the install: whether it can run the code mode splice.toml turns on is read here.

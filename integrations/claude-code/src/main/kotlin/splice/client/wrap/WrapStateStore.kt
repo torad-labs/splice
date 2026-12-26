@@ -10,6 +10,7 @@ import kotlinx.serialization.json.put
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
+import splice.storage.config.InstallPaths
 import splice.storage.config.StatePaths
 import splice.storage.io.FileTightening
 import splice.storage.io.SecureFile
@@ -31,6 +32,12 @@ public const val UNWRAPPED_CLAUDE: String = "claude-unwrapped"
 /** One change to the wrap and its command, while the installer and guard are excluded. */
 internal fun interface WrapAction<T> {
     operator fun invoke(): T
+}
+
+/** Bind the command and its lock to the same resolved profile, including a declared daemon.state_dir. */
+public object WrapProfile {
+    public fun head(paths: StatePaths, install: InstallPaths = InstallPaths(envReader = paths.envReader)): WrappedHead =
+        WrappedHead(paths.homeDir, install, WrapStateStore(paths.stateDir.resolve(WRAP_STATE_FILE)))
 }
 
 public class WrapStateStore(

@@ -19,8 +19,7 @@ import splice.app.daemon.LockOutcome
 import splice.app.daemon.SOCKET_WORKER_COMMAND
 import splice.app.daemon.Succession
 import splice.client.wrap.WrapGuard
-import splice.client.wrap.WrappedHead
-import splice.core.config.UserHome
+import splice.client.wrap.WrapProfile
 import splice.core.terminal.TerminalOutput
 import splice.core.util.DaemonLog
 import splice.core.util.EnvReader
@@ -204,7 +203,8 @@ internal class DaemonProcess(
 
         // V4-445: keeps a wrapped plain `claude` wrapped across Claude Code's own updates. Production only: it
         // watches the real ~/.local/bin, which a test daemon must never do.
-        WrapGuard(WrappedHead(UserHome.dir()), InstallPaths().binDir, log).use { guard ->
+        val install = InstallPaths(envReader = statePaths.envReader)
+        WrapGuard(WrapProfile.head(statePaths, install), install.binDir, log).use { guard ->
             guard.start()
             if (container != null) containerStart = ContainerStart(statePaths, controlPort)
             DaemonRun(this, boundary, container = container).serve(daemon, lock, shutdownSignal, retireSignal)

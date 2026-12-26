@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "action": {"type": "string", "enum": ["list", "send", "inbox", "ack", "status"]},
+    "to": {"type": "string", "description": "Exact local peer id from list."},
+    "text": {"type": "string", "description": "Message to send."},
+    "id": {"type": "string", "description": "Unique send id; reuse only for a retry. Required for send and status."},
+    "through": {"type": "integer", "minimum": 1, "description": "Last message sequence read, for ack."}
+  },
+  "required": ["action"]
+}

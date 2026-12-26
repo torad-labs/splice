@@ -260,6 +260,7 @@ jobs:
         if: matrix.convention
         run: bun test tools/e2e/test/pict-generator.test.ts tools/e2e/test/convention-matrix.test.ts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: matrix.lane != 'portable'
         with:
           name: ci-plan-${{ needs.plan.outputs.attempt }}
           path: .ci

@@ -14,7 +14,7 @@ import { CONSOLE_JVM, hasConsoleJvm } from "../lib/console-assets.ts";
 import { layout } from "../lib/repo.ts";
 import { runUnderSlot } from "../lib/slot.ts";
 import { files, hash, json, safePath, save } from "./files.ts";
-import { JVM_SHARDS, partitionGraph, joinReceipts, verifyReceipts, type Plan, type Receipt, type TaskNode } from "./plan.ts";
+import { JVM_SHARDS, PR_JVM_SHARDS, partitionGraph, joinReceipts, verifyReceipts, type Plan, type Receipt, type TaskNode } from "./plan.ts";
 
 interface CandidatePlan extends Plan { candidate: string; digest: string; main: boolean; graph: TaskNode[]; consoleJvm: boolean; }
 interface FileRecord { path: string; hash: string; }
@@ -78,7 +78,7 @@ export async function prepare(base?: string): Promise<number> {
   // Included-build tasks are a separate Gradle graph, not root subproject nodes.
   const external = main ? ["build-logic:test", "build-logic:detekt", "build-logic:ktlintCheck"] : tasks.filter((task) => task.startsWith("build-logic:"));
   const consoleJvm = hasConsoleJvm(tasks);
-  const plan = partitionGraph(graph, scope?.direct.map((leg) => leg.task) ?? [], main ? JVM_SHARDS : 8, consoleJvm ? new Set([":app:test"]) : undefined, main);
+  const plan = partitionGraph(graph, scope?.direct.map((leg) => leg.task) ?? [], main ? JVM_SHARDS : PR_JVM_SHARDS, consoleJvm ? new Set([":app:test"]) : undefined, main);
   if (!main) {
     splitJourneys(plan);
     // Direct legs have no Gradle prerequisites. In run 51905145678 they added

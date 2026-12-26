@@ -26,7 +26,6 @@ import splice.daemonclient.DaemonRestart
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.daemonclient.gateway.GatewayReadiness
-import splice.desktop.seatd.SeatdAdvice
 import splice.lifecycle.seatd.RuntimeFixture
 import splice.onboarding.AddProfiles
 import splice.setup.TestHost
@@ -453,7 +452,6 @@ class SetupCommandTest {
         private val shortcutsOnly = ConfirmPrompt { question, default ->
             when (question) {
                 "Continue without connecting a local provider?" -> true
-                "Install seatd?" -> false
                 else -> default
             }
         }
@@ -934,7 +932,7 @@ private val NOTHING_TICKED = ProfileAdd { error("nothing is ticked") }
 private val promptsDecliningSeatd: SetupPrompts
     get() = SetupPrompts(
         TestHost.err,
-        frame = WizardFrame(ask = { question, default -> question != SeatdAdvice.SEATD_INSTALL_QUESTION && default }),
+        readLine = { "2" },
         hasConsole = { true },
         spinner = Spinner(tty = false),
     )

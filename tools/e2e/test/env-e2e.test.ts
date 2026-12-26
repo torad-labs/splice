@@ -342,7 +342,7 @@ describe("Tier 1 Environment E2E Matrix", () => {
     assertSeatdBundleInstalled(sb);
 
     expect(run.text).not.toContain("attestation");
-    expect(run.text).not.toContain("Install seatd? [y/N]");
+    expect(run.text).not.toContain("Install seatd?");
     expect(run.text).not.toContain("To add seatd later");
     expect(run.text).toContain("Next:  splice setup");
     expect(run.text).not.toContain("Next:  splice setup --update");
@@ -438,7 +438,7 @@ describe("Tier 1 Environment E2E Matrix", () => {
       cwd: sb.box.work,
       env: sb.env({ E2E_MOCK_KEY: "test-key-value" }),
       steps: [
-        { match: "Install seatd? [y/N] ", reply: "y\n" },
+        { match: "Choose [1-3] (default 1): ", reply: "1\n" },
       ],
       timeoutMs: 45_000,
     });
@@ -541,30 +541,26 @@ describe("Tier 1 Environment E2E Matrix", () => {
     expect(second.text).toContain("already hold both Splice keys");
   }, 45_000);
 
-  // ── 5. Side-by-side Desktop launch without seatd prompts instead of silently bypassing ────────
-  test("5. splice launch claude-desktop without seatd shows missing-seatd recovery menu instead of bypassing", async () => {
+  // ── 5. Side-by-side Desktop launch without seatd ────────
+  test("5. splice launch claude-desktop without seatd opens and names what is off", async () => {
     const sb = newSandbox();
     sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
     sb.seedMinimalProviderTopology();
     sb.installStubDesktopBinary();
 
-    const run = await runPty([join(sb.box.bin, "splice"), "launch", "claude-desktop"], {
+    await sb.startDaemon();
+    const run = await runQuiet([join(sb.box.bin, "splice"), "launch", "claude-desktop"], {
       cwd: sb.box.work,
       env: sb.env(),
-      steps: [{ match: "Choose [1-2] (default 1): ", reply: "2\n" }],
-      timeoutMs: 30_000,
     });
-
-    expect(run.code, run.text).toBe(1);
-    expect(run.text).toContain("Splice requires seatd");
-    expect(run.text).toContain("[1] Install seatd now");
-    expect(run.text).toContain("[2] Cancel");
-    expect(existsSync(sb.desktopLaunchLog)).toBe(false);
+    expect(run.code, run.text).toBe(0);
+    expect(run.text).toContain("Without seatd");
+    expect(existsSync(sb.desktopLaunchLog)).toBe(true);
     expect(r2.requests.some((p) => p.includes("seatd-"))).toBe(false);
   }, 45_000);
 
   // ── 6. Upgrade declining Claude Desktop and seatd leaves terminal heads/config intact ─────────
-  test("6. splice setup --update declining seatd exits 1, downloads no seatd, keeps heads/config intact", async () => {
+  test("6. splice setup --update declining seatd exits 0, downloads no seatd, keeps heads/config intact", async () => {
     const sb = newSandbox();
     sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
     const beforeToml = sb.seedMultiHead064Topology();
@@ -575,17 +571,13 @@ describe("Tier 1 Environment E2E Matrix", () => {
       symlinkSync(join(sb.box.share, "splice-launch"), join(sb.box.bin, head));
     }
 
-    const run = await runPty([join(sb.box.bin, "splice"), "setup", "--update"], {
+    const run = await runQuiet([join(sb.box.bin, "splice"), "setup", "--update"], {
       cwd: sb.box.work,
-      env: sb.env(),
-      steps: [
-        { match: "Install seatd? [y/N] ", reply: "n\n" },
-      ],
-      timeoutMs: 45_000,
+      env: sb.env({ SPLICE_SEATD: "no" }),
     });
-
-    expect(run.code, run.text).toBe(1);
-    expect(run.text).toContain("Splice requires seatd");
+    expect(run.code, run.text).toBe(0);
+    expect(run.text).toContain("Without seatd");
+    expect(readFileSync(join(sb.state, "seatd.json"), "utf8")).toContain("declined");
     expect(r2.requests.some((p) => p.includes("seatd-"))).toBe(false);
     expect(existsSync(join(sb.box.share, "seatd"))).toBe(false);
     expect(readFileSync(sb.configFile, "utf8")).toBe(beforeToml);
@@ -594,7 +586,7 @@ describe("Tier 1 Environment E2E Matrix", () => {
   }, 60_000);
 
   // ── 7a. Corrupt seatd SHA-256 on loopback R2 -> clean rejection, recovery menu, retry heals ───
-  test("7a. corrupt seatd SHA-256 rejects cleanly with [1] Retry / [2] Cancel, no partial files, and heals on Retry", async () => {
+  test("7a. corrupt seatd SHA-256 rejects cleanly with a choice to retry, skip or stop, no partial files, and heals on Retry", async () => {
     const sb = newSandbox();
     sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
     sb.seedMinimalProviderTopology();
@@ -606,16 +598,17 @@ describe("Tier 1 Environment E2E Matrix", () => {
       cwd: sb.box.work,
       env: sb.env({ E2E_MOCK_KEY: "test-key-value" }),
       steps: [
-        { match: "Install seatd? [y/N] ", reply: "y\n" },
-        { match: "Choose [1-2] (default 1): ", reply: "2\n" },
+        { match: "Choose [1-3] (default 1): ", reply: "1\n" },
+        { match: "Choose [1-3] (default 1): ", reply: "3\n" },
       ],
       timeoutMs: 45_000,
     });
 
     expect(cancelled.code, cancelled.text).toBe(1);
     expect(cancelled.text.toLowerCase()).toContain("checksum");
-    expect(cancelled.text).toContain("[1] Retry");
-    expect(cancelled.text).toContain("[2] Cancel");
+    expect(cancelled.text).toContain("[1] Try again");
+    expect(cancelled.text).toContain("[2] Go on without seatd");
+    expect(cancelled.text).toContain("[3] Stop");
     expect(existsSync(join(sb.box.share, "seatd", r2.seatdVersion))).toBe(false);
     const seatdRoot = join(sb.box.share, "seatd");
     if (existsSync(seatdRoot)) {
@@ -629,9 +622,9 @@ describe("Tier 1 Environment E2E Matrix", () => {
       cwd: sb.box.work,
       env: sb.env({ E2E_MOCK_KEY: "test-key-value" }),
       steps: [
-        { match: "Install seatd? [y/N] ", reply: "y\n" },
+        { match: "Choose [1-3] (default 1): ", reply: "1\n" },
         {
-          match: "Choose [1-2] (default 1): ",
+          match: "Choose [1-3] (default 1): ",
           onMatch: () => {
             r2.corruptSeatd = false;
           },
@@ -653,10 +646,9 @@ describe("Tier 1 Environment E2E Matrix", () => {
     sb.seedMinimalProviderTopology();
 
     // Pre-install seatd via loopback R2 so `desktop on` reaches the daemon MDM check directly.
-    const seatdRun = await runPty([join(sb.box.bin, "splice"), "offer-seatd-pipe"], {
+    const seatdRun = await runPty([join(sb.box.bin, "splice"), "install-seatd"], {
       cwd: sb.box.work,
       env: sb.env(),
-      steps: [{ match: "Install seatd? [y/N] ", reply: "y\n" }],
       timeoutMs: 30_000,
     });
     expect(seatdRun.code, seatdRun.text).toBe(0);
@@ -703,11 +695,11 @@ describe("Tier 1 Environment E2E Matrix", () => {
     expect(seatdRequests()).toBe(0);
     expect(seatdOutput(program)).toBe("published");
 
-    // Checksum failure leaves both the active Splice release and the old runtime intact.
+    // A bad refresh keeps the old runtime and does not hold back Splice.
     r2.corruptSeatd = true;
     const failed = await pipedInstall(sb);
-    expect(failed.code, failed.text).toBe(1);
-    expect(failed.text).toContain("Splice was not activated");
+    expect(failed.code, failed.text).toBe(0);
+    expect(failed.text).toContain("The existing seatd is still installed");
     expect(failed.text.toLowerCase()).toContain("checksum");
     expect(failed.text).toContain("splice setup --update");
     expect(seatdRequests()).toBe(1);
@@ -753,15 +745,15 @@ describe("Tier 1 Environment E2E Matrix", () => {
     writeFileSync(join(sb.state, "seatd.json"), '{"choice":"declined"}\n');
 
     const run = await pipedInstall(sb);
-    expect(run.code, run.text).toBe(1);
-    expect(run.text).toContain("Splice was not activated");
+    expect(run.code, run.text).toBe(0);
+    expect(run.text).toContain("you said no earlier");
     expect(seatdRequests()).toBe(0);
     expect(seatdOutput(program)).toBe("published");
     expect(readFileSync(join(sb.state, "seatd.json"), "utf8")).toContain("declined");
   }, 150_000);
 
-  // ── 9. A missing seatd is an error; an older copy, which an upgrade's aftercare refreshes, is not ────────────
-  test("9. splice doctor fails without seatd and only warns about an older copy of it", async () => {
+  // ── 9. A missing or older seatd is a warning ────────────
+  test("9. splice doctor warns about missing and older seatd", async () => {
     const sb = newSandbox();
     sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
     sb.seedMinimalProviderTopology();
@@ -769,7 +761,7 @@ describe("Tier 1 Environment E2E Matrix", () => {
       const report = join(sb.box.work, "doctor.json");
       const run = await runQuiet([join(sb.box.bin, "splice"), "doctor", "--json", "--out", report], {
         cwd: sb.box.work,
-        env: sb.env(),
+        env: sb.env({ E2E_MOCK_KEY: "test-key-value" }),
       });
       const { checks } = JSON.parse(readFileSync(report, "utf8")) as {
         checks: { id: string; status: string; detail: string; fix?: string }[];
@@ -779,9 +771,9 @@ describe("Tier 1 Environment E2E Matrix", () => {
     };
 
     const missing = await seatdRow();
-    expect(missing.code).toBe(1);
-    expect(missing.row?.status).toBe("fail");
-    expect(missing.row?.detail).toContain("required, but not installed");
+    expect(missing.code).toBe(0);
+    expect(missing.row?.status).toBe("warn");
+    expect(missing.row?.detail).toContain("not installed");
     expect(missing.row?.fix).toContain("splice setup --update");
 
     const older = join(sb.box.share, "seatd", "0.0.9");

@@ -160,8 +160,7 @@ public class DesktopDoor(
         val isCli = DoorAgyGuard.isClaudeCodeRequest(headers[HttpHeaders.UserAgent], headers[X_APP_HEADER], ask.request)
         if (caller !is DesktopCaller || isCli) {
             val message = "model \"${ask.model}\" $DESKTOP_CHAT_ONLY. ${SeatdAdvice.about} " +
-                "If the companion isn't installed, run `${SeatdAdvice.SETUP}` or `${SeatdAdvice.DESKTOP}` " +
-                "in a terminal, then open a new Code session."
+                "${SeatdAdvice.TO_ADD} Then open a new Code session."
             caller.voice.refuse(call, HttpStatus.BAD_REQUEST, message)
             return null
         }

@@ -847,6 +847,7 @@ The knob aliases, including older `CLAUDEX_*` and `CODEX_*` spellings, are liste
 |---|---|---|
 | `SPLICE_CONFIG`, `XDG_CONFIG_HOME`, `HOME` | Which `splice.toml` and home are used; see [Locations and precedence](#locations-and-precedence). `XDG_CONFIG_HOME` also locates Claude Desktop's MCP configuration on Linux. | [ConfigPaths](../../integrations/storage/src/main/kotlin/splice/storage/config/InstallPaths.kt), `UserHome.kt` |
 | `SPLICE_STATE_DIR`, `CLAUDEX_STATE_DIR` | State directory, below a usable `[daemon] state_dir`. | `StatePaths.kt` |
+| `SPLICE_SEATD` | `yes` installs seatd, `no` skips its download. Overrides the remembered choice for the installer, setup and `desktop on`. | `SetupSeatd.kt` |
 | `SPLICE_BIN_DIR`, `SPLICE_SHARE_DIR` | Install destinations; defaults `~/.local/bin` and `~/.local/share/splice`. | `install.sh`, `InstallPaths.kt` |
 | `XDG_DATA_HOME` | Parent of splice's systemd user units (`$XDG_DATA_HOME/systemd/user`) and the Linux side-by-side launcher; default `~/.local/share`. | `InstallWiring.kt`, `SpliceUnits.kt`, `SideBySideLaunchers.kt` |
 | `SPLICE_JAR`, `SPLICE_SHIM` | Installer: a prebuilt jar and its paired launcher. The launcher also reads `SPLICE_JAR` (default `<share>/splice.jar`). | `install.sh`, `splice-launch` |

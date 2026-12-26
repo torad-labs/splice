@@ -82,6 +82,8 @@ curl -fsS -X PATCH \
 
 ## 5. Managed `processWrapper`, `parentSettingsBehavior`, and `agy` ACP Bridge
 
+Desktop can open and run Claude Code directly without seatd. The managed launcher still supplies the key and model windows. Use `splice setup --update` to revisit a previous no. `splice desktop on --yes` confirms Desktop, not the separate seatd choice.
+
 Live model switching inside Desktop's Code tab and running Antigravity (`agy`) in Code both rely on **`seatd`** plus **Claude Code's** administrator-owned managed settings file (distinct from `/etc/claude-desktop/`):
 
 - Linux: `/etc/claude-code/managed-settings.json`

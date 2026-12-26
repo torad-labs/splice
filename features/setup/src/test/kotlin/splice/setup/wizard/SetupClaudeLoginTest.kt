@@ -14,7 +14,6 @@ import splice.core.config.UserHome
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonRestart
-import splice.desktop.seatd.SeatdAdvice
 import splice.desktop.setup.DesktopMode
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
@@ -114,7 +113,6 @@ class SetupClaudeLoginTest {
             out = run.chrome,
             ask = ConfirmPrompt { question, default ->
                 when {
-                    question == SeatdAdvice.SEATD_INSTALL_QUESTION -> false
                     question == "Continue without connecting a local provider?" -> true
                     question.startsWith("Run one short live turn") -> false
                     else -> default
@@ -254,11 +252,11 @@ class SetupClaudeLoginTest {
     private fun existingSeatd(home: Path): SeatdCompanion = object : SeatdCompanion {
         override fun installed() = SeatdInstaller.Location(home.resolve("seatd"), "0.2.0")
 
-        override fun current(): Boolean = false
+        override fun current(): Boolean = true
 
         override fun hasInstallation(): Boolean = false
 
-        override fun install(retryCommand: String): SeatdInstaller.Result =
+        override fun install(): SeatdInstaller.Result =
             error("seatd must not be installed in this test")
     }
 

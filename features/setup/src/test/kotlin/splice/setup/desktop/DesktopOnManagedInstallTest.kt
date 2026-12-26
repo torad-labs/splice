@@ -140,7 +140,6 @@ class DesktopOnManagedInstallTest(@param:TempDir private val home: Path) {
         val failOnPrompt = ChoicePrompt(output, { true }) {
             error("side-by-side wrapper install must not show a separate menu")
         }
-        val seatd = installedSeatd(pathEnv)
         var started = false
         val sideBySide = SideBySideDesktop(
             env = pathEnv,
@@ -160,7 +159,6 @@ class DesktopOnManagedInstallTest(@param:TempDir private val home: Path) {
                     policyInstaller(pathEnv, directWritable = true),
                 ),
                 terminalFallback = TerminalClaudeFallback { error("not expected") },
-                seatd = seatd,
             ),
         )
         DesktopFixtures.within(home.resolve("no-managed.json")) {

@@ -52,7 +52,7 @@ flowchart LR
 | Modes | Built-in and installed modes run in the daemon: door hooks that see a request or a response, MCP-kind modes, and external JAR modes. See [Modes and extensions](modes-and-extensions.md). |
 | Mods host | Each TypeScript mod runs in its own Bun process that the daemon starts, watches and stops; a mod observes sessions and turns and cannot change them, and serves its own tools, `ui://` views and Sessions rows. |
 | MCP hub | Two native Linux x86-64 binaries, `splice-mcp-front` (on 127.0.0.1:3095, socket-activated by systemd) and `splice-mcp-holder`, run the sessions' MCP servers and share them between sessions. See [MCP hub and sync](mcp-hub-and-sync.md). |
-| seatd | A required open-source runtime that powers Claude Code in Claude Desktop's gateway mode, live model switching across providers, Gemini through Antigravity, and the named seats `splice launch claude` starts. `splice session` reads and controls those seats. See [The seatd runtime](getting-started.md#the-seatd-runtime). |
+| seatd | An optional open-source runtime for live model switching across providers, Gemini through Antigravity, and the named seats `splice launch claude` starts. `splice session` reads and controls those seats. See [The seatd runtime](getting-started.md#the-seatd-runtime). |
 | Peers | A peer host serves each named peer's inbox socket, record and webhook pusher, so any session or program can send and receive messages. See [Peers and harnesses](peers-and-harnesses.md). |
 | Team server | Admits teammates by key or sign-in, applies budgets and limits per person, and keeps the usage ledger. |
 

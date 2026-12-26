@@ -6,7 +6,7 @@ import splice.storage.install.SeatdOnMachine
 import java.nio.file.Path
 
 internal const val SEATD_MISSING_MESSAGE: String =
-    "seatd is not installed; run 'splice setup --update' or 'splice desktop on' to install it"
+    "seatd is not installed, and this command works through it. Install it with splice setup --update."
 
 internal interface SeatdLocator {
     fun find(): Path?

@@ -154,11 +154,8 @@ public sealed class Command {
     public data object Init : Command() {
         override suspend fun run(): Int = success { InstallWiring.init(environment) }
     }
-    public data object RequireSeatd : Command() {
-        override suspend fun run(): Int = setupVerbs.requireSeatd()
-    }
-    public data class OfferSeatdPipe(val showOnly: Boolean) : Command() {
-        override suspend fun run(): Int = setupVerbs.offerSeatd(showOnly)
+    public data object InstallSeatd : Command() {
+        override suspend fun run(): Int = setupVerbs.installSeatd()
     }
     public data class OfferDesktop(val showOnly: Boolean) : Command() {
         override suspend fun run(): Int = setupVerbs.offerDesktop(showOnly)
@@ -168,7 +165,6 @@ public sealed class Command {
             val env = environment
             val command = InstallWiring.command()
             command.missingShim(env)?.let { return refusal(it) }
-            if (RequireSeatd.run() != 0) return 1
             val result = command.install(null, env)
             if (result == InstallResult.Linked) {
                 InstallWiring.layUnits(env)
@@ -226,7 +222,7 @@ public sealed class Command {
     /** `splice setup [--update]`: the wizard, or with [update] the checkup of an existing install that offers only
      *  what a new release adds. */
     public data class Setup(val update: Boolean = false) : Command() {
-        override suspend fun run(): Int = outcomeExitCode(setupVerbs.setup(update))
+        override suspend fun run(): Int = setupVerbs.setup(update)
     }
 
     /** Read-only installer handoff. A starter file by itself is not an existing connection. */
@@ -259,6 +255,7 @@ public sealed class Command {
     public data class Upgrade(val args: List<String>) : Command() {
         override suspend fun run(): Int {
             if (args == listOf("--aftercare")) {
+                setupVerbs.offerSeatd()
                 setupVerbs.offerDesktop(showOnly = false, quiet = true)
             }
             val skipSeatd = args == listOf("--aftercare", "--auto", "--skip-seatd")

@@ -224,9 +224,7 @@ internal class UpgradeCommand(
         }
         val ready = RollbackBuild.target(displaced.dir.resolve(JAR_ASSET), version, from)
             .then { restart ->
-                daemon.requireSeatd(java, displaced.dir.resolve(JAR_ASSET)).then {
-                    activateWithConfig(version, installed, checks.change).then { Upgraded.Ok(restart) }
-                }
+                activateWithConfig(version, installed, checks.change).then { Upgraded.Ok(restart) }
             }
         return when (ready) {
             is Upgraded.Refused -> ready.also { layout.settleAside(displaced.dir, displaced.aside, activated = false) }
@@ -316,8 +314,6 @@ internal class UpgradeCommand(
             output.line("  $YELLOW!$RESET ${"waiting".padEnd(UPGRADE_PAD)} $STILL_BUSY; nothing changed")
             return Upgraded.Refused(STILL_BUSY)
         }
-        val runtime = daemon.requireSeatd(java, layout.previous.resolve(JAR_ASSET))
-        if (runtime is Upgraded.Refused) return runtime
         return activateWithConfig(previous, installed, checks.change).then {
             when (val verdict = finish(target, installed, a, checks)) {
                 is Finished.Passed -> Upgraded.Ok(true).also {

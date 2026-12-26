@@ -5,6 +5,7 @@ package splice.setup.capability
 
 import splice.core.mcp.McpHarness
 import splice.desktop.seatd.SeatdAdvice
+import splice.desktop.seatd.SeatdChoice
 import splice.desktop.setup.DesktopMode
 import splice.diagnostics.doctor.ToolLevel
 import splice.diagnostics.doctor.ToolReading
@@ -15,17 +16,16 @@ public class CapabilityTools(private val facts: Capabilities) {
     public fun readings(): List<ToolReading> =
         listOfNotNull(desktop(), managed(), seatd(), agy(), shim(), codex(), codexHooks(), hub())
 
-    /** The seatd this machine runs, whoever installed it. None at all is a failure, because splice requires it. An older
-     *  copy of splice's is not this release's, which is the one the launchers run, but it stays a warning: an upgrade
-     *  started by an earlier release runs this doctor before the aftercare that brings the copy up to date, and puts
-     *  the old release back when the doctor fails. */
+    /** Missing or old seatd limits the Code tab, not the gateway or the upgrade. */
     private fun seatd(): ToolReading {
         val found = facts.seatd
         if (found != null && facts.seatdReady) return seatdHere(found)
-        val level = if (found == null) ToolLevel.FAIL else ToolLevel.WARN
-        val state = found?.let { "an older copy of splice's (${it.version ?: it.seatd}) is here, not this release's. " }
-            ?: "required, but not installed. "
-        return ToolReading(SEATD_ROW, level, state + SeatdAdvice.about, SeatdAdvice.how)
+        val state = when {
+            found != null -> "an older copy of splice's (${found.version ?: found.seatd}) is here, not this release's."
+            facts.seatdChoice == SeatdChoice.DECLINED -> "not installed, as you chose. ${SeatdAdvice.WITHOUT}"
+            else -> "not installed. ${SeatdAdvice.WITHOUT}"
+        }
+        return ToolReading(SEATD_ROW, ToolLevel.WARN, state, SeatdAdvice.TO_ADD)
     }
 
     /** What the seatd said of itself. One that lacks something splice uses is a warning that names it, and whose it
@@ -42,7 +42,7 @@ public class CapabilityTools(private val facts: Capabilities) {
                 SEATD_ROW,
                 ToolLevel.WARN,
                 "installed ($what), but it cannot do what splice uses it for: it lacks ${lacking.joinToString(", ")}",
-                if (found.ours) SeatdAdvice.how else "update the seatd at ${found.seatd}",
+                if (found.ours) SeatdAdvice.TO_ADD else "update the seatd at ${found.seatd}",
             )
             said?.daemonBehind == true -> ToolReading(
                 SEATD_ROW,

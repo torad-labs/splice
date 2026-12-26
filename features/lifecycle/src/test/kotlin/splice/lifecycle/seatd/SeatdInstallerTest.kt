@@ -45,7 +45,6 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
     private val archive = archives.bytes()
     private val target = share.resolve("seatd/3.0.0/seatd")
     private val targetPipe = share.resolve("seatd/3.0.0/seatd-pipe")
-    private val retry = "splice desktop on"
     private val pin = requireNotNull(SeatdPins.bundled).copy(
         version = "3.0.0",
         platforms = mapOf(requireNotNull(platform.key()) to SeatdAsset(asset.fileName.toString(), sha256(archive))),
@@ -132,7 +131,7 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
             bytes
         }
 
-        val result = installer.install(reviewed, platform, retry, fetch)
+        val result = installer.install(reviewed, platform, fetch)
         val installed = assertInstanceOf(SeatdInstaller.Result.Installed::class.java, result)
         val path = share.resolve("seatd/${bundled.version}/seatd")
         assertEquals(SeatdInstaller.Location(path, bundled.version), installed.location)
@@ -159,17 +158,17 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
             archive
         }
 
-        val result = mirrorInstaller.install(pin, platform, retry, fetch)
+        val result = mirrorInstaller.install(pin, platform, fetch)
 
         assertInstanceOf(SeatdInstaller.Result.Installed::class.java, result)
         assertEquals("$mirrorBase/${asset.fileName}", requestedUrl)
     }
 
     @Test
-    fun `a checksum mismatch never lands and tells the person how to retry`() = inHome {
+    fun `a checksum mismatch never lands`() = inHome {
         publish("wrong bytes".toByteArray())
 
-        failed(install(), SeatdInstaller.Failure.CHECKSUM_MISMATCH, "checksum", retry)
+        failed(install(), SeatdInstaller.Failure.CHECKSUM_MISMATCH, "checksum")
         assertFalse(Files.exists(target.parent))
     }
 
@@ -197,7 +196,7 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
 
         val result = assertInstanceOf(
             SeatdInstaller.Result.Failed::class.java,
-            installer.install(edited, platform, retry, releaseAsset()),
+            installer.install(edited, platform, releaseAsset()),
         )
         assertEquals(SeatdInstaller.Failure.INVALID_ARCHIVE, result.kind)
         assertTrue(result.message.contains("archive"), result.message)
@@ -214,28 +213,27 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
             "No published Splice $GATEWAY_VERSION release with seatd",
             "Install a released Splice",
             "https://splice.torad.ai/download",
-            retry,
         )
         assertFalse(Files.exists(target))
     }
 
     @Test
-    fun `a network failure gives retry advice without exposing its exception`() = inHome {
+    fun `a network failure names the connection without exposing its exception`() = inHome {
         val fetch = UpgradeFetch { throw UpgradeFetchFailed("internal transport detail") }
-        val result = installer.install(pin, platform, retry, fetch)
-        failed(result, SeatdInstaller.Failure.DOWNLOAD_FAILED, "connection", retry)
+        val result = installer.install(pin, platform, fetch)
+        failed(result, SeatdInstaller.Failure.DOWNLOAD_FAILED, "connection")
         assertFalse(assertInstanceOf(SeatdInstaller.Result.Failed::class.java, result).message.contains("internal"))
         assertFalse(Files.exists(target))
     }
 
     @Test
-    fun `an unwritable version folder is named with the way to retry`() = inHome {
+    fun `an unwritable version folder is named`() = inHome {
         publish(archive)
         val folder = Files.createDirectories(target.parent.parent)
         Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("r-x------"))
         try {
             assumeFalse(Files.isWritable(folder), "This test needs a user subject to directory permissions.")
-            failed(install(), SeatdInstaller.Failure.NOT_WRITABLE, folder.toString(), retry)
+            failed(install(), SeatdInstaller.Failure.NOT_WRITABLE, folder.toString())
             assertFalse(Files.exists(target.parent))
         } finally {
             Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("rwx------"))
@@ -250,7 +248,6 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
             installer.install(
                 placeholder,
                 platform,
-                retry,
                 UpgradeFetch { error("An unreleased pin must not download") },
             ),
             SeatdInstaller.Failure.NO_REVIEWED_RELEASE,
@@ -292,7 +289,7 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
         val placeholder = pin.copy(platforms = pin.platforms.mapValues { (_, row) -> row.copy(sha256 = unreviewed) })
 
         failed(
-            installer.install(placeholder, platform, retry, UpgradeFetch { error("A placeholder must not download") }),
+            installer.install(placeholder, platform, UpgradeFetch { error("A placeholder must not download") }),
             SeatdInstaller.Failure.NO_REVIEWED_RELEASE,
             "No reviewed seatd release is pinned yet",
         )
@@ -302,7 +299,7 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
     @Test
     fun `an unsupported platform gets a clear refusal without creating an install folder`() = inHome {
         failed(
-            installer.install(pin, SeatdPlatform(HostSystem("Windows 11", "AMD64")), retry),
+            installer.install(pin, SeatdPlatform(HostSystem("Windows 11", "AMD64"))),
             SeatdInstaller.Failure.UNSUPPORTED_PLATFORM,
             "Windows 11 (AMD64)",
             seatdPipeRepository,
@@ -343,7 +340,7 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
         val offline = UpgradeFetch { error("Matching archive must be usable offline") }
         val result = assertInstanceOf(
             SeatdInstaller.Result.AlreadyInstalled::class.java,
-            installer.install(pin, platform, retry, offline),
+            installer.install(pin, platform, offline),
         )
 
         assertEquals(SeatdInstaller.Location(target, "3.0.0"), result.location)
@@ -370,7 +367,7 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
                 val pid = session.pid().toString()
                 Files.createSymbolicLink(proc.resolve(pid), platform.procRoot.resolve(pid))
             }
-            val result = installer.install(pin, SeatdPlatform(procRoot = proc), retry, releaseAsset())
+            val result = installer.install(pin, SeatdPlatform(procRoot = proc), releaseAsset())
             assertInstanceOf(SeatdInstaller.Result.Installed::class.java, result)
             assertTrue(Files.exists(rollback))
             assertFalse(Files.exists(stale.parent))
@@ -409,7 +406,7 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
 
     private fun inHome(body: () -> Unit) = UserHome.within(home, body)
 
-    private fun install(): SeatdInstaller.Result = installer.install(pin, platform, retry, releaseAsset())
+    private fun install(): SeatdInstaller.Result = installer.install(pin, platform, releaseAsset())
 
     private fun releaseAsset(): UpgradeFetch = UpgradeFetch { url ->
         assertEquals("https://splice.torad.ai/download/v$GATEWAY_VERSION/${asset.fileName}", url)

@@ -74,7 +74,7 @@ internal class SetupAgyCheck(
             if (ok) {
                 "  ok: seatd is installed"
             } else {
-                "  ! seatd is not installed (run `splice setup --update` or `splice desktop on`)"
+                "  ! seatd is not installed (run `splice setup --update`)"
             },
         )
         return ok

@@ -12,9 +12,6 @@ import splice.core.server.RemoteAnswer
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
-import splice.desktop.seatd.SeatdAdvice
-import splice.desktop.seatd.SeatdChoice
-import splice.desktop.seatd.SeatdConsent
 import splice.desktop.setup.NOT_A_DOOR
 import splice.desktop.setup.REMOTE_BESIDE_ONLY
 import splice.desktop.setup.RemoteDoorAsk
@@ -26,6 +23,7 @@ import splice.sessions.command.hook.StreamTerminal
 import splice.setup.SetupHost
 import splice.setup.acp.DesktopAcpCommand
 import splice.setup.wizard.ManagedPolicyOutcome
+import splice.setup.wizard.SetupSeatd
 import splice.share.client.ShareAddress
 import splice.terminal.ChoicePrompt
 import splice.topology.TopologyStatePaths
@@ -92,7 +90,8 @@ internal class DesktopCommand(
         if (!verbs.canOpen(open)) return verbs.run(open)
         // desktop-remote-door: another machine's door is read and asked before anything here changes.
         val remote = if (at < 0) null else remoteDoor(args.getOrNull(at + 1), replaceDefault) ?: return 1
-        ensureCompanion()?.let { return it }
+        val step = SetupSeatd(env, seatd, out, hooks.recovery, stdin.isTerminal())
+        if (!step.apply(step.answer())) return step.failureExit
         return confirmAndEnable(open, "--yes" in args, replaceDefault, remote)
     }
 
@@ -111,30 +110,8 @@ internal class DesktopCommand(
         return door.takeIf { why == null }
     }
 
-    /** Refuse before posting or changing policy. Only a confirmed install may reach the retry loop. */
-    private fun ensureCompanion(): Int? {
-        if (seatd.ready()) return null
-        if (!stdin.isTerminal()) return client.refused(NO_TERMINAL_FOR_SEATD)
-        if (!acceptCompanion()) return client.refused("seatd is required. To try again run `${SeatdAdvice.DESKTOP}`.")
-        while (true) {
-            val result = seatd.install(SeatdAdvice.DESKTOP)
-            if (result !is SeatdInstaller.Result.Failed) {
-                SeatdAdvice.lines(result).forEach(out::line)
-                return null
-            }
-            if (hooks.chooseCompanionRecovery(result.message) != 0) return client.refused(result.message)
-        }
-    }
-
-    /** The Desktop mode confirmation cannot authorize installing another program. */
-    private fun acceptCompanion(): Boolean {
-        out.line(SeatdAdvice.about)
-        out.line(SeatdAdvice.WITHOUT)
-        val accepted = confirm.yes("${SeatdAdvice.SEATD_INSTALL_QUESTION} [y/N] ")
-        val choice = if (accepted) SeatdChoice.OPTED_IN else SeatdChoice.DECLINED
-        SeatdConsent(env).save(choice)?.let(host.err::line)
-        return accepted
-    }
+    /** Setup already settled seatd and the Desktop offer. */
+    suspend fun enableFromSetup(): Int = postDesktopOn(emptyList(), replaceDefault = false)
 
     private suspend fun confirmAndEnable(
         open: List<String>,
@@ -190,7 +167,7 @@ internal const val DESKTOP_REASSURANCE: String =
     "`splice desktop on` sets up Claude (Splice) gateway mode: an isolated Claude Desktop app on Splice's gateway " +
         "(with its own launcher in Applications, or `splice launch claude-desktop`) while your regular Claude " +
         "Desktop and claude.ai sign-in stay untouched. Your existing conversations and settings are kept, Splice " +
-        "backs up managed settings before installing the Code-tab wrapper and seatd, and `splice desktop off` turns " +
+        "backs up managed settings before installing the Code-tab wrapper, and `splice desktop off` turns " +
         "it off in one command."
 
 // What replacing regular Claude Desktop (`--replace-default`) costs, said only when explicitly requested.
@@ -204,6 +181,3 @@ private const val DESKTOP_QUESTION = "Put your default Claude Desktop on splice?
 
 private const val NO_TERMINAL_TO_ASK = "there is no terminal to ask on, so nothing was changed; run " +
     "`splice desktop on --replace-default --yes` to go on"
-
-private const val NO_TERMINAL_FOR_SEATD = "there is no terminal to ask about seatd on, so nothing was changed; run " +
-    "`splice desktop on` in a terminal, or `splice setup --update` first"

@@ -6,6 +6,8 @@ two parts of Splice selecting different directories from the same shell, and a r
 could report recovery when the replacement never started. Those descriptions are kept below as
 **historical findings**; the sections marked *Now* describe the implementation on `main`.
 
+For 0.8.0 the installer checks the candidate before changing live files. A configuration refusal offers one backed-up repair and a fresh boot check; a pipe gives the terminal command instead. Optional seatd must be verified before it can run, but a declined download does not block Splice. Exercise both paths with a disposable HOME and the loopback release server.
+
 **Decision:** give each choice one implementation. Give the caller the result it needs, not all the
 inputs to make that choice again. Test the result through a different interface.
 

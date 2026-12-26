@@ -1,6 +1,6 @@
 // Guided Claude Desktop onboarding offer (`splice offer-desktop` / interactive `splice upgrade --aftercare`):
 // reassures users up front that their default setup stays intact, stays quiet/non-blocking when unattended,
-// and installs seatd + enables Desktop in one smooth flow when accepted.
+// and enables Desktop in one smooth flow when accepted.
 package splice.setup.wizard
 
 import kotlinx.coroutines.test.runTest
@@ -35,7 +35,7 @@ class DesktopOfferCommandTest(@param:TempDir private val home: Path) {
     }
 
     @Test
-    fun `interactive offer reassures user up front and installs seatd plus Desktop on accept`() = inHome {
+    fun `the interactive offer enables Desktop without a second seatd step`() = inHome {
         val said = StringBuilder()
         val seatd = SeatdRehearsal(env).installer()
         var desktopEnabled = false
@@ -56,12 +56,12 @@ class DesktopOfferCommandTest(@param:TempDir private val home: Path) {
         assertTrue("Claude (Splice) gateway mode" in said, said.toString())
         assertTrue("splice desktop off" in said, said.toString())
         assertTrue("splice launch claude-desktop" in said, said.toString())
-        assertTrue(seatd.installed() != null, said.toString())
+        assertTrue(seatd.installed() == null, said.toString())
         assertTrue(desktopEnabled, said.toString())
     }
 
     @Test
-    fun `a declined download leaves Desktop disabled without reinstalling seatd`() = inHome {
+    fun `a declined download allows Desktop without reinstalling seatd`() = inHome {
         val said = StringBuilder()
         val installer = SeatdRehearsal(env).installer()
         splice.desktop.seatd.SeatdConsent(env).save(splice.desktop.seatd.SeatdChoice.DECLINED)
@@ -72,11 +72,9 @@ class DesktopOfferCommandTest(@param:TempDir private val home: Path) {
             seatd = installer,
             desktopProbe = DesktopFactsProbe { desktop(DesktopMode.OFF) },
             providersProbe = ProvidersConfiguredProbe { true },
-            desktopOn = object : DesktopOn {
-                override suspend fun invoke(): Boolean = error("seatd was declined")
-            },
+            desktopOn = DesktopOn { true },
         )
-        assertEquals(1, cmd.run(showOnly = false))
+        assertEquals(0, cmd.run(showOnly = false))
         assertEquals(null, installer.installed())
         assertTrue("Install seatd?" !in said, said.toString())
     }

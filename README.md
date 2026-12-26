@@ -58,7 +58,7 @@ OAuth logins live in `~/.config/splice/auth/`, API keys in `~/.config/splice/key
 >
 > **Side-by-side launchers.** `splice launch claude` and `splice launch claude-desktop` run splice beside your own `claude` and Desktop, which stay as they are; `[launch.profiles.<name>]` filters what a launch sees.
 >
-> **Claude Desktop on splice.** Run `splice desktop on` in a terminal. Splice requires the verified `seatd` runtime. If it is missing, the command asks to install it before changing Desktop. `splice desktop wrapper --install` backs up and merges Claude Code's managed wrapper settings (`processWrapper` and `parentSettingsBehavior: "merge"`, with a `managed-settings.d/99-splice.json` fallback). Then it sets up an isolated **Claude (Splice)** gateway app with nothing to paste, leaving your regular Desktop and its claude.ai sign-in untouched; add `--replace-default` to put your installed Desktop's Chat, Cowork and Code tab on splice directly. Gemini models arrive through Antigravity (`agy`).
+> **Claude Desktop on splice.** Run `splice desktop on` in a terminal. You can install `seatd` or go on without it. Without it, Code sessions start directly without live model switching or Gemini. `splice desktop wrapper --install` backs up and merges Claude Code's managed wrapper settings (`processWrapper` and `parentSettingsBehavior: "merge"`, with a `managed-settings.d/99-splice.json` fallback). Then it sets up an isolated **Claude (Splice)** gateway app with nothing to paste, leaving your regular Desktop and its claude.ai sign-in untouched; add `--replace-default` to put your installed Desktop's Chat, Cowork and Code tab on splice directly. Gemini models arrive through Antigravity (`agy`).
 >
 > **MCP import and sync.** Bring your existing MCP servers into splice's registry and keep agy, Codex and Desktop in step, with safe pruning of stale entries.
 >
@@ -76,7 +76,7 @@ Linux and macOS run splice natively; on Windows, run it inside WSL2. You need `b
 curl -fsSL https://splice.torad.ai/download/install.sh | bash
 ```
 
-The installer checks every prerequisite and prints the fix for your machine, verifies the release's checksums (and its build provenance when the GitHub CLI is signed in), and puts the jar and the `splice-launch` shim in `~/.local/share/splice/`. Every command splice installs (`splice`, `claude-splice`) is a link to that shim, which starts the daemon when needed and then runs the real Claude Code against it. Both interactive and piped installs reuse a complete `seatd` installation or install the verified bundle for your platform before activating Splice. [Getting started](docs/wiki/getting-started.md) covers pinning a version, installing from source and letting your agent do it.
+The installer checks every prerequisite and prints the fix for your machine, verifies the release's checksums (and its build provenance when the GitHub CLI is signed in), and puts the jar and the `splice-launch` shim in `~/.local/share/splice/`. Every command splice installs (`splice`, `claude-splice`) is a link to that shim, which starts the daemon when needed and then runs the real Claude Code against it. By default, both interactive and piped installs reuse a complete `seatd` installation or install the verified bundle for your platform before activating Splice. To skip that download, set `SPLICE_SEATD=no` on the installer. [Getting started](docs/wiki/getting-started.md) covers pinning a version, installing from source and letting your agent do it.
 
 ## Quick start
 

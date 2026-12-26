@@ -8,6 +8,7 @@ import splice.core.util.LogSink
 import splice.storage.io.FileStateRecords
 import splice.topology.TopologyStatePaths
 import java.io.IOException
+import java.nio.file.Path
 
 @Serializable
 public enum class SeatdChoice {
@@ -20,7 +21,7 @@ public enum class SeatdChoice {
 
 /** A download decision belongs to this installation, not to splice.toml or the Desktop mode switch. */
 public class SeatdConsent(env: EnvReader) {
-    private val file = TopologyStatePaths(env).current().stateDir.resolve("seatd.json")
+    public val file: Path = TopologyStatePaths(env).current().stateDir.resolve("seatd.json")
     private val record = FileStateRecords(file, SeatdDecision.serializer(), SeatdDecision(), "seatd", LogSink { })
 
     public fun choice(): SeatdChoice? = record.get().choice

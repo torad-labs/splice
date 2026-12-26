@@ -25,6 +25,8 @@ import { hygieneRatchetProblems } from "../lib/hygiene-ratchets.ts";
 import { noDeadEndsProblems } from "../lib/no-dead-ends.ts";
 import { rawNulProblems } from "../lib/raw-nul.ts";
 import { staticObjectRatchetProblems } from "../lib/static-objects.ts";
+import { deadEnds as handBacks } from "./dead-ends.ts";
+import { tests } from "./tests.ts";
 
 export const usage =
   "rules [--tests]                      ast-grep walls + rule routing + config guard (--tests: the rules' own cases only)\n" +
@@ -132,5 +134,5 @@ export async function rules(argv: readonly string[]): Promise<number> {
     return 1;
   }
   console.log("no-dead-ends: PASS");
-  return 0;
+  return Math.max(handBacks([]), tests([]));
 }

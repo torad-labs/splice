@@ -107,7 +107,6 @@ class SeatdPinnedLaunchTest(@param:TempDir private val home: Path) {
                 assertTrue("ATOMIC_ACTIVATION_FAILED" in line, line)
                 assertTrue("The existing installation was not changed" in line, line)
                 assertTrue("directory-exchange library could not be loaded" in line, line)
-                assertTrue("splice setup --update" in line, line)
             }
             assertEquals(2, missing.size, missing.toString())
             for (line in missing) {

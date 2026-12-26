@@ -97,7 +97,7 @@ test("a finished upgrade has every step done", async () => {
   const page = await withRun("running", [...CHECKED, ROLL]);
   try {
     run = { state: "succeeded", output: [...CHECKED, ROLL, SERVING] };
-    await page.evaluate(() => window.dispatchEvent(new Event("splice:signed-in")));
+    await page.evaluate('window.dispatchEvent(new Event("splice:signed-in"))');
     await expect(steps(page).locator("b", { hasText: "Done" })).toHaveCount(3, { timeout: 10_000 });
     await expect(steps(page).locator("span")).toHaveText(["Checked", "Restarting", "Serving"]);
   } finally {

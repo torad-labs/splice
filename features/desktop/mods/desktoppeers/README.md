@@ -5,6 +5,8 @@ It does not patch Desktop, change Claude permissions, create a seat or wake an i
 A chat registers on its first eligible model request, not when you open a sidebar item.
 A new message changes the mail tool's description at the next request that offers tools.
 The model must call the inbox tool to read it. A transport receipt is not a read receipt.
+Gemini Project chats use the same JAR through the gateway's ACP bridge. Do not install
+a second copy as a Desktop or agy MCP server.
 
 ## Trust boundary
 

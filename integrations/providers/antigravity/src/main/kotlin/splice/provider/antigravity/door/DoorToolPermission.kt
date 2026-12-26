@@ -6,7 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.util.JsonScalars
 
 /** Strict permission gate for Desktop Chat door sessions on `agy acp`: only registered tools originating from our
- *  applied virtual loopback MCP server (`mcp_chat_<tool>`) may be approved, and only via a one-time allow option. */
+ *  applied virtual loopback MCP server may be approved, and only via a one-time allow option. */
 internal class DoorToolPermission(private val mcpApplied: Boolean) {
     /** Returns the `optionId` to answer `session/request_permission` with, or null to cancel/decline. */
     fun decide(params: JsonObject, registeredTools: Set<String>): String? {

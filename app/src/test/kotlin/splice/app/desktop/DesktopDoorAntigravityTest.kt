@@ -245,7 +245,7 @@ class DesktopDoorAntigravityTest {
             "open-source",
             seatdPipeRepository,
             "splice setup --update",
-            "splice desktop on",
+            "SPLICE_SEATD=yes splice setup --update",
         ).forEach { assertTrue(it in refusal, refusal) }
     }
 

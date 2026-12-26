@@ -28,6 +28,7 @@ internal abstract class UpgradeRig {
 
     // Each line through println, so `captured` reads the verb's output off System.out as before.
     protected val out = TerminalOutput(::println)
+    protected var duringWait: () -> Unit = {}
     protected var inflightAnswers = ArrayDeque<InflightRead>()
     protected var inflightAfter: InflightRead = InflightRead.NoDaemon
     protected var reportedVersion = "9.9.9"
@@ -148,7 +149,10 @@ internal abstract class UpgradeRig {
         val daemon = UpgradeDaemon(
             out,
             process(unitJar = unitJar),
-            { inflightAnswers.removeFirstOrNull() ?: inflightAfter },
+            {
+                duringWait()
+                inflightAnswers.removeFirstOrNull() ?: inflightAfter
+            },
             restartVerb = {
                 verbRestarts++
                 true

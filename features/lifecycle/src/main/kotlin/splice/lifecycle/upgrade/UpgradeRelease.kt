@@ -206,9 +206,10 @@ public class UpgradeRelease internal constructor(
             output.line("  $version predates doctor --json; preflight skipped")
             return Upgraded.Ok(TargetChecks(daemon.health()?.ready == true, null, null, hasDoctor = false))
         }
-        return ConfigForTarget(process, java, output, env, daemon, questions).settle(jar, version).then { change ->
+        val config = ConfigForTarget(process, java, output, env, daemon, questions)
+        return config.settle(jar, version).then { change ->
             val before = health.red(jar)
-            Upgraded.Ok(TargetChecks(daemon.health()?.ready == true, before, change))
+            Upgraded.Ok(TargetChecks(daemon.health()?.ready == true, before, change) { config.settle(it, version) })
         }
     }
 

@@ -127,6 +127,54 @@ internal class UpgradeChoicesTest : UpgradeRig() {
     }
 
     @Test
+    fun `retired variable advice does not hide a newly broken provider or a hard finding`(@TempDir home: Path) {
+        flatInstall(home)
+        val cmd = command(home, release(home))
+        val mixed = """
+            splice: warning: SPLICE_OLD: retired variable
+            splice: splice boots past these; `splice check-config --fix` offers each one's fix
+            splice: off: providers.work (line 8): certificate missing
+        """.trimIndent()
+        configCheck = UpgradeExit(3, mixed)
+        val (code, said) = exit { cmd.upgrade(emptyList()) }
+        assertEquals(4, code, said)
+        assertTrue("--leave-out-broken" in said && "providers.work" in said, said)
+        configCheck = UpgradeExit(3, "$mixed\n  - splice.toml: syntax error")
+        assertEquals(1, cmd.upgrade(listOf("--leave-out-broken")))
+        assertEquals("old-jar", read(home, "splice.jar"))
+    }
+
+    @Test
+    fun `upgrade checks for a newly broken provider after waiting`(@TempDir home: Path) {
+        flatInstall(home)
+        val cmd = command(home, release(home))
+        breakProviderDuringWait(home)
+        val (code, said) = exit { cmd.upgrade(listOf("--wait")) }
+        assertEquals(4, code, said)
+        assertTrue("--leave-out-broken" in said && "providers.work" in said, said)
+        assertEquals("old-jar", read(home, "splice.jar"))
+    }
+
+    @Test
+    fun `rollback checks for a newly broken provider after waiting`(@TempDir home: Path) {
+        val cmd = upgraded(home)
+        configCheck = UpgradeExit(0, "")
+        breakProviderDuringWait(home)
+        val (code, said) = exit { cmd.upgrade(listOf("--rollback", "--wait")) }
+        assertEquals(4, code, said)
+        assertTrue("--leave-out-broken" in said && "providers.work" in said, said)
+        assertEquals("9.9.9", link(home, "current"))
+        assertEquals(INSTALLED, link(home, "previous"))
+    }
+
+    private fun breakProviderDuringWait(home: Path) {
+        duringWait = {
+            Files.writeString(config(home), "[providers.work]\n")
+            configCheck = UpgradeExit(3, "splice: off: providers.work (line 1): certificate missing")
+        }
+    }
+
+    @Test
     fun `only a working part going off requires consent`(@TempDir home: Path) {
         flatInstall(home)
         val cmd = command(home, release(home))

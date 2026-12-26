@@ -15,7 +15,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
-internal const val ASIDE_PREFIX = "# set aside for "
+internal const val CONFIG_ASIDE_PREFIX = "# set aside for "
 
 /** One reversible edit. Both writes compare under the same lock as a save from Settings. */
 internal class ConfigChange(
@@ -32,7 +32,7 @@ internal class ConfigChange(
                 Upgraded.Refused("$path changed during the check. Run the command again to check the new file.")
             } else {
                 val saved = backup.of(path)
-                output.line("  Saved $path at $saved. To restore the settings, remove the '$ASIDE_PREFIX…: ' prefixes.")
+                output.line("  Saved $path at $saved. To restore, remove the '$CONFIG_ASIDE_PREFIX…: ' prefixes.")
                 SecureFile.writeAtomic0600(target, after)
                 Upgraded.Ok(Unit)
             }
@@ -73,7 +73,7 @@ internal class TrialSettings(private val text: String, private val version: Stri
             selected[part] = number
         }
         if (selected.size == count) return null
-        return parts.commented(selected.keys, "$ASIDE_PREFIX$version: ")
+        return parts.commented(selected.keys, "$CONFIG_ASIDE_PREFIX$version: ")
     }
 
     private fun setting(line: Int, name: String): String? {

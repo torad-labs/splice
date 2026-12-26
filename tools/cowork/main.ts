@@ -216,16 +216,16 @@ function signed(state: string, version: string, target: string, id: string, inpu
 export const bridgeReply = (state: string, target: string, id: string, input: string) => signed(state, "splice-cowork/v1", target, id, input, "text");
 export const bridgeAct = (state: string, target: string, id: string, input: string): Act => JSON.parse(signed(state, "splice-cowork/act/v1", target, id, input, "act"));
 
-/** Whether what a request is tied to stands open now, and alone, by Desktop's own log. */
-export function stands(act: Act, audit: string): boolean {
+/** Whether what a request is tied to stands now, by Desktop's own log, or `behind` another prompt, which Desktop shows first. */
+export function stands(act: Act, audit: string): boolean | "behind" {
   const log = readFileSync(audit, "utf8");
   if (act.kind === "stop") return runningTurn(rowsOf(log)) === act.turn;
   if (act.card) {
     const about = rowsOf(log.split("\n").filter(line => line.includes(act.card!)).join("\n") + "\n");
     return about.length > 0 && !over(act, about);
   }
-  const open = openRequests(rowsOf(log));
-  return open.length === 1 && open[0]!.uuid === act.request;
+  const at = openRequests(rowsOf(log)).findIndex(({ uuid }) => uuid === act.request);
+  return at > 0 ? "behind" : at === 0;
 }
 
 /**
@@ -309,8 +309,19 @@ async function main() {
   if (act?.kind === "card" && !chat.cards) throw Error("This chat is in no project, so it has no decision cards.");
   const at = act?.kind === "card" ? chat.cards! : "app://localhost/cowork/" + chat.id;
 
-  const from = statSync(chat.audit).size;
-  if (act && !stands(act, chat.audit)) return report({ status: "gone" });
+  let waitsFor = "";
+  /** Says what it waits for, each time that changes. */
+  const says = (reason: string) => {
+    if (reason !== waitsFor) report({ status: "waiting", reason });
+    waitsFor = reason;
+  };
+  let from = statSync(chat.audit).size;
+  if (act) for (let now = stands(act, chat.audit); now !== true; now = stands(act, chat.audit)) {
+    if (!now) return report({ status: "gone" });
+    says("An earlier prompt in this chat is still open");
+    await Bun.sleep(1000);
+    from = statSync(chat.audit).size;
+  }
   const shared = { at, act, log: { path: chat.audit, from } };
   // The person sent this one and waits for it: a pause between keystrokes is enough. Other sessions' mail waits longer.
   const pause = action === "wake" ? "0" : "2000";
@@ -329,12 +340,6 @@ async function main() {
     const ended = ({ 0: "done", 10: "here", 11: "edited", 13: "gone", 14: "not shown", 15: "waits", 75: "interrupted" } as const)[result.status!];
     if (!ended) throw Error("Desktop could not complete the " + step + " step.");
     return ended;
-  };
-  let waitsFor = "";
-  /** Says what it waits for, each time that changes. */
-  const says = (reason: string) => {
-    if (reason !== waitsFor) report({ status: "waiting", reason });
-    waitsFor = reason;
   };
   const interruptedBy = () => says("Desktop activity or a prompt interrupted submission");
 

@@ -79,8 +79,9 @@ receipts: ending the command then would leave them there.
 `turn` is the `command_uuid` that started it in `audit.jsonl`, `request` the uuid
 of a `permission_request` there, and `card` the card's `cmsg_` id. Each is looked
 up in the log first and again right before the press. If that turn, request or
-card is over, or another request stands beside it, nothing is pressed and the
-result is `gone`. The options must be the ones on screen, in order, and a prompt
+card is over, nothing is pressed and the
+result is `gone`. A request behind an earlier one waits for that one's answer,
+since Desktop shows the oldest first. The options must be the ones on screen, in order, and a prompt
 must have stood still for a moment. It never offers a lasting permission.
 `splice-cowork features` lists what this version can do.
 

@@ -1,6 +1,6 @@
 /** A line of Desktop's audit log. */
 export type Row = {
-  type?: string; subtype?: string; uuid?: string; state?: string; command_uuid: string; isReplay?: boolean;
+  type?: string; subtype?: string; uuid?: string; state?: string; command_uuid: string; isReplay?: boolean; call?: string;
   message?: { content?: unknown };
 };
 

@@ -108,17 +108,23 @@ test("a stop is for the turn it names, and for no turn after it", () => {
   expect(took(stop, rowsOf(line({ type: "result" })))).toBe(true);
 });
 
-test("an answer is for the one request it names, while that is open and alone", () => {
+test("an answer is for the one request it names, while that is open, and waits behind the one Desktop shows first", () => {
   const { audit } = fixture();
   const allow: Act = { kind: "permission", request: "r1", choice: "once" };
   const at = (...rows: object[]) => { writeFileSync(audit, line(...rows)); return stands(allow, audit); };
   expect(at(asks("r1"))).toBe(true);
   expect(at(asks("r2"))).toBe(false);
   expect(at(asks("r1"), answered("r1"))).toBe(false);
-  expect(at(asks("r1"), asks("r2"))).toBe(false);
+  expect(at(asks("r1"), asks("r2"))).toBe(true);
+  expect(at(asks("r2"), asks("r1"))).toBe("behind");
+  // Desktop writes no answer for one it allowed itself or took back.
+  expect(at(asks("r2"), asks("r1"), { type: "system", subtype: "permission_auto_approved", uuid: "r2" })).toBe(true);
+  const block = (type: string, content: object) => ({ type, message: { content: [content] } });
+  expect(at(block("assistant", { type: "tool_use", id: "c2", name: "Bash" }), asks("r2"), asks("r1"), block("user", { type: "tool_result", tool_use_id: "c2" }))).toBe(false);
   expect(at(asks("r1"), { type: "result" })).toBe(false);
   const later = (...rows: object[]) => rowsOf(line(...rows));
-  for (const row of [answered("r1"), asks("r2"), { type: "result" }]) expect(over(allow, later(row))).toBe(true);
+  for (const row of [answered("r1"), { type: "result" }]) expect(over(allow, later(row))).toBe(true);
+  expect(over(allow, later(asks("r2")))).toBe(false);
   expect(over(allow, later({ type: "assistant" }))).toBe(false);
   expect([took(allow, later(answered("r1"))), took(allow, later(answered("r2")))]).toEqual([true, false]);
 });

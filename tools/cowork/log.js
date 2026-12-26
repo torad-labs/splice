@@ -25,13 +25,25 @@ export function runningTurn(rows) {
   return turn;
 }
 
-/** Permission requests, questions included, that nothing has answered or ended. */
+/**
+ * Permission requests, questions included, that nothing has answered or ended, the oldest first: Desktop shows that one
+ * alone, and keeps it up while others join behind it. It writes no answer for one it took back, so a request is also
+ * over once its call has a result, and one that names no call (Desktop's own browser) once the session goes on.
+ */
 export function openRequests(rows) {
-  const open = new Map();
+  const open = new Map(), calls = new Map();
+  const keyOf = (tool, input) => tool + " " + JSON.stringify(input);
   for (const row of rows) {
-    if (row.type === "result" || (row.type === "system" && row.subtype === "init")) open.clear();
-    else if (row.subtype === "permission_request") open.set(row.uuid, row);
-    else if (row.subtype === "permission_response") open.delete(row.uuid);
+    if (row.type === "result" || (row.type === "system" && row.subtype === "init")) { open.clear(); calls.clear(); }
+    else if (row.subtype === "permission_request") open.set(row.uuid, { ...row, call: calls.get(keyOf(row.tool_name, row.tool_input)) });
+    else if (row.subtype?.startsWith("permission_")) open.delete(row.uuid);
+    else if (row.type === "assistant" || row.type === "user") {
+      for (const block of Array.isArray(row.message?.content) ? row.message.content : []) {
+        if (block.type === "tool_use") calls.set(keyOf(block.name, block.input), block.id);
+        if (block.type === "tool_result") for (const [id, asked] of open) if (asked.call === block.tool_use_id) open.delete(id);
+      }
+      if (row.type === "assistant") for (const [id, asked] of open) if (!asked.call) open.delete(id);
+    }
   }
   return [...open.values()];
 }
@@ -42,12 +54,11 @@ const closesCard = (row, card) => {
     (row.type === "assistant" && line.includes("mcp__session_info__close_decision")));
 };
 
-/** Whether these later rows say that what `act` names is over, or no longer the only one of its kind. */
+/** Whether these later rows say that what `act` names is over. */
 export function over(act, rows) {
   if (act.kind === "stop") return rows.some(row => endsTurn(row, act.turn));
   if (act.card) return rows.some(row => closesCard(row, act.card));
-  return rows.some(row => row.type === "result" || row.subtype === "permission_request" ||
-    (row.subtype === "permission_response" && row.uuid === act.request));
+  return rows.some(row => row.type === "result" || (row.subtype === "permission_response" && row.uuid === act.request));
 }
 
 /** Whether these later rows show that Desktop took it. */

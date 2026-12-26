@@ -44,14 +44,14 @@ public class DesktopManagedFile(
     }
 
     private fun rootsAlone(path: Path): Boolean =
-        Files.getOwner(path, LinkOption.NOFOLLOW_LINKS).name == ROOT &&
+        Files.getOwner(path, LinkOption.NOFOLLOW_LINKS).name == ROOT_USER &&
             Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS).none { it in WRITES_BY_OTHERS }
 }
 
 private const val PLIST_SUFFIX = ".plist"
 private const val BYTE_ORDER_MARK = "\uFEFF"
 
-private const val ROOT = "root"
+private const val ROOT_USER = "root"
 private val WRITES_BY_OTHERS = setOf(PosixFilePermission.GROUP_WRITE, PosixFilePermission.OTHERS_WRITE)
 
 // Every key of Desktop 20.3155.1 that leaves the local library in use, each renamed one under both its names.

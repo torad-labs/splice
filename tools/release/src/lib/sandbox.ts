@@ -45,9 +45,10 @@ export function writeStub(path: string, body: string): void {
 
 /** The environment every install scenario shares: the sandbox IS the machine. */
 export function sandboxEnv(sandbox: Sandbox): Record<string, string> {
+  const startup = process.env.GITHUB_EVENT_NAME === "pull_request" ? " -XX:TieredStopAtLevel=1" : "";
   return {
     HOME: sandbox.home,
-    JAVA_TOOL_OPTIONS: `-Duser.home=${sandbox.home}`,
+    JAVA_TOOL_OPTIONS: `-Duser.home=${sandbox.home}${startup}`,
     SPLICE_SHARE_DIR: sandbox.share,
     SPLICE_BIN_DIR: sandbox.bin,
   };

@@ -1,3 +1,4 @@
+import { readRegistryKinds, type Report } from "../src/lib/signin-registry.ts";
 import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -63,7 +64,9 @@ test("an early exit removes the private home without echoing child logs", async 
   expect(existsSync(dir)).toBe(false);
 });
 
-test("the sign-in command isolates both cases and never reports private startup output", async () => {
+test.each(["single", "pull_request"])("sign-in isolates both cases and keeps startup output private (%s)", async mode => {
+  const single = mode === "single";
+  const expected = single ? ["kimi-oauth"] : readRegistryKinds(join(import.meta.dir, "../../.."));
   const scratch = mkdtempSync(join(tmpdir(), "signin-startup-"));
   const jar = join(scratch, "candidate.jar");
   const log = join(scratch, "java.homes");
@@ -77,10 +80,10 @@ printf '%s\\n' "$HOME" >> "$0.homes"
 exit 7
 `, { mode: 0o755 });
     const check = Bun.spawn([process.execPath, join(import.meta.dir, "../index.ts"), "signin",
-      "--kind", "kimi-oauth", "--jar", jar, "--json", report], {
+      ...(single ? ["--kind", "kimi-oauth"] : []), "--jar", jar, "--json", report], {
       env: {
         HOME: scratch, PATH: `${scratch}:/usr/bin:/bin`, SCREEN_REVIEW_BROWSER: process.execPath,
-        SPLICE_CONTROL_PORT: "4001", CONTROL_PROXY_PORT: "4002", TEST_FOREIGN_KEY: "foreign",
+        GITHUB_EVENT_NAME: mode, SPLICE_CONTROL_PORT: "4001", CONTROL_PROXY_PORT: "4002", TEST_FOREIGN_KEY: "foreign",
       },
       stdout: "pipe", stderr: "pipe",
     });
@@ -89,7 +92,10 @@ exit 7
     ]);
     expect(code).toBe(1);
     const homes = readFileSync(log, "utf8").trim().split("\n");
-    expect(new Set(homes).size).toBe(2);
+    const result = JSON.parse(readFileSync(report, "utf8")) as Report;
+    expect(result.kinds.map(k => k.kind)).toEqual(expected);
+    expect(result.kinds.every(k => !k.ok)).toBe(true);
+    expect(new Set(homes).size).toBe(expected.length * 2);
     expect(homes.every(home => home !== scratch && !existsSync(home))).toBe(true);
     expect((stdout + stderr + readFileSync(report, "utf8")).includes("private-fixture-marker")).toBe(false);
   } finally {

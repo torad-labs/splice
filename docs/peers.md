@@ -71,7 +71,7 @@ same live local process. An incomplete, stale or reused-pid tuple is refused bef
 A name is 2 to 32 characters: a lowercase letter, then lowercase letters, digits or `-`. These names are
 reserved: `system`, `user`, `operator`, `human`, `assistant`, `claude`, `anthropic`, `splice` and `splice-console`.
 To reserve more, such as an inbox of your own that no peer should pose as, list them under `[daemon]` in `splice.toml`
-(`reserved_peer_names = ["inbox"]`) and restart splice. Each must itself be a peer name, or splice refuses to boot. A
+(`reserved_peer_names = ["inbox"]`) and restart splice. Each must itself be a peer name, or splice warns at startup. A
 name a running session or another peer already carries is refused. There is no cap on how many peers a user may register.
 
 Options:

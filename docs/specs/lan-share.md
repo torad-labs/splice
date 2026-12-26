@@ -161,7 +161,7 @@ session's start hook posts to the node's own daemon under the command's name, wh
 tree's own, so a bare `claudex -c` continues the newest `claudex` session in the folder, as a head here does.
 
 A node the first build left still has that build's relays: a head per command, on a provider it wrote
-with `forward_client_identity`, and a share token in keys.toml. Boot refuses with a finding at
+with `forward_client_identity`, and a share token in keys.toml. Boot leaves those heads off with a finding at
 `heads.<key>` for each, naming the fix, and `splice remote add` with the server's address replaces each
 relay under its own name, taking its provider and its share token out in the same add. The server removes
 the first build's `share/clients.json` and its lock when it starts.

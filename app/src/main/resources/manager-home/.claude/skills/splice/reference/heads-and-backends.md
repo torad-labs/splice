@@ -98,7 +98,7 @@ All three dialects send `"stream": true` and read server-sent events. The model 
 | A browser or device login | no, unless it is ChatGPT, Grok, Kimi or Muse | code: a new OAuth kind |
 | Claude Code's own Anthropic login, forwarded | yes | `auth = { kind = "client" }`, Anthropic upstream only |
 
-Which auth kind each dialect accepts. A pairing outside this table refuses boot.
+Which auth kind each dialect accepts. A pairing outside this table leaves that provider off.
 
 | auth.kind | dialects | other limit |
 |---|---|---|
@@ -311,7 +311,7 @@ features/turns/src/main/kotlin/splice/head/turn/TurnPreparation.kt (lines 234-24
    in the example file. Run again with the same `--name` and a new `--model`, it adds that model to the provider. The
    dialect is `openai-chat`, the base URL is on loopback, and any `env` name works.
 2. Row ids are spelled exactly as the runtime lists them. A row the runtime does not list, a window above what it
-   serves, or a model it says cannot call tools refuses boot while the runtime is up.
+   serves, or a model it says cannot call tools gives a warning while the runtime is up.
 3. Verify with section 5. Here `splice doctor --live` does call the runtime: one streamed tool call per row.
 
 Source: app/src/main/resources/splice.example.toml (lines 242-282); `docs/wiki/providers-and-accounts.md#local-models`.

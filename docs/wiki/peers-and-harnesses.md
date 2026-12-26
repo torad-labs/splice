@@ -280,7 +280,7 @@ splice peer revoke gary                            # stop it; add --purge to del
 
 ```toml
 [daemon]
-reserved_peer_names = ["inbox"]   # each must itself be a peer name, or boot refuses; read at the daemon's start
+reserved_peer_names = ["inbox"]   # invalid names are reported at startup; read at the daemon's start
 ```
 
 Register options: `--cwd DIR` (the working directory the registry record shows; default your home folder), `--send-to A,B,…` (who it may send to; default anyone), `--owner PID` (bind it to a running process so it ends with that process; a pid that names no running process exits 2), `--display-name NAME` and `--seat SEAT` (the readable label `list` shows and targets accept). Registration beneath a running `claude`, `codex` or `agy`, or a program named in `SPLICE_PEER_HARNESS_PROGRAMS` (comma-separated), binds to that ancestor automatically. Register is safe to run every time a program starts: a repeat answers the same peer and key (`200` instead of `201`), and a changed `--cwd` or `--send-to` restarts its helper.
@@ -483,7 +483,7 @@ auto_subscribe = true
 | `peer.deliver_cmd` | For `command`: an absolute executable, then its arguments |
 | `peer.webhook_url` | For `webhook`: an `http://` URL on `127.0.0.1`, `[::1]` or `localhost`, with no user info or fragment |
 
-An invalid table refuses boot, with every finding listed. A catalog entry routes no models, adds no console routing choice and registers no peer by itself. Which program runs each Desktop model family is chosen in Settings → **Desktop harnesses**; see [Choose a Desktop harness](claude-desktop.md#choose-a-desktop-harness).
+An invalid harness is off, with the reason listed. A catalog entry routes no models, adds no console routing choice and registers no peer by itself. Which program runs each Desktop model family is chosen in Settings → **Desktop harnesses**; see [Choose a Desktop harness](claude-desktop.md#choose-a-desktop-harness).
 
 ### Harness peers
 

@@ -414,7 +414,7 @@ retry_after_starting = 30
 
 - The source is read every `every_seconds`: a file's contents, a `GET` of `url`, or the standard output of
   `command`, run as its argv stands with no shell. A relative `file` is read beside `splice.toml`. A table that
-  names no source, or more than one, refuses boot beside every other finding; no table reads no signal.
+  names no source, or more than one, keeps the team listener off; no table reads no signal.
 - What the source says is one of two forms. Plain text is a single line: `up`, `starting`, `off`, or
   `off until <RFC3339>`, as in `off until 2026-11-24T17:00:00Z`. JSON names the same states with room for more:
   `{"state": "up" | "starting" | "off", "until": "<RFC3339>", "message": "<words for the refused turn>"}` where
@@ -469,7 +469,7 @@ single_url = ["solo"]          # providers on one base_url the probe asks too (#
   array), never on the text inside it: one output token can vanish into a reasoning model's thinking. Any other
   answer, or none within `timeout_seconds`, keeps it down, and the log line names the status and shape it saw.
 - `single_url` gives the probe to providers that are one server (#791). Each entry names an `openai-chat` provider
-  on one `base_url`; boot refuses an entry that names no provider, a provider that lists upstreams (the probe asks
+  on one `base_url`; the team listener stays off for an entry that names no provider, a provider that lists upstreams (the probe asks
   those already), another dialect, or the same provider twice. A named provider becomes a pool of that one server,
   listed in `GET /api/server/upstreams` under its provider's key, and is asked exactly what a pool member is asked,
   `kind` and `at_start` included (under the health probe that is `/health` beside its `base_url`, so name there only
@@ -587,7 +587,7 @@ Drafted checks for these exist and are committed with the P2 plan once P1 has la
 - **Path aliases (#791).** `[server.aliases]` maps one first path segment to a served command or `door`, as
   `"/v1" = "claude-team"`. The listener rewrites the decoded segments once, before any route reads them, so
   `/v1/chat/completions`, `/v1/models`, `/v1/messages` and `/v1/messages/count_tokens` are the command's own routes
-  with its key, caps, allowlist and minimum client. Boot refuses an alias that is not `/<segment>`, that is written
+  with its key, caps, allowlist and minimum client. The team listener stays off for an alias that is not `/<segment>`, that is written
   twice (`"/v1"` and `" /v1"`), that is `server`, `health`, `door`, a served command or the head key or command of a
   served head, or that stands for anything but `door` or a served head. A provider `[server] commands` serves with no
   head is served at the door alone, so an alias reaches it as `door`. The upgrade itself goes through
@@ -659,7 +659,7 @@ server_admin_only = true   # and only the people `[server] admins` names
   that throws is a 500 naming its exception's class and nothing it held; a path it has no answer for is a 404.
 - **Names.** A mode with `server_routes = true` may not be named `server`, `door` or `health`, nor a name
   `[server] commands` serves at (each entry, and the key and the command of every head an entry names by either):
-  boot and `splice check-config` refuse it at `modes.<name>.server_routes`, so a mode's name never reads as a path
+  splice leaves it off and reports the problem at `modes.<name>.server_routes`, so a mode's name never reads as a path
   the listener answers itself.
 
 A mode answers with `Mode.serve(request)`: its status, content type and body, or null for a path it does not have. Its

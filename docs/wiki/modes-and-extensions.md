@@ -164,7 +164,7 @@ A mode can answer HTTP requests in two places. Neither exists until a mode decla
 | What the mode is handed | `ModeRequest`: method, the request's path, its query (first value of each), its JSON body (or null), and the mode's store. A body that is not JSON is refused with 400 `{"error":"the body is not JSON"}` before the mode sees it | `ModRequest`: method, the path after `/server/mod/<name>` as decoded segments, the caller (`person`, `team`, `admin`, never their key), the headers `accept`, `content-type` and `user-agent` only, the query (minus any value that looks like a credential) and a body of at most 1 MiB read within 30 s |
 | What it answers | `ModeResponse(status, body)`: a status and a JSON body | `ModResponse(status, contentType, body)`, or null for a path it does not have (404 `mode <name> has no such path`) |
 | When the handler throws | 500 `{"error":"mode <name> failed: <exception class>"}` | 500 with the same words |
-| A clash | Two modes, or a mode and splice, claiming one method and path refuse boot, each finding naming the mode and the path (`GET /api/modes is splice's own`, `… is also mode <name>'s`) | A mode served here may not be named `server`, `door`, `health` or a name in `[server] commands`; such a `server_routes = true` is a finding |
+| A clash | Two modes, or a mode and splice, claiming one method and path leave the conflicting mode off, each finding naming the mode and the path (`GET /api/modes is splice's own`, `… is also mode <name>'s`) | A mode served here may not be named `server`, `door`, `health` or a name in `[server] commands`; such a `server_routes = true` is a finding |
 
 The team listener's own refusals (401 without a live key, 404 `no mode named '<name>' serves this server`, 403 for an admins-only mode) are on [Team server mode](team-server-mode.md#mode-routes). The full shapes are in [`docs/specs/server-mode.md`](../specs/server-mode.md#mode-routes).
 
@@ -762,9 +762,9 @@ If splice can no longer match a completed script to the conversation (the record
 
 | Extension | Where a broken one shows | Where it keeps things |
 | --- | --- | --- |
-| A built-in or JAR mode | Boot refuses with every finding listed at once, named `mode <name>` or `mods.jar[<n>]`; `splice check-config` lists the same. A handler that throws answers `mode <name> failed: <exception class>` to the model or the route's caller | `~/.splice/state/modes/<mode>/<session>.json`, the `ModeStore`, one file per session; a URL JAR at `~/.splice/state/mod-<sha256>.jar` |
+| A built-in or JAR mode | Splice leaves the affected mode or JAR off and reports why at startup and in `splice check-config`. A handler that throws answers `mode <name> failed: <exception class>` to the model or the route's caller | `~/.splice/state/modes/<mode>/<session>.json`, the `ModeStore`, one file per session; a URL JAR at `~/.splice/state/mod-<sha256>.jar` |
 | A mode's hook | A failure in splice's log (`mode <name>'s <moment> hook <why>; the turn goes on`), or the turn refused in the client when `on_failure = "closed"` | Whatever a session-start hook placed, in the thread's record under `~/.splice/state/heads/<head>/capabilities/` |
-| A capability | A failure in splice's log with the session's id; a refusal or a closed failure in the client; a bad declaration refuses boot | The same thread records |
+| A capability | A failure in splice's log with the session's id; a refusal or a closed failure in the client; a bad declaration leaves the capability off | The same thread records |
 | A TypeScript mod | `splice mod list` (state, why, last handler error, dropped events, notices) and its own log, `~/.splice/logs/mods/<name>.log` | Its copy, hashes, store and run records under `~/.splice/state/mods/` |
 
 Every file and its permissions are listed on [Disk and privacy](disk-and-privacy.md#where-a-mods-files-live). The daemon's own logs are described in [Architecture and troubleshooting](architecture-and-troubleshooting.md#logs-and-records).

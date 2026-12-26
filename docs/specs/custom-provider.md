@@ -9,7 +9,7 @@ handful of keys this spec documents. A team that publishes its own table as a fi
 
 Each key below lives on an existing `[providers.<key>]` table (the `dialect`, `base_url` and `auth` it already
 takes), or on `[[providers.<key>.models]]`, or on its own `[door.commands.<name>]`. A value splice cannot act on is a
-finding, listed with every other boot finding, never a silent decode (repo CLAUDE.md, "Boot fails closed").
+finding, listed with every other boot finding, never a silent decode. A broken provider stays off.
 
 - `[providers.<key>].auth = { kind = "command", credential_command = "<shell command>", login_command = "<shell
   command>" }`. A fourth auth kind, beside `api-key` and the registered OAuth ones: no file and no OAuth flow splice
@@ -25,7 +25,7 @@ finding, listed with every other boot finding, never a silent decode (repo CLAUD
 - `[providers.<key>].ca_file = "<path>"`: a PEM bundle of one or more certificate authorities this provider's server
   is signed by, trusted on top of Java's own roots and the OS trust store. `~` expands; a relative path resolves
   against splice.toml's own folder. A file that is missing, unreadable or holds no PEM certificate is a finding
-  naming `providers.<key>.ca_file`, never a boot refusal — the shared roots still work meanwhile. This is for a
+  naming `providers.<key>.ca_file`, and keeps this provider off even if shared roots work. This is for a
   provider reached through a company's TLS-inspecting proxy, whose certificate is signed by a root nothing but the
   company's own machines know.
 - `[providers.<key>].error_messages = "whole" | "filtered"` (absent = `"filtered"`, today's rule: a provider's error

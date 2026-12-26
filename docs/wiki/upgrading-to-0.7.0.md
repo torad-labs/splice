@@ -150,7 +150,7 @@ Boot still refuses a provider `context_window` of zero or less, a provider that 
 
 ### When the daemon refuses your configuration
 
-Boot fails closed. A finding (an unknown key, a bad value, a `[modes.<name>]` table that names no mode) stops the daemon from starting, and every finding is listed at once, never one per attempt. A warning, such as the head-held values above, never stops it. Nothing ever boots past a finding and nothing fixes one silently.
+**This describes 0.7.x.** From 0.8.0, [a part can be off while the rest runs](configuration-reference.md). In 0.7.x boot fails closed. A finding (an unknown key, a bad value, a `[modes.<name>]` table that names no mode) stops the daemon from starting, and every finding is listed at once, never one per attempt. A warning, such as the head-held values above, never stops it. Nothing ever boots past a finding and nothing fixes one silently.
 
 | Who reads your file | What a finding does |
 | --- | --- |

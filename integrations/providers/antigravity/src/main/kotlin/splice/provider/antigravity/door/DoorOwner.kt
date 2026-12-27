@@ -39,7 +39,6 @@ internal class DoorOwner(private val root: Path?, private val io: CoroutineDispa
                 owners.remove(path, done)
                 done.complete(Unit)
             }
-            Unit
         }
         var acquired = false
         try {

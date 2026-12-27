@@ -1,6 +1,8 @@
 package splice.provider.antigravity.door
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -69,6 +71,29 @@ class AntigravityDoorEngineTest {
             assertEquals(DoorAgyTurnResult.Completed(false, false, 10, 5), res2)
             assertEquals(listOf("thinking-2"), sink2.thinking)
             assertEquals(listOf("reply-2"), sink2.text)
+        }
+    }
+
+    @Test
+    fun `an extending user message interrupts active generation and continues on the same process`() = runBlocking {
+        val script = writeFakeAgy(multiTurnAgyScript())
+        val started = CompletableDeferred<Unit>()
+        val first = RecordingSink(started)
+        val history = listOf("user" to "hold-until-interrupted")
+        AntigravityDoorEngine(
+            this,
+            Dispatchers.IO,
+            LogSink {},
+            agy = listOf(script.toString()),
+            resumeDir = tempDir.resolve("resume"),
+        ).use { engine ->
+            val active = async { engine.serve(chatRequest(history), "gem-4-neon", first) }
+            started.await()
+            val next = RecordingSink()
+            val result = engine.serve(chatRequest(history + ("user" to "change course")), "gem-4-neon", next)
+            assertTrue(active.await() is DoorAgyTurnResult.Failed)
+            assertTrue(result is DoorAgyTurnResult.Completed, result.toString())
+            assertEquals(listOf("reply-2"), next.text)
         }
     }
 
@@ -473,6 +498,12 @@ class AntigravityDoorEngineTest {
             prompt_count=${'$'}((prompt_count + 1))
             id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
             echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-1\",\"update\":{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\"thinking-${'$'}prompt_count\"}}}}"
+            if [[ "${'$'}line" == *"hold-until-interrupted"* && "${'$'}prompt_count" == 1 ]]; then
+              read -r command
+              [[ "${'$'}command" == *'"method":"session/cancel"'* ]] || exit 1
+              echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"cancelled\"}}"
+              continue
+            fi
             echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"reply-${'$'}prompt_count\"}}}}"
             echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":10,\"outputTokens\":5}}}"
           fi
@@ -528,13 +559,14 @@ class AntigravityDoorEngineTest {
         return file
     }
 
-    private class RecordingSink : DoorAgySink {
+    private class RecordingSink(private val started: CompletableDeferred<Unit>? = null) : DoorAgySink {
         val thinking = mutableListOf<String>()
         val text = mutableListOf<String>()
         val tools = mutableListOf<Triple<String, String, String>>()
 
         override suspend fun onThinking(text: String) {
             thinking += text
+            started?.complete(Unit)
         }
 
         override suspend fun onText(text: String) {

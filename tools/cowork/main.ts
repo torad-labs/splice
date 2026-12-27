@@ -255,7 +255,7 @@ async function lock(path: string): Promise<() => void> {
   return () => void holder.stdin.end();
 }
 
-const FEATURES = ["act", "links", "long", "clipboard", "mid-turn", "bridge-now", "link"];
+const FEATURES = ["act", "links", "long", "clipboard", "mid-turn", "bridge-now", "link", "act-now"];
 
 function resolveDesktopChat(config: string, target: string) {
   const candidates = [
@@ -279,7 +279,7 @@ async function main() {
   const [action, target, ...options] = Bun.argv.slice(2);
   if (action === "features") return console.log(JSON.stringify({ features: FEATURES }));
   const id = options.find(o => /^--id=[\w.-]{1,96}$/.test(o))?.slice(5);
-  if (!target || !id || !["wake", "bridge", "act"].includes(action!) || options.some(o => o !== "--replace-clipboard" && !(o === "--now" && action === "bridge") && !o.startsWith("--id="))) {
+  if (!target || !id || !["wake", "bridge", "act"].includes(action!) || options.some(o => o !== "--replace-clipboard" && !(o === "--now" && action !== "wake") && !o.startsWith("--id="))) {
     throw Error("Usage: splice-cowork wake|bridge|act <session> --id=unique-id [--replace-clipboard] [--now], or splice-cowork features. Bridge and act read signed JSON on stdin.");
   }
   const config = process.env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config");
@@ -327,9 +327,9 @@ async function main() {
     from = statSync(chat.audit).size;
   }
   const shared = { at, act, log: { path: chat.audit, from } };
-  // The person sent this one and waits for it: a pause between keystrokes is enough. Other sessions' mail waits longer.
-  // `--now`: that person said not to wait at all.
-  const pause = options.includes("--now") ? "now" : action === "wake" ? "0" : "2000";
+  // What the person sent goes in while they use the computer, and waits only for what it would answer or lose. `--now`:
+  // they said not to wait for that either. Other sessions' mail waits until nobody uses it.
+  const pause = options.includes("--now") ? "now" : action === "wake" ? "wake" : "own";
   let idleSince = 0;
   /** Runs one step in the window, and says how it ended. */
   const ui = (step: string, words = text): "done" | "here" | "edited" | "interrupted" | "gone" | "not shown" | "waits" | "draft" => {
@@ -346,7 +346,7 @@ async function main() {
     if (!ended) throw Error("Desktop could not complete the " + step + " step.");
     return ended;
   };
-  const interruptedBy = () => says("Desktop activity or a prompt interrupted submission");
+  const interruptedBy = () => says(action === "wake" ? "Desktop activity or a prompt interrupted submission" : "Something in Desktop interrupted it, and it goes in again");
 
   /** Pastes the words, piece by piece. */
   async function type(clipboard: Lent, words = text) {

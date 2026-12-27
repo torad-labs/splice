@@ -30,13 +30,15 @@ Only signed Torad Code replies can submit free text.
 Desktop opens the chat, records a user turn and may incur model usage.
 When Claude is in front or the foreground is unknown (including GNOME
 Wayland), a wake waits for one minute without input. On X11 with another
-application visibly active, it waits five seconds. A signed request is the
-person's own and goes in after two seconds without input. The command leaves drafts alone,
-checks for prompts and new input before Send, and uses Desktop's Back action
-afterwards if it switched chats and you haven't taken over. Desktop controls
-whether the previous scroll position is preserved. A message can go in while
-Claude responds; Desktop queues it. It waits while the chat asks something,
-since words sent then would be the answer.
+application visibly active, it waits five seconds, and it leaves drafts alone.
+A signed request is the person's own and never waits for that: it goes in while
+they use the computer. Only while they type in Desktop itself does it wait, until
+a second without a key there. A text draft is cut out, and pasted back after
+Send. It is kept in `<receipt>.draft` until it is back. The command checks for
+prompts before Send, and uses Desktop's Back action afterwards if it switched
+chats. Desktop controls whether the previous scroll position is preserved. A
+message can go in while Claude responds; Desktop queues it. It waits while the
+chat asks something, since words sent then would be the answer.
 
 Any text goes in: links, code, one word of thousands of characters. Long text goes
 in piece by piece, each checked as it lands, because Desktop turns a longer paste
@@ -53,8 +55,9 @@ it until you copy something else, and gives it back also when the command is
 killed. X11 puts back plain text only: save rich content first or use
 `--replace-clipboard` to discard it. Clipboard managers can retain a copy.
 
-Read newline-delimited JSON on stdout. While Desktop is in use, has an open
-dialog or contains a draft, the running command holds the request and reports
+Read newline-delimited JSON on stdout. While something holds a request back, as
+a question in the chat, a draft with a file, a dialog in front of a press or, for
+a wake, somebody at the computer, the running command keeps it and reports
 `waiting` with a reason. Leave it running to send when clear. Keep the signed
 payload on the bridge until confirmed. A `submitted` message has appeared in
 the original chat audit; `delivered` requires the matching turn-start event.
@@ -101,14 +104,12 @@ answers. Anything that hands Desktop a link should run this script (feature
 
 ## Send now
 
-`splice-cowork bridge <target> --id=<id> --now` (feature `bridge-now`) goes in at
-once: it waits for no pause in typing, open dialog, half-given answer or prompt.
+`--now` on `bridge` (feature `bridge-now`) or `act` (feature `act-now`) goes in at
+once: it waits for no open dialog, half-given answer or prompt.
 Words sent while a question is open are its answer; the waiting reason says so.
-A text draft is cut out, and pasted back after Send. It is kept in
-`<receipt>.draft` until it is back. A draft with a file still waits, since the
-file would go with the words, and one the person is typing right now waits for a
-second without a key. With the ID of a request that still waits, it goes
-in that one's place, once.
+A draft with a file still waits, since the file would go with the words, and one
+the person is typing right now waits for a second without a key. With the ID of a
+request that still waits, it goes in that one's place, once.
 
 ## Signed Torad Code replies
 

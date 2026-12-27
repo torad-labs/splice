@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Fixed
+- **What a person sends to a Cowork chat from Torad Code no longer waits for an idle computer.** It goes in while they
+  use it, and keeps a draft of theirs. It gives way only while they type in Desktop itself. `--now` works for answers
+  and Stop too, and an answer pressed while a turn runs is confirmed.
 - **`splice desktop on` works with an Antigravity-only account.** It refused with "no provider is in the door"
   while `splice desktop` listed the Gemini models. It now takes a Gemini model as Desktop's starting model too.
 - **A managed Desktop file that only turns features on no longer blocks `splice desktop on`,** such as one holding

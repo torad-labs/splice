@@ -11,6 +11,8 @@ const [pid, session, action, id, since, pause] = ARGV;
 // `log`: the file and offset its later rows are read from. `at`: the address, where it isn't the chat's own.
 const given = readInput();
 const { text = "", act, log, at = "app://localhost/cowork/" + session } = given;
+/** The person's own words or press: it goes in while they use the computer, over a draft of theirs. */
+const own = pause !== "wake";
 /** The person said to send it whatever stands there. */
 const atOnce = pause === "now";
 const DRAFT = 16, INTERRUPTED = 75, HERE = 10, EDITED = 11, OVER = 13, NOT_SHOWN = 14, WAITS = 15;
@@ -102,7 +104,10 @@ function caretAtEnd(entry) {
 const menuItem = (app, name) => find(app, node => node.get_role() === A.Role.MENU_ITEM && showing(node) && nameOf(node).split(" ")[0] === name);
 
 const input = () => idleMillis() <= Date.now() - Number(since);
-const activity = () => !atOnce && input();
+const activity = () => !own && input();
+
+/** A dialog holds back other sessions' mail, and a press, since what is pressed can't be reached behind one. */
+const dialogHolds = app => atOnce || (own && !act) ? "" : dialogs(app);
 
 // The whole application, not just the page: a native permission sheet can be a sibling window of the chat.
 function dialogs(node) {
@@ -125,7 +130,7 @@ const askedHere = app => inPage(app, node => isPermission(node) || isField(node)
 /** What stands in the way of words in this chat. Words sent while it asks something would answer it. */
 function inTheWay(app) {
   if (atOnce) return "";
-  const reason = dialogs(app);
+  const reason = dialogHolds(app);
   if (reason) return reason;
   const asked = askedHere(app);
   if (!asked.length || (act?.kind === "reply" && !asked.some(isPermission))) return "";
@@ -147,8 +152,7 @@ function idleMillis() {
 }
 
 function threshold(app) {
-  if (atOnce) return 0;
-  if (Number(pause)) return Number(pause);
+  if (own) return 0;
   // Mutter exposes the seat idle time, not a reliable foreground window.
   if (GLib.getenv("WAYLAND_DISPLAY")) return 60000;
   const active = node => children(node).some(n => n.get_role() === A.Role.FRAME && state(n, A.StateType.ACTIVE));
@@ -276,7 +280,7 @@ function openThread(app) {
 
 let steady = { key: "", from: 0 };
 function press(app) {
-  const reason = dialogs(app);
+  const reason = dialogHolds(app);
   if (reason) { outcome = picked.size ? 1 : INTERRUPTED; return true; }
   const node = nextPress(app);
   if (node === undefined) { openThread(app); return false; }
@@ -323,9 +327,30 @@ function hold(reason) {
 
 const hasFile = app => inPage(app, node => isButton(node) && node.get_attributes().class?.includes("cds-attachment-corner")).length > 0;
 
-/** Whether he types in this very box now: a key between two steps would take the place of his own draft. */
-const typesHere = (app, entry) => state(entry, A.StateType.FOCUSED) && idleMillis() < 1000 &&
-  children(app).some(node => node.get_role() === A.Role.FRAME && state(node, A.StateType.ACTIVE));
+/** What stands in the box that has Desktop's own focus, whatever chat it is in. */
+function focusedText(node) {
+  if (node.get_role_name() === "entry" && state(node, A.StateType.FOCUSED)) return lines(node).join("\n");
+  for (const child of children(node)) {
+    const found = focusedText(child);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+/**
+ * Whether he types in Desktop now: his next keys would go into the chat that opens, or take the place of his draft. Read
+ * from the box itself, for half a second while keys are pressed: on Wayland Desktop's window reads as active behind
+ * another one too.
+ */
+let typed;
+function typesThere(app) {
+  if (idleMillis() >= 1000) return "no";
+  const text = focusedText(app), now = Date.now();
+  typed ??= { text, since: now, changed: 0 };
+  if (text !== typed.text) Object.assign(typed, { text, changed: now });
+  later(250);
+  if (now - typed.changed < 1000) return "yes";
+  return now - typed.since < 500 ? "look again" : "no";
+}
 
 /** Takes his draft out to the clipboard. A key of his that got in between is undone, and the draft left where it is. */
 let cutting = "Select";
@@ -373,7 +398,7 @@ function withdraw(app) {
   if (undo === "menu") {
     const items = menuItem(app, "Undo");
     if (items.length !== 1) return false;
-    if (!isHere(documentUri(editor.entry)) || (!atOnce && idleMillis() <= Date.now() - opened)) { outcome = EDITED; return true; }
+    if (!isHere(documentUri(editor.entry)) || (!own && idleMillis() <= Date.now() - opened)) { outcome = EDITED; return true; }
     click(items[0]);
     undo = now;
     later(400);
@@ -403,7 +428,12 @@ function check() {
       });
       return hold("Desktop is in use");
     }
-    const reason = atOnce ? "" : dialogs(app);
+    if (own && !atOnce) {
+      const types = typesThere(app);
+      if (types === "yes") return hold("The person is typing in Desktop");
+      if (types === "look again") return false;
+    }
+    const reason = dialogHolds(app);
     if (reason) return hold(reason);
     if (!children(app).some(frame => children(frame).length)) return false;
     const pages = [];
@@ -423,8 +453,10 @@ function check() {
   if (editor && action === "ready" && (!isEmpty(editor.entry) || (editor.send && enabled(editor.send)))) {
     // A file can't be taken out and put back, and it would go with the words.
     if (hasFile(app)) return hold("This chat has a draft with a file");
-    if (!atOnce) return hold("This chat has a draft");
-    if (typesHere(app, editor.entry)) return hold("The person is typing in this chat");
+    if (!own) return hold("This chat has a draft");
+    const types = typesThere(app);
+    if (types === "yes") return hold("The person is typing in this chat");
+    if (types === "look again") return false;
     outcome = DRAFT;
     return true;
   }
@@ -437,7 +469,11 @@ function schedule() {
   scheduled = true;
   GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
     scheduled = false;
-    try { if (check()) loop.quit(); } catch (err) { failure = err; loop.quit(); }
+    try { if (check()) loop.quit(); } catch (err) {
+      // The page went on to another while it was read.
+      if (/accessible\/\d+ does not exist/.test(err.message)) later(100);
+      else { failure = err; loop.quit(); }
+    }
     return GLib.SOURCE_REMOVE;
   });
 }

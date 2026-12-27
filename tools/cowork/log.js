@@ -64,9 +64,13 @@ export function over(act, rows) {
   return rows.some(row => row.type === "result" || (row.subtype === "permission_response" && row.uuid === act.request));
 }
 
+/** Desktop's own words for the press of a card's option. While a turn runs, it logs them without the card's id. */
+const chose = (row, label) => row.type === "user" && !row.isReplay && typeof row.message?.content === "string" &&
+  row.message.content.startsWith(`Chose "${label.replace(/\s*\(recommended\)\s*$/i, "")}`);
+
 /** Whether these later rows show that Desktop took it. */
 export function took(act, rows) {
   if (act.kind === "stop") return over(act, rows);
-  if (act.kind === "card") return rows.some(row => JSON.stringify(row).includes("The user answered your decision card " + act.card));
+  if (act.kind === "card") return rows.some(row => chose(row, act.options[act.option]) || JSON.stringify(row).includes("The user answered your decision card " + act.card));
   return rows.some(row => row.subtype === "permission_response" && row.uuid === act.request);
 }

@@ -60,7 +60,7 @@ describe("a change to the hook runs its tests on a stub gradle, never the real o
   /** The test files the pre-push gateTests leg runs for a push that changes [changed]. */
   const selected = (changed: readonly string[]): string[] => {
     if (gateTests === undefined) throw new Error("the ladder has no gateTests row");
-    return (narrowBunTest(repoRoot, gateTests, changed)?.command ?? []).slice(2);
+    return (narrowBunTest(repoRoot, gateTests, changed)?.command ?? []).slice(2).filter((arg) => !arg.startsWith("--"));
   };
   /** A scratch repository reaches the repository's real gradle only through a link to its wrapper. */
   const runsRealGradle = (file: string): boolean => /join\(repoRoot, ["']gradlew["']\)/.test(readFileSync(join(repoRoot, file), "utf8"));

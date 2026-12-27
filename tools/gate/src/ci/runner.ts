@@ -65,10 +65,14 @@ const planRead = (): CandidatePlan => {
   return plan;
 };
 
-/** Compiles every module's main and fixture classes once, for the build cache each worker of the run reads. Until
- *  Dec 26, 2026 all 27 workers of a pull request compiled the same 52 modules, 2.5 to 4 minutes each. */
-export const compileClasses = (): Promise<number> =>
-  gradle(["-I", "tools/gate/ci.init.gradle", "classes", "testFixturesClasses"], { SPLICE_CI_CLASSES: "1" });
+/** Compiles every module's main and fixture classes once, and with [tests] its tests, for the build cache each worker of
+ *  the run reads. Until Dec 26, 2026 all 27 workers of a pull request compiled the same 52 modules, 2.5 to 4 minutes each. */
+export const compileClasses = (tests: boolean): Promise<number> =>
+  gradle(["-I", "tools/gate/ci.init.gradle", "classes", "testFixturesClasses", ...(tests ? ["testClasses"] : [])], { SPLICE_CI_CLASSES: "1" });
+
+/** A worker that runs a module's Kotlin tests, so it waits for the tests' classes: the JVM workers, and the packaged
+ *  worker for :app:codeModePackagedTest. */
+export const runsKotlinTests = (worker: string): boolean => worker.startsWith("jvm-") || worker === "packaged";
 
 export async function prepare(base?: string): Promise<number> {
   const main = base === undefined;
@@ -117,7 +121,8 @@ export async function prepare(base?: string): Promise<number> {
     browser: cases?.some(c => c.isolation === "browser") ?? false,
   }));
   const macos = macMatrix(platformLanes(changed).macos, active);
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `macos=${JSON.stringify(macos)}\nmatrix=${JSON.stringify({ include })}\n`);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `macos=${JSON.stringify(macos)}\nmatrix=${JSON.stringify({ include: include.filter(({ worker }) => !runsKotlinTests(worker)) })}\n` +
+    `tests=${JSON.stringify({ include: include.filter(({ worker }) => runsKotlinTests(worker)) })}\n`);
   console.log(JSON.stringify({ workers: active.map((worker) => worker.id), selectedTasks: graph.length, obligations: plan.obligations.length }));
   if (staged) {
     const supported = new Set<string>(Object.values(hostJar));

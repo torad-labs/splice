@@ -182,7 +182,7 @@ internal class DoorAgySession(
                 prompt = prompt,
                 bridge = bridge,
                 sink = sink,
-                tools = PromptTools(pages, journal),
+                tools = PromptTools(pages, journal, opener.throttle),
                 steer = steer,
                 state = state,
             )
@@ -326,6 +326,7 @@ private class DoorSessionOpener(
     private val resume: DoorResume,
     private val keyring: AgyKeyring?,
 ) {
+    val throttle = DoorThrottle(log)
     val pages = DoorLongMessage(initialTools.mapTo(HashSet()) { it.name })
     private var append = false
 
@@ -380,7 +381,9 @@ private class DoorSessionOpener(
         val prefix = if (snap.heard.isEmpty()) ask.transcript.openingPrefix else null
         val content = ask.latestUserContent ?: JsonPrimitive("")
         if (snap.closed) return null
+        throttle.recovered()
         resume.started()
+        throttle.begin()
         return agy.prompt(content, prefix)
     }
 
@@ -392,7 +395,7 @@ private class DoorSessionOpener(
         val connection = try {
             child.owner.start {
                 AcpConnection(
-                    child.command,
+                    throttle.command(child.command, folder),
                     folder,
                     folder.resolve("agy.err").toFile(),
                     child.scope,

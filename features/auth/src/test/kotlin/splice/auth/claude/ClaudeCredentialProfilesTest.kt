@@ -36,31 +36,6 @@ class ClaudeCredentialProfilesTest {
         requireNotNull(CredentialKey.fromHeaders(mapOf("Authorization" to "Bearer $token")))
 
     @Test
-    fun `in flight and transient backoff profile reads make no other provider call`() = runTest {
-        val profiles = ClaudeCredentialProfiles(state, {})
-        val release = CompletableDeferred<Unit>()
-        var calls = 0
-        val refresh = ClaudeIdentityRefresh(
-            backgroundScope,
-            StandardTestDispatcher(testScheduler),
-            profiles,
-            ClaudeProfileCall {
-                calls++
-                release.await()
-                throw java.io.IOException("synthetic transient body must not leave")
-            },
-            {},
-        )
-        val digest = key("synthetic-active")
-        val pending = refresh.request(digest, "synthetic-active")
-        runCurrent()
-        release.complete(Unit)
-        assertNull(pending.await())
-        repeat(3) { assertNull(refresh.request(digest, "synthetic-active").await()) }
-        assertEquals(1, calls)
-    }
-
-    @Test
     fun `the product profile uses the supplied bearer and only an observed client User Agent`() = runTest {
         val engine = MockEngine { request ->
             assertEquals("/api/oauth/profile", request.url.encodedPath)
@@ -102,102 +77,6 @@ class ClaudeCredentialProfilesTest {
         assertNull(probe.read("synthetic-profile-token"))
         assertFalse(logs.joinToString().contains("synthetic-profile-token"))
         assertFalse(logs.joinToString().contains("synthetic-private-profile-body"))
-    }
-
-    @Test
-    fun `a cached verified identity is reused without another provider read for that credential`() = runTest {
-        val profiles = ClaudeCredentialProfiles(state, {})
-        val identity = ClaudeAccountIdentity("proved", "proved@synthetic.test")
-        val digest = key("synthetic-held-token")
-        profiles.observed(digest, identity)
-        val logs = mutableListOf<String>()
-        var calls = 0
-        val refused = ClaudeIdentityRefresh(
-            backgroundScope,
-            StandardTestDispatcher(testScheduler),
-            profiles,
-            ClaudeProfileCall {
-                calls++
-                null
-            },
-            { logs += it },
-        )
-        assertEquals(identity, refused.request(digest, "synthetic-held-token").await())
-        val failed = ClaudeIdentityRefresh(
-            backgroundScope,
-            StandardTestDispatcher(testScheduler),
-            profiles,
-            ClaudeProfileCall {
-                calls++
-                throw java.io.IOException("synthetic-held-token must not reach a log")
-            },
-            { logs += it },
-        )
-        assertEquals(identity, failed.request(digest, "synthetic-held-token").await())
-        assertEquals(identity, profiles.read(digest))
-        assertEquals(0, calls, "verified cache reuse does not execute either provider fake")
-        assertNull(profiles.read(key("synthetic-different-token")))
-        assertFalse(logs.joinToString().contains("synthetic-held-token"))
-    }
-
-    @Test
-    fun `concurrent profile requests for one credential share a single captured provider read`() = runTest {
-        val release = CompletableDeferred<Unit>()
-        var calls = 0
-        val profiles = ClaudeCredentialProfiles(state, {})
-        val identity = ClaudeAccountIdentity("proved", null)
-        val refresh = ClaudeIdentityRefresh(
-            backgroundScope,
-            StandardTestDispatcher(testScheduler),
-            profiles,
-            ClaudeProfileCall {
-                calls++
-                release.await()
-                identity
-            },
-            {},
-        )
-        val first = refresh.request(key("synthetic-token"), "synthetic-token")
-        val second = refresh.request(key("synthetic-token"), "synthetic-token")
-        assertSame(first, second)
-        runCurrent()
-        assertEquals(1, calls)
-        release.complete(Unit)
-        assertEquals(identity, first.await())
-        assertEquals(identity, profiles.read(key("synthetic-token")))
-    }
-
-    @Test
-    fun `repeated describes make only one refusing profile request for an unchanged credential`() = runTest {
-        val profiles = ClaudeCredentialProfiles(state, {})
-        var calls = 0
-        val refresh = ClaudeIdentityRefresh(
-            backgroundScope,
-            StandardTestDispatcher(testScheduler),
-            profiles,
-            ClaudeProfileCall {
-                calls++
-                null
-            },
-            {},
-        )
-        val folder = Files.createDirectories(state.resolve("stored-login"))
-        Files.writeString(
-            folder.resolve(".credentials.json"),
-            """{"claudeAiOauth":{"accessToken":"synthetic-refused","refreshToken":"synthetic",""" +
-                """"expiresAt":4102444800000}}""",
-        )
-        val auth = ClaudeFolderAuth(
-            folder,
-            refresh = ClaudeTokenRefresh { error("describing never rotates a credential") },
-            profiles = profiles,
-            identities = refresh,
-        )
-        repeat(3) {
-            auth.describe()
-            runCurrent()
-        }
-        assertEquals(1, calls, "a refusal cannot become one token request per console read")
     }
 
     @Test

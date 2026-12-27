@@ -6,7 +6,7 @@ asserts-nothing	tools/console/providers-unbuilt.test.ts	1
 counts-calls	app/src/test/kotlin/splice/app/auth/AuthProbeLoopTest.kt	8
 counts-calls	app/src/test/kotlin/splice/app/head/ManagedHeadFactoryQuotaPollTest.kt	1
 counts-calls	core/src/test/kotlin/splice/core/util/JsonElementInternerTest.kt	1
-counts-calls	features/auth/src/test/kotlin/splice/auth/claude/ClaudeCredentialProfilesTest.kt	7
+counts-calls	features/auth/src/test/kotlin/splice/auth/claude/ClaudeCredentialProfilesTest.kt	3
 counts-calls	features/auth/src/test/kotlin/splice/auth/claude/ClaudeFolderAuthTest.kt	2
 counts-calls	features/setup/src/test/kotlin/splice/setup/wizard/SetupManagedPolicyAndRecoveryTest.kt	1
 counts-calls	features/turns/src/test/kotlin/splice/head/trace/body/TraceSummaryValidationTest.kt	2

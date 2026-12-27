@@ -9,6 +9,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.JsonScalars
+import splice.core.util.JsonWire
 import splice.provider.antigravity.AgyPromptBudget
 import java.util.UUID
 
@@ -23,11 +24,13 @@ internal data class DoorAgyAsk(
     val conversationKey: String,
     val trailingToolResults: List<BridgedToolResult>,
     val latestUserContent: JsonElement?,
-) {
-    val toolNames: List<String> get() = tools.map { it.name }
-}
+)
 
 internal object DoorAgyRequestParser {
+    private val attribution = Regex(
+        """^x-anthropic-billing-header: cc_version=[^;\s]+; cc_entrypoint=[^;\s]+;""" +
+            """(?: [a-z_]+=[^;\s]+;)*[ \t]*(?:\r?\n|$)""",
+    )
     private val digests = DoorDigests()
     private val toolResults = DoorToolResults()
     private val budget = AgyPromptBudget()
@@ -61,6 +64,7 @@ internal object DoorAgyRequestParser {
                     compaction = turn.compaction,
                 ),
                 systemOnlyPrefix = handoff.systemPrefix(systemPrompt),
+                fullHistory = handoff.history(earlier),
                 said = listOf(digests.of(listOf(systemPrompt.orEmpty()))) + messages.map(digests::message),
             ),
             conversationKey = conversationKey,
@@ -69,11 +73,15 @@ internal object DoorAgyRequestParser {
         )
     }
 
+    // Exclude Claude Code's request attribution from both the instructions and their continuity digest.
+    private fun instructions(text: String): String = text.trim().replaceFirst(attribution, "").trim()
+
     private fun parseSystemPrompt(raw: JsonElement?): String? = when (raw) {
-        is JsonPrimitive -> JsonScalars.str(raw)?.trim()?.takeIf { it.isNotEmpty() }
+        is JsonPrimitive -> JsonScalars.str(raw)?.let(::instructions)?.takeIf { it.isNotEmpty() }
         is JsonArray -> raw.mapNotNull { item ->
             val obj = item as? JsonObject ?: return@mapNotNull null
-            if (JsonScalars.str(obj, ASK_TYPE) == ASK_TEXT) JsonScalars.str(obj, ASK_TEXT)?.trim() else null
+            if (JsonScalars.str(obj, ASK_TYPE) != ASK_TEXT) return@mapNotNull null
+            JsonScalars.str(obj, ASK_TEXT)?.let(::instructions)
         }.filter { it.isNotEmpty() }.joinToString("\n\n").takeIf { it.isNotEmpty() }
         null, is JsonObject -> null
     }
@@ -93,7 +101,16 @@ internal object DoorAgyRequestParser {
         val name = JsonScalars.str(obj, ASK_NAME)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
         val schema = obj["input_schema"] as? JsonObject ?: return@mapNotNull null
         val description = JsonScalars.str(obj, "description").orEmpty()
-        AnthropicToolDef(name, description, schema, local = name in localTools)
+        AnthropicToolDef(name, description, orderedObject(schema), local = name in localTools)
+    }.sortedBy { it.name }
+
+    private fun orderedObject(schema: JsonObject): JsonObject =
+        JsonObject(schema.toSortedMap().mapValues { ordered(it.value) })
+
+    private fun ordered(element: JsonElement): JsonElement = when (element) {
+        is JsonObject -> orderedObject(element)
+        is JsonArray -> JsonArray(element.map(::ordered))
+        is JsonPrimitive -> element
     }
 
     private fun parseEffort(request: JsonObject): String? {
@@ -187,7 +204,7 @@ internal object DoorAgyRequestParser {
             BLOCK_TOOL_USE -> formatToolUse(block)
             BLOCK_TOOL_RESULT -> {
                 val text = toolResults.text(block[ASK_CONTENT])
-                text.takeIf { it.isNotEmpty() }?.let { "[Tool result: ${budget.sliceChars(it, MAX_RESULT_CHARS)}]" }
+                text.takeIf { it.isNotEmpty() }?.let { "[Tool result: $it]" }
             }
             BLOCK_IMAGE -> "[image]"
             BLOCK_DOCUMENT -> formatHistoricalDocument(block)
@@ -197,7 +214,8 @@ internal object DoorAgyRequestParser {
 
     private fun formatToolUse(block: JsonObject): String? {
         val name = JsonScalars.str(block, ASK_NAME)?.takeIf { it.isNotEmpty() } ?: return null
-        return budget.toolCallLine(name, block["input"] as? JsonObject)
+        val input = (block["input"] as? JsonObject)?.let(JsonWire::string) ?: "{}"
+        return "[Tool $name: $input]"
     }
 
     private fun formatHistoricalDocument(block: JsonObject): String {
@@ -206,7 +224,7 @@ internal object DoorAgyRequestParser {
         if (JsonScalars.str(source, ASK_TYPE) == ASK_TEXT) {
             val data = JsonScalars.str(source, "data")?.trim().orEmpty()
             val prefix = title?.let { "Document $it: " } ?: "Document: "
-            return if (data.isEmpty()) "[$prefix(empty)]" else "[$prefix${budget.sliceChars(data, MAX_RESULT_CHARS)}]"
+            return if (data.isEmpty()) "[$prefix(empty)]" else "[$prefix$data]"
         }
         return title?.let { "[document: $it]" } ?: "[document]"
     }
@@ -233,9 +251,6 @@ private const val BLOCK_TOOL_USE = "tool_use"
 private const val BLOCK_TOOL_RESULT = "tool_result"
 private const val BLOCK_IMAGE = "image"
 private const val BLOCK_DOCUMENT = "document"
-
-// why: caps replayed historical tool_result snippets when re-seeding a fresh agy session after eviction.
-private const val MAX_RESULT_CHARS = 2_000
 
 // why: Anthropic thinking budget_tokens thresholds mapping Desktop's thinking picker to agy effort levels.
 private const val LOW_BUDGET_MAX = 4_096L

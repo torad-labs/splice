@@ -56,7 +56,7 @@ internal class AgyMcpAndSwitchTest {
             control("st-2", """{"subtype":"mcp_status"}""")
             after = answer("st-2").obj("response").array("mcpServers")
         }
-        assertEquals(parseArray("[$FILES_ACP,$DOCS_ACP]"), rig.asked("session/new").single()["mcpServers"])
+        assertEquals(parseArray("[$DOCS_ACP,$FILES_ACP]"), rig.asked("session/new").single()["mcpServers"])
         assertEquals(listOf("pending", "pending"), before.map { it.jsonObject.str("status") })
         assertEquals(listOf("connected", "pending"), after.map { it.jsonObject.str("status") })
         val card = seen.lines.filter { it.str("type") == "assistant" }

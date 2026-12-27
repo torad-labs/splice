@@ -10,6 +10,7 @@ package splice.app.provider
 import io.ktor.server.application.ApplicationCall
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import splice.core.config.UserHome
@@ -33,6 +34,7 @@ import splice.provider.antigravity.door.AgyChatFolder
 import splice.provider.antigravity.door.AntigravityDoorEngine
 import splice.storage.config.ConfigService
 import splice.storage.io.FileStateRecords
+import splice.upstream.LifecycleScope
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessWaiter
@@ -59,6 +61,19 @@ internal class AntigravityJoin(
     private val modes: DirectModes? = null,
 ) : ServingProviders {
     private val stateLock = Any()
+    private var readers: LifecycleScope? = null
+    private val home get() = UserHome.dir(config.statePaths.envReader)
+
+    fun retire(): Int = doorEngine?.retire() ?: 0
+
+    suspend fun finish(withinMs: Long) {
+        try {
+            doorEngine?.drain(withinMs)
+        } finally {
+            close()
+        }
+    }
+
     private val saved by lazy {
         FileStateRecords(
             config.statePaths.stateDir.resolve("antigravity-acp-roster.json"),
@@ -93,6 +108,7 @@ internal class AntigravityJoin(
             doorEngine.also { doorEngine = null }
         }
         engine?.close()
+        readers?.cancel()
     }
 
     /** Keep the picker available while the session bus or keyring is coming up. */
@@ -130,7 +146,7 @@ internal class AntigravityJoin(
     }
 
     private suspend fun read(scope: CoroutineScope): AgyRead.Offered? {
-        val read = AgyModels(log, scope, ProcessDispatchers().io(), command).read()
+        val read = AgyModels(log, scope, ProcessDispatchers().io(), command, home).read()
         val reason = when (read) {
             is AgyRead.Offered -> return read
             is AgyRead.Absent -> read.reason
@@ -157,7 +173,14 @@ internal class AntigravityJoin(
             live?.let(::keep)
             val previous = joined?.catalog
             if (previous?.models == catalog.models && previous.pinnedModel == catalog.pinnedModel) return false
-            val engine = doorEngine ?: AntigravityDoorEngine(scope, ProcessDispatchers().io(), log, chatCommand())
+            val engine = doorEngine ?: AntigravityDoorEngine(
+                readers ?: LifecycleScope(scope.coroutineContext).also { readers = it },
+                ProcessDispatchers().io(),
+                log,
+                chatCommand(),
+                resumeDir = config.statePaths.stateDir.resolve("agy-chat-resume"),
+                home = home,
+            )
                 .also { doorEngine = it }
             joined = AntigravityProvider(catalog, config, engine, policies, modes)
             if (live != null) log("[antigravity] served: ${catalog.models.size} models from agy\n")

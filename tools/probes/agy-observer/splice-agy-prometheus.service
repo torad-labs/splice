@@ -1,0 +1,17 @@
+[Unit]
+Description=Local Prometheus for agy cache diagnostics
+After=splice-agy-observer.service
+Wants=splice-agy-observer.service
+
+[Service]
+ExecStart=/usr/bin/prometheus --config.file=%h/.local/share/splice-agy-observer/prometheus.yml --storage.tsdb.path=%h/.local/state/splice-agy-observer/prometheus --storage.tsdb.retention.time=14d --storage.tsdb.retention.size=256MB --web.listen-address=127.0.0.1:19096
+Restart=on-failure
+RestartSec=15s
+Nice=10
+MemoryMax=384M
+CPUQuota=50%
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

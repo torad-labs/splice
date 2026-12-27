@@ -33,11 +33,9 @@ Two distinct paths run unmodified `agy`, and both uphold the same core boundary:
   - **Code-tab ACP translator (`splice desktop acp`):** Desktop's Code-tab system prompt is **never** sent. The only
     text splice appends to `agy`'s system prompt (via ACP `_meta.antigravity.systemPrompt.append` on `session/new` only,
     never `session/resume`) is the bounded local skill index (see "Local skills").
-  - **Desktop Chat HTTP Door (`AntigravityDoorEngine` / `DoorAgyRequest.kt`):** passes `append = null` to `AgyOpener`
-    (nothing is appended via `_meta.antigravity.systemPrompt.append`). Instead, on a fresh or recovered ACP session
-    (one that has completed no turn yet), `DoorAgyRequestParser.buildOpeningPrefix` prepends Desktop Chat's top-level `system`
-    prompt / Project instructions (`SYSTEM_PREFIX = "System instructions:\n"`) and prior conversation history
-    (`HISTORY_PREFIX = "Conversation so far:\n\n"`) to the opening `session/prompt` user message. All built-in `agy`
+  - **Desktop Chat HTTP Door (`AntigravityDoorEngine` / `DoorAgyRequest.kt`):** uses the advertised system prompt
+    append capability only on `session/new`. History and user text stay outside that field, and a resumed session
+    receives no second copy. Older agy versions get the original opening prefix. All built-in `agy`
     shell/filesystem permissions are denied by `DoorToolPermission`; only one-time (`allow_once`) calls to registered
     Desktop Chat tools (`mcp_chat_<tool>`) on the session's virtual loopback MCP bridge are allowed.
 - **The translator names itself** in `clientInfo` as `splice` (or `seatd` in the `seatd` bridge), never as `zed`.
@@ -175,27 +173,24 @@ to `/door/v1/messages` and `/door/v1/messages/count_tokens` over HTTP using Desk
 - **Gating (`DesktopDoor.desktopOnlyRoute`):** both messages and token counts require a Desktop caller, including
   on the share listener. Desktop project Chat and Code can send `claude-cli/`, `x-app: cli` and tools such as
   `Bash`, `Read` and `Edit`. Those are not credentials. Team Server Mode never routes desktop-only providers.
-- **Session pool and prompt handling (`AntigravityDoorEngine`, `DoorAgySession`, `DoorAgyRequestParser`):** keeps a
-  bounded pool (default 8 sessions, 10-minute idle TTL) of unmodified `agy acp` processes, each in an empty scratch
-  directory (`AgyFolders().make()`). `AgyOpener` receives `append = null` (nothing appended to `agy`'s system prompt via
-  `_meta.antigravity.systemPrompt.append`). On the opening prompt of a fresh or evicted ACP session
-  (one that has completed no turn yet), `DoorAgyRequestParser.buildOpeningPrefix` prepends Desktop Chat's `system` prompt /
-  Project instructions (`System instructions:\n...`) and any earlier conversation turns (`Conversation so far:\n\n...`)
-  to the user prompt text. A session is reused only when the request repeats exactly what it already heard and answered
-  (system prompt, every message and agy's own answer, compared by digest in `DoorAgyTranscript`) plus one new message,
-  and only while its agy process still runs; any other request gets a fresh session with the full opening prefix. A
-  model agy does not offer fails the turn, and so does a signed-out agy, each with its reason.
-- **Prompt size and compaction:** agy clips a single wrapped user request at 192,000 UTF-8 bytes,
-  independently of the model's 1,048,576-token context window. Before opening SSE, measure the ACP text
-  blocks and separators (`AgyPromptBudget`) with the same session reservation used for delivery. Count
-  history only on a fresh session, and never treat an MCP mailbox resume as a new prompt. When the
-  text won't fit, return the client's HTTP 400 compaction signal instead of sending a partial request.
-  An oversized summary request gets the shorter-retry signal (`about N tokens > M`), and a message that
-  is too long by itself gets the refusal that starts no compaction. The one exception is a chat that was
-  just compacted (`DoorOpeningHandoff`): Claude Code keeps recent messages after its summary and does not
-  compact again for the same message, so the oldest kept messages are left out of agy's opening prompt,
-  between the summary and the newest ones, with a note that says so. The client's own conversation and the
-  advertised window are never changed.
+- **Session pool and prompt handling (`AntigravityDoorEngine`, `DoorAgySession`, `DoorAgyRequestParser`):** keeps
+  unmodified `agy acp` processes in empty scratch directories. The default pool target is eight sessions with
+  a ten-minute idle timeout. A process waiting for a Desktop tool result keeps its mailbox and is exempt from
+  idle eviction. Another chat may temporarily borrow its slot. Only after the child exits can a completed
+  conversation publish its private native session ID for another owner.
+  Its lookup digest covers the conversation, tools, instructions and full transcript including agy's answer.
+  Only one process can claim a record. If resume fails, the new session receives the history, including
+  complete historical text results and tool arguments. No system instructions are appended on resume.
+- **Prompt size and compaction**. agy clips a wrapped user request at 192,000 UTF-8 bytes.
+  Before opening SSE, measure text blocks and separators with the session reserved. With the current ACP
+  capabilities, instructions go through `systemPrompt.append` on a fresh session. Oversized text is available
+  in order through a message-scoped, read-only tool on the authenticated bridge. No files or shell access
+  are granted. When the required capabilities are unavailable, preserve the client's compaction signals.
+  With MCP paging the entire history is available even without system append. Without either capability,
+  legacy chats immediately after compaction may omit middle messages with an explicit note.
+- **Restart**. The ACP reader jobs are independent of the roster probes. The old daemon retires idle
+  owners first, then drains active HTTP responses within its normal handover deadline before closing agy.
+  A paused tool exchange has no active HTTP response and can require a fresh handoff.
 - **A message sent while agy works:** it arrives beside the tool results agy waits on, and goes to agy with
   the last of them. Opening a fresh session for it would drop agy's work and replay the whole chat.
 - **Strict tool isolation (`DoorToolPermission` + `DoorToolBridge`):** denies every built-in `agy` shell/filesystem

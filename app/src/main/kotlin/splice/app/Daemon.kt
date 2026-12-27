@@ -636,6 +636,7 @@ public class Daemon internal constructor(
         controlPlane.modLaunches.stop()
         controlPlane.modTracking.stop()
         controlPlane.modRunner.leave(controlPlane.modSessions.confirmations)
+        val chats = antigravity.retire()
         closeBackground(HANDOVER_RECORDS_MS)
         // #525 (2026-11-13): the lock is freed when this returns, and the next daemon boots from there. No line said
         // how long this daemon still held it: the stretch from the heads' hand-over to the next daemon's first line
@@ -644,7 +645,7 @@ public class Daemon internal constructor(
         val closedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - handedOver)
         log("[daemon] retire: background work closed ${closedMs}ms after the heads; the lock is freed next\n")
         retired = true
-        kept
+        kept + chats
     }
 
     /** Finish retained replies (heads, providers and any adopted team server listener) before closing the old control
@@ -653,6 +654,7 @@ public class Daemon internal constructor(
         val routes = heads.values.map { it.head } + providers.running()
         supervisorScope {
             val serverFinish = launch { server.finish(withinMs) }
+            launch { antigravity.finish(withinMs) }
             headShutdown.finishHeads(routes, withinMs, log) { controlPlane.ownership.close() }
             serverFinish.join()
         }
@@ -694,6 +696,7 @@ public class Daemon internal constructor(
 
             // A daemon that handed over closed these then, before the next daemon opened its own.
             if (!retired) closeBackground(Long.MAX_VALUE)
+            antigravity.close()
             stopped = true
         }
     }
@@ -721,7 +724,6 @@ public class Daemon internal constructor(
         headProbes.stop()
         managedHeadFactory.closeEvidenceLoads()
         controlPlane.cancelProbes()
-        antigravity.close()
         performance.close(recordsMs)
         topologyWindows.close()
     }

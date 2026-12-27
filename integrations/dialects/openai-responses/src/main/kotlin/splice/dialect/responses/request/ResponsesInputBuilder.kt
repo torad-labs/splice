@@ -99,12 +99,9 @@ internal class ResponsesInputBuilder(
 
     private fun appendToolResult(sink: JsonArrayBuilder, block: ToolResultBlock) {
         tools.appendToolResult(sink, block)
-        // A source tool search loads its referenced schema only after this result. Lite's
-        // outer executor owns its nested catalog, so it must not receive a direct function.
-        if (!lite) {
-            block.content.filterIsInstance<UnknownBlock>().forEach { loaded ->
-                tools.appendLoadedTool(sink, loaded)
-            }
+        // Nested tools stay in the executor's catalog. Desktop apps need a direct declaration even on lite.
+        block.content.filterIsInstance<UnknownBlock>().forEach { loaded ->
+            tools.appendLoadedTool(sink, loaded, lite)
         }
     }
 

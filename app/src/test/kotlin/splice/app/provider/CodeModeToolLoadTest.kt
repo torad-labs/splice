@@ -28,6 +28,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.codemode.bridge.clientscripts.ClientScriptRequest
 import splice.codemode.bridge.clientscripts.ClientScriptResult
 import splice.core.util.JsonScalars
+import splice.dialect.responses.ResponsesFunctionNamespace
 import splice.dialect.responses.tools.ToolDeferralPolicy
 import splice.head.scripted.ClientAnswer
 import splice.head.scripted.ScriptedHeads
@@ -86,6 +87,37 @@ class CodeModeToolLoadTest {
             assertTrue(HELD_BACK in session.nextScriptTools())
         }
     }
+
+    @Test
+    fun `a widget found in a script gets its own Desktop call with the drawing intact`(@TempDir tmp: Path) =
+        runBlocking {
+            withScriptedHeads(tmp) {
+                val name = "mcp__visual__show_widget"
+                val initial = "mcp__visualize__show_widget"
+                val session = LoadSession.start(this, tmp, search(SEARCH, "select:$name"), also = listOf(initial))
+                val load = session.searched(ClientScriptResult("find", loaded = listOf(name)))
+                assertEquals(SEARCH, load.name)
+                assertEquals("select:$name", JsonScalars.str(load.input, "query"))
+                session.talk.loaded(load.id, tool(name, "widget_code"))
+                val drawn = session.draw(name)
+                val declared = session.lastRead().any {
+                    JsonScalars.str(it, "type") == "additional_tools" && name in it.toString() &&
+                        "widget_code" in it.toString()
+                }
+                assertTrue(declared, "GPT received the widget schema")
+                assertFalse(TOOL_NOTE in session.lastRead().toString())
+                val first = session.openings().single().getValue("tools").jsonArray
+                val offered = ResponsesFunctionNamespace().members(first).map { JsonScalars.str(it.jsonObject, "name") }
+                assertTrue(initial in offered, "the initial widget stays beside scripts in a large catalog")
+                assertFalse(name in offered, "the deferred widget leaves the original manual unchanged")
+                assertEquals(name, drawn.name)
+                assertEquals("<svg/>", JsonScalars.str(drawn.input, "widget_code"))
+                session.talk.result(drawn.id, "Drawn")
+                session.answer()
+                session.assertPaired()
+                assertFalse(name in session.nextScriptTools())
+            }
+        }
 
     @Test
     fun `a ranked search asks the client too, whatever the tools GPT was given match`(@TempDir tmp: Path) =
@@ -442,6 +474,8 @@ private class LoadSession(
     val sizes = mutableListOf<Int>()
 
     suspend fun script(source: String = "search"): ClientAnswer = rig.turn(talk, gpt.exec(source))
+
+    suspend fun draw(name: String): AskedTool = call(rig.turn(talk, gpt.call(name, """{"widget_code":"<svg/>"}""")))
 
     /** GPT writes two scripts in one answer. */
     suspend fun twoScripts(): List<AskedTool> = calls(rig.turn(talk, gpt.execTwice("search")))

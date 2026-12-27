@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -143,6 +144,23 @@ class DoorAgyConcurrencyTest {
 
     @Test
     fun `close racing session open fails cleanly without hanging or leaking process`() = runBlocking {
+        val initializing = TestGate()
+        val child = tempDir.resolve("cancel-open.pid")
+        try {
+            val blocked = DoorTestFixtures.blockedOpenScript(initializing.port, child)
+            val agy = listOf(DoorTestFixtures.writeScript(tempDir, blocked).toString())
+            AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = agy).use { engine ->
+                val request = async(Dispatchers.IO) {
+                    engine.serve(DoorTestFixtures.chatRequest("opening"), "gem-4-neon", RecordingSink())
+                }
+                withTimeout(WAIT_MS) { initializing.reached("in-open").await() }
+                request.cancelAndJoin()
+                DoorTestFixtures.assertProcessExited(child)
+            }
+        } finally {
+            initializing.close()
+        }
+
         val gate = TestGate()
         val pidFile = tempDir.resolve("close-open.pid")
         try {
@@ -252,7 +270,7 @@ class DoorAgyConcurrencyTest {
     }
 
     @Test
-    fun `replacing active session retires it without interrupting active turn`() = runBlocking {
+    fun `a second request for the same conversation starts only after its owner finishes`() = runBlocking {
         val gate = TestGate()
         val starts = tempDir.resolve("replace-starts.log")
         try {
@@ -270,8 +288,9 @@ class DoorAgyConcurrencyTest {
                     val req = DoorTestFixtures.toolRequest(beta, "same-chat")
                     engine.serve(req, "gem-4-neon", RecordingSink(), sessionHint = "s1")
                 }
-                withTimeout(WAIT_MS) { gate.reached("entered-2").await() }
+                assertFalse(gate.reached("entered-2").isCompleted)
                 gate.release()
+                withTimeout(WAIT_MS) { gate.reached("entered-2").await() }
 
                 val done = DoorAgyTurnResult.Completed(false, false, 10, 5)
                 assertEquals(done, withTimeout(WAIT_MS) { first.await() })

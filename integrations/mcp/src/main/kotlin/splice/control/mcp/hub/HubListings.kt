@@ -40,8 +40,14 @@ internal class HubListings(private val dir: Path, private val log: LogSink) {
     @Synchronized
     fun keep(digest: String, initialize: JsonObject, tools: JsonObject?) {
         val before = read(digest)
-        val sameServer = (before[INITIALIZE] as? JsonObject)?.get(SERVER_INFO) == initialize[SERVER_INFO]
-        val keptTools = tools ?: (before[HUB_LISTING_TOOLS] as? JsonObject)?.takeIf { sameServer }
+        val previous = before[INITIALIZE] as? JsonObject
+        val sameServer = initialize[SERVER_INFO] is JsonObject &&
+            previous?.get(SERVER_INFO) == initialize[SERVER_INFO] &&
+            previous?.get("capabilities") == initialize["capabilities"]
+        val complete = (before[HUB_LISTING_TOOLS] as? JsonObject)
+            ?.takeIf { sameServer && McpCatalogSnapshots.complete(it) }
+        // A partial refresh cannot retract the last complete description. A complete empty list does.
+        val keptTools = tools?.takeIf(McpCatalogSnapshots::complete) ?: complete ?: tools
         val body = buildJsonObject {
             put(INITIALIZE, initialize)
             keptTools?.let { put(HUB_LISTING_TOOLS, it) }

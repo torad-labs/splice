@@ -134,6 +134,25 @@ class McpToolSurfaceTest : McpHostFixture() {
     }
 
     @Test
+    fun `a compact client receives its session id only in the handshake`() = testApplication {
+        boot()
+        val routes = McpRoutes(host)
+        application {
+            routing { post("/compact/{name}") { routes.compactPost(call) } }
+        }
+        val path = "/compact/$CHILD"
+        val header = "Mcp-Session-Id"
+        val init = client.post(path) { setBody(MCP_HOST_INIT) }
+        val session = checkNotNull(init.headers[header])
+        val listing = client.post(path) {
+            header(header, session)
+            setBody(MCP_HOST_LIST)
+        }
+        assertEquals(null, listing.headers[header])
+        assertTrue(ECHO in listing.bodyAsText())
+    }
+
+    @Test
     fun `in-process listings and calls use the launch headers and never the MCP transport id`() = testApplication {
         boot(inProcess = InProcessMcp { _, _, _ -> local })
         val lookup = McpPolicyLookup { session, owner, head ->

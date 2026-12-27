@@ -34,6 +34,7 @@
 //     with defer_loading:true and lets Meta load it within the same response.
 package splice.dialect.responses.tools
 
+import splice.core.client.desktopAppTools
 import splice.core.wire.AnthropicRequest
 import splice.core.wire.ToolDefinition
 import splice.core.wire.ToolUseBlock
@@ -156,6 +157,8 @@ internal class ToolPartitioner(private val quirks: ResponsesQuirks) {
         chosenName: String?,
     ): Boolean = when {
         !deferrable(t, policy) -> false
+        // A drawing already offered by Desktop cannot move into the nested search when the catalog grows.
+        policy.mode == ToolSearchMode.CLIENT && t.name in desktopAppTools -> false
         t.name in policy.eager -> false
         else -> t.name != chosenName
     }

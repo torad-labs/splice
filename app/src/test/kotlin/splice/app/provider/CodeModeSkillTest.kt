@@ -36,6 +36,13 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 private const val SKILL = "Skill"
+private val DRAWINGS = listOf(
+    "mcp__visual__show_widget",
+    "mcp__visualize__show_widget",
+    "mcp__visual__html_render",
+    "mcp__tableapp__render_table",
+    "mcp__templateapp__show_note",
+)
 private const val FILE = "synthetic file contents"
 
 /** A skill Claude Code runs in an agent of its own, whose answer is the call's result. */
@@ -69,11 +76,21 @@ class CodeModeSkillTest {
     }
 
     @Test
-    fun `GPT is offered the skill tool beside its scripts, which do not have it`(
+    fun `GPT calls skills and Desktop drawing tools directly alongside its scripts`(
         @TempDir tmp: Path,
     ) = onEveryPath(tmp) { session ->
-        session.play(session.gpt.exec("cell:c1 read"), session.gpt.answer("synthetic answer"))
-        assertEquals(listOf("exec", "wait", SKILL), session.offered().map { JsonScalars.str(it, "name") })
+        val gpt = session.gpt
+        session.play(
+            gpt.exec("cell:c1 read"),
+            gpt.call(DRAWINGS[0], """{"widget_code":"<svg/>"}"""),
+            gpt.call(DRAWINGS[1], """{"widget_code":"<div/>"}"""),
+            gpt.answer("synthetic answer"),
+        )
+        assertEquals(DRAWINGS.take(2), session.drawings.map { it.name })
+        assertEquals(listOf("<svg/>", "<div/>"), session.drawings.map { JsonScalars.str(it.input, "widget_code") })
+        val offered = session.offered().map { JsonScalars.str(it, "name") }
+        assertEquals(listOf("exec", "wait", SKILL), offered.filterNot { it in DRAWINGS })
+        assertEquals(DRAWINGS.toSet(), offered.filter { it in DRAWINGS }.toSet())
         assertFalse(SKILL in JsonScalars.str(session.offered().first(), "description").orEmpty())
         assertEquals(setOf("Read"), session.runtime.tools)
     }
@@ -102,6 +119,8 @@ private class SkillSession(
     private val talk: CodeModeConversation,
     private val path: String,
 ) {
+    val drawings = mutableListOf<AskedTool>()
+
     /** GPT gives [answers] in turn, and the client answers each call they make. */
     suspend fun play(vararg answers: GptAnswer) {
         var left = answers.asList()
@@ -114,6 +133,7 @@ private class SkillSession(
     }
 
     private suspend fun answer(asked: AskedTool) {
+        if (asked.name in DRAWINGS) drawings += asked
         val skill = JsonScalars.str(asked.input, "skill")
         when {
             asked.name == SCRIPT_TOOL -> talk.result(asked.id, ran(asked))
@@ -156,7 +176,7 @@ private class SkillSession(
             val ledger = BackendLedger(heads, gpt)
             val runtime = WatchedRuntime()
             val rig = CodeModeRig.start(heads, tmp, ledger, CodeModeRigHead(webSocket, runtime = { runtime }))
-            val names = listOf("Read", SKILL) + listOf(SCRIPT_TOOL).filter { scriptTool }
+            val names = listOf("Read", SKILL) + DRAWINGS + listOf(SCRIPT_TOOL).filter { scriptTool }
             val talk = CodeModeConversation("synthetic-skills", "Run the drill.", JsonArray(names.map(::declared)))
             return SkillSession(rig, ledger, gpt, runtime, talk, "webSocket=$webSocket scriptTool=$scriptTool")
         }

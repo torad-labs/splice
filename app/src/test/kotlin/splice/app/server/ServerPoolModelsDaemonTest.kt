@@ -49,6 +49,10 @@ internal class ServerPoolModelsDaemonTest {
 
                 server.writeUpstreams(members(empty))
                 awaitRows(server, emptyList())
+                // The old members leave the list before the new one's own list is read, and until then a lookup is a 503.
+                withTimeout(10_000) {
+                    while (server.openAiModels("vendor/a").statusCode() == 503) delay(50.milliseconds)
+                }
                 assertEquals(404, server.openAiModels("vendor/a").statusCode())
                 assertEquals(404, server.turn(CHAT_PATH, model = "vendor/a").statusCode())
             } finally {

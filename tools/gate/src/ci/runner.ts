@@ -13,12 +13,12 @@ import { ciSelection } from "../lib/ci-selection.ts";
 import { CONSOLE_JVM, hasConsoleJvm } from "../lib/console-assets.ts";
 import { layout } from "../lib/repo.ts";
 import { runUnderSlot } from "../lib/slot.ts";
-import { files, hash, json, safePath, save } from "./files.ts";
+import { dropOldest, files, hash, json, safePath, save } from "./files.ts";
 import { JVM_SHARDS, PR_JVM_SHARDS, partitionGraph, joinReceipts, verifyReceipts, type Plan, type Receipt, type TaskNode } from "./plan.ts";
 
 interface CandidatePlan extends Plan { candidate: string; digest: string; main: boolean; graph: TaskNode[]; consoleJvm: boolean; }
-interface FileRecord { path: string; hash: string; }
-interface WorkerReceipt extends Receipt { files: FileRecord[]; products?: FileRecord[]; }
+export interface FileRecord { path: string; hash: string; }
+export interface WorkerReceipt extends Receipt { files: FileRecord[]; products?: FileRecord[]; }
 const PRODUCTS = ["app/build/libs/app-all.jar", "app/src/main/dist/bin/splice-launch", "integrations/mcp-hub/build/bin/linuxX64/holderReleaseExecutable/splice-mcp-holder.kexe", "integrations/mcp-hub/build/bin/linuxX64/frontReleaseExecutable/splice-mcp-front.kexe"];
 // What `release verify` reads beyond the built jar: the installer, the launcher, the release workflow and the release
 // tooling. A pull request that changes one of them runs the rehearsal, as every push to main does. Until Nov 13, 2026 it
@@ -38,10 +38,10 @@ const sha = () => {
 // C1-only startup cuts JDK 21's code cache to 48 MiB. Keep its normal 240 MiB reservation
 // for a cold PR graph, which compiles the build plugins and needs room for method adapters.
 const PLAN_JVM = "-Xmx1536m -XX:MaxMetaspaceSize=512m -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=240m";
-// The PR dry run builds the plugins. Workers get only that plan-local cache, never cached checks.
+// The PR dry run builds the plugins and the classes job compiles the commit. Workers get only that output, never cached checks.
 const gradle = (args: string[], env: Record<string,string> = {}) => runUnderSlot({
   layout: layout(), label: "ci-partition",
-  args: [process.env.GITHUB_EVENT_NAME === "pull_request" ? "--build-cache" : "--no-build-cache", "--no-configuration-cache", "--console=plain", "--continue",
+  args: [process.env.GITHUB_EVENT_NAME === "pull_request" || env.SPLICE_CI_CLASSES ? "--build-cache" : "--no-build-cache", "--no-configuration-cache", "--console=plain", "--continue",
     ...(env.SPLICE_CI_GRAPH && process.env.GITHUB_EVENT_NAME === "pull_request"
       ? ["-Dorg.gradle.jvmargs=" + PLAN_JVM,
          "-Pkotlin.daemon.jvmargs=" + PLAN_JVM] : []), ...args],
@@ -65,6 +65,20 @@ const planRead = (): CandidatePlan => {
   return plan;
 };
 
+// One whole compile with its tests is 53 MB (Dec 27, 2026). A pull request's next push adds what it recompiles.
+const KEPT_CLASSES = 200 * 1024 * 1024;
+/** Compiles every module's main and fixture classes once, and with [tests] its tests, for the build cache each worker of
+ *  the run reads. Until Dec 26, 2026 all 27 workers of a pull request compiled the same 52 modules, 2.5 to 4 minutes each. */
+export const compileClasses = (tests: boolean): Promise<number> => {
+  dropOldest(join(root(), ".ci", "plugins"), KEPT_CLASSES);
+  return gradle(["-I", "tools/gate/ci.init.gradle", "classes", "testFixturesClasses", ...(tests ? ["testClasses"] : [])], { SPLICE_CI_CLASSES: "1" });
+};
+
+
+/** A worker that runs a module's Kotlin tests, so it waits for the tests' classes: the JVM workers, and the packaged
+ *  worker for :app:codeModePackagedTest. */
+export const runsKotlinTests = (worker: string): boolean => worker.startsWith("jvm-") || worker === "packaged";
+
 export async function prepare(base?: string): Promise<number> {
   const main = base === undefined;
   const changed = base === undefined ? undefined : pathsSince(root(), base);
@@ -82,8 +96,11 @@ export async function prepare(base?: string): Promise<number> {
   const external = main ? ["build-logic:test", "build-logic:detekt", "build-logic:ktlintCheck"] : tasks.filter((task) => task.startsWith("build-logic:"));
   const consoleJvm = hasConsoleJvm(tasks);
   const plan = partitionGraph(graph, scope?.direct.map((leg) => leg.task) ?? [], main ? JVM_SHARDS : PR_JVM_SHARDS, consoleJvm ? new Set([":app:test"]) : undefined, main);
+  const staged = stagedAssets();
+  // A release runs its journeys on the one accepted package. Main ran them in one line until Dec 26, 2026, and that
+  // worker ended last in 30 of 31 runs, at 29 minutes, with every other worker done by minute 20.
+  if (!staged) splitJourneys(plan);
   if (!main) {
-    splitJourneys(plan);
     // Direct legs have no Gradle prerequisites. In run 51905145678 they added
     // another 75 seconds after the source worker finished its last Gradle task.
     const source = plan.workers.find(w => w.id === "source")!;
@@ -91,7 +108,6 @@ export async function prepare(base?: string): Promise<number> {
   }
   plan.workers.find((worker) => worker.id === "source")!.tasks.push(...external);
   if (changed === undefined || changed.some(rehearsalInput)) plan.workers.push({ id: "rehearsal", tasks: [], direct: [] });
-  const staged = stagedAssets();
   const attempt = randomUUID();
   const body = { ...plan, candidate: sha(), main, graph, consoleJvm, staged, attempt };
   const bound = { ...body, digest: hash(JSON.stringify(body)) };
@@ -110,7 +126,8 @@ export async function prepare(base?: string): Promise<number> {
     browser: cases?.some(c => c.isolation === "browser") ?? false,
   }));
   const macos = macMatrix(platformLanes(changed).macos, active);
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `macos=${JSON.stringify(macos)}\nmatrix=${JSON.stringify({ include })}\n`);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `macos=${JSON.stringify(macos)}\nmatrix=${JSON.stringify({ include: include.filter(({ worker }) => !runsKotlinTests(worker)) })}\n` +
+    `tests=${JSON.stringify({ include: include.filter(({ worker }) => runsKotlinTests(worker)) })}\n`);
   console.log(JSON.stringify({ workers: active.map((worker) => worker.id), selectedTasks: graph.length, obligations: plan.obligations.length }));
   if (staged) {
     const supported = new Set<string>(Object.values(hostJar));
@@ -242,6 +259,20 @@ export async function execute(id: string): Promise<number> {
   }
 }
 
+/** Every Linux worker that ran a journey built its own jar from the one commit. The journeys prove a package only when
+ *  those jars are the same bytes, and on main the bytes that are kept. */
+export function sameJar(receipts: readonly WorkerReceipt[], kept?: readonly FileRecord[]): void {
+  const ran = receipts.filter(({ worker, results }) => worker.startsWith("packaged") && results?.length);
+  const product = (path: string) => kept?.find((item) => item.path === path)?.hash;
+  const jar = kept ? product(PRODUCTS[0]!) : ran[0]?.artifacts?.jar;
+  const launcher = kept ? product(SHIM_RELATIVE) : ran[0]?.artifacts?.launcher;
+  for (const { worker, artifacts } of ran) {
+    if (!artifacts || artifacts.jar !== jar || artifacts.launcher !== launcher) {
+      throw new Error(`Packaged cases of ${worker} did not run on ${kept ? "the retained products" : "the same package as the others"}`);
+    }
+  }
+}
+
 export async function collect(directory: string): Promise<number> {
   const plan = planRead();
   const read = (from: string) => files(from).filter((file) => file.endsWith("/receipt.json")).map((path) => ({ path, receipt: json(path) as WorkerReceipt }));
@@ -249,14 +280,10 @@ export async function collect(directory: string): Promise<number> {
   const paths = joined.map(({ path }) => path);
   const receipts = joined.map(({ receipt }) => receipt);
   verifyReceipts(plan, receipts, sha(), plan.digest);
+  const kept = receipts.find(({ worker }) => worker === "packaged")?.products ?? [];
+  if (!plan.staged) sameJar(receipts, plan.main ? kept : undefined);
   for (const receipt of receipts) {
     if (receipt.results?.length) console.log(JSON.stringify({ worker: receipt.worker, buildFingerprint: receipt.buildFingerprint, results: receipt.results }));
-    if (receipt.worker === "packaged" && plan.main && !plan.staged) {
-      const product = (path: string) => receipt.products?.find(p => p.path === path)?.hash;
-      if (product(PRODUCTS[0]!) !== receipt.artifacts?.jar || product(SHIM_RELATIVE) !== receipt.artifacts?.launcher) {
-        throw new Error("Packaged cases did not run on the retained products");
-      }
-    }
   }
   const copied = new Map<string,string>(), productPaths = new Set<string>();
   for (let i=0;i<paths.length;i++) {

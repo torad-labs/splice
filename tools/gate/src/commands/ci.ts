@@ -1,15 +1,16 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { calibrate } from "../ci/calibrate.ts";
-import { collect, execute, prepare } from "../ci/runner.ts";
+import { collect, compileClasses, execute, prepare } from "../ci/runner.ts";
 import { pullRequestBase } from "../ci/pr-base.ts";
 import { layout } from "../lib/repo.ts";
-export const usage = "ci plan [base] | plan-pr <head-sha> | worker <id> | collect <receipts> | calibrate <artifacts>    candidate-bound parallel CI";
+export const usage = "ci plan [base] | plan-pr <head-sha> | classes | test-classes | worker <id> | collect <receipts> | calibrate <artifacts>    candidate-bound parallel CI";
 export async function ci(argv: string[]): Promise<number> {
   try {
     const [verb, value] = argv;
     if (verb === "plan-pr" && value && argv.length === 2) return await prepare(pullRequestBase(layout().repoRoot, value));
     if (verb === "plan") return await prepare(value);
+    if ((verb === "classes" || verb === "test-classes") && argv.length === 1) return await compileClasses(verb === "test-classes");
     if (verb === "worker" && value) return await execute(value);
     if (verb === "collect" && value) return await collect(value);
     if (verb === "calibrate" && value && argv.length === 2) {

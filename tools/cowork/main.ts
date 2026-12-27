@@ -4,7 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readlinkSync, readSync, realpathSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { homedir } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { createInterface } from "node:readline";
 import { type Act, ink, openRequests, over, rowsOf, runningTurn, took } from "./log.js";
 
@@ -255,7 +255,7 @@ async function lock(path: string): Promise<() => void> {
   return () => void holder.stdin.end();
 }
 
-const FEATURES = ["act", "links", "long", "clipboard", "mid-turn", "bridge-now"];
+const FEATURES = ["act", "links", "long", "clipboard", "mid-turn", "bridge-now", "link"];
 
 function resolveDesktopChat(config: string, target: string) {
   const candidates = [
@@ -389,10 +389,11 @@ async function main() {
       idleSince = Date.now();
       if (place !== "here") {
         switched = true;
-        spawn(desktop, [...(isolated ? ["--class=ai.torad.claude-splice"] : []), "--user-data-dir=" + profile, at.replace("app://localhost/", "claude://claude.ai/")], {
-          env: { ...process.env, ...(isolated ? { XDG_CONFIG_HOME: join(config, "claude-splice"), CLAUDE_SPLICE_DESKTOP: "1" } : { XDG_CONFIG_HOME: config }) },
-          detached: true, stdio: "ignore",
-        }).unref();
+        // A unit of its own: where Desktop closed just now, this start is the Desktop, and outlives whoever asked for it.
+        run(["systemd-run", "--user", "--quiet", "--collect", "-p", "ExitType=cgroup", "-p", "SuccessExitStatus=SIGKILL",
+          "--setenv=XDG_CONFIG_HOME=" + (isolated ? join(config, "claude-splice") : config), ...(isolated ? ["--setenv=CLAUDE_SPLICE_DESKTOP=1"] : []), "--",
+          join(import.meta.dir, "link.sh"), join(profile, "SingletonLock"), join(tmpdir(), "eli-desktop-link-" + userInfo().uid),
+          desktop, ...(isolated ? ["--class=ai.torad.claude-splice"] : []), "--user-data-dir=" + profile, at.replace("app://localhost/", "claude://claude.ai/")]);
       }
       const press = act && act.kind !== "reply";
       if (!press) {

@@ -1,7 +1,7 @@
 # Reach a Cowork chat on Linux
 
 Run from the same graphical login as Claude (Splice). Install Bun, GJS with
-AT-SPI and GioUnix, flock, and either GNOME Mutter with busctl (Wayland) or
+AT-SPI and GioUnix, flock, ss, awk, a systemd user manager, and either GNOME Mutter with busctl (Wayland) or
 xprintidle and xclip (X11).
 Use Desktop's English interface. On GNOME, Desktop shows its page to
 accessibility tools a few seconds after one first looks. If yours does not, pass
@@ -88,6 +88,16 @@ result is `gone`. A request behind an earlier one waits for that one's answer,
 since Desktop shows the oldest first. The options must be the ones on screen, in order, and a prompt
 must have stood still for a moment. It never offers a lasting permission.
 `splice-cowork features` lists what this version can do.
+
+## Links to Desktop
+
+Desktop opens a chat by a link, which a second start of the app carries. When the
+running Desktop is frozen, that second start ends it after 20 seconds, with every
+chat in it. `link.sh LOCK GATE COMMAND...` carries links without that risk: one at
+a time, none while another waits untaken, and it ends a carrier that isn't
+answered in 10 seconds. The link stays queued and Desktop takes it once it
+answers. Anything that hands Desktop a link should run this script (feature
+`link`) with the same gate, `eli-desktop-link-<uid>` in the temporary folder.
 
 ## Send now
 

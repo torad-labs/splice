@@ -1,7 +1,7 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Act, over, rowsOf, runningTurn, took } from "./log.js";
@@ -247,3 +247,53 @@ test("the command itself: --now is for the person's own signed message, and an I
   expect(run(send, "Ship it").said).toEqual([{ session: id, id: "42", ownerVerified: true, uuid: "u1", status: "delivered" }]);
   expect(run(send, "Something else")).toMatchObject({ said: [], status: 1 });
 }, 20_000);
+
+/** Runs `link.sh` beside a stand-in Desktop: its lock, a socket that listens, and a start that does what `start` says. */
+function linkRig(start: string) {
+  const dir = mkdtempSync(join(tmpdir(), "cowork-link-"));
+  roots.push(dir);
+  writeFileSync(join(dir, "start"), `#!/bin/sh\nlock='${dir}/SingletonLock'; echo "$$ $1" >> '${dir}/starts'\n${start}\n`, { mode: 0o755 });
+  // Takes no connection, as a frozen Desktop.
+  const frozen = () => {
+    const child = spawn("python3", ["-c", `import os,socket,time
+s=socket.socket(socket.AF_UNIX);s.bind("${dir}/SingletonSocket");s.listen(5)
+os.symlink("this-host-%d"%os.getpid(),"${dir}/SingletonLock");time.sleep(60)`]);
+    while (!existsSync(join(dir, "SingletonSocket")) || spawnSync("readlink", [join(dir, "SingletonLock")]).status !== 0) Bun.sleepSync(20);
+    return child;
+  };
+  const link = (url: string) => {
+    const child = spawn(join(import.meta.dir, "link.sh"), [join(dir, "SingletonLock"), join(dir, "gate"), join(dir, "start"), url]);
+    return { child, ended: new Promise<void>(done => child.on("exit", () => done())) };
+  };
+  return { dir, frozen, link, starts: () => readFileSync(join(dir, "starts"), "utf8").trim().split("\n") };
+}
+const connects = (dir: string) => `exec python3 -c 'import socket,time;s=socket.socket(socket.AF_UNIX);s.connect("${dir}/SingletonSocket");time.sleep(60)'`;
+const linux = test.skipIf(process.platform !== "linux");
+
+linux("links to a Desktop that doesn't answer end before the 20 s at which they would end it, and only one waits there", async () => {
+  const rig = linkRig('. "$(dirname "$0")/connect"');
+  writeFileSync(join(rig.dir, "connect"), connects(rig.dir));
+  const desktop = rig.frozen();
+  const from = Date.now();
+  await Promise.all(["a", "b", "c", "d", "e", "f", "g", "h"].map(url => rig.link("claude://" + url).ended));
+  await rig.link("claude://later").ended;
+  expect(rig.starts()).toHaveLength(1);
+  expect(Date.now() - from).toBeGreaterThan(18_000);
+  expect(spawnSync("kill", ["-0", rig.starts()[0]!.split(" ")[0]!]).status).not.toBe(0);
+  expect(desktop.exitCode).toBeNull();
+  desktop.kill();
+}, 60_000);
+
+linux("a link that starts Desktop is that Desktop and is never cut off, also when the old one closed just then", async () => {
+  const closed = linkRig('ln -s this-host-$$ "$lock"; exec sleep 40');
+  const closing = linkRig('sleep 1; kill "$(readlink "$lock" | sed "s/.*-//")"; ln -sfn this-host-$$ "$lock"; exec sleep 40');
+  closing.frozen();
+  const links = [closed.link("claude://a"), closing.link("claude://a")];
+  await Bun.sleep(13_000);
+  for (const [at, rig] of [closed, closing].entries()) {
+    expect(links[at]!.child.exitCode).toBeNull();
+    // The unit's own process, with nothing between.
+    expect(Number(rig.starts()[0]!.split(" ")[0])).toBe(links[at]!.child.pid!);
+    links[at]!.child.kill();
+  }
+}, 30_000);

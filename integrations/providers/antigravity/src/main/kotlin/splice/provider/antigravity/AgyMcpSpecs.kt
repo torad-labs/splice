@@ -124,7 +124,7 @@ internal class AgyMcpReader(private val log: LogSink) {
 /** Encodes [AgyMcpSpec] values into ACP's `mcpServers` JSON array shape. */
 internal class AcpMcpEncoder {
     fun encode(specs: List<AgyMcpSpec>, bridge: McpBridge?): JsonArray = buildJsonArray {
-        specs.forEach { spec ->
+        specs.sortedBy { it.name }.forEach { spec ->
             encodeOne(spec, bridge)?.let(::add)
         }
     }
@@ -160,7 +160,7 @@ internal class AcpMcpEncoder {
     }
 
     private fun pairs(map: Map<String, String>): JsonArray = buildJsonArray {
-        map.forEach { (k, v) ->
+        map.toSortedMap().forEach { (k, v) ->
             add(
                 buildJsonObject {
                     put("name", k)

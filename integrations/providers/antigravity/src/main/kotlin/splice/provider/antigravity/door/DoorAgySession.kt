@@ -25,7 +25,6 @@ import splice.provider.antigravity.AGY_SIGN_IN
 import splice.provider.antigravity.AcpConnection
 import splice.provider.antigravity.AcpDispatch
 import splice.provider.antigravity.AcpIncoming
-import splice.provider.antigravity.AgyFolders
 import splice.provider.antigravity.AgyKeyring
 import splice.provider.antigravity.AgyOpen
 import splice.provider.antigravity.AgyOpener
@@ -251,6 +250,16 @@ private class DoorSessionOpener(
 
     suspend fun ensureOpen(ask: DoorAgyAsk): DoorStep<AgySession> {
         state.snapshot().session?.let { return DoorStep.Ready(it) }
+        // Dispatch may be cancelled during initialize, before runTurn owns the mailbox. Release
+        // must retire the partially opened process before another turn can claim this entry.
+        return try {
+            openWithRetry(ask)
+        } finally {
+            if (state.snapshot().session == null) state.markDead()
+        }
+    }
+
+    private suspend fun openWithRetry(ask: DoorAgyAsk): DoorStep<AgySession> {
         var result = openAgy(ask)
         val signedOut = (result as? DoorStep.Failed)?.failure?.signedOut == true
         if (signedOut && keyring?.retry() == true) {
@@ -259,7 +268,6 @@ private class DoorSessionOpener(
                 result = openAgy(ask)
             }
         }
-        if (result is DoorStep.Failed) state.markDead()
         return result
     }
 
@@ -283,7 +291,7 @@ private class DoorSessionOpener(
 
     private suspend fun openAgy(ask: DoorAgyAsk): DoorStep<AgySession> {
         bridge.setTools(initialTools)
-        val made = AgyFolders().make()
+        val made = resume.workspace(ask.conversationKey)
         val folder = made.path ?: return unusable(made.reason)
         if (!state.publishScratch(made)) return closed()
         val connection = try {

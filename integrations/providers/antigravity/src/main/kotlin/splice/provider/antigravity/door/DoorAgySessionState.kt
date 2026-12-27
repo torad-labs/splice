@@ -39,7 +39,7 @@ private class PendingTeardown(
                 HandledFailures.recordResult(it, "antigravity.door_session.close_connection", log)
             }
         }
-        scratch?.remove(log)
+        if (ended == null || ended.getOrNull() == true) scratch?.remove(log)
         if (ended?.getOrNull() == false) log("[antigravity] child exit unconfirmed, skipping native resume\n")
         return ended?.getOrNull() == true
     }
@@ -128,7 +128,10 @@ internal class DoorAgySessionState(
                 true
             }
         }
-        if (!accepted) PendingTeardown(created, null).run(bridge = null, log = log)
+        if (!accepted) {
+            val dir = synchronized(lock) { scratch.also { scratch = null } }
+            PendingTeardown(created, dir).run(bridge = null, log = log)
+        }
         return accepted
     }
 
@@ -198,6 +201,13 @@ internal class DoorAgySessionState(
             if (activePrompt?.mailbox === prompt.mailbox) activePrompt = null
             if (!closed) heard = ask.transcript.said + digests.answer(answer)
         }
+        // The direct Desktop response bypasses normal provider perf rows. Log only observed counts.
+        val input = outcome.inputTokens.takeIf { outcome.measuredInput }
+        val output = outcome.outputTokens.takeIf { outcome.measuredOutput }
+        log(
+            "[antigravity] door usage input=$input output=$output " +
+                "read=${outcome.cachedReadTokens} write=${outcome.cachedWriteTokens}\n",
+        )
         bridge.endPrompt(prompt.mailbox, "prompt completed")
         return outcome
     }
@@ -207,7 +217,7 @@ internal class DoorAgySessionState(
         mcpApplied = false
         session = null
         val conn = connection.also { connection = null }
-        val dir = if (removeScratch) scratch.also { scratch = null } else null
+        val dir = if (removeScratch || conn != null) scratch.also { scratch = null } else null
         return PendingTeardown(conn, dir)
     }
 }

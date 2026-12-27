@@ -24,10 +24,42 @@ internal object DoorPromptReply {
         val result = msg["result"] as? JsonObject
         val stop = JsonScalars.str(result, "stopReason")
         val usage = result?.get("usage") as? JsonObject
-        val input = JsonScalars.long(usage, "inputTokens") ?: previousInput
-        val output = JsonScalars.long(usage, "outputTokens") ?: previousOutput
-        return classifyStopReason(stop, input, output)
+        val terminal = classifyStopReason(stop, previousInput, previousOutput)
+        if (terminal !is DoorAgyTurnResult.Completed) return terminal
+        return withCache(terminal, usage)
     }
+
+    private fun withCache(
+        terminal: DoorAgyTurnResult.Completed,
+        usage: JsonObject?,
+    ): DoorAgyTurnResult.Completed {
+        val input = observed(JsonScalars.firstLong(usage, "inputTokens", "input_tokens"))
+        val output = observed(JsonScalars.firstLong(usage, "outputTokens", "output_tokens"))
+        val read = JsonScalars.firstLong(usage, "cachedReadTokens", "cacheReadInputTokens", "cache_read_input_tokens")
+        val write = JsonScalars.firstLong(
+            usage,
+            "cachedWriteTokens",
+            "cacheCreationInputTokens",
+            "cache_creation_input_tokens",
+        )
+        // A live context gauge or an explicit inclusive total already counts cache reads.
+        val total = observed(JsonScalars.firstLong(usage, "totalTokens", "total_tokens"))
+        val context = when {
+            input == null -> terminal.inputTokens
+            output != null && total == input + output -> input
+            else -> input + (observed(read) ?: 0) + (observed(write) ?: 0)
+        }
+        return terminal.copy(
+            inputTokens = context,
+            outputTokens = output ?: terminal.outputTokens,
+            measuredInput = input != null,
+            measuredOutput = output != null,
+            cachedReadTokens = observed(read),
+            cachedWriteTokens = observed(write),
+        )
+    }
+
+    private fun observed(value: Long?): Long? = value?.takeIf { it >= 0 }
 
     /** L3 honest failure classification of ACP `stopReason`: only `end_turn` ends clean and only `max_tokens` ends
      *  truncated; cancelled, refused, max_turn_requests, missing, or unknown reasons fail honestly. */

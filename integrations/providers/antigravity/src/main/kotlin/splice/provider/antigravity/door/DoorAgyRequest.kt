@@ -27,6 +27,10 @@ internal data class DoorAgyAsk(
 )
 
 internal object DoorAgyRequestParser {
+    private val attribution = Regex(
+        """^x-anthropic-billing-header: cc_version=[^;\s]+; cc_entrypoint=[^;\s]+;""" +
+            """(?: [a-z_]+=[^;\s]+;)*[ \t]*(?:\r?\n|$)""",
+    )
     private val digests = DoorDigests()
     private val toolResults = DoorToolResults()
     private val budget = AgyPromptBudget()
@@ -69,11 +73,15 @@ internal object DoorAgyRequestParser {
         )
     }
 
+    // Exclude Claude Code's request attribution from both the instructions and their continuity digest.
+    private fun instructions(text: String): String = text.trim().replaceFirst(attribution, "").trim()
+
     private fun parseSystemPrompt(raw: JsonElement?): String? = when (raw) {
-        is JsonPrimitive -> JsonScalars.str(raw)?.trim()?.takeIf { it.isNotEmpty() }
+        is JsonPrimitive -> JsonScalars.str(raw)?.let(::instructions)?.takeIf { it.isNotEmpty() }
         is JsonArray -> raw.mapNotNull { item ->
             val obj = item as? JsonObject ?: return@mapNotNull null
-            if (JsonScalars.str(obj, ASK_TYPE) == ASK_TEXT) JsonScalars.str(obj, ASK_TEXT)?.trim() else null
+            if (JsonScalars.str(obj, ASK_TYPE) != ASK_TEXT) return@mapNotNull null
+            JsonScalars.str(obj, ASK_TEXT)?.let(::instructions)
         }.filter { it.isNotEmpty() }.joinToString("\n\n").takeIf { it.isNotEmpty() }
         null, is JsonObject -> null
     }
@@ -93,7 +101,16 @@ internal object DoorAgyRequestParser {
         val name = JsonScalars.str(obj, ASK_NAME)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
         val schema = obj["input_schema"] as? JsonObject ?: return@mapNotNull null
         val description = JsonScalars.str(obj, "description").orEmpty()
-        AnthropicToolDef(name, description, schema, local = name in localTools)
+        AnthropicToolDef(name, description, orderedObject(schema), local = name in localTools)
+    }.sortedBy { it.name }
+
+    private fun orderedObject(schema: JsonObject): JsonObject =
+        JsonObject(schema.toSortedMap().mapValues { ordered(it.value) })
+
+    private fun ordered(element: JsonElement): JsonElement = when (element) {
+        is JsonObject -> orderedObject(element)
+        is JsonArray -> JsonArray(element.map(::ordered))
+        is JsonPrimitive -> element
     }
 
     private fun parseEffort(request: JsonObject): String? {

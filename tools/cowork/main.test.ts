@@ -255,9 +255,9 @@ function linkRig(start: string) {
   writeFileSync(join(dir, "start"), `#!/bin/sh\nlock='${dir}/SingletonLock'; echo "$$ $1" >> '${dir}/starts'\n${start}\n`, { mode: 0o755 });
   // Takes no connection, as a frozen Desktop.
   const frozen = () => {
-    const child = spawn("python3", ["-c", `import os,socket,time
-s=socket.socket(socket.AF_UNIX);s.bind("${dir}/SingletonSocket");s.listen(5)
-os.symlink("this-host-%d"%os.getpid(),"${dir}/SingletonLock");time.sleep(60)`]);
+    // Stopped once it listens, so what connects stays in the queue.
+    const child = spawn(process.execPath, ["-e", `require("node:net").createServer().listen(${JSON.stringify(join(dir, "SingletonSocket"))}, () => {
+      require("node:fs").symlinkSync("this-host-" + process.pid, ${JSON.stringify(join(dir, "SingletonLock"))}); process.kill(process.pid, "SIGSTOP"); })`]);
     while (!existsSync(join(dir, "SingletonSocket")) || spawnSync("readlink", [join(dir, "SingletonLock")]).status !== 0) Bun.sleepSync(20);
     return child;
   };
@@ -267,7 +267,7 @@ os.symlink("this-host-%d"%os.getpid(),"${dir}/SingletonLock");time.sleep(60)`]);
   };
   return { dir, frozen, link, starts: () => readFileSync(join(dir, "starts"), "utf8").trim().split("\n") };
 }
-const connects = (dir: string) => `exec python3 -c 'import socket,time;s=socket.socket(socket.AF_UNIX);s.connect("${dir}/SingletonSocket");time.sleep(60)'`;
+const connects = (dir: string) => `exec '${process.execPath}' -e 'require("node:net").connect("${dir}/SingletonSocket"); setTimeout(() => {}, 60000)'`;
 const linux = test.skipIf(process.platform !== "linux");
 
 linux("links to a Desktop that doesn't answer end before the 20 s at which they would end it, and only one waits there", async () => {
@@ -281,12 +281,12 @@ linux("links to a Desktop that doesn't answer end before the 20 s at which they 
   expect(Date.now() - from).toBeGreaterThan(18_000);
   expect(spawnSync("kill", ["-0", rig.starts()[0]!.split(" ")[0]!]).status).not.toBe(0);
   expect(desktop.exitCode).toBeNull();
-  desktop.kill();
+  desktop.kill("SIGKILL");
 }, 60_000);
 
 linux("a link that starts Desktop is that Desktop and is never cut off, also when the old one closed just then", async () => {
   const closed = linkRig('ln -s this-host-$$ "$lock"; exec sleep 40');
-  const closing = linkRig('sleep 1; kill "$(readlink "$lock" | sed "s/.*-//")"; ln -sfn this-host-$$ "$lock"; exec sleep 40');
+  const closing = linkRig('sleep 1; kill -KILL "$(readlink "$lock" | sed "s/.*-//")"; ln -sfn this-host-$$ "$lock"; exec sleep 40');
   closing.frozen();
   const links = [closed.link("claude://a"), closing.link("claude://a")];
   await Bun.sleep(13_000);

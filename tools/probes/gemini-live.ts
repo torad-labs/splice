@@ -2,9 +2,10 @@
 // login, asked as Claude Desktop asks for a Cowork chat and judged by the reply. Unit tests answer as their author
 // believed `agy` does; they passed while long chats got stuck for good after a compaction.
 //
-//   bun tools/probes/gemini-live.ts [--model <id>]
+//   bun tools/probes/gemini-live.ts [--model <id>] [--only first|stream|compact|history]
 //
-// It takes under a minute and some of the plan's quota, and needs `agy` signed in, so it cannot run on GitHub.
+// This opt-in probe uses the person's Gemini quota. Select a single scenario to limit usage.
+// A side-by-side daemon needs its own loopback URL and key. Never forward Desktop's credentials to an override.
 
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -30,23 +31,41 @@ interface Reply {
 
 const { values } = parseArgs({
   args: Bun.argv.slice(2),
-  options: { model: { type: "string", default: "claude-antigravity--gem-helium" } },
+  options: {
+    model: { type: "string", default: "claude-antigravity--gem-helium" },
+    only: { type: "string" },
+  },
 });
-const meta = JSON.parse(readFileSync(join(LIBRARY, "_meta.json"), "utf8"));
-const desktop = JSON.parse(readFileSync(join(LIBRARY, `${meta.appliedId}.json`), "utf8"));
-const key = (await Bun.$`${desktop.inferenceCredentialHelper}`.quiet().text()).trim();
+async function target() {
+  const override = process.env.SPLICE_GEMINI_PROBE_URL;
+  if (override) {
+    const url = new URL(override);
+    const key = process.env.SPLICE_GEMINI_PROBE_KEY;
+    if (!key || url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.port) {
+      throw new Error("Use an isolated http://127.0.0.1:PORT gateway and its own SPLICE_GEMINI_PROBE_KEY");
+    }
+    return { base: url.origin, key, headers: {} };
+  }
+  const meta = JSON.parse(readFileSync(join(LIBRARY, "_meta.json"), "utf8"));
+  const desktop = JSON.parse(readFileSync(join(LIBRARY, `${meta.appliedId}.json`), "utf8"));
+  const key = (await Bun.$`${desktop.inferenceCredentialHelper}`.quiet().text()).trim();
+  return { base: desktop.inferenceGatewayBaseUrl, key, headers: desktop.inferenceCustomHeaders };
+}
+
+const { base, key, headers } = await target();
 
 /** Sends the chat as Desktop does and takes the reply in the pieces it came in. */
-async function ask(messages: readonly Message[]): Promise<Reply> {
-  const response = await fetch(`${desktop.inferenceGatewayBaseUrl}/v1/messages`, {
+async function ask(messages: readonly Message[], system?: string): Promise<Reply> {
+  const response = await fetch(`${base}/v1/messages`, {
     method: "POST",
+    redirect: "error",
     headers: {
-      ...desktop.inferenceCustomHeaders,
+      ...headers,
       authorization: `Bearer ${key}`,
       "content-type": "application/json",
       "anthropic-version": "2023-06-01",
     },
-    body: JSON.stringify({ model: values.model, max_tokens: 2000, stream: true, messages }),
+    body: JSON.stringify({ model: values.model, max_tokens: 2000, stream: true, messages, system }),
   });
   const raw = await response.text();
   const pieces = raw
@@ -68,7 +87,15 @@ const chat = (first: string): Message[] => [
 ];
 
 const checks: Readonly<Record<string, () => Promise<string | undefined>>> = {
-  "a reply streams": async () => {
+  first: async () => {
+    const system = "Read the final line of the user's note. Reply with its codeword only. Use no tools.\n" +
+      FILLER.repeat(40).slice(0, 155_000);
+    const text = FILLER.repeat(7).slice(0, 27_000) + "\nThe codeword is kingfisher.";
+    const { status, pieces } = await ask([{ role: "user", content: text }], system);
+    return status === 200 && pieces.join("").toLowerCase().includes("kingfisher")
+      ? undefined : `first message did not reach the model intact (HTTP ${status})`;
+  },
+  stream: async () => {
     const { status, pieces, raw } = await ask([
       { role: "user", content: "Write a story of about 250 words about a harbor cat as plain text. Use no tools." },
     ]);
@@ -76,29 +103,29 @@ const checks: Readonly<Record<string, () => Promise<string | undefined>>> = {
       ? undefined
       : `answered ${status} in ${pieces.length} piece(s): ${raw.slice(0, 500)}`;
   },
-  "a compacted chat over agy's limit is answered from its summary": async () => {
+  compact: async () => {
     const { status, pieces, raw } = await ask(chat(`${SUMMARY}\n\nSummary: the codeword is marigold.`));
     return status === 200 && pieces.join("").toLowerCase().includes("marigold")
       ? undefined
       : `answered ${status}: ${raw.slice(0, 500)}`;
   },
-  "a chat over agy's limit that was never compacted is told to compact": async () => {
-    const { status, raw } = await ask(chat("The codeword is marigold."));
-    return status === 400 && raw.includes("prompt is too long")
-      ? undefined
-      : `answered ${status}: ${raw.slice(0, 500)}`;
+  history: async () => {
+    const { status, pieces } = await ask(chat("The codeword is marigold."));
+    return status === 200 && pieces.join("").toLowerCase().includes("marigold")
+      ? undefined : `full history did not reach the model intact (HTTP ${status})`;
   },
 };
 
-console.log(`gemini live: ${desktop.inferenceGatewayBaseUrl} on ${values.model}`);
-await Promise.all(
-  Object.entries(checks).map(async ([name, check]) => {
-    const from = Date.now();
-    const failure = await check();
-    console.log(`  ${failure === undefined ? "pass" : "FAIL"}  ${name} (${Math.round((Date.now() - from) / 1000)} s)`);
-    if (failure !== undefined) {
-      console.log(`        ${failure}`);
-      process.exitCode = 1;
-    }
-  }),
-);
+const selected = Object.entries(checks).filter(([name]) => values.only ? name === values.only : name !== "first");
+if (!selected.length) throw new Error("Choose --only first, stream, compact or history");
+console.log(`gemini live: ${base} on ${values.model}`);
+for (const [name, check] of selected) {
+  const from = Date.now();
+  const failure = await check();
+  console.log(`  ${failure === undefined ? "pass" : "FAIL"}  ${name} (${Math.round((Date.now() - from) / 1000)} s)`);
+  if (failure !== undefined) {
+    console.log(`        ${failure}`);
+    process.exitCode = 1;
+    break;
+  }
+}

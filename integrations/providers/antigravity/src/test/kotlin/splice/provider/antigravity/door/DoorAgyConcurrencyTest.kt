@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -143,6 +144,23 @@ class DoorAgyConcurrencyTest {
 
     @Test
     fun `close racing session open fails cleanly without hanging or leaking process`() = runBlocking {
+        val initializing = TestGate()
+        val child = tempDir.resolve("cancel-open.pid")
+        try {
+            val blocked = DoorTestFixtures.blockedOpenScript(initializing.port, child)
+            val agy = listOf(DoorTestFixtures.writeScript(tempDir, blocked).toString())
+            AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = agy).use { engine ->
+                val request = async(Dispatchers.IO) {
+                    engine.serve(DoorTestFixtures.chatRequest("opening"), "gem-4-neon", RecordingSink())
+                }
+                withTimeout(WAIT_MS) { initializing.reached("in-open").await() }
+                request.cancelAndJoin()
+                DoorTestFixtures.assertProcessExited(child)
+            }
+        } finally {
+            initializing.close()
+        }
+
         val gate = TestGate()
         val pidFile = tempDir.resolve("close-open.pid")
         try {

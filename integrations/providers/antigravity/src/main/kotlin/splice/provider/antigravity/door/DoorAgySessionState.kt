@@ -201,6 +201,13 @@ internal class DoorAgySessionState(
             if (activePrompt?.mailbox === prompt.mailbox) activePrompt = null
             if (!closed) heard = ask.transcript.said + digests.answer(answer)
         }
+        // The direct Desktop response bypasses normal provider perf rows. Log only observed counts.
+        val input = outcome.inputTokens.takeIf { outcome.measuredInput }
+        val output = outcome.outputTokens.takeIf { outcome.measuredOutput }
+        log(
+            "[antigravity] door usage input=$input output=$output " +
+                "read=${outcome.cachedReadTokens} write=${outcome.cachedWriteTokens}\n",
+        )
         bridge.endPrompt(prompt.mailbox, "prompt completed")
         return outcome
     }

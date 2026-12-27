@@ -250,6 +250,16 @@ private class DoorSessionOpener(
 
     suspend fun ensureOpen(ask: DoorAgyAsk): DoorStep<AgySession> {
         state.snapshot().session?.let { return DoorStep.Ready(it) }
+        // Dispatch may be cancelled during initialize, before runTurn owns the mailbox. Release
+        // must retire the partially opened process before another turn can claim this entry.
+        return try {
+            openWithRetry(ask)
+        } finally {
+            if (state.snapshot().session == null) state.markDead()
+        }
+    }
+
+    private suspend fun openWithRetry(ask: DoorAgyAsk): DoorStep<AgySession> {
         var result = openAgy(ask)
         val signedOut = (result as? DoorStep.Failed)?.failure?.signedOut == true
         if (signedOut && keyring?.retry() == true) {
@@ -258,7 +268,6 @@ private class DoorSessionOpener(
                 result = openAgy(ask)
             }
         }
-        if (result is DoorStep.Failed) state.markDead()
         return result
     }
 

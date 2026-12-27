@@ -26,6 +26,7 @@ import splice.head.GatewayTurn
 import splice.head.wire.direct.DirectModes
 import splice.http.RefusalVoice
 import splice.provider.antigravity.ANTIGRAVITY_KEY
+import splice.provider.antigravity.AgentStarted
 import splice.provider.antigravity.AgyModels
 import splice.provider.antigravity.AgyRead
 import splice.provider.antigravity.AgyRoster
@@ -34,6 +35,7 @@ import splice.provider.antigravity.door.AgyChatFolder
 import splice.provider.antigravity.door.AntigravityDoorEngine
 import splice.storage.config.ConfigService
 import splice.storage.io.FileStateRecords
+import splice.storage.process.AgentScope
 import splice.upstream.LifecycleScope
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessDispatchers
@@ -180,6 +182,7 @@ internal class AntigravityJoin(
                 chatCommand(),
                 resumeDir = config.statePaths.stateDir.resolve("agy-chat-resume"),
                 home = home,
+                started = AgentStarted { agent -> AgentScope(log).adopt(agent) },
             )
                 .also { doorEngine = it }
             joined = AntigravityProvider(catalog, config, engine, policies, modes)

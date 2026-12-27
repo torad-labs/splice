@@ -27,6 +27,7 @@ dependencies {
 
 tasks.withType<Test>().configureEach {
     val contractFile = rootProject.file("integrations/mcp-hub/contract/mcp-hub-contract.json")
-    inputs.file(contractFile)
+    // Compared by its bytes: the default compares the absolute path too, and no other checkout's result would serve.
+    inputs.file(contractFile).withPathSensitivity(PathSensitivity.NONE)
     environment("SPLICE_MCP_HUB_CONTRACT", contractFile.absolutePath)
 }

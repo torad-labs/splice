@@ -133,8 +133,16 @@ class DesktopSetupDaemonTest {
             withDaemon(tmp, fixture.home, fixture.env) { paths, mgmt ->
                 post(mgmt, "/api/desktop/on", "{}")
                 assertIsolatedGatewayConfig(fixture.desktopHome, paths)
-                fixture.assertNative()
+                fixture.assertProfile(wrapped = false)
                 assertIsolatedRelaunchAndOff(mgmt, fixture.desktopHome, paths)
+                fixture.select("managed")
+                post(mgmt, "/api/desktop/on", "{}")
+                fixture.assertProfile(wrapped = true)
+                post(mgmt, "/api/desktop/off")
+                fixture.select("native")
+                fixture.adminWrapper()
+                post(mgmt, "/api/desktop/on", "{}")
+                fixture.assertProfile(wrapped = true)
             }
         }
     }
@@ -424,7 +432,7 @@ class DesktopSetupDaemonTest {
     private suspend fun assertIsolatedRelaunchAndOff(mgmt: String, desktopHome: Path, statePaths: StatePaths) {
         assertEquals("side_by_side", get(mgmt, "/api/desktop").str("mode"))
         assertEquals("false", get(mgmt, "/api/desktop").str("relaunched"))
-        val isolatedLib = root.resolve("claude-splice/Claude-3p/configLibrary")
+        val isolatedLib = desktopHome.resolve("claude-splice/Claude-3p/configLibrary")
         discovered(statePaths, requestHeaders(isolatedLib.resolve("$SIDE_BY_SIDE_CONFIG_ID.json")))
         val activeState = get(mgmt, "/api/desktop")
         assertEquals("true", activeState.str("relaunched"))
@@ -539,8 +547,7 @@ private class NativeGatewayHome(private val tmp: Path) {
     private val before = """{"permissions":{"defaultMode":"bypassPermissions"},"hooks":{"PreToolUse":[$guard]}}"""
 
     fun withManagedFolder(block: () -> Unit) {
-        val config = Files.createDirectories(tmp.resolve("config/splice")).resolve("splice.toml")
-        Files.writeString(config, "desktop.code_launcher = \"native\"")
+        select("native")
         Files.writeString(settings, before)
         val property = "splice.managedSettingsDir"
         val prior = System.setProperty(property, tmp.resolve("managed").toString())
@@ -551,11 +558,21 @@ private class NativeGatewayHome(private val tmp: Path) {
         }
     }
 
-    fun assertNative() {
+    fun select(name: String) {
+        val config = Files.createDirectories(tmp.resolve("config/splice")).resolve("splice.toml")
+        Files.writeString(config, "desktop.code_launcher = \"$name\"")
+    }
+
+    fun adminWrapper() {
+        val directory = Files.createDirectories(tmp.resolve("managed"))
+        Files.writeString(directory.resolve("managed-settings.json"), """{"processWrapper":"/org/wrapper"}""")
+    }
+
+    fun assertProfile(wrapped: Boolean) {
         val file = desktopHome.resolve("claude-splice/Claude-3p/configLibrary/$SIDE_BY_SIDE_CONFIG_ID.json")
         val profile = Json.parseToJsonElement(Files.readString(file)).jsonObject
         assertEquals("bypassPermissions", profile.getValue("codeDefaultPermissionMode").jsonPrimitive.content)
-        assertEquals("false", profile.getValue("claudeCodeProcessWrapperEnabled").jsonPrimitive.content)
+        assertEquals(wrapped.toString(), profile.getValue("claudeCodeProcessWrapperEnabled").jsonPrimitive.content)
         assertEquals(before, Files.readString(settings))
     }
 }

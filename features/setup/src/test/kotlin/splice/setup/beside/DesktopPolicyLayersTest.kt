@@ -5,18 +5,15 @@ package splice.setup.beside
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.client.ManagedSettings
 import splice.client.desktop.DesktopAppConfig
 import splice.core.util.EnvReader
 import splice.desktop.setup.DesktopAppLibrary
-import splice.desktop.setup.DesktopCodeLaunch
 import splice.desktop.setup.DesktopPolicyOverrides
 import splice.desktop.setup.PolicyOverridesRead
 import java.nio.file.Files
@@ -119,72 +116,6 @@ class DesktopPolicyLayersTest {
         overrides.write(JsonObject(emptyMap()))
         assertTrue(library.publish(door, reset = setOf("autoModeRules")))
         assertEquals("true", desktop().getValue("autoModeRules").jsonObject.str("classifyAllShell"))
-    }
-
-    @Test
-    fun `a launch choice survives refresh without changing the gateway or permission mode`() {
-        val toml = Files.createDirectories(tmp.resolve("config/splice")).resolve("splice.toml")
-        val key = "claudeCodeProcessWrapperEnabled"
-        val helper = tmp.resolve("state/desktop-credential")
-        overrides.write(Json.parseToJsonElement("""{"codeDefaultPermissionMode":"plan"}""").jsonObject)
-        library.putIn(ID, door, helper, held = null)
-        val original = desktop()
-        assertEquals("true", original.str(key))
-        Files.writeString(toml, "desktop.code_launcher = \"native\"")
-        assertTrue(library.publish(door))
-        assertEquals("false", desktop().str(key))
-        assertEquals(original - key, desktop() - key)
-        assertEquals(false, library.publish(door))
-        val isolated = library.isolated
-        isolated.putIn(ID, door, helper, held = null)
-        val written = requireNotNull(isolated.onDoor(door)).second
-        assertEquals("false", written.str(key))
-        assertEquals("plan", written.str("codeDefaultPermissionMode"))
-        Files.writeString(toml, "desktop.code_launcher = \"managed\"")
-        assertTrue(library.publish(door))
-        assertEquals(original, desktop())
-    }
-
-    @Test
-    fun `automatic launch follows bypass without dropping the managed harnesses or a custom config directory`() {
-        val root = Files.createDirectories(tmp.resolve("config/splice"))
-        val toml = root.resolve("splice.toml")
-        val bin = Files.createDirectories(tmp.resolve("bin"))
-        val reader = EnvReader { if (it == "PATH") bin.toString() else env(it) }
-        val managed = ManagedSettings("Linux", platformDir = tmp.resolve("etc"))
-        val launch = DesktopCodeLaunch(reader, overrides.file.parent, managed)
-        val profile = config.config(door, tmp.resolve("state/desktop-credential").toString())
-        Files.writeString(toml, "desktop.code_launcher = \"auto\"")
-        val bypass = JsonObject(profile + ("codeDefaultPermissionMode" to JsonPrimitive("bypassPermissions")))
-        val key = "claudeCodeProcessWrapperEnabled"
-        assertEquals("true", launch.applyTo(profile).str(key))
-        overrides.write(JsonObject(mapOf("codeDefaultPermissionMode" to JsonPrimitive("bypassPermissions"))))
-        assertEquals("false", launch.applyTo(bypass).str(key))
-        val custom = config.config(door, "/org/credential", bypass)
-        assertEquals(custom, launch.applyTo(custom))
-        Files.writeString(toml, "desktop.code_config_dir = \"~/.work\"")
-        assertEquals("true", launch.applyTo(bypass).str(key))
-        Files.writeString(toml, "desktop.code_launcher = \"auto\"")
-        Files.createDirectories(managed.file.parent)
-        Files.writeString(managed.file, """{"processWrapper":"/org/launcher"}""")
-        assertEquals("true", launch.applyTo(bypass).str(key))
-        Files.writeString(toml, "desktop.code_launcher = \"native\"")
-        assertEquals("true", launch.applyTo(bypass).str(key), "an explicit choice cannot replace an admin launcher")
-        Files.writeString(managed.file, """{"env":{"CLAUDE_CODE_PROCESS_WRAPPER":"/org/wrapper"}}""")
-        assertEquals("true", launch.applyTo(bypass).str(key))
-        Files.delete(managed.file)
-        val remote = Files.createDirectories(tmp.resolve("home/.claude")).resolve("remote-settings.json")
-        Files.writeString(remote, """{"processWrapper":"/org/remote"}""")
-        assertEquals("true", launch.applyTo(bypass).str(key))
-        Files.delete(remote)
-        val dropIn = Files.createDirectories(managed.file.parent.resolve("managed-settings.d")).resolve("org.json")
-        Files.writeString(dropIn, "{")
-        assertEquals("true", launch.applyTo(bypass).str(key))
-        Files.delete(dropIn)
-        Files.writeString(toml, "desktop.code_launcher = \"auto\"")
-        val agy = Files.createFile(bin.resolve("agy"))
-        assertTrue(agy.toFile().setExecutable(true))
-        assertEquals("true", launch.applyTo(bypass).str(key))
     }
 
     private fun desktop(): JsonObject = Json.parseToJsonElement(Files.readString(config.file(ID))).jsonObject

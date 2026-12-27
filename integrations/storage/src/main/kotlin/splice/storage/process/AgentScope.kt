@@ -1,5 +1,6 @@
 package splice.storage.process
 
+import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
@@ -25,7 +26,11 @@ public class AgentScope(
     private val cgroups: Path = Path.of("/sys/fs/cgroup"),
 ) {
     /** Moves [agent] into a scope of its own; false where it stays: off Linux, outside a user service, or on a refusal. */
-    public fun adopt(agent: Process): Boolean {
+    public fun adopt(agent: Process): Boolean = Cancellables.runCatchingBestEffort {
+        move(agent)
+    }.onFailure { HandledFailures.record("agent_scope.move", it) }.getOrDefault(false)
+
+    private fun move(agent: Process): Boolean {
         val own = cgroup() ?: return false
         val service = own.fileName?.toString()?.takeIf {
             it.endsWith(SERVICE_UNIT_SUFFIX) && USER_MANAGER_CGROUP in own.toString()
@@ -69,9 +74,15 @@ public class AgentScope(
 
     /** CPU microseconds per second that [own] may use, null without a quota. `cpu.max` holds "<quota|max> <period>". */
     private fun quota(own: Path): Long? = try {
-        val (limit, period) = Files.readString(cgroups.resolve(own.toString().removePrefix("/")).resolve("cpu.max"))
-            .trim().split(' ').map(String::toLongOrNull)
-        if (limit == null || period == null) null else limit * MICROS_PER_SECOND / period
+        val fields = Files.readString(cgroups.resolve(own.toString().removePrefix("/")).resolve("cpu.max"))
+            .trim().split(' ')
+        if (fields.first() == "max") {
+            null
+        } else {
+            val period = fields[1].toLong()
+            require(period > 0L)
+            Math.multiplyExact(fields.first().toLong(), MICROS_PER_SECOND) / period
+        }
     } catch (failure: IOException) {
         HandledFailures.record("agent_scope.quota", failure)
         null

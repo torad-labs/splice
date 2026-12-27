@@ -546,6 +546,8 @@ Desktop's own readers are not moved: it still looks for earlier Claude Code sess
 
 ### The seatd group of Desktop seats
 
+`code_launcher` chooses how Desktop starts Code sessions. The default `"managed"` keeps seatd, Gemini and live switching available. `"native"` requests direct Claude Code through the gateway. `"auto"` lets Splice pick a direct launch on compatible installations. A custom Code folder or seat group requires the managed launcher. See [Desktop launcher selection](claude-desktop.md#choosing-how-desktop-starts-code).
+
 `seat_group` names the seatd group that Desktop Code sessions start their seats in. Unset, the launcher passes no group and seatd places each seat as it always has.
 
 ```toml

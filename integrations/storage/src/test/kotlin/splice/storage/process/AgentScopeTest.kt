@@ -75,6 +75,13 @@ class AgentScopeTest {
         assertTrue(said.single().contains("stays in splice.service"), said.toString())
     }
 
+    @Test
+    fun `a broken cpu limit keeps the live child with its owner`() {
+        assertFalse(scope(SERVICE, cpuMax = "2000 0").adopt(agent))
+        assertFalse(asked.exists())
+        assertTrue(agent.isAlive)
+    }
+
     private fun List<String>.after(word: String, count: Int) = subList(indexOf(word), indexOf(word) + count)
 
     private fun scope(cgroup: String, cpuMax: String = "max 100000", exit: Int = 0): AgentScope {

@@ -103,6 +103,8 @@ class CodeModeToolLoadTest {
                         "widget_code" in it.toString()
                 }
                 assertTrue(declared, "GPT received the widget schema")
+                assertFalse(TOOL_NOTE in session.lastRead().toString())
+                assertEquals(1, session.openings().size, "the original script manual stays cached")
                 assertEquals(name, drawn.name)
                 assertEquals("<svg/>", JsonScalars.str(drawn.input, "widget_code"))
                 session.talk.result(drawn.id, "Drawn")

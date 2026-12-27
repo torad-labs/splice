@@ -8,7 +8,7 @@ out=$(mktemp -d build/compile.XXXXXXXX)
 kotlinc -jvm-target 21 -classpath "$splice" src/desktoppeers/*.kt test/checks/*.kt -d "$out"
 jar --create --file "$out/desktoppeers.jar" -C "$out" desktoppeers -C resources .
 mkdir "$out/cowork"
-cp ../../../../tools/cowork/{main.ts,composer.js,clipboard.js,log.js,link.sh} "$out/cowork/"
+cp -r ../../../../tools/cowork/{main.ts,composer.js,clipboard.js,log.js,link.sh,keyboard-lender@torad.ai} "$out/cowork/"
 jar --update --file "$out/desktoppeers.jar" -C "$out" cowork
 java -cp "$out/desktoppeers.jar:$splice:$out" checks.Checks "$@"
 mv "$out/desktoppeers.jar" build/desktoppeers.jar

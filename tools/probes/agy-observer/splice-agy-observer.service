@@ -1,0 +1,15 @@
+[Unit]
+Description=Splice and seatd local agy generation observer
+
+[Service]
+ExecStart=%h/.local/share/splice-agy-observer/bun %h/.local/share/splice-agy-observer/agy-cache.ts
+Restart=on-failure
+RestartSec=10s
+Nice=10
+MemoryMax=384M
+CPUQuota=50%
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

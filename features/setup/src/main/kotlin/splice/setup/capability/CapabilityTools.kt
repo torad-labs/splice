@@ -88,6 +88,9 @@ public class CapabilityTools(private val facts: Capabilities) {
         val managed = facts.desktop.managed
             ?.takeIf { facts.desktop.mode == DesktopMode.APP || facts.desktop.mode == DesktopMode.SIDE_BY_SIDE }
             ?: return null
+        if (facts.desktop.nativeCode) {
+            return ToolReading(MANAGED_ROW, ToolLevel.INFO, "Native Claude Code; no wrapper required")
+        }
         return ToolReading(MANAGED_ROW, managed.level(), managed.said(), managed.pointed())
     }
 

@@ -103,8 +103,11 @@ public class DesktopSwitch(
         done.copy(said = withSeatdStatus("${done.said}${settingsTidy.tidied()}"))
     }
 
-    private fun withSeatdStatus(said: String): String =
-        if (runtime.seatdInstalled()) said else "$said. ${SeatdAdvice.CODE_TAB}"
+    private fun withSeatdStatus(said: String): String = when {
+        app.nativeCode -> "$said. Native Claude Code is selected. Use the managed launcher for live switching."
+        runtime.seatdInstalled() -> said
+        else -> "$said. ${SeatdAdvice.CODE_TAB}"
+    }
 
     /** The selector [model] stands for when it is the id Claude Desktop lists a model under (a Claude model's own id,
      *  or the name Claude's clients keep for another lab's): the person's own pick from Desktop's list, never dropped

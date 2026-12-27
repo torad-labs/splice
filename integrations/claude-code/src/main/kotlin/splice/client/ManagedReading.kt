@@ -24,6 +24,17 @@ public data class ManagedReading(
     public val read: List<Pair<Path, JsonObject>>,
     public val unread: List<String>,
 ) {
+    /** An absent main file or a readable set containing only the two keys installed by Splice. */
+    internal fun onlyLauncher(launch: Path, dropIns: List<Path>): Boolean {
+        if (!read.map { it.first }.containsAll(dropIns)) return false
+        if (state != ManagedFile.Absent && state !is ManagedFile.Read) return false
+        val owned = mapOf(
+            PARENT_SETTINGS_KEY to JsonPrimitive(PARENT_SETTINGS_MERGE),
+            PROCESS_WRAPPER_KEY to JsonPrimitive(launch.toString()),
+        )
+        return read.all { (_, settings) -> settings.all { (key, value) -> owned[key] == value } }
+    }
+
     /** The file whose value for [key] the merged files give, the last one read that sets it; null where none does. */
     public fun held(key: String): ManagedHeld? = read.lastOrNull { key in it.second }
         ?.let { (path, settings) -> ManagedHeld(path, ManagedFile.Read(settings).value(key)) }

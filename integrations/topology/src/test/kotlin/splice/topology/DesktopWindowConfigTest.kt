@@ -58,6 +58,20 @@ class DesktopWindowConfigTest {
     }
 
     @Test
+    fun `only known launchers are accepted and native cannot ignore a configured folder`() {
+        for (choice in listOf("auto", "native", "managed")) {
+            assertInstanceOf(ConfigRead.Ready::class.java, read("[desktop]\ncode_launcher = \"$choice\""))
+        }
+        for (bad in listOf("true", "1", "\"off\"", "\"\"")) {
+            assertEquals(listOf("desktop.code_launcher"), refusedAt("desktop.code_launcher = $bad"))
+        }
+        val conflict = "[desktop]\ncode_launcher = \"native\"\ncode_config_dir = \"~/.work\""
+        assertEquals(listOf("desktop.code_launcher"), refusedAt(conflict))
+        val group = "[desktop]\ncode_launcher = \"native\"\nseat_group = \"tools\""
+        assertEquals(listOf("desktop.code_launcher"), refusedAt(group))
+    }
+
+    @Test
     fun `the seat group parses as written, and a name seatd would refuse refuses boot at its key`() {
         val named = assertInstanceOf(ConfigRead.Ready::class.java, read("[desktop]\nseat_group = \"crew_7-b\"\n"))
         assertEquals(DesktopConfig(seatGroup = "crew_7-b"), named.topology.desktop)

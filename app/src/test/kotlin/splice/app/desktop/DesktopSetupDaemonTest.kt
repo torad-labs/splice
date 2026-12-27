@@ -120,14 +120,22 @@ class DesktopSetupDaemonTest {
             val answer = post(mgmt, "/api/desktop/on", """{}""")
             assertTrue(answer.str("said").contains("Claude (Splice) gateway mode is on"), answer.toString())
             assertFalse(Files.exists(DesktopAppConfig(fixtureEnv).library), "primary Claude-3p must stay untouched")
-            // Electron ignores XDG_CONFIG_HOME on macOS. Check both libraries at their real fixture paths.
-            val root = if (System.getProperty("os.name").startsWith("Mac")) {
-                home.resolve("Library/Application Support")
-            } else {
-                xdg
+            val desktopHome = DesktopAppConfig(fixtureEnv).library.parent.parent
+            assertIsolatedGatewayConfig(desktopHome, statePaths)
+            assertIsolatedRelaunchAndOff(mgmt, desktopHome, statePaths)
+        }
+    }
+
+    @Test
+    fun `native gateway starts without seatd and keeps the user's bypass mode and hooks`(@TempDir tmp: Path) {
+        val fixture = NativeGatewayHome(tmp)
+        fixture.withManagedFolder {
+            withDaemon(tmp, fixture.home, fixture.env) { paths, mgmt ->
+                post(mgmt, "/api/desktop/on", "{}")
+                assertIsolatedGatewayConfig(fixture.desktopHome, paths)
+                fixture.assertNative()
+                assertIsolatedRelaunchAndOff(mgmt, fixture.desktopHome, paths)
             }
-            assertIsolatedGatewayConfig(root, statePaths)
-            assertIsolatedRelaunchAndOff(mgmt, root, statePaths)
         }
     }
 
@@ -392,8 +400,8 @@ class DesktopSetupDaemonTest {
         assertEquals("Work Bedrock", state.str("other"))
     }
 
-    private fun assertIsolatedGatewayConfig(root: Path, statePaths: StatePaths) {
-        val isolatedLib = root.resolve("claude-splice/Claude-3p/configLibrary")
+    private fun assertIsolatedGatewayConfig(desktopHome: Path, statePaths: StatePaths) {
+        val isolatedLib = desktopHome.resolve("claude-splice/Claude-3p/configLibrary")
         val meta = json.parseToJsonElement(Files.readString(isolatedLib.resolve("_meta.json"))).jsonObject
         assertEquals(SIDE_BY_SIDE_CONFIG_ID, meta.str("appliedId"))
         val written = json.parseToJsonElement(
@@ -413,7 +421,7 @@ class DesktopSetupDaemonTest {
         assertEquals(desktopKey, printed)
     }
 
-    private suspend fun assertIsolatedRelaunchAndOff(mgmt: String, root: Path, statePaths: StatePaths) {
+    private suspend fun assertIsolatedRelaunchAndOff(mgmt: String, desktopHome: Path, statePaths: StatePaths) {
         assertEquals("side_by_side", get(mgmt, "/api/desktop").str("mode"))
         assertEquals("false", get(mgmt, "/api/desktop").str("relaunched"))
         val isolatedLib = root.resolve("claude-splice/Claude-3p/configLibrary")
@@ -423,7 +431,7 @@ class DesktopSetupDaemonTest {
         assertEquals("true", activeState.str("picker_current"))
         post(mgmt, "/api/desktop/off")
         assertEquals("off", get(mgmt, "/api/desktop").str("mode"))
-        assertFalse(Files.exists(root.resolve("Claude-3p")))
+        assertFalse(Files.exists(desktopHome.resolve("Claude-3p")))
     }
 
     /** The headers every request of a Desktop that loads [configFile] carries. */
@@ -515,4 +523,39 @@ class DesktopSetupDaemonTest {
         pinned_model = "claude-opus-5-5"
         claude = { command = "claude-anthropic" }
     """.trimIndent()
+}
+
+private class NativeGatewayHome(private val tmp: Path) {
+    val home: Path = Files.createDirectories(tmp.resolve("home"))
+    private val vars = mapOf(
+        "HOME" to home.toString(),
+        "XDG_CONFIG_HOME" to tmp.resolve("config").toString(),
+        "SPLICE_STATE_DIR" to tmp.resolve("state").toString(),
+    )
+    val env = EnvReader { vars[it] }
+    val desktopHome: Path get() = DesktopAppConfig(env).library.parent.parent
+    private val settings = Files.createDirectories(home.resolve(".claude")).resolve("settings.json")
+    private val guard = """{"matcher":"*","hooks":[{"type":"command","command":"guard"}]}"""
+    private val before = """{"permissions":{"defaultMode":"bypassPermissions"},"hooks":{"PreToolUse":[$guard]}}"""
+
+    fun withManagedFolder(block: () -> Unit) {
+        val config = Files.createDirectories(tmp.resolve("config/splice")).resolve("splice.toml")
+        Files.writeString(config, "desktop.code_launcher = \"native\"")
+        Files.writeString(settings, before)
+        val property = "splice.managedSettingsDir"
+        val prior = System.setProperty(property, tmp.resolve("managed").toString())
+        try {
+            block()
+        } finally {
+            if (prior == null) System.clearProperty(property) else System.setProperty(property, prior)
+        }
+    }
+
+    fun assertNative() {
+        val file = desktopHome.resolve("claude-splice/Claude-3p/configLibrary/$SIDE_BY_SIDE_CONFIG_ID.json")
+        val profile = Json.parseToJsonElement(Files.readString(file)).jsonObject
+        assertEquals("bypassPermissions", profile.getValue("codeDefaultPermissionMode").jsonPrimitive.content)
+        assertEquals("false", profile.getValue("claudeCodeProcessWrapperEnabled").jsonPrimitive.content)
+        assertEquals(before, Files.readString(settings))
+    }
 }

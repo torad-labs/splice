@@ -1,0 +1,1 @@
+{ "uuid": "keyboard-lender@torad.ai", "name": "Keyboard lender", "description": "Gives Claude Desktop the keyboard for the moment a message from Torad Code goes in, and gives it back.", "shell-version": ["48", "49", "50", "51"], "version": 1 }

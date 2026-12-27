@@ -78,7 +78,7 @@ function run(args: string[], input?: string) {
 }
 
 /** Lends the clipboard to a paste. `back` puts back what was there. */
-type Lent = { put(text: string): Promise<void>; take(): Promise<string>; back(): Promise<void> };
+type Lent = { put(text: string): Promise<void>; back(): Promise<void> };
 
 /**
  * GNOME's clipboard is served by whoever copied last, so the helper that gives his back stays behind to serve it. In a
@@ -93,10 +93,6 @@ function borrowClipboard(): Lent {
   };
   return {
     put: text => ask({ text }),
-    async take() {
-      child.stdin.write(JSON.stringify({ take: true }) + "\n");
-      return JSON.parse((await answers.next()).value!);
-    },
     async back() {
       await ask({ back: true });
       child.stdin.end();
@@ -123,7 +119,7 @@ function borrowXClipboard(replace: boolean): Lent {
     if (result.status !== 0) throw Error("Could not copy the message to the clipboard.");
     last = value;
   };
-  return { put: async text => copy(text), take: async () => (last = run(read)), back: async () => { if (run(read) === last) copy(previous); } };
+  return { put: async text => copy(text), back: async () => { if (run(read) === last) copy(previous); } };
 }
 
 function parseLine(line: string): any | undefined {
@@ -257,6 +253,13 @@ async function lock(path: string): Promise<() => void> {
 
 const FEATURES = ["act", "links", "long", "clipboard", "mid-turn", "bridge-now", "link", "act-now"];
 
+/** Asks the GNOME extension. False where it isn't running. */
+function lender(method: "Elsewhere" | "Lend" | "Back", pid: number): boolean {
+  const said = spawnSync("busctl", ["--user", "call", "ai.torad.KeyboardLender", "/ai/torad/KeyboardLender", "ai.torad.KeyboardLender", method, "u", String(pid)], { encoding: "utf8" });
+  if (said.error) throw said.error;
+  return said.stdout.trim() === "b true";
+}
+
 function resolveDesktopChat(config: string, target: string) {
   const candidates = [
     { dir: join(config, "claude-splice", "Claude-3p"), isolated: true },
@@ -332,13 +335,18 @@ async function main() {
   const pause = options.includes("--now") ? "now" : action === "wake" ? "wake" : "own";
   let idleSince = 0;
   /** Runs one step in the window, and says how it ended. */
+  let draft: string | undefined;
   const ui = (step: string, words = text): "done" | "here" | "edited" | "interrupted" | "gone" | "not shown" | "waits" | "draft" => {
     const result = spawnSync("gjs", ["-m", join(import.meta.dir, "composer.js"), String(pid), chat.id, step, id, String(idleSince), pause], {
-      input: JSON.stringify({ ...shared, text: words }), encoding: "utf8", // What it waits for here, for as long as it does, is said as it comes; a step that only looks says it once.
+      input: JSON.stringify({ ...shared, text: words, over: draft }), encoding: "utf8", // What it waits for here, for as long as it does, is said as it comes; a step that only looks says it once.
       stdio: ["pipe", step === "ready" ? "pipe" : "inherit", "pipe"],
     });
     if (result.error) throw result.error;
-    for (const line of (result.stdout ?? "").split("\n").filter(Boolean)) says(JSON.parse(line).reason);
+    for (const line of (result.stdout ?? "").split("\n").filter(Boolean)) {
+      const row = JSON.parse(line);
+      if (row.draft === undefined) says(row.reason);
+      else draft = row.draft;
+    }
     // The accessibility library writes notes of its own there.
     const said = result.stderr.split("\n").filter(line => line.trim() && !/^\(gjs:|^\s*$/.test(line)).at(-1);
     if (said) console.error(said);
@@ -348,14 +356,43 @@ async function main() {
   };
   const interruptedBy = () => says(action === "wake" ? "Desktop activity or a prompt interrupted submission" : "Something in Desktop interrupted it, and it goes in again");
 
-  /** Pastes the words, piece by piece. */
+  /**
+   * Runs steps that Desktop takes only while its window has the keyboard: its Cut, Paste and Undo do nothing without it.
+   * On GNOME Wayland no program can ask for that, so the extension beside this file lends it, and gives it back.
+   */
+  function withKeyboard<T>(steps: () => T): T {
+    if (!process.env.WAYLAND_DISPLAY) return steps();
+    const elsewhere = lender("Elsewhere", pid);
+    ui(elsewhere ? "gap" : "rest");
+    const lent = elsewhere && lender("Lend", pid);
+    try { return steps(); } catch (error) {
+      throw lent ? error : Error("Desktop takes words only while its window has the keyboard. Install the Keyboard lender extension (tools/cowork/README.md).", { cause: error });
+    } finally { if (lent) lender("Back", pid); }
+  }
+
+  /** Whether the box may still hold other words than his draft. */
+  let mixed = false;
+  /** Takes out again what went in. */
+  const withdraw = (words = text) => {
+    mixed = true;
+    const how = withKeyboard(() => ui("withdraw", words));
+    mixed = how === "edited";
+    return how;
+  };
+
+  /** Pastes the words, piece by piece. "edited": the person wrote in the box first, and nothing went in. */
   async function type(clipboard: Lent, words = text) {
     let inBox = "";
     for (const piece of pieces(words)) {
       await clipboard.put(piece);
-      if (ui("menu", inBox) === "interrupted") return "interrupted";
+      const before = inBox;
       inBox += piece;
-      if (ui("paste", inBox) === "interrupted") return "interrupted";
+      const how = withKeyboard(() => {
+        if (draft !== undefined && !before) return ui("over", inBox);
+        const opened = ui("menu", before);
+        return opened === "done" ? ui("paste", inBox) : opened;
+      });
+      if (how !== "done") return how;
     }
     return "done";
   }
@@ -380,7 +417,8 @@ async function main() {
     const release = await lock(join(state, "composer.lock"));
     let start: number | undefined;
     let clipboard: Lent | undefined;
-    let draft: string | undefined;
+    let sent = false;
+    draft = undefined;
     try {
       // Another run of this same request was ahead of this one.
       if (existsSync(record)) break;
@@ -408,21 +446,16 @@ async function main() {
           continue;
         }
         clipboard = process.env.WAYLAND_DISPLAY ? borrowClipboard() : borrowXClipboard(options.includes("--replace-clipboard"));
-        if (ready === "draft") {
-          await clipboard.put(" ");
-          if (ui("cut") === "interrupted") { interruptedBy(); continue; }
-          draft = await clipboard.take();
-          writeFileSync(record + ".draft", draft, { mode: 0o600 });
-        }
+        if (draft !== undefined) writeFileSync(record + ".draft", draft, { mode: 0o600 });
         writeFileSync(typing, "", { mode: 0o600 });
         const typed = await type(clipboard).catch(error => {
           // Nothing was sent: what went in is taken out again.
-          if (ui("withdraw") !== "edited") unlinkSync(typing);
+          if (withdraw() !== "edited") unlinkSync(typing);
           throw error;
         });
-        if (typed === "interrupted") {
+        if (typed !== "done") {
           interruptedBy();
-          if (ui("withdraw") === "edited") throw Error("You changed the pasted words, so they were left in the box, unsent.");
+          if (typed !== "edited" && withdraw() === "edited") throw Error("You changed the pasted words, so they were left in the box, unsent.");
           unlinkSync(typing);
           continue;
         }
@@ -433,7 +466,7 @@ async function main() {
       const ended = ui(press ? "press" : "submit");
       if (ended === "interrupted" || ended === "gone" || ended === "not shown") {
         if (!press) {
-          if (ui("withdraw") === "edited" || seen(start)()) break;
+          if (withdraw() === "edited" || seen(start)()) break;
         }
         unlinkSync(record);
         if (ended === "gone") return report({ status: "gone" });
@@ -441,12 +474,21 @@ async function main() {
         interruptedBy();
         continue;
       }
+      sent = true;
       break;
     } finally {
       if (draft !== undefined) {
         // His own words go back where they stood. Until they are there, they are kept beside the receipt.
+        const his = draft;
         try {
-          await type(clipboard!, draft);
+          if (mixed) throw Error("The box was changed meanwhile.");
+          if (sent) {
+            draft = undefined;
+            for (let how = await type(clipboard!, his); how !== "done"; how = await type(clipboard!, his)) {
+              if (how === "edited") throw Error("The person began to write something else.");
+              withdraw(his);
+            }
+          }
           unlinkSync(record + ".draft");
         } catch (error) { console.error(`${(error as Error).message} The person's draft is kept in ${record}.draft.`); }
       }

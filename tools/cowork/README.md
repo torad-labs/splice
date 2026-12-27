@@ -32,8 +32,8 @@ When Claude is in front or the foreground is unknown (including GNOME
 Wayland), a wake waits for one minute without input. On X11 with another
 application visibly active, it waits five seconds, and it leaves drafts alone.
 A signed request is the person's own and never waits for that: it goes in while
-they use the computer. Only while they type in Desktop itself does it wait, until
-a second without a key there. A text draft is cut out, and pasted back after
+they use the computer, in a pause between two keys (half a second; two seconds
+where they type in Desktop itself). A text draft is pasted over, and put back after
 Send. It is kept in `<receipt>.draft` until it is back. The command checks for
 prompts before Send, and uses Desktop's Back action afterwards if it switched
 chats. Desktop controls whether the previous scroll position is preserved. A
@@ -101,6 +101,21 @@ a time, none while another waits untaken, and it ends a carrier that isn't
 answered in 10 seconds. The link stays queued and Desktop takes it once it
 answers. Anything that hands Desktop a link should run this script (feature
 `link`) with the same gate, `eli-desktop-link-<uid>` in the temporary folder.
+
+## GNOME Wayland: the Keyboard lender
+
+Desktop's Paste does nothing unless its window has the keyboard, and on Wayland no program can take that. So without
+help a message goes in only while Desktop is the window in use. The GNOME Shell extension in this folder lends
+Desktop the keyboard for the paste, about half a second. It raises and moves nothing. The keyboard goes back after the
+paste, or at the person's first key, before that key goes anywhere; the message then goes in at the next pause.
+
+```bash
+cp -r "tools/cowork/keyboard-lender@torad.ai" ~/.local/share/gnome-shell/extensions/
+```
+
+Log out and in, since GNOME finds a new extension only at login, then run
+`gnome-extensions enable keyboard-lender@torad.ai`. It serves `ai.torad.KeyboardLender` on the session bus, which
+any program of the same user can call, and it lends the keyboard to a Claude window only, for three seconds at most.
 
 ## Send now
 

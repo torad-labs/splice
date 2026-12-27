@@ -10,7 +10,7 @@ const [pid, session, action, id, since, pause] = ARGV;
 // What this step is given on stdin. `text`: the words the box holds, or is to hold. `act`: what the request is tied to.
 // `log`: the file and offset its later rows are read from. `at`: the address, where it isn't the chat's own.
 const given = readInput();
-const { text = "", act, log, at = "app://localhost/cowork/" + session } = given;
+const { text = "", over: draft, act, log, at = "app://localhost/cowork/" + session } = given;
 /** The person's own words or press: it goes in while they use the computer, over a draft of theirs. */
 const own = pause !== "wake";
 /** The person said to send it whatever stands there. */
@@ -183,6 +183,7 @@ function perform(app, editor) {
   }
   if (action === "ready") return true;
   if (action === "menu") {
+    if (!text && !isEmpty(entry)) { outcome = EDITED; return true; }
     if (!holds(entry, text)) return false;
     contextMenu(entry, true);
     return true;
@@ -316,10 +317,16 @@ let scheduled = false;
 let undo = "open";
 let opened = 0;
 
-function hold(reason) {
+/** Says what it waits for, and goes on once that is over. */
+function waitFor(reason) {
   if (expiry) { GLib.source_remove(expiry); expiry = 0; }
   if (waiting !== reason && action !== "look") print(JSON.stringify({ session, id, status: "waiting", reason }));
   waiting = reason;
+  return false;
+}
+/** The same, but a step that has his window for it ends, and frees it meanwhile. */
+function hold(reason) {
+  waitFor(reason);
   if (action !== "ready" && action !== "look") return false;
   outcome = WAITS;
   return true;
@@ -352,38 +359,35 @@ function typesThere(app) {
   return now - typed.since < 500 ? "look again" : "no";
 }
 
-/** Takes his draft out to the clipboard. A key of his that got in between is undone, and the draft left where it is. */
-let cutting = "Select";
-let cutOpened = false;
-let his;
-function cut(app, entry) {
-  const now = lines(entry).join("\n");
-  his ??= now;
-  if (cutting === "") return isEmpty(entry);
-  if (cutting === "Undo" && now === his) { outcome = INTERRUPTED; return true; }
-  if (!cutOpened) {
-    if (cutting === "Cut" && now !== his) cutting = "Undo";
+/** Pastes over his draft, which stays Desktop's to undo. Cut would leave it as what Desktop pastes from then on. */
+let choice = "Select";
+let choosing = false;
+function pasteOver(app, entry) {
+  if (!choosing) {
+    // He wrote on meanwhile: nothing was touched yet, so it begins again with what stands there now.
+    if (choice === "Select" && lines(entry).join("\n") !== draft) { outcome = EDITED; return true; }
     contextMenu(entry, true);
-    cutOpened = true;
+    choosing = true;
     later(200);
     return false;
   }
-  const items = menuItem(app, cutting).filter(enabled);
+  const items = menuItem(app, choice).filter(enabled);
   if (items.length !== 1) return false;
   click(items[0]);
-  if (cutting !== "Undo") cutting = cutting === "Select" ? "Cut" : "";
-  cutOpened = false;
+  choosing = false;
+  if (choice === "Paste") pasted = true;
+  choice = "Paste";
   later(200);
   return false;
 }
 
-/** Undoes what was pasted, piece by piece, while the box holds nothing but that. */
+/** Undoes what was pasted, piece by piece, while the box holds nothing but that, up to the draft that stood there. */
 function withdraw(app) {
   const reason = dialogs(app);
   if (reason) return hold(reason);
   const editor = composer(app);
   if (!editor) return false;
-  if (isEmpty(editor.entry)) return true;
+  if (isEmpty(editor.entry) || lines(editor.entry).join("\n") === draft) return true;
   // Enter, deletion and edits are indistinguishable here. Reconcile the original audit offset instead of treating a
   // missing paste as undone.
   const now = lines(editor.entry).join("\n");
@@ -409,6 +413,13 @@ function withdraw(app) {
 }
 
 function check() {
+  if (action === "gap" || action === "rest") {
+    // The keyboard is lent between two keys of his, and his next one ends that. In Desktop itself nothing can, and it
+    // would take the place of his draft: there it takes a longer pause.
+    if (idleMillis() >= (action === "gap" ? 500 : 2000)) return true;
+    later(100);
+    return hold("The person is typing");
+  }
   const app = children(desktop).find(node => node.get_process_id() === Number(pid));
   if (!app) return false;
   if (action === "back") { back(app); return true; }
@@ -453,14 +464,16 @@ function check() {
   if (editor && action === "ready" && (!isEmpty(editor.entry) || (editor.send && enabled(editor.send)))) {
     // A file can't be taken out and put back, and it would go with the words.
     if (hasFile(app)) return hold("This chat has a draft with a file");
-    if (!own) return hold("This chat has a draft");
+    // Of more lines only the last ones can be read, and the rest would be lost.
+    if (!own || lines(editor.entry).length > 100) return hold("This chat has a draft");
     const types = typesThere(app);
-    if (types === "yes") return hold("The person is typing in this chat");
+    if (types === "yes") return waitFor("The person is typing in this chat");
     if (types === "look again") return false;
+    print(JSON.stringify({ draft: lines(editor.entry).join("\n") }));
     outcome = DRAFT;
     return true;
   }
-  if (editor && action === "cut") return cut(app, editor.entry);
+  if (editor && action === "over") return pasteOver(app, editor.entry);
   return editor ? perform(app, editor) : false;
 }
 
@@ -483,9 +496,12 @@ function later(ms) {
 /** Gives it another while to show: something it did moved the page on. */
 function extend() {
   if (expiry) GLib.source_remove(expiry);
-  expiry = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 8000, () => {
+  // Paste does nothing once the lent keyboard went back to him, which his first key does.
+  const lent = GLib.getenv("WAYLAND_DISPLAY") && ["paste", "over"].includes(action);
+  expiry = GLib.timeout_add(GLib.PRIORITY_DEFAULT, lent ? 2000 : 8000, () => {
     expiry = 0;
-    if (action === "press" && !pressedAny) outcome = NOT_SHOWN;
+    if (lent) outcome = INTERRUPTED;
+    else if (action === "press" && !pressedAny) outcome = NOT_SHOWN;
     else failure = Error(["submit", "menu", "paste"].includes(action) ? "Check the draft in Desktop; it did not match the requested text." :
       action === "press" ? "Desktop did not go on after the first press." :
       "No matching reply box. Open Claude (Splice) with --force-renderer-accessibility and try again.");

@@ -33,11 +33,12 @@ class AntigravityDoorTransitionTest {
     private val scriptIds = AtomicInteger(0)
 
     @Test
-    fun `a paused tool keeps its owner through idle expiry and a second chat at capacity`() = runBlocking {
+    fun `paused tools survive pool pressure and use full history after their owner shuts down`() = runBlocking {
         val promptLog = tempDir.resolve("live-prompts.log")
         val sessionLog = tempDir.resolve("live-sessions.log")
         val script = writeFakeAgy(evictionToolAgyScript(promptLog, sessionLog))
         val tools = lookupPriceTools()
+        val other = RecordingSink()
         var now = 1_000L
         AntigravityDoorEngine(
             this,
@@ -52,9 +53,8 @@ class AntigravityDoorTransitionTest {
             engine.serve(initialToolRequest(tools), "gem-4-neon", first)
             val (id, name, input) = first.tools.single()
             now += 10_000L
-            val other = RecordingSink()
-            engine.serve(initialToolRequest(tools), "gem-4-neon", other, sessionHint = "another chat")
-            assertEquals("lookup_price", other.tools.single().second)
+            val paused = engine.serve(initialToolRequest(tools), "gem-4-neon", other, sessionHint = "another chat")
+            assertTrue(paused is DoorAgyTurnResult.Completed && paused.hasToolUse, "second chat paused: $paused")
             val follow = toolResultRequest(tools, ToolCallSpec(id, name, input), "detail-".repeat(400) + "TAIL_MARKER")
             val answer = RecordingSink()
             val result = engine.serve(follow, "gem-4-neon", answer)
@@ -64,36 +64,24 @@ class AntigravityDoorTransitionTest {
             assertEquals(2, Files.readAllLines(sessionLog).size, "one process per conversation")
             assertEquals(2, Files.readAllLines(promptLog).size, "no repeated user prompt")
         }
-    }
-
-    @Test
-    fun `tool result survives owner loss and reaches a replacement session untruncated`() = runBlocking {
-        val promptLog = tempDir.resolve("eviction-prompts.log")
-        val sessionLog = tempDir.resolve("eviction-sessions.log")
-        val script = writeFakeAgy(evictionToolAgyScript(promptLog, sessionLog))
-        val tools = lookupPriceTools()
-        val sink1 = RecordingSink()
+        // The other chat still has a pending tool when the engine shuts down. Replay its result exactly once.
         AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
-            val res1 = engine.serve(initialToolRequest(tools), "gem-4-neon", sink1)
-            assertTrue(res1 is DoorAgyTurnResult.Completed && res1.hasToolUse, "turn 1 must pause for tool: $res1")
-        }
-        AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
-            val (toolId, toolName, toolInput) = sink1.tools.single()
+            val (toolId, toolName, toolInput) = other.tools.single()
             assertEquals("lookup_price", toolName)
             val longResult = "\$142.50 | " + "detail-".repeat(400) + "TAIL_RESULT_MARKER"
             assertTrue(longResult.length > 2_500, "fixture must exceed historical snippet cap")
             val sink2 = RecordingSink()
             val req2 = toolResultRequest(tools, ToolCallSpec(toolId, toolName, toolInput), longResult)
-            val res2 = engine.serve(req2, "gem-4-neon", sink2)
+            val res2 = engine.serve(req2, "gem-4-neon", sink2, sessionHint = "another chat")
             assertEquals(DoorAgyTurnResult.Completed(false, false, 20, 12), res2)
             assertTrue(sink2.tools.isEmpty(), "replacement session must not re-invoke the completed tool")
             assertEquals(listOf("Continued with completed tool result"), sink2.text)
 
             val openedSessions = Files.readAllLines(sessionLog).filter { it.isNotBlank() }
-            assertEquals(2, openedSessions.size, "lost owner must be replaced: $openedSessions")
+            assertEquals(3, openedSessions.size, "lost owner must be replaced: $openedSessions")
             val prompts = Files.readAllLines(promptLog).filter { it.isNotBlank() }
-            assertEquals(2, prompts.size, "expected 2 session/prompt calls: $prompts")
-            val replacementPrompt = prompts[1]
+            assertEquals(3, prompts.size, "only the lost owner needs another prompt: $prompts")
+            val replacementPrompt = prompts.last()
             assertTrue("what is NVDA price?" in replacementPrompt, replacementPrompt)
             assertTrue("lookup_price" in replacementPrompt && toolId in replacementPrompt, replacementPrompt)
             assertTrue("\$142.50" in replacementPrompt, replacementPrompt)

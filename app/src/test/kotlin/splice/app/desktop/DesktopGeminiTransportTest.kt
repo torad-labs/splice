@@ -115,6 +115,26 @@ class DesktopGeminiTransportTest {
         }
 
     @Test
+    fun `a rate limit inside a generation failure keeps the turn open and steering goes straight through`() {
+        for (diagnostic in listOf(false, true)) {
+            chat(tempDir.resolve("limit-$diagnostic")) { desktop, agy ->
+                val first = desktop.send(listOf("Check the build"))
+                agy.says(0, 0, "Checking.")
+                if (diagnostic) agy.exhausted()
+                agy.givesUp(0, 1, BROKEN, limited = !diagnostic)
+                assertTrue(first.notice().contains("limiting requests"))
+                val steer = desktop.send(listOf("Check the build", "Checking.", "Just give me the version"))
+                assertEquals(listOf("Just give me the version"), agy.given(1))
+                agy.says(1, 0, "7")
+                agy.ends(1, 1)
+                assertEquals("7", steer.rest())
+                assertTrue(first.rest().contains("Stopped for the new message"))
+                assertEquals("", first.failure)
+            }
+        }
+    }
+
+    @Test
     fun `a reply that stays broken ends with agy's words, and a blocked one is not asked for again`() {
         for ((words, tries) in listOf(BROKEN to 4, BLOCKED to 1)) {
             chat(tempDir.resolve("tries-$tries")) { desktop, agy ->
@@ -254,6 +274,15 @@ class DesktopGeminiTransportTest {
             return shown.toString()
         }
 
+        fun notice(): String {
+            while (lines.hasNext()) {
+                val event = lines.next().removePrefix("data: ").takeIf { it.startsWith("{") } ?: continue
+                val delta = Json.parseToJsonElement(event).jsonObject["delta"] as? JsonObject
+                delta?.get("thinking")?.let { return it.jsonPrimitive.content }
+            }
+            return ""
+        }
+
         fun rest(): String = until(Int.MAX_VALUE)
     }
 
@@ -326,14 +355,21 @@ class DesktopGeminiTransportTest {
             }
         }
 
+        fun exhausted() {
+            prompt(0)
+            val log = Path.of(Files.readString(dir.resolve("log-path")))
+            Files.writeString(log, "agent executor error: transport error (ResourceExhausted, HTTP 429)\n")
+        }
+
         /** `agy` fails the prompt after its own tries, and stays. */
-        fun givesUp(turn: Int, line: Int, words: String) {
+        fun givesUp(turn: Int, line: Int, words: String, limited: Boolean = false) {
             val asked = prompt(turn).getValue("id")
             write(turn, line) {
                 put("id", asked)
                 putJsonObject("error") {
                     put("code", -32603)
                     put("message", words)
+                    if (limited) putJsonObject("data") { put("status", "RESOURCE_EXHAUSTED") }
                 }
             }
         }
@@ -369,6 +405,13 @@ class DesktopGeminiTransportTest {
             #!/usr/bin/env bash
             set -euo pipefail
             turn=0
+            for arg in "${'$'}@"; do
+              if [[ "${'$'}arg" == --log-file=* ]]; then
+                log="${'$'}{arg#--log-file=}"
+                : > "${'$'}log"
+                printf '%s' "${'$'}log" > "@DIR@/log-path"
+              fi
+            done
             answer() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "${'$'}(sed -n 's/.*"id":\([0-9]*\).*/\1/p' <<<"${'$'}line")" "${'$'}1"; }
             while IFS= read -r line; do
               case "${'$'}line" in

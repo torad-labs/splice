@@ -2,9 +2,11 @@ package splice.provider.antigravity.door
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -16,7 +18,7 @@ import splice.provider.antigravity.AcpDispatch
 import splice.provider.antigravity.AcpIncoming
 import splice.provider.antigravity.AgySession
 
-internal data class PromptTools(val pages: DoorLongMessage, val journal: DoorToolJournal)
+internal data class PromptTools(val pages: DoorLongMessage, val journal: DoorToolJournal, val throttle: DoorThrottle)
 
 /** Drives one active ACP prompt until it finishes or pauses on bridged MCP tool calls. */
 internal class PromptDriver(
@@ -79,6 +81,7 @@ internal class PromptDriver(
             sink.onText("\n[Splice] Stopped for the new message.\n")
             DoorAgyTurnResult.Completed(false, false, counts.input, counts.output, interrupted = true)
         }
+        LoopStep.Retry -> if (continueTurn(GO_ON)) null else DoorAgyTurnResult.Failed(PROMPT_REJECTED_MSG)
         is LoopStep.ToolCall -> if (forward(step.call)) pauseForTools() else null
         is LoopStep.AcpMessage -> handleAcpMessage(step.message)
         LoopStep.BridgeClosed -> DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
@@ -159,6 +162,11 @@ internal class PromptDriver(
     private suspend fun cancelOnDisconnect() {
         withContext(NonCancellable) {
             bridge.endPrompt(mailbox, "request cancelled")
+            // During a rate-limit wait the prompt already has its terminal frame.
+            if (tools.throttle.waiting) {
+                cancelled = true
+                return@withContext
+            }
             agy.cancel()
             cancelled = withTimeoutOrNull(CANCEL_ACK_MS) { cancellationAcknowledged() } == true
         }
@@ -179,8 +187,10 @@ internal class PromptDriver(
         return false
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun nextStep(): LoopStep = select {
         steer.onAwait { LoopStep.Interrupt(it) }
+        tools.throttle.remaining?.let { onTimeout(it) { LoopStep.Retry } }
         mailbox.calls.onReceiveCatching { res ->
             val call = res.getOrNull()
             if (call == null) LoopStep.BridgeClosed else LoopStep.ToolCall(call)
@@ -199,9 +209,20 @@ internal class PromptDriver(
     }
 
     /** The turn's result; null while it goes on. */
-    private fun promptReply(incoming: AcpIncoming.Answer): DoorAgyTurnResult? {
-        if (incoming.id != promptId) return null
+    private suspend fun promptReply(incoming: AcpIncoming.Answer): DoorAgyTurnResult? {
+        if (incoming.id != promptId || tools.throttle.waiting) return null
         val result = DoorPromptReply.read(incoming.message, counts.input, counts.output)
+        if (result is DoorAgyTurnResult.Failed && result.signedOut) return result
+        if (tools.throttle.limited(incoming.message)) {
+            val wait = tools.throttle.pause()
+            sink.onThinking("[Splice] Gemini is limiting requests. Continuing in $wait. You can still steer or stop.")
+            return null
+        }
+        tools.throttle.recovered()
+        return resumeOrFinish(result)
+    }
+
+    private fun resumeOrFinish(result: DoorAgyTurnResult): DoorAgyTurnResult? {
         if (result is DoorAgyTurnResult.Completed && tools.pages.unread()) {
             if (tools.pages.direct) return continueParts()
             if (goOn("Read the remaining message pages before answering.")) return null
@@ -213,6 +234,7 @@ internal class PromptDriver(
     /** max_tokens on an intermediate acknowledgment still means agy accepted that part. Only the
      * final answer can be truncated to the caller. Send every remaining part, including its images. */
     private fun continueParts(): DoorAgyTurnResult? {
+        tools.throttle.begin()
         val next = agy.prompt(tools.pages.nextPart()) ?: return DoorAgyTurnResult.Failed(PROMPT_REJECTED_MSG)
         promptId = next
         if (state.publishPrompt(ActivePrompt(next, mailbox))) return null
@@ -223,6 +245,11 @@ internal class PromptDriver(
     private fun goOn(instruction: String = GO_ON): Boolean {
         if (continuations == MAX_CONTINUATIONS) return false
         continuations += 1
+        return continueTurn(instruction)
+    }
+
+    private fun continueTurn(instruction: String): Boolean {
+        tools.throttle.begin()
         val next = agy.prompt(JsonPrimitive(instruction)) ?: return false
         promptId = next
         return state.publishPrompt(ActivePrompt(next, mailbox))
@@ -266,6 +293,7 @@ internal class PromptDriver(
         data class ToolCall(val call: BridgedToolCall) : LoopStep()
         data class AcpMessage(val message: JsonObject) : LoopStep()
         data object BridgeClosed : LoopStep()
+        data object Retry : LoopStep()
         data object AcpClosed : LoopStep()
     }
 }
@@ -273,7 +301,7 @@ internal class PromptDriver(
 // why: short coalescing window to collect parallel MCP tool calls emitted together by agy into one tool_use turn.
 private const val PARALLEL_TOOL_BATCH_MS = 40L
 
-// why: agy has tried each prompt five times itself, so this is up to twenty tries at one reply.
+// why: bound generation repair separately from rate limits. agy already retries each prompt internally.
 private const val MAX_CONTINUATIONS = 3
 private const val GO_ON = "Continue the interrupted turn from the last completed step. Use the existing conversation " +
     "and tool results. Do not repeat completed actions."

@@ -42,7 +42,7 @@ public enum class McpHarness(
         HarnessDefinition(
             "antigravity",
             "Antigravity",
-            "Google's agy, started through `splice desktop acp` in place of Claude Code",
+            "Google's agy via seatd's native stream for Desktop Code, or via ACP on Splice's gateway",
             HarnessProtocol.ACP,
             HarnessPeerConfig(HarnessPeerProtocol.ACP.wire, autoSubscribe = true),
         ),

@@ -12,7 +12,6 @@ features/auth/src/main/kotlin/splice/auth/claude/ClaudeAccountSignIn.kt	1
 features/desktop/src/main/kotlin/splice/desktop/acp/DesktopPeerQueue.kt	1
 features/desktop/src/main/kotlin/splice/desktop/harness/DesktopHarnessRoutes.kt	1
 features/desktop/src/main/kotlin/splice/desktop/setup/DesktopAct.kt	1
-features/desktop/src/main/resources/splice-scripts/register.ts	1
 features/lifecycle/src/main/kotlin/splice/lifecycle/seatd/SeatdInstallFailures.kt	1
 features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeCheckRoutes.kt	2
 features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeLock.kt	1

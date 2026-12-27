@@ -460,6 +460,8 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // Stable owner lock files and private tool receipts under agy-chat-resume, documented in disk-and-privacy.
     "integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/door/DoorOwner.kt" to
         mapOf("FileChannel.open(" to 1),
+    "integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/door/DoorReceiptRecovery.kt" to
+        mapOf("writeAtomic0600(" to 1),
     "integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/door/DoorToolJournal.kt" to
         mapOf("writeAtomic0600(" to 1),
     // Dec 26, 2026: links to the person's own agy folder, without its MCP servers' file, for Desktop's Gemini chats.

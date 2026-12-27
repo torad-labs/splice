@@ -17,6 +17,7 @@ import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.patch
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
@@ -31,9 +32,12 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -42,6 +46,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.accounts.claude.ClaudeAccountIdentity
 import splice.accounts.signin.LoginStatus
+import splice.app.ModelsWiring
 import splice.app.control.ControlAuth
 import splice.app.control.ControlServer
 import splice.app.control.HeadSources
@@ -129,7 +134,7 @@ private val FAKE_CLAUDE = """
 private val TOPOLOGY = """
     [providers.native]
     dialect = "anthropic-passthrough"
-    base_url = "http://127.0.0.1:9"
+    base_url = "https://api.anthropic.com"
     [providers.native.auth]
     kind = "client"
     [heads.$HEAD]
@@ -284,8 +289,93 @@ class ClaudeConsoleSignInAddsTest {
         assertEquals(before, rig.live())
     }
 
-    // A person on 0.7.0 has no head: the console names the provider. Adding an account by its key files the account
-    // where the provider's turns read it, and Remove by its key is how a wrongly added one is taken back out.
+    @Test
+    fun `only an explicit Claude head or provider can break a tie between client providers`() {
+        val second = FIRST_PARTY.replace("providers.$PROVIDER", "providers.second")
+        val explicit = FIRST_PARTY.replace("providers.$PROVIDER", "providers.claude")
+        val head = """
+            [heads.claude]
+            provider = "$PROVIDER"
+            port = $HEAD_PORT
+            discovery_prefix = "synthetic--"
+        """.trimIndent()
+
+        fun cards(name: String, config: String): List<JsonObject> = Rig(root.resolve(name), config).use { setup ->
+            setup.login(setup.nativeDir, setup.home.resolve(".claude.json"), "uuid-own")
+            setup.cards()
+        }
+
+        assertTrue(cards("ambiguous", FIRST_PARTY + second).isEmpty())
+        val provider = cards("explicit", FIRST_PARTY + explicit).single()
+        assertEquals(HEAD, provider.getValue("provider").jsonPrimitive.content)
+        val legacy = cards("legacy", FIRST_PARTY + explicit + head).single()
+        assertEquals(PROVIDER, legacy.getValue("provider").jsonPrimitive.content)
+        assertEquals(HEAD, legacy.getValue("heads").jsonArray.single().jsonPrimitive.content)
+        val proxy = PROVIDER_TOPOLOGY.replace("providers.$PROVIDER", "providers.claude")
+        assertTrue(cards("reserved", FIRST_PARTY + proxy).isEmpty())
+    }
+
+    @Test
+    fun `a provider-only native card adds a different account and edits each login by its own stable target`() {
+        rig.close()
+        val target = ServedTarget(providerTarget(), "providers.$PROVIDER", command = HEAD)
+        rig = Rig(root.resolve("first-party"), FIRST_PARTY, ServedTargets { listOf(target) })
+        rig.login(rig.nativeDir, rig.home.resolve(".claude.json"), "uuid-own")
+        val before = rig.live()
+        val saved = Files.createDirectories(rig.paths.stateDir.resolve("claude-logins/native"))
+        Files.copy(rig.nativeDir.resolve(".credentials.json"), saved.resolve("work.credentials.json"))
+
+        val card = rig.cards().single()
+        assertEquals(PROVIDER, card.getValue("provider").jsonPrimitive.content)
+        assertEquals("native", card.getValue("edit_target").jsonObject.getValue("kind").jsonPrimitive.content)
+        assertEquals("work", card.getValue("display_name").jsonPrimitive.content)
+        rig.plan("paste")
+        val same = rig.signInByKey(PROVIDER, "uuid-own")
+        assertEquals(Triple("failed", "already_added", HEAD), same.outcome())
+        assertTrue(rig.accountsOf(PROVIDER).isEmpty())
+
+        rig.plan("ok uuid-spare")
+        val added = rig.signIn(HEAD)
+        assertEquals("signed_in", added.state, added.toString())
+        val id = requireNotNull(added.label)
+        assertEquals("uuid-spare", rig.accountsOf(PROVIDER).single().identity?.uuid)
+        assertEquals(200, rig.rename(PROVIDER, id, "pool", "office"))
+        assertEquals("office", rig.accountsOf(PROVIDER).single().displayName)
+        rig.login(rig.nativeDir, rig.home.resolve(".claude.json"), "uuid-spare")
+        assertTrue(rig.cards().isEmpty(), "the existing managed account has no second native card")
+        rig.login(rig.nativeDir, rig.home.resolve(".claude.json"), "uuid-own")
+        assertEquals(409, rig.removeByKey(PROVIDER, HEAD, kind = null).first)
+        assertEquals(200, rig.rename(PROVIDER, HEAD, "native", "home"))
+        assertEquals("home", rig.cards().single().getValue("display_name").jsonPrimitive.content)
+        assertEquals(200, rig.removeByKey(PROVIDER, HEAD, kind = "native").first)
+        assertTrue(rig.cards().isEmpty())
+        assertEquals(id, rig.accountsOf(PROVIDER).single().label)
+        assertEquals(200, rig.removeByKey(PROVIDER, id).first)
+
+        rig.plan("paste")
+        val replacement = rig.signInByKey(PROVIDER, "uuid-own")
+        assertEquals("signed_in", replacement.state, replacement.toString())
+        assertEquals("uuid-own", rig.accountsOf(PROVIDER).single().identity?.uuid)
+        assertEquals(before, rig.live(), "neither account edit may change Claude Code's own files")
+    }
+
+    @Test
+    fun `a custom client can add its own account without claiming Claude Code's account`() {
+        rig.close()
+        val target = ServedTarget(providerTarget(), "providers.$PROVIDER", command = HEAD)
+        rig = Rig(root.resolve("proxy"), PROVIDER_TOPOLOGY, ServedTargets { listOf(target) })
+        rig.login(rig.nativeDir, rig.home.resolve(".claude.json"), "uuid-own")
+        val before = rig.live()
+        assertTrue(rig.cards().isEmpty())
+        rig.plan("paste")
+        val added = rig.signInByKey(PROVIDER, "uuid-own")
+        assertEquals("signed_in", added.state, added.toString())
+        assertEquals("uuid-own", rig.accountsOf(PROVIDER).single().identity?.uuid)
+        assertEquals(409, rig.removeByKey(PROVIDER, HEAD, kind = "native").first)
+        assertEquals(before, rig.live())
+    }
+
+    // With no head the console names the provider. Its key is also where the provider's turns read added logins.
     @Test
     fun `a provider served with no head adds an account by its key, and removes it by its key`() {
         rig.close()
@@ -319,7 +409,7 @@ class ClaudeConsoleSignInAddsTest {
         assertEquals("signed_in", added.state, added.toString())
         val account = rig.accountsOf(PROVIDER).single()
         assertEquals("uuid-by-command", account.identity?.uuid, "filed under the provider's key")
-        val (status, body) = rig.removeByKey(HEAD, account.label, targeted = false)
+        val (status, body) = rig.removeByKey(HEAD, account.label, kind = null)
         assertEquals(200, status, body)
         assertEquals(emptyList<ClaudeAccount>(), rig.accountsOf(PROVIDER), "signed out with no target")
     }
@@ -412,6 +502,7 @@ private class Rig(
         key = mgmt.get()
         control = controlServerServing(served, ConfigService(paths), ControlAuth(mgmt, log = {}))
         control.fixture.claudeLogins = arm.owner
+        control.fixture.declaredHeads = ModelsWiring.declaredHeads(parsed)
         // the accounts port as ControlPlane wraps it: a Claude login's add and remove go to the arm
         control.fixture.accounts = ClaudeAccountsArm(
             ConsoleAccountsImpl(
@@ -509,10 +600,21 @@ private class Rig(
 
     fun accountsOf(head: String): List<ClaudeAccount> = ClaudeAccountFolders(paths.stateDir).accounts(head)
 
-    /** Remove on one of a provider's added accounts, addressed by [provider]: its status and body. [targeted] names the
-     *  pooled login as the account card does; Sign out on a login with no native place sends no target. */
-    fun removeByKey(provider: String, label: String, targeted: Boolean = true): Pair<Int, String> = runBlocking {
-        val target = if (targeted) "?target_kind=pool&target_id=$label" else ""
+    fun cards(): List<JsonObject> =
+        Json.parseToJsonElement(get("/api/accounts")).jsonObject.getValue("accounts").jsonArray.map { it.jsonObject }
+
+    fun rename(provider: String, label: String, kind: String, name: String): Int = runBlocking {
+        val path = "/api/auth/$provider/accounts/$label?target_kind=$kind&target_id=$label"
+        client.patch("http://127.0.0.1:${control.listeningPort}$path") {
+            header("Authorization", "Bearer $key")
+            contentType(ContentType.Application.Json)
+            setBody("""{"name":"$name"}""")
+        }.status.value
+    }
+
+    /** Sign out on a login with no native place can also send no target. */
+    fun removeByKey(provider: String, label: String, kind: String? = "pool"): Pair<Int, String> = runBlocking {
+        val target = kind?.let { "?target_kind=$it&target_id=$label" }.orEmpty()
         val path = "/api/auth/$provider/accounts/$label$target"
         val response = client.delete("http://127.0.0.1:${control.listeningPort}$path") {
             header("Authorization", "Bearer $key")
@@ -589,6 +691,8 @@ private val PROVIDER_TOPOLOGY = """
     [providers.$PROVIDER.auth]
     kind = "client"
 """.trimIndent() + "\n"
+
+private val FIRST_PARTY = PROVIDER_TOPOLOGY.replace("http://127.0.0.1:9", "https://api.anthropic.com")
 
 /** What the control plane acts on for [PROVIDER]: the record ServedProviderAssembly builds for its runtime, here with
  *  nothing behind it but its key and the credential kind its accounts are edited by. */

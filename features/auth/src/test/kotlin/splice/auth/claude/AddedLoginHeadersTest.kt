@@ -22,6 +22,7 @@ import splice.core.topology.TopologyExtensions
 import splice.core.util.WallClock
 import splice.models.roster.DeclaredHead
 import splice.models.roster.DeclaredHeads
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -205,6 +206,12 @@ class AddedLoginHeadersTest {
         assertNotEquals(dead, models.presenting(HEAD, forwarding))
     }
 
+    private fun nativeHeaders(home: Path, state: Path): AddedLoginHeaders {
+        val paths = StatePaths(state, homeDir = home)
+        val locations = ClaudeLoginLocations(paths).read(Topology(providers = mapOf(HEAD to forwarding)))
+        return AddedLoginHeaders(state, now = WallClock { NOW }, native = locations.single())
+    }
+
     @Test
     fun `a native Claude Code login is asked first and only read, never copied`(@TempDir tmp: Path) {
         val state = tmp.resolve("state")
@@ -216,7 +223,7 @@ class AddedLoginHeadersTest {
             """{"claudeAiOauth":{"accessToken":"native-token","refreshToken":"native-refresh",""" +
                 """"expiresAt":${NOW + 60_000}}}""",
         )
-        val headers = AddedLoginHeaders(state, now = WallClock { NOW }, nativeConfigDir = claude)
+        val headers = nativeHeaders(tmp, state)
         assertEquals(listOf("Bearer native-token"), tried(headers))
         assertFalse(Files.exists(state.resolve("claude-accounts")), "the native login is never copied into splice")
 
@@ -246,7 +253,7 @@ class AddedLoginHeadersTest {
         val claude = tmp.resolve(".claude")
         Files.createDirectories(claude)
         val credentials = claude.resolve(".credentials.json")
-        val headers = AddedLoginHeaders(state, now = WallClock { NOW }, nativeConfigDir = claude)
+        val headers = nativeHeaders(tmp, state)
         val models = EndpointModels(added = headers)
         assertNull(models.presenting(HEAD, forwarding), "no login, nothing presented")
 

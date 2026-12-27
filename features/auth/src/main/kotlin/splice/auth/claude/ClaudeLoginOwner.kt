@@ -34,9 +34,9 @@ public class ClaudeLoginOwner(
 
     private val names = ClaudeLoginNames { place, key -> logins[place]?.labelForCredential(key) }
 
-    /** Every place's login, but the ones the person removed from splice ([ClaudeRemovedOwnLogins]). */
+    /** A login removed from splice or already managed under its own label has no second native row. */
     override fun places(): List<ClaudeLoginPlaceView> =
-        reads.places(locations, names).filterNot { removed[it.id]?.removed(it) == true }
+        reads.places(locations, names).filter { reads.visible(it, removed.getValue(it.id)) }
 
     public fun accountForCredential(key: String): ClaudeAccountIdentity? = reads.accountForCredential(locations, key)
 

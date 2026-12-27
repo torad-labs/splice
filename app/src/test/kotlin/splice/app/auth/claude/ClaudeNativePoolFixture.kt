@@ -189,7 +189,9 @@ internal class ClaudeNativePoolFixture(private val home: Path) {
         {},
         BootedTopology(
             path = file,
-            launches = LaunchTopology(logins = ClaudeLoginLocations(paths).read(topology)),
+            launches = LaunchTopology(
+                logins = ClaudeLoginLocations(paths, topology.providers.getValue("native").baseUrl).read(topology),
+            ),
             models = BootedModelSources(DeclaredHeads { mapOf(NATIVE_HEAD to DeclaredHead("native", null)) }),
         ),
         TokenUrlRefreshCall { _, _ -> error("native credentials must never be refreshed") },

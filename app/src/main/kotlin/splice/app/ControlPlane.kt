@@ -138,7 +138,8 @@ internal class ControlPlane(
                 added = AddedLoginHeaders(
                     statePaths.stateDir,
                     topology.declaredHeads,
-                    nativeConfigDir = statePaths.claudeDir,
+                    native = topology.launches.logins.singleOrNull(),
+                    log = log,
                 ),
             ),
             poolCatalogRosters,

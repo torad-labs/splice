@@ -233,7 +233,7 @@ In 0.7.0 every sign-in path leads to the console's Accounts page:
 | You run | What happens |
 | --- | --- |
 | `splice login` (no target) | Opens the console's Accounts page through `splice console`. `--no-browser` prints the single-use launch page instead; on Linux with neither `DISPLAY` nor `WAYLAND_DISPLAY` set it prints rather than opening a browser. |
-| `splice login <head> [--label <name>]` | The head's own sign-in, as before. On a Claude provider it runs the same Claude Code sign-in the console runs and adds an account, under the label you give or the next free one. |
+| `splice login <provider> [--label <name>]` | Sign in to the named provider. For Claude this adds an account through Claude Code, under your label or the next free one. A declared Claude head can still be addressed by its own key. |
 | `/login` or `/splice:login` in a `claude` session on the door | Runs `splice console` and stops the turn before it reaches the model. |
 | `/login` in an Antigravity session in Claude Desktop | Intercepted before agy; opens Console Accounts. |
 | An API-key head with no key | The model is told to send you to Console Accounts (`/login` or `splice console`) and not to ask for a key in chat; a bare key pasted into the prompt is caught and blocked. |
@@ -331,7 +331,7 @@ warns when a head still names one.
 
 | Backend / route | Auth kind | Location | Notes |
 | --- | --- | --- | --- |
-| Claude (`claude`) | `client` | Claude Code's own login in `~/.claude`; additional accounts under `~/.splice/state/claude-accounts/<head>/<label>/` | Claude Code performs sign-in; splice never refreshes Claude Code's own credential and refreshes only the added folders it owns |
+| Claude (`claude` or `anthropic`, for example) | `client` | Claude Code's own login in `~/.claude`; additional accounts under `~/.splice/state/claude-accounts/<provider-or-head>/<label>/` | Claude Code performs sign-in; splice never refreshes Claude Code's own credential and refreshes only the added folders it owns |
 | codex (ChatGPT) | `chatgpt-oauth` | `~/.config/splice/auth/codex.json` | splice's own OAuth tokens (`splice login claudex`); `~/.codex/auth.json` only by explicit `auth.file` |
 | grok (xAI) | `grok-oauth` | `~/.config/splice/auth/grok.json` | splice's own OAuth tokens (`claude-grok login`); `~/.grok/auth.json` only by explicit `auth.file` |
 | kimi (Moonshot) | `kimi-oauth` | `~/.config/splice/auth/kimi.json` (+ `device_id` beside it) | splice's own device-flow token (`claude-kimi login`); the app's file only by explicit `auth.file` |
@@ -460,13 +460,22 @@ saved order, then the primary; with no saved order, to the login whose weekly wi
 
 ### More than one Claude login on `claude`
 
-A Claude head can hold multiple subscriptions. `POST /api/auth/<head>/login` on the control plane adds one through Claude
-Code's own browser sign-in into a new folder under `~/.splice/state/claude-accounts/<head>/<label>/`, never replacing
-another login; `splice login <head> [--label <name>]` runs the same sign-in from a terminal. Once filed, it can join a running head through membership publication. The pool is per head, and uses
-the same pin, saved order, sticky default selection and same-turn hand-off on a refusal described above. Claude Code's
-own login, the one in `~/.claude`, is one selectable login on `claude`, whichever command started the session: splice
-reads its live access token without refreshing or replacing its credential during selection. It can refresh an added
-folder's credential because no other program uses that folder.
+With just `[providers.anthropic]` and no heads, `splice login claude` and `splice login anthropic` both sign in to
+`anthropic`. To add a second subscription, run `splice login anthropic --label work` or use **Add account** in
+Accounts. Both run Claude Code's browser sign-in. The new account lives in
+`~/.splice/state/claude-accounts/anthropic/work/`, separate from Claude Code's own files. Splice can refresh that
+account. The pool uses the same pin, saved order, sticky selection and hand-off on refusal described above.
+
+Splice can use Claude Code's own login in `~/.claude` for model discovery and turns without copying, replacing or
+refreshing it. A declared `[heads.claude]` keeps priority, then `[providers.claude]`. Otherwise the only
+`auth.kind = "client"` provider can use it. If several providers forward client credentials and none owns the
+name, Splice assigns the native login to none of them. Use `splice login <provider>` to add an account explicitly.
+Automatic reuse requires Anthropic passthrough directly to `https://api.anthropic.com` and its `/v1/models` endpoint.
+A custom server, alternate model list or upstream pool never receives the native login.
+
+Signing in to the same account again reports `already_added` while the native login can send or renew. If the provider
+already manages that account, its existing label and credentials take precedence; Accounts lists it once. Removing
+the native login from Splice lets you add that account separately without signing Claude Code out.
 
 When every login is at its limit for the model a turn asked for, the turn waits and the session says so, with the time
 the first login comes back. It continues at that time, or sooner: when a login frees, when an account is added, when
@@ -475,8 +484,11 @@ Claude Code signs in to another account with `/login`, when a usage reading show
 and the Accounts page name a model that is used up on a login while that login's week still has room. A Claude
 account's card lists its limit resets.
 
-Removing or renaming a Claude login requires its explicit target kind and stable id; a saved display name never chooses
-between a command's own login and an added account with the same name. Removing a command's own login takes it out of
+The control API adds accounts with `POST /api/auth/anthropic/login`. For edits use the roster's stable
+`edit_target`, not its display name. For example, `PATCH` with `{"name":"Office"}` or `DELETE` on
+`/api/auth/anthropic/accounts/work?target_kind=pool&target_id=work` acts only on the added account.
+The native login's removal path is `/api/auth/anthropic/accounts/claude?target_kind=native&target_id=claude`.
+Removing a command's own login takes it out of
 splice: splice stops serving turns on it and stops listing it, and leaves Claude Code's own login file as it is, so a
 `claude` started outside splice stays signed in. The removal is kept by account, so the login stays removed when Claude
 Code renews its token, and a different account signed in at that place shows as usual.

@@ -64,6 +64,12 @@ public class ClaudeLoginRead(
         }
     }
 
+    internal fun visible(view: ClaudeLoginPlaceView, removed: ClaudeRemovedOwnLogins): Boolean {
+        val account = view.identity.account?.uuid
+        val added = if (account == null) emptyList() else folders.accounts(view.head)
+        return !removed.hidden(account, added)
+    }
+
     /** Internal saved-label proof only. The private digest never enters a view or a route payload. */
     public fun credentialKey(location: ClaudeLoginLocation): String? = facts.read(location).key
 

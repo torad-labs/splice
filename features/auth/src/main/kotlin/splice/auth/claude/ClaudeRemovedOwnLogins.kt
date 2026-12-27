@@ -29,11 +29,14 @@ internal class ClaudeRemovedOwnLogins(private val storeDir: Path, private val lo
     private val file: Path get() = storeDir.resolve(REMOVED_FILE)
     private val codec = ListSerializer(String.serializer())
 
-    /** Whether [view] is a login the person removed from splice. */
-    fun removed(view: ClaudeLoginPlaceView): Boolean = key(view) in read()
+    /** Never present the same proved account twice. A managed login keeps its existing selector and edits when
+     *  Claude Code signs in to the same account, or a provider first gains a native login. */
+    fun hidden(account: String?, added: List<ClaudeAccount>): Boolean =
+        removedAccount(account) || (account != null && added.any { it.identity?.uuid == account })
 
-    /** Whether [account] is one whose login the person removed from splice. */
-    fun removedAccount(account: String): Boolean = account in read()
+    /** An unproved login cannot undo a removal while its renewed credential awaits identification. */
+    fun removedAccount(account: String?): Boolean =
+        if (account == null) read().isNotEmpty() else account in read()
 
     /** Takes [view]'s login out of splice. */
     fun remove(view: ClaudeLoginPlaceView) {

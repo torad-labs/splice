@@ -127,7 +127,7 @@ internal class DoorAgySession(
 
     private fun queueBesideTool(ask: DoorAgyAsk) = DoorAgyDispatch.Ready { sink ->
         if (ask.transcript.said != pausedAt) journal.queue(ask)
-        sink.onText("[Splice] The current tool is still running. Your message is pending with this conversation.")
+        sink.onText("[Splice] I queued your message with the current tool. It will go with the result.")
         DoorAgyTurnResult.Completed(false, false, 0, 0)
     }
 

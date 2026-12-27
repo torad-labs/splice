@@ -56,7 +56,7 @@ class AntigravityDoorEngineTest {
     }
 
     @Test
-    fun `streams thinking and text and reuses session across multi-turn chat`() = runBlocking {
+    fun `streams thinking and text and reuses the same session across replies and an interruption`() = runBlocking {
         val script = writeFakeAgy(multiTurnAgyScript())
         AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
             val sink1 = RecordingSink()
@@ -71,22 +71,10 @@ class AntigravityDoorEngineTest {
             assertEquals(DoorAgyTurnResult.Completed(false, false, 10, 5), res2)
             assertEquals(listOf("thinking-2"), sink2.thinking)
             assertEquals(listOf("reply-2"), sink2.text)
-        }
-    }
 
-    @Test
-    fun `an extending user message interrupts active generation and continues on the same process`() = runBlocking {
-        val script = writeFakeAgy(multiTurnAgyScript())
-        val started = CompletableDeferred<Unit>()
-        val first = RecordingSink(started)
-        val history = listOf("user" to "hold-until-interrupted")
-        AntigravityDoorEngine(
-            this,
-            Dispatchers.IO,
-            LogSink {},
-            agy = listOf(script.toString()),
-            resumeDir = tempDir.resolve("resume"),
-        ).use { engine ->
+            val started = CompletableDeferred<Unit>()
+            val first = RecordingSink(started)
+            val history = turns + listOf("assistant" to "reply-2", "user" to "hold-until-interrupted")
             val active = async { engine.serve(chatRequest(history), "gem-4-neon", first) }
             started.await()
             val next = RecordingSink()
@@ -95,7 +83,7 @@ class AntigravityDoorEngineTest {
             assertTrue(stopped is DoorAgyTurnResult.Completed && stopped.interrupted)
             assertTrue(first.text.last().contains("Stopped"))
             assertTrue(result is DoorAgyTurnResult.Completed, result.toString())
-            assertEquals(listOf("reply-2"), next.text)
+            assertEquals(listOf("reply-4"), next.text)
         }
     }
 
@@ -500,7 +488,7 @@ class AntigravityDoorEngineTest {
             prompt_count=${'$'}((prompt_count + 1))
             id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
             echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-1\",\"update\":{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\"thinking-${'$'}prompt_count\"}}}}"
-            if [[ "${'$'}line" == *"hold-until-interrupted"* && "${'$'}prompt_count" == 1 ]]; then
+            if [[ "${'$'}line" == *"hold-until-interrupted"* && "${'$'}prompt_count" == 3 ]]; then
               read -r command
               [[ "${'$'}command" == *'"method":"session/cancel"'* ]] || exit 1
               echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"cancelled\"}}"

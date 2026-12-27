@@ -202,12 +202,13 @@ class DesktopDoorAntigravityTest {
                         val before = Files.readAllLines(log).size
                         val response = ask(prior, latest, stream)
                         val body = response.bodyAsText()
-                        assertEquals(HttpStatusCode.OK, response.status, body)
-                        assertTrue("Gemini received the tail" in body, body)
-                        assertTrue("Hello from Gemini 4 Neon" !in body, body)
-                        assertEquals(stream, "message_start" in body)
                         val parts = Files.readAllLines(log).drop(before)
-                        assertTrue(parts.size > 1)
+                        val result = "Prior=${prior != null}, stream=$stream, parts=${parts.map { it.length }}. $body"
+                        assertEquals(HttpStatusCode.OK, response.status, result)
+                        assertTrue("Gemini received the tail" in body, result)
+                        assertTrue("Hello from Gemini 4 Neon" !in body, result)
+                        assertEquals(stream, "message_start" in body)
+                        assertTrue(parts.size > 1, result)
                         assertEquals(1, parts.map { it.substringBefore(' ') }.distinct().size)
                         assertEquals(history.length, parts.sumOf { part -> part.count { it == '界' } })
                         val tail = if (latest == marker) marker else question
@@ -494,10 +495,11 @@ class DesktopDoorAntigravityTest {
                 id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
                 echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{}}"
               elif [[ "${'$'}line" == *'"method":"session/prompt"'* ]]; then
-                id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                [[ "${'$'}line" =~ '"id":'([0-9]+) ]]
+                id=${'$'}{BASH_REMATCH[1]}
                 reply="Hello from Gemini 4 Neon"
                 if [[ -f "$tempDir/large-prompts" ]]; then
-                  printf '%s %s\n' "${'$'}BASHPID" "${'$'}line" >> "$tempDir/large-prompts"
+                  printf '%s %s\n' "${'$'}${'$'}" "${'$'}line" >> "$tempDir/large-prompts"
                 fi
                 if [[ "${'$'}line" == *"Keep the tail"* || "${'$'}line" == *"detailed summary of this conversation"* ]]; then
                   reply="Gemini received the tail"

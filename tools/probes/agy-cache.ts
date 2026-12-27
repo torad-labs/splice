@@ -35,7 +35,7 @@ function tail(path: string, size: number, end: number) {
 const children = new Set<string>();
 
 function originOf(text: string, chat: string, source: unknown): Origin {
-  const message = text.split("<USER_REQUEST>").at(-1)?.split("</USER_REQUEST>")[0].trim().slice(0, 480) ?? "";
+  const message = text.split("<USER_REQUEST>").at(-1)?.split("</USER_REQUEST>").at(0)?.trim().slice(0, 480) ?? "";
   if (/^\[rig\] (work w_|seat )/m.test(message)) return "rig";
   if (/<cross-session-message(?: |>)/.test(message)) return "peer";
   if (message.includes("<ci-monitor-event")) return "ci";
@@ -57,7 +57,7 @@ function readsOf(chat: string) {
       const row = JSON.parse(line);
       if (row.type === "GENERIC" && row.status === "DONE") {
         const child = /Created the following subagent:[\s\S]*?([a-f0-9]{8}-[a-f0-9-]{27})/.exec(String(row.content));
-        if (child) children.add(fingerprint(child[1]));
+        if (child?.[1]) children.add(fingerprint(child[1]));
         if (children.size > 4096) children.delete(children.values().next().value!);
       }
       if (row.type === "USER_INPUT") origin = originOf(String(row.content ?? ""), chat, row.source);

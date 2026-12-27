@@ -32,6 +32,11 @@ import splice.upstream.sse.WireSink
 /** Captured real-client structure: notify in exec, yield, wait issues a callback, then callback-only client replay. */
 class CodeModeNotifyWaitReplayTest : CodeModeBridgeTestSupport() {
     @Test
+    fun `prior exec progress belongs to the wait callback replay and preserves native suffix media`() = runTest {
+        replay("native-progress", "")
+    }
+
+    @Test
     fun `coalesced exec progress and wait preface preserve callback ownership and native suffix media`() = runTest {
         replay("native-progresswait-preface", "wait-preface")
     }

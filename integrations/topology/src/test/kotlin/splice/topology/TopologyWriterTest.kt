@@ -92,6 +92,12 @@ class TopologyWriterTest {
     }
 
     @Test
+    fun `a head on the control plane's port is refused at the head, which is the one that gives way`() {
+        val findings = untouched(writer(mapOf(FILE to topology())).edit(topology(port = 3096)))
+        assertEquals(listOf("heads.ex.port"), findings.map { it.path })
+    }
+
+    @Test
     fun `a head with an empty discovery prefix is refused and the file keeps its bytes`() {
         val unbootable = topology(head = head(PORT).copy(discoveryPrefix = ""))
         val findings = untouched(writer(mapOf(FILE to topology())).edit(unbootable))

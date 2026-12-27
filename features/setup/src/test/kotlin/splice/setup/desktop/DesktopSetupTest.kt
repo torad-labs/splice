@@ -89,19 +89,18 @@ class DesktopSetupTest {
     }
 
     @Test
-    fun `putIn and takeOut preserve appliedId null with hybridPointer byte-for-byte even when entries is omitted`() =
-        managedHere {
-            Files.createDirectories(library)
-            val meta = library.resolve("_meta.json")
-            val original = "{\n  \"appliedId\": null,\n  \"hybridPointer\": {\"mode\": \"legacy\"}\n}\n"
-            Files.writeString(meta, original)
+    fun `putIn clears hybridPointer while splice is on and takeOut restores meta byte-for-byte`() = managedHere {
+        Files.createDirectories(library)
+        val meta = library.resolve("_meta.json")
+        val original = """{  "hybridPointer": {"bootstrapUrl": "https://corp.example"}, "entries": [] }"""
+        Files.writeString(meta, original)
 
-            app.putIn("http://127.0.0.1:3096/door")
-            assertFalse(Files.readString(meta).contains("hybridPointer"), Files.readString(meta))
+        app.putIn("http://127.0.0.1:3096/door")
+        assertFalse(Files.readString(meta).contains("hybridPointer"), Files.readString(meta))
 
-            app.takeOut()
-            assertEquals(original, Files.readString(meta), "off must restore appliedId:null + hybridPointer verbatim")
-        }
+        app.takeOut()
+        assertEquals(original, Files.readString(meta), "off must restore original _meta.json byte-for-byte")
+    }
 
     @Test
     fun `malformed persisted app_id never deletes files outside or inside library and allocates a fresh UUID`() =

@@ -71,6 +71,13 @@ describe("a pushed diff scopes the gate to what it touches", () => {
     expect(checks(s.gradle).length).toBeLessThan(modules.length);
   });
 
+  test("a leaf module's diff checks that module and nothing that does not depend on it", () => {
+    const s = scope(["features/modes/build.gradle.kts"]);
+    const dependents = checks(s.gradle);
+    expect(dependents).toEqual([":app:check", ":features-modes:check"]);
+    expect(dependents.length).toBeLessThan(modules.length);
+  });
+
   test("a tools/e2e-only diff runs the rows that read tools/e2e, including the jar leg, and no module check", () => {
     const s = scope(["tools/e2e/src/commands/code-mode.ts"]);
     expect(checks(s.gradle)).toEqual([]);

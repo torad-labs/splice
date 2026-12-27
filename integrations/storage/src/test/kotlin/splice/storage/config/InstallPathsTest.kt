@@ -4,6 +4,8 @@ package splice.storage.config
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import splice.core.util.JsonScalars
+import splice.storage.install.seatdPipePinDocument
 import java.nio.file.Paths
 
 class InstallPathsTest {
@@ -20,5 +22,14 @@ class InstallPathsTest {
         assertEquals(Paths.get("/opt/bin"), paths.binDir)
         assertEquals(Paths.get("/opt/share/splice"), paths.shareDir)
         assertEquals(profile, paths.launcherProfile)
+    }
+
+    // The version is the release pin bundled from tools/release/seatd.json, so a new pin needs no edit here.
+    @Test
+    fun `seatdBin and desktopPipe both resolve inside the pinned version folder`() {
+        val version = requireNotNull(JsonScalars.str(seatdPipePinDocument, "version"))
+        val paths = InstallPaths(shareOverride = Paths.get("/pinned/share"), envReader = { null })
+        assertEquals(Paths.get("/pinned/share/seatd/$version/seatd"), paths.seatdBin)
+        assertEquals(Paths.get("/pinned/share/seatd/$version/seatd-pipe"), paths.desktopPipe)
     }
 }

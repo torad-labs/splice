@@ -256,6 +256,28 @@ internal class DoorPickerRowsTest {
     }
 
     @Test
+    fun `Desktop discovery lists its working selector and routes it to the same provider model`() {
+        val id = "gpt-6.2-sol"
+        val row = ModelEntry(id, "GPT-6.2 Sol", contextWindow = 272_000)
+        val lineup = catalogued(
+            lineupOf(provider("claude-codex", rows = listOf(row)) to listOf(model("claude-codex", id))),
+        )
+        val catalog = DoorCatalog(lineup)
+        val gateway = catalog.discovery().getValue("data").jsonArray.single().jsonObject
+        val desktop = catalog.discovery(surface = ModelDiscovery.DESKTOP).getValue("data").jsonArray.single().jsonObject
+        val selector = desktop.getValue("id").jsonPrimitive.content
+
+        assertEquals("claude-oai--6.2-sol", gateway.getValue("id").jsonPrimitive.content)
+        assertEquals(gateway.getValue("id"), desktop.getValue("id"))
+        assertTrue(splice.core.model.ClientModelNames.kept(selector))
+        val aliases = desktop.getValue("aliases").jsonArray.map { it.jsonPrimitive.content }
+        assertTrue("claude-codex--gpt-6.2-sol" in aliases, "$aliases")
+        assertTrue(id in aliases, "$aliases")
+        assertEquals(gateway, desktop)
+        assertEquals(id, DoorRouting().of(lineup, ask(selector), null, named = true)?.upstream)
+    }
+
+    @Test
     fun `API-supplied provider metadata reaches both discovery paths without changing its selector`() {
         val id = "muse-spark-1.3-contributor"
         val listing = ModelListing(

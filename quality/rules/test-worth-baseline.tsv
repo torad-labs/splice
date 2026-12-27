@@ -253,7 +253,7 @@ no-entrance	app/src/test/kotlin/splice/app/cli/ConfigFixMultilineTest.kt	5
 no-entrance	app/src/test/kotlin/splice/app/cli/ConfigFixSessionTest.kt	19
 no-entrance	app/src/test/kotlin/splice/app/cli/ConfigPreflightTest.kt	7
 no-entrance	app/src/test/kotlin/splice/app/cli/DaemonSessionAccountsTest.kt	3
-no-entrance	app/src/test/kotlin/splice/app/cli/FeedCommandTest.kt	11
+no-entrance	app/src/test/kotlin/splice/app/cli/FeedCommandTest.kt	12
 no-entrance	app/src/test/kotlin/splice/app/cli/ListenerInventoryTest.kt	5
 no-entrance	app/src/test/kotlin/splice/app/cli/RetiredKnobBootTest.kt	3
 no-entrance	app/src/test/kotlin/splice/app/cli/TargetCommandTest.kt	3
@@ -540,7 +540,7 @@ no-entrance	features/configuration/src/test/kotlin/splice/configuration/topology
 no-entrance	features/configuration/src/test/kotlin/splice/configuration/topology/OperatorTelemetrySecretsTest.kt	2
 no-entrance	features/configuration/src/test/kotlin/splice/configuration/topology/RefusedWriteRestartTest.kt	2
 no-entrance	features/desktop/src/test/kotlin/splice/desktop/DesktopModelSettingsTest.kt	2
-no-entrance	features/desktop/src/test/kotlin/splice/desktop/DoorPickerRowsTest.kt	16
+no-entrance	features/desktop/src/test/kotlin/splice/desktop/DoorPickerRowsTest.kt	17
 no-entrance	features/desktop/src/test/kotlin/splice/desktop/DoorRoutingTest.kt	5
 no-entrance	features/desktop/src/test/kotlin/splice/desktop/NetworkDoorWindowTest.kt	4
 no-entrance	features/desktop/src/test/kotlin/splice/desktop/ProjectRegistrationTest.kt	1
@@ -790,7 +790,7 @@ no-entrance	features/setup/src/test/kotlin/splice/setup/auth/LoginCommandTest.kt
 no-entrance	features/setup/src/test/kotlin/splice/setup/auth/LoginReceiptTest.kt	2
 no-entrance	features/setup/src/test/kotlin/splice/setup/beside/DesktopPolicyLayersTest.kt	5
 no-entrance	features/setup/src/test/kotlin/splice/setup/beside/DesktopProfileSyncTest.kt	4
-no-entrance	features/setup/src/test/kotlin/splice/setup/beside/HostScenarioMatrixTest.kt	6
+no-entrance	features/setup/src/test/kotlin/splice/setup/beside/HostScenarioMatrixTest.kt	7
 no-entrance	features/setup/src/test/kotlin/splice/setup/beside/LegacyBesideRepairTest.kt	10
 no-entrance	features/setup/src/test/kotlin/splice/setup/beside/MacApplicationsLauncherTest.kt	13
 no-entrance	features/setup/src/test/kotlin/splice/setup/beside/NonUuidBesideMigrationTest.kt	3
@@ -915,6 +915,7 @@ no-entrance	features/turns/src/test/kotlin/splice/head/trace/TraceTailTest.kt	4
 no-entrance	features/turns/src/test/kotlin/splice/head/trace/body/TraceChunkStorageTest.kt	2
 no-entrance	features/turns/src/test/kotlin/splice/head/trace/body/TraceDayFitTest.kt	6
 no-entrance	features/turns/src/test/kotlin/splice/head/trace/body/TraceKnownTextTest.kt	5
+no-entrance	features/turns/src/test/kotlin/splice/head/trace/body/TraceLiteralEncodingTest.kt	1
 no-entrance	features/turns/src/test/kotlin/splice/head/trace/body/TracePackBudgetTest.kt	4
 no-entrance	features/turns/src/test/kotlin/splice/head/trace/body/TracePackIntegrityTest.kt	6
 no-entrance	features/turns/src/test/kotlin/splice/head/trace/body/TraceRecoveryTest.kt	2
@@ -1225,7 +1226,7 @@ no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/
 no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/CodeModeNativeStorageTest.kt	3
 no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/CodeModeNativeTailBudgetTest.kt	3
 no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/CodeModeNotificationHistoryTest.kt	2
-no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/CodeModeNotifyWaitReplayTest.kt	1
+no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/CodeModeNotifyWaitReplayTest.kt	2
 no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/CodeModePayloadIdentityTest.kt	3
 no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/CodeModePerfTimingTest.kt	2
 no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/CodeModePoolSoakTest.kt	4
@@ -1639,7 +1640,7 @@ no-entrance	integrations/storage/src/test/kotlin/splice/storage/config/ConfigHon
 no-entrance	integrations/storage/src/test/kotlin/splice/storage/config/ConfigServiceAbsenceTest.kt	6
 no-entrance	integrations/storage/src/test/kotlin/splice/storage/config/ConfigServiceTest.kt	20
 no-entrance	integrations/storage/src/test/kotlin/splice/storage/config/HistoryWindowTest.kt	6
-no-entrance	integrations/storage/src/test/kotlin/splice/storage/config/InstallPathsTest.kt	1
+no-entrance	integrations/storage/src/test/kotlin/splice/storage/config/InstallPathsTest.kt	2
 no-entrance	integrations/storage/src/test/kotlin/splice/storage/config/KeyStoreTest.kt	14
 no-entrance	integrations/storage/src/test/kotlin/splice/storage/config/MgmtKeyTest.kt	7
 no-entrance	integrations/storage/src/test/kotlin/splice/storage/config/ProjectFoldersConfigTest.kt	3
@@ -1649,7 +1650,7 @@ no-entrance	integrations/storage/src/test/kotlin/splice/storage/config/StateRoot
 no-entrance	integrations/storage/src/test/kotlin/splice/storage/config/TraceKeptDaysTest.kt	2
 no-entrance	integrations/storage/src/test/kotlin/splice/storage/config/TurnKeyTest.kt	5
 no-entrance	integrations/storage/src/test/kotlin/splice/storage/config/v4354/TranscriptViewKnobTest.kt	1
-no-entrance	integrations/storage/src/test/kotlin/splice/storage/install/SeatdOnMachineTest.kt	8
+no-entrance	integrations/storage/src/test/kotlin/splice/storage/install/SeatdOnMachineTest.kt	9
 no-entrance	integrations/storage/src/test/kotlin/splice/storage/io/AgedFilesTest.kt	2
 no-entrance	integrations/storage/src/test/kotlin/splice/storage/io/AsyncFileIoTest.kt	3
 no-entrance	integrations/storage/src/test/kotlin/splice/storage/io/FileIdentityTest.kt	1
@@ -1692,7 +1693,7 @@ no-entrance	integrations/topology/src/test/kotlin/splice/topology/FirstRunTopolo
 no-entrance	integrations/topology/src/test/kotlin/splice/topology/FreshInstallHistoryWindowTest.kt	1
 no-entrance	integrations/topology/src/test/kotlin/splice/topology/HourlyPricesFindingsTest.kt	2
 no-entrance	integrations/topology/src/test/kotlin/splice/topology/LanShareConfigTest.kt	7
-no-entrance	integrations/topology/src/test/kotlin/splice/topology/LaunchProfilesConfigTest.kt	13
+no-entrance	integrations/topology/src/test/kotlin/splice/topology/LaunchProfilesConfigTest.kt	14
 no-entrance	integrations/topology/src/test/kotlin/splice/topology/OperatorTelemetryConfigTest.kt	3
 no-entrance	integrations/topology/src/test/kotlin/splice/topology/PooledSuffixRowsConfigFindingsTest.kt	2
 no-entrance	integrations/topology/src/test/kotlin/splice/topology/ReservedPeerNamesConfigTest.kt	2
@@ -1711,11 +1712,11 @@ no-entrance	integrations/topology/src/test/kotlin/splice/topology/TopologyConfig
 no-entrance	integrations/topology/src/test/kotlin/splice/topology/TopologyDiscoveryParseTest.kt	12
 no-entrance	integrations/topology/src/test/kotlin/splice/topology/TopologyLoaderAbsenceTest.kt	2
 no-entrance	integrations/topology/src/test/kotlin/splice/topology/TopologyStatePathsTest.kt	3
-no-entrance	integrations/topology/src/test/kotlin/splice/topology/TopologyTypeDiagnosticTest.kt	4
+no-entrance	integrations/topology/src/test/kotlin/splice/topology/TopologyTypeDiagnosticTest.kt	6
 no-entrance	integrations/topology/src/test/kotlin/splice/topology/TopologyUnknownKeyTest.kt	1
 no-entrance	integrations/topology/src/test/kotlin/splice/topology/TopologyWriterOwnerOnlyTest.kt	7
 no-entrance	integrations/topology/src/test/kotlin/splice/topology/TopologyWriterRoundTripTest.kt	16
-no-entrance	integrations/topology/src/test/kotlin/splice/topology/TopologyWriterTest.kt	13
+no-entrance	integrations/topology/src/test/kotlin/splice/topology/TopologyWriterTest.kt	14
 no-entrance	integrations/topology/src/test/kotlin/splice/topology/UpgradeFrom032TopologyTest.kt	2
 no-entrance	integrations/topology/src/test/kotlin/splice/topology/UpgradeFrom064TopologyTest.kt	10
 no-entrance	integrations/topology/src/test/kotlin/splice/topology/UpstreamConfigFindingsTest.kt	5
@@ -1919,7 +1920,7 @@ no-entrance	tools/gate/test/no-dead-ends.test.ts	5
 no-entrance	tools/gate/test/no-python.test.ts	1
 no-entrance	tools/gate/test/packaged-worker.test.ts	6
 no-entrance	tools/gate/test/pre-push-e2e.test.ts	1
-no-entrance	tools/gate/test/prepush-scope.test.ts	16
+no-entrance	tools/gate/test/prepush-scope.test.ts	17
 no-entrance	tools/gate/test/raw-nul.test.ts	1
 no-entrance	tools/gate/test/routing.test.ts	6
 no-entrance	tools/gate/test/rules.test.ts	2
@@ -1952,7 +1953,7 @@ no-entrance	tools/release/test/changelog.test.ts	4
 no-entrance	tools/release/test/dist.test.ts	7
 no-entrance	tools/release/test/downloads-worker.test.ts	2
 no-entrance	tools/release/test/install-downloads.test.ts	5
-no-entrance	tools/release/test/launcher.test.ts	8
+no-entrance	tools/release/test/launcher.test.ts	9
 no-entrance	tools/release/test/promote.test.ts	1
 no-entrance	tools/release/test/publish-downloads.test.ts	1
 no-entrance	tools/release/test/verify.test.ts	3

@@ -1326,6 +1326,7 @@
   "splice.head.trace.body.TraceDayFitTestKt": 0,
   "splice.head.trace.body.TraceKnownTextTest": 32.698,
   "splice.head.trace.body.TraceKnownTextTestKt": 0,
+  "splice.head.trace.body.TraceLiteralEncodingTest": 0.004,
   "splice.head.trace.body.TracePackBudgetTest": 0.108,
   "splice.head.trace.body.TracePackBudgetTestKt": 0,
   "splice.head.trace.body.TracePackIntegrityTest": 0.142,

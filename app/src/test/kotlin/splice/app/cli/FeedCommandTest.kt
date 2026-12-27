@@ -202,6 +202,16 @@ class FeedCommandTest {
     }
 
     @Test
+    fun `with follow, each line is one value written in the order it came, and the last is what a read gives`() {
+        val lines = (1..5).joinToString("\n") { """{"step":$it}""" } + "\n"
+
+        assertTrue(feed("training", lines, follow = true), "$failed")
+
+        assertEquals("""{"step":5}""", data("training"))
+        assertTrue(said.isEmpty() && failed.isEmpty(), "a stream that is kept says nothing: $said $failed")
+    }
+
+    @Test
     fun `with follow, a value that is not strict JSON is said with its line, the next is written, and it exits 1`() {
         val every = feed("training", "1\nhello\n01\n\n+1\nNaN\n{\"x\":hello}\nnull\n{\"n\":9}\n", follow = true)
 

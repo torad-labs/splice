@@ -140,6 +140,11 @@ describe("the launch shim", () => {
     expect(code.some((line) => /\bcurl\b/.test(line))).toBe(true);
   });
 
+  test("the shell no longer owns supervisor mutations or service-wide replacement", () => {
+    const code = readFileSync(shipped, "utf8").split("\n").filter((line) => !line.trimStart().startsWith("#"));
+    expect(code.filter((line) => /\bsystemctl\s+--user\s+(?:start|restart|stop)\b|\/api\/daemon\/shutdown/.test(line))).toEqual([]);
+  });
+
   test("a launch choice preserves arguments, lets the editor repair settings and never waits unattended", async () => {
     const dir = mkdtempSync(join(tmpdir(), "splice-choices-"));
     workspaces.push(dir);

@@ -36,6 +36,14 @@ class SeatdOnMachineTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
+    fun `probing absent home and share paths leaves no handled failure`() {
+        val before = HandledFailures.totalCount()
+
+        assertNull(SeatdOnMachine(env).find())
+        assertEquals(before, HandledFailures.totalCount())
+    }
+
+    @Test
     fun `a PATH entry the filesystem cannot spell is still recorded as a handled failure`() {
         val malformedEnv = EnvReader { key ->
             when (key) {

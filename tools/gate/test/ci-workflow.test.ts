@@ -8,8 +8,8 @@ test('the existing required context joins all worker results without advisory wo
  expect(workflow.jobs.gate.needs).toEqual(['plan','workers','platforms','macos']);
  expect(workflow.jobs.gate.if).toContain('!cancelled()');
  expect(workflow.jobs.workers.strategy['fail-fast']).toBe(false);
- expect(workflow.jobs.workers.needs).toBe('plan');
- expect(workflow.jobs.macos.needs).toEqual(["plan", "platforms"]);
+ expect(workflow.jobs.workers.needs).toEqual(['plan','classes']);
+ expect(workflow.jobs.macos.needs).toEqual(["plan", "platforms", "classes"]);
  expect(workflow.jobs.macos.steps.some((s: { run?: string }) => s.run === 'bun tools/gate ci worker "$WORKER"')).toBe(true);
  expect(workflow.jobs.platforms.uses).toBe('./.github/workflows/platforms.yml');
  expect(workflow.jobs.macos.strategy['fail-fast']).toBe(false);

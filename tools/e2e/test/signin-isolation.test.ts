@@ -64,7 +64,7 @@ test("an early exit removes the private home without echoing child logs", async 
   expect(existsSync(dir)).toBe(false);
 });
 
-test.each(["single", "pull_request"])("sign-in isolates both cases and keeps startup output private (%s)", async mode => {
+test.each(["single", "on Actions"])("sign-in isolates both cases and keeps startup output private (%s)", async mode => {
   const single = mode === "single";
   const expected = single ? ["kimi-oauth"] : readRegistryKinds(join(import.meta.dir, "../../.."));
   const scratch = mkdtempSync(join(tmpdir(), "signin-startup-"));
@@ -83,7 +83,7 @@ exit 7
       ...(single ? ["--kind", "kimi-oauth"] : []), "--jar", jar, "--json", report], {
       env: {
         HOME: scratch, PATH: `${scratch}:/usr/bin:/bin`, SCREEN_REVIEW_BROWSER: process.execPath,
-        GITHUB_EVENT_NAME: mode, SPLICE_CONTROL_PORT: "4001", CONTROL_PROXY_PORT: "4002", TEST_FOREIGN_KEY: "foreign",
+        GITHUB_ACTIONS: String(!single), SPLICE_CONTROL_PORT: "4001", CONTROL_PROXY_PORT: "4002", TEST_FOREIGN_KEY: "foreign",
       },
       stdout: "pipe", stderr: "pipe",
     });

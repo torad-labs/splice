@@ -794,7 +794,7 @@ export async function signin(argv: readonly string[]): Promise<number> {
 
   // Each profile has its own home, daemon, browser and stand-in. Keep A1 and A7
   // sequential within it, and preserve registry order in the combined report.
-  const width = process.env.GITHUB_EVENT_NAME === "pull_request" ? 3 : 1;
+  const width = process.env.GITHUB_ACTIONS === "true" ? 3 : 1;
   const kinds: KindReport[] = [];
   for (let i = 0; i < selected.length; i += width) {
     kinds.push(...await Promise.all(selected.slice(i, i + width).map(check)));

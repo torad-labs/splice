@@ -124,9 +124,56 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  # The tested commit, compiled once while the plan is made. Every worker of the pull request takes these classes instead of
+  # compiling all 52 modules itself. It starts from main's last compile, so it compiles what the change reaches. It runs no
+  # check, so no worker can take another run's verdict. Main and release compile everything themselves.
+  classes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      attempt: ${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ci-setup
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci/plugins
+          key: classes-${{ github.run_id }}
+          restore-keys: classes-
+      - run: bun tools/gate ci classes
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-classes-${{ github.run_attempt }}
+          path: .ci/plugins/
+          include-hidden-files: true
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  # Main's compile, kept for the pull requests above. Nothing waits for it. A merge that changes no compiled source keeps
+  # the entry that is there.
+  classes-for-pull-requests:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ci-setup
+      - run: bun tools/gate ci classes
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci/plugins
+          key: classes-${{ hashFiles('**/src/main/**', '**/src/testFixtures/**', '**/*.gradle.kts', 'build-logic/src/**', 'gradle/**', 'gradle.properties') }}
+
   workers:
     name: verify (${{ matrix.worker }})
-    needs: plan
+    needs: [plan, classes]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.classes.result != 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -153,6 +200,14 @@ jobs:
         with:
           name: ci-plan-${{ needs.plan.outputs.attempt }}
           path: .ci
+      # Without them the worker compiles for itself, so a failed download costs minutes, not the run.
+      - name: Take the commit's compiled classes
+        if: needs.classes.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ci-classes-${{ needs.classes.outputs.attempt }}
+          path: .ci/plugins
       - name: Check the adapter against a real isolated Gradle fixture
         if: matrix.worker == 'tooling'
         env:
@@ -204,13 +259,14 @@ jobs:
     uses: ./.github/workflows/platforms.yml
 
   macos:
-    needs: [plan, platforms]
-    if: needs.platforms.outputs.macos != '[]'
+    needs: [plan, platforms, classes]
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' && needs.platforms.result == 'success' &&
+      needs.classes.result != 'failure' && needs.platforms.outputs.macos != '[]' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.macos) }}
     runs-on: macos-15
-    # A main run takes 19 to 26 minutes on a normal day.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -228,6 +284,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      # The same classes the Linux workers take, beside what setup-gradle restored from main.
+      - name: Take the commit's compiled classes
+        if: needs.classes.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ci-classes-${{ needs.classes.outputs.attempt }}
+          path: ~/.gradle/caches/build-cache-1
       - uses: ./.github/actions/zig-compiler
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

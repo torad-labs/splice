@@ -14,6 +14,7 @@ import splice.codemode.bridge.CODE_MODE_FIELD_TYPE
 import splice.codemode.bridge.CODE_MODE_ROLE_USER
 import splice.codemode.bridge.CODE_MODE_TOOL_NAME
 import splice.codemode.bridge.FIELD_OUTPUT
+import splice.codemode.bridge.TYPE_ADDITIONAL_TOOLS
 import splice.codemode.bridge.TYPE_CUSTOM_OUTPUT
 import splice.codemode.bridge.history.TYPE_FUNCTION_OUTPUT
 import splice.core.client.ClientNotes
@@ -46,7 +47,15 @@ internal class ClientScriptHistory(private val json: Json, private val outputs: 
 
     /** [input] without the line the client writes after a search of its own, which nobody said. */
     private fun withoutBoundaries(input: List<JsonElement>, loads: Map<String, String>): List<JsonElement> =
-        input.filterIndexed { at, item -> !isBoundary(item) || callId(input.getOrNull(at - 1)) !in loads }
+        input.filterIndexed { at, item -> !isBoundary(item) || previousCall(input, at) !in loads }
+
+    /** A direct tool's declaration can stand between the search result and Claude Code's boundary note. */
+    private fun previousCall(input: List<JsonElement>, at: Int): String? {
+        val prior = input.subList(0, at).asReversed().firstOrNull {
+            JsonScalars.str(it as? JsonObject, CODE_MODE_FIELD_TYPE) != TYPE_ADDITIONAL_TOOLS
+        }
+        return callId(prior)
+    }
 
     private fun isBoundary(item: JsonElement): Boolean {
         val message = item as? JsonObject

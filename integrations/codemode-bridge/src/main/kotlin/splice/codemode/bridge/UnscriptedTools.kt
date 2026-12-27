@@ -6,12 +6,13 @@ package splice.codemode.bridge
 
 import splice.codemode.bridge.clientscripts.CLIENT_SCRIPT_TOOL
 import splice.core.client.SKILL_TOOL
+import splice.core.client.desktopAppTools
 import splice.core.wire.ToolDefinition
 import splice.dialect.responses.request.ResponsesDynamicToolChanges
 import splice.upstream.codemode.CodeModeFoundTool
 
 internal class UnscriptedTools {
-    private val direct = setOf(SKILL_TOOL)
+    private val direct = desktopAppTools + SKILL_TOOL
 
     // The script tool carries GPT's scripts, and GPT never sees it.
     private val names = direct + CLIENT_SCRIPT_TOOL

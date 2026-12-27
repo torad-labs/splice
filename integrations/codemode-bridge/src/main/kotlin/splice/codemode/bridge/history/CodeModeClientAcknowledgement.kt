@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.perf.InputDigest
+import splice.core.perf.InputItemDigests
 import splice.core.util.JsonScalars
 import splice.dialect.responses.request.ResponsesCodeModeInput
 import splice.dialect.responses.request.ResponsesCodeModeProjection
@@ -39,7 +40,9 @@ internal object CodeModeClientAcknowledgements {
     fun capture(
         input: ResponsesCodeModeInput,
         media: Map<String, List<JsonElement>> = emptyMap(),
+        digests: InputItemDigests? = null,
     ): CodeModeClientAcknowledgement {
+        val hexes = digests?.hexItems(input.logicalItems)
         val owners = CodeModeAcknowledgedMedia.indexes(input.logicalItems, media)
         val items = mutableListOf<CodeModeAcknowledgedItem>()
         var at = 0
@@ -54,7 +57,7 @@ internal object CodeModeClientAcknowledgements {
                     null
                 }
                 items += CodeModeAcknowledgedItem(
-                    InputDigest.hex(item),
+                    hexes?.get(at - 1) ?: InputDigest.hex(item),
                     callbackId = callback,
                     mediaCallbackId = owners[at - 1],
                 )

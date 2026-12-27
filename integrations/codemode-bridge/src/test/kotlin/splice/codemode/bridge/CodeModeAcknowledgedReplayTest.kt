@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import splice.codemode.bridge.history.CodeModeClientAcknowledgements
 import splice.codemode.bridge.history.CodeModeClientPrefix
 import splice.codemode.bridge.history.CodeModeDeliveredEchoes
 import splice.codemode.bridge.history.CodeModeOwnership
@@ -15,6 +16,7 @@ import splice.codemode.bridge.state.CodeModeHistoryAnchor
 import splice.codemode.bridge.state.CodeModeReplayAnchors
 import splice.codemode.bridge.stream.batch.CodeModeNativeBatch
 import splice.core.perf.InputDigest
+import splice.core.perf.InputItemDigests
 import splice.upstream.codemode.CodeModeResult
 
 /** Sanitized structural replay of the Oct 24 burst: the client retains its own wider prefix and appends only
@@ -26,6 +28,26 @@ class CodeModeAcknowledgedReplayTest {
     private val historical =
         item("""{"type":"reasoning","id":"rs-history","summary":[],"encrypted_content":"private"}""")
     private val baseline = listOf(user) + callback("old") + historical + user
+
+    @Test
+    fun `saved client start keeps wire order apart from grouped text and native identity`() {
+        val reordered = item("""{"content":"continue","role":"user"}""")
+        assertEquals(user, reordered)
+        val assistant = item("""{"role":"assistant","content":"next"}""")
+        val input = listOf(user, assistant, assistant, historical, reordered)
+        val digests = InputItemDigests()
+        digests.hexItems(listOf(reordered, user))
+        val start = CodeModeClientPrefix(input, digests).start()
+        val saved = Json.decodeFromString<CodeModeClientStart>(Json.encodeToString(start))
+        assertEquals(InputDigest.hex(input.joinToString("") { InputDigest.hex(it) }), saved.digest)
+        val acknowledgement = checkNotNull(saved.acknowledgement)
+        assertEquals(CodeModeClientAcknowledgements.capture(input), acknowledgement)
+        assertEquals(
+            listOf(InputDigest.hex(user), InputDigest.hex("nextnext"), InputDigest.hex(reordered)),
+            acknowledgement.items.map { it.digest },
+        )
+        assertEquals(listOf(CodeModeClientAcknowledgements.identity(historical)), acknowledgement.native)
+    }
 
     @Test
     fun `callback-only replay of the acknowledged client prefix is never steering`() {
@@ -134,7 +156,7 @@ class CodeModeAcknowledgedReplayTest {
             val nextReplayAnchors = CodeModeReplayAnchors(
                 CodeModeHistoryAnchor(InputDigest.hex(user), 0),
                 emptyMap(),
-                client = CodeModeClientPrefix(baseline, splice.core.perf.InputItemDigests()).start(),
+                client = CodeModeClientPrefix(baseline, InputItemDigests()).start(),
             )
             copy(replayAnchors = nextReplayAnchors)
         }

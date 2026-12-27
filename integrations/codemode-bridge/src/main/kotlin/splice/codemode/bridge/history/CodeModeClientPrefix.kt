@@ -15,7 +15,7 @@ import java.util.HexFormat
  *  digest goes forward through the items, so prefixes asked for in order cost one pass over them. */
 internal class CodeModeClientPrefix(
     private val conversation: List<JsonElement>,
-    digests: InputItemDigests,
+    private val digests: InputItemDigests,
     private val media: Map<String, List<JsonElement>> = emptyMap(),
 ) {
     private val hexes by lazy { digests.hexItems(conversation) }
@@ -28,7 +28,7 @@ internal class CodeModeClientPrefix(
     fun start(): CodeModeClientStart = CodeModeClientStart(
         conversation.size,
         digest(conversation.size),
-        CodeModeClientAcknowledgements.capture(conversation, media),
+        CodeModeClientAcknowledgements.capture(projected, media, digests),
     )
 
     /** How many of [conversation]'s items the history [start] names is, or null when [conversation] does not start

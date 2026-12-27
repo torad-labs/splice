@@ -57,6 +57,7 @@ internal class DoorResume(
         val (file, id) = completed ?: return
         completed = null
         try {
+            // CREDENTIAL-WRITE-EXEMPT[2026-12-26]: a single chat ID for local resume. agy owns authentication.
             SecureFile.writeAtomic0600(file, id)
         } catch (failure: IOException) {
             log("[antigravity] could not save a completed session (${SafeFailureText.render(failure)})\n")

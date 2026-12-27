@@ -360,7 +360,7 @@ async function main() {
    * Runs steps that Desktop takes only while its window has the keyboard: its Cut, Paste and Undo do nothing without it.
    * On GNOME Wayland no program can ask for that, so the extension beside this file lends it, and gives it back.
    */
-  function withKeyboard<T>(steps: () => T): T {
+  const withKeyboard = <T>(steps: () => T): T => {
     if (!process.env.WAYLAND_DISPLAY) return steps();
     const elsewhere = lender("Elsewhere", pid);
     ui(elsewhere ? "gap" : "rest");
@@ -368,7 +368,7 @@ async function main() {
     try { return steps(); } catch (error) {
       throw lent ? error : Error("Desktop takes words only while its window has the keyboard. Install the Keyboard lender extension (tools/cowork/README.md).", { cause: error });
     } finally { if (lent) lender("Back", pid); }
-  }
+  };
 
   /** Whether the box may still hold other words than his draft. */
   let mixed = false;

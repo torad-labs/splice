@@ -74,7 +74,8 @@ internal class PromptDriver(
         is LoopStep.Interrupt -> {
             interruptedAt = step.prefix
             cancelOnDisconnect()
-            DoorAgyTurnResult.Failed("Current turn interrupted by a new user message")
+            sink.onText("\n[Splice] Stopped for the new message.\n")
+            DoorAgyTurnResult.Completed(false, false, counts.input, counts.output, interrupted = true)
         }
         is LoopStep.ToolCall -> if (forward(step.call)) pauseForTools() else null
         is LoopStep.AcpMessage -> handleAcpMessage(step.message)

@@ -181,8 +181,8 @@ internal class DoorAgySession(
         activeSession: AgySession,
         outcome: DoorAgyTurnResult,
     ): DoorAgyTurnResult {
-        if (driver.cancelled && !pages.unread()) {
-            state.cancelled(ask, driver.answer, driver.interruptedAt)
+        if (driver.interruptedAt != null) {
+            finishCancelled(ask, driver, prompt.mailbox)
             return outcome
         }
         if (outcome is DoorAgyTurnResult.Completed && outcome.hasToolUse) pausedAt = ask.transcript.said
@@ -200,7 +200,7 @@ internal class DoorAgySession(
 
     private fun finishCancelled(ask: DoorAgyAsk, driver: PromptDriver?, mailbox: PromptMailbox?) {
         if (driver?.cancelled == true && !pages.unread()) {
-            state.cancelled(ask, driver.answer)
+            state.cancelled(ask, driver.answer, driver.interruptedAt)
         } else {
             state.endPrompt(mailbox, "request cancelled", markDead = true)
         }
@@ -229,13 +229,20 @@ internal class DoorAgySession(
         val snap = state.snapshot()
         val existing = if (snap.closed) null else snap.activePrompt
         return if (existing != null && canResumePrompt(existing, ask)) {
-            journal.finish(ask.trailingToolResults)
-            bridge.supplyResults(existing.mailbox, journal.withMessages(ask.trailingToolResults))
+            deliverResults(existing.mailbox, ask.trailingToolResults)
             DoorStep.Ready(existing)
         } else {
             if (existing != null) state.endPrompt(existing.mailbox, "replaced by new prompt", markDead = false)
             startNewPrompt(activeSession, ask, onOpened)
         }
+    }
+
+    private fun deliverResults(mailbox: PromptMailbox, results: List<BridgedToolResult>) {
+        val pending = results.distinctBy { it.toolUseId }.filter { bridge.isCallPending(mailbox, it.toolUseId) }
+        if (pending.isEmpty()) return
+        journal.finish(pending)
+        val delivered = bridge.supplyResults(mailbox, journal.withMessages(pending))
+        if (delivered == pending.size) journal.markMessagesSupplied()
     }
 
     private suspend fun startNewPrompt(
@@ -248,7 +255,10 @@ internal class DoorAgySession(
         val mailbox = bridge.openPrompt() ?: return DoorStep.Failed(DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG))
         onOpened(mailbox)
         val prompt = opener.startFreshPrompt(activeSession, ask)?.let { ActivePrompt(it, mailbox) }
-        if (prompt != null && state.publishPrompt(prompt)) return DoorStep.Ready(prompt)
+        if (prompt != null && state.publishPrompt(prompt)) {
+            journal.markMessagesSupplied()
+            return DoorStep.Ready(prompt)
+        }
         val reason = if (prompt == null) PROMPT_REJECTED_MSG else SESSION_CLOSED_MSG
         bridge.endPrompt(mailbox, reason)
         return DoorStep.Failed(DoorAgyTurnResult.Failed(reason))

@@ -12,9 +12,15 @@ import splice.core.turn.DESKTOP_DOOR
 import splice.core.turn.GATHERS_FOR_HEADER
 import splice.core.turn.ToolShapeOutcome
 import splice.core.turn.ToolSurfacePolicyResolver
+import splice.core.util.JsonScalars
 import splice.core.wire.AutoModeReviewMarker
 import splice.head.GatewayTurn
 import splice.head.surface.SurfaceBody
+
+private val sideInstruction = Regex(
+    """(?im)^\s*(?:Write a short summary label describing what these tool calls|""" +
+        """Generate a (?:short|concise|brief)[^\n]{0,80}title [^\n]{0,80}(?:session|conversation|chat)\b)""",
+)
 
 /** A direct provider has no head admission or HTTP round: bind the request and its wire to one decision. */
 public class DirectToolSurface(
@@ -37,10 +43,20 @@ public class DirectToolSurface(
     public val auxiliary: Boolean
         get() = !call.request.headers[GATHERS_FOR_HEADER].isNullOrBlank() ||
             AutoModeReviewMarker.matchesRequest(body) ||
-            (
-                (body["tools"] as? JsonArray).isNullOrEmpty() &&
-                    ClientVersionParser().fromUserAgent(call.request.headers[HttpHeaders.UserAgent]) != null
-                )
+            sideQuestion()
+
+    // A normal Claude Code conversation can also have every tool disabled.
+    private fun sideQuestion(): Boolean {
+        if (!(body["tools"] as? JsonArray).isNullOrEmpty()) return false
+        if (ClientVersionParser().fromUserAgent(call.request.headers[HttpHeaders.UserAgent]) == null) return false
+        val system = body["system"]
+        val instruction = if (system is JsonArray) {
+            system.mapNotNull { JsonScalars.str(it as? JsonObject, "text") }.joinToString("\n")
+        } else {
+            JsonScalars.strOrEmpty(system)
+        }
+        return sideInstruction.containsMatchIn(instruction)
+    }
 
     public suspend fun prepare(model: String, modes: DirectModes?): DirectOffer {
         if (conflict) return DirectOffer.Refused("Conflicting sessions for a tool-surface policy")

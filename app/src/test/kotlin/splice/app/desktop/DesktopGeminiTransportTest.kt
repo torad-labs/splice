@@ -224,6 +224,7 @@ class DesktopGeminiTransportTest {
             http.setRequestProperty("Authorization", "Bearer $key")
             http.setRequestProperty("Content-Type", "application/json")
             http.setRequestProperty(SESSION_HEADER, "desktop-chat")
+            http.setRequestProperty("User-Agent", "claude-cli/2.1.326 (external, sdk-cli)")
             val bytes = body.toString().encodeToByteArray()
             // Without a length it would send nothing until the reply is read.
             http.setFixedLengthStreamingMode(bytes.size)

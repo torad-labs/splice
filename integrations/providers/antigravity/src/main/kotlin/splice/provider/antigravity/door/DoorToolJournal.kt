@@ -17,6 +17,8 @@ import java.nio.file.Path
 internal class DoorToolJournal(private val root: Path?) {
     private val digests = DoorDigests()
     private val positions = mutableMapOf<String, Int>()
+    private val started = mutableMapOf<String, String>()
+    private val supplied = mutableSetOf<String>()
     private var path: Path? = null
     private var records = linkedMapOf<String, JsonObject>()
 
@@ -25,6 +27,8 @@ internal class DoorToolJournal(private val root: Path?) {
         val key = digests.of(listOf(ask.conversationKey, ask.turnRoot) + ask.tools.map { it.toString() })
         path = directory?.resolve("$key.json")
         positions.clear()
+        started.clear()
+        supplied.clear()
         records.clear()
         val file = path ?: return
         if (Files.exists(file)) {
@@ -45,11 +49,12 @@ internal class DoorToolJournal(private val root: Path?) {
         val args = DoorAgyRequestParser.orderedObject(call.input)
         val action = digests.of(listOf(call.name, JsonWire.string(args)))
         val ordinal = positions.getOrDefault(action, 0)
-        positions[action] = ordinal + 1
         val slot = "$action-$ordinal"
         val saved = records[slot]
         if (saved != null) {
             val items = (saved["result"] as? JsonArray)?.map { it as JsonObject }
+            // An unresolved intent pins this occurrence through every retry, even with a new id.
+            if (items != null) positions[action] = ordinal + 1
             val unknown = "Earlier call ${JsonScalars.str(saved, "id")} may already have run. " +
                 "Confirm its outcome with the user before repeating it."
             return BridgedToolResult(
@@ -58,6 +63,7 @@ internal class DoorToolJournal(private val root: Path?) {
                 items == null || JsonScalars.str(saved, "error") == "true",
             )
         }
+        started[call.id] = action
         records[slot] = buildJsonObject {
             put("id", call.id)
             put("name", call.name)
@@ -68,15 +74,22 @@ internal class DoorToolJournal(private val root: Path?) {
     }
 
     fun finish(results: List<BridgedToolResult>) {
-        for (result in results) {
-            val slot = records.entries.firstOrNull { JsonScalars.str(it.value, "id") == result.toolUseId } ?: continue
-            records[slot.key] = buildJsonObject {
-                slot.value.forEach { (key, value) -> put(key, value) }
-                put("result", JsonArray(result.content))
-                put("error", result.isError)
-            }
-        }
+        results.forEach(::record)
         if (results.isNotEmpty() && records.isNotEmpty()) save()
+    }
+
+    private fun record(result: BridgedToolResult) {
+        val slot = records.entries.firstOrNull { JsonScalars.str(it.value, "id") == result.toolUseId } ?: return
+        if ("result" in slot.value) return
+        // A result supplied on a new owner is still due for replay on that owner.
+        started.remove(result.toolUseId)?.let { action ->
+            positions[action] = positions.getOrDefault(action, 0) + 1
+        }
+        records[slot.key] = buildJsonObject {
+            slot.value.forEach { (key, value) -> put(key, value) }
+            put("result", JsonArray(result.content))
+            put("error", result.isError)
+        }
     }
 
     fun queue(ask: DoorAgyAsk) {
@@ -111,7 +124,12 @@ internal class DoorToolJournal(private val root: Path?) {
         )
     }
 
-    private fun messages() = records.values.mapNotNull { it["message"] }
+    // Suppress repeats on this owner. A cold replacement still needs the unacknowledged messages.
+    fun markMessagesSupplied() {
+        records.forEach { (id, entry) -> if ("message" in entry) supplied += id }
+    }
+
+    private fun messages() = records.filterKeys { it !in supplied }.values.mapNotNull { it["message"] }
 
     /** The client has continued from the preceding answer, so no retry of that answer is outstanding. */
     fun acknowledged() {

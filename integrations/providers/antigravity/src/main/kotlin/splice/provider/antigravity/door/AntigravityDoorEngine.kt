@@ -45,6 +45,7 @@ public sealed class DoorAgyTurnResult {
         val cachedWriteTokens: Long? = null,
         val measuredInput: Boolean = !hasToolUse && inputTokens > 0,
         val measuredOutput: Boolean = !hasToolUse && outputTokens > 0,
+        val interrupted: Boolean = false,
     ) : DoorAgyTurnResult()
 
     /** [signedOut]: the turn failed because agy is signed in to no Google account, which the person fixes with

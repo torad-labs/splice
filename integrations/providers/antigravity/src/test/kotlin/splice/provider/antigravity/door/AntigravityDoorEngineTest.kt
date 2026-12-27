@@ -91,7 +91,9 @@ class AntigravityDoorEngineTest {
             started.await()
             val next = RecordingSink()
             val result = engine.serve(chatRequest(history + ("user" to "change course")), "gem-4-neon", next)
-            assertTrue(active.await() is DoorAgyTurnResult.Failed)
+            val stopped = active.await()
+            assertTrue(stopped is DoorAgyTurnResult.Completed && stopped.interrupted)
+            assertTrue(first.text.last().contains("Stopped"))
             assertTrue(result is DoorAgyTurnResult.Completed, result.toString())
             assertEquals(listOf("reply-2"), next.text)
         }

@@ -29,6 +29,7 @@ import java.io.OutputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /** What the agent answered a request with. */
@@ -157,6 +158,12 @@ internal class AcpConnection(
         ProcessTree(process).kill()
     }
 
+    /** A kill request is asynchronous. Never hand the native ID to a successor before the writer has exited. */
+    fun closeAndAwaitExit(): Boolean {
+        close()
+        return process.waitFor(OWNER_EXIT_MS, TimeUnit.MILLISECONDS)
+    }
+
     private fun message(id: Long, method: String, params: JsonObject): JsonObject = buildJsonObject {
         put(ACP_JSONRPC_KEY, "2.0")
         put("id", id)
@@ -225,3 +232,6 @@ private const val UNREADABLE_CHARS = 300
 
 /** The member every JSON-RPC 2.0 message carries, with its version. */
 private const val ACP_JSONRPC_KEY = "jsonrpc"
+
+// why: keep teardown bounded if the OS cannot reap a killed child. That session is never offered for resume.
+private const val OWNER_EXIT_MS = 2_000L

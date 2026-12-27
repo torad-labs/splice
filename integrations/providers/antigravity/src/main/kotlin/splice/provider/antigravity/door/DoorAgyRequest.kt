@@ -24,9 +24,7 @@ internal data class DoorAgyAsk(
     val conversationKey: String,
     val trailingToolResults: List<BridgedToolResult>,
     val latestUserContent: JsonElement?,
-) {
-    val toolNames: List<String> get() = tools.map { it.name }
-}
+)
 
 internal object DoorAgyRequestParser {
     private val digests = DoorDigests()

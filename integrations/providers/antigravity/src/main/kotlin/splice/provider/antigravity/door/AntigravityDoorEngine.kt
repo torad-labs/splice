@@ -71,7 +71,7 @@ public class AntigravityDoorEngine(
     /** Retire idle owners before releasing the daemon lock. Active replies retain their ACP readers. */
     public fun retire(): Int {
         val idle = synchronized(poolLock) {
-            val keys = sessions.filterValues { it.inFlight == 0 }.keys.toList()
+            val keys = sessions.filterValues { it.idle }.keys.toList()
             keys.mapNotNull { sessions.remove(it)?.session }
         }
         closeAll(idle)
@@ -254,11 +254,13 @@ public class AntigravityDoorEngine(
     }
 
     private fun makeRoomLocked(toClose: MutableList<DoorAgySession>): Boolean {
+        // A paused mailbox owns a live prompt. Let another chat borrow its slot until the result returns.
+        // Once callbacks finish, trim the extra idle entries on the next admission.
         while (sessions.size >= maxSessions) {
             val oldestKey = sessions.entries
-                .filter { it.value.inFlight == 0 }
+                .filter { it.value.idle }
                 .minByOrNull { it.value.session.lastUsedMs }
-                ?.key ?: return false
+                ?.key ?: return sessions.count { it.value.inFlight > 0 } < maxSessions
             val removed = sessions.remove(oldestKey) ?: return false
             log("[antigravity] door evicted: capacity\n")
             removed.retired = true
@@ -301,8 +303,10 @@ public class AntigravityDoorEngine(
 
         fun isDisposable(): Boolean = retired || session.dead
 
+        val idle: Boolean get() = inFlight == 0 && !session.awaitingTool
+
         fun isEvictable(now: Long, idleTtlMs: Long): Boolean =
-            inFlight == 0 && (session.dead || now - session.lastUsedMs > idleTtlMs)
+            (inFlight == 0 && session.dead) || (idle && now - session.lastUsedMs > idleTtlMs)
     }
 
     private sealed class AcquireStep {

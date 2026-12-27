@@ -60,7 +60,7 @@ internal class DoorAgySession(
         keyring,
     )
     private val pages = opener.pages
-    private val toolNamesAtStart: Set<String> = initialTools.mapTo(HashSet()) { it.name }
+    private val toolsAtStart = initialTools.associateBy { it.name }
     private val localAtStart = initialTools.filter { it.local }.associateBy { it.name }
 
     @Volatile
@@ -68,6 +68,9 @@ internal class DoorAgySession(
         private set
 
     val dead: Boolean get() = state.dead
+
+    /** The HTTP response ended but agy is still waiting for the result of its MCP call. */
+    val awaitingTool: Boolean get() = state.snapshot().activePrompt != null
 
     /** True when this session cannot cleanly continue [ask] and should be replaced by a fresh one. */
     fun needsFreshSession(ask: DoorAgyAsk): Boolean {
@@ -78,9 +81,8 @@ internal class DoorAgySession(
             snapshot.closed || snapshot.dead -> true
             // Never transfer a pending call between Desktop and a mode. agy caches descriptions at session/new.
             currentPrompt != null -> localAtStart.keys != local.keys || !canResumePrompt(currentPrompt, ask)
-            localAtStart != local -> true
             snapshot.heard.isNotEmpty() && !ask.transcript.continues(snapshot.heard) -> true
-            else -> ask.toolNames.toSet() != toolNamesAtStart
+            else -> ask.tools.associateBy { it.name } != toolsAtStart
         }
     }
 
@@ -116,7 +118,6 @@ internal class DoorAgySession(
                 is DoorStep.Ready -> opened.value
                 is DoorStep.Failed -> return@withLock failureResult(opened.failure)
             }
-            resume.started()
             opener.offer(ask.tools)
             val onOpened = MailboxObserver { openedMailbox = it }
             val prompt = when (val prepared = preparePrompt(activeSession, ask, onOpened)) {
@@ -165,8 +166,7 @@ internal class DoorAgySession(
     }
 
     override fun close() {
-        state.close()
-        resume.release()
+        if (state.close()) resume.release()
     }
 
     private fun canResumePrompt(prompt: ActivePrompt, ask: DoorAgyAsk): Boolean =
@@ -242,19 +242,22 @@ private class DoorSessionOpener(
     fun canPage(): Boolean = state.snapshot().mcpApplied
 
     fun forWire(ask: DoorAgyAsk): DoorAgyAsk {
-        if (!append) return ask
+        if (!append && !canPage()) return ask
         val transcript = ask.transcript
-        return ask.copy(transcript = transcript.copy(openingPrefix = transcript.fullHistory, systemOnlyPrefix = null))
+        val system = transcript.systemOnlyPrefix.takeUnless { append }
+        val full = listOfNotNull(system, transcript.fullHistory).takeIf { it.isNotEmpty() }?.joinToString("\n\n")
+        return ask.copy(transcript = transcript.copy(openingPrefix = full, systemOnlyPrefix = system))
     }
 
     suspend fun ensureOpen(ask: DoorAgyAsk): DoorStep<AgySession> {
         state.snapshot().session?.let { return DoorStep.Ready(it) }
-        val previous = resume.claim(ask)
-        var result = openAgy(ask, previous)
+        var result = openAgy(ask)
         val signedOut = (result as? DoorStep.Failed)?.failure?.signedOut == true
         if (signedOut && keyring?.retry() == true) {
-            state.retryOpen()
-            result = openAgy(ask, previous)
+            if (state.retryOpen()) {
+                resume.release()
+                result = openAgy(ask)
+            }
         }
         if (result is DoorStep.Failed) state.markDead()
         return result
@@ -273,10 +276,12 @@ private class DoorSessionOpener(
         val snap = state.snapshot()
         val prefix = if (snap.heard.isEmpty()) ask.transcript.openingPrefix else null
         val content = ask.latestUserContent ?: JsonPrimitive("")
-        return if (snap.closed) null else agy.prompt(content, prefix)
+        if (snap.closed) return null
+        resume.started()
+        return agy.prompt(content, prefix)
     }
 
-    private suspend fun openAgy(ask: DoorAgyAsk, previous: String?): DoorStep<AgySession> {
+    private suspend fun openAgy(ask: DoorAgyAsk): DoorStep<AgySession> {
         bridge.setTools(initialTools)
         val made = AgyFolders().make()
         val folder = made.path ?: return unusable(made.reason)
@@ -286,14 +291,13 @@ private class DoorSessionOpener(
         } catch (e: IOException) {
             return unusable("agy could not be started (${AgyStartFailure.reason(folder, e)})")
         }
-        return if (state.publishConnection(connection)) openSession(connection, folder, ask, previous) else closed()
+        return if (state.publishConnection(connection)) openSession(connection, folder, ask) else closed()
     }
 
     private suspend fun openSession(
         connection: AcpConnection,
         folder: Path,
         ask: DoorAgyAsk,
-        previous: String?,
     ): DoorStep<AgySession> {
         val cwd = folder.toString()
         val (hello, refusal) = AgyOpener(connection, cwd, OPEN_TIMEOUT_MS).sayHello()
@@ -303,6 +307,7 @@ private class DoorSessionOpener(
         val system = ask.transcript.systemOnlyPrefix?.substringAfter('\n')?.takeIf { append }
         val opener = AgyOpener(connection, cwd, OPEN_TIMEOUT_MS, system)
         val bridged = initialTools.isNotEmpty() || append || hello.httpTools
+        val previous = resume.claim(ask)
         val opened = opener.openSession(
             resume = previous,
             hello = hello,

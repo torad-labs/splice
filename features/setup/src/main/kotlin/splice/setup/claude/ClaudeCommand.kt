@@ -14,6 +14,7 @@
 //   splice claude check [--json]                     how Claude Code starts here, and what list each start gets
 package splice.setup.claude
 
+import splice.client.resume.LINK_REPAIR_OPTION
 import splice.client.resume.LinkRepair
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
@@ -51,7 +52,7 @@ internal class ClaudeCommand(
         "use", "unwrap" -> program.run(args.first(), args.drop(1))
         RETIRE, RESTORE -> retire.run(args.first(), args.drop(1))
         CHECK_VERB -> check.run(args.drop(1))
-        LinkRepair.OPTION -> LinkRepair.apply(args.drop(1), out)
+        LINK_REPAIR_OPTION -> LinkRepair().apply(args.drop(1), out)
         else -> verbs.run(args)
     }
 }

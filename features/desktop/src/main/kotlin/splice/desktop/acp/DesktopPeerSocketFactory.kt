@@ -85,7 +85,7 @@ public class DesktopPeerSocketFactory(
             user = user,
             sender = PeerSender(bound.socket.toString(), sessionId),
             outbox = outbox,
-            queue = DesktopPeerQueue(io, log, TransferFiles.writer(env, sessionsDir, sessionId, log)),
+            queue = DesktopPeerQueue(io, log, TransferFiles(sessionsDir).writer(env, sessionId, log)),
             io = io,
             log = log,
         )

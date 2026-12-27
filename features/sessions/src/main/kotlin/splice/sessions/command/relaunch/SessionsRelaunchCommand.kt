@@ -64,6 +64,7 @@ internal class SessionsRelaunchCommand(
         generateSequence(ProcessHandle.current()) { it.parent().orElse(null) }.map { it.pid() }.toSet()
     },
 ) {
+    private val identity = MoveIdentity()
     private val json = SpliceJson.ignoreUnknown
     private val daemon = LocalDaemon(env, err)
 
@@ -177,7 +178,7 @@ internal class SessionsRelaunchCommand(
     /** The key goes only into the request's Authorization header. */
     private fun ask(port: Int, key: String, record: SessionRecord, whenIdle: Boolean): Asked {
         val id = URLEncoder.encode(checkNotNull(record.sessionId), Charsets.UTF_8).replace("+", "%20")
-        val owner = URLEncoder.encode(checkNotNull(MoveIdentity.owner(record.process)), Charsets.UTF_8)
+        val owner = URLEncoder.encode(checkNotNull(identity.owner(record.process)), Charsets.UTF_8)
         val url = "http://127.0.0.1:$port/api/sessions/$id/relaunch?owner=$owner"
         return when (val reading = ControlPlaneClient.post(url, key, "{}", RELAUNCH_MS)) {
             is PostReading.Answered -> answered(record, reading.reply, whenIdle)
@@ -208,7 +209,7 @@ internal class SessionsRelaunchCommand(
 
     private fun canWait(record: SessionRecord, body: JsonObject?, whenIdle: Boolean): Boolean =
         whenIdle && JsonScalars.str(body, "when_idle") == "true" &&
-            JsonScalars.str(body, "owner") == MoveIdentity.owner(record.process)
+            JsonScalars.str(body, "owner") == identity.owner(record.process)
 
     private fun answered(record: SessionRecord, reply: ControlReply, whenIdle: Boolean): Asked {
         val body = JsonScalars.objectOrNull(json, reply.body)

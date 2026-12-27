@@ -214,10 +214,10 @@ class SessionRegistryLinkTest {
         val proof = log.single().trim().substringAfterLast(' ')
         val paths = listOf(local.toString(), global.toString())
         Files.writeString(local, "a subsequent edit")
-        assertEquals(1, LinkRepair.apply(paths + proof) { log += it })
+        assertEquals(1, LinkRepair().apply(paths + proof) { log += it })
         assertEquals("a subsequent edit", Files.readString(local))
-        val refreshed = LinkRepair.offer(local, global).substringAfterLast(' ')
-        assertEquals(0, LinkRepair.apply(paths + refreshed) { log += it })
+        val refreshed = LinkRepair().offer(local, global).substringAfterLast(' ')
+        assertEquals(0, LinkRepair().apply(paths + refreshed) { log += it })
         assertEquals(global, Files.readSymbolicLink(local))
         val backup = Files.list(tmp).use { files ->
             files.filter { it.fileName.toString().startsWith("sessions.before-splice-") }.findFirst().orElseThrow()

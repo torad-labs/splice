@@ -367,7 +367,7 @@ internal class WrapLinks(private val symlink: SymlinkOp, private val now: WallCl
             !Files.exists(cmd, NOFOLLOW_LINKS) -> elsewhere(cmd, shim, commandName, caller)
             !cmd.isSymbolicLink() ->
                 WrapPreflight.Refused(
-                    "$cmd is not a symlink. If this is the Claude Code executable, ${LinkRepair.offer(cmd)}",
+                    "$cmd is not a symlink. If this is the Claude Code executable, ${LinkRepair().offer(cmd)}",
                 )
             else -> SymlinkPreflight.ready(cmd)
         }

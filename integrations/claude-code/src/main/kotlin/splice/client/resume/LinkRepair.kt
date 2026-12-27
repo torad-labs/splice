@@ -10,11 +10,11 @@ import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.UUID
 
+public const val LINK_REPAIR_OPTION: String = "--back-up-and-link"
+
 /** A local choice for a regular file where the Claude command or a shared tree would go.
  * The caller sees both paths. An intervening replacement invalidates approval. */
-public object LinkRepair {
-    public const val OPTION: String = "--back-up-and-link"
-
+public class LinkRepair {
     public fun offer(file: Path, target: Path? = null): String {
         if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) return "Only a regular file can be backed up here."
         val original = file.toAbsolutePath()
@@ -25,12 +25,12 @@ public object LinkRepair {
             return "Cannot inspect $file for backup: ${SafeFailureText.render(failure)}"
         }
         return "To keep the original beside the link and connect it, run " +
-            "splice claude $OPTION ${quote(original)} ${quote(destination)} $token"
+            "splice claude $LINK_REPAIR_OPTION ${quote(original)} ${quote(destination)} $token"
     }
 
     public fun apply(args: List<String>, out: TerminalOutput): Int {
         if (args.size != LINK_REPAIR_ARGUMENTS) {
-            out.line("Use splice claude $OPTION <file> <target> <approval> from the current collision report.")
+            out.line("Use splice claude $LINK_REPAIR_OPTION <file> <target> <approval> from the latest report.")
             return LINK_REPAIR_USAGE
         }
         return try {
@@ -96,8 +96,8 @@ public object LinkRepair {
         }
         return HexFormat.of().formatHex(digest.digest())
     }
-
-    private const val LINK_REPAIR_ARGUMENTS = 3
-    private const val LINK_REPAIR_USAGE = 2
-    private const val LINK_REPAIR_FAILED = 1
 }
+
+private const val LINK_REPAIR_ARGUMENTS = 3
+private const val LINK_REPAIR_USAGE = 2
+private const val LINK_REPAIR_FAILED = 1

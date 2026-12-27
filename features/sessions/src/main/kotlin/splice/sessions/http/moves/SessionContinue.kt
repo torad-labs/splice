@@ -55,6 +55,7 @@ public class SessionContinue(
     /** Where a move ends: back on the command he picked, or on the one it left. */
     private val arrival = MoveArrival(handover, ledger, registry)
     private val requests = MoveRequests()
+    private val identity = MoveIdentity()
     private val lookup = MoveLookup(registry)
     private val planner = MovePlanner(drive, commands, registry, home, ledger, relaunches)
     private val resume = ResumeLauncher(drive, arrival)
@@ -100,13 +101,13 @@ public class SessionContinue(
 
     private suspend fun runMove(session: String, request: MoveRequest, seen: Long): JsonReply {
         val before = lookup.live(session)
-        val owner = MoveIdentity.owner(before?.process)
-        if (request.owner != null && request.owner != owner) return MoveIdentity.changed()
-        val ask = MoveAsk(request, seen, MoveIdentity.turnAt(before, seen))
+        val owner = identity.owner(before?.process)
+        if (request.owner != null && request.owner != owner) return identity.changed()
+        val ask = MoveAsk(request, seen, identity.turnAt(before, seen))
         val reply = when (val planned = planner.plan(session, request.wanted)) {
             is MovePlanner.Outcome.Refused -> planned.reply
             is MovePlanner.Outcome.Go -> {
-                if (MoveIdentity.owner(planned.move.process) != owner) return MoveIdentity.changed()
+                if (identity.owner(planned.move.process) != owner) return identity.changed()
                 executor.execute(planned.move, ask)
             }
         }

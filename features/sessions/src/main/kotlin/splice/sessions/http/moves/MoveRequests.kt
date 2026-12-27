@@ -16,7 +16,7 @@ import splice.sessions.registry.SessionRecord
 import java.util.concurrent.ConcurrentHashMap
 
 /** The same identity as SessionProcess.sameAs. A follow-up must never target a reused pid. */
-internal object MoveIdentity {
+internal class MoveIdentity {
     fun owner(process: SessionProcess?): String? = process?.let { "${it.pid}:${it.startedAt}:${it.procStart}" }
 
     fun turnAt(record: SessionRecord?, acts: Long): String? = record?.let {

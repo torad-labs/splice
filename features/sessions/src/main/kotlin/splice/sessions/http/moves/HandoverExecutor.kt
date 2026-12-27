@@ -47,6 +47,7 @@ internal class HandoverExecutor(
     private val registry: SessionSource?,
 ) {
     private val busy = setOf("working", "busy")
+    private val identity = MoveIdentity()
     private val lookup = MoveLookup(registry)
 
     /** A client still running is ended in its pane first; one already gone goes on in a new terminal. A relaunch holds
@@ -166,11 +167,11 @@ internal class HandoverExecutor(
         }
 
     private fun checkedStop(driving: SessionDriver, pane: SessionPane, move: Move, ask: MoveAsk): JsonReply? {
-        val record = lookup.live(move.session) ?: return MoveIdentity.changed()
+        val record = lookup.live(move.session) ?: return identity.changed()
         return when {
             record.status.waitingFor != null || drive.asks(driving, pane) -> question()
             record.status.state !in busy -> null
-            MoveIdentity.turnAt(record, ask.seen) != ask.turn -> MoveIdentity.changed()
+            identity.turnAt(record, ask.seen) != ask.turn -> identity.changed()
             else -> Cancellables.runCatchingCleanup { driving.terminal.press(pane, SessionKey.STOP) }
                 .exceptionOrNull()?.let(resume::refusedByTerminal)
         }

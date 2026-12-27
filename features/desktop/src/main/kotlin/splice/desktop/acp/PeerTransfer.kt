@@ -39,7 +39,8 @@ public class PeerTransfer(
     private val waiter: Waiter = ProcessWaiter(),
 ) {
     private val id = UUID.randomUUID().toString()
-    private val file = TransferFiles.path(sessions, id)
+    private val transfer = TransferFiles(sessions)
+    private val file = transfer.path(id)
 
     public fun configure(environment: MutableMap<String, String>, agy: Boolean) {
         if (agy) environment[TRANSFER_ID] = id else environment.remove(TRANSFER_ID)
@@ -85,7 +86,7 @@ public class PeerTransfer(
             } else if (frame.sessionId != target.sessionId) {
                 unsettled = true
             } else if (seen.add(Triple(frame.claimedAddress, frame.claimedName, id))) {
-                val outcome = socket.send(target, frame.text, TransferFiles.sender(frame), id)
+                val outcome = socket.send(target, frame.text, transfer.sender(frame), id)
                 if (outcome !is SendOutcome.Submitted) unsettled = true
             }
         }
@@ -100,13 +101,13 @@ public class PeerTransfer(
 
 private val TRANSFER_NAME = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
-internal object TransferFiles {
-    fun path(sessions: Path, id: String): Path = sessions.resolve(".acp-$id.pending")
+internal class TransferFiles(private val sessions: Path) {
+    fun path(id: String): Path = sessions.resolve(".acp-$id.pending")
 
     /** The old owner writes only during switch. Its parent waits for exit before reading. */
-    fun writer(env: EnvReader, sessions: Path, session: String, log: LogSink): TransferWriter? {
+    fun writer(env: EnvReader, session: String, log: LogSink): TransferWriter? {
         val id = env(TRANSFER_ID)?.takeIf { TRANSFER_NAME.matches(it) } ?: return null
-        return TransferWriter(path(sessions, id), session, log)
+        return TransferWriter(path(id), session, log, this)
     }
 
     fun sender(frame: InboundFrame.Message): PeerSender {
@@ -116,7 +117,12 @@ internal object TransferFiles {
     }
 }
 
-internal class TransferWriter(private val file: Path, private val session: String, private val log: LogSink) {
+internal class TransferWriter(
+    private val file: Path,
+    private val session: String,
+    private val log: LogSink,
+    private val transfer: TransferFiles,
+) {
     private var opened = false
 
     @Synchronized
@@ -126,7 +132,7 @@ internal class TransferWriter(private val file: Path, private val session: Strin
             opened = true
         }
         val id = frame.msgId ?: UUID.randomUUID().toString()
-        val line = PeerWire.encodeMessage(id, session, frame.text, TransferFiles.sender(frame))
+        val line = PeerWire.encodeMessage(id, session, frame.text, transfer.sender(frame))
         JsonlSink.appendLine(file, line.removeSuffix("\n"), maxBytes = Long.MAX_VALUE)
         true
     } catch (failure: IOException) {

@@ -188,7 +188,7 @@ internal class ProjectsLink(
             // that link() logs its own declines.
             log(
                 "[materialize] projects transcripts NOT linked: $dst is unexpected non-directory " +
-                    "content, kept as-is. ${LinkRepair.offer(dst, globalProjects)}\n",
+                    "content, kept as-is. ${LinkRepair().offer(dst, globalProjects)}\n",
             )
             return
         }

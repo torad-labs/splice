@@ -34,6 +34,9 @@ class Provider {
   /** What the page that says how much of the plan is used does, and how often it was asked. */
   usage: "answers" | "cannot be reached" | "asked too often" | "answers a date nobody can read" = "answers";
   usageAsked = 0;
+  /** Claude alone: what the page that says whose login it is answers, and how often it was asked. */
+  whose: "answers" | "refuses" | "fails" = "answers";
+  whoseAsked = 0;
   private made = 0;
   private readonly server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => this.answer(request) });
   readonly url = `http://127.0.0.1:${this.server.port}`;
@@ -82,6 +85,7 @@ class Provider {
     if (pathname === "/renew-json") return this.renew(((await request.json()) as { refresh_token: string }).refresh_token);
     if (pathname === "/renew" || pathname === "/api/oauth/token") return this.renew(new URLSearchParams(await request.text()).get("refresh_token") ?? "");
     if (pathname === "/backend-api/wham/usage" || pathname === "/v1/usages") return this.used();
+    if (pathname === "/whose") return this.owner(bearer);
     if (pathname === "/key") return this.trade(bearer);
     if (!/\/(?:responses|messages)$/.test(pathname)) return new Response("not found", { status: 404 });
     const works = this.name === "muse" ? this.key : this.access;
@@ -94,6 +98,12 @@ class Provider {
 
   said(): string {
     return `${this.name} answered`;
+  }
+
+  private owner(bearer: string): Response {
+    this.whoseAsked += 1;
+    if (this.whose !== "answers" || bearer !== this.access) return new Response("no", { status: this.whose === "fails" ? 503 : 403 });
+    return Response.json({ account: { uuid: "00000000-0000-0000-0000-000000000002", email: "proved@example.invalid" } });
   }
 
   private used(): Response {
@@ -190,7 +200,7 @@ const providers = (): Provider[] => [
     token_type: "Bearer",
   })),
   // An added Claude account: its login is a folder of splice's own, not a file the config names.
-  new Provider("claude", "client", "anthropic-passthrough", (url) => ({ CLAUDE_OAUTH_TOKEN_URL: `${url}/renew-json` }), (login, endsAt) => ({
+  new Provider("claude", "client", "anthropic-passthrough", (url) => ({ CLAUDE_OAUTH_TOKEN_URL: `${url}/renew-json`, CLAUDE_OAUTH_PROFILE_URL: `${url}/whose` }), (login, endsAt) => ({
     claudeAiOauth: { accessToken: login.access || "ended", refreshToken: login.refresh, expiresAt: endsAt, scopes: ["user:inference", "user:profile"], subscriptionType: "max" },
   })),
   new Provider("muse", "muse-oauth", "openai-responses", (url) => ({ MUSE_OAUTH_KEY_URL: `${url}/key` }), (login) => ({
@@ -207,6 +217,8 @@ interface Answer {
 interface Running {
   /** The usage the console shows for a provider; `open` is a person opening the page. */
   usage(provider: Provider, open?: "open"): Promise<unknown>;
+  /** The Accounts page. */
+  accounts(): Promise<string>;
   turn(provider: Provider): Promise<Answer>;
   file(provider: Provider): string;
   path(provider: Provider): string;
@@ -246,6 +258,10 @@ async function withDaemon(all: readonly Provider[], endsAt: number, use: (daemon
     await use({
       file: (provider) => readFileSync(fileOf(provider), "utf8"),
       path: fileOf,
+      async accounts() {
+        const manager = readFileSync(join(home, "state/mgmt-key"), "utf8").trim();
+        return (await fetch(`http://127.0.0.1:${control}/api/accounts`, { headers: { authorization: `Bearer ${manager}` } })).text();
+      },
       async usage(provider, open) {
         const manager = readFileSync(join(home, "state/mgmt-key"), "utf8").trim();
         const answer = await fetch(`http://127.0.0.1:${control}/api/usage${open ? "/probe" : ""}`, { method: open ? "POST" : "GET", headers: { authorization: `Bearer ${manager}` } });
@@ -453,3 +469,31 @@ scenario("the usage page says it is asked too often: opening the console does no
   expect(provider.usageAsked).toBe(1);
   await expectAnswered(provider, daemon);
 }, METERED);
+
+const readAccounts = (daemon: Running): Promise<string[]> => Promise.all(Array.from({ length: AT_ONCE }, () => daemon.accounts()));
+
+scenario("an added Claude account is shown with the email Anthropic gives, and keeps it when its token is renewed", later, () => {}, async (provider, daemon) => {
+  while (!(await daemon.accounts()).includes("proved@example.invalid")) await Bun.sleep(100);
+  await readAccounts(daemon);
+  expect(provider.whoseAsked).toBe(1);
+  provider.whose = "fails";
+  provider.endToken();
+  await expectAnswered(provider, daemon);
+  for (const page of await readAccounts(daemon)) expect(page).toContain("proved@example.invalid");
+}, ["claude"]);
+
+for (const [how, what] of [["refuses", "will not say"], ["fails", "cannot say"]] as const) {
+  scenario(`Anthropic ${what} whose account it is: it is asked once however often the page is read, and chats go on`, later, (provider) => {
+    provider.whose = how;
+  }, async (provider, daemon) => {
+    while (provider.whoseAsked === 0) await daemon.accounts();
+    for (let time = 0; time < 3; time++) {
+      for (const page of await readAccounts(daemon)) {
+        expect(page).toContain('"label":"two"');
+        expect(page).not.toContain(provider.access);
+      }
+    }
+    expect(provider.whoseAsked).toBe(1);
+    await expectAnswered(provider, daemon);
+  }, ["claude"]);
+}

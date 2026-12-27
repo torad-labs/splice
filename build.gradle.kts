@@ -3,8 +3,10 @@
 // by hand). This is the ONLY place that can reference :quality-compiler-plugin as a sibling: build-logic is a
 // SEPARATE included build and cannot see root subprojects, so splice.kotlin-common cannot do it.
 //
-// -Xplugin=<absolute jar path> is used deliberately instead of the kotlinCompilerPluginClasspath SPI:
-// that SPI expects a PUBLISHED SubpluginArtifact coordinate, the wrong fit for an unpublished sibling.
+// The jar goes on each compile's own pluginClasspath, not through the kotlinCompilerPluginClasspath configuration: that
+// expects a PUBLISHED SubpluginArtifact coordinate, the wrong fit for an unpublished sibling. It is never spelled as an
+// -Xplugin=<absolute path> argument: Gradle keys a compile on its arguments as text, so every checkout and every Rig folder
+// had cache entries of its own, and compiled all modules again for a tree another folder had already built (2026-12-26).
 import groovy.json.JsonSlurper
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
@@ -45,7 +47,6 @@ plugins {
 val firChecksPluginJar =
     project(":quality-compiler-plugin").layout.buildDirectory
         .file("libs/fir-checks.jar")
-val firChecksPluginArg = firChecksPluginJar.map { "-Xplugin=${it.asFile.absolutePath}" }
 val releaseVersion = (JsonSlurper().parse(file("package.json")) as Map<*, *>)["version"].toString()
 
 allprojects {
@@ -58,20 +59,14 @@ subprojects {
     plugins.withId("org.jetbrains.kotlin.jvm") {
         tasks.withType<KotlinCompile>().configureEach {
             dependsOn(":quality-compiler-plugin:jar")
-            // firChecksPluginArg (below) is a plain -Xplugin=<path> STRING built from a fixed path,
-            // so Gradle tracks it as an opaque value input — byte-identical across builds even when
-            // the jar's content changes, letting this task go UP-TO-DATE against a stale checker.
-            // dependsOn above only orders execution; it does not make this task's up-to-date check
-            // sensitive to the jar's bytes. Register the jar itself as a real file input so editing
-            // fir-checks correctly invalidates every consumer's compile. Deliberately NO
-            // ClasspathNormalizer here: that normalizer treats the jar as an ordinary library
-            // dependency and ignores debug-only bytecode differences (e.g. line numbers) that don't
-            // change public ABI — wrong for a compiler PLUGIN, where the compiler loads and runs the
-            // whole jar, not just its ABI. The default normalizer content-hashes the raw file, so
-            // any byte difference in the jar is a real, tracked input change.
+            pluginClasspath.from(firChecksPluginJar)
+            // dependsOn above only orders execution. The jar is a file input of its own beside pluginClasspath, compared
+            // by its raw bytes with no classpath normalization: the compiler loads and runs the whole jar, so any byte
+            // that differs is a different checker, and editing fir-checks recompiles every consumer. By its bytes alone
+            // (NONE): the default compares the absolute path too, which again gives every folder a key of its own.
             inputs.files(firChecksPluginJar)
                 .withPropertyName("firChecksPluginJar")
-            compilerOptions.freeCompilerArgs.add(firChecksPluginArg)
+                .withPathSensitivity(PathSensitivity.NONE)
         }
     }
 }

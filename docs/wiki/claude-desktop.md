@@ -265,6 +265,18 @@ On setup and when the 3P configuration is published, splice fills missing non-au
 | Skills | Your Claude Code skills (`~/.claude/skills/`, including when that folder or a skill in it is a link) and user-created skills from the usual Desktop fill gaps in the 3P profile's existing skills plugins, listed as your own so you can turn them off. Splice doesn't create a skills plugin where there isn't one yet. |
 | Chat system instructions | Not a profile-file import. In an Antigravity Chat conversation, splice includes the Chat request's `system` text (which can contain project instructions) in the opening ACP prompt. The Code-tab ACP bridge does not forward Desktop's system prompt. |
 
+## Choosing how Desktop starts Code
+
+In `splice.toml`, set `code_launcher` under `[desktop]`. Existing installations use `"managed"` when the key is absent. This keeps live switching and Gemini available. A launcher choice affects new Code sessions after refreshing the profile and reopening Desktop. It leaves the permission mode and hooks alone.
+
+| Value | New Code sessions |
+| --- | --- |
+| `"managed"` | Use the Splice launcher, including seatd when installed. |
+| `"native"` | Let Desktop run Claude Code directly through the gateway. Live switching, seat groups, custom Code folders and Gemini in the Code tab require the managed launcher. |
+| `"auto"` | Prefer native only with a bypass default, no seatd or agy installation, no alternate harness and no custom Code folder or seat group. |
+
+Machine policy takes precedence. Splice keeps the wrapper when it encounters a foreign or unreadable policy. Existing sessions keep their launcher. To return to live switching, choose `"managed"` and run `splice desktop on`.
+
 ## Managed Code-tab launcher
 
 Antigravity in the **Code** tab and live model switching need Claude Desktop to start each Code-tab session through splice's launcher, `<state>/desktop-launch`. Desktop does that only when **Claude Code's** managed settings name a `processWrapper`; splice's Desktop configuration already turns the wrapper on (`claudeCodeProcessWrapperEnabled`). The launcher exists once you have run `splice desktop on` or `splice launch claude-desktop`, and it needs `seatd` to switch harnesses. The managed settings need two keys:

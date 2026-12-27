@@ -67,6 +67,8 @@ public class DesktopAppMode(
     public fun refusal(replaceDefault: Boolean = true): String? =
         (if (replaceDefault) library else library.isolated).refusal()
 
+    public val nativeCode: Boolean get() = library.launch?.native() == true
+
     /** The model list Desktop's configuration is given for [lineup], [first] listed first: the one projection every
      *  configuration splice writes reads, so `on` and each republish publish the same 1M variants. */
     public fun models(lineup: DesktopLineup, first: String?): JsonArray =

@@ -53,6 +53,8 @@ afterAll(async () => {
 
 async function at(width = 1440): Promise<Page> {
   const page = await browser.newPage({ viewport: { width, height: 1000 } });
+  // every row above is stamped from NOW, so the page reads the same clock when the run crosses an hour
+  await page.clock.setFixedTime(new Date(NOW));
   await page.goto(`${s.url}/accounts.html`);
   await expect(page.locator(".lane")).toHaveCount(4, { timeout: 10_000 });
   return page;

@@ -45,7 +45,9 @@ function importsOf(root: string, file: string): string[] {
 /** The leg narrowed to the test files [changed] affects, or `undefined` when none is affected so the leg has nothing to run.
  *  A leg that is not a single `bun test <dir>` run is returned as it is. */
 export function narrowBunTest(root: string, leg: Leg, changed: readonly string[]): Leg | undefined {
-  const [bun, test, dir, ...rest] = leg.command;
+  const [bun, test, ...args] = leg.command;
+  const flags = args.filter((arg) => arg.startsWith("--"));
+  const [dir, ...rest] = args.filter((arg) => !arg.startsWith("--"));
   if (bun !== "bun" || test !== "test" || dir === undefined || rest.length > 0 || !dir.startsWith("tools/")) return leg;
   const underDir = (path: string): boolean => path === dir || path.startsWith(`${dir}/`);
   const tracked = changed.filter((path) => (leg.inputs ?? []).length === 0 || underDir(path) || path.endsWith(".ts") || path.endsWith(".tsx"));
@@ -72,5 +74,5 @@ export function narrowBunTest(root: string, leg: Leg, changed: readonly string[]
   if (reached.has("tools/gate/index.ts")) reached.add("tools/gate/test/hook.test.ts");
   const tests = [...reached].filter((file) => TEST_FILE.test(file) && underDir(file)).sort();
   if (tests.length === 0) return undefined;
-  return { ...leg, command: ["bun", "test", ...tests.map((file) => relative(root, join(root, file)))] };
+  return { ...leg, command: ["bun", "test", ...flags, ...tests.map((file) => relative(root, join(root, file)))] };
 }

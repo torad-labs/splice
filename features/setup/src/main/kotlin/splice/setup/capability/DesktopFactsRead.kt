@@ -16,6 +16,7 @@ import splice.core.util.LogSink
 import splice.desktop.record.DesktopRecords
 import splice.desktop.setup.DesktopAppLibrary
 import splice.desktop.setup.DesktopAppMode
+import splice.desktop.setup.DesktopCodeLaunch
 import splice.desktop.setup.DesktopMode
 import splice.desktop.setup.DesktopPrograms
 import splice.desktop.setup.SideBySideLaunchers
@@ -40,12 +41,13 @@ public class DesktopFactsRead(
             InstallCommand(quiet, quiet).runsShim(CLAUDE_SPLICE_COMMAND, env)
         }.onFailure { HandledFailures.record("capability.desktop.runs_shim", it) }.getOrDefault(false)
         val app = SideBySideLaunchers(env, osName).isInstalled()
+        val state = TopologyStatePaths(env).of(topology).stateDir
+        val native = managed?.let { DesktopCodeLaunch(env, state, it).native() } == true
         val settings = Cancellables.runCatchingBestEffort {
-            val launch = DesktopPrograms(TopologyStatePaths(env).of(topology).stateDir).launch
-            managed?.reading(env)?.let { WrapperSettings(it, launch) }
+            managed?.reading(env)?.let { WrapperSettings(it, DesktopPrograms(state).launch) }
         }.onFailure { HandledFailures.record("capability.desktop.managed_settings", it) }.getOrNull()
         val (mode, managedDesktop) = mode(topology)
-        return DesktopFacts(program, mode, cli, app, settings, managedDesktop)
+        return DesktopFacts(program, mode, cli, app, settings, managedDesktop, native)
     }
 
     /** Desktop's mode as `splice doctor` reads it (DesktopLook): splice's record, in [topology]'s state folder, against

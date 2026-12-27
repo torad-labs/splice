@@ -16,6 +16,7 @@ package splice.desktop.setup
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.client.ManagedSettings
 import splice.client.desktop.DesktopAppConfig
 import splice.client.desktop.DesktopConfigId
 import splice.client.desktop.DesktopManagedFile
@@ -40,6 +41,9 @@ public class DesktopAppLibrary(
     private val log: LogSink = LogSink {},
 ) {
     private val files = DesktopLibraryFiles()
+    internal val launch = overrides?.let {
+        DesktopCodeLaunch(config.env, it.file.parent, ManagedSettings(config.osName))
+    }
 
     /** splice's policy for this Desktop, layer by layer, the console's values among them. */
     public val layers: DesktopPolicyLayers = DesktopPolicyLayers(config, defaults, overrides)
@@ -143,7 +147,8 @@ public class DesktopAppLibrary(
         val (file, current) = onDoor(door) ?: return false
         syncProfileBestEffort()
         val withModels = if (models != null) config.withModels(current, models) else current
-        val updated = layers.forced(config.withPolicy(withModels, policy()), reset)
+        val published = layers.forced(config.withPolicy(withModels, layers.effective()), reset)
+        val updated = withLauncher(published)
         return if (updated == current) {
             false
         } else {
@@ -176,7 +181,10 @@ public class DesktopAppLibrary(
 
     /** splice's configuration [id] written for [door] and [helper] as [revision], with its policy for Desktop. */
     public fun rewrite(id: String, door: String, helper: Path, revision: String? = null): Unit =
-        files.write(config.file(id), stamped(config.config(door, helper.toString(), policy()), revision))
+        files.write(config.file(id), stamped(profile(door, helper), revision))
+
+    private fun profile(door: String, helper: Path): JsonObject =
+        withLauncher(config.config(door, helper.toString(), layers.effective()))
 
     /** [configuration] with [revision] among the headers each of Desktop's requests carries; as it is with none. */
     private fun stamped(configuration: JsonObject, revision: String?): JsonObject {
@@ -186,9 +194,7 @@ public class DesktopAppLibrary(
         return JsonObject(configuration + (REQUEST_HEADERS to marked))
     }
 
-    /** splice's policy for Desktop now: the build's default, with what the person set up in Claude Code over it,
-     *  and the values they set in the console over that. */
-    private fun policy(): JsonObject = layers.effective()
+    private fun withLauncher(profile: JsonObject): JsonObject = launch?.applyTo(profile) ?: profile
 
     /** Why [library] can't be read: it can't be listed, or its `_meta.json` can't be read as a JSON object.
      *  Unrelated files or dangling links in [library] that splice never reads do not block Desktop setup. */

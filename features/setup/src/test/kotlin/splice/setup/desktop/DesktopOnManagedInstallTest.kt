@@ -169,6 +169,23 @@ class DesktopOnManagedInstallTest(@param:TempDir private val home: Path) {
         assertFalse(out.any { "Skip for now" in it }, out.toString())
     }
 
+    @Test
+    fun `a plain bypass gateway leaves native Claude Code and user hooks alone`() = inHome {
+        val settings = Files.createDirectories(home.resolve(".claude")).resolve("settings.json")
+        val guard = """{"matcher":"*","hooks":[{"type":"command","command":"guard"}]}"""
+        val toml = Files.createDirectories(home.resolve("config/splice")).resolve("splice.toml")
+        Files.writeString(toml, "desktop.code_launcher = \"native\"")
+        val hooks = """{"permissions":{"defaultMode":"bypassPermissions"},"hooks":{"PreToolUse":[$guard]}}"""
+        Files.writeString(settings, hooks)
+        withMockOnServer { portEnv ->
+            val out = mutableListOf<String>()
+            val cmd = onCommand(portEnv, out, directWritable = true, isTerminal = false)
+            assertEquals(0, cmd.run(listOf("on", "--yes")), out.toString())
+            assertFalse(Files.exists(platformDir.resolve("managed-settings.json")), out.toString())
+            assertEquals(hooks, Files.readString(settings))
+        }
+    }
+
     private fun onCommand(
         portEnv: EnvReader,
         out: MutableList<String>,

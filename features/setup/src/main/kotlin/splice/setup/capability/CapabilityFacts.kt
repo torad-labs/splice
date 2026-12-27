@@ -22,6 +22,7 @@ public data class DesktopFacts(
     public val sideBySideApp: Boolean,
     public val managed: WrapperSettings? = null,
     public val managedDesktop: Boolean = false,
+    public val nativeCode: Boolean = false,
 ) {
     /** Whether Claude (Splice) gateway mode is there to offer: Desktop is installed and splice does not run it yet.
      *  A configuration of the person's own applied in the regular app ([DesktopMode.OTHER], unmanaged) is no reason to

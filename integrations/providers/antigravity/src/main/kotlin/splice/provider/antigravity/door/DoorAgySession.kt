@@ -18,6 +18,7 @@ import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.provider.antigravity.AGY_SIGN_IN
 import splice.provider.antigravity.AcpConnection
+import splice.provider.antigravity.AgentStarted
 import splice.provider.antigravity.AgyKeyring
 import splice.provider.antigravity.AgyOpen
 import splice.provider.antigravity.AgyOpener
@@ -38,6 +39,7 @@ internal class DoorAgySession(
     resumeDir: Path? = null,
     keyring: AgyKeyring? = null,
     receipts: DoorReceiptRecovery = DoorReceiptRecovery(resumeDir),
+    started: AgentStarted = AgentStarted {},
 ) : AutoCloseable {
     private val mutex = Mutex()
     private val journal = DoorToolJournal(resumeDir, receipts)
@@ -70,7 +72,7 @@ internal class DoorAgySession(
     private val owner = DoorOwner(resumeDir, io)
     private val resume = DoorResume(resumeDir, log, initialTools)
     private val opener = DoorSessionOpener(
-        DoorChild(agyCommand, scope, io, owner),
+        DoorChild(agyCommand, scope, io, owner, started),
         log,
         initialTools,
         bridge,
@@ -311,6 +313,7 @@ private data class DoorChild(
     val scope: CoroutineScope,
     val io: CoroutineDispatcher,
     val owner: DoorOwner,
+    val started: AgentStarted,
 )
 
 /** Opens and configures the underlying `agy acp` process for a [DoorAgySession]. */
@@ -388,7 +391,14 @@ private class DoorSessionOpener(
         if (!state.publishScratch(made)) return closed()
         val connection = try {
             child.owner.start {
-                AcpConnection(child.command, folder, folder.resolve("agy.err").toFile(), child.scope, child.io)
+                AcpConnection(
+                    child.command,
+                    folder,
+                    folder.resolve("agy.err").toFile(),
+                    child.scope,
+                    child.io,
+                    started = child.started,
+                )
             } ?: return closed()
         } catch (e: IOException) {
             return unusable("agy could not be started (${AgyStartFailure.reason(folder, e)})")

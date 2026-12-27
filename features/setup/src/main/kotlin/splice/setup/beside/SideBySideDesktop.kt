@@ -128,7 +128,9 @@ internal class SideBySideDesktop(
             )
             return 1
         }
-        if (SeatdOnMachine(env).find() == null) out.line("splice: ${SeatdAdvice.CODE_TAB}.")
+        if (!ui.managedPolicy.native() && SeatdOnMachine(env).find() == null) {
+            out.line("splice: ${SeatdAdvice.CODE_TAB}.")
+        }
         val port = local.controlPort()
         return when (val resolved = resolveDesktopBinary()) {
             is BinaryResolution.Stop -> resolved.exitCode

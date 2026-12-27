@@ -141,7 +141,7 @@ test('generated task graphs retain every terminal action and use acyclic prerequ
  }
 });
 
-test("PR shards cover the same cases and ladder files exactly once, except the split systemd, convention and install files", () => {
+test("split journeys cover the same cases and ladder files exactly once, except the split systemd, convention and install files", () => {
   const legs = ["envE2eMatrix", "e2eFullMatrix", "accountJourneys", "modClientJourney"];
   const plan = partitionGraph(legs.map(leg => t(":" + leg, [], "ladder")), [], 1);
   const allCases = () => plan.workers.flatMap(w => w.cases ?? []).map(c => JSON.stringify(c)).sort();
@@ -157,6 +157,9 @@ test("PR shards cover the same cases and ladder files exactly once, except the s
   const { include } = macMatrix(["portable", "packaged"], plan.workers);
   expect(include.filter(row => row.convention)).toHaveLength(0);
   expect(include.filter(row => row.lane !== "portable").map(row => row.worker).sort())
+    .toEqual(["macos-fresh", "macos-host", "macos-install", "macos-matrix"]);
+  // Main has one Mac lane: it takes the host journeys, and the others get a worker each.
+  expect(macMatrix(["all"], plan.workers).include.map(row => row.worker).sort())
     .toEqual(["macos-fresh", "macos-host", "macos-install", "macos-matrix"]);
   for (const mac of [false, true]) {
     for (const leg of readLadder(layout().repoRoot).filter(l => ["envE2eMatrix", "e2eFullMatrix"].includes(l.task))) {

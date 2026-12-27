@@ -35,6 +35,9 @@ import splice.core.topology.toml.TomlEntry
 import splice.core.topology.toml.TomlKind
 import splice.core.topology.toml.TomlScan
 
+/** How Desktop starts Claude Code. This choice never grants a tool permission. */
+public enum class CodeLauncher { AUTO, NATIVE, MANAGED }
+
 /** `[desktop]`: optional explicit Code-tab windows in splice.toml. When unset, splice makes no hardcoded
  *  client-window assumption and reports real upstream token counts unless the request/session proves otherwise. */
 public data class DesktopConfig(
@@ -50,6 +53,8 @@ public data class DesktopConfig(
     val seatGroup: String? = null,
     /** `[desktop] mcp_exclude`: the MCP servers kept out of Desktop, by name. */
     val mcpExclude: List<String> = emptyList(),
+    /** `[desktop] code_launcher`: native Claude Code or the managed launcher for alternate harnesses. */
+    val codeLauncher: CodeLauncher = CodeLauncher.MANAGED,
 ) {
     /** Bar a provider's real window must reach before splice advertises a 1M variant for it in Desktop's picker. */
     public val millionVariantBar: Long
@@ -153,7 +158,22 @@ private class DesktopTableCheck {
                 lines[CODE_WINDOW_1M_KEY] ?: lines[CODE_WINDOW_KEY] ?: tableLine,
             )
         }
-        return DesktopRead(DesktopConfig(standard, million, folder(), group(), excluded()), findings)
+        val dir = folder()
+        val group = group()
+        val launcher = launcher()
+        val needsManaged = dir != null || group != null
+        if (launcher == CodeLauncher.NATIVE && needsManaged) {
+            fault(listOf(LAUNCHER_KEY), "use managed for code_config_dir or seat_group", lines[LAUNCHER_KEY])
+        }
+        return DesktopRead(DesktopConfig(standard, million, dir, group, excluded(), launcher), findings)
+    }
+
+    private fun launcher(): CodeLauncher {
+        val value = keys[LAUNCHER_KEY] ?: return CodeLauncher.MANAGED
+        val word = (value as? JsonPrimitive)?.takeIf { it.isString }?.content
+        val choice = CodeLauncher.entries.firstOrNull { it.name.lowercase() == word }
+        if (choice == null) fault(listOf(LAUNCHER_KEY), "expected auto, native or managed", lines[LAUNCHER_KEY])
+        return choice ?: CodeLauncher.MANAGED
     }
 
     /** The folder `code_config_dir` states: null when the table is silent or the value cannot be one, with its
@@ -224,7 +244,9 @@ private const val SEAT_GROUP_KEY = "seat_group"
 private const val MCP_EXCLUDE_KEY = "mcp_exclude"
 
 private val SETTING_KEYS =
-    setOf(CODE_WINDOW_KEY, CODE_WINDOW_1M_KEY, CODE_CONFIG_DIR_KEY, SEAT_GROUP_KEY, MCP_EXCLUDE_KEY)
+    setOf(CODE_WINDOW_KEY, CODE_WINDOW_1M_KEY, CODE_CONFIG_DIR_KEY, SEAT_GROUP_KEY, MCP_EXCLUDE_KEY, LAUNCHER_KEY)
+
+private const val LAUNCHER_KEY = "code_launcher"
 
 /** What a finding says of a key splice does not know, whichever table it is in. */
 public const val NOT_A_SETTING: String = "is not a splice.toml setting; remove the line"

@@ -27,7 +27,7 @@ function lane(row: JourneyCase, accounts: string[]): [string, string] {
   return ["matrix", "e2eFullMatrix"];
 }
 
-// PRs only. Main and release retain the single product-owning worker per OS.
+// Pull requests and main. A release keeps the single worker per OS that runs on its accepted package.
 export function splitJourneys(plan: Plan): void {
   for (const id of ["packaged", "macos"]) {
     const original = plan.workers.find(w => w.id === id)!;
@@ -73,8 +73,8 @@ export function shardCommand(worker: Worker, leg: string, command: readonly stri
 export function macMatrix(lanes: string[], workers: Worker[]) {
   const ids = workers.map(w => w.id).filter(id => id.startsWith("macos-"));
   const include = lanes.map(lane => ({
-    lane, worker: lane === "packaged" && ids.includes("macos-host") ? "macos-host" : "macos",
-    // Keep the source-jar proof on main/release and when no PR worker covers it.
+    lane, worker: lane !== "portable" && ids.includes("macos-host") ? "macos-host" : "macos",
+    // Keep the source-jar proof on a release and when no split worker covers it.
     convention: !ids.includes("macos-matrix") && (lane !== "portable" || !lanes.includes("packaged")),
   }));
   for (const worker of ids) {

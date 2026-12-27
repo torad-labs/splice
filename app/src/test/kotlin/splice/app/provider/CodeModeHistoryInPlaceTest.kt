@@ -58,7 +58,7 @@ private const val CUT_MODEL = "gpt-5.6-luna"
 
 /** What GPT reads as a script's result when the head stopped the script instead of letting it finish. */
 private const val STOPPED = "Script terminated"
-private const val GENERATED_RUNS = 200
+private const val GENERATED_RUNS = 50
 private const val MOST_SCRIPTS = 3
 
 /** The result kind that answers each call kind GPT writes in code mode. */

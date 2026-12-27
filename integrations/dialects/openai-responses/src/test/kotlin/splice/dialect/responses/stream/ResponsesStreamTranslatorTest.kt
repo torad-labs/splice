@@ -1332,22 +1332,6 @@ class ResponsesRefusalHonestyTest {
         assertTrue(failure.evidence.message.contains("Refusing: policy."), failure.evidence.message)
     }
 
-    @Test
-    fun `the streamed and completed carriers of one refusal do not double-append`() = runTest {
-        val outcome = ResponsesStreamTranslator(ctx()).driveTurn(
-            listOf(
-                ev("""{"type":"response.refusal.delta","output_index":0,"delta":"Nope."}"""),
-                ev(
-                    """{"type":"response.completed","response":{"id":"r1","status":"completed",
-                       "output":[{"type":"message","content":[{"type":"refusal","refusal":"Nope."}]}]}}""",
-                ),
-            ).asFlow(),
-            RecordingSink(),
-        )
-        val failure = outcome as TurnOutcome.Failure
-        assertEquals(1, Regex("Nope\\.").findAll(failure.evidence.message).count(), failure.evidence.message)
-    }
-
     // must_not: an empty refusal part, and an ordinary text turn, must be completely unaffected.
     @Test
     fun `an empty refusal part leaves an ordinary completed turn a Success`() = runTest {

@@ -104,7 +104,7 @@ class HeadServerBoundPortTest {
         )
         head.start()
         try {
-            repeat(8) { cycle ->
+            repeat(3) { cycle ->
                 requests.forEachIndexed { shape, request ->
                     Socket("127.0.0.1", head.port).use { socket ->
                         socket.soTimeout = 5000

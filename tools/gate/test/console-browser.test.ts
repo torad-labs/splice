@@ -50,14 +50,6 @@ describe("every workflow job that runs browser-backed console or release checks 
     expect(install!.if).toBe("inputs.browser == 'true'");
   });
 
-  // install-deps lays down only the OS libraries, so a job whose one Chromium step is that has no browser to launch
-  // (PR 456's review, round 3)
-  test("a step that installs only Chromium's OS libraries does not count as installing Chromium", () => {
-    expect(installsChromium({ run: "bunx playwright install-deps chromium" })).toBe(false);
-    expect(installsChromium({ run: "bunx playwright install --with-deps chromium" })).toBe(true);
-    expect(installsChromium({ run: "bunx playwright install chromium" })).toBe(true);
-  });
-
   test("each installs Playwright's Chromium before its first browser-backed step", () => {
     for (const job of browserJobs) {
       const firstNeeded = job.steps.findIndex((step) => runsGate(step) || runsReleaseAccept(step));

@@ -45,7 +45,6 @@ import splice.dialect.responses.ReasoningSettings
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
-import splice.upstream.transport.UpstreamClient
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
 
@@ -88,7 +87,7 @@ class HeadServerEndingsTest {
         head = HeadServer(
             provider = provider,
             listenPort = 0,
-            deps = headDeps(tmp = tmp, upstream = UpstreamClient(totalTimeoutMs = 30_000))
+            deps = headDeps(tmp = tmp, upstream = unsleepingUpstream())
                 .copy(stores = headStores(tmp)),
         )
         head.start()

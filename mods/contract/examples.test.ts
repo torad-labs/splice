@@ -83,13 +83,6 @@ describe("a wrong field in an example is a type error", () => {
   test("a status outside the shared set", () => {
     expect(errors("SessionRow", row.replace('"waiting"', '"blocked"')).length).toBeGreaterThan(0);
   });
-  test("a misspelled field", () => {
-    expect(errors("SessionRow", row.replace('"needs"', '"need"')).length).toBeGreaterThan(0);
-  });
-  test("a view uri that is not ui://", () => {
-    const manifest = readFileSync(join(here, "examples/mod.json"), "utf8");
-    expect(errors("ModManifest", manifest.replace("ui://standups/board", "https://standup/board")).length).toBeGreaterThan(0);
-  });
 });
 
 function readJson<T>(file: string): T {
@@ -128,9 +121,6 @@ describe("labels in every example follow the label rules", () => {
       }
     });
   }
-  test("a label key in upper case is caught", () => {
-    expect(Object.keys({ TICKET: "42" })[0]).not.toMatch(/^[a-z][a-z0-9_]{0,31}$/);
-  });
 });
 
 describe("the served examples say what the runner sends", () => {

@@ -128,7 +128,7 @@ internal class SharedWorkerChannel(
                         // the write below before it reaches this select, and letting go of the pending slot there can
                         // be what closes the worker (a death frame with nobody left to claim it, [deliver]). The select
                         // then finds the cell closed, and the cancelled caller failed with "worker was stopped": seen
-                        // once in CI on Nov 12, 2026, as SharedWorkerChannelCellCloseTest failing with this exception.
+                        // once in CI on Nov 12, 2026, as a test failing with this exception.
                         currentCoroutineContext().ensureActive()
                         throw CodeModeWorkerLostException()
                     }

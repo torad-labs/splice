@@ -111,7 +111,7 @@ class RetryReasonDeliveryTest {
     @Test
     fun `a provider no connection reaches is never named by its address`() = runTest {
         val closedPort = TestPorts.reserve()
-        val wire = messages("basic", baseUrl = "http://127.0.0.1:$closedPort")
+        val wire = messages("basic", upstream = unsleepingUpstream(), baseUrl = "http://127.0.0.1:$closedPort")
         assertNothingInternal(wire, ":$closedPort")
         assertTrue(wire.contains("event: error\n"), wire)
         assertFalse(wire.contains("event: message_stop\n"), wire)

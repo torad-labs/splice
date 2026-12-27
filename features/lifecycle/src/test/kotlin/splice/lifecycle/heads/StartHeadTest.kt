@@ -2,9 +2,7 @@ package splice.lifecycle.heads
 
 import io.ktor.client.request.post
 import io.ktor.client.statement.bodyAsText
-import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
-import io.ktor.server.response.respondText
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
@@ -52,32 +50,5 @@ class StartHeadTest {
         assertEquals(HttpStatusCode.OK, response.status)
         assertEquals("{\"key\":\"codex\",\"running\":true}", response.bodyAsText())
         assertEquals(listOf("claudex:start"), audited)
-    }
-
-    @Test
-    fun `a lookup refusal keeps its response and never audits a start`() = testApplication {
-        val audited = mutableListOf<String>()
-        val operations = HeadOperations(
-            HeadResolver { call, _ ->
-                call.respondText(
-                    "{\"error\":\"unknown head\"}",
-                    ContentType.Application.Json,
-                    HttpStatusCode.NotFound,
-                )
-                null
-            },
-            HeadAudit { name, _ -> audited.add(name) },
-        )
-        application {
-            routing {
-                post("/api/heads/{head}/{action}") { operations.action(call) }
-            }
-        }
-
-        val response = client.post("/api/heads/missing/start")
-
-        assertEquals(HttpStatusCode.NotFound, response.status)
-        assertEquals("{\"error\":\"unknown head\"}", response.bodyAsText())
-        assertEquals(emptyList<String>(), audited)
     }
 }

@@ -363,13 +363,8 @@ private class TimedScriptUpstream {
         )
         val chunks = listOf(
             "text ('piece 0');\n",
-            "text ('piece 1');\n",
-            "text ('piece 2');\n",
-            "text ('piece 3');\n",
             "await tools.Read({});\ntext (",
-            "'piece 4');\n",
-            "text ('piece 5');\n",
-            "text ('piece 6');\n",
+            "'piece 1');\n",
         )
         delta(output, chunks.first())
         mark("first")

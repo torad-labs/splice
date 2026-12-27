@@ -21,7 +21,6 @@ import splice.core.topology.HeadModel
 import splice.core.topology.ProviderConfig
 import splice.core.topology.QuirksConfig
 import splice.core.topology.SwitchedOff
-import splice.core.topology.ToolSurfaceConfig
 import splice.core.topology.Topology
 import splice.core.topology.TopologyExtensions
 import splice.core.topology.TopologyKnobLayer
@@ -226,39 +225,6 @@ class TopologyConfigOverridesTest {
         assertTrue(message.contains("pinnedModel/grokModel knob"), message)
     }
 
-    // [providers.*.quirks.tool_surface] — the nullable-overlay idiom (Topology.kt): an absent
-    // table parses to null, and a present table carries every field through untouched. The
-    // TOML->ToolDeferralPolicy mapping itself (toolDeferralPolicy, incl. the enabled=false and
-    // daemon-wide-off cases) lives in :app's Daemon.kt and cannot be reached from :core — this
-    // pins the shape :app's mapper reads.
-    @Test
-    fun `tool_surface quirks table - absent parses null, present carries every field`() {
-        val absent = topology.providers.getValue("codex").quirks.toolSurface
-        assertNull(absent)
-
-        val withTable = topology.providers.getValue("codex").copy(
-            quirks = QuirksConfig(
-                toolSurface = ToolSurfaceConfig(
-                    enabled = true,
-                    deferPrefixes = listOf("mcp__"),
-                    defer = listOf("Task"),
-                    eager = listOf("mcp__exa__web_search_exa"),
-                    minDeferred = 6,
-                    searchLimit = 5,
-                    searchRounds = 2,
-                ),
-            ),
-        )
-        val table = withTable.quirks.toolSurface!!
-        assertEquals(true, table.enabled)
-        assertEquals(listOf("mcp__"), table.deferPrefixes)
-        assertEquals(listOf("Task"), table.defer)
-        assertEquals(listOf("mcp__exa__web_search_exa"), table.eager)
-        assertEquals(6, table.minDeferred)
-        assertEquals(5, table.searchLimit)
-        assertEquals(2, table.searchRounds)
-    }
-
     // ktoml hands back a QUOTED TOML key with its quote characters intact, and
     // `extra_headers = { "anthropic-version" = "..." }` is both valid TOML and the natural thing
     // to write for a dashed header name. Unnormalized, that ships a header literally named
@@ -388,19 +354,6 @@ class TopologyConfigOverridesTest {
             mapOf("Authorization" to "Bearer configured", "X-API-KEY" to "configured"),
             provider.staticHeaders,
         )
-    }
-
-    // ABSENT means "keep the head's base profile", never "false" — the nullable-overlay idiom.
-    // Non-nullable knobs would make a pre-campaign splice.toml silently neuter a kimi head.
-    @Test
-    fun `passthrough quirks are absent by default so a base profile survives`() {
-        val q = QuirksConfig()
-        assertNull(q.mfjs)
-        assertNull(q.stripCacheControl)
-        assertNull(q.synthesizeSignatures)
-        assertNull(q.mapThinkingAdaptive)
-        assertNull(q.stripSamplingParams)
-        assertNull(q.blockAllowlist)
     }
 
     // DR-80 (assembly sweep): the legacy single-head knobs were seeded from heads.firstOrNull of

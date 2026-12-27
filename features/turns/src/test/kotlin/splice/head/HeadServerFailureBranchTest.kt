@@ -59,12 +59,12 @@ import splice.upstream.transport.UpstreamClient
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
 
-/** The slow-loris case's own bound. MEASURED, not guessed (2026-08-28): that post returns after
- *  15.1s, not the 300ms readTimeoutMs it asserts on — the server answers 408 quickly, but CIO does
- *  not surface the response while the outbound writeTo coroutine is still suspended, so what
- *  actually unblocks the call is the CIO endpoint's own ~15s requestTimeout default giving up on
- *  the write. 30s is 2x that, wide enough never to race the behaviour under test and still finite. */
+/** The slow-loris case's own bound: a hang fails here instead of wedging the runner. */
 private const val TIMEOUT_TEST_BOUND_MS = 30_000L
+
+/** How long the slow-loris client keeps writing. The head answers 408 after 300 ms, but CIO surfaces an answer only
+ *  once the write under way ends, and this is what ends it: at the engine's default the test took 15 s. */
+private const val STALLED_WRITE_MS = 1_000L
 
 /** Holds a credential and can refresh it — the ordinary case, here only so the throwing-provider
  *  test fails for its own reason and not for a missing credential. */
@@ -376,18 +376,15 @@ class HeadServerFailureBranchTest {
         val headPort = head.port
         awaitListening(headPort)
         val stalled = CompletableDeferred<Unit>()
+        val impatient = HttpClient(CIO) {
+            engine { requestTimeout = STALLED_WRITE_MS }
+            defaultRequest { bearerAuth("test-inference-token") }
+        }
         try {
-            // The bound is on the TEST, independent of the head's own 300ms readTimeoutMs, and it is
-            // not belt-and-braces: the only thing that ever completes `stalled` is the finally below,
-            // which runs AFTER client.post returns, so the call has to come back on its own. It does
-            // — but via the CIO endpoint's ~15s requestTimeout abandoning the write, NOT because the
-            // 408 is surfaced while writeTo is suspended (see TIMEOUT_TEST_BOUND_MS: measured 15.1s).
-            // That is an engine DEFAULT, so a Ktor bump that raises or removes it leaves post never
-            // returning and this test HANGING, wedging a CI runner instead of going red. A passing
-            // test whose failure mode is a hang is the same gate-that-cannot-fail-honestly this repo
-            // refuses elsewhere; the bound makes it a readable failure (review 2026-08-28, PR 99).
+            // Only the finally below completes `stalled`, after post returns, so the call comes back on its own: the
+            // client gives up its write after STALLED_WRITE_MS and then reads the 408 that was waiting.
             val response = withTimeout(TIMEOUT_TEST_BOUND_MS) {
-                client.post("http://127.0.0.1:$headPort/v1/messages") {
+                impatient.post("http://127.0.0.1:$headPort/v1/messages") {
                     header("Content-Type", "application/json")
                     setBody(
                         object : OutgoingContent.WriteChannelContent() {
@@ -409,6 +406,7 @@ class HeadServerFailureBranchTest {
             assertTrue(body.contains("invalid_request_error"), body)
         } finally {
             stalled.complete(Unit)
+            impatient.close()
             head.stop()
         }
     }

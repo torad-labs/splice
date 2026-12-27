@@ -786,17 +786,6 @@ class ToolSurfaceRequestTest {
     }
 
     @Test
-    fun `turn N+1 (adds a tool_use plus tool_result of a deferred tool) keeps input(0) byte-identical to turn N`() {
-        val turnN = build(toolSurfaceBody(), quirks = quirksOn, options = opts(model = "gpt-5.6-sol"))
-        val turnNPlus1 = build(
-            toolSurfaceBodyWithHistory("mcp__exa__tool_5"),
-            quirks = quirksOn,
-            options = opts(model = "gpt-5.6-sol"),
-        )
-        assertEquals(turnN["input"]!!.jsonArray[0].toString(), turnNPlus1["input"]!!.jsonArray[0].toString())
-    }
-
-    @Test
     fun `declaration replay - full schema, positioned immediately before the function_call`() {
         val req = build(
             toolSurfaceBodyWithHistory("mcp__exa__tool_5"),

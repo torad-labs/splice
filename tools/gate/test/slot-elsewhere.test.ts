@@ -132,7 +132,6 @@ describe("Gradle on another machine", () => {
     expect(portableGradleRun([":launchOwnerPackagedProof"])).toBe(false);
     expect(portableGradleRun([":app:codeModePackagedTest"])).toBe(false);
     expect(portableGradleRun(["app:codeModePackagedTest"])).toBe(false);
-    expect(portableGradleRun(["codeModeReferenceTest"])).toBe(false);
     expect(portableGradleRun([":app:shadowJar", "-Psplice.allPlatforms=false"])).toBe(false);
     expect(portableGradleRun([])).toBe(false);
     expect(portableGradleRun(["--info"])).toBe(false);

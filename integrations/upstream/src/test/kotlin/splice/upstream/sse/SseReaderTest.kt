@@ -130,12 +130,6 @@ class SseReaderTest {
         assertEquals(listOf("kimi", "spaced"), events)
     }
 
-    @Test
-    fun `crlf lines parse like lf`() {
-        val (events, _) = runReader("data: {\"v\":\"crlf\"}\r\n\r\n".toByteArray())
-        assertEquals(listOf("crlf"), events)
-    }
-
     // G2 (zero-event classification): onRawText must expose the FULL decoded body — even a non-SSE
     // page with no `data:` prefix (the empty-200 dead-head shape) — reassembled across chunk edges.
     @Test

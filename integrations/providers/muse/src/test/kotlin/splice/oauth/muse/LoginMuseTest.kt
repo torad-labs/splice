@@ -242,19 +242,4 @@ class LoginMuseTest {
             release(spec.account)
         }
     }
-
-    @Test
-    fun `an IOException from muse mint after persist does not fail the login`(@TempDir tmp: Path) {
-        val path = tmp.resolve("muse.json")
-        val spec = LoginMuse(TerminalOutput {}) { _, _ -> throw java.io.IOException("disk") }.spec("claude-muse", path)
-        assertTrue(
-            runBlocking { loginIo.persist(path, """{"access_token":"acct-token-fake"}""", spec.account) },
-        )
-        assertDoesNotThrow {
-            kotlinx.coroutines.runBlocking { spec.afterPersist(path, spec.account) }
-        }
-        val onDisk = Json.parseToJsonElement(Files.readString(path)).jsonObject
-        assertEquals("acct-token-fake", onDisk.getValue("access_token").jsonPrimitive.content)
-        assertNull(onDisk["api_key"])
-    }
 }

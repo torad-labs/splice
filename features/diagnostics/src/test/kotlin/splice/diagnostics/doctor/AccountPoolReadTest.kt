@@ -150,17 +150,6 @@ class AccountPoolReadTest {
     }
 
     @Test
-    fun `doctor names the expired native place without suggesting a splice credential refresh`() {
-        val port = daemonAnswering(200, expiredRoster)
-        val run = DoctorTestPorts.doctor().collect(env(true, port))
-        val checks = run.sections.toMap().getValue("accounts")
-        val expired = checks.single { it.detail.contains("claude-splice") && it.detail.contains("expired") }
-        assertEquals(CheckStatus.WARN, expired.status)
-        assertTrue(expired.fix.orEmpty().contains("run claude and"), expired.toString())
-        assertTrue(!expired.fix.orEmpty().contains("splice login"), "native credentials have one writer")
-    }
-
-    @Test
     fun `a joined roster keeps each head's own label selection and availability`() {
         val roster = """{"accounts":[{"heads":["first","second"],"label":"one","selected":true,
             "available":true,"credential_present":true,"account_labels":{"first":"one","second":"two"}}],

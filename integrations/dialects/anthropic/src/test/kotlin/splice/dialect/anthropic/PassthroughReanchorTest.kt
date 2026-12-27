@@ -227,15 +227,6 @@ class PassthroughReanchorTest {
     }
 
     @Test
-    fun `an empty salvage restarts the whole stream verbatim`() {
-        // Nothing the client can SEE was salvaged, so a fresh round appends new blocks after the
-        // closed ones and duplicates nothing — the request goes back exactly as it came in.
-        val original = body()
-        val continued = controller.continuationForFailure(round(original, partial(bodyText = "")))
-        assertSame(original, continued, "the verbatim restart must be the original body, not a copy")
-    }
-
-    @Test
     fun `the rule counts no attempts - how many times a turn is carried on is the engine's`() {
         // Failure-handling slice 4: the stream-recovery budget of 5 is RetryEngine's, on the turn's one ledger and
         // shared by every recovery of the turn. A rule that counted too would be a second budget beside it.

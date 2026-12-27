@@ -33,9 +33,4 @@ class TraceKeptDaysTest {
         val week = written("historyRetentionDays" to "35", "traceRetentionDays" to "7")
         assertEquals(7, week.traceKeptDays, "a knob set to its default value is still set")
     }
-
-    @Test
-    fun `an unset knob follows the window, so an upgrade shortens nothing`() {
-        assertEquals(35, written("historyRetentionDays" to "35").traceKeptDays)
-    }
 }

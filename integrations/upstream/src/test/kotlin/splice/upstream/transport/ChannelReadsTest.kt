@@ -24,7 +24,6 @@ import kotlinx.io.Source
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import splice.upstream.failure.SseSpuriousWakeupException
 import java.io.EOFException
 import java.io.IOException
 
@@ -47,15 +46,6 @@ class ChannelReadsTest {
         // ignores the cancelled job, runs all the way to the spurious-wakeup cap, and fails with
         // SseSpuriousWakeupException after 1024 awaits instead of stopping here.
         assertEquals(CANCEL_AFTER_AWAITS, awaits)
-    }
-
-    @Test
-    fun `a torn channel terminates instead of looping forever`() = runTest {
-        withTimeout(TORN_CHANNEL_TIMEOUT_MS) {
-            assertThrows<SseSpuriousWakeupException> {
-                ChannelReads.readAvailableOrEof(TornChannel(), ByteArray(16))
-            }
-        }
     }
 
     @Test

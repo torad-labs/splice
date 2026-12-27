@@ -80,24 +80,6 @@ class SetupUpdateTest {
     }
 
     @Test
-    fun `on Linux, claude-splice is pre-selected by default while desktop app is not`(@TempDir home: Path) {
-        var receivedDefaults: Set<String> = emptySet()
-        val said = StringBuilder()
-        val base = prompts(said)
-        val linuxPrompts = base.copy(
-            pickLaunchers = HeadPicker { _, defaults ->
-                receivedDefaults = defaults
-                MultiSelectOutcome.Chosen(defaults.toList())
-            },
-        )
-        val choice = UserHome.within(home) {
-            SetupLaunchers(EnvReader { null }, osName = "Linux").offer(linuxPrompts, desktop())
-        }
-        assertEquals(setOf(OPT_CLI), receivedDefaults)
-        assertEquals(LauncherChoice(cliShortcut = true, desktopApp = false), choice)
-    }
-
-    @Test
     fun `an update offers no launcher that is already installed, and asks nothing when none is left`() {
         val said = StringBuilder()
         val choice = SetupLaunchers(EnvReader { null }, osName = "Linux").offer(

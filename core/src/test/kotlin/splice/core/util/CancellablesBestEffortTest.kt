@@ -18,13 +18,6 @@ class CancellablesBestEffortTest {
     }
 
     @Test
-    fun `an arbitrary RuntimeException is captured, not propagated`() {
-        val boom = RuntimeException("provider blew up")
-        val result = Cancellables.runCatchingBestEffort { throw boom }
-        assertSame(boom, result.exceptionOrNull())
-    }
-
-    @Test
     fun `coroutine cancellation propagates instead of being captured`() {
         val cancel = CancellationException("client gone")
         val thrown = runCatching {

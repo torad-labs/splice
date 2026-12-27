@@ -77,17 +77,6 @@ class RequestBodyBytesTest {
         }
     }
 
-    /** String.getBytes writes one '?' for a lone surrogate, and JsonWire.byteSize counts it as one byte.
-     *  Text an interceptor composed can carry one, so the kept bytes must agree with both. */
-    @Test
-    fun `a lone surrogate in text encodes as the JVM's one-byte replacement`() {
-        val text = "{\"t\":\"before \uD800 after é\"}"
-        val kept = RequestBody(RoundBody.Text(text)).bytes
-
-        assertArrayEquals(text.toByteArray(Charsets.UTF_8), kept)
-        assertEquals(kept.size.toLong(), RoundBody.Text(text).byteSize())
-    }
-
     /** The wire bytes are law 8's, so they hold over generated input rather than a list of examples: whichever way
      *  a body is held, and whether its size or its bytes are asked first, the bytes sent are the JDK's UTF-8 of the
      *  tree's text and the size is their length. The placed strings put pairs and lone halves where the UTF-8

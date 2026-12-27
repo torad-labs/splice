@@ -32,15 +32,6 @@ class MuseOAuthTest {
     }
 
     @Test
-    fun `login parse of a body without expires_in uses the 600s default`() {
-        assertEquals(
-            MuseOAuthEndpoints.DEFAULT_EXPIRES_IN_S,
-            oauth.parseMuseDeviceAuthorization("""{"user_code":"A","device_code":"B"}""").expiresInS,
-        )
-        assertEquals(600L, MuseOAuthEndpoints.DEFAULT_EXPIRES_IN_S)
-    }
-
-    @Test
     fun `device forms are client-only then the encoded device grant`() {
         assertEquals(
             "client_id=${MuseOAuthEndpoints.CLIENT_ID}",

@@ -29,6 +29,7 @@ import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 private const val LIST_URL = "https://api.example.test/v1/models"
@@ -50,8 +51,12 @@ class ModelRostersTest {
     // These sources answer in-process at once, so the deadline only has to outlast a loaded machine: at 200 ms,
     // three of four heads missed it during the Oct 25 pre-push, while the source that never answers still costs
     // exactly one deadline.
-    private fun rosters(tmp: Path, source: HeadModelsSource, changed: CredentialChanged? = null) =
-        ModelRosters(StatePaths(baseOverride = tmp), log, source, deadline = 5.seconds, credentialChanged = changed)
+    private fun rosters(
+        tmp: Path,
+        source: HeadModelsSource,
+        changed: CredentialChanged? = null,
+        deadline: Duration = 5.seconds,
+    ) = ModelRosters(StatePaths(baseOverride = tmp), log, source, deadline = deadline, credentialChanged = changed)
 
     @Test
     fun `a head's answer is its roster, and is kept for the next start`(@TempDir tmp: Path) = runBlocking {
@@ -159,6 +164,7 @@ class ModelRostersTest {
                     if (key == "stuck") never.await()
                     Discovery.Found(LIST_URL, chat)
                 },
+                deadline = 1.seconds,
             )
             rosters.resolve(mapOf("stuck" to provider, "xai" to provider))
             assertEquals(emptyList<DiscoveredModel>(), rosters.forHead("stuck"))

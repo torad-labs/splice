@@ -241,16 +241,17 @@ class HeadTraceTest {
     }
 
     @Test
-    fun `a writer held for five seconds delays neither final frames nor the next POST`() {
+    fun `a held writer delays neither final frames nor the next POST`() {
         val port = startHead(traced = true)
         val held = CountDownLatch(1)
+        val letGo = CountDownLatch(1)
         val released = CountDownLatch(1)
         assertTrue(AsyncFileIo.drain())
         assertTrue(
             AsyncFileIo.submit {
                 held.countDown()
                 try {
-                    TimeUnit.SECONDS.sleep(5)
+                    letGo.await(HELD_WRITER_END_S, TimeUnit.SECONDS)
                 } finally {
                     released.countDown()
                 }
@@ -272,6 +273,7 @@ class HeadTraceTest {
                 assertEquals(1L, released.count, "the writer remained gated throughout both responses")
             }
         } finally {
+            letGo.countDown()
             assertTrue(released.await(HELD_WRITER_END_S, TimeUnit.SECONDS), "the held writer ends")
             assertTrue(AsyncFileIo.drain())
         }

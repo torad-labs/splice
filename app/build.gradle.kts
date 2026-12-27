@@ -42,14 +42,8 @@ plugins {
     alias(libs.plugins.cyclonedx)
 }
 
-// :integrations-codemode's compiled runtime suite, rerun by codeModeReferenceTest against the legacy reference jar.
-val codeModeRuntimeTests: Configuration = configurations.create("codeModeRuntimeTests") {
-    isCanBeConsumed = false
-    isCanBeResolved = true
-}
-
-// Production runs the bundled native Codex host; the legacy GraalJS worker is kept only for tests and the
-// reference qualification jar. Excluding GraalJS from the production runtime classpath removes its Truffle and
+// Production runs the bundled native Codex host; the legacy GraalJS worker is kept only as a stand-in the code-mode
+// bridge's tests run scripts on. Excluding GraalJS from the production runtime classpath removes its Truffle and
 // isolate artifacts from the shipped jar, the SBOM and the release license bundle together.
 configurations.named("runtimeClasspath") {
     exclude(group = "org.graalvm.js")
@@ -145,7 +139,6 @@ dependencies {
     testImplementation(testFixtures(project(":integrations-oauth")))
     testImplementation(testFixtures(project(":integrations-dialects-openai-responses")))
     testImplementation(testFixtures(project(":integrations-dialects-anthropic")))
-    codeModeRuntimeTests(project(path = ":integrations-codemode", configuration = "packagedRuntimeTests"))
 }
 
 application {
@@ -851,27 +844,7 @@ val codeModePackagedTest = tasks.register<Test>("codeModePackagedTest") {
     }
 }
 
-// The legacy GraalJS worker remains the reference implementation for qualification. Its full suite runs against the
-// non-shipping reference jar assembled from :integrations-codemode's GraalJS runtime classpath.
-val codeModeReferenceTest = tasks.register<Test>("codeModeReferenceTest") {
-    dependsOn(":integrations-codemode:shadowJar")
-    testClassesDirs = sourceSets.test.get().output.classesDirs + codeModeRuntimeTests
-    classpath = sourceSets.test.get().runtimeClasspath + codeModeRuntimeTests
-    filter {
-        includeTestsMatching("CodeModeLanguagesTest")
-        includeTestsMatching("CodeModeRuntimeTest")
-        includeTestsMatching("CodeModeSharedHostTest")
-        includeTestsMatching("CodeModeWorkerBootTest")
-        includeTestsMatching("CodeModeBridgeRuntimeTest")
-    }
-    val referenceJar = project(":integrations-codemode").layout.buildDirectory
-        .file("reference-worker/codemode-reference-worker.jar")
-    inputs.file(referenceJar)
-    doFirst {
-        systemProperty("codeMode.testClasspath", referenceJar.get().asFile.absolutePath)
-    }
-}
-tasks.named("check") { dependsOn(codeModePackagedTest, codeModeReferenceTest) }
+tasks.named("check") { dependsOn(codeModePackagedTest) }
 
 tasks.withType<ShadowJar>().configureEach {
     // Never stored in Gradle's build cache. The jar is some 200 MB and a new one for every change to any module, and it

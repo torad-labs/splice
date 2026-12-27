@@ -18,6 +18,7 @@ package splice.head
 import splice.core.budget.HeadBudget
 import splice.core.budget.NoHeadBudget
 import splice.core.util.LogSink
+import splice.core.util.WallClock
 import splice.head.compact.CompactStats
 import splice.head.compact.FileCompactionRecordings
 import splice.head.compact.ShadowClassifier
@@ -29,10 +30,13 @@ import splice.head.usage.UsageStore
 import splice.head.wire.TraceStore
 import splice.head.wire.WireTap
 import splice.storage.model.ClientWindows
+import splice.upstream.Waiter
 import splice.upstream.credentials.AccountPool
 import splice.upstream.retry.InflightGate
+import splice.upstream.transport.RetryPacing
 import splice.upstream.transport.UpstreamClient
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicLong
 
 /** A head's stored observations, all of them pointed at [tmp].
  *
@@ -71,6 +75,19 @@ public fun quotaFor(
     quotas: Map<String, QuotaTracker> = emptyMap(),
     budget: HeadBudget = NoHeadBudget,
 ): HeadDeps.HeadQuota = HeadDeps.HeadQuota(quota, pool, quotas, budget, HeadDeps.CredentialAccountNames { null })
+
+/** An upstream client that takes its retry waits at once, for a test of the ending that follows them: slept, a failure
+ *  that never clears costs the whole [totalTimeoutMs]. The wall clock moves by each wait, as it would had it been slept. */
+public fun unsleepingUpstream(totalTimeoutMs: Long = 30_000L): UpstreamClient {
+    val waited = AtomicLong(0L)
+    return UpstreamClient(
+        totalTimeoutMs = totalTimeoutMs,
+        pacing = RetryPacing(
+            waiter = Waiter { ms -> waited.addAndGet(ms) },
+            wall = WallClock { System.currentTimeMillis() + waited.get() },
+        ),
+    )
+}
 
 /**
  * Head deps for a test. Every parameter is defaulted so a site names only what it overrides.

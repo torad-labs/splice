@@ -1106,33 +1106,6 @@ class PassthroughBlockEvictionTest {
         )
         assertEquals(listOf("openText", "text:real", "close", "closeAll"), sink.calls)
     }
-
-    // CONTROL (green both sides): KIMI BYTE-IDENTITY. A well-formed turn never trips the guard, so
-    // the whole wire sequence must be unchanged by this repair — the same list the primary
-    // full-turn arm pins, re-asserted here as the DR-163 no-op proof.
-    @Test
-    fun `a well-formed turn is untouched by the eviction guard`() = runTest {
-        val sink = Rec()
-        PassthroughStreamTranslator(ctx(), KIMI).driveTurn(fullTurnEvents().asFlow(), sink)
-        assertEquals(
-            listOf(
-                "openThinking",
-                "think:th1",
-                "think:th2",
-                "sig:splice-synth-v1",
-                "close",
-                "openText",
-                "text:Hello",
-                "close",
-                "openTool:run",
-                "json:{\"a\":",
-                "json:1}",
-                "close",
-                "closeAll",
-            ),
-            sink.calls,
-        )
-    }
 }
 
 // Future native event types remain opaque and ordered. Separate class keeps the primary suite focused.

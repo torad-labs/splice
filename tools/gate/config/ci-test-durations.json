@@ -101,7 +101,6 @@
   "splice.app.cli.UpgradeProcessTest": 7.204,
   "splice.app.cli.UpgradeProcessTestKt": 0,
   "splice.app.cli.UsageJsonTest": 0.077,
-  "splice.app.CodeModeLanguagesTest": 2.804,
   "splice.app.CompactionOptOutTopologyTest": 0.215,
   "splice.app.console.SettingsCoverageTest": 0.007,
   "splice.app.ConsoleActivityPublishTest": 2.64,

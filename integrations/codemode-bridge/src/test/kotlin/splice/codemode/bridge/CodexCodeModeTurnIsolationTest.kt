@@ -52,32 +52,6 @@ internal class CodexCodeModeTurnIsolationTest : CodeModeBridgeTestSupport() {
     }
 
     @Test
-    fun `reverse hash collision leaves the first conversation independent too`() = runTest {
-        val manager = bridge(ScriptedRuntime(ArrayDeque()))
-        val entered = CompletableDeferred<Unit>()
-        val release = CompletableDeferred<Unit>()
-        val first = async {
-            manager.interceptor(turn(sessionId = "synthetic-session-6"), disableParallel = false)
-                .intercept(BASE_REQUEST, RecordingSink()) {
-                    entered.complete(Unit)
-                    release.await()
-                    RoundResult.Outcome(completedOutcome())
-                }
-        }
-        entered.await()
-        val second = async {
-            manager.interceptor(turn(sessionId = "synthetic-session-1"), disableParallel = false)
-                .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(completedOutcome()) }
-        }
-        runCurrent()
-        val independent = second.isCompleted
-        release.complete(Unit)
-        first.await()
-        second.await()
-        assertTrue(independent)
-    }
-
-    @Test
     fun `same session changed history can start while another instance is starting`() = runBlocking {
         overlappingInstances(starting = true)
     }

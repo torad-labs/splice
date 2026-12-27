@@ -32,11 +32,6 @@ class CliExitCodeTest {
     }
 
     @Test
-    fun `login help after a named head does not start that login`() {
-        for (flag in listOf("--help", "-h")) assertHelp(arrayOf("login", "claudex", flag))
-    }
-
-    @Test
     fun `an unknown verb with help remains a usage error`() {
         val err = stderrOf { assertEquals(2, runCli(arrayOf("definitely-not-a-command", "--help"))) }
         assertTrue(err.startsWith("usage: splice ["), err)

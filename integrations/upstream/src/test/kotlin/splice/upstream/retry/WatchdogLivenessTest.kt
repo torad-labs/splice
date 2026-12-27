@@ -98,6 +98,7 @@ class WatchdogLivenessTest {
             )
 
             poller.cancel()
+            target.cancel()
             slot.release()
         }
     }
@@ -132,6 +133,7 @@ class WatchdogLivenessTest {
             assertNull(dog.held, "a path the provider refused must not be held")
 
             poller.cancel()
+            target.cancel()
             slot.release()
         }
     }
@@ -165,6 +167,7 @@ class WatchdogLivenessTest {
             assertNotNull(dog.held, "an unanswered probe must fall back to holding")
 
             poller.cancel()
+            target.cancel()
             slot.release()
         }
     }

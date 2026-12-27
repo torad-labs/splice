@@ -1,4 +1,3 @@
-import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import splice.release.IsolatePlatforms
 
@@ -6,7 +5,6 @@ plugins {
     id("splice.kotlin-common")
     id("splice.module-law")
     `java-test-fixtures`
-    alias(libs.plugins.shadow)
 }
 
 val nativeHostResources = tasks.register<splice.release.NativeCodeModeHost>("stageNativeCodeModeHost") {
@@ -37,10 +35,6 @@ val referenceEngine = configurations.create("referenceEngine") {
 }
 configurations.testFixturesImplementation { extendsFrom(referenceEngine) }
 configurations.testImplementation { extendsFrom(referenceEngine) }
-val referenceClasspath = configurations.create("referenceClasspath") {
-    isCanBeConsumed = false
-    extendsFrom(configurations.implementation.get(), configurations.runtimeOnly.get(), referenceEngine)
-}
 
 dependencies {
     implementation(project(":core"))
@@ -88,17 +82,6 @@ tasks.named<JavaCompile>("compileTestFixturesJava") {
     source(referenceStampSources)
 }
 
-// The child JVM uses the test classpath here and the separate qualification jar in :app:codeModeReferenceTest.
-tasks.test {
-    jvmArgumentProviders.add(
-        splice.testing.MachineLocalProperties(
-            provider {
-                mapOf("codeMode.testClasspath" to sourceSets.test.get().runtimeClasspath.asPath)
-            },
-        ),
-    )
-}
-
 // THE PARITY CLIENT. tools/codemode-parity runs these wrappers as the client it races against the reference client, and
 // every call they make runs this module's classes. They are neither production code nor tests, so they live in a source
 // set of their own, compiled against main with its internal declarations visible and never run by a Test task. The tool
@@ -112,35 +95,3 @@ kotlin.target.compilations.named("parityClient") {
 tasks.named("check") { dependsOn(parityClient.classesTaskName) }
 // detekt reads the source sets splice.kotlin-common lists for every module. This one is this module's alone.
 detekt { source.from("src/parityClient/kotlin") }
-
-// The compiled runtime suite, for :app's codeModePackagedTest to rerun with the shipped fat jar as the
-// worker classpath: a language, global or service registration that shading adds or loses shows only
-// there. Before LAYOUT-01 the suite lived in :app and that task ran it directly.
-val packagedRuntimeTests: Configuration = configurations.create("packagedRuntimeTests") {
-    isCanBeConsumed = true
-    isCanBeResolved = false
-}
-artifacts {
-    add(packagedRuntimeTests.name, tasks.named<KotlinCompile>("compileTestKotlin").flatMap { it.destinationDirectory })
-}
-
-// The legacy GraalJS worker archive used only by qualification tests; never staged into a release.
-tasks.named<ShadowJar>("shadowJar") {
-    from(sourceSets.testFixtures.get().output)
-    configurations.set(listOf(referenceClasspath))
-    archiveFileName.set("codemode-reference-worker.jar")
-    destinationDirectory.set(layout.buildDirectory.dir("reference-worker"))
-    mergeServiceFiles()
-    filesMatching(listOf("META-INF/services/**", "META-INF/*.kotlin_module")) {
-        duplicatesStrategy = DuplicatesStrategy.INCLUDE
-    }
-    // The reference worker executes JavaScript, not the native host; leave the pinned host payload to :app.
-    exclude("splice/codemode/native/**")
-    exclude("META-INF/licenses/codex-code-mode-host/**")
-    // Graal's community selectors are POM-only; keep their transitive runtime JARs, not ZIP inputs.
-    dependencies {
-        exclude(dependency("org.graalvm.js:js-community:.*"))
-        exclude(dependency("org.graalvm.js:js:.*"))
-        exclude(dependency("org.graalvm.polyglot:js-community:.*"))
-    }
-}

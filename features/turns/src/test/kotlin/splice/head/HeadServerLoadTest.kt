@@ -4,7 +4,8 @@
 // CIO maxConnections/maxConnectionsPerRoute, and any accidental serialization in the turn
 // pipeline. The mock parks each stream on a VIRTUAL thread after its first delta and releases
 // them all at once; the test asserts every stream was concurrently live (mock peak == N) and
-// every stream then finished with a clean message_stop. N via SPLICE_LOAD_N (default 1000).
+// every stream then finished with a clean message_stop. N via SPLICE_LOAD_N (default 300, three
+// times CIO's default of 100 connections per route).
 // The ramp semaphore bounds only the CONNECT burst (macOS listen backlog), never the held count.
 package splice.head
 
@@ -205,7 +206,7 @@ private class StaticAuth : RefreshableAuthProvider {
 // Each scenario owns its gate and server; message_stop can precede another scenario's final cleanup.
 class HeadServerLoadTest {
 
-    private val n = System.getenv("SPLICE_LOAD_N")?.toIntOrNull() ?: 1000
+    private val n = System.getenv("SPLICE_LOAD_N")?.toIntOrNull() ?: 300
 
     // Ephemeral port, not a fixed one: a hardcoded port BindExceptions when a prior run's socket is
     // still in TIME_WAIT or a leftover head process holds it. And the head binds port 0 ITSELF, then

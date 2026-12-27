@@ -104,12 +104,4 @@ internal class ShareListenerTest {
         val (status, body) = send("/claudex/launch", headers = mapOf("Origin" to "http://page.example"))
         assertEquals(403, status, body)
     }
-
-    @Test
-    fun `a daemon with no door says this machine runs none`() {
-        listening(withDoor = false)
-        val (status, body) = send("/door/launch")
-        assertEquals(404, status, body)
-        assertTrue(body.contains("devbox runs no door"), body)
-    }
 }

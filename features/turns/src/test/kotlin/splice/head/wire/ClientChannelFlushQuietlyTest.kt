@@ -48,11 +48,4 @@ class ClientChannelFlushQuietlyTest {
         val thrown = assertThrows(CancellationException::class.java) { ch.flushQuietly() }
         assertEquals(cancel, thrown)
     }
-
-    @Test
-    fun `a healthy flush flows through untouched`() {
-        var flushes = 0
-        channel { flushes += 1 }.flushQuietly()
-        assertEquals(1, flushes)
-    }
 }

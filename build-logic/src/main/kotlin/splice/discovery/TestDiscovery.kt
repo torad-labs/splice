@@ -499,8 +499,8 @@ object JUnitXml {
     fun xmlRowFrom(file: File): Pair<String, XmlRow> = xmlRowFrom(file.readText(), file.path)
 
     /** Every module's XML rows, merged across every Test task's own output directory — a module can
-     *  have more than one producer (:app's codeModePackagedTest and codeModeReferenceTest run their
-     *  classes alongside the module's normal `test` task, each into its OWN junitXml.outputLocation).
+     *  have more than one producer (:app's codeModePackagedTest runs its classes alongside
+     *  the module's normal `test` task, into its OWN junitXml.outputLocation).
      *  A class name observed by more than one producer keeps the LOWER observed count and the UNION of
      *  testcase names: a discovery regression unique to either producer still reds instead of being
      *  silently masked by the other producer's row for the same class. */

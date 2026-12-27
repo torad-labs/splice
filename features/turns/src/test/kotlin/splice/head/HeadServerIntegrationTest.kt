@@ -39,7 +39,6 @@ import splice.head.compact.ShadowClassifier
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
-import splice.upstream.transport.UpstreamClient
 import java.nio.file.Path
 import java.security.MessageDigest
 import kotlin.time.Duration.Companion.seconds
@@ -99,7 +98,7 @@ class HeadServerIntegrationTest {
             listenPort = 0,
             deps = headDeps(
                 tmp = tmp,
-                upstream = UpstreamClient(totalTimeoutMs = 30_000),
+                upstream = unsleepingUpstream(),
                 log = { synchronized(logs) { logs.add(it) } },
             ).copy(
                 policy = HeadDeps.HeadPolicy(maxRequestBytes = { 1_024 }),

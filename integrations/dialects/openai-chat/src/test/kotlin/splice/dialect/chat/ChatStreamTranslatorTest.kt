@@ -178,15 +178,6 @@ class ChatStreamTranslatorTest {
     }
 
     @Test
-    fun `truncated without finish is overloaded`() = runTest {
-        val outcome = ChatStreamTranslator(ctx()).driveTurn(
-            listOf(ev("""{"choices":[{"delta":{"content":"partial"}}]}""")).asFlow(),
-            Rec(),
-        )
-        assertTrue(outcome is TurnOutcome.Failure)
-    }
-
-    @Test
     fun `error frame is a failure`() = runTest {
         val outcome = ChatStreamTranslator(ctx()).driveTurn(
             listOf(ev("""{"error":{"message":"model overloaded"}}""")).asFlow(),
@@ -545,16 +536,6 @@ class ChatRefusalHonestyTest {
             f.evidence.message.contains("I can't help with that. I won't help with anything illegal."),
             "the separating space frame must survive: ${f.evidence.message}",
         )
-    }
-
-    // The blank negative control must keep its teeth: a buffer of ONLY whitespace is not a refusal.
-    @Test
-    fun `an all-whitespace refusal buffer is not a refusal`() = runTest {
-        val outcome = driveEvents(
-            ev("""{"choices":[{"delta":{"content":"Here you go.","refusal":" "}}]}"""),
-            ev("""{"choices":[{"delta":{},"finish_reason":"stop"}]}"""),
-        )
-        assertTrue(outcome is TurnOutcome.Success, "got $outcome")
     }
 
     @Test

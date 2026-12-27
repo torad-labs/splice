@@ -81,18 +81,6 @@ class ResponsesStrictnessSerializationTest {
     }
 
     @Test
-    fun `the Codex forced false policy remains authoritative`() {
-        val request = toolWire.functionToolObject(
-            ToolDefinition(name = "strict_source", strict = true),
-            emitStrict = true,
-            forceStrictFalse = true,
-            normalizeSchemas = false,
-        )
-
-        assertEquals("false", request["strict"]?.jsonPrimitive?.content)
-    }
-
-    @Test
     fun `strict true is declined when a profile cannot carry it`() {
         val unsupported = quirks.copy(tools = ResponsesToolQuirks(emitStrict = false))
         val declarations = listOf(

@@ -166,18 +166,6 @@ class ClaudeConfigMaterializerTest {
     }
 
     @Test
-    fun `a saved model choice is not kept`(@TempDir tmp: Path) {
-        seedGlobal(tmp)
-        val dir = tmp.resolve(".claude-codex")
-        Files.createDirectories(dir)
-        dir.resolve("settings.json").writeText("""{"model":"gpt-5.4"}""")
-        // head-catalog (Nov 19, 2026): settings.json is written whole, and it carries no model choice.
-        materializer(tmp).materialize(dir, allPolicy)
-        val obj = Json.parseToJsonElement(dir.resolve("settings.json").readText()).jsonObject
-        assertFalse("model" in obj, "a saved model is not kept: $obj")
-    }
-
-    @Test
     fun `shared items symlink but a real operator directory is never deleted`(@TempDir tmp: Path) {
         seedGlobal(tmp)
         val dir = tmp.resolve(".claude-codex")

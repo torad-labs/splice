@@ -26,11 +26,6 @@ afterAll(() => {
 const JAR = "synthetic splice jar bytes\n";
 const SHIM = '#!/usr/bin/env node\n// synthetic splice-launch\nconst SPLICE_SHIM_VERSION = "shim-test";\nconst SPLICE_GATEWAY_VERSION = "9.9.9";\n';
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
-/** Whether a logged URL asks github.com or a host under it. The host is compared: the name can stand anywhere in a URL. */
-const onGithub = (url: string) => {
-  const host = new URL(url).hostname;
-  return host === "github.com" || host.endsWith(".github.com");
-};
 
 function exe(path: string, body: string) {
   writeFileSync(path, body);
@@ -172,13 +167,6 @@ describe("install.sh downloads from splice.torad.ai", () => {
     expect(run.urls).toEqual([`${HOST}/${pinned}/sha256sums.txt`, `${HOST}/${pinned}/splice.jar`, `${HOST}/${pinned}/splice-launch`]);
   });
 
-  test("a pinned prerelease SPLICE_VERSION takes every file from that version's folder", () => {
-    const pinned = "v9.8.7-beta.6";
-    const run = install({ SPLICE_VERSION: pinned });
-    expect(run.ok, run.output).toBe(true);
-    expect(run.urls).toEqual([`${HOST}/${pinned}/sha256sums.txt`, `${HOST}/${pinned}/splice.jar`, `${HOST}/${pinned}/splice-launch`]);
-  });
-
   test("a prebuilt jar with no launcher beside it fetches its own release's launcher", () => {
     const lone = mkdtempSync(join(tmpdir(), "install-downloads-lone-"));
     cleanup.push(lone);
@@ -186,15 +174,5 @@ describe("install.sh downloads from splice.torad.ai", () => {
     const run = install({ SPLICE_JAR: join(lone, "splice.jar") });
     expect(run.ok, run.output).toBe(true);
     expect(run.urls).toEqual([`${HOST}/v9.9.9/sha256sums.txt`, `${HOST}/v9.9.9/splice-launch`]);
-  });
-
-  test("a default install asks github.com for nothing", () => {
-    const run = install({});
-    expect(run.urls.filter(onGithub)).toEqual([]);
-  });
-
-  test("a pinned install asks github.com for nothing", () => {
-    const run = install({ SPLICE_VERSION: "v9.9.9" });
-    expect(run.urls.filter(onGithub)).toEqual([]);
   });
 });

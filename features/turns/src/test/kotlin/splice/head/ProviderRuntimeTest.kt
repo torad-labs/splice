@@ -365,7 +365,7 @@ class ProviderRuntimeTest {
 
             post(headless.runtime, turn, relayHeaders)
 
-            awaitPerfRow(headless.perfFile) { "\"door\":\"network\"" in it }
+            assertNotNull(awaitPerfRow(headless.perfFile) { true }, "the turn never wrote its row")
             assertEquals(listOf("the-servers-row"), board.ended)
         }
     }

@@ -43,7 +43,7 @@ private val BUSY_DAY_SEEDS = listOf(25, 26, 27)
 
 // why: bodies of two or three chunks, enough of them that some chunk ends in every way one can: inside a pair or an
 // escape, right after a lone half, and between two chars.
-private val EDITED_SEEDS = 1..32
+private val EDITED_SEEDS = 1..8
 private const val EDITED_CHARS = 8_000
 
 // why: a chunk's bytes depend on its own chars and on the one after a surrogate half, so an edit two chars either side

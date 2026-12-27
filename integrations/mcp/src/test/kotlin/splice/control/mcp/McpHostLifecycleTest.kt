@@ -9,6 +9,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -271,17 +273,14 @@ class McpHostLifecycleTest : McpHostFixture() {
     }
 
     @Test
-    fun `crash backoff stays bounded after more than sixty four crashes`() = runBlocking {
-        boot()
-        val session = init()
+    fun `crash backoff stays bounded after more than sixty four crashes`() {
+        val history = McpChildHistory({ clock.now }, "fake")
         repeat(68) { index ->
-            call(session, 9, "crash")
-            if (index > 0) {
-                val refused = json.parseToJsonElement(host.post("fake", session, MCP_HOST_LIST).body!!).jsonObject
-                assertTrue(refused.containsKey("error"), "crash ${index + 1} respawned without backoff")
-            }
+            history.started()
+            history.exited()
+            if (index > 0) assertNotNull(history.admit(), "crash ${index + 1} respawned without backoff")
             clock.now += 61_000L
-            call(session, 1, "echo")
+            assertNull(history.admit(), "crash ${index + 1} still waits after a minute")
         }
     }
 

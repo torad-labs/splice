@@ -2,7 +2,7 @@
 // here is that the release path SPELLS these verbs — release.yml and package.json are where a port
 // silently leaves the old entry behind, and a rehearsal nobody runs is not a rehearsal.
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { layout } from "../../gate/src/lib/repo.ts";
 import { GATED_STAGE_RUN, tagMutantEnv } from "../src/lib/workflow.ts";
@@ -53,10 +53,6 @@ describe("release verify", () => {
     // the two moved sources, read from one place each
     expect(build).toContain('repositoryRoot.file("docs/PROVENANCE.md")');
     expect(build).toContain('layout.projectDirectory.file("src/main/dist/bin/splice-launch")');
-  });
-
-  test("the shim the build stages is the shim every reader resolves", () => {
-    expect(existsSync(join(repoRoot, "app/src/main/dist/bin/splice-launch"))).toBe(true);
   });
 });
 

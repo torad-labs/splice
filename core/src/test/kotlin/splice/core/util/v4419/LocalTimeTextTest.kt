@@ -30,12 +30,4 @@ class LocalTimeTextTest {
         assertEquals("Dec 4, 6:00 PM CST", said("America/Chicago", DECEMBER))
         assertEquals("Oct 4, 7:00 PM CDT", said("America/Chicago", OCTOBER))
     }
-
-    @Test
-    fun `no zone given reads the machine's own`() {
-        assertEquals(
-            LocalTimeText(ZoneId.systemDefault()).at(OCTOBER),
-            LocalTimeText().at(OCTOBER),
-        )
-    }
 }

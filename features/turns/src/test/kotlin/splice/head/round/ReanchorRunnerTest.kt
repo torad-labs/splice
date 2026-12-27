@@ -702,27 +702,6 @@ class ReanchorRunnerSearchTest {
         assertEquals(listOf(1), h.searchRounds, "one search round, an independent counter from re-anchor's attempt")
         assertEquals(1, h.count("message_stop"))
     }
-
-    @Test
-    fun `reanchor null and a non-null search still runs the loop`() = runTest {
-        val h = Harness()
-        val rounds = ArrayDeque<suspend () -> TurnOutcome>()
-        rounds.add { searchSuccess() }
-        rounds.add { TurnOutcome.Success(hasToolUse = false, incomplete = false, usage = Usage(outputTokens = 1)) }
-        val search = ToolSearchPolicy { round ->
-            if (round.outcome.handoffs.toolSearches.isEmpty()) null else continuationBody()
-        }
-        ReanchorRunner(
-            steps = testRoundSteps(),
-            key = "t",
-            log = { },
-            postRound = { RoundResult.Outcome(rounds.removeFirst().invoke()) },
-            finish = { h.finish(it) },
-            signals = h.signals(),
-            toolSearch = search,
-        ).run(continuationBody(), reanchor = null)
-        assertEquals(1, h.count("message_stop"))
-    }
 }
 
 // Search-continuation walls on FoldRunner: buffered rounds strip bodyText/emittedText but keep

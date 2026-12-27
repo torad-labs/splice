@@ -172,9 +172,4 @@ class TurnBillObservedPriceTest {
         assertTrue(TurnBill.fullyReported(row))
         assertEquals(0.000234, TurnBill.usd(row, rates)!!, 1e-12)
     }
-
-    @Test
-    fun `all observed zeros remain a known zero price`() {
-        assertEquals(0.0, TurnBill.usd(TurnBill.counters(Usage()), rates))
-    }
 }

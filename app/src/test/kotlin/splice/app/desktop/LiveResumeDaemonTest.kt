@@ -44,14 +44,14 @@ class LiveResumeDaemonTest {
                 rig.start()
                 rig.awaitLaunch(OLD_MODEL)
                 val transcript = rig.transcript()
-                rig.upstream.roster = listOf(FILTERED_MODEL, NEW_MODEL)
+                rig.publish(listOf(FILTERED_MODEL, NEW_MODEL))
                 rig.awaitLaunch(NEW_MODEL)
 
                 assertEquals(200, rig.resume(transcript).status.value)
                 assertEquals(NEW_MODEL, modelOf(Files.readString(transcript)))
 
                 val written = Files.readString(transcript)
-                rig.upstream.roster = emptyList()
+                rig.publish(emptyList())
                 rig.awaitLaunch(null)
                 assertEquals(200, rig.resume(transcript).status.value)
                 assertEquals(written, Files.readString(transcript))
@@ -65,7 +65,7 @@ class LiveResumeDaemonTest {
             ResumeRig(root).use { rig ->
                 rig.start()
                 rig.awaitLaunch(OLD_MODEL)
-                rig.upstream.roster = listOf(FILTERED_MODEL, NEW_MODEL)
+                rig.publish(listOf(FILTERED_MODEL, NEW_MODEL))
                 rig.awaitLaunch(NEW_MODEL)
 
                 val response = rig.playground()
@@ -77,7 +77,7 @@ class LiveResumeDaemonTest {
                 assertEquals(200, explicit.status.value, explicit.bodyAsText())
                 assertEquals("named-by-user", modelOf(rig.upstream.turns.last().body, wrapped = false))
 
-                rig.upstream.roster = emptyList()
+                rig.publish(emptyList())
                 rig.awaitLaunch(null)
                 val unavailable = rig.playground().bodyAsText()
                 assertTrue("no live published model is available for pinned_model" in unavailable, unavailable)
@@ -89,7 +89,7 @@ class LiveResumeDaemonTest {
         ResumeRig(root, Format.RESPONSES).use { rig ->
             rig.start()
             rig.awaitLaunch(OLD_MODEL)
-            rig.upstream.roster = listOf(NEW_MODEL)
+            rig.publish(listOf(NEW_MODEL))
             rig.awaitLaunch(NEW_MODEL)
 
             val speed = rig.speed()
@@ -101,7 +101,7 @@ class LiveResumeDaemonTest {
             val doorReason = door.bodyAsText()
             assertTrue("$NEW_MODEL does not offer" in doorReason, doorReason)
 
-            rig.upstream.roster = emptyList()
+            rig.publish(emptyList())
             rig.awaitLaunch(null)
             val unavailable = rig.speed().bodyAsText()
             assertTrue("no live published model is available for pinned_model" in unavailable, unavailable)
@@ -120,7 +120,7 @@ class LiveResumeDaemonTest {
             val models = Json.parseToJsonElement(payload).jsonObject.getValue("models").jsonObject
             assertEquals(OLD_MODEL, models.getValue("pinned").jsonPrimitive.content)
 
-            rig.upstream.roster = listOf(FILTERED_MODEL)
+            rig.publish(listOf(FILTERED_MODEL))
             rig.awaitLaunch(null)
             for (query in listOf("", "?models=$OLD_MODEL")) {
                 val refused = rig.serverLaunch(key, query)
@@ -152,8 +152,10 @@ private class ResumeRig(
     private val config = root.resolve("calling-head")
     private val state = StatePaths(baseOverride = root.resolve("state"))
     private val key = MgmtKey(state).get()
+    private val auth = root.resolve("auth.json")
+    private var logins = 0
     private val daemon = Daemon(
-        topology = TopologyLoader.parse(toml(root)),
+        topology = TopologyLoader.parse(toml()),
         statePaths = state,
         log = { log += it },
     )
@@ -162,6 +164,20 @@ private class ResumeRig(
         daemon.start()
         awaitListening(control, port)
         serverPort?.let { awaitListening(it) }
+    }
+
+    /** The provider lists [models] from now on, to a login that just changed: the daemon asks for that login's list
+     *  within two seconds. The timer that follows a live roster asks every ten; GatewayNoHeadsDaemonTest covers it. */
+    fun publish(models: List<String>) {
+        upstream.roster = models
+        logins += 1
+        Files.writeString(auth, login())
+    }
+
+    private fun login(): String = if (format == Format.CHAT) {
+        """{"api_key":"fixture-box-$logins"}"""
+    } else {
+        """{"tokens":{"access_token":"fixture-box-$logins","account_id":"fixture"}}"""
     }
 
     suspend fun awaitLaunch(model: String?) {
@@ -236,15 +252,10 @@ private class ResumeRig(
             setBody(body)
         }
 
-    private fun toml(root: Path): String {
+    private fun toml(): String {
         val chat = format == Format.CHAT
         val kind = if (chat) "api-key" else "chatgpt-oauth"
-        val fixture = if (chat) {
-            """{"api_key":"fixture-box"}"""
-        } else {
-            """{"tokens":{"access_token":"fixture-box","account_id":"fixture"}}"""
-        }
-        val auth = Files.writeString(root.resolve("auth.json"), fixture)
+        Files.writeString(auth, login())
         val dialect = if (chat) "openai-chat" else "openai-responses"
         val server = serverPort?.let {
             "\n[server]\nlisten = '127.0.0.1:$it'\ncommands = ['claude-box']\n"

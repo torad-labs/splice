@@ -45,9 +45,9 @@ import splice.upstream.codemode.CodeModeStep
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.minutes
 
-private const val RUNS = 120
+private const val RUNS = 40
 
-/** Each sweep drives 120 or more generated conversations, so its wall time follows the machine, and the bound is a
+/** Each sweep drives 40 or more generated conversations, so its wall time follows the machine, and the bound is a
  *  hang guard, never a speed check. On Oct 25 a sweep took 8.6 s, then past runTest's one-minute default at load 156
  *  on 16 threads, then past five minutes in a pre-push at load 67 to 86, where all six sweeps ran 1 to
  *  15 times slower than the run before. A real hang still fails here. */

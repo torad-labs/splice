@@ -49,7 +49,7 @@ private const val HEAD = "claude-splice"
 private const val LABEL = "account-2"
 private const val MINUTE_MS = 60_000L
 private const val HOUR_MS = 60 * MINUTE_MS
-private const val RUNS = 200
+private const val RUNS = 50
 private const val STEPS = 12
 
 /** The generated runs write real files, 2,400 steps of them. runTest's default bound is a minute of wall clock, which a

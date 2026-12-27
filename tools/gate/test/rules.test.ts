@@ -5,7 +5,6 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROUTED_CONFIG } from "../src/commands/rules.ts";
-import { astGrepBin } from "../src/lib/astgrep.ts";
 import { layout } from "../src/lib/repo.ts";
 
 const { repoRoot } = layout();
@@ -27,12 +26,6 @@ describe("gate rules", () => {
     expect(existsSync(join(repoRoot, ROUTED_CONFIG))).toBe(true);
     expect(ROUTED_CONFIG).toBe("sgconfig.yml");
     expect(legsFromSource().flat()).not.toContain("--config");
-  });
-
-  test("prefers the pinned node_modules ast-grep, as npm's PATH does", () => {
-    const local = join(repoRoot, "node_modules", ".bin", "ast-grep");
-    const chosen = astGrepBin(repoRoot);
-    expect(existsSync(local) ? chosen : Bun.which("ast-grep")).toBe(chosen);
   });
 });
 

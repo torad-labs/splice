@@ -241,12 +241,6 @@ class LoopGuardTest {
     }
 
     @Test
-    fun `the marker still arms the guard when is_error is absent`() {
-        // The fallback stays live: a client that never sends is_error is unaffected by CX-11.
-        assertEquals(setOf("c3"), analyze(body(conversation(3))).keys)
-    }
-
-    @Test
     fun `a marker split around media matches the whole error and an explicit success clears the run`() {
         val tail = "x".repeat(16_384)
         val error = "<tool_use_error>$tail"

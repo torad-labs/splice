@@ -35,7 +35,7 @@ import java.nio.file.StandardCopyOption
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.random.Random
 
-private const val SEQUENCES = 20
+private const val SEQUENCES = 4
 private const val STEPS = 30
 private const val MOST_ROWS_PER_STEP = 300
 

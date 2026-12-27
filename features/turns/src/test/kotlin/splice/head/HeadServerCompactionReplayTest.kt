@@ -197,7 +197,9 @@ class HeadServerCompactionReplayTest(@param:TempDir private val tmp: Path) {
                 val framesBefore = recording.size
                 val held = checkNotNull(heap.reserve(heap.available.value))
                 try {
-                    assertThrows(HeapCapacityException::class.java) { recording.append("head-ledger-control") }
+                    // Larger than anything a connection closing meanwhile gives back to the ledger.
+                    val control = "x".repeat(1_048_576)
+                    assertThrows(HeapCapacityException::class.java) { recording.append(control) }
                     assertEquals(framesBefore, recording.size, "refusal preserves the recorded answer")
                 } finally {
                     held.close()

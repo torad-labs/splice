@@ -28,6 +28,9 @@ import splice.upstream.sse.WireSink
 import java.lang.management.ManagementFactory
 
 private const val WARMUPS = 6
+
+// why: a recompile or a class loaded during a reading only ever adds to it, so the smallest of a few is the code's own.
+private const val READINGS = 5
 private const val PREFIX_ITEMS = 420
 private const val START = """{"role":"user","content":"start"}"""
 
@@ -54,9 +57,12 @@ internal class CodeModeRoundAllocationTest : CodeModeBridgeTestSupport() {
         bean.isThreadAllocatedMemoryEnabled = true
         repeat(WARMUPS) { action() }
         val thread = Thread.currentThread().threadId()
-        val before = bean.getThreadAllocatedBytes(thread)
-        action()
-        val allocated = bean.getThreadAllocatedBytes(thread) - before
+        var allocated = Long.MAX_VALUE
+        repeat(READINGS) {
+            val before = bean.getThreadAllocatedBytes(thread)
+            action()
+            allocated = minOf(allocated, bean.getThreadAllocatedBytes(thread) - before)
+        }
         reporter.publishEntry("codemode_${name}_allocated_bytes", allocated.toString())
         return allocated
     }

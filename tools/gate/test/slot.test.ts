@@ -1,6 +1,6 @@
 // The slot's contract, and the one property that makes the port safe to land beside the shell
 // script it ports: both take flock(2) on the SAME path, so they can never both hold the slot.
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -8,6 +8,9 @@ import { isoSeconds, liveHolder, lockPath, NO_TASKS_EXIT, runUnderSlot, SLOT_TIM
 import { takeExclusive } from "../src/lib/flock.ts";
 import { isErrno } from "../src/lib/handled-error.ts";
 import { layout } from "../src/lib/repo.ts";
+
+// These arms wait on real processes: on a busy runner one took bun's whole five seconds (Dec 26).
+setDefaultTimeout(60_000);
 
 const real = layout();
 const workspaces: string[] = [];

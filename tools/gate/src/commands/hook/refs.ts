@@ -184,10 +184,22 @@ export function judgedBase(root: string, ref: { readonly tip: string; readonly r
   return base;
 }
 
+/** Bind content comparisons to the same two trees that supplied the paths, never the working tree.
+ *  Only ordinary modified files have comparable blobs. A rename remains two separate paths. */
+export function changesSince(root: string, base: string) {
+  const mergeBase = gitText(root, ["merge-base", base, "HEAD"]);
+  const raw = gitPaths(root, ["diff", "--raw", "--no-abbrev", "--no-renames", "-z", mergeBase, "HEAD"]);
+  const changes: { path: string; before?: string; after?: string }[] = [];
+  for (let i = 0; i < raw.length; i += 2) {
+    const path = raw[i + 1];
+    if (!path) throw new Error("Incomplete git diff record");
+    const blobs = /^:100644 100644 ([0-9a-f]+) ([0-9a-f]+) M$/.exec(raw[i]!);
+    changes.push(blobs ? { path, before: blobs[1], after: blobs[2] } : { path });
+  }
+  return changes.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+}
+
 /** The paths a branch changes against its merge base with [base]. Throws when git cannot say. */
 export function pathsSince(root: string, base: string): string[] {
-  const mergeBase = gitText(root, ["merge-base", base, "HEAD"]);
-  const diff = git(root, ["diff", "--name-only", "--no-renames", "-z", mergeBase, "HEAD"]);
-  if (diff.status !== 0) throw new Error(`git diff ${mergeBase} HEAD failed: ${diff.stderr.trim()}`);
-  return diff.stdout.toString("utf8").split("\0").filter((path) => path !== "").sort();
+  return changesSince(root, base).map(({ path }) => path);
 }

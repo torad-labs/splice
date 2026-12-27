@@ -112,6 +112,7 @@ internal data class DaemonStartup(
     val traceStores: splice.app.head.HeadTraceStores? = null,
     /** What splice.toml declares, which a later read of it is compared with, where the daemon runs less than that. */
     val declared: Topology? = null,
+    val claudeLogins: ClaudeLoginLocations? = null,
 )
 
 public class Daemon internal constructor(
@@ -224,7 +225,7 @@ public class Daemon internal constructor(
             launches = LaunchTopology(
                 topology.remote,
                 topology.harnessCatalog,
-                ClaudeLoginLocations(statePaths).read(topology),
+                (startup.claudeLogins ?: ClaudeLoginLocations(statePaths)).read(topology),
                 clientScripts = topology.daemon.clientScripts != false,
             ),
             sharePort = topology.share.port,

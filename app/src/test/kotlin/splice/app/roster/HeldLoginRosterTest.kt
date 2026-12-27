@@ -66,6 +66,49 @@ class HeldLoginRosterTest {
         }
 
     @Test
+    fun `splice models never lends a native login to a custom base or list URL`(@TempDir home: Path) {
+        val state = home.resolve("state")
+        val config = home.resolve("splice.toml")
+        val values = mapOf(
+            "HOME" to home.toString(),
+            "SPLICE_CONFIG" to config.toString(),
+            "SPLICE_STATE_DIR" to state.toString(),
+        )
+        writeToken(home.resolve(".claude"), "native")
+        AnthropicListBackend().use { backend ->
+            backend.serve("native", "native-only")
+            backend.serve("added", "provider-owned")
+            for (key in listOf("claude", "anthropic")) {
+                writeToken(state.resolve("claude-accounts/$key/work"), "added")
+                for (base in listOf(backend.baseUrl, "https://api.anthropic.com")) {
+                    Files.writeString(
+                        config,
+                        """
+                        [providers.$key]
+                        dialect = "anthropic-passthrough"
+                        base_url = "$base"
+                        models_url = "${backend.baseUrl}/v1/models"
+                        auth = { kind = "client" }
+                        """.trimIndent(),
+                    )
+                    val lines = mutableListOf<String>()
+                    ModelsWiring.run(listOf(key, "--all"), EnvReader(values::get), TerminalOutput { lines.add(it) })
+                    val report = lines.joinToString("\n")
+                    assertTrue("provider-owned" in report && "native-only" !in report, report)
+                }
+            }
+        }
+    }
+
+    private fun writeToken(dir: Path, token: String) {
+        Files.createDirectories(dir)
+        Files.writeString(
+            dir.resolve(".credentials.json"),
+            """{"claudeAiOauth":{"accessToken":"$token","expiresAt":$LIVE_UNTIL_MS}}""",
+        )
+    }
+
+    @Test
     fun `a refused account passes the list to the next, and is asked again once it is signed in again`(
         @TempDir tmp: Path,
     ) = runBlocking {

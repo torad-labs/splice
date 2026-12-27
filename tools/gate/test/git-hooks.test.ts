@@ -1442,6 +1442,32 @@ describe("pre-push runs the test classes the pushed diff reaches, and says which
     expect(text.split("\n").find((line) => line.startsWith("PRE-PUSH: PASS"))).toContain("; tests: 2 classes in 2 modules, 0 whole, 0 none");
   });
 
+  test("a comment in a worker module keeps compilation and laws but does not rerun the unit or packaged suites", async () => {
+    const root = testsRepo();
+    const settings = readFileSync(join(root, "settings.gradle.kts"), "utf8");
+    writeFile(root, "settings.gradle.kts", settings +
+      'project(":integrations-codemode").projectDir = file("integrations/codemode")\n' +
+      'project(":integrations-providers-codex").projectDir = file("integrations/providers/codex")\n');
+    writeFile(root, "gradle/module-law.txt",
+      ":core ->\n:app -> :core\n:features-turns ->\n:integrations-codemode -> :core\n:integrations-providers-codex -> :core\n");
+    git(root, ["add", "-f", "gradle/module-law.txt", "settings.gradle.kts"]);
+    commit(root, "chore(test): worker roots also use core");
+    git(root, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    const original = readFileSync(join(root, MONEY), "utf8");
+    change(root, MONEY, "// whole cents\n" + original);
+    const runs: Run[] = [];
+    const { result, text } = await push(root, runs);
+    expect(result).toBe(0);
+    expect(runs[0]?.tasks).toEqual(expect.arrayContaining([":core:check", "lawSuites", ":core:testClasses", ":app:testClasses"]));
+    expect(runs[0]?.options).toEqual(expect.arrayContaining(["--exclude-task=:app:codeModePackagedTest", "--exclude-task=:core:test", "--exclude-task=:app:test"]));
+    expect(text).toContain(":app:codeModePackagedTest skipped");
+    change(root, MONEY, "/** Generated description. */\n" + original);
+    const docs: Run[] = [];
+    expect((await push(root, docs)).result).toBe(0);
+    expect(docs[0]?.tasks).toContain("--tests=splice.core.MoneyTest*");
+    expect(docs[0]?.options).not.toContain("--exclude-task=:app:codeModePackagedTest");
+  });
+
   test("a checked module no test of which reaches the change drops its unit task and still compiles its tests", async () => {
     const root = testsRepo();
     change(root, CLOCK, "package splice.core\n\nclass Clock(val now: Long)\n");

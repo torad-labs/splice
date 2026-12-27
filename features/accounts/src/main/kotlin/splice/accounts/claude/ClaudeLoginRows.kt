@@ -119,7 +119,9 @@ internal class ClaudeLoginRows(
         val selected = pool?.accounts?.singleOrNull { it.label == key }
         val available = selected?.available == true
         put("selector_key", key)
-        put("available", available)
+        // Before the provider pool opens, a present credential has no availability verdict.
+        val unknown = pool == null && view.credential.present
+        put("available", available.takeUnless { unknown })
         // The models the pool holds this login out of, as an added login's row carries them (JoinedQuota).
         selected?.quota?.holds?.models?.takeIf { it.isNotEmpty() }?.let { weeks ->
             putJsonArray("models_held") { HeldWords().modelWeeks(this, weeks) }
@@ -131,7 +133,7 @@ internal class ClaudeLoginRows(
         put("auth_excluded_until_epoch_millis", selected?.credential?.excludedUntilEpochMillis)
         put("auth_exclusion_reason", selected?.credential?.exclusionReason)
         val reason = description?.fields?.get(REFUSAL_FIELD) ?: view.credential.refusal
-        put("refusal", refusal(view, selected, reason))
+        put("refusal", if (unknown) reason else refusal(view, selected, reason))
         put("owner_block", selected?.credential?.ownerBlock?.let(HeldWords()::blocked))
         put("token_renews", !available && description?.fields?.get(TOKEN_RENEWS_FIELD) == "true")
     }

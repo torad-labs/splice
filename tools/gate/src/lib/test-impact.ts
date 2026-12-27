@@ -36,7 +36,8 @@
 
 import { catalogImpactOf } from "./catalog-scope.ts";
 import { outsideLawInputs, scanSource, type SourceScan, type TestClassDecl } from "./kotlin-source.ts";
-import { docsRule, fullRule, lawRule, repoScope, type ScopeRules } from "./scope.ts";
+import { kotlinSource, sameCode } from "./same-code.ts";
+import { docsRule, fullRule, lawRule, lintRule, repoScope, type ScopeRules } from "./scope.ts";
 import { type ModuleGraph, withDependents } from "./selector.ts";
 
 /** A gradle module: its project path, as settings.gradle.kts names it, and its directory. */
@@ -207,7 +208,8 @@ function select(input: ImpactInput, scope: ScopeRules): TestImpact {
   const { tree } = input;
   const modules = input.modules.filter((m) => m.dir !== "").sort((a, b) => b.dir.length - a.dir.length);
   const owner = (path: string): ImpactModule | undefined => modules.find((m) => path.startsWith(`${m.dir}/`));
-  const changed = new Set(input.changed);
+  const changed = new Set(input.changed.filter((path) => !lintRule(path, scope)));
+  const extraSeeds = new Set<string>();
   const inTip = new Set(tree.paths);
 
   // The build's own texts: every gradle script outside a source set's resources, and the build logic.
@@ -225,6 +227,12 @@ function select(input: ImpactInput, scope: ScopeRules): TestImpact {
   const named = new Set<string>();
   for (const b of buildTexts) for (const m of b.text.matchAll(/["'](:[\w.-]+(?::[\w.-]+)*):test["']/g)) if (m[1]) named.add(m[1]);
 
+  // Source paths a script reads directly, beyond the module roots a law names.
+  const readsSource = (path: string, module: ImpactModule): boolean => buildTexts.some((b) => {
+    const paths = b.scan.strings.filter((s) => /(^|\/)src(\/|$)/.test(s));
+    return namesPath(paths, path) || (b.module === module && namesPath(paths, path.slice(module.dir.length + 1)));
+  });
+
   // Every source of every module, scanned once.
   const nodes = new Map<string, Node>();
   const others: { path: string; placed: Placed }[] = [];
@@ -233,7 +241,13 @@ function select(input: ImpactInput, scope: ScopeRules): TestImpact {
     const current = tip ? tree.read(path) : undefined;
     const now = current === undefined ? undefined : scanSource(current, path);
     const was = changed.has(path) ? tree.before(path) : undefined;
-    const then = was === undefined ? undefined : scanSource(was, path);
+    // A comment-only source is still in the graph: its tests can reach another edit, and
+    // consumers that read the source by filename still see the change. Keep build inputs.
+    if (was !== undefined && kotlinSource(path, placed.module.dir) && sameCode(was, current, path) && !readsSource(path, placed.module)) {
+      changed.delete(path);
+      extraSeeds.add(path.slice(path.lastIndexOf("/") + 1));
+    }
+    const then = was === undefined || !changed.has(path) ? undefined : scanSource(was, path);
     const scan = now ?? then;
     if (!scan) return;
     const union = (pick: (s: SourceScan) => readonly string[]): string[] => [...new Set([...(now ? pick(now) : []), ...(then ? pick(then) : [])])];
@@ -276,7 +290,6 @@ function select(input: ImpactInput, scope: ScopeRules): TestImpact {
     if (!whole.has(module.path)) whole.set(module.path, why);
     if (!testOnly) reachModules.add(module.path);
   };
-  const extraSeeds = new Set<string>();
   let fullWhy: string | undefined;
 
   // A changed version catalog, entry by entry: the module whose script reads a changed entry resolves new bytes, so it runs whole.

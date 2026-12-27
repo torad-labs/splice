@@ -16,6 +16,7 @@ import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.patch
 import io.ktor.client.request.post
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
@@ -299,6 +300,16 @@ class ProviderActsDaemonTest {
                 val target = login.getValue("edit_target").jsonObject
                 assertEquals("pool", target.str("kind"))
                 assertEquals("work", target.str("id"))
+                val path = "/api/auth/$CLAUDE/accounts/work?target_kind=pool&target_id=work"
+                val renamed = client.patch("http://127.0.0.1:$controlPort$path") {
+                    bearer()
+                    header("Content-Type", "application/json")
+                    setBody("""{"name":"Office"}""")
+                }
+                assertEquals(200, renamed.status.value, renamed.bodyAsText())
+                val changed = savedClaudeLogin()
+                assertEquals("Office", changed.str("display_name"))
+                assertEquals("work", changed.getValue("edit_target").jsonObject.str("id"))
                 val signedOut = delete("/api/auth/claude/accounts/work")
                 assertEquals(200, signedOut.first, signedOut.second)
                 assertTrue(!Files.exists(account), "the account is removed")

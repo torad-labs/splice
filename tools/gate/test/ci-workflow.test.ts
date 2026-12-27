@@ -33,10 +33,12 @@ test("only a successful PR selection of no macOS lanes permits a skipped result"
     return Bun.spawnSync(["bash", "-ec", check], { env }).exitCode === 0;
   }
   expect(passes({})).toBe(true);
-  expect(passes({ PLATFORMS: "failure" })).toBe(false);
-  expect(passes({ WORKERS: "failure" })).toBe(false);
-  expect(passes({ TEST_WORKERS: "failure" })).toBe(false);
-  expect(passes({ TEST_WORKERS: "skipped" })).toBe(false);
+  for (const job of ["PLAN", "WORKERS", "PLATFORMS", "TEST_WORKERS", "MACOS"]) {
+    for (const result of ["failure", "cancelled", "skipped", ""]) {
+      expect(passes({ LANES: '["packaged"]', MACOS: "success", [job]: result }), `${job}=${result}`).toBe(false);
+      if (job !== "MACOS") expect(passes({ [job]: result }), `${job}=${result} without macOS`).toBe(false);
+    }
+  }
   expect(passes({ TESTS: '{"include":[]}', TEST_WORKERS: "skipped" })).toBe(true);
   expect(passes({ TESTS: "", TEST_WORKERS: "skipped" })).toBe(false);
   expect(passes({ LANES: "" })).toBe(false);

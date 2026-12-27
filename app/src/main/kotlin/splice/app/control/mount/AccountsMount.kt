@@ -80,7 +80,8 @@ internal class AccountsMount(
     // a sign-in is matched by the key its route's name reaches, as every other route resolves it
     private val claudeRoutes = ClaudeLoginRoutes(
         logins,
-        ClaudeLoginKeys { name -> resolver.headByName(name).firstOrNull()?.head?.key ?: name },
+        // An exact key is already its own name. A command must resolve uniquely before it can submit a code.
+        ClaudeLoginKeys { name -> resolver.headByName(name).singleOrNull()?.head?.key ?: name },
     )
     private val accountOrderRoute = AccountOrderRoute(accountResolver)
 

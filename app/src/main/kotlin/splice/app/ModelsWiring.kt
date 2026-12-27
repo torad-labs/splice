@@ -4,7 +4,7 @@ package splice.app
 
 import splice.auth.StoredModelCredentials
 import splice.auth.claude.AddedLoginHeaders
-import splice.core.config.UserHome
+import splice.auth.claude.ClaudeLoginLocations
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.ApiKeyProviderRegistry
 import splice.core.topology.HeadModel
@@ -53,10 +53,11 @@ internal object ModelsWiring {
         val topology by lazy { TopologyLoader.loadOrMaterialize(path) }
         val credentials = object : ModelCredentialSource by StoredModelCredentials() {
             private val added by lazy {
+                val paths = TopologyStatePaths(env).of(topology)
                 AddedLoginHeaders(
-                    TopologyStatePaths(env).of(topology).stateDir,
+                    paths.stateDir,
                     declaredHeads(topology),
-                    nativeConfigDir = UserHome.claudeDir(env),
+                    native = ClaudeLoginLocations(paths).read(topology).singleOrNull(),
                 )
             }
 

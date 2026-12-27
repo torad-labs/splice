@@ -136,6 +136,31 @@ class CodeModeHistoryInPlaceTest {
     }
 
     @Test
+    fun `long escaped tool results survive HTTP replay and an edit only replaces the changed call`(
+        @TempDir tmp: Path,
+    ) = runBlocking {
+        withScriptedHeads(tmp) {
+            val session = InPlaceSession.start(this, tmp, webSocket = false, "synthetic-escaped-replay")
+            val first = session.script("c1", yields = true)
+            session.talk.changeResult(first.toolUse, ("x".repeat(2046) + "\n\"\\\u0001🚀").repeat(4))
+            session.answer(FIRST_REPLY)
+            session.user(SECOND_PROMPT)
+            val second = session.script("c2", yields = false)
+            val messages = session.talk.messages
+            messages[0] = JsonObject(messages.first().entries.reversed().associate { it.key to it.value })
+            val resumed = session.requests()
+            assertTrue(SECOND_REPLY in session.answer(SECOND_REPLY).text)
+            session.assertInPlace("reordered client keys", resumed, listOf(first, second))
+
+            session.talk.changeResult(first.toolUse, CLEARED)
+            session.user(THIRD_PROMPT)
+            val changed = session.requests()
+            assertTrue(GOING_ON in session.answer(GOING_ON).text)
+            session.assertInPlace("cleared earlier result", changed, listOf(second), mapOf(first to CLEARED))
+        }
+    }
+
+    @Test
     fun `a tool result Claude Code changed before a new prompt falls back, and the other scripts keep their records`(
         @TempDir tmp: Path,
     ) = runBlocking {

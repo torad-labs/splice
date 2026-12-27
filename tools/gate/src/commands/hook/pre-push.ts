@@ -15,7 +15,7 @@ import { catalogRule, repoScope } from "../../lib/scope.ts";
 import { cancelledBySignal, RUN_ALREADY_OPEN_EXIT } from "../run.ts";
 import { type PushedRef, explicitPush, movedRefs, pushedPaths, judgedBase } from "./refs.ts";
 import {
-  KOTLIN, type GradleModule, gradleModules, moduleOf, featurePush, testSelection, textBefore, buildTextsIn,
+  KOTLIN, type GradleModule, gradleModules, moduleOf, featurePush, testSelection, textBefore, buildTextsIn, multipleBases,
   readModuleGraph,
 } from "./selection.ts";
 import {
@@ -379,6 +379,7 @@ function packagedVerdict(
   changed: readonly string[],
 ): { readonly runs: true; readonly why: string } | { readonly runs: false } {
   try {
+    if (multipleBases(repoRoot, refs)) return { runs: true, why: "the same tip is being pushed against different bases" };
     const why = packagedTestReason({ root, modules, graph, changed, before: (path) => textBefore(repoRoot, refs, path) });
     return why === undefined ? { runs: false } : { runs: true, why };
   } catch (error) {

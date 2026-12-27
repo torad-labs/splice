@@ -23,9 +23,10 @@
 // (ClaudeFolderDocument), so it serves no turn on it and never renews it.
 package splice.auth.claude
 
-import splice.accounts.claude.CLAUDE_LOGIN_HEAD
 import splice.core.auth.CredentialKey
 import splice.core.auth.Credentials
+import splice.core.util.DaemonLog
+import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.models.list.HeldLogin
 import splice.models.roster.DeclaredHeads
@@ -39,11 +40,14 @@ public class AddedLoginHeaders(
     stateDir: Path,
     declared: DeclaredHeads = DeclaredHeads { emptyMap() },
     private val now: WallClock = WallClock(System::currentTimeMillis),
-    /** Claude Code's config folder, read only for its `.credentials.json`; null keeps tests off a live login. */
-    private val nativeConfigDir: Path? = null,
+    /** Only the route selected by ClaudeLoginLocations may ask with Claude Code's native login. */
+    private val native: ClaudeLoginLocation? = null,
+    log: LogSink = LogSink(DaemonLog::write),
 ) {
     private val accounts = ClaudeRouteAccounts(ClaudeAccountFolders(stateDir), declared)
     private val facts = ClaudeLoginFactsReader()
+    private val profiles = ClaudeCredentialProfiles(stateDir, log)
+    private val removed = native?.let { ClaudeRemovedOwnLogins(it.storeDir, log) }
 
     /** The token Anthropic last refused in each account folder, keyed one way. Held in memory only: after a restart
      *  each refused account is asked once more before it is passed over again. */
@@ -64,15 +68,21 @@ public class AddedLoginHeaders(
      *  (ClaudeRouteAccounts). */
     private fun asked(head: String): List<AskedAccount> {
         val at = now()
-        val native = nativeConfigDir?.takeIf { head == CLAUDE_LOGIN_HEAD }?.let { directory ->
-            facts.lease(directory)?.let { lease -> read(directory, lease, at) }
-        }
-        val added = accounts.of(head).mapNotNull { account ->
+        val added = accounts.of(head)
+        val held = listOfNotNull(ownLogin(head, added, at)) + added.mapNotNull { account ->
             facts.lease(account.directory)?.let { lease -> read(account.directory, lease, at) }
         }
-        val held = listOfNotNull(native) + added
         val tried = held.filter { it.standing != Standing.EXPIRED }.sortedBy(AskedAccount::standing)
         return tried.ifEmpty { listOfNotNull(held.maxByOrNull { it.lease.expiresAtMs ?: Long.MIN_VALUE }) }
+    }
+
+    /** Check the identity of this exact lease, not a second read of a file Claude Code can renew. */
+    private fun ownLogin(head: String, added: List<ClaudeAccount>, at: Long): AskedAccount? {
+        val directory = native?.target?.head?.takeIf { it.key == head }?.configDir ?: return null
+        val lease = facts.lease(directory) ?: return null
+        val login = read(directory, lease, at)
+        val account = login.key?.let(profiles::read)?.uuid
+        return login.takeUnless { removed?.hidden(account, added) == true }
     }
 
     /** The account [directory] holds [lease] for, and how that token stands at [at]. */

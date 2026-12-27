@@ -1,5 +1,6 @@
 package splice.setup.auth
 
+import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -13,10 +14,14 @@ import splice.auth.OAuthLoginChoice
 import splice.auth.OAuthLoginSpecs
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
+import splice.core.util.EnvReader
 import splice.core.wire.HttpStatus
 import splice.oauth.codex.LoginCodex
 import splice.setup.TestHost
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
+import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -147,6 +152,62 @@ class LoginCommandTest {
 
         assertTrue(ok, "$lines")
         assertEquals(listOf("/api/auth/anthropic/login"), posted.map { java.net.URI(it).path })
+    }
+
+    @Test
+    fun `login claude names the choices and keeps explicit owners`(@TempDir tmp: Path) {
+        val config = tmp.resolve("splice.toml")
+        val state = tmp.resolve("state")
+        val key = MgmtKey(StatePaths(baseOverride = state, homeDir = tmp)).get()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/api/auth/") { request ->
+            val route = request.requestURI.path.removePrefix("/api/auth/").removeSuffix("/login")
+            val authenticated = request.requestHeaders.getFirst("Authorization") == "Bearer $key"
+            val granted = request.requestMethod == "POST" && authenticated
+            val status = if (granted) "signed_in" else "failed"
+            val reply = """{"id":"login","state":"$status","label":"$route"}""".toByteArray()
+            request.sendResponseHeaders(HttpStatus.OK, reply.size.toLong())
+            request.responseBody.use { it.write(reply) }
+        }
+        server.start()
+        try {
+            val values = mapOf(
+                "HOME" to tmp.toString(),
+                "SPLICE_CONFIG" to config.toString(),
+                "SPLICE_STATE_DIR" to state.toString(),
+                "SPLICE_CONTROL_PORT" to server.address.port.toString(),
+            )
+            val lines = mutableListOf<String>()
+            val output = TerminalOutput { lines += it }
+            val cmd = LoginCommand(TestHost.host, EnvReader(values::get), output, input = config)
+
+            val other = """
+                [providers.second]
+                dialect = "anthropic-passthrough"
+                base_url = "https://api.anthropic.com"
+                auth = { kind = "client" }
+            """.trimIndent()
+            Files.writeString(config, GATEWAY_ONLY_TOML + other)
+            assertFalse(runBlocking { cmd.login("claude") })
+            assertTrue("splice login anthropic" in lines.last() && "splice login second" in lines.last(), "$lines")
+            assertTrue(runBlocking { cmd.login("anthropic", "work") })
+            assertEquals("splice: signed in as anthropic", lines.last())
+            Files.writeString(config, GATEWAY_ONLY_TOML + other.replace("providers.second", "providers.claude"))
+            assertTrue(runBlocking { cmd.login("claude") })
+            assertEquals("splice: signed in as claude", lines.last())
+
+            val head = """
+                [heads.claude]
+                provider = "anthropic"
+                port = 3104
+                discovery_prefix = "claude--"
+            """.trimIndent()
+            Files.writeString(config, GATEWAY_ONLY_TOML + head)
+            assertTrue(runBlocking { cmd.login("claude") })
+            assertEquals("splice: signed in as claude", lines.last())
+        } finally {
+            server.stop(0)
+        }
     }
 
     /** What `splice login <word>` prints over the config [toml], with the home redirected to [tmp]. */

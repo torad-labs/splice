@@ -54,11 +54,30 @@ receiver is `unavailable` with a reason, not delivered. All protocols carry
 `<cross-session-message>` peer data with defused nested tags, never human authority.
 
 The built-in `splice-peers` server provides `list_peers`, `send_peer_message` and
-`peer_status`. A stdio session resolves its live ancestor-owned registration and
-uses that peer's key from its 0600 file; discovery works before the launch hook
-has attached, but tool calls need the peer. Codex receives the stdio entry through
-MCP harness sync. For another launcher the entry is the command
-`splice peer mcp`. That command is the launcher relaying its stdio to the daemon
+`peer_status`. On Linux, a local `/launch` that registers the Claude Code exec
+process gives it an HTTP entry for `/mcp/splice-peers/session` on the daemon's
+loopback control port. The entry has only a type and URL. That session starts
+no relay. Each POST returns its JSON-RPC reply, or 202 for a notification.
+GET and DELETE return 405 to an admitted caller: there is no event stream or
+transport session to close.
+
+The daemon checks the client end of the established TCP connection by both
+addresses and ports, socket UID and inode, including IPv4-mapped sockets.
+Exactly one registered native Claude Code owner must hold that descriptor.
+Its PID, process start, PID domain and active peer key generation must still
+match. A child process has no claim on its parent's registration. The daemon
+rejects browser Origins, forwarded requests and Authorization headers, and
+never registers a caller through this endpoint. A revoked peer loses access on
+the next request. The existing peer-key endpoint `POST /mcp/splice-peers` is
+unchanged.
+
+Launches without readable Linux socket and process evidence, explicit
+`SPLICE_PEER_MCP=jvm` or `SPLICE_CURRENT_WORK=1` launches, Desktop wrappers
+and harness config files keep stdio. A stdio session resolves its live
+ancestor-owned registration and uses that peer's key from its 0600 file;
+discovery works before the launch hook has attached, but tool calls need the
+peer. Codex receives the stdio entry through MCP harness sync. The command
+`splice peer mcp` relays its stdio to the daemon
 (`POST /api/peers/mcp-relay`, management key only), one line per request; the
 daemon resolves the peer from the relay process's ancestry, exactly as the stdio
 bridge does, so a session holds no JVM of its own. A daemon that is down or cannot

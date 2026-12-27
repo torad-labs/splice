@@ -8,8 +8,8 @@ import { SHIM_RELATIVE } from "../../../release/src/lib/shim.ts";
 import { hostJar, verifyArtifacts, verifyCases, type StagedAssets } from "./journeys.ts";
 import { existsSync, mkdirSync, readFileSync, copyFileSync, appendFileSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { pathsSince, readLadder, runDirectLegs } from "../commands/hook.ts";
-import { ciSelection } from "../lib/ci-selection.ts";
+import { readLadder, runDirectLegs } from "../commands/hook.ts";
+import { ciChanges, ciSelection } from "../lib/ci-selection.ts";
 import { CONSOLE_JVM, hasConsoleJvm } from "../lib/console-assets.ts";
 import { layout } from "../lib/repo.ts";
 import { runUnderSlot } from "../lib/slot.ts";
@@ -81,8 +81,9 @@ export const runsKotlinTests = (worker: string): boolean => worker.startsWith("j
 
 export async function prepare(base?: string): Promise<number> {
   const main = base === undefined;
-  const changed = base === undefined ? undefined : pathsSince(root(), base);
-  const scope = changed === undefined ? undefined : ciSelection(root(), changed);
+  const diff = base === undefined ? undefined : ciChanges(root(), base);
+  const changed = diff?.changed;
+  const scope = diff && ciSelection(root(), diff.changed, diff.comments);
   const tasks = scope ? [...scope.gradle] : ["gateOfRecord"];
   const graphPath = join(root(), ".ci", "graph.json");
   let graph: TaskNode[] = [];
@@ -125,7 +126,7 @@ export async function prepare(base?: string): Promise<number> {
     previous: cases?.some(c => c.id === "H6a") ?? false,
     browser: cases?.some(c => c.isolation === "browser") ?? false,
   }));
-  const macos = macMatrix(platformLanes(changed).macos, active);
+  const macos = macMatrix(platformLanes(changed, diff?.comments).macos, active);
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `macos=${JSON.stringify(macos)}\nmatrix=${JSON.stringify({ include: include.filter(({ worker }) => !runsKotlinTests(worker)) })}\n` +
     `tests=${JSON.stringify({ include: include.filter(({ worker }) => runsKotlinTests(worker)) })}\n`);
   console.log(JSON.stringify({ workers: active.map((worker) => worker.id), selectedTasks: graph.length, obligations: plan.obligations.length }));

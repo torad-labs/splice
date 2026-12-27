@@ -62,7 +62,7 @@ public class AccountsRoute(
         gateway: List<GatewayRoster> = emptyList(),
     ): String {
         val joined = LinkedHashMap<String, JoinedAccount>()
-        val placed = native.map { it.head }.toSet()
+        val placed = native.map { providers[it.head] ?: it.head }.toSet()
         gateway.forEach { foldGateway(it, placed, joined) }
         heads.values.forEach { head -> fold(head, joined) }
         val naming = AccountNaming(names)

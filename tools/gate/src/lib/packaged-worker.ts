@@ -14,8 +14,9 @@
 //     ship, or is the app's console or manager home;
 //   - a main or testFixtures source whose package the worker's modules ship (a class there can shadow the host's), or
 //     whose package is outside splice.<x> (where a class can shadow a library's).
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
+import { kotlinSource, sameCode } from "./same-code.ts";
 import type { ModuleGraph } from "./selector.ts";
 
 /** The task that checks the shipped fat jar's packaged code mode. */
@@ -50,7 +51,7 @@ export interface PackagedInput {
   readonly graph: ModuleGraph;
   /** The paths the push changes. */
   readonly changed: readonly string[];
-  /** A path's text before the push, for a path the push deleted; undefined when it cannot be read. */
+  /** A path's text before the push, or undefined when it was added or cannot be read. */
   readonly before: (path: string) => string | undefined;
 }
 
@@ -78,11 +79,13 @@ export function packagedTestReason(input: PackagedInput): string | undefined {
   };
 
   for (const path of changed) {
-    const worker = workerModules.find((module) => path.startsWith(`${module.dir}/`));
-    if (worker !== undefined) return `${path} is in ${worker.path}, a module the code-mode worker runs`;
     if (BUILD_DEFINITION.test(path)) return `${path} defines the build that packs the worker and the JVM it runs on`;
     const owner = ownerOf(modules, path);
     if (owner === undefined) continue;
+    if (kotlinSource(path, owner.dir) && lstatSync(join(root, path), { throwIfNoEntry: false })?.isFile() &&
+        sameCode(before(path), text(path), path)) continue;
+    const worker = workerModules.find((module) => path.startsWith(`${module.dir}/`));
+    if (worker !== undefined) return `${path} is in ${worker.path}, a module the code-mode worker runs`;
     const inModule = path.slice(owner.dir.length + 1);
     if (owner.path === APP && inModule.startsWith("src/test/")) {
       if (testNames === undefined) return `${path} is an app test, and the packaged run's list of tests cannot be read`;

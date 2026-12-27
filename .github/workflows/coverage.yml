@@ -1,105 +1,73 @@
-# Full Kotlin/JVM coverage is advisory. Its four independent workers each generate
-# Kover binary data for disjoint projects; the report job merges that data without
-# rerunning the tests. The required CI gate does not need or wait for this workflow.
 name: coverage
 
+# TEMPORARY, on a measure/* branch only: which product code each single test runs, for the test purge (#1344).
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: coverage-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  coverage:
-    name: coverage shard ${{ matrix.shard }}
+  per-test:
+    name: per test ${{ matrix.part }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: gradle
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.2
-      - name: install workspaces
-        run: bun install --frozen-lockfile
-      - name: Generate instrumented shard data
-        env:
-          # The runner clears these again before it starts Gradle. Test execution
-          # must not receive the workflow token or an OIDC credential.
-          GITHUB_TOKEN: ""
-          GH_TOKEN: ""
-          ACTIONS_ID_TOKEN_REQUEST_TOKEN: ""
-          ACTIONS_ID_TOKEN_REQUEST_URL: ""
-        run: bun tools/gate/src/ci-coverage/run.ts ${{ matrix.shard }}
-      # A load test that is about to fail writes a dump of every thread beside its report. On Nov 13, 2026 a shard
-      # failed in one and the dump went with the runner.
-      - name: Keep a failed test's thread dump
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-thread-dumps-${{ github.run_attempt }}-${{ matrix.shard }}
-          path: "**/build/reports/tests/*-threads.json"
-          retention-days: 3
-          if-no-files-found: ignore
-      - name: Keep Kover binary data
-        if: ${{ success() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-kover-binary-${{ matrix.shard }}
-          path: .ci/coverage/${{ matrix.shard }}/
-          include-hidden-files: true
-          retention-days: 1
-          if-no-files-found: error
-
-  report:
-    needs: coverage
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
+        part: [app, turns, server, features, integrations-a, integrations-b]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/ci-setup
-      - name: Download every binary coverage shard
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: coverage-kover-binary-*
-          path: coverage-binaries
-          merge-multiple: false
-      - name: Merge binary coverage into XML and HTML
+      - name: Run the part under a per-test recorder
         env:
+          PART: ${{ matrix.part }}
           GITHUB_TOKEN: ""
           GH_TOKEN: ""
-          ACTIONS_ID_TOKEN_REQUEST_TOKEN: ""
-          ACTIONS_ID_TOKEN_REQUEST_URL: ""
-        run: bun tools/gate/src/ci-coverage/run.ts report
-      - name: Keep merged coverage report
+        run: |
+          set -eu
+          T=$RUNNER_TEMP/purge; mkdir -p $T/lib $T/classes/META-INF/services
+          M=https://repo1.maven.org/maven2
+          curl -fsSL -o $T/lib/agent.jar $M/org/jacoco/org.jacoco.agent/0.8.14/org.jacoco.agent-0.8.14-runtime.jar
+          curl -fsSL -o $T/lib/core.jar $M/org/jacoco/org.jacoco.core/0.8.14/org.jacoco.core-0.8.14.jar
+          for j in platform-launcher platform-engine platform-commons; do curl -fsSL -o $T/lib/$j.jar $M/org/junit/platform/junit-$j/1.11.4/junit-$j-1.11.4.jar; done
+          curl -fsSL -o $T/lib/apiguardian.jar $M/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar
+          javac -cp "$T/lib/*" -d $T/classes .github/purge/PerTest.java
+          echo purge.PerTest > $T/classes/META-INF/services/org.junit.platform.launcher.TestExecutionListener
+          (cd $T/classes && jar cf $T/pertest.jar .)
+          cat > $T/cover.gradle <<G
+          gradle.projectsEvaluated {
+            gradle.rootProject.allprojects { p ->
+              p.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach { t ->
+                t.outputs.upToDateWhen { false }
+                t.outputs.doNotCacheIf('measured run') { true }
+                t.jvmArgs('-javaagent:$T/lib/agent.jar=output=none,includes=splice.*')
+                t.classpath = t.classpath + p.files('$T/pertest.jar')
+                t.environment('PURGE_COVER_DIR', '$T/raw')
+              }
+            }
+          }
+          G
+          case "$PART" in
+            app) tasks=":app:test" ;;
+            turns) tasks=":features-turns:test" ;;
+            server) tasks=":features-server:test" ;;
+            features) tasks=":features-accounts:test :features-auth:test :features-configuration:test :features-desktop:test :features-diagnostics:test :features-harness:test :features-launch:test :features-lifecycle:test :features-models:test :features-modes:test :features-mods:test :features-onboarding:test :features-sessions:test :features-setup:test :features-share:test :features-usage:test :modes-api:test :modes-ccdsession:test :modes-gather:test :modes-tableapp:test :modes-template:test :modes-templateapp:test :modes-visual:test" ;;
+            integrations-a) tasks=":integrations-codemode:test :integrations-codemode-bridge:test :integrations-dialects-anthropic:test :integrations-dialects-openai-chat:test :integrations-dialects-openai-responses:test :integrations-http:test :integrations-upstream:test :integrations-upstream:threadRefusalTest" ;;
+            integrations-b) tasks=":core:test :integrations-claude-code:test :integrations-daemon-client:test :integrations-mcp:test :integrations-oauth:test :integrations-observability:test :integrations-providers-anthropic:test :integrations-providers-antigravity:test :integrations-providers-codex:test :integrations-providers-grok:test :integrations-providers-kimi:test :integrations-providers-muse:test :integrations-providers-openai:test :integrations-storage:test :integrations-terminal:test :integrations-tmux:test :integrations-topology:test" ;;
+          esac
+          mkdir -p out
+          ./gradlew --console=plain --continue --no-configuration-cache -I $T/cover.gradle $tasks > out/gradle.log 2>&1 || true
+          grep -E ' FAILED$|tests completed|BUILD ' out/gradle.log | head -60 || true
+          tail -c 1200 out/gradle.log
+          ls $T/raw | wc -l; du -sh $T/raw
+          java -Xmx8g -cp "$T/lib/core.jar" .github/purge/Compact.java $T/raw out
+          ls -la out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage-kover-report
-          path: |
-            build/reports/kover/report.xml
-            build/reports/kover/html/**
-          retention-days: 14
-          if-no-files-found: warn
+          name: per-test-${{ matrix.part }}
+          path: out/
+          retention-days: 3

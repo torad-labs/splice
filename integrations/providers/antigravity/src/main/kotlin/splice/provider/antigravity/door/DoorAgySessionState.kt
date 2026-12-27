@@ -79,6 +79,14 @@ internal class DoorAgySessionState(
         return teardown.run(bridge = null, log = log)
     }
 
+    /** A timeout from an older mailbox must never retire a newer prompt. */
+    fun abandoned(mailbox: PromptMailbox): Boolean = synchronized(lock) {
+        if (activePrompt?.mailbox !== mailbox) return@synchronized false
+        activePrompt = null
+        unusable = true
+        true
+    }
+
     fun markDead() {
         synchronized(lock) { unusable = true }
     }

@@ -8,6 +8,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
@@ -29,16 +30,17 @@ import java.nio.file.Path
 /** One pooled `agy acp` session serving HTTP turns for one Desktop Chat conversation. */
 internal class DoorAgySession(
     agyCommand: List<String>,
-    scope: CoroutineScope,
-    io: CoroutineDispatcher,
+    private val scope: CoroutineScope,
+    private val io: CoroutineDispatcher,
     log: LogSink,
     initialTools: List<AnthropicToolDef>,
     private val clock: WallClock,
     resumeDir: Path? = null,
     keyring: AgyKeyring? = null,
+    receipts: DoorReceiptRecovery = DoorReceiptRecovery(resumeDir),
 ) : AutoCloseable {
     private val mutex = Mutex()
-    private val journal = DoorToolJournal(resumeDir)
+    private val journal = DoorToolJournal(resumeDir, receipts)
     private var steer = CompletableDeferred<List<String>>()
     private var running = emptyList<String>()
     private var pausedAt = emptyList<String>()
@@ -63,7 +65,7 @@ internal class DoorAgySession(
         ask.trailingToolResults.isEmpty() && ask.latestUserContent != null &&
             ask.transcript.said.take(pausedAt.size) == pausedAt &&
             ask.tools.associateBy { it.name } == toolsAtStart
-    private val bridge = DoorToolBridge()
+    private val bridge = DoorToolBridge(abandoned = AbandonedPrompt(::abandoned))
     private val state = DoorAgySessionState(bridge, log)
     private val owner = DoorOwner(resumeDir, io)
     private val resume = DoorResume(resumeDir, log, initialTools)
@@ -87,7 +89,13 @@ internal class DoorAgySession(
     val dead: Boolean get() = state.dead
 
     /** The HTTP response ended but agy is still waiting for the result of its MCP call. */
-    val awaitingTool: Boolean get() = state.snapshot().activePrompt != null
+    val awaitingTool: Boolean
+        get() = state.snapshot().activePrompt?.let { bridge.outstanding(it.mailbox).isNotEmpty() } == true
+
+    private fun abandoned(mailbox: PromptMailbox) {
+        // Retire off the MCP handler thread. Closing the server also stops that handler's executor.
+        if (state.abandoned(mailbox)) scope.launch(io) { close() }
+    }
 
     /** True when this session cannot cleanly continue [ask] and should be replaced by a fresh one. */
     fun needsFreshSession(ask: DoorAgyAsk): Boolean {
@@ -98,11 +106,14 @@ internal class DoorAgySession(
             snapshot.closed || snapshot.dead -> true
             // Never transfer a pending call between Desktop and a mode. agy caches descriptions at session/new.
             currentPrompt != null ->
-                localAtStart.keys != local.keys || (!canResumePrompt(currentPrompt, ask) && !intervening(ask))
+                localAtStart.keys != local.keys || !canContinuePause(currentPrompt, ask)
             snapshot.heard.isNotEmpty() && !ask.transcript.continues(snapshot.heard) -> true
             else -> ask.tools.associateBy { it.name } != toolsAtStart
         }
     }
+
+    private fun canContinuePause(prompt: ActivePrompt, ask: DoorAgyAsk): Boolean =
+        bridge.outstanding(prompt.mailbox).isNotEmpty() && (canResumePrompt(prompt, ask) || intervening(ask))
 
     /** A pending tool result resumes the MCP mailbox; it is not another session/prompt. */
     suspend fun dispatch(ask: DoorAgyAsk): DoorAgyDispatch {
@@ -127,7 +138,11 @@ internal class DoorAgySession(
 
     private fun queueBesideTool(ask: DoorAgyAsk) = DoorAgyDispatch.Ready { sink ->
         if (ask.transcript.said != pausedAt) journal.queue(ask)
-        sink.onText("[Splice] I queued your message with the current tool. It will go with the result.")
+        if (awaitingTool) {
+            sink.onText("[Splice] I queued your message with the current tool. It will go with the result.")
+        } else {
+            sink.onText("[Splice] The tool stopped responding. I saved your message for the next turn.")
+        }
         DoorAgyTurnResult.Completed(false, false, 0, 0)
     }
 
@@ -138,6 +153,7 @@ internal class DoorAgySession(
         if (!state.enterTurn()) return@withLock DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
         var driving: PromptDriver? = null
         var openedMailbox: PromptMailbox? = null
+        var settled = false
         try {
             lastUsedMs = clock()
             val activeSession = when (val opened = opener.ensureOpen(ask)) {
@@ -151,6 +167,14 @@ internal class DoorAgySession(
                 is DoorStep.Failed -> return@withLock failureResult(prepared.failure)
             }
             openedMailbox = prompt.mailbox
+            val remaining = bridge.outstanding(prompt.mailbox)
+            if (remaining.isNotEmpty()) {
+                // Acknowledging this HTTP request releases its reservation. Do not read ACP while
+                // waiting for another result from the same batch, or emit the calls a second time.
+                sink.onText("[Splice] Received the result. Still waiting for ${remaining.joinToString()}.")
+                settled = true
+                return@withLock DoorAgyTurnResult.Completed(false, false, 0, 0)
+            }
             val driver = PromptDriver(
                 agy = activeSession,
                 prompt = prompt,
@@ -163,15 +187,28 @@ internal class DoorAgySession(
             driving = driver
             val outcome = driver.drive()
             lastUsedMs = clock()
-            finish(ask, driver, prompt, activeSession, outcome)
+            finish(ask, driver, prompt, activeSession, outcome).also { settled = true }
         } catch (cancelled: CancellationException) {
             finishCancelled(ask, driving, openedMailbox)
+            settled = true
             throw cancelled
         } finally {
-            lastUsedMs = clock()
-            if (state.snapshot().activePrompt == null) pages.clear()
-            state.exitTurnAndCleanupIfClosed()
+            retireInterrupted(settled, openedMailbox)
+            releaseTurn()
         }
+    }
+
+    private fun releaseTurn() {
+        lastUsedMs = clock()
+        if (state.snapshot().activePrompt == null) pages.clear()
+        state.exitTurnAndCleanupIfClosed()
+    }
+
+    private fun retireInterrupted(settled: Boolean, opened: PromptMailbox?) {
+        if (settled) return
+        // No driver remains to drain a prompt after a failed SSE, local call or receipt write.
+        val mailbox = opened ?: state.snapshot().activePrompt?.mailbox ?: return
+        state.endPrompt(mailbox, "prompt delivery interrupted", markDead = true)
     }
 
     private fun finish(
@@ -188,6 +225,7 @@ internal class DoorAgySession(
         if (outcome is DoorAgyTurnResult.Completed && outcome.hasToolUse) pausedAt = ask.transcript.said
         val settled = state.settle(outcome, ask, prompt, driver.answer)
         if (reusable(settled)) {
+            journal.settled()
             resume.completed(ask.conversationKey, state.snapshot().heard, activeSession.id)
         }
         return settled
@@ -229,20 +267,12 @@ internal class DoorAgySession(
         val snap = state.snapshot()
         val existing = if (snap.closed) null else snap.activePrompt
         return if (existing != null && canResumePrompt(existing, ask)) {
-            deliverResults(existing.mailbox, ask.trailingToolResults)
+            bridge.deliverResults(existing.mailbox, ask, journal)
             DoorStep.Ready(existing)
         } else {
             if (existing != null) state.endPrompt(existing.mailbox, "replaced by new prompt", markDead = false)
             startNewPrompt(activeSession, ask, onOpened)
         }
-    }
-
-    private fun deliverResults(mailbox: PromptMailbox, results: List<BridgedToolResult>) {
-        val pending = results.distinctBy { it.toolUseId }.filter { bridge.isCallPending(mailbox, it.toolUseId) }
-        if (pending.isEmpty()) return
-        journal.finish(pending)
-        val delivered = bridge.supplyResults(mailbox, journal.withMessages(pending))
-        if (delivered == pending.size) journal.markMessagesSupplied()
     }
 
     private suspend fun startNewPrompt(

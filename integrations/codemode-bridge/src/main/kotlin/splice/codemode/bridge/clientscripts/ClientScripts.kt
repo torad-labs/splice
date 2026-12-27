@@ -68,7 +68,7 @@ public class ClientScripts internal constructor(
         return when {
             request.stop -> driver.stop(run)
             request.results.isNotEmpty() -> driver.submit(run, request.results)
-            else -> run.observing.withLock { driver.next(run, request.have) }
+            else -> run.observing.withLock { run.deliver(driver.next(run, request.have), request.delivery) }
         }
     }
 

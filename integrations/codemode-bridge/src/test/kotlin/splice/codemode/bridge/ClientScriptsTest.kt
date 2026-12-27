@@ -232,15 +232,17 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
             ),
         )
         val id = run(client.round(exec("c1", "x")).sink.tools.single().args.toString())
-        assertEquals(listOf("n1", "n2"), client.scripts.step(id, ClientScriptRequest())?.calls?.map { it.id })
+        val poll = ClientScriptRequest(delivery = "original")
+        assertEquals(listOf("n1", "n2"), client.scripts.step(id, poll)?.calls?.map { it.id })
         client.scripts.step(id, ClientScriptRequest(results = listOf(ClientScriptResult("n1", "a"))))
+        val reopened = checkNotNull(client.scripts.step(id, ClientScriptRequest(delivery = "new")))
+        assertTrue(reopened.calls.isEmpty())
+        assertTrue("Read (n2)" in reopened.done.orEmpty())
+        val waiting = poll.copy(have = listOf("n2"))
+        assertEquals(listOf("n3"), client.scripts.step(id, waiting)?.calls?.map { it.id })
         assertEquals(
             listOf("n3"),
-            client.scripts.step(id, ClientScriptRequest(have = listOf("n2")))?.calls?.map { it.id },
-        )
-        assertEquals(
-            listOf("n3"),
-            client.scripts.step(id, ClientScriptRequest(have = listOf("n2")))?.calls?.map { it.id },
+            client.scripts.step(id, waiting)?.calls?.map { it.id },
             "a step whose answer was lost is sent again",
         )
         val both =

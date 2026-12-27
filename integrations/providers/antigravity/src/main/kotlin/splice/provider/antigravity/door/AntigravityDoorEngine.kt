@@ -66,6 +66,7 @@ public class AntigravityDoorEngine(
     home: Path? = null,
 ) : AutoCloseable {
     private val poolLock = Any()
+    private val receipts = DoorReceiptRecovery(resumeDir)
     private val sessions = LinkedHashMap<String, PooledSession>()
     private val waiters = ArrayDeque<CompletableDeferred<Unit>>()
     private var closed = false
@@ -181,7 +182,7 @@ public class AntigravityDoorEngine(
                 is AcquireStep.Acquired -> return AcquireResult.Acquired(step.entry)
                 AcquireStep.Closed -> return AcquireResult.Closed
                 AcquireStep.NeedCreate ->
-                    candidate = DoorAgySession(agy, scope, io, log, ask.tools, clock, resumeDir, keyring)
+                    candidate = DoorAgySession(agy, scope, io, log, ask.tools, clock, resumeDir, keyring, receipts)
                 is AcquireStep.Wait -> {
                     candidate = null
                     awaitSlot(step.waiter)

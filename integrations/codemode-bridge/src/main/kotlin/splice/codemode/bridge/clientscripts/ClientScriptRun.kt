@@ -58,6 +58,7 @@ internal class ClientScriptRun(
 
     private val monitor = Any()
     private val waiting = LinkedHashMap<String, ClientScriptCall>()
+    private var recipient: String? = null
     private val notified = mutableListOf<String>()
     private val history = NativeCodeModeHistory()
     private val media = mutableListOf<JsonElement>()
@@ -70,9 +71,29 @@ internal class ClientScriptRun(
     fun undelivered(have: List<String>): List<ClientScriptCall> =
         synchronized(monitor) { waiting.values.filter { it.id !in have } }
 
+    /** A lost poll can be repeated by the same mod. Another invocation has no copy of a completed
+     * tool's answer, so giving it an outstanding call could repeat the action. Keep the original run
+     * alive for its recipient to finish submitting results. The caller holds [observing]. */
+    fun deliver(step: ClientScriptStep, delivery: String?): ClientScriptStep = synchronized(monitor) {
+        if (step.calls.isEmpty()) return@synchronized step
+        // A result can arrive beside the poll, even after undelivered() chose these calls.
+        val outstanding = step.calls.filter { it.id in waiting }
+        if (outstanding.isEmpty()) return@synchronized ClientScriptStep()
+        if (recipient != null && recipient != delivery.orEmpty()) {
+            val pending = outstanding.joinToString { "${it.name} (${it.id})" }
+            return@synchronized ClientScriptStep(
+                done = "Script delivery interrupted\nAn earlier client may already have run $pending. " +
+                    "Its results can still arrive. Check the effects before requesting a new action.",
+            )
+        }
+        recipient = delivery.orEmpty()
+        step.copy(calls = outstanding)
+    }
+
     /** Whether the call [answer] is for was still waiting; a result handed in twice reaches the script once. */
     fun answered(answer: ClientScriptValue): Boolean = synchronized(monitor) {
         if (waiting.remove(answer.value.id) == null) return@synchronized false
+        if (waiting.isEmpty()) recipient = null
         media += answer.media
         loaded += answer.value.loaded.map { it.name }
         answers++

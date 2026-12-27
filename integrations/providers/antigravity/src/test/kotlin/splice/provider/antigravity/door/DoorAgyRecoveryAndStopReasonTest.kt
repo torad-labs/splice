@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicLong
@@ -231,6 +232,8 @@ class DoorAgyRecoveryAndStopReasonTest {
                 runWithStopReason("end_turn"),
             )
             checkReplyContract()
+            checkIntermediateTruncation()
+            checkBrokenStream()
             val used = runWithStopReason("end_turn", cache = true)
             assertEquals(DoorAgyTurnResult.Completed(false, false, 42, 5, 32, 0), used)
             assertEquals(
@@ -271,6 +274,62 @@ class DoorAgyRecoveryAndStopReasonTest {
             val second = engine.serve(req, "gem-4-neon", NoopSink)
             assertEquals(DoorAgyTurnResult.Completed(false, false, 10, 5), second)
             assertEquals(2, Files.readAllLines(countFile).size, "second turn must open a fresh session")
+        }
+    }
+
+    private suspend fun checkIntermediateTruncation() = kotlinx.coroutines.coroutineScope {
+        val log = tempDir.resolve("multipart.jsonl")
+        val script = writeFakeAgy(recordingAgyScript(log, "max_tokens"))
+        val request = buildJsonObject {
+            putJsonArray("messages") {
+                add(
+                    buildJsonObject {
+                        put("role", "user")
+                        putJsonArray("content") {
+                            add(DoorToolRpc.text("界".repeat(70_000) + "last words"))
+                            add(
+                                buildJsonObject {
+                                    put("type", "image")
+                                    putJsonObject("source") {
+                                        put("type", "base64")
+                                        put("data", "SU1BR0U=")
+                                        put("media_type", "image/jpeg")
+                                    }
+                                },
+                            )
+                        }
+                    },
+                )
+            }
+        }
+        AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
+            val answer = engine.serve(request, "gem-4-neon", NoopSink)
+            assertTrue(answer is DoorAgyTurnResult.Completed && answer.incomplete)
+            val sent = Files.readAllLines(log)
+            assertEquals(2, sent.size)
+            assertTrue("last words" in sent.last() && "SU1BR0U=" in sent.last())
+            assertTrue("SU1BR0U=" !in sent.first())
+        }
+    }
+
+    private suspend fun checkBrokenStream() = kotlinx.coroutines.coroutineScope {
+        val log = tempDir.resolve("disconnected.jsonl")
+        val script = writeFakeAgy(recordingAgyScript(log, "end_turn"))
+        val disconnected = object : DoorAgySink by NoopSink {
+            override suspend fun onText(text: String) {
+                throw IOException("test stream closed")
+            }
+        }
+        AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
+            try {
+                engine.serve(chat(listOf("hello")), "gem-4-neon", disconnected)
+                error("expected the disconnected writer to throw")
+            } catch (failure: IOException) {
+                assertEquals("test stream closed", failure.message)
+            }
+            val next = chat(listOf("hello", "partial", "new question"))
+            assertEquals(DoorAgyTurnResult.Completed(false, false, 10, 5), engine.serve(next, "gem-4-neon", NoopSink))
+            assertTrue("new question" in Files.readAllLines(log).last())
         }
     }
 

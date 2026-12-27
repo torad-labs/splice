@@ -1,105 +1,101 @@
-# Full Kotlin/JVM coverage is advisory. Its four independent workers each generate
-# Kover binary data for disjoint projects; the report job merges that data without
-# rerunning the tests. The required CI gate does not need or wait for this workflow.
 name: coverage
 
+# TEMPORARY, on a measure/* branch only: the whole suite, uncached, several times over one commit, for the test purge
+# (#1344). The file keeps coverage.yml's name because a dispatch needs a workflow that exists on main.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      runs:
+        description: JSON list of run numbers
+        default: '[1,2,3,4,5,6,7,8,9,10]'
+      parts:
+        description: JSON list of parts
+        default: '["app","turns","features","integrations-a","integrations-b","quality","bun","packaged"]'
 
 permissions:
   contents: read
 
-concurrency:
-  group: coverage-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  coverage:
-    name: coverage shard ${{ matrix.shard }}
+  suite:
+    name: run ${{ matrix.run }} ${{ matrix.part }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       fail-fast: false
+      max-parallel: 16
       matrix:
-        shard: [0, 1, 2, 3]
-    permissions:
-      contents: read
+        run: ${{ fromJSON(inputs.runs) }}
+        part: ${{ fromJSON(inputs.parts) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: gradle
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.2
-      - name: install workspaces
-        run: bun install --frozen-lockfile
-      - name: Generate instrumented shard data
-        env:
-          # The runner clears these again before it starts Gradle. Test execution
-          # must not receive the workflow token or an OIDC credential.
-          GITHUB_TOKEN: ""
-          GH_TOKEN: ""
-          ACTIONS_ID_TOKEN_REQUEST_TOKEN: ""
-          ACTIONS_ID_TOKEN_REQUEST_URL: ""
-        run: bun tools/gate/src/ci-coverage/run.ts ${{ matrix.shard }}
-      # A load test that is about to fail writes a dump of every thread beside its report. On Nov 13, 2026 a shard
-      # failed in one and the dump went with the runner.
-      - name: Keep a failed test's thread dump
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-thread-dumps-${{ github.run_attempt }}-${{ matrix.shard }}
-          path: "**/build/reports/tests/*-threads.json"
-          retention-days: 3
-          if-no-files-found: ignore
-      - name: Keep Kover binary data
-        if: ${{ success() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-kover-binary-${{ matrix.shard }}
-          path: .ci/coverage/${{ matrix.shard }}/
-          include-hidden-files: true
-          retention-days: 1
-          if-no-files-found: error
-
-  report:
-    needs: coverage
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+          fetch-depth: ${{ (matrix.part == 'bun' || matrix.part == 'quality') && '0' || '1' }}
       - uses: ./.github/actions/ci-setup
-      - name: Download every binary coverage shard
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: coverage-kover-binary-*
-          path: coverage-binaries
-          merge-multiple: false
-      - name: Merge binary coverage into XML and HTML
+          browser: ${{ matrix.part == 'bun' || matrix.part == 'packaged' }}
+          sandbox: ${{ matrix.part == 'packaged' }}
+      - name: Prepare the published predecessor
+        if: matrix.part == 'packaged'
+        run: |
+          set -euo pipefail
+          source tools/e2e/docker/release-assets.sh
+          prior=$(mktemp -d)
+          tag=$(previous_stable app/src/main/dist/bin/splice-launch)
+          fetch_release "$tag" "$prior"
+          echo "SPLICE_E2E_PREVIOUS_STABLE_DIR=$prior" >> "$GITHUB_ENV"
+      - name: Run the part
         env:
+          PART: ${{ matrix.part }}
           GITHUB_TOKEN: ""
           GH_TOKEN: ""
-          ACTIONS_ID_TOKEN_REQUEST_TOKEN: ""
-          ACTIONS_ID_TOKEN_REQUEST_URL: ""
-        run: bun tools/gate/src/ci-coverage/run.ts report
-      - name: Keep merged coverage report
+        run: |
+          set -u
+          mkdir -p .purge/ts
+          cat > .purge/fresh.gradle <<'G'
+          gradle.projectsEvaluated {
+            gradle.rootProject.allprojects { p ->
+              p.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach { t ->
+                t.outputs.upToDateWhen { false }
+                t.outputs.doNotCacheIf('measured run') { true }
+              }
+            }
+            gradle.rootProject.tasks.withType(Exec).configureEach { t ->
+              t.outputs.upToDateWhen { false }
+              def c = t.commandLine.collect { it.toString() }
+              if (c.size() > 2 && c[0] == 'bun' && c[1] == 'test') {
+                t.commandLine(c + ['--reporter=junit', '--reporter-outfile=' + new File(gradle.rootProject.projectDir, ".purge/ts/${t.name}.xml").path])
+              }
+            }
+          }
+          def f = new File(gradle.startParameter.currentDir, '.purge/tasks.tsv')
+          def t0 = [:]
+          gradle.taskGraph.beforeTask { t -> t0[t.path] = System.currentTimeMillis() }
+          gradle.taskGraph.afterTask { t, s ->
+            if (t instanceof org.gradle.api.tasks.testing.Test || t instanceof Exec) synchronized (t0) { f.append("${t.path}\t${System.currentTimeMillis() - (t0[t.path] ?: 0)}\t${s.failure ? 'FAILED' : s.skipMessage ?: 'ok'}\n") }
+          }
+          G
+          case "$PART" in
+            app) tasks=":app:test :app:lawTest :app:codeModePackagedTest" ; grep -q codeModeReferenceTest app/build.gradle.kts && tasks="$tasks :app:codeModeReferenceTest" ;;
+            turns) tasks=":features-turns:test :features-server:test" ;;
+            features) tasks=":features-accounts:test :features-auth:test :features-configuration:test :features-desktop:test :features-diagnostics:lawTest :features-diagnostics:test :features-harness:test :features-launch:test :features-lifecycle:lawTest :features-lifecycle:test :features-models:test :features-modes:test :features-mods:test :features-onboarding:test :features-sessions:test :features-setup:test :features-share:test :features-usage:test :modes-api:test :modes-ccdsession:test :modes-gather:test :modes-tableapp:test :modes-template:test :modes-templateapp:test :modes-visual:test" ;;
+            integrations-a) tasks=":integrations-codemode:test :integrations-codemode-bridge:test :integrations-codemode-probes:test :integrations-dialects-anthropic:test :integrations-dialects-openai-chat:test :integrations-dialects-openai-responses:test :integrations-http:test :integrations-upstream:test :integrations-upstream:threadRefusalTest" ;;
+            integrations-b) tasks=":core:test :integrations-claude-code:test :integrations-daemon-client:test :integrations-mcp:test :integrations-oauth:test :integrations-observability:test :integrations-providers-anthropic:test :integrations-providers-antigravity:test :integrations-providers-codex:test :integrations-providers-grok:test :integrations-providers-kimi:test :integrations-providers-muse:test :integrations-providers-openai:test :integrations-providers-openai-structured-output:test :integrations-storage:test :integrations-terminal:test :integrations-tmux:test :integrations-topology:lawTest :integrations-topology:test" ;;
+            quality) tasks=":quality-architecture:treeLawTest :quality-architecture:test :quality-compiler-plugin:test :integrations-mcp-hub:linuxX64Test" ;;
+            bun) tasks=":consoleTests :gateTests :releaseTests :scriptModTests :toolsLibTests :modContractTests :modClientJourney :conformance :oracleReplay :codeModeQualificationGuards" ;;
+            packaged) tasks=":accountJourneys :codeModePackagedMock :e2eFullMatrix :envE2eMatrix :launchOwnerPackagedProof :loginRenewalPackaged" ;;
+          esac
+          s=$(date +%s)
+          ./gradlew --console=plain --continue --no-configuration-cache -I .purge/fresh.gradle $tasks > .purge/gradle.log 2>&1
+          code=$?
+          echo "part=$PART exit=$code seconds=$(( $(date +%s) - s ))" | tee .purge/summary.txt
+          grep -E ' FAILED$|^> Task .*FAILED|BUILD |^\(fail\)' .purge/gradle.log | head -60 || true
+          find . -path ./node_modules -prune -o -path '*/build/test-results/*' -name '*.xml' -print | tar czf .purge/junit.tgz -T - 2>/dev/null || true
+          tail -c 1500 .purge/gradle.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage-kover-report
-          path: |
-            build/reports/kover/report.xml
-            build/reports/kover/html/**
-          retention-days: 14
-          if-no-files-found: warn
+          name: suite-${{ matrix.run }}-${{ matrix.part }}
+          path: .purge/
+          include-hidden-files: true
+          retention-days: 3

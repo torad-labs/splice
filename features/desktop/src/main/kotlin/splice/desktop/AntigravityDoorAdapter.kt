@@ -67,9 +67,19 @@ public class AntigravityDoorAdapter(
         // Ktor may start the SSE writer after respond() returns. Keep the reservation and
         // any temporary compaction session alive for the lifetime of the actual drive.
         val compact = directTurn.isCompaction(offer.request)
-        surface.serve(directTurn, upstreamModel, stream) { wire ->
-            val sink = DoorWireSink(wire, offer.tools)
-            result(engine.serve(offer.request, upstreamModel, sink, surface.sessionHint, compact, surface.auxiliary))
+        engine.holdResponse {
+            surface.serve(directTurn, upstreamModel, stream) { wire ->
+                val sink = DoorWireSink(wire, offer.tools)
+                val outcome = engine.serve(
+                    offer.request,
+                    upstreamModel,
+                    sink,
+                    surface.sessionHint,
+                    compact,
+                    surface.auxiliary,
+                )
+                result(outcome)
+            }
         }
     }
 

@@ -30,6 +30,7 @@ export function hubPair(): Hub | undefined {
 export interface CellOptions {
   sockets?: boolean;
   legacy?: boolean;
+  antigravity?: boolean;
   previous?: "stable" | "recut";
   distinct?: boolean;
   hub?: Hub | undefined;
@@ -105,11 +106,14 @@ export class SupervisorCells {
         env: {
           OUT: out, SHARED: shared, WIRE: cell.guestTools + "/claude", MOCK: bundle.inCellMocksScript,
           REHEARSAL: join(import.meta.dir, "recut-rehearsal.ts"),
+          GEMINI_DRIVER: join(import.meta.dir, "gemini-handover-driver.ts"),
+          GEMINI_ACP: join(import.meta.dir, "gemini-handover-acp.ts"),
           A: bundle.gatewayVersion, FP_A: fingerprint,
           B: candidate?.version ?? "", FP_B: candidate?.fingerprint ?? "",
           PREV: previous?.version ?? "", FP_PREV: previous?.fingerprint ?? "",
           PREV_INSTALLER: shared + (options.previous === "stable" ? "/previous-install.sh" : "/install.sh"),
           LEGACY: options.legacy ? "yes" : "no", INHERITED: options.sockets === false ? "no" : "yes",
+          ANTIGRAVITY: options.antigravity ? "yes" : "no",
           SID: randomUUID(), OTHER: randomUUID(), FRESH: randomUUID(),
           NONCE: randomUUID(), OTHER_NONCE: randomUUID(),
         },
@@ -240,9 +244,24 @@ serving() {
 }
 
 boot() {
+  local agy_line=""
+  if test "$ANTIGRAVITY" = yes; then
+    agy_line="antigravity = true"
+    mkdir -p "$HOME/.local/bin" "$STATE"
+    cat >"$HOME/.local/bin/agy" <<AGY_EOF
+#!/bin/sh
+exec "$SPLICE_BUN" "$GEMINI_ACP" "\$@"
+AGY_EOF
+    chmod 755 "$HOME/.local/bin/agy"
+    DESKTOP_KEY=$(cat /proc/sys/kernel/random/uuid)
+    export DESKTOP_KEY STATE
+    (umask 077; printf '{"on":true}' >"$STATE/desktop.json"; printf '%s' "$DESKTOP_KEY" >"$STATE/desktop-key")
+    systemctl --user import-environment PATH
+  fi
   cat >"$HOME/.config/splice/splice.toml" <<EOF
 [daemon]
 auto_update = false
+$agy_line
 
 [providers.mockchat]
 dialect = "openai-chat"

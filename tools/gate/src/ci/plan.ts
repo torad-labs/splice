@@ -17,7 +17,7 @@ export const JVM_SHARDS = 6;
 export const PR_JVM_SHARDS = 10;
 const JOURNEYS = [":envE2eMatrix", ":e2eFullMatrix", ":accountJourneys", ":modClientJourney"];
 const PACKAGED = new Set([":oracleReplay", ":conformance", ":launchOwnerPackagedProof", ":loginRenewalPackaged", ...JOURNEYS, ":codeModePackagedMock", ":app:codeModePackagedTest"]);
-const TOOLING = new Set([":gateTests", ":releaseTests", ":codeModeQualificationGuards", ":toolsLibTests"]);
+const TOOLING = new Set([":releaseTests", ":codeModeQualificationGuards", ":toolsLibTests"]);
 
 /** Partition the REAL selected task closure, retaining new/unrecognized terminal actions. */
 export function partitionGraph(
@@ -43,7 +43,7 @@ export function partitionGraph(
   const actions = tasks.filter((task) => task.actions && task.kind !== "aggregate" && task.path !== ":verifyTestDiscovery");
   const prerequisites = new Set(actions.flatMap((task) => [...dependencies(task.path)]));
   const obligations = actions.filter((task) => ["test", "ladder", "verification"].includes(task.kind) || !prerequisites.has(task.path));
-  const ids = ["source", "tooling", "browser", "architecture", "native", "packaged", ...Array.from({ length: count }, (_, i) => `jvm-${i}`)];
+  const ids = ["source", "tooling", "gate-tests", "browser", "architecture", "native", "packaged", ...Array.from({ length: count }, (_, i) => `jvm-${i}`)];
   const workers: Worker[] = ids.map((id) => ({ id, tasks: [], direct: [] }));
   const owner = (id: string) => workers.find((worker) => worker.id === id)!;
   const durations: Record<string, number> = observedDurations;
@@ -57,6 +57,8 @@ export function partitionGraph(
   const group = (path: string, kind: string): string => {
     if (path === ":consoleTests") return "browser";
     if (TOOLING.has(path)) return "tooling";
+    // Alone since Dec 27, 2026: 291 s of a tooling worker whose other suites were done in 94.
+    if (path === ":gateTests") return "gate-tests";
     if (path.startsWith(":quality-architecture:")) return "architecture";
     if (path.startsWith(":integrations-mcp-hub:") || path === ":mcpHubBinaries") return "native";
     if (PACKAGED.has(path) || path === ":app:shadowJar") return "packaged";

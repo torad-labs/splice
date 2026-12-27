@@ -13,7 +13,7 @@ import { ciSelection } from "../lib/ci-selection.ts";
 import { CONSOLE_JVM, hasConsoleJvm } from "../lib/console-assets.ts";
 import { layout } from "../lib/repo.ts";
 import { runUnderSlot } from "../lib/slot.ts";
-import { files, hash, json, safePath, save } from "./files.ts";
+import { dropOldest, files, hash, json, safePath, save } from "./files.ts";
 import { JVM_SHARDS, PR_JVM_SHARDS, partitionGraph, joinReceipts, verifyReceipts, type Plan, type Receipt, type TaskNode } from "./plan.ts";
 
 interface CandidatePlan extends Plan { candidate: string; digest: string; main: boolean; graph: TaskNode[]; consoleJvm: boolean; }
@@ -65,10 +65,15 @@ const planRead = (): CandidatePlan => {
   return plan;
 };
 
+// One whole compile with its tests is 53 MB (Dec 27, 2026). A pull request's next push adds what it recompiles.
+const KEPT_CLASSES = 200 * 1024 * 1024;
 /** Compiles every module's main and fixture classes once, and with [tests] its tests, for the build cache each worker of
  *  the run reads. Until Dec 26, 2026 all 27 workers of a pull request compiled the same 52 modules, 2.5 to 4 minutes each. */
-export const compileClasses = (tests: boolean): Promise<number> =>
-  gradle(["-I", "tools/gate/ci.init.gradle", "classes", "testFixturesClasses", ...(tests ? ["testClasses"] : [])], { SPLICE_CI_CLASSES: "1" });
+export const compileClasses = (tests: boolean): Promise<number> => {
+  dropOldest(join(root(), ".ci", "plugins"), KEPT_CLASSES);
+  return gradle(["-I", "tools/gate/ci.init.gradle", "classes", "testFixturesClasses", ...(tests ? ["testClasses"] : [])], { SPLICE_CI_CLASSES: "1" });
+};
+
 
 /** A worker that runs a module's Kotlin tests, so it waits for the tests' classes: the JVM workers, and the packaged
  *  worker for :app:codeModePackagedTest. */

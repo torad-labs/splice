@@ -137,7 +137,7 @@ jobs:
           if-no-files-found: error
 
   # The tested commit, compiled once while the plan is made. Every worker of the pull request takes these classes instead of
-  # compiling all 52 modules itself. It starts from main's last compile, so it compiles what the change reaches. It runs no
+  # compiling all 52 modules itself. It starts from this pull request's last compile, or main's, so it compiles what changed. It runs no
   # check, so no worker can take another run's verdict. Main and release compile everything themselves.
   classes:
     if: github.event_name == 'pull_request'
@@ -151,9 +151,10 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/ci-setup
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: last
         with:
           path: .ci/plugins
-          key: classes-${{ github.run_id }}
+          key: classes-${{ hashFiles('**/src/main/**', '**/src/testFixtures/**', '**/src/test/**', '**/*.gradle.kts', 'build-logic/src/**', 'gradle/**', 'gradle.properties') }}
           restore-keys: classes-
       - run: bun tools/gate ci "$GITHUB_JOB"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -164,6 +165,13 @@ jobs:
           compression-level: 0
           retention-days: 1
           if-no-files-found: error
+      # GitHub gives a pull request's cache to that pull request alone; main never reads it.
+      - name: Keep the classes for the next push
+        if: github.job == 'test-classes' && steps.last.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci/plugins
+          key: ${{ steps.last.outputs.cache-primary-key }}
 
   # The same with every module's tests, for the workers that run them. The others start on the job above, a minute or more
   # sooner. Until Dec 27, 2026 each of the ten JVM workers compiled its share of the tests: 3,561 s in all, against 2,941 s

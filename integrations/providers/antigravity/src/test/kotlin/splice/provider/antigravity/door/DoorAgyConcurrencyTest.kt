@@ -252,7 +252,7 @@ class DoorAgyConcurrencyTest {
     }
 
     @Test
-    fun `replacing active session retires it without interrupting active turn`() = runBlocking {
+    fun `a second request for the same conversation starts only after its owner finishes`() = runBlocking {
         val gate = TestGate()
         val starts = tempDir.resolve("replace-starts.log")
         try {
@@ -270,8 +270,9 @@ class DoorAgyConcurrencyTest {
                     val req = DoorTestFixtures.toolRequest(beta, "same-chat")
                     engine.serve(req, "gem-4-neon", RecordingSink(), sessionHint = "s1")
                 }
-                withTimeout(WAIT_MS) { gate.reached("entered-2").await() }
+                assertFalse(gate.reached("entered-2").isCompleted)
                 gate.release()
+                withTimeout(WAIT_MS) { gate.reached("entered-2").await() }
 
                 val done = DoorAgyTurnResult.Completed(false, false, 10, 5)
                 assertEquals(done, withTimeout(WAIT_MS) { first.await() })

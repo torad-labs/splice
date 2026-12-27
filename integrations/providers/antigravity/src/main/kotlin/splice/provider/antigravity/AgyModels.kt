@@ -37,12 +37,17 @@ public class AgyModels(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
     private val command: List<String> = agyCommand,
+    home: Path? = null,
 ) {
+    private val keyring = home?.let { AgyKeyring(it, log) }
     private val reader = AgyRosterReader()
     private val requests = AcpRequests()
 
     /** What agy offers now. */
-    public suspend fun read(): AgyRead = withContext(io) { readOn() }
+    public suspend fun read(): AgyRead = withContext(io) {
+        val first = readOn()
+        if (first is AgyRead.SignedOut && keyring?.retry() == true) readOn() else first
+    }
 
     private suspend fun readOn(): AgyRead {
         val scratch = AgyFolders().make()

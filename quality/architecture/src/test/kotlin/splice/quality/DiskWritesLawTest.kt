@@ -452,6 +452,11 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "Files.move(" to 1,
         "Files.writeString(" to 1,
     ),
+    // The timeout marker and the native Desktop Chat session record documented in disk-and-privacy.
+    "integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/AgyKeyring.kt" to
+        mapOf("Files.move(" to 1),
+    "integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/door/DoorResume.kt" to
+        mapOf("Files.move(" to 1, "writeAtomic0600(" to 1),
     // Dec 26, 2026: links to the person's own agy folder, without its MCP servers' file, for Desktop's Gemini chats.
     "integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/door/AgyChatFolder.kt" to
         mapOf("Files.createSymbolicLink(" to 1),

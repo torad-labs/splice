@@ -58,6 +58,7 @@ import java.util.concurrent.TimeUnit
 class DesktopGeminiTransportTest {
     @TempDir
     lateinit var tempDir: Path
+    private var launch = 0
 
     @ParameterizedTest
     @MethodSource("written")
@@ -93,14 +94,90 @@ class DesktopGeminiTransportTest {
         assertEquals(pieces.joinToString("") + "The end.", reply.rest())
     }
 
-    private fun chat(talk: (Desktop, Agy) -> Unit) = UserHome.within(tempDir.resolve("home")) {
+    @Test
+    fun `a reply agy could not write goes on in the same chat, and the person sends nothing again`() =
+        chat { desktop, agy ->
+            val reply = desktop.send(listOf("Which build is live?"))
+            agy.says(0, 0, "Let me look. ")
+            agy.givesUp(0, 1, BROKEN)
+            agy.givesUp(1, 0, BROKEN)
+            agy.says(2, 0, "Build 7.")
+            agy.ends(2, 1)
+            assertEquals("Let me look. Build 7.", reply.rest())
+            assertEquals("", reply.failure)
+            for (turn in 1..2) assertTrue(agy.given(turn).single().startsWith("Continue the interrupted turn"))
+
+            val next = desktop.send(listOf("Which build is live?", "Let me look. Build 7.", "Since when?"))
+            assertEquals(listOf("Since when?"), agy.given(3))
+            agy.says(3, 0, "Noon.")
+            agy.ends(3, 1)
+            assertEquals("Noon.", next.rest())
+        }
+
+    @Test
+    fun `a reply that stays broken ends with agy's words, and a blocked one is not asked for again`() {
+        for ((words, tries) in listOf(BROKEN to 4, BLOCKED to 1)) {
+            chat(tempDir.resolve("tries-$tries")) { desktop, agy ->
+                val reply = desktop.send(listOf("Which build is live?"))
+                agy.says(0, 0, "Let me look.")
+                agy.givesUp(0, 1, words)
+                for (turn in 1 until tries) agy.givesUp(turn, 0, words)
+                assertEquals("Let me look.", reply.rest())
+                assertTrue(words in reply.failure, reply.failure)
+            }
+        }
+    }
+
+    @Test
+    fun `instructions go once and a restarted gateway resumes the matching chat`() {
+        val system = "project-rule".repeat(13_000)
+        val first = "four".repeat(10_000)
+        chat { desktop, agy ->
+            val reply = desktop.send(listOf(first), system)
+            assertEquals(listOf(first), agy.given(0))
+            assertTrue(system in agy.opening().toString())
+            agy.says(0, 0, "First reply")
+            agy.ends(0, 1)
+            assertEquals("First reply", reply.rest())
+        }
+        chat { desktop, agy ->
+            val reply = desktop.send(listOf(first, "First reply", "Continue"), system)
+            assertEquals(listOf("Continue"), agy.given(0))
+            val opening = agy.opening()
+            assertEquals("session/resume", opening.getValue("method").jsonPrimitive.content)
+            assertEquals("chat", opening.getValue("params").jsonObject.getValue("sessionId").jsonPrimitive.content)
+            assertTrue(system !in opening.toString())
+            agy.says(0, 0, "Second reply")
+            agy.ends(0, 1)
+            assertEquals("Second reply", reply.rest())
+        }
+    }
+
+    @Test
+    fun `oversized text crosses the authenticated reader in order without splitting Unicode`() = chat { desktop, agy ->
+        val message = "x".repeat(8_191) + "🌎" + "界".repeat(65_000) + "last word"
+        val reply = desktop.send(listOf(message))
+        val instruction = agy.given(0).single()
+        assertTrue("splice_read_message" in instruction)
+        assertTrue("Read page 1" in agy.readPage(2))
+        val count = instruction.substringAfter("Read all ").substringBefore(" pages").toInt()
+        val received = (1..count).joinToString("") { agy.readPage(it) }
+        assertEquals(message, received)
+        agy.says(0, 0, "Last word received")
+        agy.ends(0, 1)
+        assertEquals("Last word received", reply.rest())
+    }
+
+    private fun chat(talk: (Desktop, Agy) -> Unit) = chat(tempDir, talk)
+
+    private fun chat(dir: Path, talk: (Desktop, Agy) -> Unit) = UserHome.within(dir.resolve("home")) {
         runBlocking {
             val log = LogSink {}
-            val state = StatePaths(baseOverride = tempDir.resolve("state"))
+            val state = StatePaths(baseOverride = dir.resolve("state"))
             val key = DesktopKey(state.desktopKeyFile, log)
             val records = DesktopRecords(state.desktopFile, log).also { kept -> kept.update { it.copy(on = true) } }
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            val agy = Agy(tempDir)
+            val agy = Agy(Files.createDirectories(dir.resolve("agent-${launch++}")))
             val gemini = AntigravityJoin(ConfigService(state), log, command = listOf(agy.program.toString(), "acp"))
             val published = PublishedCatalog(CatalogFile(state.modelCatalogFile, log), Dispatchers.IO)
             val none = ServingProviders { emptyList() }
@@ -125,8 +202,9 @@ class DesktopGeminiTransportTest {
     /** Desktop's end of the wire. */
     private class Desktop(private val port: Int, private val key: String) {
         /** Sends the chat so far: what the person said and what was answered, in turn. */
-        fun send(said: List<String>): Reply {
+        fun send(said: List<String>, system: String? = null): Reply {
             val body = buildJsonObject {
+                if (system != null) put("system", system)
                 put("model", MODEL)
                 put("max_tokens", 1024)
                 put("stream", true)
@@ -157,13 +235,19 @@ class DesktopGeminiTransportTest {
     /** The text of one reply, as its events come in. */
     private class Reply(private val http: HttpURLConnection) {
         private val shown = StringBuilder()
+
+        /** What Desktop was told went wrong; empty when nothing did. */
+        var failure: String = ""
+            private set
         private val lines by lazy { http.inputStream.bufferedReader().lineSequence().iterator() }
 
         /** Reads on until [length] characters of the reply are here, or it is over. */
         fun until(length: Int): String {
             while (shown.length < length && lines.hasNext()) {
                 val event = lines.next().removePrefix("data: ").takeIf { it.startsWith("{") } ?: continue
-                val delta = Json.parseToJsonElement(event).jsonObject["delta"] as? JsonObject
+                val told = Json.parseToJsonElement(event).jsonObject
+                (told["error"] as? JsonObject)?.let { failure = it.getValue("message").jsonPrimitive.content }
+                val delta = told["delta"] as? JsonObject
                 delta?.get("text")?.let { shown.append(it.jsonPrimitive.content) }
             }
             return shown.toString()
@@ -179,6 +263,26 @@ class DesktopGeminiTransportTest {
         init {
             Files.writeString(program, PROGRAM.replace("@DIR@", dir.toString()))
             assertTrue(program.toFile().setExecutable(true))
+        }
+
+        fun opening(): JsonObject = Json.parseToJsonElement(Files.readString(dir.resolve("opening"))).jsonObject
+
+        fun readPage(page: Int): String {
+            val server = opening().getValue("params").jsonObject.getValue("mcpServers").jsonArray.single().jsonObject
+            val auth = server.getValue("headers").jsonArray.single().jsonObject.getValue("value").jsonPrimitive.content
+            val url = URI(server.getValue("url").jsonPrimitive.content).toURL()
+            val http = url.openConnection() as HttpURLConnection
+            http.requestMethod = "POST"
+            http.doOutput = true
+            http.readTimeout = WAIT_MS
+            http.setRequestProperty("Authorization", auth)
+            http.setRequestProperty("Content-Type", "application/json")
+            val call = """{"name":"splice_read_message","arguments":{"page":$page}}"""
+            val rpc = """{"jsonrpc":"2.0","id":$page,"method":"tools/call","params":$call}"""
+            http.outputStream.use { it.write(rpc.encodeToByteArray()) }
+            val body = http.inputStream.bufferedReader().use { it.readText() }
+            val result = Json.parseToJsonElement(body).jsonObject.getValue("result").jsonObject
+            return result.getValue("content").jsonArray.single().jsonObject.getValue("text").jsonPrimitive.content
         }
 
         private fun prompt(turn: Int): JsonObject {
@@ -221,6 +325,18 @@ class DesktopGeminiTransportTest {
             }
         }
 
+        /** `agy` fails the prompt after its own tries, and stays. */
+        fun givesUp(turn: Int, line: Int, words: String) {
+            val asked = prompt(turn).getValue("id")
+            write(turn, line) {
+                put("id", asked)
+                putJsonObject("error") {
+                    put("code", -32603)
+                    put("message", words)
+                }
+            }
+        }
+
         private fun write(turn: Int, line: Int, fill: JsonObjectBuilder.() -> Unit) {
             val whole = buildJsonObject {
                 put("jsonrpc", "2.0")
@@ -234,6 +350,8 @@ class DesktopGeminiTransportTest {
     private companion object {
         const val MODEL = "claude-antigravity--gem-4-neon"
         const val WAIT_MS = 20_000
+        const val BROKEN = "A response attempt was discarded due to a generation error"
+        const val BLOCKED = "A response attempt was blocked by content safety filters"
 
         /** What a careless hop would change. */
         @JvmStatic
@@ -253,8 +371,9 @@ class DesktopGeminiTransportTest {
             answer() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "${'$'}(sed -n 's/.*"id":\([0-9]*\).*/\1/p' <<<"${'$'}line")" "${'$'}1"; }
             while IFS= read -r line; do
               case "${'$'}line" in
-                *'"method":"initialize"'*) answer '{"protocolVersion":1,"agentCapabilities":{}}' ;;
-                *'"method":"session/new"'*)
+                *'"method":"initialize"'*) answer '{"protocolVersion":1,"agentCapabilities":{"_meta":{"antigravity":{"systemPrompt":{"append":true}}}}}' ;;
+                *'"method":"session/new"'*|*'"method":"session/resume"'*)
+                  printf '%s\n' "${'$'}line" > "@DIR@/opening"
                   answer '{"sessionId":"chat","configOptions":[{"id":"model","currentValue":"gemini-4-neon","options":[{"value":"gemini-4-neon","name":"Gemini 4 Neon"}]}]}'
                   echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"chat","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}' ;;
                 *'"method":"session/prompt"'*)
@@ -262,7 +381,7 @@ class DesktopGeminiTransportTest {
                   for ((at = 0; ; at++)); do
                     until [[ -e "@DIR@/line.${'$'}turn.${'$'}at" ]]; do sleep 0.01; done
                     cat "@DIR@/line.${'$'}turn.${'$'}at"
-                    if grep -q '"stopReason"' "@DIR@/line.${'$'}turn.${'$'}at"; then break; fi
+                    if grep -qE '"(stopReason|code)":' "@DIR@/line.${'$'}turn.${'$'}at"; then break; fi
                   done
                   turn=${'$'}((turn + 1)) ;;
                 *'"id":'*) answer '{}' ;;

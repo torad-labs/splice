@@ -74,6 +74,11 @@ internal class DoorAgySessionState(
         SessionSnapshot(closed, dead, session, mcpApplied, activePrompt, heard)
     }
 
+    fun retryOpen() {
+        val teardown = synchronized(lock) { takeTeardownLocked(removeScratch = true) }
+        teardown.run(bridge = null, log = log)
+    }
+
     fun markDead() {
         synchronized(lock) { unusable = true }
     }
@@ -127,15 +132,17 @@ internal class DoorAgySessionState(
         return accepted
     }
 
-    fun publishSession(opened: AgySession, applied: Boolean): Boolean = synchronized(lock) {
-        if (closed) {
-            false
-        } else {
-            session = opened
-            mcpApplied = applied
-            true
+    fun publishSession(opened: AgySession, applied: Boolean, resumed: List<String> = emptyList()): Boolean =
+        synchronized(lock) {
+            if (closed) {
+                false
+            } else {
+                heard = resumed
+                session = opened
+                mcpApplied = applied
+                true
+            }
         }
-    }
 
     fun publishPrompt(prompt: ActivePrompt): Boolean = synchronized(lock) {
         if (closed) {
@@ -152,6 +159,14 @@ internal class DoorAgySessionState(
             if (markDead) unusable = true
         }
         if (mailbox != null) bridge.endPrompt(mailbox, reason)
+    }
+
+    /** Acknowledged cancellation retains only the prefix the next request can prove it shares. */
+    fun cancelled(ask: DoorAgyAsk, answer: String) {
+        synchronized(lock) {
+            activePrompt = null
+            heard = if (answer.isEmpty()) ask.transcript.said else ask.transcript.said + digests.answer(answer)
+        }
     }
 
     /** Records how the turn [ask] on [prompt] came out, having said [answer]. */
@@ -180,7 +195,7 @@ internal class DoorAgySessionState(
             return DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
         }
         synchronized(lock) {
-            if (activePrompt === prompt) activePrompt = null
+            if (activePrompt?.mailbox === prompt.mailbox) activePrompt = null
             if (!closed) heard = ask.transcript.said + digests.answer(answer)
         }
         bridge.endPrompt(prompt.mailbox, "prompt completed")

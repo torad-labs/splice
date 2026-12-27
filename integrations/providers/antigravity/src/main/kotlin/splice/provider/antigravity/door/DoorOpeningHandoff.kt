@@ -48,6 +48,8 @@ internal class DoorOpeningHandoff(private val budget: AgyPromptBudget = AgyPromp
         return best
     }
 
+    fun history(earlier: List<String>): String? = combine(null, earlier)
+
     private fun combine(system: String?, history: List<String>): String? {
         val said = history.takeIf { it.isNotEmpty() }?.joinToString("\n\n", prefix = HISTORY_PREFIX)
         return listOfNotNull(system, said).takeIf { it.isNotEmpty() }?.joinToString("\n\n")

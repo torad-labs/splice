@@ -9,6 +9,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.JsonScalars
+import splice.core.util.JsonWire
 import splice.provider.antigravity.AgyPromptBudget
 import java.util.UUID
 
@@ -61,6 +62,7 @@ internal object DoorAgyRequestParser {
                     compaction = turn.compaction,
                 ),
                 systemOnlyPrefix = handoff.systemPrefix(systemPrompt),
+                fullHistory = handoff.history(earlier),
                 said = listOf(digests.of(listOf(systemPrompt.orEmpty()))) + messages.map(digests::message),
             ),
             conversationKey = conversationKey,
@@ -187,7 +189,7 @@ internal object DoorAgyRequestParser {
             BLOCK_TOOL_USE -> formatToolUse(block)
             BLOCK_TOOL_RESULT -> {
                 val text = toolResults.text(block[ASK_CONTENT])
-                text.takeIf { it.isNotEmpty() }?.let { "[Tool result: ${budget.sliceChars(it, MAX_RESULT_CHARS)}]" }
+                text.takeIf { it.isNotEmpty() }?.let { "[Tool result: $it]" }
             }
             BLOCK_IMAGE -> "[image]"
             BLOCK_DOCUMENT -> formatHistoricalDocument(block)
@@ -197,7 +199,8 @@ internal object DoorAgyRequestParser {
 
     private fun formatToolUse(block: JsonObject): String? {
         val name = JsonScalars.str(block, ASK_NAME)?.takeIf { it.isNotEmpty() } ?: return null
-        return budget.toolCallLine(name, block["input"] as? JsonObject)
+        val input = (block["input"] as? JsonObject)?.let(JsonWire::string) ?: "{}"
+        return "[Tool $name: $input]"
     }
 
     private fun formatHistoricalDocument(block: JsonObject): String {
@@ -206,7 +209,7 @@ internal object DoorAgyRequestParser {
         if (JsonScalars.str(source, ASK_TYPE) == ASK_TEXT) {
             val data = JsonScalars.str(source, "data")?.trim().orEmpty()
             val prefix = title?.let { "Document $it: " } ?: "Document: "
-            return if (data.isEmpty()) "[$prefix(empty)]" else "[$prefix${budget.sliceChars(data, MAX_RESULT_CHARS)}]"
+            return if (data.isEmpty()) "[$prefix(empty)]" else "[$prefix$data]"
         }
         return title?.let { "[document: $it]" } ?: "[document]"
     }
@@ -233,9 +236,6 @@ private const val BLOCK_TOOL_USE = "tool_use"
 private const val BLOCK_TOOL_RESULT = "tool_result"
 private const val BLOCK_IMAGE = "image"
 private const val BLOCK_DOCUMENT = "document"
-
-// why: caps replayed historical tool_result snippets when re-seeding a fresh agy session after eviction.
-private const val MAX_RESULT_CHARS = 2_000
 
 // why: Anthropic thinking budget_tokens thresholds mapping Desktop's thinking picker to agy effort levels.
 private const val LOW_BUDGET_MAX = 4_096L

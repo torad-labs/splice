@@ -3,6 +3,8 @@ package splice.provider.antigravity.door
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -100,7 +102,11 @@ internal class PromptDriver(
             sink.onToolUse(call.id, call.name, JsonWire.string(call.input))
             return true
         }
-        val answer = handler.answer(call.input)
+        localAnswer(handler, call)?.let { deliverLocal(call, it) }
+        return false
+    }
+
+    private suspend fun deliverLocal(call: BridgedToolCall, answer: DoorToolAnswer) {
         val result = BridgedToolResult(call.id, listOf(DoorToolRpc.text(answer.text)), answer.error)
         journal.finish(listOf(result))
         val status = if (answer.error) "reported an error" else "finished"
@@ -108,8 +114,20 @@ internal class PromptDriver(
         said.append(receipt)
         sink.onText(receipt)
         bridge.supplyResults(mailbox, listOf(result))
-        return false
     }
+
+    /** An interrupted local call retains its pending receipt. Only a recorded outcome permits reuse. */
+    private suspend fun localAnswer(handler: DoorToolHandler, call: BridgedToolCall): DoorToolAnswer? =
+        coroutineScope {
+            val work = async { handler.answer(call.input) }
+            select {
+                work.onAwait { it }
+                steer.onAwait {
+                    work.cancel()
+                    null
+                }
+            }
+        }
 
     private suspend fun pauseForTools(): DoorAgyTurnResult {
         var next = receiveNextToolCall()

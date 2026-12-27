@@ -93,13 +93,13 @@ function append(path: string, visit: (line: string) => void, baseline = false) {
   if (offsets.size > 2048) offsets.delete(offsets.keys().next().value!);
 }
 
-function logFile(name: string, store: Measures) {
+function logFile(name: string, store: Measures, baseline = false) {
   if (!logPattern.test(name)) return;
   const transport = name.startsWith("cli-") ? "cli" : "acp";
   // ACP names contain the start time and PID. CLI names establish log continuity only.
   const owner = fingerprint(name);
   append(join(logs, name), line => {
-    store.connection(line);
+    if (!baseline) store.connection(line);
     if (!line.includes("streamGenerateContent")) return;
     const id = /ResponseID: (\S+)/.exec(line)?.[1];
     if (!id) return;
@@ -160,7 +160,7 @@ function run() {
     for (const file of readdirSync(traces).filter(f => perfPattern.test(f))) append(join(traces, file), () => {}, true);
   }
   if (existsSync(logs)) {
-    for (const name of recent(logs, logPattern, 3600)) append(join(logs, name), () => {}, true);
+    for (const name of recent(logs, logPattern, 3600)) logFile(name, store, true);
   }
   for (const file of recent(conversations, filePattern, 3600)) schedule(file);
   store.event("start");
@@ -226,7 +226,7 @@ function run() {
       if (!["127.0.0.1:9726", "localhost:9726"].includes(request.headers.get("host") ?? "") ||
           request.method !== "GET") return new Response(null, { status: 403 });
       if (url.pathname === "/metrics") return new Response(store.metrics(), { headers: { "Content-Type": "text/plain; version=0.0.4" } });
-      if (url.pathname === "/") return new Response(page(store.report(), store.spliceTotal()), { headers: { "Content-Type": "text/html; charset=utf-8",
+      if (url.pathname === "/") return new Response(page(store.report(), store.spliceTotal(), store.disconnects()), { headers: { "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" } });
       return new Response(null, { status: 404 });
     },

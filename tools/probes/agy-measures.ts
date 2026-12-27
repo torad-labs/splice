@@ -174,6 +174,16 @@ export class Measures {
     return lines.join("\n") + "\n";
   }
 
+  disconnects() {
+    const counts = { exa: 0, brain: 0 };
+    for (const [key, count] of this.totals) {
+      if (!key.startsWith("agy_mcp_disconnects_total{")) continue;
+      if (key.includes('server="exa"')) counts.exa += count;
+      if (key.includes('server="eli-brain"')) counts.brain += count;
+    }
+    return counts;
+  }
+
   spliceTotal() {
     let count = 0;
     for (const [key, value] of this.totals) if (key.startsWith("splice_observer_turns_total{")) count += value;

@@ -30,6 +30,7 @@ import splice.core.terminal.TerminalOutput
 import splice.modes.api.ModeCatalogReader
 import splice.modeshost.DaemonModes
 import splice.modeshost.ModeMcp
+import splice.setup.DaemonRecovery
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
@@ -50,6 +51,7 @@ class FeedCommandTest {
     private lateinit var modes: DaemonModes
     private lateinit var control: ControlServer
     private var standIn: HttpServer? = null
+    private var recovery: DaemonRecovery? = null
 
     private fun statePaths(): StatePaths = StatePaths(baseOverride = tmp.resolve("state"))
 
@@ -95,6 +97,7 @@ class FeedCommandTest {
             TerminalOutput { said.add(it) },
             TerminalOutput { failed.add(it) },
             stdin,
+            recovery,
         ).run(name, follow, { variable -> env[variable] })
     }
 
@@ -273,15 +276,15 @@ class FeedCommandTest {
         assertFalse(feed("training", "1\n2\n3\n", port = closedPort(), follow = true))
 
         assertEquals(1, failed.size, "$failed")
-        assertTrue("line 1" in failed.single() && "not running" in failed.single(), "$failed")
-        assertTrue("nothing was written" in failed.single(), "$failed")
+        assertTrue("line 1" in failed.single() && "No connection" in failed.single(), "$failed")
+        assertTrue("No feed value was sent" in failed.single(), "$failed")
     }
 
     @Test
     fun `with no daemon listening it says so, that nothing was written, and fails`() {
         assertFalse(feed("training", "1", port = closedPort()))
 
-        assertTrue("not running" in failed.single() && "nothing was written" in failed.single(), "$failed")
+        assertTrue("No connection" in failed.single() && "No feed value was sent" in failed.single(), "$failed")
     }
 
     @Test
@@ -313,7 +316,7 @@ class FeedCommandTest {
     }
 
     @Test
-    fun `a daemon from before feeds is said to be older, and nothing was written`() {
+    fun `an unverified listener with no feed route is not restarted`() {
         val older = standIn { exchange ->
             check(exchange.requestBody.readBytes().isNotEmpty())
             exchange.sendResponseHeaders(404, -1L)
@@ -322,7 +325,32 @@ class FeedCommandTest {
 
         assertFalse(feed("training", "1", port = older))
 
-        assertTrue("older than this splice" in failed.single() && "nothing was written" in failed.single(), "$failed")
+        assertTrue("no feed endpoint" in failed.single() && "not written" in failed.single(), "$failed")
+    }
+
+    @Test
+    fun `a feed keeps its value while the local daemon starts`() {
+        val port = closedPort()
+        val expected = key()
+        recovery = DaemonRecovery(
+            daemon = { requested ->
+                val server = HttpServer.create(InetSocketAddress("127.0.0.1", requested), 0)
+                server.createContext("/api/visual/feeds/training") { exchange ->
+                    check(exchange.requestHeaders.getFirst("Authorization") == "Bearer $expected")
+                    val bytes = exchange.requestBody.readBytes().decodeToString()
+                    val answer = """{"said":"stored ${bytes.toInt() + 1}"}""".toByteArray()
+                    exchange.sendResponseHeaders(200, answer.size.toLong())
+                    exchange.responseBody.use { it.write(answer) }
+                    exchange.close()
+                }
+                standIn = server
+                server.start()
+                true
+            },
+            restart = { error("an offline daemon needs a cold start") },
+        )
+        assertTrue(feed("training", "41", port = port))
+        assertEquals("stored 42", said.single())
     }
 
     private fun standIn(answer: (HttpExchange) -> Unit): Int {

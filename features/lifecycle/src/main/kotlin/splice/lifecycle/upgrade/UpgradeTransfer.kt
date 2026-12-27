@@ -117,7 +117,6 @@ internal class HttpTransfer(
     private val stallS = pacing.stallSeconds
     private var total: Long? = null
     private var validator: String? = null
-    private var answered = false
 
     /** The furthest into the file any leg has ended. */
     private var furthest = 0L
@@ -160,7 +159,6 @@ internal class HttpTransfer(
         watch.hold { pending.cancel(true) }
         val sent = pending.handle { reply, failure -> Sent(reply, failure) }.join()
         val reply = sent.reply ?: return unanswered(sent.failure, watch)
-        answered = true
         return reply.body().use { body ->
             watch.hold(body)
             answer(reply, body, resuming, watch)
@@ -176,14 +174,10 @@ internal class HttpTransfer(
         return request.build()
     }
 
-    /** No answer: on the first request that is the fetch's failure, as before; on a resume it is one more broken leg. */
+    /** An unanswered GET is safe to repeat, even before the first byte. Keep the same no-progress bound. */
     private fun unanswered(failure: Throwable?, watch: StallWatch): Leg {
         val cause = (failure as? CompletionException)?.cause ?: failure
         val why = if (watch.stalled) "no answer for ${stallS}s" else words.transport(cause)
-        if (!answered) {
-            val retry = if (watch.stalled) "; check the connection, then try again" else ""
-            throw UpgradeFetchFailed("$why$retry")
-        }
         return Leg.Broke("the download stalled ($why)")
     }
 

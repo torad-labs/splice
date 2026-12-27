@@ -19,13 +19,36 @@ public sealed class DesktopPeerOutcome {
     /** Replayed into Desktop and forwarded to agy's `session/prompt`. */
     public data object Delivered : DesktopPeerOutcome()
 
+    /** The wrapper now holds the original frame for the successor's own peer inbox. */
+    public data object Transferred : DesktopPeerOutcome()
+
     /** Not delivered to agy, with the reason reported in the `dropped` receipt. */
     public data class Dropped(public val detail: String) : DesktopPeerOutcome()
 }
 
+/** Persists a still-unclaimed envelope before the old owner exits. */
+public fun interface PeerHandoff {
+    public fun record(): Boolean
+}
+
 /** One inbound peer message for DesktopSession to replay and forward to agy. [outcome] is settled once: by the session
  *  that took it, or by the inbox when the session ended without taking it. */
-public class DesktopPeerMessage(public val content: String) {
+public class DesktopPeerMessage(
+    public val content: String,
+    private val transfer: PeerHandoff? = null,
+) {
+    /** Only the consumer of an unclaimed message can transfer it. */
+    @Synchronized
+    public fun handOver() {
+        if (outcome.isCompleted) return
+        val result = if (transfer?.record() == true) {
+            DesktopPeerOutcome.Transferred
+        } else {
+            DesktopPeerOutcome.Dropped("the peer inbox ended without a successor to take the waiting message")
+        }
+        outcome.complete(result)
+    }
+
     public val outcome: CompletableDeferred<DesktopPeerOutcome> = CompletableDeferred()
 
     /** Builds the Desktop stream-json `user` frame for this peer message under [uuid] and [body]. */
@@ -55,6 +78,14 @@ public interface DesktopPeerInbox : AutoCloseable {
     /** The peer messages the session has not taken yet, in the order they came. One stays here while the session
      *  answers. */
     public val incoming: ReceiveChannel<DesktopPeerMessage>
+
+    /** Stop taking messages for the departing owner. */
+    public fun handOver() {
+        while (true) {
+            val message = incoming.tryReceive().getOrNull() ?: break
+            message.handOver()
+        }
+    }
 }
 
 /** Opens a [DesktopPeerInbox] for one Desktop Antigravity session once its session id and config folder are known. */

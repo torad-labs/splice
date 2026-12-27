@@ -343,9 +343,14 @@ internal abstract class SessionRelaunchRig {
             }
         }
 
-        override fun press(pane: SessionPane, key: SessionKey) = Unit
+        val keys = mutableListOf<SessionKey>()
+        var screenText: String = ""
 
-        override fun screen(pane: SessionPane): String = ""
+        override fun press(pane: SessionPane, key: SessionKey) {
+            keys += key
+        }
+
+        override fun screen(pane: SessionPane): String = screenText
 
         override fun close(pane: SessionPane) {
             running.remove(pane.id)

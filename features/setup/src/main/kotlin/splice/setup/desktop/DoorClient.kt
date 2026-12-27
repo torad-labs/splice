@@ -14,14 +14,14 @@ import splice.daemonclient.ControlReply
 import splice.daemonclient.LocalDaemon
 import splice.daemonclient.MgmtKeyRead
 import splice.daemonclient.PostReading
-import splice.setup.DaemonUp
+import splice.setup.DaemonRecovery
 
 internal class DoorClient(
     /** The command's name after `splice`, and the path its routes answer under `/api/`. */
     private val area: String,
     env: EnvReader,
     private val err: TerminalOutput,
-    private val daemon: DaemonUp,
+    private val daemon: DaemonRecovery,
 ) {
     private val json = SpliceJson.ignoreUnknown
     private val opening = DoorOpening()
@@ -31,17 +31,32 @@ internal class DoorClient(
     fun read(path: String = ""): ControlReply? {
         val (port, key) = reached() ?: return null
         val at = if (path.isEmpty()) "" else "/$path"
-        val reply = opening.reply { ControlPlaneClient.send(api(port, at), "GET", key, STATE_MS) }
-            ?: return null.also { refused("the daemon didn't answer") }
+        val reply = fetchState(port, key, at) ?: return null.also { refused("the daemon didn't answer") }
         return reply.takeIf { it.status == HttpStatus.OK } ?: null.also { refused(why(reply)) }
+    }
+
+    private fun fetchState(port: Int, key: String, at: String): ControlReply? {
+        fun fetch(bearer: String) = opening.reply { ControlPlaneClient.send(api(port, at), "GET", bearer, STATE_MS) }
+        val first = fetch(key) ?: return null
+        if (local.controlPort() != port || !daemon.refresh(port, first)) return first
+        return local.key()?.takeIf { local.controlPort() == port }?.let(::fetch)
     }
 
     /** The daemon's 200 answer to one act, `POST /api/<area>/<verb>` with [body], or null once what went wrong is
      *  said. */
     fun posted(verb: String, body: String): ControlReply? {
-        val (port, key) = reached() ?: return null
-        val reply = opening.reply { answered(ControlPlaneClient.post(api(port, "/$verb"), key, body, ACT_MS)) }
-            ?: return null
+        val (port, _) = reached() ?: return null
+        val reply = opening.reply {
+            val reading = daemon.write(local, port) { key ->
+                ControlPlaneClient.post(api(port, "/$verb"), key, body, ACT_MS)
+            }
+            if (reading == null) {
+                refused("the management key is unavailable")
+                null
+            } else {
+                answered(reading)
+            }
+        } ?: return null
         return reply.takeIf { it.status == HttpStatus.OK } ?: null.also { refused(why(reply)) }
     }
 
@@ -82,7 +97,7 @@ internal class DoorClient(
 private const val NOT_CONNECTED = "the daemon didn't answer; nothing was changed"
 private const val CUT = "the connection dropped before the daemon answered; run"
 private const val DAEMON_TOO_OLD =
-    "the daemon that is running is older than this splice; run `splice restart`, then try again"
+    "This daemon has no matching door route. Check the installation with `splice status`."
 
 // why: reading the door's state reads each head's login; a busy daemon still answers well inside this
 private const val STATE_MS = 15_000

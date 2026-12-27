@@ -207,21 +207,11 @@ internal class DesktopSession(
     override fun cancelOrSwitch(switchOut: Boolean) {
         if (switchOut) {
             switchingOut = true
-            turnAwayWaiting()
+            state.parts?.peerInbox?.handOver()
         }
         if (state.prompts.isNotEmpty()) {
             state.session?.cancel()
             state.questions?.dropped(state.session)
-        }
-    }
-
-    /** Tells each peer message still waiting that it goes nowhere: the next model runs in another process, which this
-     *  one cannot hand a message to. */
-    private fun turnAwayWaiting() {
-        val waiting = state.parts?.peerInbox?.incoming ?: return
-        while (true) {
-            val message = waiting.tryReceive().getOrNull() ?: return
-            message.outcome.complete(lost(SWITCHED_MODEL))
         }
     }
 
@@ -411,4 +401,3 @@ private const val STOP_CANCELLED = "cancelled"
 private const val STOP_MAX_TURN_REQUESTS = "max_turn_requests"
 private const val AGY_ENDED = "agy has ended"
 private const val PEER_SESSION_ENDED = "the session ended while it took this message"
-private const val SWITCHED_MODEL = "the session moved to another model before it took this message; send it again"

@@ -25,6 +25,8 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
@@ -32,6 +34,7 @@ import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.desktop.acp.DesktopPeerSocketConfig
 import splice.desktop.acp.DesktopPeerSocketFactory
+import splice.desktop.acp.PeerTransfer
 import splice.provider.antigravity.DesktopAcp
 import splice.provider.antigravity.peer.DesktopPeerWiring
 import splice.sessions.note.PeerNoteSocket
@@ -191,9 +194,13 @@ class DesktopPeerInboxTest {
         }
     }
 
-    @Test
-    fun `a message sent while agy answers is held, and its sender told when the session ends without taking it`() {
-        val env = sessionLayout("busy")
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `a busy session transfers held messages on switch and reports a drop on ordinary exit`(switch: Boolean) {
+        val layout = sessionLayout("busy")
+        val extra = mutableMapOf<String, String>()
+        PeerTransfer(layout.sessionsDir).configure(extra, switch)
+        val env = layout.copy(env = EnvReader { extra[it] ?: layout.env(it) })
         val sender = bindSender(env, 999007L, "peer-busy-test-token")
         val working = """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-peer-1","update":""" +
             """{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Working"}}}}"""
@@ -217,6 +224,29 @@ class DesktopPeerInboxTest {
                 val sent = outbox.send(target, "wait for me", from, "msg-busy-1")
                 assertEquals(SendOutcome.Submitted("msg-busy-1"), sent)
                 assertEquals(DeliveryStatus.HELD, held.await().status)
+                if (switch) {
+                    val second = scope.async(Dispatchers.IO) { readOneReceipt(sender.channel) }
+                    assertEquals(
+                        SendOutcome.Submitted("msg-busy-2"),
+                        outbox.send(target, "second", from, "msg-busy-2"),
+                    )
+                    assertEquals(DeliveryStatus.HELD, second.await().status)
+                    send(
+                        """{"type":"control_request","request_id":"sm-1","request":""" +
+                            """{"subtype":"set_model","model":"claude-opus-5-5"}}""",
+                    )
+                }
+            }
+            if (switch) {
+                val file = Files.list(env.sessionsDir).use { paths ->
+                    paths.filter { it.toString().endsWith(".pending") }.toList().single()
+                }
+                assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)))
+                val saved = Files.readAllLines(file).map { PeerWire.decode(it) as InboundFrame.Message }
+                assertEquals(listOf("msg-busy-1", "msg-busy-2"), saved.map { it.msgId })
+                assertEquals(listOf("wait for me", "second"), saved.map { it.text })
+                assertTrue(saved.all { it.claimedAddress == "uds:${sender.socket}" && it.claimedName == "walk-a" })
+                return
             }
             // The session has ended: its last receipt went out before it did, and waits on the sender's socket.
             val end = readOneReceipt(sender.channel)

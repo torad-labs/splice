@@ -1142,6 +1142,8 @@ context_window = 1000000
 #   APPDATA                 Windows roaming config root read when locating Claude Desktop's MCP config file
 #   XDG_DATA_HOME           where `splice install --all` lays splice's systemd user units, in systemd/user
 #                           beneath it; unset is ~/.local/share
+#   SPLICE_ACP_PEER_TRANSFER  internal per-process ID set by the Desktop launcher for pending
+#                           peer messages during provider changes. Leave unset in your shell.
 #   SPLICE_PEER_KEY_FILE    the peer key file `splice peer send|inbox|status` presents, in place of
 #                           <settings dir>/peers/<--as>/peer.key; a path, never the key itself, so the
 #                           key stays out of argv and the environment's own dumps

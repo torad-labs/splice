@@ -35,6 +35,9 @@ import splice.storage.config.ConfigService
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessWaiter
 
+private const val KEPT_EDGES_PATH = "/api/kept/edges"
+private const val KEPT_LABELS_PATH = "/api/kept/labels"
+
 /** Every route here is registered only when a session registry is wired, as /api/sessions always was. The team and
  *  project routes over the same registry are [TeamsMount] and [ProjectsMount]. */
 internal class SessionsMount(
@@ -48,6 +51,7 @@ internal class SessionsMount(
     launch: LaunchService?,
 ) {
     private val fileIo = ProcessDispatchers().io()
+    private val changes = RetainedChanges(fileIo)
     private val historyRoutes = sessions?.let { registry ->
         val routes = checkNotNull(wiring.routes)
         SessionHistoryRoute(
@@ -113,17 +117,25 @@ internal class SessionsMount(
                 }
             }
         }
-        route.get("/api/kept/edges") {
-            guard.guarded(call) { withContext(fileIo) { routes.edgeRoutes.kept(KeptActivity.EDGES) }.send(call) }
+        route.get(KEPT_EDGES_PATH) {
+            guard.guarded(call) {
+                changes.read(call, KEPT_EDGES_PATH) { routes.edgeRoutes.kept(KeptActivity.EDGES) }
+            }
         }
-        route.delete("/api/kept/edges") {
-            guard.guarded(call) { withContext(fileIo) { routes.edgeRoutes.deleteKept(KeptActivity.EDGES) }.send(call) }
+        route.delete(KEPT_EDGES_PATH) {
+            guard.guarded(call) {
+                changes.change(call, KEPT_EDGES_PATH) { routes.edgeRoutes.deleteKept(KeptActivity.EDGES) }
+            }
         }
-        route.get("/api/kept/labels") {
-            guard.guarded(call) { withContext(fileIo) { routes.edgeRoutes.kept(KeptActivity.LABELS) }.send(call) }
+        route.get(KEPT_LABELS_PATH) {
+            guard.guarded(call) {
+                changes.read(call, KEPT_LABELS_PATH) { routes.edgeRoutes.kept(KeptActivity.LABELS) }
+            }
         }
-        route.delete("/api/kept/labels") {
-            guard.guarded(call) { withContext(fileIo) { routes.edgeRoutes.deleteKept(KeptActivity.LABELS) }.send(call) }
+        route.delete(KEPT_LABELS_PATH) {
+            guard.guarded(call) {
+                changes.change(call, KEPT_LABELS_PATH) { routes.edgeRoutes.deleteKept(KeptActivity.LABELS) }
+            }
         }
         noteRoute?.let { notes ->
             route.post("/api/sessions/{id}/message") {
@@ -196,7 +208,8 @@ internal class SessionsMount(
             // key rotation: the session launched anew on the command and model it runs on, waited on as a move is
             guard.guarded(call) {
                 val session = call.parameters["id"].orEmpty()
-                withContext(fileIo) { continueOn.relaunch(session) }.send(call)
+                val owner = call.request.queryParameters["owner"]
+                withContext(fileIo) { continueOn.relaunch(session, owner) }.send(call)
             }
         }
     }

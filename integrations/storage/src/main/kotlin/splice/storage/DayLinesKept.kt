@@ -26,12 +26,7 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
-
-// why: the longest one wait for a rewrite of every day on disk. The same order as the delete's own
-// wait: a lane busy with a turn's appends is normal, a lane that never answers is not.
-private const val KEEP_WAIT_MS = 120_000L
 
 /** Whether one stored line survives a cut. Asked once per line, in the order the file holds them. */
 public fun interface DayLineKeep {
@@ -56,7 +51,7 @@ public class DayLinesKept(
     /**
      * Drop every line [keep] refuses, from every day on disk, and say what went.
      *
-     * Throws when the lane refuses the work, when it does not answer inside [KEEP_WAIT_MS], or when
+     * Throws when the lane refuses the work or when
      * a day could not be read or replaced: a caller that reports a deletion must not report one
      * that did not happen. Call it from an I/O dispatcher.
      */
@@ -72,9 +67,8 @@ public class DayLinesKept(
             }
         }
         if (!queued) throw IOException("the file lane refused the cut; nothing was removed")
-        if (!ready.await(KEEP_WAIT_MS, TimeUnit.MILLISECONDS)) {
-            throw IOException("the cut is still running; read the store again before retrying")
-        }
+        // The control route bounds each HTTP wait. The original operation follows the lane to completion.
+        ready.await()
         return checkNotNull(result.get()).getOrThrow()
     }
 

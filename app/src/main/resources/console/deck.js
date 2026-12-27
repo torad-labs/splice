@@ -633,6 +633,33 @@ window.Deck = (() => {
   }
 
   const PAGES = DECK_PAGES.map(([file, name]) => ({ file: file + '.html', name }));
-  const api = { PAGES, setTheme, $, $$, h, fmt, count, clock, money, pct, css, rem, px, ago, STATES, stateWord, lastSaid, lamp, ICON, iconBtn, show, hide, glass, layer, openMenu, closeMenu, inspector, setNeed, why, answer, askedOf, askOf, sendAnswer, spark, strip, stripInto, put, roll, meter, choice, notch, saveState, setting, signRows };
+  /** A malformed settings file stays in place unless the user chooses to back it up and apply this exact edit. */
+  async function patchDesktopSetting(path, changes) {
+    const res = await API.patch(path, changes);
+    if (res.status !== 409 || !res.body?.repair) return res;
+    const dialog = h('dialog', 'desktop-repair');
+    const title = 'Back up and replace the unreadable settings file?';
+    dialog.setAttribute('aria-label', title);
+    const actions = h('div', 'desktop-repair-actions');
+    const keep = h('button', 'btn quiet press', 'Keep original');
+    const apply = h('button', 'btn primary press', 'Back up and apply');
+    keep.onclick = () => dialog.close();
+    apply.onclick = () => dialog.close('apply');
+    actions.append(keep, apply);
+    dialog.append(h('strong', '', title), h('p', '', why(res)),
+      h('p', '', 'Only these edits will be applied. Other custom settings will remain in the private backup.'),
+      h('pre', 'ask-cmd', Object.keys(changes).join(', ')), actions);
+    document.body.append(dialog);
+    const off = layer(dialog, () => dialog.close());
+    const closed = new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+    dialog.showModal();
+    await closed;
+    off();
+    dialog.remove();
+    if (dialog.returnValue !== 'apply') return { ...res, body: { error: 'Kept the original file. No changes saved.' } };
+    return API.patch(path + '?repair=' + encodeURIComponent(res.body.repair), changes);
+  }
+
+  const api = { patchDesktopSetting, PAGES, setTheme, $, $$, h, fmt, count, clock, money, pct, css, rem, px, ago, STATES, stateWord, lastSaid, lamp, ICON, iconBtn, show, hide, glass, layer, openMenu, closeMenu, inspector, setNeed, why, answer, askedOf, askOf, sendAnswer, spark, strip, stripInto, put, roll, meter, choice, notch, saveState, setting, signRows };
   return api;
 })();

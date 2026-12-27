@@ -10,9 +10,11 @@ import splice.codemode.bridge.stream.interrupt.CodeModeNativeInterrupts
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.upstream.Waiter
 import splice.upstream.codemode.CodeModeStep
 import splice.upstream.codemode.NATIVE_POST_CALLBACK_MIN_OBSERVE_MS
 import splice.upstream.codemode.NativeCodeModeCell
+import splice.upstream.codemode.ProcessWaiter
 import splice.upstream.failure.CodeModeCapacityException
 import splice.upstream.failure.CodeModeStartException
 import splice.upstream.failure.CodeModeToolException
@@ -25,11 +27,16 @@ internal class ClientScriptDriver(
     private val answers: ClientScriptAnswers,
     private val clock: ElapsedClock,
     private val log: LogSink,
+    private val waiter: Waiter = ProcessWaiter(),
 ) {
     suspend fun next(run: ClientScriptRun, have: List<String>): ClientScriptStep {
         run.done?.let { return ClientScriptStep(done = it) }
         val lost = run.undelivered(have)
         if (lost.isNotEmpty()) return ClientScriptStep(calls = lost)
+        return advanceOrReport(run)
+    }
+
+    private suspend fun advanceOrReport(run: ClientScriptRun): ClientScriptStep {
         return try {
             advance(run)
         } catch (cancelled: CancellationException) {
@@ -37,8 +44,12 @@ internal class ClientScriptDriver(
         } catch (error: CodeModeToolException) {
             answers.say(run, error.diagnostic)
         } catch (error: CodeModeCapacityException) {
-            note(run, "did not start", error)
-            answers.say(run, NO_SLOT)
+            if (run.cell != null) throw error
+            // Admission failed before dispatch. Return a pending step to the same mod. A different
+            // run can now release a slot and Stop stays independent of this reader.
+            run.awaitingSlot = true
+            waiter.wait(ADMISSION_RETRY_MS)
+            ClientScriptStep(done = run.done)
         } catch (error: CodeModeStartException) {
             note(run, "did not start", error)
             answers.say(run, NOT_STARTED)
@@ -78,7 +89,8 @@ internal class ClientScriptDriver(
     suspend fun stop(run: ClientScriptRun): ClientScriptStep {
         run.stopped = true
         val cell = run.cell?.engine
-        if (cell != null && run.done == null) {
+        if (cell == null && run.awaitingSlot) run.done = ""
+        if (cell != null && run.done.isNullOrEmpty()) {
             run.done = ""
             try {
                 cell.terminate()
@@ -93,6 +105,7 @@ internal class ClientScriptDriver(
     /** An operator ends every script of the conversation [owner]: those [reading] observes, whose model reads that
      *  they were terminated, and those nobody reads. One the engine could not end stays, for the next request. */
     suspend fun interrupt(owner: String, reading: List<ClientScriptRun>): List<CodeModeInterruptedCell> {
+        reading.filter { it.awaitingSlot }.forEach { stop(it) }
         val cells = (reading.mapNotNull { it.cell } + engine.unread.of(owner)).mapNotNull { cell ->
             cell.engine?.let { CodeModeHeldNativeCell(it, cell.callId) }
         }
@@ -119,12 +132,17 @@ internal class ClientScriptDriver(
 
     /** The cell this run reads, or null when the run has already ended. */
     private suspend fun start(run: ClientScriptRun): NativeCodeModeCell? {
+        if (run.stopped) {
+            run.done = ""
+            return null
+        }
         run.startedMs = clock()
         val invocation = engine.read(run)
         run.invocation = invocation
         run.observeAgain(run.startedMs)
         val cell = engine.open(run, invocation)
         run.cell = cell
+        run.awaitingSlot = false
         val native = cell?.engine
         when {
             native == null ->
@@ -185,8 +203,8 @@ internal class ClientScriptDriver(
 // why: under the ten minutes Claude Code lets a mod's request take, with room for a loaded machine; the mod asks again.
 private val POLL = 4.minutes
 
-private const val NO_SLOT =
-    "Script failed\nToo many scripts are running, so this one did not start. Run it again when another has finished."
+// Bound retry traffic while the native pool is full without tying up the client's long poll.
+private const val ADMISSION_RETRY_MS = 250L
 private const val NOT_STARTED = "Script failed\nThe script engine could not start, so none of the script ran."
 private const val ENGINE_STOPPED =
     "Script failed\nThe script engine stopped before the script finished. Steps it had already taken stand, values " +

@@ -24,6 +24,9 @@ import splice.mods.install.ModBunRuntime
 import splice.upstream.Waiter
 import java.nio.file.Path
 
+// why: watch a retiring owner without holding the launch lock or polling the process table at full speed.
+private const val OWNER_RECHECK_MS = 1000L
+
 internal class ModSupervisor(
     scope: CoroutineScope,
     prior: Job?,
@@ -167,17 +170,23 @@ internal class ModSupervisor(
                 // Next attempt is paced by the crash policy.
             }
         }.onFailure {
-            val why = (it as? ModStillRunning)?.explanation ?: "could not run Bun: ${SafeFailureText.render(it)}"
-            fail(why)
+            fail("could not run Bun: ${SafeFailureText.render(it)}")
         }
         settled.complete(Unit)
     }
 
     private suspend fun attempt(): Boolean {
         val runtime = runtime() ?: return false
-        setup.records.awaitGone(mod.name, boot.replacing)
         bunPath = runtime.executable
-        val child = setup.launch(boot, runtime, output, intake, shutdown) ?: return false
+        val child = try {
+            setup.launch(boot, runtime, output, intake, shutdown) ?: return false
+        } catch (busy: ModStillRunning) {
+            return followOwner(busy)
+        }
+        return runChild(child)
+    }
+
+    private suspend fun runChild(child: ModProcess): Boolean {
         boot = ModBoot(mod, null)
         if (current.state == ModRuntimeState.RESTARTING) crashes.restarted()
         process = child
@@ -190,6 +199,19 @@ internal class ModSupervisor(
             ModExit.Crashed -> restart(child.exitReason())
             ModExit.Stopped -> false
         }
+    }
+
+    // A saved group is evidence of ownership, never permission to signal it. Every attempt rechecks
+    // the bundle and the current owner under the start lock. Stopping this supervisor cancels the wait.
+    private suspend fun followOwner(busy: ModStillRunning): Boolean {
+        val message = "${busy.explanation}. Waiting to start automatically. Disable this mod to cancel."
+        if (current.why != message) {
+            current = ModRuntime(ModRuntimeState.STARTING, why = message)
+            output.log.write(message)
+        }
+        // A staged folder replacement must stay pending until it can actually take over.
+        if (published) settled.complete(Unit)
+        return pauseBeforeAttempt(OWNER_RECHECK_MS)
     }
 
     @Synchronized
@@ -219,17 +241,19 @@ internal class ModSupervisor(
         current = current.copy(state = ModRuntimeState.RESTARTING, why = message, pid = null)
         output.log.write(message)
         settled.complete(Unit)
-        return coroutineScope {
-            val pause = async { waiter.wait(delayMs) }
-            try {
-                select {
-                    shutdown.onAwait { false }
-                    pause.onAwait { true }
-                }
-            } finally {
-                pause.cancel()
+        return pauseBeforeAttempt(delayMs).also { if (it) rearm() }
+    }
+
+    private suspend fun pauseBeforeAttempt(delayMs: Long): Boolean = coroutineScope {
+        val pause = async { waiter.wait(delayMs) }
+        try {
+            select {
+                shutdown.onAwait { false }
+                pause.onAwait { true }
             }
-        }.also { if (it) rearm() }
+        } finally {
+            pause.cancel()
+        }
     }
 
     private fun fail(why: String, group: Long? = null): Boolean {

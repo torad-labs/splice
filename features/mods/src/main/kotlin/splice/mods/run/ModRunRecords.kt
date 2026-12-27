@@ -27,13 +27,6 @@ internal class ModRunRecords(modsDir: Path, log: LogSink) {
     // Keep both guardians recoverable under the same cross-daemon start lock.
     private fun slots(name: String) = listOf(name, "$name.next")
 
-    suspend fun awaitGone(name: String, replacing: ModIdentity?) {
-        for (slot in slots(name)) {
-            val old = files.read(slot) ?: continue
-            if (old.guardian != replacing || !ModProcessIdentity.matches(old.guardian)) waitFor(old)
-        }
-    }
-
     /** The runs earlier daemons recorded, when read before this one starts a mod. */
     fun recorded(): List<ModRunOwner> = files.names().mapNotNull(files::read)
 
@@ -80,7 +73,7 @@ internal class ModRunRecords(modsDir: Path, log: LogSink) {
 }
 
 internal class ModStillRunning(pid: Long) : IOException() {
-    val explanation = "an earlier copy of this mod is still running (PID $pid); stop it before enabling this mod"
+    val explanation = "an earlier copy of this mod still owns the run (PID $pid)"
 }
 
 internal class ModRunAdmission(

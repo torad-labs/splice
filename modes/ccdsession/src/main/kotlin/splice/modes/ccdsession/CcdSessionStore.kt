@@ -44,12 +44,9 @@ internal class CcdSessionStore(
         val bucket = load(store, sessionId)
         val activeIdx = bucket.active.indexOfFirst { it.taskId == taskId }
         if (activeIdx >= 0) {
-            val found = bucket.active[activeIdx]
-            if (found.state == TaskState.IN_FLIGHT) return DismissOutcome.InFlight
-            bucket.active.removeAt(activeIdx)
-            queue.recordResolved(bucket, found.copy(state = TaskState.DISMISSED))
+            val updated = queue.resolveActive(bucket, activeIdx, "withdraw", null)
             save(store, sessionId, bucket, index)
-            return DismissOutcome.Withdrawn
+            return if (updated?.claim != null) DismissOutcome.InFlight else DismissOutcome.Withdrawn
         }
         queue.priorDismissOutcome(bucket, taskId)
     }
@@ -101,7 +98,8 @@ internal class CcdSessionStore(
         synchronized(lock) {
             val index = codec.decodeIndex(store.read(INDEX_KEY))
             val sessionId = index.taskToSession[taskId] ?: return ResolveOutcome.NotFound
-            val bucket = load(store, sessionId)
+            // A late confirmation of actual delivery wins over a pending dismissal.
+            val bucket = codec.decodeBucket(store.read(sessionId))
             val activeIdx = bucket.active.indexOfFirst { it.taskId == taskId }
             if (activeIdx < 0) return ResolveOutcome.NotFound
             val updated = queue.resolveActive(bucket, activeIdx, outcome, startedSessionId)

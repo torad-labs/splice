@@ -61,10 +61,10 @@ window.DESKTOP_HARNESSES = (() => {
     saving = true;
     ++generation;
     let res;
-    try { res = await API.patch('/api/desktop/harnesses', changes); } finally { saving = false; ++generation; }
+    try { res = await Deck.patchDesktopSetting('/api/desktop/harnesses', changes); } finally { saving = false; ++generation; }
     if (!res.ok || !res.body || !Array.isArray(res.body.families)) {
       const per = res.body && res.body.families && typeof res.body.families === 'object' && !Array.isArray(res.body.families) ? res.body.families : {};
-      const said = why(res);
+      const said = why(res) + (res.body?.backup ? ' Backup saved at ' + res.body.backup : '');
       Object.keys(changes).forEach(k => errors.set(k, per[k] || said));
       return { state: 'refused', why: Object.keys(changes).map(k => errors.get(k)).find(Boolean) || said };
     }
@@ -97,6 +97,7 @@ window.DESKTOP_HARNESSES = (() => {
       sv.set('idle', ''); body.append(r); return;
     }
     if (H.data.restart_required) body.append(note('dp-need', 'var(--ormolu)', 'Restart splice to apply', 'The daemon asks agy for Antigravity\'s models only when it starts; then reopen Claude Desktop'));
+    if (H.data.backup) body.append(note('dp-need', 'var(--verdigris)', 'Original backed up', H.data.backup));
     if (H.data.overrides_error) body.append(note('dp-bad', 'var(--vermilion)', 'Harness file not used', H.data.overrides_error));
     if ((H.data.ignored || []).length) body.append(note('dp-bad', 'var(--ink-faint)', 'Ignored in the harness file', H.data.ignored.join(', ')));
     H.data.families.forEach(f => body.append(row(f, kit)));

@@ -22,6 +22,7 @@ private const val F_STATE = "state"
 private const val F_CREATED_AT = "created_at"
 private const val F_STARTED_SESSION_ID = "started_session_id"
 private const val F_CLAIMED_BY = "claimed_by"
+private const val F_DISMISS_ON_RELEASE = "dismiss_on_release"
 private const val F_CLAIMED_AT = "claimed_at"
 private const val F_SUMMARY = "summary"
 
@@ -36,6 +37,7 @@ internal class CcdSessionCodec {
         put(F_PROMPT, task.content.prompt)
         put(F_CWD, task.content.cwd?.let(::JsonPrimitive) ?: JsonNull)
         put(F_STATE, task.state.wire)
+        if (task.claim?.dismissOnRelease == true) put(F_DISMISS_ON_RELEASE, true)
         put(F_CREATED_AT, task.createdAt)
         put(F_STARTED_SESSION_ID, task.startedSessionId?.let(::JsonPrimitive) ?: JsonNull)
     }
@@ -97,6 +99,7 @@ internal class CcdSessionCodec {
         task.claim?.let {
             put(F_CLAIMED_BY, it.surface)
             put(F_CLAIMED_AT, it.at.toString())
+            if (it.dismissOnRelease) put(F_DISMISS_ON_RELEASE, true)
         }
     }
 
@@ -124,7 +127,11 @@ internal class CcdSessionCodec {
 
     /** A claim an earlier build kept without its time counts from the epoch, so its task is offered again. */
     private fun decodeClaim(obj: JsonObject): TaskClaim? = JsonScalars.str(obj, F_CLAIMED_BY)?.let { surface ->
-        TaskClaim(surface, JsonScalars.str(obj, F_CLAIMED_AT)?.let(Instant::parse) ?: Instant.EPOCH)
+        TaskClaim(
+            surface,
+            JsonScalars.str(obj, F_CLAIMED_AT)?.let(Instant::parse) ?: Instant.EPOCH,
+            dismissOnRelease = obj[F_DISMISS_ON_RELEASE] == JsonPrimitive(true),
+        )
     }
 
     private fun decodeChapters(array: JsonArray?): List<ChapterMark> = array.orEmpty().mapNotNull { elem ->

@@ -59,7 +59,7 @@ internal data class SuggestedTask(
 )
 
 /** Who holds an in-flight task ([surface]: console, phone) and since when. */
-internal data class TaskClaim(val surface: String, val at: Instant)
+internal data class TaskClaim(val surface: String, val at: Instant, val dismissOnRelease: Boolean = false)
 
 internal data class ChapterMark(
     val sessionId: String,

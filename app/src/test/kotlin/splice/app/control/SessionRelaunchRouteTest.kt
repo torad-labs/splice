@@ -148,6 +148,10 @@ internal class SessionRelaunchRouteTest : SessionRelaunchRig() {
             val reply = daemon.relaunch(REVIEW)
 
             assertEquals(HttpStatusCode.Conflict, reply.first, reply.second)
+            assertTrue(""""when_idle":true""" in reply.second, reply.second)
+            val stale = daemon.move(REVIEW, """{"head":"claude","model":"other","owner":"replaced"}""")
+            assertEquals(HttpStatusCode.Conflict, stale.first, stale.second)
+            assertTrue(""""pane_taken"""" in stale.second, stale.second)
             assertTrue(terminal.sent.isEmpty() && terminal.held.isEmpty(), "nothing typed, no pane kept")
             assertTrue(terminal.restarted.isEmpty() && terminal.opened.isEmpty(), "nothing started")
             assertEquals(review, panes.paneFor(REVIEW), "it stays where it runs")
@@ -184,10 +188,21 @@ internal class SessionRelaunchRouteTest : SessionRelaunchRig() {
 
     // Continue on ends the client with the same /exit, so it leaves such a session where it is too.
     @Test
-    fun `Continue on leaves a session holding a feedback draft that has not been sent where it is`() {
+    fun `Continue on preserves a changed prompt and an unsent feedback draft in the original pane`() {
         val folder = home.resolve(".claude-claudex")
         serve { daemon ->
             val holder = startSeat(folder)
+            terminal.screenText = "────────────── lead ─\n❯ new words\n──────────────\n"
+            val held = daemon.move(
+                SEAT,
+                """{"head":"$HEAD","model":"claude-opus-5","clear":true,"draft":""}""",
+            )
+            assertEquals(HttpStatusCode.Conflict, held.first, held.second)
+            assertEquals("new words", said(held.second, "draft"), held.second)
+            assertTrue(terminal.keys.isEmpty() && terminal.sent.isEmpty())
+            assertEquals(holder, panes.paneFor(SEAT))
+
+            terminal.screenText = ""
             feedbackDraft(folder, SEAT, "queued")
 
             val reply = daemon.move(SEAT, """{"head":"$HEAD","model":"claude-opus-5"}""")

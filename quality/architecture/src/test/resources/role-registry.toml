@@ -152,6 +152,7 @@ reason = """PerfSamplingWork executes one admitted periodic telemetry sample whi
 [[groups]]
 signature = "()->Boolean"
 names = [
+    "PeerHandoff",
     "ClientFrameEmitted",
     "ClientGone",
     "ConfigRepair",
@@ -189,7 +190,7 @@ names = [
     "ProvidersConfiguredProbe",
     "CodeModeServed",
 ]
-reason = """THE CANONICAL GROUP, documented in kt-no-lambda-seam.yml's own header. ClientGone (the \
+reason = """PeerHandoff records an unclaimed message for the successor. Testing readiness in its place would lose the message or duplicate a write. THE CANONICAL GROUP, documented in kt-no-lambda-seam.yml's own header. ClientGone (the \
 client hung up, so abandon the turn) and ClientFrameEmitted (the client already saw output, so a \
 retry would duplicate it) are read a few lines apart on the same retry path and drive OPPOSITE \
 decisions; swapping them compiled before HD-22 and produced either an abandoned healthy turn or \
@@ -623,9 +624,10 @@ names = [
     "NativeCodexMcpBlockingOperation",
     "NativeTraceHandoff",
     "ModeWork",
+    "ReleaseMutation",
     "WrapAction",
 ]
-reason = """WrapAction changes the wrapped command and its state while excluding both installer and guard. Running it under StoreEdit would lock only keys.toml, leaving the guard free to replace the command mid-change. \
+reason = """ReleaseMutation serializes a release or its companion installer across processes at the same destination. WrapAction changes the wrapped command and its state while excluding both installer and guard. Running it under StoreEdit would lock only keys.toml, leaving the guard free to replace the command mid-change. \
 ModeWork (app/modes, Nov 19, 2026) is one piece of a mode's own code, its handler answering a call or a route, run so that an exception it throws is said as "mode <name> failed: <class>" and never thrown through the daemon; it holds no lock and owns no resource, so wired where a fenced body belongs it would run that body outside its fence, and a fenced body in its place would let a mode's exception escape. RawBlock is "the work done while the terminal is in raw mode — run exactly once, raw or not"; it is the BODY the raw-mode bracket wraps, and the bracket's own ShutdownHookAdd / ShutdownHookRemove pair is what guarantees the restore. StoreEdit is "one read-modify-write of `keys.toml`, performed while the sibling `.lock` is held", and its KDoc is explicit that the type IS the boundary of the lost-update fix rather than a formatting of braces: a `set` that read outside the section and wrote inside it would still lose an update. It is also `private`, because the lock is KeyStore's own and nothing outside that file may claim to run under it. DayDirectoryAction is "one operation under the directory-wide day mutation fence", held before a head's lock through body admission, eviction and index publication. Confusing it with a store edit would allow cross-head eviction between a trace body's append and its metadata publication. The three scoped bodies protect a TTY, one key store and the shared trace directory, respectively. NativeCodexMcpBlockingOperation wraps a Codex RPC process-stream read or write dispatched to the RPC I/O worker; its role is transport I/O, not a shared-file mutation fence. HubLifecycleAction runs one holder start or cleanup action while that socket's lifecycle lock is held; its scope is one generation-specific holder, not a directory-wide trace mutation, key-store edit, TTY bracket or RPC worker. McpResultFileAction runs one retained MCP receipt transaction while its directory-wide JVM mutex and POSIX fcntl lock are both held; the native front shares that lock, so splitting a read and write across actions can lose a conflict tombstone or admit mismatched callback data. It protects the raw-result directory, not the child writer, holder lifecycle, key store, trace store, terminal or RPC worker. McpFenceAction runs one replacement-plan action while the MCP child writer's ownership fence is held; it protects a child handoff, not a holder lifecycle lock, terminal bracket, key-store mutation, trace directory or RPC worker. NativeTraceHandoff is a body whose returned value takes over an open native trace span: the span closes only when the body throws, so the result carries the span on, unlike a bracket's body, which leaves its resource with the bracket. CodeModeConversationBorrower reads or admits work while every model key of one code-mode conversation is pinned in the record cache. The pin starts before restoring cold journals and ends after the lookup or admission, preventing concurrent eviction from losing native-cell ownership; it protects replay residency rather than any file lock, terminal mode or transport lifetime."""
 
 [[groups]]
@@ -1018,3 +1020,13 @@ reason = """DesktopBeside opens a second Claude Desktop with the person's argume
 signature = "(PromptMailbox)->Unit"
 names = ["AbandonedPrompt", "MailboxObserver"]
 reason = """MailboxObserver in DoorAgySession records the newly opened mailbox so a failure in the streaming request can clean it up. AbandonedPrompt in DoorToolBridge signals that the last pending Desktop callback expired and tells the session to retire that mailbox. Calling the expiry handler on open would close a working prompt. Recording the mailbox on expiry would leave later messages queued behind a tool that can no longer return."""
+
+[[groups]]
+signature = "()->JsonReply"
+names = ["RetainedInventory", "RetainedMutation"]
+reason = """RetainedInventory reads the current inventory when no receipt was requested. RetainedMutation runs an approved deletion once. Confusing them could trigger a deletion on a read or report an inventory as a completed change."""
+
+[[groups]]
+signature = "suspend ()->JsonReply"
+names = ["HeldWork", "MoveAttempt"]
+reason = """HeldWork runs only after the terminal has reserved a pane and ends before that pane is released. MoveAttempt owns an entire move, including planning and choosing a pane. Sharing a pane operation as the result of the whole move could report success before the new owner arrives."""

@@ -17,6 +17,7 @@
 // WHAT IS KEPT. A move that came back is handed to [MoveLedger] with what it left, the command and the model it ran on
 // before he pressed, and that moment, so the transcript's mark reads "Continued on [to] · from [from]".
 //
+// The caller can keep an owner and retry when idle, or send stop_turn to interrupt the shown turn.
 // WHAT IS REFUSED. A session waiting on an answer, one running background shells, one holding an unsent feedback
 // draft, one already on that command with no other model picked, one splice cannot reach, one whose prompt holds
 // words, and one already moving (see MovePlanner and HandoverExecutor for their reasons). The route answers:
@@ -38,8 +39,6 @@ import splice.sessions.http.teams.StartCommands
 import splice.sessions.registry.SessionSource
 import java.nio.file.Path
 
-private const val MOVE_IN_FLIGHT = "it is already moving; wait for that move to answer"
-
 public class SessionContinue(
     private val drive: SessionDrive,
     commands: StartCommands,
@@ -55,6 +54,9 @@ public class SessionContinue(
 ) {
     /** Where a move ends: back on the command he picked, or on the one it left. */
     private val arrival = MoveArrival(handover, ledger, registry)
+    private val requests = MoveRequests()
+    private val identity = MoveIdentity()
+    private val lookup = MoveLookup(registry)
     private val planner = MovePlanner(drive, commands, registry, home, ledger, relaunches)
     private val resume = ResumeLauncher(drive, arrival)
     private val executor = HandoverExecutor(drive, handover, resume, registry)
@@ -66,8 +68,8 @@ public class SessionContinue(
         if (obj == null || head == null) {
             return Refusals.reply(HttpStatusCode.BadRequest, "name the command to continue on")
         }
-        val clear = JsonScalars.str(obj, "clear") == "true"
-        return move(session, head, JsonScalars.str(obj, "model")?.takeIf(String::isNotBlank), clear)
+        val wanted = MovePlanner.Wanted.Onto(head, JsonScalars.str(obj, "model")?.takeIf(String::isNotBlank))
+        return moving(session, requests.read(obj, wanted))
     }
 
     /** POST .../relaunch: the running session brought back as it was. It is ended where it runs and started again in
@@ -79,26 +81,36 @@ public class SessionContinue(
      *  running background shells until they end, and one waiting on an answer, holding words he has not sent or
      *  holding a feedback draft the person has not sent is refused as a move is. A draft is what the refusal names
      *  whatever else holds the session. */
-    public suspend fun relaunch(session: String): JsonReply =
-        moving(session, clear = false, MovePlanner.Wanted.Relaunch)
+    public suspend fun relaunch(session: String, owner: String? = null): JsonReply =
+        moving(session, MoveRequest(MovePlanner.Wanted.Relaunch, owner))
 
+    /** Explicit programmatic move, including stopping the current turn. */
     public suspend fun move(session: String, head: String, model: String?, clear: Boolean = false): JsonReply =
-        moving(session, clear, MovePlanner.Wanted.Onto(head, model))
+        moving(session, MoveRequest(MovePlanner.Wanted.Onto(head, model), stop = true, clear = clear))
 
-    /** The move [wanted] asks for, planned once this press holds [session]'s move alone. */
-    private suspend fun moving(session: String, clear: Boolean, wanted: MovePlanner.Wanted): JsonReply {
-        // what the move decides on, counted before anything reads the session: an act landing after it stops the move
-        val ask = MoveAsk(clear, drive.turns.acts(session))
-        // the whole move is this press's alone, from its plan to its last word: a second plans nothing, types nothing
-        if (!ledger.opens(session)) return Refusals.reply(HttpStatusCode.Conflict, MOVE_IN_FLIGHT)
-        return try {
-            when (val planned = planner.plan(session, wanted)) {
-                is MovePlanner.Outcome.Refused -> planned.reply
-                is MovePlanner.Outcome.Go -> executor.execute(planned.move, ask)
+    private suspend fun moving(session: String, request: MoveRequest): JsonReply =
+        requests.once(session, request) {
+            val seen = drive.turns.acts(session)
+            if (!ledger.opens(session)) return@once requests.movingAlready()
+            try {
+                runMove(session, request, seen)
+            } finally {
+                ledger.dropped(session)
             }
-        } finally {
-            // a reply that did not come from the arrival left the grant and the pending mark open; the move closes too
-            ledger.dropped(session)
         }
+
+    private suspend fun runMove(session: String, request: MoveRequest, seen: Long): JsonReply {
+        val before = lookup.live(session)
+        val owner = identity.owner(before?.process)
+        if (request.owner != null && request.owner != owner) return identity.changed()
+        val ask = MoveAsk(request, seen, identity.turnAt(before, seen))
+        val reply = when (val planned = planner.plan(session, request.wanted)) {
+            is MovePlanner.Outcome.Refused -> planned.reply
+            is MovePlanner.Outcome.Go -> {
+                if (identity.owner(planned.move.process) != owner) return identity.changed()
+                executor.execute(planned.move, ask)
+            }
+        }
+        return if (reply.status == HttpStatusCode.OK) reply else requests.choices(reply, owner)
     }
 }

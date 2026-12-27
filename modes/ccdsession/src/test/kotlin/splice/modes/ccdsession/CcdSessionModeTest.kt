@@ -116,7 +116,7 @@ internal class CcdSessionModeTest {
     ) = route.handler.handle(ModeRequest("POST", path, emptyMap(), body, store))
 
     @Test
-    fun `dismiss respects in-flight, release restores pending, and resolve records started session`() {
+    fun `dismiss survives restart and release without cancelling an accepted start`() {
         val store = MemoryStore()
         val mode = CcdSessionMode()
         val taskId = spawn(mode, store, "sess-b", "Add unit tests")
@@ -127,15 +127,19 @@ internal class CcdSessionModeTest {
         val dismissAns = mode.answer(
             ModeCall("dismiss_task", buildJsonObject { put("task_id", taskId) }, session("sess-b"), store),
         ) as ModeAnswer.Text
-        assertTrue("currently being started" in dismissAns.text, dismissAns.text)
+        assertTrue("Dismissal saved" in dismissAns.text, dismissAns.text)
 
+        val other = spawn(mode, store, "sess-b", "Fix the second test")
+        val url = "/api/suggested-tasks/$other"
+        post(claim, "$url/claim", buildJsonObject { put("surface", "console") }, store)
+        post(resolve, "$url/resolve", buildJsonObject { put("outcome", "withdraw") }, store)
         val rel = post(
-            resolve,
-            "/api/suggested-tasks/$taskId/resolve",
+            CcdSessionMode().routes.first { it.path.endsWith("/resolve") },
+            "$url/resolve",
             buildJsonObject { put("outcome", "released") },
             store,
         )
-        assertEquals("pending", JsonScalars.str(rel.body.jsonObject["task"]!!.jsonObject, "state"))
+        assertEquals("dismissed", JsonScalars.str(rel.body.jsonObject["task"]!!.jsonObject, "state"))
 
         val started = post(
             resolve,
@@ -244,6 +248,15 @@ internal class CcdSessionModeTest {
             ModeCall("dismiss_task", buildJsonObject { put("task_id", taskId) }, session("sess-lost"), store),
         ) as ModeAnswer.Text
         assertTrue("Withdrew" in dismissed.text, dismissed.text)
+
+        val other = spawn(mode, store, "sess-lost", "Stale suggestion")
+        post(claim, "/api/suggested-tasks/$other/claim", console, store)
+        mode.answer(
+            ModeCall("dismiss_task", buildJsonObject { put("task_id", other) }, session("sess-lost"), store),
+        )
+        clock.now = clock.now.plusSeconds(CLAIM_LEASE_SECONDS)
+        val tasks = rows(CcdSessionMode(clock), store, "/api/suggested-tasks", "tasks", "sess-lost")
+        assertEquals("dismissed", JsonScalars.str(tasks.single { JsonScalars.str(it, "task_id") == other }, "state"))
     }
 
     @Test

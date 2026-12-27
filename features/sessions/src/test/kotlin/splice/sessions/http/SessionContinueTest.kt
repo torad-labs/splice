@@ -6,8 +6,13 @@
 package splice.sessions.http
 
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -364,7 +369,15 @@ class SessionContinueTest {
         leadWorking()
         terminal.screenText = "────────────── lead ─\n❯ the message it put back\n──────────────\n"
 
-        val reply = move(LEAD, """{"head":"codex"}""")
+        val choice = rig.json(move(LEAD, """{"head":"codex"}""").body)
+        assertEquals("true", choice.getValue("when_idle").jsonPrimitive.content)
+        assertTrue(terminal.pressed.isEmpty() && terminal.sent.isEmpty(), "asking leaves the work alone")
+        val confirmed = buildJsonObject {
+            put("head", "codex")
+            put("owner", choice.getValue("owner"))
+            put("stop_turn", choice.getValue("stop_turn"))
+        }
+        val reply = move(LEAD, confirmed.toString())
 
         assertEquals(HttpStatusCode.Conflict, reply.status)
         val body = rig.json(reply.body)
@@ -380,7 +393,11 @@ class SessionContinueTest {
         leadWorking()
         terminal.screenText = "────────────── lead ─\n❯ the message it put back\n──────────────\n"
 
-        val reply = move(LEAD, """{"head":"codex","clear":true}""")
+        val stale = move(LEAD, """{"head":"codex","clear":true,"draft":"a different draft","stop":true}""")
+        assertEquals(HttpStatusCode.Conflict, stale.status)
+        assertEquals("the message it put back", rig.json(stale.body).getValue("draft").jsonPrimitive.content)
+        assertEquals(listOf(SessionKey.STOP), terminal.pressed.map { it.second })
+        val reply = move(LEAD, """{"head":"codex","clear":true,"draft":"the message it put back"}""")
 
         assertEquals(HttpStatusCode.OK, reply.status)
         assertEquals(listOf(SessionKey.STOP, SessionKey.CLEAR), terminal.pressed.map { it.second })
@@ -396,27 +413,31 @@ class SessionContinueTest {
 
         leadWorking()
         stops = false
-        assertEquals(HttpStatusCode.GatewayTimeout, move(LEAD, """{"head":"codex"}""").status)
+        assertEquals(HttpStatusCode.GatewayTimeout, move(LEAD, """{"head":"codex","stop":true}""").status)
         assertTrue(terminal.sent.isEmpty(), "nothing typed: not with his words, not over a running turn")
         assertTrue(terminal.pressed.none { it.second == SessionKey.CLEAR })
     }
 
     @Test
-    fun `a second press while it is moving is refused, and only the first move reaches its terminal`() {
+    fun `a matching press shares the move and a different destination cannot replace it`() = runBlocking {
         panes.remember(LEAD, leadPane)
+        val request = """{"head":"codex","model":"gpt-6-sol"}"""
         var second: JsonReply? = null
+        lateinit var same: Deferred<JsonReply>
         afterExit = {
             // another tab presses while the first move waits on the old client's exit
             afterExit = {}
+            same = async(start = CoroutineStart.UNDISPATCHED) { continueOn.moveJson(LEAD, request) }
             second = runBlocking { continueOn.move(LEAD, "codex", null) }
         }
 
-        val first = move(LEAD, """{"head":"codex","model":"gpt-6-sol"}""")
+        val first = continueOn.moveJson(LEAD, request)
+        assertEquals(first, same.await())
 
         assertEquals(HttpStatusCode.OK, first.status)
         assertEquals(HttpStatusCode.Conflict, second?.status)
-        val refused = rig.json(checkNotNull(second).body).getValue("error").jsonPrimitive.content
-        assertEquals("it is already moving; wait for that move to answer", refused)
+        val refused = rig.json(checkNotNull(second).body).getValue("reason").jsonPrimitive.content
+        assertEquals("moving", refused)
         assertEquals(listOf(leadPane to "/exit"), terminal.sent, "one exit, and no resume typed into the new client")
         assertEquals(listOf("claude-codex", "-r", LEAD, "--model", "gpt-6-sol"), terminal.opened.single().command)
         assertEquals("gpt-6-sol", kept.single().second.model, "the mark is the first move's, never the second's")
@@ -595,7 +616,7 @@ class SessionContinueTest {
             leadRunningShells()
         }
 
-        val reply = move(LEAD, """{"head":"codex"}""")
+        val reply = move(LEAD, """{"head":"codex","stop":true}""")
 
         assertEquals(HttpStatusCode.Conflict, reply.status)
         val body = rig.json(reply.body)

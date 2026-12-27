@@ -11,7 +11,16 @@ import splice.dialect.responses.request.ResponsesDynamicToolChanges
 import splice.upstream.codemode.CodeModeFoundTool
 
 internal class UnscriptedTools {
-    private val direct = setOf(SKILL_TOOL)
+    // Desktop opens an MCP App from its own tool call. Wrapping the call in a script returns only the
+    // server's acknowledgement and loses the UI. Keep the drawing tools direct, including after ToolSearch.
+    private val direct = setOf(
+        SKILL_TOOL,
+        "mcp__visual__show_widget",
+        "mcp__visualize__show_widget",
+        "mcp__visual__html_render",
+        "mcp__tableapp__render_table",
+        "mcp__templateapp__show_note",
+    )
 
     // The script tool carries GPT's scripts, and GPT never sees it.
     private val names = direct + CLIENT_SCRIPT_TOOL

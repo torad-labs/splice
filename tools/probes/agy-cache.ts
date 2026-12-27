@@ -45,7 +45,10 @@ function readsOf(chat: string) {
       if (row.type === "PLANNER_RESPONSE" && Number.isSafeInteger(row.cache_read_tokens) && row.cache_read_tokens >= 0) {
         reads.set(row.step_index, { fresh: row.input_tokens, cached: row.cache_read_tokens });
       }
-    } catch { /* The bounded tail may cut off a line at either end. */ }
+    } catch (error) {
+      // The bounded tail may cut off a line at either end.
+      if (!(error instanceof SyntaxError)) throw error;
+    }
   }
   return reads;
 }
@@ -159,7 +162,10 @@ function run() {
           try {
             const row = JSON.parse(line);
             if (typeof row.in_tokens === "number" && "outcome" in row) store.splice(row);
-          } catch { store.event("partial_perf"); }
+          } catch (error) {
+            if (!(error instanceof SyntaxError)) throw error;
+            store.event("partial_perf");
+          }
         });
       }
       for (const [id, work] of Array.from(pending).slice(0, 8)) {
@@ -178,12 +184,16 @@ function run() {
           }
           store.record(chat, result.rows, since, !!result.reset);
           if (result.more) schedule(id + ".db");
-        } catch {
-          store.event("read_error");
+        } catch (error) {
+          store.event(error instanceof Error && "code" in error && error.code === "SQLITE_BUSY"
+            ? "database_busy" : "read_error");
           if (work.retries < 3) pending.set(id, { ...work, retries: work.retries + 1 });
         }
       }
-    } catch { store.event("source_error"); }
+    } catch (error) {
+      store.event(error instanceof Error && "code" in error && error.code === "ENOENT"
+        ? "source_rotated" : "source_error");
+    }
   }, 450);
   Bun.serve({
     hostname: "127.0.0.1", port: 9726,

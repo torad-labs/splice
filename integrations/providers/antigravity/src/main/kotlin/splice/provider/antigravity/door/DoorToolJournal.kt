@@ -1,0 +1,124 @@
+package splice.provider.antigravity.door
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import splice.core.util.JsonScalars
+import splice.core.util.JsonWire
+import splice.storage.io.SecureFile
+import java.nio.file.Files
+import java.nio.file.Path
+
+/** Private write-ahead receipts scoped to a single user request, tool surface and transcript.
+ * A retry may have new tool ids, so match the nth call with these arguments, never a name alone. */
+internal class DoorToolJournal(private val root: Path?) {
+    private val digests = DoorDigests()
+    private val positions = mutableMapOf<String, Int>()
+    private var path: Path? = null
+    private var records = linkedMapOf<String, JsonObject>()
+
+    fun open(ask: DoorAgyAsk) {
+        val directory = root?.resolve("receipts")
+        val key = digests.of(listOf(ask.conversationKey, ask.turnRoot) + ask.tools.map { it.toString() })
+        path = directory?.resolve("$key.json")
+        positions.clear()
+        records.clear()
+        val file = path ?: return
+        if (Files.exists(file)) {
+            val data = checkNotNull(JsonScalars.objectOrNull(Json, Files.readString(file)))
+            for ((id, entry) in data) records[id] = entry as JsonObject
+        }
+    }
+
+    private fun save() {
+        val file = path ?: return
+        check(SecureFile.ownerOnlyDirectory(file.parent) == null) { "Cannot protect agy receipts" }
+        // CREDENTIAL-WRITE-EXEMPT[2026-12-26]: conversation-local tool results, private like resume records.
+        SecureFile.writeAtomic0600(file, JsonWire.string(JsonObject(records)))
+    }
+
+    /** Record intent before dispatch. Never guess that a missing callback means the operation failed. */
+    fun begin(call: BridgedToolCall): BridgedToolResult? {
+        val args = DoorAgyRequestParser.orderedObject(call.input)
+        val action = digests.of(listOf(call.name, JsonWire.string(args)))
+        val ordinal = positions.getOrDefault(action, 0)
+        positions[action] = ordinal + 1
+        val slot = "$action-$ordinal"
+        val saved = records[slot]
+        if (saved != null) {
+            val items = (saved["result"] as? JsonArray)?.map { it as JsonObject }
+            val unknown = "Earlier call ${JsonScalars.str(saved, "id")} may already have run. " +
+                "Confirm its outcome with the user before repeating it."
+            return BridgedToolResult(
+                call.id,
+                items ?: listOf(DoorToolRpc.text(unknown)),
+                items == null || JsonScalars.str(saved, "error") == "true",
+            )
+        }
+        records[slot] = buildJsonObject {
+            put("id", call.id)
+            put("name", call.name)
+            put("args", args)
+        }
+        save()
+        return null
+    }
+
+    fun finish(results: List<BridgedToolResult>) {
+        for (result in results) {
+            val slot = records.entries.firstOrNull { JsonScalars.str(it.value, "id") == result.toolUseId } ?: continue
+            records[slot.key] = buildJsonObject {
+                slot.value.forEach { (key, value) -> put(key, value) }
+                put("result", JsonArray(result.content))
+                put("error", result.isError)
+            }
+        }
+        if (results.isNotEmpty() && records.isNotEmpty()) save()
+    }
+
+    fun queue(ask: DoorAgyAsk) {
+        val id = "steer-" + digests.of(ask.transcript.said)
+        records[id] = buildJsonObject {
+            put("message", ask.latestUserContent ?: JsonPrimitive(""))
+        }
+        save()
+    }
+
+    fun withMessages(results: List<BridgedToolResult>): List<BridgedToolResult> {
+        val last = results.lastOrNull() ?: return results
+        val extra = messages().flatMap { DoorToolResults().items(it) }
+        if (extra.isEmpty()) return results
+        return results.dropLast(1) + last.copy(content = last.content + listOf(DoorToolRpc.text(STEER)) + extra)
+    }
+
+    fun replay(ask: DoorAgyAsk): DoorAgyAsk {
+        val extra = messages()
+        if (extra.isEmpty()) return ask
+        val blocks = listOfNotNull(ask.latestUserContent, JsonPrimitive(STEER)) + extra
+        return ask.copy(
+            latestUserContent = JsonArray(
+                blocks.flatMap { block ->
+                    when (block) {
+                        is JsonArray -> block
+                        is JsonObject -> listOf(block)
+                        is JsonPrimitive -> listOf(DoorToolRpc.text(block.content))
+                    }
+                },
+            ),
+        )
+    }
+
+    private fun messages() = records.values.mapNotNull { it["message"] }
+
+    /** The client has continued from the preceding answer, so no retry of that answer is outstanding. */
+    fun acknowledged() {
+        path?.let { Files.deleteIfExists(it) }
+        path = null
+        records.clear()
+    }
+}
+
+private const val STEER = "Additional user messages received while the tool was running:"

@@ -3,6 +3,10 @@ import { Database } from "bun:sqlite";
 import type { Generation, Last } from "./agy-generation";
 
 const help = {
+  agy_interval_events_total: "Adjacent generation intervals containing each event. Categories overlap.",
+  agy_interval_fresh_tokens_total: "Fresh tokens following each event. Categories overlap.",
+  agy_mcp_disconnects_total: "Unexpected MCP disconnect notices by server and category.",
+  agy_origin_tokens_total: "Input by most recent observed request origin and bucket.",
   agy_generations_total: "Local planner generations by transport and observed cache read.",
   agy_input_tokens_total: "Input tokens reported by agy, split by fresh and cached.",
   agy_checkpoint_calls_total: "Adjacent same-model generations across a summary checkpoint at any input size.",
@@ -78,6 +82,13 @@ export class Measures {
     if (observed(read)) this.add("splice_observer_input_tokens_total", { bucket: "read" }, read);
   }
 
+  connection(line: string) {
+    const server = /MCP server connection closed unexpectedly for (exa|eli-brain):/.exec(line)?.[1];
+    if (!server) return;
+    const reason = line.includes("mismatching session IDs") ? "session_id" : "other";
+    this.add("agy_mcp_disconnects_total", { server, reason });
+  }
+
   previous(chat: string): Last | undefined {
     const row = this.db.query<{ summary: string }, [string]>("SELECT summary FROM last WHERE chat=?").get(chat);
     return row && JSON.parse(row.summary) || undefined;
@@ -87,7 +98,13 @@ export class Measures {
     const gap = next.at - previous.at;
     if (previous.index + 1 !== next.index || previous.step >= next.step || previous.model !== next.model || gap < 0) return;
     // Summaries can shrink a large chat far below the normal large-pair cutoff.
-    if (next.trigger === "checkpoint") {
+    const events = next.events ?? (next.trigger === "other" ? [] : [next.trigger]);
+    for (const event of events) {
+      this.add("agy_interval_events_total", { event, result });
+      this.add("agy_interval_fresh_tokens_total", { event, result }, next.fresh);
+    }
+    if (next.resultBytes) this.add("agy_task_payload_bytes_total", { transport: next.transport, result }, next.resultBytes);
+    if (events.includes("checkpoint")) {
       this.add("agy_checkpoint_calls_total", { result });
       this.add("agy_checkpoint_fresh_tokens_total", { result }, next.fresh);
     }
@@ -100,7 +117,6 @@ export class Measures {
     if (result === "zero") {
       this.add("agy_zero_read_input_tokens_total", { transport, trigger, time }, next.fresh);
     }
-    if (next.resultBytes) this.add("agy_task_payload_bytes_total", { transport, result }, next.resultBytes);
     const coverage = previous.snapshot?.inputOnly && next.snapshot?.inputOnly && next.changes ? "both" : "partial";
     this.add("agy_pair_fingerprints_total", { coverage, result });
     if (coverage !== "both") return;
@@ -125,6 +141,9 @@ export class Measures {
         }
         if (row.at >= since) {
           const result = row.cached === undefined ? "unknown" : row.cached === 0 ? "zero" : "positive";
+          const origin = row.origin ?? "unknown";
+          this.add("agy_origin_tokens_total", { origin, bucket: "fresh" }, row.fresh);
+          if (row.cached !== undefined) this.add("agy_origin_tokens_total", { origin, bucket: "read" }, row.cached);
           this.add("agy_generations_total", { transport: row.transport, result });
           this.add("agy_input_tokens_total", { transport: row.transport, bucket: "fresh" }, row.fresh);
           if (row.cached !== undefined) this.add("agy_input_tokens_total", { transport: row.transport, bucket: "read" }, row.cached);

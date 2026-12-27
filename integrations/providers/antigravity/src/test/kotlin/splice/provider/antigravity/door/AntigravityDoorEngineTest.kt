@@ -84,8 +84,10 @@ class AntigravityDoorEngineTest {
             val warm = RecordingSink()
             engine.serve(next, "gem-4-neon", warm)
             assertEquals(listOf("reply-2"), warm.text)
-            val cold = engine.serve(next, "gem-4-neon", RecordingSink(), sessionHint = "different-chat")
-            assertTrue(cold is DoorAgyTurnResult.Failed && "prompt is too long" in cold.message, cold.toString())
+            val split = RecordingSink()
+            val cold = engine.serve(next, "gem-4-neon", split, sessionHint = "different-chat")
+            assertTrue(cold is DoorAgyTurnResult.Completed, cold.toString())
+            assertEquals(listOf("reply-2"), split.text, "only the reply to the last part is visible")
         }
     }
 

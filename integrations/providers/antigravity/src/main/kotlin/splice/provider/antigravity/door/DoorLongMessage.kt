@@ -1,6 +1,7 @@
 package splice.provider.antigravity.door
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -15,6 +16,9 @@ internal class DoorLongMessage(names: Set<String>) {
     private val name = generateSequence("splice_read_message") { it + "_" }.first { it !in names }
     private var pages = emptyList<String>()
     private var next = 0
+    private var images = emptyList<JsonElement>()
+    var direct = false
+        private set
     val tool = AnthropicToolDef(
         name,
         "Read a numbered page of the current oversized user message. Start at 1 and read in order.",
@@ -39,31 +43,49 @@ internal class DoorLongMessage(names: Set<String>) {
 
     fun clear() {
         pages = emptyList()
+        direct = false
+        images = emptyList()
         next = 0
     }
 
-    fun prepare(ask: DoorAgyAsk, fresh: Boolean): DoorAgyAsk {
+    fun prepare(ask: DoorAgyAsk, fresh: Boolean, canPage: Boolean = true): DoorAgyAsk {
         val content = ask.latestUserContent ?: JsonPrimitive("")
         val prefix = if (fresh) ask.transcript.openingPrefix else null
         val blocks = PromptBlocks(images = true).of(content, prefix)
         val text = blocks.mapNotNull { JsonScalars.str(it as? JsonObject, "text") }.joinToString("\n")
+        direct = !canPage
+        images = (content as? JsonArray).orEmpty().filter { JsonScalars.str(it as? JsonObject, "type") == "image" }
         pages = split(text)
         next = 0
-        val prompt = buildJsonArray {
-            add(
-                buildJsonObject {
-                    put("type", "text")
-                    put(
-                        "text",
-                        "Read all ${pages.size} pages with $name in order before acting. " +
-                            "They contain the conversation and the user's complete message, in their original order.",
-                    )
-                },
-            )
-            (content as? JsonArray).orEmpty().filter { JsonScalars.str(it as? JsonObject, "type") == "image" }
-                .forEach { add(it) }
-        }
+        val prompt = if (direct) nextPart() else pageRequest()
         return ask.copy(latestUserContent = prompt, transcript = ask.transcript.copy(openingPrefix = null))
+    }
+
+    private fun pageRequest() = buildJsonArray {
+        add(
+            buildJsonObject {
+                put("type", "text")
+                put(
+                    "text",
+                    "Read all ${pages.size} pages with $name in order before acting. " +
+                        "They contain the conversation and the user's complete message, in their original order.",
+                )
+            },
+        )
+        images.forEach { add(it) }
+    }
+
+    /** A legacy server without HTTP MCP receives ordered ACP text parts on this same session.
+     * No tool or intermediate answer is forwarded until the final part. */
+    fun nextPart(): JsonArray = buildJsonArray {
+        val body = pages[next++]
+        val instruction = if (unread()) {
+            "Acknowledge only. Do not act or call tools until the final part."
+        } else {
+            "This is the final part. Answer the complete request from all parts in order."
+        }
+        add(DoorToolRpc.text("Part $next of ${pages.size}. $instruction\n$body"))
+        if (!unread()) images.forEach { add(it) }
     }
 
     fun answer(call: BridgedToolCall): DoorToolAnswer? {
@@ -81,7 +103,7 @@ internal class DoorLongMessage(names: Set<String>) {
     private fun split(text: String): List<String> = buildList {
         var from = 0
         while (from < text.length) {
-            var end = minOf(from + PAGE_CHARS, text.length)
+            var end = minOf(from + (if (direct) DIRECT_CHARS else PAGE_CHARS), text.length)
             if (end < text.length && text[end - 1].isHighSurrogate()) end--
             add(text.substring(from, end))
             from = end
@@ -91,3 +113,6 @@ internal class DoorLongMessage(names: Set<String>) {
 
 // why: a page fits within 24 KiB even for three-byte UTF-8 characters.
 private const val PAGE_CHARS = 8_192
+
+// why: even three-byte UTF-8 text fits with room for agy's wrapper and the part header.
+private const val DIRECT_CHARS = 50_000

@@ -11,7 +11,8 @@ internal object DoorPromptReply {
     /** Whether agy gave the prompt up because each reply it wrote came out broken, which another try can mend. A reply
      *  its safety filters blocked is worded otherwise, and stands. */
     fun isBroken(result: DoorAgyTurnResult): Boolean =
-        result is DoorAgyTurnResult.Failed && BROKEN_REPLY in result.message
+        result is DoorAgyTurnResult.Failed && BROKEN_REPLY in result.message &&
+            !permanent.containsMatchIn(result.message)
 
     fun read(msg: JsonObject, previousInput: Long, previousOutput: Long): DoorAgyTurnResult {
         val error = msg["error"] as? JsonObject
@@ -79,6 +80,12 @@ internal object DoorPromptReply {
             )
         }
 }
+
+private val permanent = Regex(
+    """\b(INVALID_ARGUMENT|PERMISSION_DENIED|UNAUTHENTICATED|RESOURCE_EXHAUSTED|400|401|403|429|""" +
+        """quota|cancelled|canceled|blocked by content safety filters)\b""",
+    RegexOption.IGNORE_CASE,
+)
 
 private const val BROKEN_REPLY = "A response attempt was discarded"
 

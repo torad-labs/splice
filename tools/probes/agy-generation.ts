@@ -127,7 +127,11 @@ export interface Last {
   snapshot?: Snapshot;
 }
 
+export type Origin = "peer" | "rig" | "ci" | "subagent" | "sdk" | "explicit" | "unknown";
+export type Read = { fresh: number; cached?: number; origin: Origin };
 export interface Generation extends Last {
+  origin?: Origin;
+  events?: ("task" | "checkpoint" | "restart")[];
   transport: "acp" | "cli" | "unknown";
   fresh: number;
   cached?: number;
@@ -143,7 +147,7 @@ type BlobRow = { data: Uint8Array };
 type GenRow = BlobRow & { idx: number };
 
 function observation(db: Database, row: GenRow, previous: Last | undefined, owners: Owners,
-  reads: Map<number, { fresh: number; cached: number }>): Generation | undefined {
+  reads: Map<number, Read>): Generation | undefined {
   const record = new Fields(Buffer.from(row.data));
   const indices = record.first(2);
   const g = new Fields(record.first(1));
@@ -164,7 +168,7 @@ function observation(db: Database, row: GenRow, previous: Last | undefined, owne
   const id = usage.first(7);
   const owner = id && owners.get(fingerprint(id));
   const execution = record.first(4);
-  let trigger: Generation["trigger"] = "other";
+  const flags = new Set<"restart" | "checkpoint" | "task">();
   let resultBytes = 0;
   if (previous && previous.step >= 0 && step > previous.step) {
     const events = db.query<{ kind: number; size: number; data: Uint8Array }, [number, number]>(
@@ -173,20 +177,22 @@ function observation(db: Database, row: GenRow, previous: Last | undefined, owne
     );
     for (const event of events.all(previous.step, step)) {
       if (event.kind === 23) {
-        if (trigger !== "restart") trigger = "checkpoint";
+        flags.add("checkpoint");
         continue;
       }
       const data = Buffer.from(event.data);
-      if (data.includes("stopped due to server restart")) trigger = "restart";
+      if (data.includes("stopped due to server restart")) flags.add("restart");
       if (data.includes("finished with result")) {
-        if (trigger === "other") trigger = "task";
+        flags.add("task");
         resultBytes += event.size;
       }
     }
   }
+  const trigger = flags.has("restart") ? "restart" : flags.has("checkpoint") ? "checkpoint" : flags.has("task") ? "task" : "other";
   const adjacent = previous && previous.index + 1 === row.idx && previous.step < step;
   return {
-    index: row.idx, step, at, fresh, cached, input: fresh + (cached ?? 0), model, trigger, resultBytes,
+    index: row.idx, step, at, fresh, cached, input: fresh + (cached ?? 0), model, trigger, events: [...flags], resultBytes,
+    origin: transcript?.fresh === fresh ? transcript.origin : "unknown",
     transport: owner?.transport ?? "unknown", owner: owner?.owner,
     execution: execution && fingerprint(execution),
     ...capture(g, step, adjacent && previous?.snapshot?.inputOnly ? previous.snapshot : undefined),
@@ -195,7 +201,7 @@ function observation(db: Database, row: GenRow, previous: Last | undefined, owne
 
 /** Fetch only newly committed rows, in bounded batches. An inactive chat costs no recurring queries. */
 export function inspect(path: string, previous: Last | undefined, owners: Owners,
-  reads: () => Map<number, { fresh: number; cached: number }>, since = 0, retained = new Map<number, Generation>()) {
+  reads: () => Map<number, Read>, since = 0, retained = new Map<number, Generation>()) {
   const db = new Database(path, { readonly: true });
   try {
     db.exec("PRAGMA query_only=ON; PRAGMA busy_timeout=40; BEGIN");

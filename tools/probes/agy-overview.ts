@@ -37,9 +37,9 @@ export function page(rows: Receipt[], spliceTurns: number) {
   <section>${cards.map(([title, value]) => `<article>${title}<b>${number(Number(value))}</b></article>`).join("")}</section>
   <div><table><thead><tr>${["Local time","Route","Gap","Fresh","Read","Event","Process log","Execution","Prompt changes"].map(x=>"<th>"+x+"</th>").join("")}</tr></thead>
   <tbody>${rows.map(row => `<tr><td>${new Date(row.at*1000).toLocaleString("en-US",{hour12:false})}</td>
-  <td>${escape(row.transport)}</td><td>${!row.snapshot?.inputOnly || row.gap == null ? "—" : number(row.gap)+"s"}</td>
+  <td>${escape(row.transport + " / " + (row.origin ?? "unknown"))}</td><td>${!row.snapshot?.inputOnly || row.gap == null ? "—" : number(row.gap)+"s"}</td>
   <td>${number(row.fresh)}</td><td class="${row.cached===0?"zero":""}">${number(row.cached)}</td>
-  <td>${escape(row.trigger)}</td><td>${escape(row.ownerBoundary ?? "unknown")}</td>
+  <td>${escape(row.events?.join(" + ") || row.trigger)}</td><td>${escape(row.ownerBoundary ?? "unknown")}</td>
   <td>${escape(row.executionBoundary ?? "unknown")}</td><td>${escape(changes(row))}</td></tr>`).join("")}</tbody></table></div>
   ${rows.length ? "" : "<p>Waiting for the next normal generation. Existing snapshots establish a baseline.</p>"}
   <p>Separate Splice feed · ${number(spliceTurns)} performance records across all providers since collection began.</p>

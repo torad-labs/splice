@@ -67,7 +67,12 @@ public class AntigravityDoorAdapter(
             is DirectOffer.Ready -> prepared
         }
         val stream = JsonScalars.str(body, "stream") == "true"
-        val scope = DoorTurnScope(surface.sessionHint, offer.tools.keys, directTurn.isCompaction(offer.request))
+        val scope = DoorTurnScope(
+            surface.sessionHint,
+            offer.tools.keys,
+            directTurn.isCompaction(offer.request),
+            surface.auxiliary,
+        )
         engine.withTurn(offer.request, upstreamModel, scope) { plan ->
             when (plan) {
                 is DoorAgyDispatch.Overflow -> {

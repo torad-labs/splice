@@ -1,0 +1,260 @@
+package splice.provider.antigravity.door
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import splice.core.util.JsonWire
+import splice.provider.antigravity.AcpDispatch
+import splice.provider.antigravity.AcpIncoming
+import splice.provider.antigravity.AgySession
+
+internal data class PromptTools(val pages: DoorLongMessage, val journal: DoorToolJournal)
+
+/** Drives one active ACP prompt until it finishes or pauses on bridged MCP tool calls. */
+internal class PromptDriver(
+    private val agy: AgySession,
+    prompt: ActivePrompt,
+    private val bridge: DoorToolBridge,
+    private val sink: DoorAgySink,
+    tools: PromptTools,
+    private val steer: CompletableDeferred<List<String>>,
+    private val state: DoorAgySessionState,
+) {
+    private val pages = tools.pages
+    private val journal = tools.journal
+    var interruptedAt: List<String>? = null
+        private set
+    var cancelled = false
+        private set
+
+    private val mailbox = prompt.mailbox
+    private var promptId = prompt.id
+    private var continuations = 0
+    private val counts = UsageCounts()
+    private val said = StringBuilder()
+
+    /** What agy has said to the person in this HTTP turn. */
+    val answer: String get() = said.toString()
+    private val acp = AcpDispatch()
+    private val permission = DoorToolPermission(state.snapshot().mcpApplied)
+
+    suspend fun drive(): DoorAgyTurnResult {
+        var pausedForTools = false
+        try {
+            val outcome = stepLoop()
+            pausedForTools = outcome is DoorAgyTurnResult.Completed && outcome.hasToolUse
+            return outcome
+        } catch (cancelled: CancellationException) {
+            if (!pausedForTools) cancelOnDisconnect()
+            throw cancelled
+        }
+    }
+
+    private suspend fun stepLoop(): DoorAgyTurnResult {
+        var result: DoorAgyTurnResult? = null
+        while (result == null) {
+            result = if (state.isClosed()) {
+                DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
+            } else {
+                advanceStep(nextStep())
+            }
+        }
+        return result
+    }
+
+    private suspend fun advanceStep(step: LoopStep): DoorAgyTurnResult? = when (step) {
+        is LoopStep.Interrupt -> {
+            interruptedAt = step.prefix
+            cancelOnDisconnect()
+            DoorAgyTurnResult.Failed("Current turn interrupted by a new user message")
+        }
+        is LoopStep.ToolCall -> if (forward(step.call)) pauseForTools() else null
+        is LoopStep.AcpMessage -> handleAcpMessage(step.message)
+        LoopStep.BridgeClosed -> DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
+        LoopStep.AcpClosed -> DoorAgyTurnResult.Failed("agy closed before finishing the turn")
+    }
+
+    /** Only Desktop-owned calls pause HTTP. Local results complete the same authenticated MCP exchange. */
+    private suspend fun forward(call: BridgedToolCall): Boolean {
+        if (!bridge.isCallPending(mailbox, call.id)) return false
+        val page = pages.answer(call)
+        if (page != null || pages.unread()) {
+            val reply = page ?: DoorToolAnswer("Read the remaining message pages first.", true)
+            val result = BridgedToolResult(call.id, listOf(DoorToolRpc.text(reply.text)), reply.error)
+            bridge.supplyResults(mailbox, listOf(result))
+            return false
+        }
+        val recovered = journal.begin(call)
+        if (recovered != null) {
+            bridge.supplyResults(mailbox, listOf(recovered))
+            return false
+        }
+        val handler = sink.localTools[call.name]
+        if (handler == null) {
+            sink.onToolUse(call.id, call.name, JsonWire.string(call.input))
+            return true
+        }
+        val answer = handler.answer(call.input)
+        val result = BridgedToolResult(call.id, listOf(DoorToolRpc.text(answer.text)), answer.error)
+        journal.finish(listOf(result))
+        val status = if (answer.error) "reported an error" else "finished"
+        val receipt = "\n[Splice] ${call.name} $status.\n"
+        said.append(receipt)
+        sink.onText(receipt)
+        bridge.supplyResults(mailbox, listOf(result))
+        return false
+    }
+
+    private suspend fun pauseForTools(): DoorAgyTurnResult {
+        var next = receiveNextToolCall()
+        while (next != null) {
+            forward(next)
+            next = receiveNextToolCall()
+        }
+        return if (state.isClosed()) {
+            DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
+        } else {
+            DoorAgyTurnResult.Completed(
+                hasToolUse = true,
+                incomplete = false,
+                inputTokens = counts.input,
+                outputTokens = counts.output,
+            )
+        }
+    }
+
+    private suspend fun receiveNextToolCall(): BridgedToolCall? =
+        withTimeoutOrNull(PARALLEL_TOOL_BATCH_MS) {
+            mailbox.calls.receiveCatching().getOrNull()
+        }
+
+    private suspend fun cancelOnDisconnect() {
+        withContext(NonCancellable) {
+            bridge.endPrompt(mailbox, "request cancelled")
+            agy.cancel()
+            cancelled = withTimeoutOrNull(CANCEL_ACK_MS) { cancellationAcknowledged() } == true
+        }
+    }
+
+    /** Consume the old prompt's terminal record before the next prompt can see any of its output. */
+    private suspend fun cancellationAcknowledged(): Boolean {
+        for (message in agy.incoming) {
+            when (val incoming = acp.classify(message)) {
+                is AcpIncoming.Answer -> if (incoming.id == promptId) {
+                    return acp.result(incoming.message).stopReason == "cancelled"
+                }
+                is AcpIncoming.Permission -> agy.answer(incoming.id, null)
+                is AcpIncoming.Refused -> agy.refuse(incoming.id, incoming.method)
+                is AcpIncoming.Update, AcpIncoming.Ignore -> Unit
+            }
+        }
+        return false
+    }
+
+    private suspend fun nextStep(): LoopStep = select {
+        steer.onAwait { LoopStep.Interrupt(it) }
+        mailbox.calls.onReceiveCatching { res ->
+            val call = res.getOrNull()
+            if (call == null) LoopStep.BridgeClosed else LoopStep.ToolCall(call)
+        }
+        agy.incoming.onReceiveCatching { res ->
+            val msg = res.getOrNull()
+            if (msg == null) LoopStep.AcpClosed else LoopStep.AcpMessage(msg)
+        }
+    }
+
+    private suspend fun handleAcpMessage(msg: JsonObject): DoorAgyTurnResult? {
+        val incoming = acp.classify(msg)
+        if (incoming is AcpIncoming.Answer) return promptReply(incoming)
+        handleSideEffect(incoming)
+        return null
+    }
+
+    /** The turn's result; null while it goes on. */
+    private fun promptReply(incoming: AcpIncoming.Answer): DoorAgyTurnResult? {
+        if (incoming.id != promptId) return null
+        val result = DoorPromptReply.read(incoming.message, counts.input, counts.output)
+        if (result is DoorAgyTurnResult.Completed && pages.unread()) {
+            if (pages.direct) return continueParts(result)
+            if (goOn("Read the remaining message pages before answering.")) return null
+            return DoorAgyTurnResult.Failed("Gemini did not finish reading the message")
+        }
+        return if (DoorPromptReply.isBroken(result) && goOn()) null else result
+    }
+
+    private fun continueParts(result: DoorAgyTurnResult.Completed): DoorAgyTurnResult? {
+        if (result.incomplete) return result
+        val next = agy.prompt(pages.nextPart()) ?: return DoorAgyTurnResult.Failed(PROMPT_REJECTED_MSG)
+        promptId = next
+        if (state.publishPrompt(ActivePrompt(next, mailbox))) return null
+        return DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
+    }
+
+    /** Asks agy to go on with the turn it gave up, in the session that holds the question and every tool result. */
+    private fun goOn(instruction: String = GO_ON): Boolean {
+        if (continuations == MAX_CONTINUATIONS) return false
+        continuations += 1
+        val next = agy.prompt(JsonPrimitive(instruction)) ?: return false
+        promptId = next
+        return state.publishPrompt(ActivePrompt(next, mailbox))
+    }
+
+    private suspend fun handleSideEffect(incoming: AcpIncoming) {
+        when (incoming) {
+            is AcpIncoming.Update -> handleSessionUpdate(incoming.update)
+            is AcpIncoming.Permission -> answerPermission(incoming.id, incoming.params)
+            is AcpIncoming.Refused -> agy.answer(incoming.id, null)
+            is AcpIncoming.Answer, AcpIncoming.Ignore -> Unit
+        }
+    }
+
+    private suspend fun handleSessionUpdate(update: JsonObject) {
+        acp.heard(agy, update)
+        when (acp.sessionUpdate(update)) {
+            "agent_thought_chunk" -> acp.contentText(update).takeIf(String::isNotEmpty)?.let { sink.onThinking(it) }
+            "agent_message_chunk" -> acp.contentText(update).takeIf(String::isNotEmpty)?.let {
+                if (pages.unread()) return
+                said.append(it)
+                sink.onText(it)
+            }
+            "usage_update" -> {
+                val used = acp.usageUsed(update) ?: 0L
+                if (used > 0L) counts.input = used
+            }
+        }
+    }
+
+    /** Allows only registered tools from our virtual Desktop Chat MCP server, one call at a time; declines everything
+     *  else (including native tools, colliding names/suffixes, and requests lacking a one-time allow option). */
+    private fun answerPermission(reqId: JsonElement, params: JsonObject) {
+        agy.answer(reqId, permission.decide(params, bridge.registeredToolNames()))
+    }
+
+    private data class UsageCounts(var input: Long = 0L, var output: Long = 0L)
+
+    private sealed class LoopStep {
+        data class Interrupt(val prefix: List<String>) : LoopStep()
+        data class ToolCall(val call: BridgedToolCall) : LoopStep()
+        data class AcpMessage(val message: JsonObject) : LoopStep()
+        data object BridgeClosed : LoopStep()
+        data object AcpClosed : LoopStep()
+    }
+}
+
+// why: short coalescing window to collect parallel MCP tool calls emitted together by agy into one tool_use turn.
+private const val PARALLEL_TOOL_BATCH_MS = 40L
+
+// why: agy has tried each prompt five times itself, so this is up to twenty tries at one reply.
+private const val MAX_CONTINUATIONS = 3
+private const val GO_ON = "Continue the interrupted turn from the last completed step. Use the existing conversation " +
+    "and tool results. Do not repeat completed actions."
+internal const val PROMPT_REJECTED_MSG = "agy ended before accepting prompt"
+
+// why: give a cancelled ACP prompt two seconds to yield its terminal record before retiring an unresponsive owner.
+private const val CANCEL_ACK_MS = 2_000L

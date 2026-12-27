@@ -25,6 +25,16 @@ import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicLong
 
 class DoorAgyRecoveryAndStopReasonTest {
+    private fun checkReplyContract() {
+        val resource = checkNotNull(javaClass.getResourceAsStream("/acp-agy-reply-contract.json"))
+        val replies = resource.bufferedReader().use { Json.parseToJsonElement(it.readText()).jsonArray }
+        for (row in replies) {
+            val message = row.jsonObject.getValue("message").jsonPrimitive.content
+            val expected = row.jsonObject.getValue("continue").jsonPrimitive.content.toBooleanStrict()
+            assertEquals(expected, DoorPromptReply.isBroken(DoorAgyTurnResult.Failed(message)), message)
+        }
+    }
+
     @TempDir
     lateinit var tempDir: Path
 
@@ -220,6 +230,7 @@ class DoorAgyRecoveryAndStopReasonTest {
                 DoorAgyTurnResult.Completed(hasToolUse = false, incomplete = false, inputTokens = 10, outputTokens = 5),
                 runWithStopReason("end_turn"),
             )
+            checkReplyContract()
             val used = runWithStopReason("end_turn", cache = true)
             assertEquals(DoorAgyTurnResult.Completed(false, false, 42, 5, 32, 0), used)
             assertEquals(

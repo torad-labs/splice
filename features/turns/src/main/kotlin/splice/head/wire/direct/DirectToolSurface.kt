@@ -1,8 +1,10 @@
 package splice.head.wire.direct
 
+import io.ktor.http.HttpHeaders
 import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import splice.core.client.ClientVersionParser
 import splice.core.client.SESSION_HEADER
 import splice.core.parse.AnthropicParse
 import splice.core.turn.ActiveToolSurface
@@ -31,6 +33,14 @@ public class DirectToolSurface(
 
     /** A mode's session and its pooled bridge must agree even without a policy. */
     public val sessionHint: String? = asked
+
+    public val auxiliary: Boolean
+        get() = !call.request.headers[GATHERS_FOR_HEADER].isNullOrBlank() ||
+            AutoModeReviewMarker.matchesRequest(body) ||
+            (
+                (body["tools"] as? JsonArray).isNullOrEmpty() &&
+                    ClientVersionParser().fromUserAgent(call.request.headers[HttpHeaders.UserAgent]) != null
+                )
 
     public suspend fun prepare(model: String, modes: DirectModes?): DirectOffer {
         if (conflict) return DirectOffer.Refused("Conflicting sessions for a tool-surface policy")

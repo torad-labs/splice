@@ -56,14 +56,22 @@ class Fields {
 
 export interface Snapshot {
   history: string;
+  inputs?: string[];
+  inputOnly?: boolean;
   count: number;
   fields: Record<string, string>;
 }
 
-function capture(generation: Fields, previous?: Snapshot) {
+function capture(generation: Fields, step: number, previous?: Snapshot) {
   const header = generation.first(1);
-  const messages = generation.all(2);
-  if (!header || !messages.length) return {};
+  const saved = generation.all(2);
+  if (!header || !saved.length) return {};
+  // The local record also contains the answer just generated, without the metadata it
+  // will have as history next time. It never formed part of this generation's input.
+  const last = new Fields(saved.at(-1));
+  const messages = last.num(2) === 2 && last.num(18) === step ? saved.slice(0, -1) : saved;
+  const inputs = messages.map(message => fingerprint(message));
+  let firstChange: number | undefined;
   const tools = generation.all(8);
   const sections = new Map<string, Buffer>();
   for (const section of generation.all(16)) {
@@ -84,7 +92,7 @@ function capture(generation: Fields, previous?: Snapshot) {
   fields.session_ids = fingerprint(...(workspace.match(/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/gi) ?? []));
   const mcp = sections.get("mcp_servers")?.toString().split("\n") ?? [];
   fields.mcp_lines = fingerprint(...mcp.sort());
-  const snapshot: Snapshot = { fields, history: fingerprint(...messages), count: messages.length };
+  const snapshot: Snapshot = { fields, inputs, inputOnly: true, history: fingerprint(...messages), count: messages.length };
   const changes: string[] = [];
   if (previous) {
     for (const key of Object.keys(fields)) {
@@ -97,11 +105,15 @@ function capture(generation: Fields, previous?: Snapshot) {
         changes.push("mcp_order");
       } else changes.push(key);
     }
-    if (previous.history !== fingerprint(...messages.slice(0, previous.count))) changes.push("history");
+    if (previous.history !== fingerprint(...messages.slice(0, previous.count))) {
+      changes.push("history");
+      const offset = previous.inputs?.findIndex((hash, index) => hash !== inputs[index]);
+      if (offset !== undefined && offset >= 0) firstChange = offset + 1;
+    }
   }
   const appended = messages.slice(previous?.count ?? 0);
   const instructions = appended.some(part => part.includes("<passage ") || part.includes("<USER_REQUEST>\nSystem instructions:"));
-  return { snapshot, changes: previous ? changes : undefined, instructions };
+  return { snapshot, firstChange, changes: previous ? changes : undefined, instructions };
 }
 
 export interface Last {
@@ -122,6 +134,7 @@ export interface Generation extends Last {
   trigger: "task" | "restart" | "other";
   resultBytes: number;
   changes?: string[];
+  firstChange?: number;
   instructions?: boolean;
 }
 
@@ -171,7 +184,7 @@ function observation(db: Database, row: GenRow, previous: Last | undefined, owne
     index: row.idx, step, at, fresh, cached, input: fresh + (cached ?? 0), model, trigger, resultBytes,
     transport: owner?.transport ?? "unknown", owner: owner?.owner,
     execution: execution && fingerprint(execution),
-    ...capture(g, adjacent ? previous.snapshot : undefined),
+    ...capture(g, step, adjacent && previous?.snapshot?.inputOnly ? previous.snapshot : undefined),
   };
 }
 
@@ -214,6 +227,7 @@ export function inspect(path: string, previous: Last | undefined, owners: Owners
         if (!value.snapshot && prior.snapshot) {
           value.snapshot = prior.snapshot;
           value.changes = prior.changes;
+          value.firstChange = prior.firstChange;
           value.instructions = prior.instructions;
         }
         value.cached ??= prior.cached;

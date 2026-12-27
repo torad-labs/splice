@@ -8,7 +8,7 @@ const help = {
   agy_pairs_total: "Adjacent comparable large calls by boundary, gap and observed cache read.",
   agy_zero_read_input_tokens_total: "Fresh tokens on comparable zero-read calls, including new material.",
   agy_pair_fingerprints_total: "Comparable pairs by fingerprint coverage and cache outcome.",
-  agy_prefix_changes_total: "Changed regions of adjacent retained prompts. One pair can change multiple regions.",
+  agy_input_changes_total: "Changed regions of adjacent retained prompts. One pair can change multiple regions.",
   agy_task_payload_bytes_total: "Serialized bytes of intervening task completions.",
   agy_observer_events_total: "Collector events including unrecognized records and retries.",
   splice_agy_door_turns_total: "Completed Desktop Gemini prompts by observed cache read.",
@@ -94,14 +94,14 @@ export class Measures {
       this.add("agy_zero_read_input_tokens_total", { transport, trigger, time }, next.fresh);
     }
     if (next.resultBytes) this.add("agy_task_payload_bytes_total", { transport, result }, next.resultBytes);
-    const coverage = previous.snapshot && next.snapshot ? "both" : "partial";
+    const coverage = previous.snapshot?.inputOnly && next.snapshot?.inputOnly && next.changes ? "both" : "partial";
     this.add("agy_pair_fingerprints_total", { coverage, result });
     if (coverage !== "both") return;
     const changes = next.changes ?? [];
     for (const field of changes.length ? changes : ["unchanged"]) {
-      this.add("agy_prefix_changes_total", { field, result });
+      this.add("agy_input_changes_total", { field, result });
     }
-    if (next.instructions) this.add("agy_prefix_changes_total", { field: "appended_instructions", result });
+    if (next.instructions) this.add("agy_input_changes_total", { field: "appended_instructions", result });
   }
 
   record(chat: string, rows: (Generation | { index: number })[], since: number, reset: boolean) {
@@ -122,7 +122,8 @@ export class Measures {
           this.add("agy_input_tokens_total", { transport: row.transport, bucket: "fresh" }, row.fresh);
           if (row.cached !== undefined) this.add("agy_input_tokens_total", { transport: row.transport, bucket: "read" }, row.cached);
           if (previous) this.pair(previous, row, result);
-          const receipt = { chat, ...row, gap: previous && row.at - previous.at,
+          const snapshot = row.snapshot && { ...row.snapshot, inputs: undefined };
+          const receipt = { chat, ...row, snapshot, gap: previous?.at ? row.at - previous.at : undefined,
             ownerBoundary: boundary(previous?.owner, row.owner), executionBoundary: boundary(previous?.execution, row.execution) };
           const { lastInsertRowid } = this.db.query("INSERT INTO observations(summary) VALUES(?)").run(JSON.stringify(receipt));
           if (Number(lastInsertRowid) % 128 === 0) {

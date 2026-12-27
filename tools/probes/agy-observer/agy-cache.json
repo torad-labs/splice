@@ -203,7 +203,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (field) (increase(agy_prefix_changes_total{result=\"zero\"}[30m]))",
+          "expr": "sum by (field) (increase(agy_input_changes_total{result=\"zero\"}[30m]))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -246,7 +246,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (field) (increase(agy_prefix_changes_total{result=\"positive\"}[30m]))",
+          "expr": "sum by (field) (increase(agy_input_changes_total{result=\"positive\"}[30m]))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"

@@ -33,30 +33,33 @@ internal object DoorPromptReply {
         terminal: DoorAgyTurnResult.Completed,
         usage: JsonObject?,
     ): DoorAgyTurnResult.Completed {
-        val input = counter(usage, "inputTokens", "input_tokens")
-        val output = counter(usage, "outputTokens", "output_tokens")
-        val read = counter(usage, "cachedReadTokens", "cacheReadInputTokens", "cache_read_input_tokens")
-        val write = counter(usage, "cachedWriteTokens", "cacheCreationInputTokens", "cache_creation_input_tokens")
-        // agy's ACP split has fresh input. An explicit inclusive total or live context gauge already counts the cache.
-        val total = counter(usage, "totalTokens", "total_tokens")
+        val input = observed(JsonScalars.firstLong(usage, "inputTokens", "input_tokens"))
+        val output = observed(JsonScalars.firstLong(usage, "outputTokens", "output_tokens"))
+        val read = JsonScalars.firstLong(usage, "cachedReadTokens", "cacheReadInputTokens", "cache_read_input_tokens")
+        val write = JsonScalars.firstLong(
+            usage,
+            "cachedWriteTokens",
+            "cacheCreationInputTokens",
+            "cache_creation_input_tokens",
+        )
+        // A live context gauge or an explicit inclusive total already counts cache reads.
+        val total = observed(JsonScalars.firstLong(usage, "totalTokens", "total_tokens"))
         val context = when {
             input == null -> terminal.inputTokens
             output != null && total == input + output -> input
-            else -> input + (read ?: 0) + (write ?: 0)
+            else -> input + (observed(read) ?: 0) + (observed(write) ?: 0)
         }
         return terminal.copy(
             inputTokens = context,
             outputTokens = output ?: terminal.outputTokens,
             measuredInput = input != null,
             measuredOutput = output != null,
-            cachedReadTokens = read,
-            cachedWriteTokens = write,
+            cachedReadTokens = observed(read),
+            cachedWriteTokens = observed(write),
         )
     }
 
-    private fun counter(usage: JsonObject?, vararg keys: String): Long? {
-        return keys.firstNotNullOfOrNull { JsonScalars.long(usage, it) }?.takeIf { it >= 0 }
-    }
+    private fun observed(value: Long?): Long? = value?.takeIf { it >= 0 }
 
     /** L3 honest failure classification of ACP `stopReason`: only `end_turn` ends clean and only `max_tokens` ends
      *  truncated; cancelled, refused, max_turn_requests, missing, or unknown reasons fail honestly. */

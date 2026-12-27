@@ -28,6 +28,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.codemode.bridge.clientscripts.ClientScriptRequest
 import splice.codemode.bridge.clientscripts.ClientScriptResult
 import splice.core.util.JsonScalars
+import splice.dialect.responses.ResponsesFunctionNamespace
 import splice.dialect.responses.tools.ToolDeferralPolicy
 import splice.head.scripted.ClientAnswer
 import splice.head.scripted.ScriptedHeads
@@ -92,7 +93,8 @@ class CodeModeToolLoadTest {
         runBlocking {
             withScriptedHeads(tmp) {
                 val name = "mcp__visual__show_widget"
-                val session = LoadSession.start(this, tmp, search(SEARCH, "select:$name"))
+                val initial = "mcp__visualize__show_widget"
+                val session = LoadSession.start(this, tmp, search(SEARCH, "select:$name"), also = listOf(initial))
                 val load = session.searched(ClientScriptResult("find", loaded = listOf(name)))
                 assertEquals(SEARCH, load.name)
                 assertEquals("select:$name", JsonScalars.str(load.input, "query"))
@@ -104,7 +106,10 @@ class CodeModeToolLoadTest {
                 }
                 assertTrue(declared, "GPT received the widget schema")
                 assertFalse(TOOL_NOTE in session.lastRead().toString())
-                assertEquals(1, session.openings().size, "the original script manual stays cached")
+                val first = session.openings().single().getValue("tools").jsonArray
+                val offered = ResponsesFunctionNamespace().members(first).map { JsonScalars.str(it.jsonObject, "name") }
+                assertTrue(initial in offered, "the initial widget stays beside scripts in a large catalog")
+                assertFalse(name in offered, "the deferred widget leaves the original manual unchanged")
                 assertEquals(name, drawn.name)
                 assertEquals("<svg/>", JsonScalars.str(drawn.input, "widget_code"))
                 session.talk.result(drawn.id, "Drawn")

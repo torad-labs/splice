@@ -7,11 +7,14 @@ package splice.provider.antigravity.door
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.provider.antigravity.AGY_PROMPT_TOO_LONG_PREFIX
+import splice.provider.antigravity.AgyKeyring
 import splice.provider.antigravity.agyCommand
+import java.nio.file.Path
 
 /** A tool the gateway answers on the active prompt rather than sending back to the client. */
 public fun interface DoorToolHandler {
@@ -54,11 +57,31 @@ public class AntigravityDoorEngine(
     private val maxSessions: Int = DEFAULT_MAX_SESSIONS,
     private val idleTtlMs: Long = DEFAULT_IDLE_TTL_MS,
     private val clock: WallClock = WallClock(System::currentTimeMillis),
+    private val resumeDir: Path? = null,
+    home: Path? = null,
 ) : AutoCloseable {
     private val poolLock = Any()
     private val sessions = LinkedHashMap<String, PooledSession>()
     private val waiters = ArrayDeque<CompletableDeferred<Unit>>()
     private var closed = false
+    private val keyring = home?.let { AgyKeyring(it, log) }
+    private var turns = 0
+    private var drained = CompletableDeferred(Unit)
+
+    /** Retire idle owners before releasing the daemon lock. Active replies retain their ACP readers. */
+    public fun retire(): Int {
+        val idle = synchronized(poolLock) {
+            val keys = sessions.filterValues { it.inFlight == 0 }.keys.toList()
+            keys.mapNotNull { sessions.remove(it)?.session }
+        }
+        closeAll(idle)
+        return synchronized(poolLock) { turns }
+    }
+
+    public suspend fun drain(withinMs: Long) {
+        val done = synchronized(poolLock) { drained }
+        withTimeoutOrNull(withinMs) { done.await() }
+    }
 
     /** Runs one Anthropic Messages request against a pooled `agy acp` session. */
     public suspend fun serve(
@@ -85,6 +108,18 @@ public class AntigravityDoorEngine(
         respond: DoorAgyResponder<T>,
     ): T {
         val ask = DoorAgyRequestParser.parse(request, upstreamModel, turn)
+        synchronized(poolLock) {
+            if (turns++ == 0) drained = CompletableDeferred()
+        }
+        return try {
+            serveReserved(ask, respond)
+        } finally {
+            val done = synchronized(poolLock) { if (--turns == 0) drained else null }
+            done?.complete(Unit)
+        }
+    }
+
+    private suspend fun <T> serveReserved(ask: DoorAgyAsk, respond: DoorAgyResponder<T>): T {
         val entry = when (val acquired = acquire(ask)) {
             is AcquireResult.Acquired -> acquired.entry
             AcquireResult.Closed -> return respond(failed("antigravity door engine is closed"))
@@ -121,7 +156,8 @@ public class AntigravityDoorEngine(
             when (val step = reserve(ask, candidate)) {
                 is AcquireStep.Acquired -> return AcquireResult.Acquired(step.entry)
                 AcquireStep.Closed -> return AcquireResult.Closed
-                AcquireStep.NeedCreate -> candidate = DoorAgySession(agy, scope, io, log, ask.tools, clock)
+                AcquireStep.NeedCreate ->
+                    candidate = DoorAgySession(agy, scope, io, log, ask.tools, clock, resumeDir, keyring)
                 is AcquireStep.Wait -> {
                     candidate = null
                     awaitSlot(step.waiter)
@@ -158,14 +194,22 @@ public class AntigravityDoorEngine(
         }
         evictExpiredLocked(clock(), toClose)
         val existing = sessions[ask.conversationKey]
+            ?: return allocateSlotLocked(ask.conversationKey, candidate, toClose)
         return when {
-            existing != null && existing.continues(ask) -> {
+            existing.inFlight > 0 -> {
+                candidate?.let { toClose += it }
+                val waiter = CompletableDeferred<Unit>()
+                waiters.addLast(waiter)
+                AcquireStep.Wait(waiter)
+            }
+            existing.continues(ask) -> {
                 existing.inFlight += 1
                 candidate?.let { toClose += it }
                 AcquireStep.Acquired(existing)
             }
             else -> {
-                if (existing != null) retireLocked(ask.conversationKey, existing, toClose)
+                log("[antigravity] door replaced after transcript or tool surface changed\n")
+                retireLocked(ask.conversationKey, existing, toClose)
                 allocateSlotLocked(ask.conversationKey, candidate, toClose)
             }
         }
@@ -196,6 +240,8 @@ public class AntigravityDoorEngine(
             .map { it.key }
         expired.forEach { key ->
             val removed = sessions.remove(key) ?: return@forEach
+            val reason = if (removed.session.dead) "child exited" else "idle"
+            log("[antigravity] door evicted: $reason\n")
             removed.retired = true
             toClose += removed.session
         }
@@ -214,6 +260,7 @@ public class AntigravityDoorEngine(
                 .minByOrNull { it.value.session.lastUsedMs }
                 ?.key ?: return false
             val removed = sessions.remove(oldestKey) ?: return false
+            log("[antigravity] door evicted: capacity\n")
             removed.retired = true
             toClose += removed.session
         }

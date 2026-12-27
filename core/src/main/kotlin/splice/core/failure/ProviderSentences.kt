@@ -19,6 +19,7 @@ internal class ProviderSentences(private val spoken: Spoken) {
         is FailureCause.Provider.NeedsPayment -> payment(cause, facts)
         is FailureCause.Provider.Overloaded -> overloaded(cause, facts.head, ongoing)
         is FailureCause.Provider.ServerError -> server(cause.fault, at, facts.head, ongoing)
+            .copy(quote = cause.said?.takeIf { it.text == DISCARDED_GENERATION })
         is FailureCause.Provider.TooLong -> tooLong(cause, facts)
         is FailureCause.Provider.AuthRejected -> login(cause, facts, ongoing)
         is FailureCause.Provider.ToolTear -> tear(cause.runaway, facts.head)

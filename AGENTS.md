@@ -11,7 +11,7 @@ Keep the Kotlin structural rules, behavioral suites and byte-exact migration fix
 ## Gateway
 
 - Terminal and Desktop use one model catalog and separate keys. Preserve exact IDs, supplied metadata, reasoning options, discovery prefix, state filenames, head config directories, ports and health version. Resolve the state root with StatePaths. Keep launch overlays free of credentials. Preserve user-owned files.
-- Install and restart Splice at any time, without asking or waiting for tests, turns or a quiet moment. `splice restart` starts the next daemon beside the running one, answers under way finish, and clients resend any turn that had not started answering.
+- Install and restart Splice at any time, without asking or waiting for tests, turns or a quiet moment. `splice restart` starts the next daemon beside the running one, the retiring daemon drains active replies including Gemini Chat within the configured handover deadline. Clients resend turns that had not started answering. A paused tool exchange can require recovery on the new daemon.
 - Respect each setting's live or restart disposition and per-head overrides. Use the shared ConfigService and HeadLifecycle. Preserve all route and authentication boundaries. Verify gateway changes with a successful operation on the affected machine and profile, not just the local config or picker.
 
 ## Releases: Cloudflare first

@@ -17,6 +17,7 @@ internal data class DoorAgyTranscript(
     val openingPrefix: String?,
     val systemOnlyPrefix: String?,
     val said: List<String>,
+    val fullHistory: String? = null,
 ) {
     /** True when the last message is all of it that a session which has [heard] this much has not seen. */
     fun continues(heard: List<String>): Boolean = said.dropLast(1) == heard

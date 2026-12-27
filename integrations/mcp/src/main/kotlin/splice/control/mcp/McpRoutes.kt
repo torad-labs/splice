@@ -237,10 +237,13 @@ public class McpRoutes(
             )
             return
         }
-        answer(
-            call,
-            host.compact.post(name, headers[UPSTREAM_SESSION_HEADER], body, headers[PROTOCOL_HEADER], entry),
-        )
+        val session = headers[UPSTREAM_SESSION_HEADER]
+        val reply = host.compact.post(name, session, body, headers[PROTOCOL_HEADER], entry)
+        // Only initialize assigns a client ID. A parallel request can have no header yet and get a
+        // private upstream session. Advertising that ID would change the client's transport mid-flight.
+        val assigning = session == null && reply.sessionId != null
+        val handshake = assigning && codec.parse(body)?.let(codec::method) == "initialize"
+        answer(call, if (handshake) reply else reply.copy(sessionId = null))
     }
 
     /** Compact projection is request-response only; MCP's answer for no server-push SSE stream is 405. */

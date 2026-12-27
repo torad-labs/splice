@@ -73,6 +73,34 @@ class AntigravityDoorEngineTest {
     }
 
     @Test
+    fun `a large system travels once and the next message resumes after retirement`() = runBlocking {
+        val wire = tempDir.resolve("requests")
+        val script = writeFakeAgy(multiTurnAgyScript(wire))
+        val records = tempDir.resolve("sessions")
+        val system = "project-rule".repeat(13_000)
+        val first = "four".repeat(10_000)
+        val turns = listOf("user" to first, "assistant" to "reply-1", "user" to "continue")
+        for (conversation in listOf(turns.take(1), turns)) {
+            val request = buildJsonObject {
+                put("system", system)
+                put("messages", chatRequest(conversation).getValue("messages"))
+            }
+            AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, listOf(script.toString()), resumeDir = records)
+                .use { engine ->
+                    val answer = engine.serve(request, "gem-4-neon", RecordingSink(), sessionHint = "test")
+                    assertTrue(answer is DoorAgyTurnResult.Completed, answer.toString())
+                    engine.retire()
+                }
+        }
+        val lines = Files.readAllLines(wire)
+        assertTrue(system in lines.single { "session/new" in it })
+        assertTrue("sess-1" in lines.single { "session/resume" in it })
+        val prompts = lines.filter { "session/prompt" in it }
+        assertTrue(first in prompts.first() && prompts.none { system in it })
+        assertTrue("continue" in prompts.last() && first !in prompts.last())
+    }
+
+    @Test
     fun `a warm prompt fits even when replaying that conversation would overflow`() = runBlocking {
         val script = writeFakeAgy(multiTurnAgyScript())
         AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
@@ -453,15 +481,21 @@ class AntigravityDoorEngineTest {
         }
     }
 
-    private fun multiTurnAgyScript(): String = """
+    private fun multiTurnAgyScript(wire: Path? = null): String = """
         #!/usr/bin/env bash
         set -euo pipefail
         prompt_count=0
+        wire="${wire ?: "/dev/null"}"
         while IFS= read -r line; do
+          echo "${'$'}line" >> "${'$'}wire"
           if [[ "${'$'}line" == *'"method":"initialize"'* ]]; then
             id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"promptCapabilities\":{\"image\":true}}}}"
-          elif [[ "${'$'}line" == *'"method":"session/new"'* ]]; then
+            if [[ "${'$'}wire" != "/dev/null" ]]; then
+              echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"_meta\":{\"antigravity\":{\"systemPrompt\":{\"append\":true}}},\"promptCapabilities\":{\"image\":true}}}}"
+            else
+              echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"promptCapabilities\":{\"image\":true}}}}"
+            fi
+          elif [[ "${'$'}line" == *'"method":"session/new"'* || "${'$'}line" == *'"method":"session/resume"'* ]]; then
             id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
             echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"sessionId\":\"sess-1\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gem-4-neon\",\"options\":[{\"value\":\"gem-4-neon\",\"name\":\"Gemini 4 Neon\"}]}]}}"
           elif [[ "${'$'}line" == *'"method":"session/set_config_option"'* ]]; then

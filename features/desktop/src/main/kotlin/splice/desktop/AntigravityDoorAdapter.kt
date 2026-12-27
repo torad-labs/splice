@@ -100,6 +100,8 @@ public class AntigravityDoorAdapter(
         res.signedOut -> FailureCause.Provider.AuthRejected(LoginOwner.SPLICE)
         res.message.startsWith(AGY_NO_MODEL_PREFIX) ->
             FailureCause.Provider.ModelMissing(res.message.removePrefix(AGY_NO_MODEL_PREFIX).trim())
+        res.message == "A response attempt was blocked by content safety filters" ->
+            FailureCause.Provider.Refused(RefusedBy.FILTER, ProviderWordsFilter.of(res.message))
         res.message == AGY_PROMPT_REFUSED_MSG ->
             FailureCause.Provider.Refused(RefusedBy.MODEL, ProviderWordsFilter.of(res.message))
         res.message.startsWith(AGY_PROMPT_TOO_LONG_PREFIX) ->

@@ -78,6 +78,8 @@ public object ProviderWordsFilter {
     /** The words a person may read out of [raw], or null when none are left. */
     public fun of(raw: String?): ProviderWords? {
         val text = raw?.trim()?.takeIf { it.isNotEmpty() && json(it) == null } ?: return null
+        // A provider can name the failed generation itself. Keep only these complete diagnostics.
+        if (text == DISCARDED_GENERATION || text == BLOCKED_GENERATION) return ProviderWords(text)
         val spoken = SPACES.replace(EM_DASH_CLAUSE.replace(text.take(MAX_READ), ", "), " ")
         val sentences = spoken.split(SENTENCE_BREAK).let { if (text.length > MAX_READ) it.dropLast(1) else it }
         val kept = sentences.firstNotNullOfOrNull(::kept) ?: return null
@@ -141,3 +143,6 @@ public object ProviderWordsFilter {
         return body.substring(0, cut).trimEnd(',', ';', ':', '-', ' ') + "."
     }
 }
+
+internal const val DISCARDED_GENERATION = "A response attempt was discarded due to a generation error"
+internal const val BLOCKED_GENERATION = "A response attempt was blocked by content safety filters"

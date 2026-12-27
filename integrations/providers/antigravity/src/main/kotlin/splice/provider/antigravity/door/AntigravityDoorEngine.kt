@@ -17,6 +17,11 @@ import splice.provider.antigravity.AgyKeyring
 import splice.provider.antigravity.agyCommand
 import java.nio.file.Path
 
+/** Writes and flushes one Door HTTP response while handover drain stays open for it. */
+public fun interface DoorResponseWriter<T> {
+    public suspend operator fun invoke(): T
+}
+
 /** A tool the gateway answers on the active prompt rather than sending back to the client. */
 public fun interface DoorToolHandler {
     public suspend fun answer(input: JsonObject): DoorToolAnswer
@@ -91,6 +96,19 @@ public class AntigravityDoorEngine(
     public suspend fun drain(withinMs: Long) {
         val done = synchronized(poolLock) { drained }
         withTimeoutOrNull(withinMs) { done.await() }
+    }
+
+    /** Hold the handover drain open until an HTTP response using this engine finishes writing and flushing. */
+    public suspend fun <T> holdResponse(write: DoorResponseWriter<T>): T {
+        synchronized(poolLock) {
+            if (turns++ == 0) drained = CompletableDeferred()
+        }
+        return try {
+            write()
+        } finally {
+            val done = synchronized(poolLock) { if (--turns == 0) drained else null }
+            done?.complete(Unit)
+        }
     }
 
     /** Runs one Anthropic Messages request against a pooled `agy acp` session. */

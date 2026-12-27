@@ -52,9 +52,11 @@ test("only selected tasks incur cases, with both host inventories and separate r
   expect(mac.find(c => c.id === "macos.native")?.isolation).toBe("macos-disposable");
   expect(mac.find(c => c.id === "macos.linked-java")?.isolation).toBe("portable");
   expect(mac.some(c => c.isolation === "linux-systemd")).toBe(false);
-  for (const id of ["H4a", "H4b.reject", "H4b.auto", "H4b.manual", "H4b.auto.nonsocket", "H6a", "H6a.recut", "hub"]) {
+  for (const id of ["H4a", "H4a.gemini", "H4b.reject", "H4b.auto", "H4b.manual", "H4b.auto.nonsocket", "H6a", "H6a.recut", "hub"]) {
     expect(linux.find(c => c.id === id)?.isolation).toBe("linux-systemd");
   }
+  const e2eFull = readLadder(layout().repoRoot).find(l => l.task === "e2eFullMatrix");
+  expect(e2eFull?.inputs).toContain("integrations/providers/antigravity/src/main/**");
   for (const profile of readRegistryKinds(layout().repoRoot)) {
     for (const action of ["A1", "A7"]) expect(linux.map(c => c.id)).toContain(action + "." + profile);
   }

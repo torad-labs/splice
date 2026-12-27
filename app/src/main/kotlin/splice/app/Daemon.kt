@@ -648,17 +648,25 @@ public class Daemon internal constructor(
         kept + chats
     }
 
-    /** Finish retained replies (heads, providers and any adopted team server listener) before closing the old control
-     *  engine. No daemon lock is held while they end. */
+    /** Finish retained replies (heads, providers, Antigravity Door chats and any adopted team server listener) before
+     *  closing the old control engine. No daemon lock is held while they end. */
     public suspend fun finish(withinMs: Long) {
         val routes = heads.values.map { it.head } + providers.running()
-        supervisorScope {
-            val serverFinish = launch { server.finish(withinMs) }
-            launch { antigravity.finish(withinMs) }
-            headShutdown.finishHeads(routes, withinMs, log) { controlPlane.ownership.close() }
-            serverFinish.join()
+        val began = System.nanoTime()
+        try {
+            supervisorScope {
+                val serverFinish = launch { server.finish(withinMs) }
+                val antigravityFinish = launch { antigravity.finish(withinMs) }
+                headShutdown.finishHeads(routes, withinMs, log)
+                antigravityFinish.join()
+                serverFinish.join()
+            }
+        } finally {
+            controlPlane.ownership.close()
+            val closedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began)
+            log("[daemon] retire: control closed ${closedMs}ms after the lock was freed\n")
+            controlPlane.modRunner.stop("handover")
         }
-        controlPlane.modRunner.stop("handover")
     }
 
     public suspend fun stop(): Unit = stopLock.withLock {

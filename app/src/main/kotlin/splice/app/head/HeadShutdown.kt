@@ -114,20 +114,17 @@ internal class HeadShutdown(
         return kept.get()
     }
 
-    /** Finish retained turns in parallel. The old control engine closes after its provider replies are done. The
-     *  hand-over already released the daemon lock, so retained replies do not delay the next daemon. */
+    /** Finish retained turns in parallel. The hand-over already released the daemon lock, so retained replies do not
+     *  delay the next daemon. */
     internal suspend fun finishHeads(
         heads: Collection<TurnRouteLifetime>,
         withinMs: Long,
         log: LogSink,
-        stopControl: StopControl,
     ) {
         val began = System.nanoTime()
         val elapsedMs = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began) }
         withContext(stopDispatcher) {
             eachHead(heads, failureHandler(log), log, "finish", HeadStopStep { it.finish(withinMs) })
-            stopControl()
-            log("[daemon] retire: control closed ${elapsedMs()}ms after the lock was freed\n")
         }
         log("[daemon] retire: every kept turn ended at ${elapsedMs()}ms\n")
     }

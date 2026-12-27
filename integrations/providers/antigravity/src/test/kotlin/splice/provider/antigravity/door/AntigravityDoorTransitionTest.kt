@@ -116,7 +116,7 @@ class AntigravityDoorTransitionTest {
             }
             val receipt = RecordingSink()
             engine1.serve(steer, "gem-4-neon", receipt)
-            assertTrue(receipt.text.single().contains("pending"))
+            assertTrue(receipt.text.single().contains("queued"))
             engine1.retire()
             sink1.tools.single()
         }

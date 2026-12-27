@@ -97,8 +97,13 @@ public class AntigravityDoorEngine(
         sink: DoorAgySink,
         sessionHint: String? = null,
         compaction: Boolean = false,
+        auxiliary: Boolean = false,
     ): DoorAgyTurnResult =
-        withTurn(request, upstreamModel, DoorTurnScope(sessionHint, sink.localTools.keys, compaction)) { turn ->
+        withTurn(
+            request,
+            upstreamModel,
+            DoorTurnScope(sessionHint, sink.localTools.keys, compaction, auxiliary),
+        ) { turn ->
             when (turn) {
                 is DoorAgyDispatch.Ready -> turn.run(sink)
                 is DoorAgyDispatch.Overflow ->

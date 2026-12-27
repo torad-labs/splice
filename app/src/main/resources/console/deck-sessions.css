@@ -19,6 +19,7 @@
   --srow-act-h: 2.2rem;
   --row-shut: 0fr;
   --drop-min: 6rem;
+  --move-draft-max-h: 20vh;
   --read-w: 66rem;
   --q-w: 34rem;
   --req-h: 0.6rem;
@@ -415,4 +416,4 @@ body.is-conv .comp-wrap .comp {
 /* Keep the original destination and each choice together above the board or conversation. */
 .pending-moves { display: grid; gap: var(--sp-2); margin-bottom: var(--sp-2); min-width: 0; }
 .pending-moves[hidden] { display: none; }
-.pending-moves .move-draft { white-space: pre-wrap; max-height: 20vh; overflow: auto; color: var(--ink); }
+.pending-moves .move-draft { white-space: pre-wrap; max-height: var(--move-draft-max-h); overflow: auto; color: var(--ink); }

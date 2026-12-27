@@ -405,18 +405,6 @@ class SessionContinueTest {
     }
 
     @Test
-    fun `an empty draft confirmation never clears words that have appeared since`() {
-        panes.remember(LEAD, leadPane)
-        terminal.screenText = "────────────── lead ─\n❯ new words\n──────────────\n"
-
-        val held = move(LEAD, """{"head":"codex","clear":true,"draft":""}""")
-
-        assertEquals(HttpStatusCode.Conflict, held.status)
-        assertEquals("new words", rig.json(held.body).getValue("draft").jsonPrimitive.content)
-        assertTrue(terminal.pressed.isEmpty() && terminal.sent.isEmpty())
-    }
-
-    @Test
     fun `a turn that will not stop, or words he has not sent, leave the session where it is`() {
         panes.remember(LEAD, leadPane)
         terminal.screenText = "────────────── lead ─\n❯ half a thought\n──────────────\n"

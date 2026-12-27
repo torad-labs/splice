@@ -26,7 +26,30 @@ internal object DoorPromptReply {
         val usage = result?.get("usage") as? JsonObject
         val input = JsonScalars.long(usage, "inputTokens") ?: previousInput
         val output = JsonScalars.long(usage, "outputTokens") ?: previousOutput
-        return classifyStopReason(stop, input, output)
+        val terminal = classifyStopReason(stop, input, output)
+        if (terminal !is DoorAgyTurnResult.Completed || usage == null) return terminal
+        return withCache(terminal, usage)
+    }
+
+    private fun withCache(
+        terminal: DoorAgyTurnResult.Completed,
+        usage: JsonObject,
+    ): DoorAgyTurnResult.Completed {
+        val input = terminal.inputTokens
+        val read = counter(usage, "cachedReadTokens", "cacheReadInputTokens", "cache_read_input_tokens")
+        val write = counter(usage, "cachedWriteTokens", "cacheCreationInputTokens", "cache_creation_input_tokens")
+        // agy's ACP split has fresh input. An explicit inclusive total or live context gauge already counts the cache.
+        val inclusive = JsonScalars.long(usage, "totalTokens") == input + terminal.outputTokens ||
+            "inputTokens" !in usage
+        return terminal.copy(
+            inputTokens = if (inclusive) input else input + (read ?: 0) + (write ?: 0),
+            cachedReadTokens = read,
+            cachedWriteTokens = write,
+        )
+    }
+
+    private fun counter(usage: JsonObject, vararg keys: String): Long? {
+        return keys.firstNotNullOfOrNull { JsonScalars.long(usage, it) }?.takeIf { it >= 0 }
     }
 
     /** L3 honest failure classification of ACP `stopReason`: only `end_turn` ends clean and only `max_tokens` ends

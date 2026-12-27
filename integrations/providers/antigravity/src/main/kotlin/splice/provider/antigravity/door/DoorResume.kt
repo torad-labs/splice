@@ -2,6 +2,8 @@ package splice.provider.antigravity.door
 
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.provider.antigravity.AgyFolders
+import splice.provider.antigravity.AgyScratch
 import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
@@ -21,6 +23,11 @@ internal class DoorResume(
     private val digests = DoorDigests()
     private val surface = digests.of(tools.sortedBy { it.name }.map { it.toString() })
     private var completed: Pair<Path, String>? = null
+
+    fun workspace(key: String): AgyScratch {
+        val scope = directory?.toAbsolutePath()?.normalize() ?: return AgyFolders().make()
+        return AgyFolders().reserve(digests.of(listOf(scope.toString(), key)), log)
+    }
 
     private fun file(key: String, heard: List<String>): Path? =
         directory?.resolve(digests.of(listOf(key, surface) + heard) + ".session")

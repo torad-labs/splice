@@ -16,6 +16,7 @@ import splice.core.failure.ServerFault
 import splice.core.index.WireBlockIndex
 import splice.core.json.SpliceJson
 import splice.core.model.ModelCatalog
+import splice.core.turn.CacheWrite
 import splice.core.turn.ToolSurfacePolicyResolver
 import splice.core.turn.Usage
 import splice.core.turn.UsageField
@@ -88,7 +89,14 @@ public class AntigravityDoorAdapter(
                 usage = Usage(
                     inputTokens = res.inputTokens,
                     outputTokens = res.outputTokens,
-                    reported = UsageField.entries.toSet(),
+                    cachedTokens = res.cachedReadTokens ?: 0,
+                    cacheWrite = CacheWrite(res.cachedWriteTokens ?: 0),
+                    reported = buildSet {
+                        add(UsageField.INPUT)
+                        add(UsageField.OUTPUT)
+                        if (res.cachedReadTokens != null) add(UsageField.CACHED)
+                        if (res.cachedWriteTokens != null) add(UsageField.CACHE_WRITE)
+                    },
                 ),
             )
             is DoorAgyTurnResult.Failed -> DirectTurnOutcome(

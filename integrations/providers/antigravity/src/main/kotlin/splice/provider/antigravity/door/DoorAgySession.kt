@@ -25,7 +25,6 @@ import splice.provider.antigravity.AGY_SIGN_IN
 import splice.provider.antigravity.AcpConnection
 import splice.provider.antigravity.AcpDispatch
 import splice.provider.antigravity.AcpIncoming
-import splice.provider.antigravity.AgyFolders
 import splice.provider.antigravity.AgyKeyring
 import splice.provider.antigravity.AgyOpen
 import splice.provider.antigravity.AgyOpener
@@ -283,7 +282,7 @@ private class DoorSessionOpener(
 
     private suspend fun openAgy(ask: DoorAgyAsk): DoorStep<AgySession> {
         bridge.setTools(initialTools)
-        val made = AgyFolders().make()
+        val made = resume.workspace(ask.conversationKey)
         val folder = made.path ?: return unusable(made.reason)
         if (!state.publishScratch(made)) return closed()
         val connection = try {

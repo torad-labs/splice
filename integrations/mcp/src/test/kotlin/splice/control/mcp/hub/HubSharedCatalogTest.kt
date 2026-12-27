@@ -82,6 +82,11 @@ class HubSharedCatalogTest {
         val complete = JsonObject(catalog + ("nextCursor" to JsonNull))
         keep(hub, complete)
         assertEquals(complete, hub.sharedTools(mapOf("shared" to spec))["shared"])
+        keep(hub, malformed.first())
+        assertEquals(complete, hub.sharedTools(mapOf("shared" to spec))["shared"])
+        val empty = buildJsonObject { put("tools", JsonArray(emptyList())) }
+        keep(hub, empty)
+        assertEquals(empty, hub.sharedTools(mapOf("shared" to spec))["shared"])
         val resolved = checkNotNull(hub.resolve("""{"server":"shared"}""").body?.let(codec::parse))
         val listing = Path.of(checkNotNull(JsonScalars.str(resolved, "listing")))
         Files.writeString(listing, "incomplete-json")

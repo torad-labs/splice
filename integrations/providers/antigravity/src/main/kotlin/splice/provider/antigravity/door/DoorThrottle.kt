@@ -63,8 +63,8 @@ internal class DoorThrottle(private val log: LogSink) {
     private fun limitedInTail(channel: FileChannel): Boolean {
         val size = channel.size()
         if (size <= offset) return false
-        channel.position(maxOf(offset, size - TAIL_BYTES))
-        val bytes = ByteBuffer.allocate(TAIL_BYTES)
+        channel.position(maxOf(offset, size - AGY_DIAGNOSTIC_TAIL_BYTES))
+        val bytes = ByteBuffer.allocate(AGY_DIAGNOSTIC_TAIL_BYTES)
         channel.read(bytes)
         val text = String(bytes.array(), 0, bytes.position(), Charsets.UTF_8)
         val terminal = text.substringAfterLast("ACP Request received: $SESSION_PROMPT_METHOD")
@@ -86,7 +86,7 @@ internal class DoorThrottle(private val log: LogSink) {
 }
 
 // why: the tail includes the terminal diagnostic even with unrelated MCP housekeeping.
-private const val TAIL_BYTES = 8192
+private const val AGY_DIAGNOSTIC_TAIL_BYTES = 8192
 private val LIMIT = Regex(
     """\b(RESOURCE_?EXHAUSTED|HTTP ${HttpStatus.TOO_MANY_REQUESTS}|Individual quota reached)\b""",
     RegexOption.IGNORE_CASE,

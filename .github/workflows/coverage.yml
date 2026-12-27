@@ -12,49 +12,22 @@ jobs:
       fail-fast: false
       matrix:
         rep: [1, 2]
-        name: [base, heap, heap-parallelgc, inprocess]
+        name: [heap, heap-pgc, big-pgc]
+        mode: [split, together]
         include:
-          - { name: base, args: "" }
-          - { name: heap, args: "-Dorg.gradle.jvmargs='-Xmx3g -XX:MaxMetaspaceSize=1g' -Pkotlin.daemon.jvmargs='-Xmx6g -XX:MaxMetaspaceSize=1g'" }
-          - { name: heap-parallelgc, args: "-Dorg.gradle.jvmargs='-Xmx3g -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC' -Pkotlin.daemon.jvmargs='-Xmx6g -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC'" }
-          - { name: inprocess, args: "-Dorg.gradle.jvmargs='-Xmx8g -XX:MaxMetaspaceSize=2g -XX:+UseParallelGC' -Pkotlin.compiler.execution.strategy=in-process" }
+          - { name: heap, gradle: "-Xmx3g -XX:MaxMetaspaceSize=1g", kotlin: "-Xmx6g -XX:MaxMetaspaceSize=1g" }
+          - { name: heap-pgc, gradle: "-Xmx3g -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC", kotlin: "-Xmx6g -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC" }
+          - { name: big-pgc, gradle: "-Xmx2g -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC", kotlin: "-Xmx9g -Xms4g -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: { persist-credentials: false }
       - uses: ./.github/actions/ci-setup
-      - name: main classes
-        run: |
-          s=$(date +%s); eval ./gradlew --no-build-cache --no-configuration-cache --console=plain --profile ${{ matrix.args }} classes testFixturesClasses > a.log 2>&1 || { tail -40 a.log; exit 1; }
-          echo "RESULT ${{ matrix.name }} main $(( $(date +%s) - s )) s"
-      - name: test classes, warm daemon
-        run: |
-          s=$(date +%s); eval ./gradlew --no-build-cache --no-configuration-cache --console=plain --profile ${{ matrix.args }} testClasses > b.log 2>&1 || { tail -40 b.log; exit 1; }
-          echo "RESULT ${{ matrix.name }} test $(( $(date +%s) - s )) s"
-          nproc; free -g | head -2; ps -eo rss,args --sort=-rss | head -4 | cut -c1-140
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with: { name: "profile-${{ matrix.name }}-${{ matrix.rep }}", path: build/reports/profile/ }
-  keys:
-    name: keys ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-15]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: { persist-credentials: false }
-      - if: runner.os == 'macOS'
-        run: |
-          echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
-          echo "$JAVA_HOME_21_arm64/bin" >> "$GITHUB_PATH"
-      - if: runner.os == 'Linux'
-        uses: ./.github/actions/ci-setup
-      - if: runner.os == 'macOS'
-        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
-        with: { cache-read-only: true }
       - run: |
-          java -version
-          ./gradlew --build-cache --no-configuration-cache --console=plain -Dorg.gradle.caching.debug=true :core:compileKotlin --rerun-tasks > k.log 2>&1 || { tail -40 k.log; exit 1; }
-          grep -nE "Appending|Build cache key|Non-cacheable" k.log > keys.log; wc -l keys.log
+          mkdir -p ~/.gradle
+          printf "org.gradle.jvmargs=%s\nkotlin.daemon.jvmargs=%s\n" "${{ matrix.gradle }}" "${{ matrix.kotlin }}" >> ~/.gradle/gradle.properties
+          cat ~/.gradle/gradle.properties
+          go() { s=$(date +%s); ./gradlew --no-build-cache --no-configuration-cache --console=plain --profile "${@:2}" > a.log 2>&1 || { tail -40 a.log; exit 1; }; echo "RESULT ${{ matrix.name }} ${{ matrix.mode }} $1 $(( $(date +%s) - s )) s"; }
+          if [ "${{ matrix.mode }}" = split ]; then go main classes testFixturesClasses; go test testClasses; else go all classes testFixturesClasses testClasses; fi
+          free -g | head -2; ps -eo rss,args --sort=-rss | head -4 | cut -c1-140
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with: { name: "keys-${{ matrix.os }}", path: keys.log }
+        with: { name: "profile-${{ matrix.name }}-${{ matrix.mode }}-${{ matrix.rep }}", path: build/reports/profile/ }

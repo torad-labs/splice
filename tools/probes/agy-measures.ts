@@ -5,6 +5,8 @@ import type { Generation, Last } from "./agy-generation";
 const help = {
   agy_generations_total: "Local planner generations by transport and observed cache read.",
   agy_input_tokens_total: "Input tokens reported by agy, split by fresh and cached.",
+  agy_checkpoint_calls_total: "Adjacent same-model generations across a summary checkpoint at any input size.",
+  agy_checkpoint_fresh_tokens_total: "Fresh input on generations following a summary checkpoint.",
   agy_pairs_total: "Adjacent comparable large calls by boundary, gap and observed cache read.",
   agy_zero_read_input_tokens_total: "Fresh tokens on comparable zero-read calls, including new material.",
   agy_pair_fingerprints_total: "Comparable pairs by fingerprint coverage and cache outcome.",
@@ -83,8 +85,13 @@ export class Measures {
 
   private pair(previous: Last, next: Generation, result: string) {
     const gap = next.at - previous.at;
-    if (previous.index + 1 !== next.index || previous.step >= next.step || previous.model !== next.model ||
-        previous.input < 100_000 || next.input < 100_000 || gap < 0) return;
+    if (previous.index + 1 !== next.index || previous.step >= next.step || previous.model !== next.model || gap < 0) return;
+    // Summaries can shrink a large chat far below the normal large-pair cutoff.
+    if (next.trigger === "checkpoint") {
+      this.add("agy_checkpoint_calls_total", { result });
+      this.add("agy_checkpoint_fresh_tokens_total", { result }, next.fresh);
+    }
+    if (previous.input < 100_000 || next.input < 100_000) return;
     const execution = boundary(previous.execution, next.execution);
     const owner = boundary(previous.owner, next.owner);
     const time = gap <= 240 ? "short" : gap <= 600 ? "medium" : "long";

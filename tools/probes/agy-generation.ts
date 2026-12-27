@@ -131,7 +131,7 @@ export interface Generation extends Last {
   transport: "acp" | "cli" | "unknown";
   fresh: number;
   cached?: number;
-  trigger: "task" | "restart" | "other";
+  trigger: "task" | "restart" | "checkpoint" | "other";
   resultBytes: number;
   changes?: string[];
   firstChange?: number;
@@ -166,15 +166,20 @@ function observation(db: Database, row: GenRow, previous: Last | undefined, owne
   const execution = record.first(4);
   let trigger: Generation["trigger"] = "other";
   let resultBytes = 0;
-  if (previous && step > previous.step) {
-    const events = db.query<{ size: number; data: Uint8Array }, [number, number]>(
-      "SELECT length(step_payload) AS size, substr(step_payload,1,4096) AS data FROM steps WHERE idx>? AND idx<? AND step_type=101",
+  if (previous && previous.step >= 0 && step > previous.step) {
+    const events = db.query<{ kind: number; size: number; data: Uint8Array }, [number, number]>(
+      "SELECT step_type AS kind, length(step_payload) AS size, substr(step_payload,1,4096) AS data " +
+      "FROM steps WHERE idx>? AND idx<? AND step_type IN (23,101)",
     );
     for (const event of events.all(previous.step, step)) {
+      if (event.kind === 23) {
+        if (trigger !== "restart") trigger = "checkpoint";
+        continue;
+      }
       const data = Buffer.from(event.data);
       if (data.includes("stopped due to server restart")) trigger = "restart";
       if (data.includes("finished with result")) {
-        if (trigger !== "restart") trigger = "task";
+        if (trigger === "other") trigger = "task";
         resultBytes += event.size;
       }
     }

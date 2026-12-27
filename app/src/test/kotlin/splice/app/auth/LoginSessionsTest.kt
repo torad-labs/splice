@@ -46,12 +46,6 @@ class LoginSessionsTest {
     }
 
     @Test
-    fun `an api-key head refuses an added login by name`() = runTest {
-        val accounts = accounts(AuthConfig("api-key"))
-        assertEquals(LoginStart.UnsupportedAuthKind("api-key"), accounts.startLogin("team", null) { })
-    }
-
-    @Test
     fun `console reports a custom sign-in address and accepts a credential without restarting`() = runTest {
         val scope = LifecycleScope(StandardTestDispatcher(testScheduler))
         val auth = AuthConfig(

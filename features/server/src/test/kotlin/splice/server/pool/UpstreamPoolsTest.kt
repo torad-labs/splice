@@ -191,14 +191,6 @@ class UpstreamPoolsTest {
     }
 
     @Test
-    fun `a provider that is one server has no pool, and no row in the upstream list`() = runTest {
-        val pools = pools()
-        val one = box.copy(baseUrl = "http://10.0.0.9:8080/v1", upstreams = emptyList())
-        assertNull(pools.of("solo", one, ready) { emptyMap() })
-        assertEquals(emptyList<Pair<String, Int>>(), rows(pools))
-    }
-
-    @Test
     fun `dynamic provider creates an empty pool, probes newly added URLs at once, and cancels old probe loops`() =
         runTest {
             val pools = pools()

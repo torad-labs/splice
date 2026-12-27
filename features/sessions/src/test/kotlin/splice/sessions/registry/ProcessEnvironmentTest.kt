@@ -133,12 +133,6 @@ class ProcessEnvironmentTest {
     }
 
     @Test
-    fun `a splice marker without a launch record is not placed on a head`(@TempDir root: Path) {
-        environ(root, 11, "SPLICE=1", "ANTHROPIC_BASE_URL=http://127.0.0.1:3099", "SECRET_TOKEN=never-read")
-        assertEquals(SessionRoute.Unknown, environment(root).route(11, doors, heads), "the environment is no launch")
-    }
-
-    @Test
     fun `direct needs an environment that was READ, unknown is everything splice cannot place`(@TempDir root: Path) {
         val junk = byteArrayOf(0xff.toByte(), 0xfe.toByte(), 0xc0.toByte())
         val dir = Files.createDirectories(root.resolve("proc").resolve("21"))

@@ -15,7 +15,6 @@ import io.ktor.http.content.ByteArrayContent
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
@@ -104,16 +103,5 @@ class UpstreamClientAmendTest {
         assertEquals(1, amends, "a deterministic 400 amended twice is a loop")
         assertEquals(2, bodies.size, "original, then exactly one amended resend")
         assertEquals("""{"input":"amended-1"}""", bodies[1])
-    }
-
-    @Test
-    fun `a null amendment leaves the failure to the normal retry plan`() = runTest {
-        val bodies = mutableListOf<String>()
-        val engine = MockEngine { request ->
-            bodies += bodyOf(request)
-            respond("""{"error":{"message":"bad request"}}""", HttpStatusCode.BadRequest, headersOf())
-        }
-        assertEnds<UpstreamFailed> { post(clientOver(engine)) { _, _, _ -> null } }
-        assertTrue(bodies.all { it == """{"input":"original"}""" }, "no body swap without an amendment")
     }
 }

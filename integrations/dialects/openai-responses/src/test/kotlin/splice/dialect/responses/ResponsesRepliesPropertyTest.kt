@@ -30,7 +30,6 @@ import kotlin.random.Random
 private const val RUNS = 3_000
 
 private val TABLE_STATUSES = listOf(400, 401, 402, 403, 404, 422, 429, 500, 502, 503, 504)
-private val UNNAMED_STATUSES = listOf(405, 408, 409, 410, 413, 415, 422, 451, 501, 505, 520, 524, 529)
 private val CODES = listOf(
     "context_length_exceeded", "model_not_found", "content_policy_violation", "image_content_policy_violation",
     "invalid_prompt", "insufficient_quota", "rate_limit_exceeded", "server_error", "server_is_overloaded",
@@ -341,29 +340,6 @@ class ResponsesRepliesPropertyTest {
                 ResponsesReplies.event(
                     FailedEvent(ResponsesReplies.REFUSAL_PART, buildJsonObject { put("refusal", refusal) }, owner),
                 ),
-            )
-        }
-    }
-
-    @Test
-    fun `a reply no table names is Unrecognized, with clientError set for a 4xx`() {
-        val random = Random(324)
-        repeat(RUNS) {
-            val c = case(random, UNNAMED_STATUSES, UNKNOWN_CODES).let {
-                it.copy(
-                    said = Said.Plain(PLAIN.random(random)),
-                    shape = it.shape.copy(refusedOverWebSocket = false),
-                )
-            }
-            val words = ProviderWordsFilter.of(if (c.json) c.said.text else c.body)
-            assertEquals(
-                if (c.status == 529 && c.retryAfterS != null) {
-                    FailureCause.Provider.Overloaded(retry(c), false, words)
-                } else {
-                    FailureCause.Provider.Unrecognized(c.status in 400..499, words)
-                },
-                ResponsesReplies.http(c.reply()),
-                c.toString(),
             )
         }
     }

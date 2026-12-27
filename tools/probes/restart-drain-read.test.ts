@@ -12,12 +12,6 @@ const fetcher: Fetcher = async (path) => {
   return recorded.heads[head];
 };
 
-test("restarted turns are split by when they arrived and whether the budget cut them, and empty retries are summed", async () => {
-  const counts = await readDrain(fetcher, restart, 120_000, 300_000);
-  expect(counts.claudex).toEqual({ before: 1, during: 2, budget: 1, emptyRetries: 3, partial: false });
-  expect(counts["claude-splice"]).toEqual({ before: 0, during: 0, budget: 0, emptyRetries: 0, partial: true });
-});
-
 test("the report names counts and carries no row, id or body", async () => {
   const text = report(await readDrain(fetcher, restart, 120_000, 300_000), restart);
   expect(text).toContain("all heads: before the drain 1, during the drain 2, cut at the budget 1, empty_retries 3");

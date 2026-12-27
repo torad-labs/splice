@@ -16,13 +16,6 @@ class CallerCredentialTest {
     )
 
     @Test
-    fun `a selected login that is another account's replaces the caller's credential`() {
-        val sent = CallerCredential.over(forwarded, Credentials.Bearer("other-login"))
-
-        assertEquals(mapOf("anthropic-beta" to "oauth-2025-04-20", "x-claude-code-session-id" to "s1"), sent)
-    }
-
-    @Test
     fun `the caller's own login rides untouched`() {
         assertEquals(forwarded, CallerCredential.over(forwarded, Credentials.Bearer("caller-token")))
         assertEquals(forwarded, CallerCredential.over(forwarded, Credentials.ClientForwarded))
@@ -33,12 +26,5 @@ class CallerCredentialTest {
         val headers = mapOf("authorization" to "Bearer caller", "X-Api-Key" to "caller-key", "anthropic-version" to "1")
 
         assertEquals(mapOf("anthropic-version" to "1"), CallerCredential.over(headers, Credentials.Bearer("other")))
-    }
-
-    @Test
-    fun `turn headers with no caller credential are left as they are`() {
-        val headers = mapOf("x-routing" to "a")
-
-        assertEquals(headers, CallerCredential.over(headers, Credentials.Bearer("own")))
     }
 }

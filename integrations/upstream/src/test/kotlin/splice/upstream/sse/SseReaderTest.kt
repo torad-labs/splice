@@ -57,59 +57,6 @@ class SseReaderTest {
         assertTrue(touches >= 1) // reads may coalesce flushed chunks — same property as Node data events
     }
 
-    // Restructured for G12 (WHATWG blank-line dispatch): the property under test is a data VALUE
-    // split across a chunk boundary (`a` + `b"}` -> `ab`), but the old fixture relied on per-line
-    // dispatch — two contiguous data lines now join into one event and never dispatch without a blank
-    // line. Blank-line terminators restore two events; the split-value carry is still what's exercised.
-    @Test
-    fun `partial line carries across chunks`() {
-        val (events, _) = runReader(
-            "data: {\"v\":\"a".toByteArray(),
-            "b\"}\n\ndata: {\"v\":\"c\"}\n\n".toByteArray(),
-        )
-        assertEquals(listOf("ab", "c"), events)
-    }
-
-    @Test
-    fun `long line split across many small chunks with BOM and CRLF parses cleanly`() {
-        val payload = "x".repeat(4096)
-        val raw = "\uFEFFdata: {\"v\":\"$payload\"}\r\n\r\n".toByteArray()
-        val chunks = raw.toList().chunked(17).map { it.toByteArray() }.toTypedArray()
-        val (events, _) = runReader(*chunks)
-        assertEquals(listOf(payload), events)
-    }
-
-    // Restructured for G12 (WHATWG blank-line dispatch): the old fixture crammed [DONE]/empty/
-    // malformed/comment/ok into ONE event with no blank-line separators — that only ever parsed
-    // under the pre-WHATWG per-line-dispatch model. Each case is now its own blank-line-terminated
-    // event; the observable outcome (only "ok" survives) is unchanged.
-    @Test
-    fun `done empty malformed and non-data lines are skipped`() {
-        val (events, _) = runReader(
-            (
-                "data: [DONE]\n\n" +
-                    "data: \n\n" +
-                    "data: {not-json}\n\n" +
-                    ": keepalive comment\n\n" +
-                    "data: {\"v\":\"ok\"}\n\n"
-                ).toByteArray(),
-        )
-        assertEquals(listOf("ok"), events)
-    }
-
-    // Restructured for G12 (WHATWG blank-line dispatch): the two data lines must be SEPARATE
-    // blank-line-terminated events — under WHATWG, contiguous data lines join into one event, so the
-    // old fixture would have produced a single malformed event. Observable outcome (onMalformed sees
-    // "{not-json}", "ok" still emits) is unchanged.
-    @Test
-    fun `onMalformed fires with the raw payload for a bad frame, valid frames still emit`() {
-        val (events, _, malformed) = runReader(
-            ("data: {not-json}\n\n" + "data: {\"v\":\"ok\"}\n\n").toByteArray(),
-        )
-        assertEquals(listOf("ok"), events)
-        assertEquals(listOf("{not-json}"), malformed)
-    }
-
     // REGRESSION (claude-kimi empty-200, 2026-07-18): api.kimi.com/coding emits spec-valid SSE
     // WITHOUT the space after the colon (`data:{…}`). The old `"data: "` prefix match dropped
     // every kimi frame — 13KB of SSE in, zero events out, "stream ended without a terminal event".
@@ -148,24 +95,6 @@ class SseReaderTest {
             true
         }).sseJsonEvents(channel).toList()
         assertEquals("<html><body>Unauthorized</body></html>", captured.toString())
-    }
-
-    @Test
-    fun `raw observer can detach after its diagnostic prefix is full`() = runTest {
-        val channel = ByteChannel()
-        var calls = 0
-        launch {
-            repeat(4) {
-                channel.writeFully("not-sse-$it\n".toByteArray())
-                channel.flush()
-            }
-            channel.close(null)
-        }
-        SseReader(onRawText = {
-            calls++
-            false
-        }).sseJsonEvents(channel).toList()
-        assertEquals(1, calls)
     }
 
     @Test

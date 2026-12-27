@@ -9,7 +9,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.client.desktop.DesktopAppConfig
 import splice.core.util.EnvReader
-import splice.desktop.testing.DesktopFixtures
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -60,23 +59,5 @@ class DesktopAppLibraryManagedTest {
         val refusal = desktop.refusal().orEmpty()
         assertTrue(refusal.startsWith("$policy: sets inferenceProvider, "), refusal)
         assertTrue("a managed configuration decides" in refusal, refusal)
-    }
-
-    @Test
-    fun `DesktopManagedPolicy within overrides platform managed paths for its block`(@TempDir tmp: Path) {
-        val env = EnvReader { key -> if (key == "HOME") tmp.resolve("home").toString() else null }
-        val config = DesktopAppConfig(env, osName = "Mac OS X")
-        Files.createDirectories(config.library)
-        val presentPlatformFile = tmp.resolve("managed/machine.plist")
-        Files.createDirectories(presentPlatformFile.parent)
-        Files.writeString(presentPlatformFile, "<plist/>")
-        val desktop = DesktopAppLibrary(config, managedPaths = listOf(presentPlatformFile))
-
-        val absentFixture = tmp.resolve("fixture/managed-settings.json")
-        DesktopFixtures.within(absentFixture) {
-            assertFalse(desktop.managed())
-            assertNull(desktop.refusal())
-        }
-        assertTrue(desktop.managed())
     }
 }

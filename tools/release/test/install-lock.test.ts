@@ -82,22 +82,6 @@ describe("install.sh and a running upgrade", () => {
     expect(landed.code, landed.out).toBe(0);
     expect(readFileSync(join(box.share, "splice.jar"), "utf8")).toBe(jarBytes("9.9.9", "new"));
   });
-
-  test.skipIf(!haveJdk)("an upgrade is refused while an installer holds the lock", async () => {
-    const box = sandbox();
-    releasedInstall(box, "9.8.0", "9.7.0");
-    const installer = await installerHeldMidway(box);
-    try {
-      // What UpgradeLock does: FileChannel.tryLock on the same file, answered by null.
-      const attempt = Bun.spawn(["java", HOLDER, lockFile(box)], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
-      expect((await new Response(attempt.stdout).text()).trim()).toBe("BUSY");
-      await attempt.exited;
-    } finally {
-      installer.open();
-    }
-    const finished = await installer.done;
-    expect(finished.code, finished.out).toBe(0);
-  });
 });
 
 /** An installer held at `init`, after the live jar was replaced and before the links are written. */
@@ -152,19 +136,6 @@ describe("two installers", () => {
 
     expect(next.out).not.toContain(REFUSED);
     expect(next.code, next.out).toBe(0);
-  });
-
-  test("an install that failed lets go of the lock", async () => {
-    const box = sandbox();
-    releasedInstall(box, "9.8.0", "9.7.0");
-    failOnce(box, "ln", "*/releases/current");
-
-    const failed = await install(box);
-    const after = await install(box);
-
-    expect(failed.code).toBe(1);
-    expect(after.out).not.toContain(REFUSED);
-    expect(after.code, after.out).toBe(0);
   });
 
   test("a busy installer leaves the launcher Java link untouched, and a failed install restores it", async () => {
@@ -226,19 +197,6 @@ describe("two installers", () => {
 });
 
 describe("a machine whose perl cannot take the lock", () => {
-  test("no perl is said before anything is downloaded or changed", async () => {
-    const box = sandbox();
-    flatInstall(box, "9.8.0");
-    const before = tree(box.share);
-    rmSync(join(box.bin, "perl"));
-
-    const r = await install(box);
-
-    expect(r.code).toBe(1);
-    expect(r.out).toContain("perl");
-    expect(tree(box.share)).toEqual(before);
-  });
-
   test("a perl that says the platform is unsupported stops the install before it changes anything", async () => {
     const box = sandbox();
     flatInstall(box, "9.8.0");

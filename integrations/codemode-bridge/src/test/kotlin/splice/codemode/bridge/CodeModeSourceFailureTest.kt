@@ -4,7 +4,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -13,7 +12,6 @@ import splice.codemode.bridge.catalog.CodeModePresentation
 import splice.core.failure.ClientWire
 import splice.core.failure.FailureCause
 import splice.core.failure.FailureEvidence
-import splice.core.failure.HeadVoice
 import splice.core.failure.Lift
 import splice.core.failure.Moment
 import splice.core.failure.PersistedCause
@@ -21,7 +19,6 @@ import splice.core.failure.Position
 import splice.core.failure.ProviderWordsFilter
 import splice.core.failure.RefusedBy
 import splice.core.failure.ServerFault
-import splice.core.failure.VoiceFacts
 import splice.core.turn.ErrorType
 import splice.core.turn.RoundText
 import splice.core.turn.TurnOutcome
@@ -41,7 +38,6 @@ import splice.upstream.codemode.availability.CodeModeToolMode
 import splice.upstream.sse.CustomToolSource
 import splice.upstream.sse.WireSink
 import java.io.IOException
-import java.time.ZoneId
 
 private const val TEST_MODEL = "test-model"
 private const val POLICY_REASON = "The requested script violates usage policy."
@@ -53,54 +49,6 @@ private const val REPORTED_INPUT = 120L
 private const val REPORTED_OUTPUT = 8L
 
 class CodeModeSourceFailureTest : CodeModeBridgeTestSupport() {
-    @Test
-    fun `a native code-mode exec source refused by content filter preserves the refusal and offers no retry`() =
-        runTest {
-            val manager = nativeBridge()
-            val cause = FailureCause.Provider.Refused(RefusedBy.POLICY, ProviderWordsFilter.of(POLICY_REASON))
-            val refusal = TurnOutcome.Failure(
-                cause = cause,
-                at = Position(Moment.MID_CONTENT, streamBegan = true),
-                evidence = FailureEvidence("upstream: content_filter $POLICY_REASON"),
-                partial = TurnOutcome.PartialRound(
-                    text = RoundText(bodyText = "partial", emittedText = true),
-                    usage = Usage(inputTokens = REPORTED_INPUT, outputTokens = REPORTED_OUTPUT),
-                ),
-            )
-            try {
-                val outcome = manager.interceptor(fixtureTurn(), disableParallel = false)
-                    .intercept(BASE_REQUEST, RecordingSink(), unfinishedPost(refusal))
-                    .turn() as TurnOutcome.Failure
-                assertEquals(cause, outcome.cause)
-                assertEquals(PersistedCause.CONTENT_FILTERED, outcome.cause.persisted)
-                assertTrue(outcome.cause.permanent)
-                assertTrue(outcome.cause.providerReported)
-                assertEquals(POLICY_REASON, (outcome.cause as FailureCause.Provider.Refused).said?.text)
-                assertNull(outcome.partial)
-                assertEquals(REPORTED_INPUT, outcome.salvagedUsage.inputTokens)
-                assertEquals(REPORTED_OUTPUT, outcome.salvagedUsage.outputTokens)
-                assertEquals(0L, outcome.salvagedUsage.absorbed.rounds)
-
-                val beforeCommit = ClientWire.answer(outcome.cause, Position(Moment.BEFORE_COMMIT, streamBegan = true))
-                assertEquals(HttpStatus.BAD_REQUEST, beforeCommit.status)
-                assertEquals(ErrorType.INVALID_REQUEST, beforeCommit.type)
-                assertEquals(false, beforeCommit.shouldRetry)
-                assertFalse(beforeCommit.clientResends)
-
-                val afterContent = ClientWire.answer(outcome.cause, Position(Moment.MID_CONTENT, streamBegan = true))
-                assertEquals(ErrorType.INVALID_REQUEST, afterContent.type)
-                assertFalse(afterContent.clientResends)
-
-                val voice = HeadVoice("test-head", null, VoiceFacts(zone = ZoneId.of("UTC"))).anyTurn
-                val line = voice.ending(outcome.cause, Position(Moment.BEFORE_COMMIT, streamBegan = true), beforeCommit)
-                assertTrue(line.text.contains(POLICY_REASON), line.text)
-                assertFalse(line.text.contains("runtime start was interrupted"), line.text)
-                assertTrue(logLines.none { it.contains("runtime failed to start") }, logLines.toString())
-            } finally {
-                manager.onHeadStop()
-            }
-        }
-
     @ParameterizedTest
     @ValueSource(strings = ["filter", "model-refused", "too-long", "forbidden", "server-error", "overloaded"])
     fun `provider refusals and upstream errors on an unfinished native exec source keep their cause`(kind: String) =

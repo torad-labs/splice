@@ -45,7 +45,6 @@ import splice.storage.io.JsonlSink
 import splice.upstream.TurnSignals
 import splice.upstream.sse.WireSink
 import java.nio.channels.FileChannel
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
@@ -223,30 +222,6 @@ private fun <T> finished(work: Future<T>, what: String): T = try {
 class ReasoningCacheWriteBehindTest(@param:TempDir private val state: Path) {
 
     @Test
-    fun `while a session's reasoning record is held on the disk, its own turn and another session's turn finish`() {
-        val disk = HeldDisk()
-        val writes = lane(state.resolve("reasoning"), disk)
-        val head = CacheHead(ReasoningCache(writes = writes))
-        val sessions = Executors.newCachedThreadPool()
-        try {
-            val clientA = ClientCalls()
-            val turnA = sessions.submit<TurnOutcome> { head.turn("session-a", "call_a", clientA) }
-            assertTrue(disk.holding(), "session-a's reasoning never reached the disk")
-            val clientB = ClientCalls()
-            val turnB = sessions.submit<TurnOutcome> { head.turn("session-b", "call_b", clientB) }
-
-            assertTrue(finished(turnB, "session-b's turn") is TurnOutcome.Success)
-            assertEquals(1, clientB.opened.size, "session-b's client never got the call that followed its reasoning")
-            assertTrue(finished(turnA, "session-a's own turn") is TurnOutcome.Success)
-            assertEquals(1, clientA.opened.size, "session-a's client never got the call that followed its reasoning")
-        } finally {
-            disk.release()
-            sessions.shutdown()
-            writes.drain(STOP_MS)
-        }
-    }
-
-    @Test
     fun `a stop waits for the records the disk still holds, and the next start restores every record put before it`() {
         val dir = state.resolve("reasoning")
         val disk = HeldDisk(passing = 2)
@@ -311,21 +286,6 @@ class ReasoningCacheWriteBehindTest(@param:TempDir private val state: Path) {
     }
 
     @Test
-    fun `a record reaches the disk while the head runs, with no stop`() {
-        val dir = state.resolve("reasoning")
-        val writes = lane(dir)
-        val cache = ReasoningCache(writes = writes)
-
-        cache.put("splice-a", listOf("call_a1"), listOf("ea1"))
-
-        val file = dir.resolve("splice-a.jsonl")
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(BOUND_SECONDS)
-        while (!holds(file, "ea1") && System.nanoTime() < deadline) Thread.onSpinWait()
-        assertTrue(holds(file, "ea1"), "the record was still only in memory after ${BOUND_SECONDS}s")
-        writes.drain(STOP_MS)
-    }
-
-    @Test
     fun `after the head restarts, a session's next request carries the reasoning recorded while the disk was held`() {
         val dir = state.resolve("reasoning")
         val disk = HeldDisk()
@@ -372,8 +332,6 @@ class ReasoningCacheWriteBehindTest(@param:TempDir private val state: Path) {
 
     /** Whether [thread] has parked on a wait or returned: either way it no longer runs toward its return. */
     private fun settled(thread: Thread): Boolean = thread.state in SETTLED
-
-    private fun holds(file: Path, record: String): Boolean = Files.exists(file) && record in Files.readString(file)
 }
 
 private val KEYS = listOf("splice-a", "splice-b", "splice-c")

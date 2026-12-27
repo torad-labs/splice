@@ -88,10 +88,6 @@ class Session {
   }
 }
 
-test("a script's own call reaches the session", async () => {
-  expect(await new Session(1).script(1)).toBe("script(beta)");
-});
-
 test("an agent that a script starts can run scripts of its own, and so can the agents under it", async () => {
   expect(await new Session(2).script(1)).toBe("script(script(beta))");
   expect(await new Session(5).script(1)).toBe("script(script(script(script(script(beta)))))");

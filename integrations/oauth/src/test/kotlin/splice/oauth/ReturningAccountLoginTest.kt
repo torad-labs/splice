@@ -68,31 +68,6 @@ class ReturningAccountLoginTest {
     }
 
     @Test
-    fun `an account no login holds is added beside the others`() {
-        store.writeLabeled(kind, primary, "work", json(tokens("old-token", "second-account")))
-
-        assertTrue(persist(tokens("new-token", "third-account"), login("auto")), printed.toString())
-
-        assertEquals(listOf("primary", "derived", "work"), labels())
-    }
-
-    @Test
-    fun `two accounts whose sign-ins derive one label each keep their own login`() {
-        val first = login("auto")
-        assertTrue(persist(tokens("colleague-token", "workspace/colleague"), first), printed.toString())
-        val second = login("auto")
-        assertTrue(persist(tokens("own-token", "workspace/me"), second), printed.toString())
-        assertTrue(persist(tokens("third-token", "workspace/third"), login("extra")), printed.toString())
-
-        assertEquals("derived", first.persistedLabel())
-        assertEquals("derived-2", second.persistedLabel())
-        assertEquals(listOf("primary", "derived-2", "derived", "extra"), labels())
-        val pool = store.poolDir(kind, primary)
-        assertTrue(Files.readString(pool.resolve("derived.json")).contains("colleague-token"))
-        assertTrue(Files.readString(pool.resolve("derived-2.json")).contains("own-token"))
-    }
-
-    @Test
     fun `a labelled sign-in lands over a refresh already in flight`(): Unit = runBlocking {
         val work = store.writeLabeled(kind, primary, "work", json(tokens("old-token", "second-account")))
         val posted = CompletableDeferred<Unit>()

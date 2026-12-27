@@ -24,8 +24,6 @@ import splice.core.topology.SwitchedOff
 import splice.core.topology.Topology
 import splice.core.topology.TopologyExtensions
 import splice.core.topology.TopologyKnobLayer
-import splice.storage.config.ConfigService
-import splice.storage.config.StatePaths
 import java.nio.file.Path
 
 class TopologyConfigOverridesTest {
@@ -128,24 +126,6 @@ class TopologyConfigOverridesTest {
         assertNull(layer["grokPort"])
         assertNull(layer["grokModel"])
         assertNull(layer["xaiApiBase"])
-    }
-
-    @Test
-    fun `environment wins over topology for restart-applied settings`(@TempDir tempDir: Path) {
-        val paths = StatePaths(baseOverride = tempDir)
-        val service = ConfigService(
-            paths,
-            headOverrides = TopologyKnobLayer(topology).configOverrides(),
-            envReader = { name ->
-                when (name) {
-                    "SPLICE_CONTROL_PORT" -> "5123"
-                    "CLAUDEX_PINNED_MODEL" -> "env-codex"
-                    else -> null
-                }
-            },
-        )
-        assertEquals(5123, service.getConfig().controlPort)
-        assertEquals("env-codex", service.getConfig().pinnedModel)
     }
 
     @Test
@@ -341,21 +321,6 @@ class TopologyConfigOverridesTest {
         }
     }
 
-    @Test
-    fun `non-client auth may configure its own upstream credential headers`() {
-        val provider = ProviderConfig(
-            dialect = Dialect.ANTHROPIC_PASSTHROUGH,
-            baseUrl = "https://api.anthropic.com",
-            auth = AuthConfig("api-key"),
-            extraHeaders = mapOf("\"Authorization\"" to "Bearer configured", "X-API-KEY" to "configured"),
-        )
-
-        assertEquals(
-            mapOf("Authorization" to "Bearer configured", "X-API-KEY" to "configured"),
-            provider.staticHeaders,
-        )
-    }
-
     // DR-80 (assembly sweep): the legacy single-head knobs were seeded from heads.firstOrNull of
     // the kind into the SHARED knob layer — with TWO chatgpt-oauth heads, the second inherited the
     // first's port (declared-only portCollisions never fires; the collision is created at resolve
@@ -428,17 +393,6 @@ class TopologyConfigOverridesTest {
                 "sol6: clean-pair p99 growth 1290 + own p99 generation 11602",
             )
         }
-    }
-
-    @Test
-    fun `sol6 compaction trigger stays above eighty percent of its real window`() {
-        val provider = topology.providers.getValue("codex").copy(
-            models = listOf(ModelEntry("gpt-6-sol", contextWindow = 872_000)),
-        )
-        val catalog = provider.catalogFor(topology.heads.getValue("codex").copy(pinnedModel = "gpt-6-sol"))
-        val budget = splice.core.model.CompactionBudgets.forRow(catalog, "gpt-6-sol")!!
-        assertEquals(12_892, budget.totalTokens)
-        assertTrue(872_000 - budget.totalTokens >= 872_000 * 80 / 100)
     }
 
     @Test

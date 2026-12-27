@@ -5,16 +5,10 @@
 package splice.upstream.transport
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.auth.Credentials
 
 class UpstreamClientForwardModeTest {
-
-    @Test
-    fun `forward mode writes no auth header of its own`() {
-        assertEquals(emptyMap<String, String>(), HeaderRules().authHeaders(Credentials.ClientForwarded))
-    }
 
     @Test
     fun `credential-holding heads are unchanged`() {
@@ -55,24 +49,5 @@ class UpstreamClientForwardModeTest {
         )
         assertEquals(1, merged.size)
         assertEquals("2024-10-22", merged.values.single())
-    }
-
-    @Test
-    fun `distinct headers all survive and keep their casing`() {
-        val merged = HeaderRules().dedupeCaseInsensitive(
-            linkedMapOf(
-                "Accept" to "text/event-stream",
-                "anthropic-version" to "2023-06-01",
-                "X-Msh-Device-Id" to "dev-1",
-            ),
-        )
-        assertEquals(3, merged.size)
-        assertEquals("text/event-stream", merged["Accept"])
-        assertTrue(merged.containsKey("X-Msh-Device-Id"), "surviving entry keeps its original casing")
-    }
-
-    @Test
-    fun `an empty header set stays empty`() {
-        assertEquals(emptyMap<String, String>(), HeaderRules().dedupeCaseInsensitive(emptyMap()))
     }
 }

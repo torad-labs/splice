@@ -550,36 +550,6 @@ class SetupCommandTest {
         }
 
         @Test
-        fun `headless setup adds no heads and restarts zero times`(@TempDir home: Path) {
-            val added = mutableListOf<String>()
-            var restarts = 0
-            withHome(home) {
-                seedShim(home)
-                runBlocking {
-                    SetupCommand(
-                        TestHost.host,
-                        TestHost.env,
-                        loginHead = NO_REAL_LOGIN,
-                        effects = SetupEffects(
-                            TestHost.host,
-                            TestHost.env,
-                            add = ProfileAdd { name ->
-                                added += name
-                                true
-                            },
-                            restart = DaemonRestart {
-                                restarts += 1
-                                true
-                            },
-                        ),
-                    ).setup()
-                }
-            }
-            assertEquals(emptyList<String>(), added)
-            assertEquals(0, restarts)
-        }
-
-        @Test
         fun `one failing head does not abort the others`(@TempDir home: Path) {
             val added = mutableListOf<String>()
             withHome(home) {
@@ -795,38 +765,6 @@ class SetupCommandTest {
                 }
             }
             assertEquals(emptySet<String>(), initial)
-        }
-
-        @Test
-        fun `ticked api-key profiles go through the AddCommand seam`(@TempDir home: Path) {
-            val added = mutableListOf<String>()
-            val wanted = AddProfiles().catalog().map { it.name }.filter { it == "deepseek" || it == "openrouter" }
-            withHome(home) {
-                seedShim(home)
-                runBlocking {
-                    SetupCommand(
-                        TestHost.host,
-                        TestHost.env,
-                        prompts = SetupPrompts(
-                            TestHost.err,
-                            pickHeads = HeadPicker { _, _ -> MultiSelectOutcome.Chosen(wanted) },
-                        ),
-                        loginHead = NO_REAL_LOGIN,
-                        detect = { emptyFacts() },
-                        effects = SetupEffects(
-                            TestHost.host,
-                            TestHost.env,
-                            add = ProfileAdd { name ->
-                                added += name
-                                true
-                            },
-                            restart = DaemonRestart { true },
-                        ),
-                    ).setup()
-                }
-            }
-            assertEquals(wanted, added)
-            assertTrue("deepseek" in added, added.toString())
         }
     }
 

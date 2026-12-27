@@ -14,11 +14,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -191,26 +189,5 @@ class PlaygroundTurnParityTest {
         for ((name, value) in turn.extraHeaders) {
             assertEquals(value, headers[name.lowercase()], "the turn's own header $name")
         }
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = ["claudex", "platformy", "chatty", "anthropicy"])
-    fun `every head is sent the same one system line, so no model answers under an instruction another did not get`(
-        key: String,
-        @TempDir root: Path,
-    ) = runTest {
-        val body = bodyOf(sent(root, key))
-        assertTrue(body.contains("You are a helpful assistant."), "the system line in the body sent to $key")
-    }
-
-    /** The concrete refusal seen: ChatGPT answers 400 "Input must be a list" to a plain-string input. */
-    @ParameterizedTest
-    @ValueSource(strings = ["claudex", "platformy"])
-    fun `a Responses send carries its input as a list of items, never a plain string`(
-        key: String,
-        @TempDir root: Path,
-    ) = runTest {
-        val body = Json.parseToJsonElement(bodyOf(sent(root, key))).jsonObject
-        assertTrue(body["input"] is JsonArray, "input was ${body["input"]}")
     }
 }

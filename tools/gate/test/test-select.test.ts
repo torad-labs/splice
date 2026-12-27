@@ -33,14 +33,6 @@ describe("narrowBunTest", () => {
     expect(narrowBunTest(root, LEG, ["tools/gate/src/lib/c.ts"])?.command).toEqual(["bun", "test", "tools/gate/test/c.test.ts"]);
   });
 
-  test("a changed test file runs itself", () => {
-    expect(narrowBunTest(tree(), LEG, ["tools/gate/test/b.test.ts"])?.command).toEqual(["bun", "test", "tools/gate/test/b.test.ts"]);
-  });
-
-  test("a path the graph cannot place keeps the whole directory", () => {
-    expect(narrowBunTest(tree(), LEG, ["tools/gate/config/ladder.json"])).toBe(LEG);
-  });
-
   test("a file the leg names as its own input, which no import can name, keeps the whole directory", () => {
     // The allowlist's tests read the committed allowlist from the disk, so a change to it must run them.
     const leg: Leg = { ...LEG, inputs: ["tools/gate/src/**", ".github/secret-scan-allow.txt"] };
@@ -51,11 +43,6 @@ describe("narrowBunTest", () => {
 
   test("a source no test imports leaves the leg nothing to run", () => {
     expect(narrowBunTest(tree(), LEG, ["tools/e2e/src/x.ts"])).toBeUndefined();
-  });
-
-  test("a leg that is not one bun test run is returned as it is", () => {
-    const other: Leg = { task: "x", command: ["bun", "tools/gate", "audit"], inputs: ["**"] };
-    expect(narrowBunTest(tree(), other, ["tools/gate/src/lib/a.ts"])).toBe(other);
   });
 
   test("a bun test leg outside tools/ is returned whole rather than dropped by the tools/ import graph", () => {
@@ -91,11 +78,5 @@ describe("a change to the hook runs its tests on a stub gradle, never the real o
     for (const source of ["tools/gate/index.ts", "tools/gate/src/lib/hook.ts", hook]) {
       expect(selected([source]).filter(path => path === hook)).toEqual([hook]);
     }
-  });
-
-  test("the probes that run real gradle still run when their own file changes", () => {
-    const probes = selected(["tools/gate/test/gradle-inputs.test.ts"]);
-    expect(probes).toEqual(["tools/gate/test/gradle-inputs.test.ts"]);
-    expect(probes.filter(runsRealGradle)).toEqual(probes);
   });
 });

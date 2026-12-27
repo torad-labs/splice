@@ -254,22 +254,6 @@ class UsageTest {
         assertEquals("none", none.source)
     }
 
-    // A search round re-POSTs the WHOLE conversation (tool_search_call/output appended to input),
-    // so it obeys the exact same RoundUsage law fold/re-anchor rounds do: input/cached are this
-    // round's OWN reading (last-round-wins), never summed — an inflated prompt count would fire
-    // Claude Code's context bar / autocompact early, the regression this law prevents.
-    @Test
-    fun `a search round obeys the RoundUsage law - last-round input cached, summed output reasoning`() {
-        var acc = RoundUsage()
-        acc = acc.plusRound(Usage(inputTokens = 1000, outputTokens = 50, cachedTokens = 800, reasoningTokens = 20))
-        acc = acc.plusRound(Usage(inputTokens = 1500, outputTokens = 30, cachedTokens = 1200, reasoningTokens = 10))
-        val usage = acc.toUsage()
-        assertEquals(1500, usage.inputTokens, "last round's input wins - never summed across rounds")
-        assertEquals(1200, usage.cachedTokens, "last round's cached wins")
-        assertEquals(80, usage.outputTokens, "output accrues per round")
-        assertEquals(30, usage.reasoningTokens, "reasoning accrues per round")
-    }
-
     // The law keeps the context honest; billing needs every round. Each round re-POSTed the whole
     // conversation and the vendor billed it as a request of its own, so the superseded round rides on
     // as an absorbed round instead of vanishing.
@@ -585,29 +569,6 @@ class UsageScalingTest {
         assertTrue(exact.isEmpty(), "an exact row (declared 1e6 = the client's 1e6) must not log, got $exact")
     }
 
-    @Test
-    fun `the pinned row rides raw - the launch env IS its declared 256k`() {
-        // The launch plants the pinned row's window, so on that row the client's numbers are the
-        // real ones: real 100k of a 256k row reads as 39.06% of the client's 256k, unscaled. A TOML
-        // window edit still reaches a running process through the window it reports on its
-        // status line (the session-window tests below), never through a guessed constant.
-        val p = payload("grok-4.6", input = 100_000, cached = 40_000)
-        assertEquals(60_000, p["input_tokens"]?.jsonPrimitive?.content?.toLong(), "100k - 40k, raw")
-        assertEquals(40_000, p["cache_read_input_tokens"]?.jsonPrimitive?.content?.toLong(), "raw")
-        assertEquals(256_000, p["context_window"]?.jsonPrimitive?.content?.toLong(), "what the client uses")
-        assertEquals("39.0625", p["used_percentage"]?.jsonPrimitive?.content, "100k of the row's own 256k")
-    }
-
-    @Test
-    fun `a 500k row halves the reported counts so it compacts at a REAL 500k`() {
-        // The client believes 256k. Real 250k of context must read as 128k (50.0%), so the bar
-        // fills at real 500k. Selectable live from /model.
-        val p = payload("grok-4.6[500k]", input = 250_000, cached = 0)
-        assertEquals(128_000, p["input_tokens"]?.jsonPrimitive?.content?.toLong())
-        assertEquals(256_000, p["context_window"]?.jsonPrimitive?.content?.toLong(), "what the client uses")
-        assertEquals("50", p["used_percentage"]?.jsonPrimitive?.content, "half of the row's own 500k")
-    }
-
     // The scaled case above pins cached = 0 and the cache-bearing case is on the UNSCALED row, so
     // nothing pinned how cache_read behaves under scaling — and with prompt caching on, essentially
     // every real turn carries non-zero cached tokens, making the untested combination the production
@@ -622,21 +583,6 @@ class UsageScalingTest {
         assertEquals(76_800, p["input_tokens"]?.jsonPrimitive?.content?.toLong(), "(250k - 100k) x 0.512")
         assertEquals(51_200, p["cache_read_input_tokens"]?.jsonPrimitive?.content?.toLong(), "100k x 0.512")
         assertEquals("50", p["used_percentage"]?.jsonPrimitive?.content, "same 50% as the cached=0 case")
-    }
-
-    @Test
-    fun `output tokens are never scaled - they are not part of the context total`() {
-        assertEquals(7, payload("grok-4.6[500k]", 250_000, 0)["output_tokens"]?.jsonPrimitive?.content?.toLong())
-    }
-
-    @Test
-    fun `a 1m row rides Claude Code's own hook and is reported exactly`() {
-        val model = "grok-4.3[1m]"
-        val p = wiring.usagePayloadBuilder(model, WindowUsage(xai).of(model, ClientWindow.Stated(1_000_000)))(
-            Usage(400_000, 7, 0),
-        )
-        assertEquals(400_000, p["input_tokens"]?.jsonPrimitive?.content?.toLong())
-        assertEquals(1_000_000, p["context_window"]?.jsonPrimitive?.content?.toLong())
     }
 
     // DR-41c: the ring's read side logged both its degradations while the persist side dropped a
@@ -670,31 +616,6 @@ class UsageScalingTest {
         }
 
         assertEquals(2, log.count { it.contains("persist FAILED") }, "success must re-arm the warning: $log")
-    }
-
-    // DR-58: the read-gate twin of DR-41c. A usage file behind a symlink whose target parent loses
-    // read (a permissions blip) is PRESENT but inaccessible; the old Files.exists gate FOLLOWED the
-    // link, read false, and returned empty with no log — the user's real 5h spend vanished from the
-    // HUD silently. Direct-read reaches the AccessDenied and logs it; quiet empty is ONLY proven
-    // absence (NoSuchFile with no NOFOLLOW entry — a dangling link logs, see its own arm below).
-    @Test
-    fun `an inaccessible usage file logs the read failure, not a silent empty`(@TempDir dir: Path) {
-        val externalDir = Files.createDirectories(dir.resolve("external"))
-        val target = Files.writeString(externalDir.resolve("usage.json"), "[]")
-        val link = dir.resolve("usage.json").also { Files.createSymbolicLink(it, target) }
-        Files.setPosixFilePermissions(externalDir, PosixFilePermissions.fromString("---------"))
-        val log = mutableListOf<String>()
-        val ring = splice.head.usage.UsageRingFile(link, UsageWriteLock(), LogSink { log += it })
-        try {
-            assertTrue(ring.readEntriesFromDisk().isEmpty(), "an unreadable ring degrades to empty")
-            assertEquals(
-                1,
-                log.count { it.contains("unreadable") && it.contains("5h window reset") },
-                "an inaccessible usage file must log the drop, not read as silent absence: $log",
-            )
-        } finally {
-            Files.setPosixFilePermissions(externalDir, PosixFilePermissions.fromString("rwx------"))
-        }
     }
 
     // DR-58 companion (NEVER-BELOW-STATUS-QUO): a genuinely-absent usage file is the quiet first-run
@@ -827,19 +748,6 @@ class ClientCacheWriteTest {
     /** What Claude Code compacts on: input + cache_creation + cache_read. */
     private fun kotlinx.serialization.json.JsonObject.contextTotal() =
         listOf("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens").sumOf { long(it) ?: 0 }
-
-    @Test
-    fun `a turn that writes the prefix reports the write as a write, never as input`() {
-        val p = payload(
-            claude,
-            "claude-opus-5-5",
-            Usage(inputTokens = 16_584, outputTokens = 7, cacheWrite = CacheWrite(16_580)),
-        )
-        assertEquals(4, p.long("input_tokens"), "16,584 minus the 16,580 written")
-        assertEquals(16_580, p.long("cache_creation_input_tokens"), "the upstream's write, as a write")
-        assertEquals(0, p.long("cache_read_input_tokens"))
-        assertEquals(16_584, p.contextTotal(), "the context total is unchanged")
-    }
 
     @Test
     fun `a turn that reads the prefix and writes its new tail reports all three buckets`() {

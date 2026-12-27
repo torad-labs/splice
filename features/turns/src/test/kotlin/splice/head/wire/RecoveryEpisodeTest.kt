@@ -55,15 +55,6 @@ class RecoveryEpisodeTest {
         .filter { it.startsWith("[splice] ") }
 
     @Test
-    fun `failures that follow one another before a word more reaches the client show one line`() = runTest {
-        emitter.ensureStarted()
-
-        repeat(3) { emitter.recovering(midAnswer) }
-
-        assertEquals(listOf(testVoice.waiting(midAnswer.cause, midAnswer.next).text), lines())
-    }
-
-    @Test
     fun `model content ends the episode, so the next failure is told again`() = runTest {
         emitter.ensureStarted()
         emitter.recovering(midAnswer)

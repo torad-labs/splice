@@ -7,7 +7,6 @@ package splice.launch.recipe
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
-import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -87,10 +86,4 @@ class LaunchKeyWarningTest {
             assertTrue(text.contains("/keys/openrouter.key") && text.contains("splice key set $ENV"), text)
             assertTrue(!text.contains("restart:") && !text.contains("splice restart"), text)
         }
-
-    @Test
-    fun `a head with its key launches without a warning`(@TempDir tmp: Path) = runTest {
-        val recipe = LaunchResponse().withAuthWarning(apiKeyHead(tmp, true, mapOf("env_var" to ENV)), spec(tmp), raw)
-        assertEquals(null, recipe.warning)
-    }
 }

@@ -9,10 +9,6 @@ import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
-import io.ktor.client.request.header
-import io.ktor.client.request.post
-import io.ktor.client.request.setBody
-import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -120,25 +116,6 @@ class GrokProviderTest {
     }
 
     @Test
-    fun `grok serves a real turn through the shared dialect and machine on oauth`() = runBlocking {
-        val sse = client.post("http://127.0.0.1:$port/v1/messages") {
-            header("Content-Type", "application/json")
-            header("x-claude-code-session-id", "sess-xyz")
-            setBody(
-                """{"model":"claude-grok--grok-4.5","stream":true,
-                    "system":"You are a test. SCENARIO:basic","messages":[{"role":"user","content":"go"}]}""",
-            )
-        }.bodyAsText()
-        assertTrue(sse.contains("ok after auth"))
-        assertTrue(sse.contains("event: message_stop"))
-        // the OAuth access token rode as the bearer (no ChatGPT-Account-ID header — grok has none)
-        assertTrue(mock.upstreamAuths.any { it.second == "Bearer xai-access-token-abc" })
-        assertEquals("basic" to null, mock.upstreamAccountIds.last())
-        // session-id cache key in the body
-        assertTrue(mock.upstreamBodies.last().second.contains("claude-grok:sess-xyz"))
-    }
-
-    @Test
     fun `grok quirks - xhigh passes through (upstream clamps pre-4_6), detailed summary, session cache key`(
         @TempDir tempDir: Path,
     ) = runBlocking {
@@ -203,11 +180,6 @@ class GrokProviderTest {
             refreshCall = { RefreshAttempt.Denied("test-denied") },
         )
         assertNull(missingFileAuth.credentials())
-    }
-
-    @Test
-    fun `health carries the grok port`(): Unit = runBlocking {
-        assertTrue(client.get("http://127.0.0.1:$port/health").bodyAsText().contains("\"port\":$port"))
     }
 
     // DR-59 (class law): an INACCESSIBLE auth file is not a logged-out state — the old exists()

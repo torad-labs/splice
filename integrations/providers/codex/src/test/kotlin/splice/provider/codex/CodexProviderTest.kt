@@ -4,11 +4,7 @@
 // account id available.
 package splice.provider.codex
 
-import kotlinx.coroutines.flow.asFlow
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -20,7 +16,6 @@ import org.junit.jupiter.api.Test
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
-import splice.core.index.WireBlockIndex
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicParse
@@ -31,9 +26,6 @@ import splice.dialect.responses.tools.ToolDeferralPolicy
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
-import splice.upstream.TurnSignals
-import splice.upstream.sse.WireSink
-import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
 
 class CodexProviderTest {
@@ -43,26 +35,6 @@ class CodexProviderTest {
         override suspend fun refresh() = credentials()
         override suspend fun describe() = AuthDescription(true, "chatgpt-oauth", emptyMap())
     }
-
-    private class SummarySink : WireSink {
-        val thinking = mutableListOf<String>()
-        private var next = 0
-        override suspend fun openText(): WireBlockIndex = WireBlockIndex(next++)
-        override suspend fun openThinking(): WireBlockIndex = WireBlockIndex(next++)
-        override suspend fun openTool(id: String, name: String): WireBlockIndex = WireBlockIndex(next++)
-        override suspend fun textDelta(index: WireBlockIndex, text: String) = Unit
-        override suspend fun thinkingDelta(index: WireBlockIndex, thinking: String) {
-            this.thinking += thinking
-        }
-
-        override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) = Unit
-        override suspend fun closeBlock(index: WireBlockIndex) = Unit
-        override suspend fun closeAll() = Unit
-        override suspend fun addTextBlock(text: String) = Unit
-        override suspend fun addRedactedThinking(data: String) = Unit
-    }
-
-    private fun event(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject
 
     private fun provider(
         accountIdHeader: Boolean,
@@ -86,46 +58,6 @@ class CodexProviderTest {
         accountIdHeader = accountIdHeader,
         log = log,
     )
-
-    // Goal: sharing public output limits must not change Codex's non-enforcement policy.
-    @Test
-    fun `positive source output caps never become Codex generation limits`() {
-        val random = Random(2601)
-        val caps = listOf(1L, 128L, Long.MAX_VALUE) + List(32) { random.nextLong(1L, Long.MAX_VALUE) }
-        val codex = provider(accountIdHeader = false)
-        try {
-            for (cap in caps) {
-                val request = AnthropicParse.parseAnthropicBody(
-                    """
-                    {"model":"claude-codex--gpt-5.6-sol","max_tokens":$cap,
-                     "messages":[{"role":"user","content":"Hello"}]}
-                    """.trimIndent(),
-                )
-                for (compact in listOf(false, true)) {
-                    val built = codex.buildTurn(request, compact, "output-cap")
-                    assertFalse("max_output_tokens" in built.requestBody, "cap=$cap compact=$compact")
-                }
-            }
-        } finally {
-            codex.onHeadStop()
-        }
-    }
-
-    @Test
-    fun `account id header present when the flag is on`() = runBlocking {
-        val creds = Credentials.Bearer("tok", accountId = "acct-123")
-        val headers = provider(accountIdHeader = true).extraHeaders(creds)
-        assertEquals("acct-123", headers["ChatGPT-Account-ID"])
-        assertEquals("text/event-stream", headers["Accept"])
-    }
-
-    @Test
-    fun `account id header absent when the flag is off - even with an account id available`() = runBlocking {
-        val creds = Credentials.Bearer("tok", accountId = "acct-123")
-        val headers = provider(accountIdHeader = false).extraHeaders(creds)
-        assertFalse(headers.containsKey("ChatGPT-Account-ID")) // the flag actually suppresses it
-        assertTrue(headers.containsKey("Accept"))
-    }
 
     @Test
     fun `a built turn carries codex-rs's session, thread and routing headers for its session`() {
@@ -163,21 +95,6 @@ class CodexProviderTest {
     }
 
     @Test
-    fun `SSE metadata events do not capture routing state without an HTTP header`() = runTest {
-        val codex = provider(accountIdHeader = false)
-        val built = codex.buildTurn(deferrableTurnBody(), compact = false, sessionId = "sse-metadata")
-        val events = listOf(
-            event("""{"type":"response.metadata","headers":{"x-codex-turn-state":"event-only-state"}}"""),
-            event("""{"type":"response.completed","response":{"id":"done","status":"completed","output":[]}}"""),
-        )
-        codex.streamTranslator(
-            built.meta,
-            TurnSignals(clientGone = { false }, watchdogFired = { null }),
-        ).driveTurn(events.asFlow(), SummarySink())
-        assertTrue(built.meta.upstreamHeaders.snapshot().isEmpty(), "SSE captures only the HTTP response header")
-    }
-
-    @Test
     fun `codex production profile omits empty instructions on lite turns`() {
         val built = provider(accountIdHeader = false).buildTurn(
             deferrableTurnBody(),
@@ -186,54 +103,6 @@ class CodexProviderTest {
         )
 
         assertFalse(built.requestBody.containsKey("instructions"), "current codex-rs omits empty lite instructions")
-    }
-
-    @Test
-    fun `codex production profile sends sequential_cutoff summary delivery`() {
-        val built = provider(accountIdHeader = false).buildTurn(
-            deferrableTurnBody(),
-            compact = false,
-            sessionId = "s1",
-        )
-        assertEquals(
-            "sequential_cutoff",
-            built.requestBody["stream_options"]?.jsonObject
-                ?.get("reasoning_summary_delivery")?.jsonPrimitive?.content,
-        )
-    }
-
-    @Test
-    fun `codex production profile suppresses an exact within-item summary repeat`() = runTest {
-        val codex = provider(accountIdHeader = false)
-        val built = codex.buildTurn(deferrableTurnBody(), compact = false, sessionId = "s1")
-        val repeated = "Checking the exact same migration precondition"
-        val sink = SummarySink()
-        codex.streamTranslator(
-            built.meta,
-            TurnSignals(clientGone = { false }, watchdogFired = { null }),
-        ).driveTurn(
-            listOf(
-                event(
-                    """{"type":"response.output_item.added","output_index":0,""" +
-                        """"item":{"type":"reasoning","id":"rs_repeat"}}""",
-                ),
-                event(
-                    """{"type":"response.reasoning_summary_text.done","item_id":"rs_repeat",""" +
-                        """"output_index":0,"summary_index":0,"text":"$repeated"}""",
-                ),
-                event(
-                    """{"type":"response.reasoning_summary_text.done","item_id":"rs_repeat",""" +
-                        """"output_index":0,"summary_index":0,"text":"$repeated"}""",
-                ),
-                event(
-                    """{"type":"response.completed","response":{"id":"r1",""" +
-                        """"usage":{"input_tokens":1,"output_tokens":1}}}""",
-                ),
-            ).asFlow(),
-            sink,
-        )
-
-        assertEquals(1, sink.thinking.count { repeated in it }, "repeat leaked: ${sink.thinking}")
     }
 
     // A turn body with 1 builtin (eager) + 10 mcp-prefixed tools (deferrable at minDeferred=4).

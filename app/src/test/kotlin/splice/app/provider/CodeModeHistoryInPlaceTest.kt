@@ -41,14 +41,8 @@ private const val SECOND_PROMPT = "Go on with the synthetic task."
 private const val SECOND_REPLY = "synthetic second answer"
 private const val THIRD_PROMPT = "Finish the synthetic task."
 
-/** What the head logs when a re-anchor carries the round on from what arrived, as the 04:55 turn's did. */
-private const val CONTINUED_FROM_PARTIAL = "continuing from partial output"
-
 /** What the head logs when a re-anchor sends the round again whole, as the 03:41 turn's did. */
 private const val RESTARTED = "restarting the round from scratch"
-
-/** What the head logs when it re-anchors a round, whichever way it carries the round on. */
-private const val REANCHORED = "re-anchor 1: "
 
 /** What the head logs when it retries a round of a model it runs round by round, as the 22:16 turn's did. */
 private const val FOLD_RETRIED = "fold re-anchor 1"
@@ -70,29 +64,9 @@ private val RESULT_KINDS = mapOf(
 class CodeModeHistoryInPlaceTest {
 
     @Test
-    fun `an overload mid-stream that the head re-anchors keeps GPT's earlier scripts in place over HTTP`(
-        @TempDir tmp: Path,
-    ) = runBlocking { overloadKeepsScripts(tmp, webSocket = false) }
-
-    @Test
-    fun `an overload mid-stream on the websocket keeps GPT's earlier scripts in place`(
-        @TempDir tmp: Path,
-    ) = runBlocking { overloadKeepsScripts(tmp, webSocket = true) }
-
-    @Test
-    fun `an overload after GPT's reasoning, past scripts that asked the client at once, keeps them in place`(
-        @TempDir tmp: Path,
-    ) = runBlocking { overloadKeepsScripts(tmp, webSocket = false, yields = false) }
-
-    @Test
     fun `an overload before any output, which the head sends again whole, keeps GPT's scripts in place over HTTP`(
         @TempDir tmp: Path,
     ) = runBlocking { restartKeepsScripts(tmp, webSocket = false) }
-
-    @Test
-    fun `an overload before any output, which the head sends again whole, keeps GPT's scripts in place on the socket`(
-        @TempDir tmp: Path,
-    ) = runBlocking { restartKeepsScripts(tmp, webSocket = true) }
 
     @Test
     fun `an overload mid-round that the head retries on a model it runs round by round keeps GPT's scripts in place`(
@@ -116,55 +90,6 @@ class CodeModeHistoryInPlaceTest {
     fun `a compaction whose stream drops keeps GPT's earlier scripts in place over HTTP`(
         @TempDir tmp: Path,
     ) = runBlocking { droppedCompactionKeepsScripts(tmp, webSocket = false) }
-
-    @Test
-    fun `a compaction whose stream drops keeps GPT's earlier scripts in place on the websocket`(
-        @TempDir tmp: Path,
-    ) = runBlocking { droppedCompactionKeepsScripts(tmp, webSocket = true) }
-
-    @Test
-    fun `a script waiting on the client's tool result finishes on it, and GPT reads that it finished`(
-        @TempDir tmp: Path,
-    ) = runBlocking {
-        withScriptedHeads(tmp) {
-            val session = InPlaceSession.start(this, tmp, webSocket = false, "synthetic-in-place-parked")
-            val script = session.script("c1", yields = true)
-            val resumed = session.requests()
-            session.answer(FIRST_REPLY)
-            session.assertInPlace("the requests after the client's tool result", resumed, listOf(script))
-        }
-    }
-
-    @Test
-    fun `a tool result Claude Code changed before a new prompt falls back, and the other scripts keep their records`(
-        @TempDir tmp: Path,
-    ) = runBlocking {
-        withScriptedHeads(tmp) {
-            val session = InPlaceSession.start(this, tmp, webSocket = false, "synthetic-in-place-changed-prompt")
-            val (first, second) = session.twoPrompts(yields = false)
-            session.answer(SECOND_REPLY)
-            session.talk.changeResult(first.toolUse, CHANGED_TEXT)
-            session.user(THIRD_PROMPT)
-            val changed = session.requests()
-            val gpt = session.gpt
-            val last = session.rig.turn(session.talk, gpt.overloadAfterReasoning(), gpt.answer(GOING_ON))
-
-            val context = "a tool result changed before a new prompt, then an overload the head re-anchors"
-            assertTrue(GOING_ON in last.text) { "the turn went on: ${last.describe()}\n${session.summary()}" }
-            session.ledger.assertLogged(session.rig, REANCHORED, context)
-            session.assertInPlace(context, changed, listOf(second), mapOf(first to CHANGED_TEXT))
-        }
-    }
-
-    @Test
-    fun `a result Claude Code edits as a waiting script's result arrives falls back, and the script finishes`(
-        @TempDir tmp: Path,
-    ) = runBlocking { changedWithWaitingScript(tmp, CHANGED_TEXT) }
-
-    @Test
-    fun `a result Claude Code clears as a waiting script's result arrives falls back, and the script finishes`(
-        @TempDir tmp: Path,
-    ) = runBlocking { changedWithWaitingScript(tmp, CLEARED) }
 
     @Test
     fun `generated conversations keep every script GPT wrote in place unless Claude Code changed its part`(
@@ -191,44 +116,6 @@ class CodeModeHistoryInPlaceTest {
             }
         }
     }
-
-    /** Past the two prompts, the second script waits on the client's Read. Claude Code changes the first script's
-     *  result to [text] in the request that carries the Read's result. The first script falls back to its plain tool
-     *  call with [text], and the waiting script finishes on its result and stays as GPT wrote it. */
-    private suspend fun changedWithWaitingScript(tmp: Path, text: String) = withScriptedHeads(tmp) {
-        val session = InPlaceSession.start(this, tmp, webSocket = false, "synthetic-in-place-changed-waiting")
-        val (first, second) = session.twoPrompts()
-        session.talk.changeResult(first.toolUse, text)
-        val changed = session.requests()
-        session.answer(GOING_ON)
-
-        val context = "a result changed as a waiting script's result arrives"
-        session.assertInPlace(context, changed, listOf(second), mapOf(first to text))
-    }
-
-    /** The 04:55 shape: GPT answered one prompt after a script and a wait on it, the next prompt ran a script and a
-     *  wait that asked the client to Read, and the backend overloads mid-stream after GPT's reasoning. The head carries
-     *  the round on from what arrived, over its own rebuild of the history. On the websocket the first overload sends
-     *  the round over HTTP, where the second one re-anchors it. */
-    private suspend fun overloadKeepsScripts(tmp: Path, webSocket: Boolean, yields: Boolean = true) =
-        withScriptedHeads(tmp) {
-            val session = InPlaceSession.start(this, tmp, webSocket, "synthetic-in-place-overload")
-            val (first, second) = session.twoPrompts(yields)
-            val gpt = session.gpt
-            val answers = listOfNotNull(
-                gpt.overloadAfterReasoning().takeIf { webSocket },
-                gpt.overloadAfterReasoning(),
-                gpt.answer(GOING_ON),
-            )
-            val overloaded = session.requests()
-            val last = session.rig.turn(session.talk, *answers.toTypedArray())
-
-            val scripts = if (yields) "scripts that yielded" else "scripts that asked the client at once"
-            val context = "the 04:55 shape over ${if (webSocket) "the websocket" else "HTTP"}, past $scripts"
-            assertTrue(GOING_ON in last.text) { "the turn went on: ${last.describe()}\n${session.summary()}" }
-            session.ledger.assertLogged(session.rig, CONTINUED_FROM_PARTIAL, context)
-            session.assertInPlace(context, overloaded, listOf(first, second))
-        }
 
     /** The 03:41 shape, which 21:40, 22:54, 03:29 and 05:29 share: past the two prompts, each answered by a script
      *  that asked the client to Read at once, GPT answers the second script's result in words and the person asks

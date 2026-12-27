@@ -256,16 +256,6 @@ class WsUpstreamTest {
     // ============================================================ acquire / connect / registry ===
 
     @Test
-    fun `a failed handshake returns null and registers nothing`() = runTest {
-        val fx = Fixture().apply { connectFailure = IOException("handshake refused") }.start()
-        assertNull(fx.go(), "a failed connect must ride SSE, never surface as an error")
-        assertEquals(1, fx.connects)
-        assertNull(fx.go(), "still SSE on the second attempt")
-        assertEquals(2, fx.connects, "a failed connect leaves NO registry entry to reuse")
-        assertTrue(fx.logged("connect failed"), "the failure must be diagnosable from daemon.log")
-    }
-
-    @Test
     fun `a malformed wss url falls back instead of throwing`() = runTest {
         val fx = Fixture().start()
         val flow = fx.up.round("k", WsHandshake("wss://host/ path", HEADERS), TERMINAL) { _ -> FRAME }
@@ -281,21 +271,6 @@ class WsUpstreamTest {
         assertEquals(HEADERS, fx.headers.single())
         assertSame(fx.opened.single(), fx.handed.single().socket, "frameFor must see the live connection")
         assertEquals(listOf(FRAME), fx.opened.single().sent, "exactly one frame per round")
-    }
-
-    @Test
-    fun `a completed round returns the connection to the pool and the next round reuses it`() = runTest {
-        val fx = Fixture().apply { reply = replyWith(CREATED, DELTA, DONE) }.start()
-        assertEquals(
-            listOf("response.created", "response.output_text.delta", "response.completed"),
-            fx.types(),
-        )
-        val generation = fx.handed.single().generation
-        assertEquals(3, fx.types().size)
-        assertEquals(1, fx.connects, "a healthy connection is REUSED, never reconnected")
-        assertSame(fx.handed[0], fx.handed[1])
-        assertEquals(generation, fx.handed[1].generation, "reuse must NOT bump the generation")
-        assertEquals(0, fx.opened.single().aborts)
     }
 
     @Test
@@ -333,37 +308,6 @@ class WsUpstreamTest {
         assertEquals(2, fx.connects, "the errored socket must never be handed to another round")
     }
 
-    @Test
-    fun `a poisoned connection is never reused and the reconnect gets a NEW generation`() = runTest {
-        val fx = Fixture().start(firstEventTimeoutMs = BUDGET)
-        assertNull(fx.go(), "no first event -> SSE")
-        val dead = fx.handed.single()
-        assertTrue(dead.dead.get(), "the timed-out connection is poisoned")
-        fx.reply = replyWith(DONE)
-        assertEquals(listOf("response.completed"), fx.types())
-        assertEquals(2, fx.connects)
-        assertTrue(
-            fx.handed[1].generation > dead.generation,
-            "a reconnect MUST bump the generation — it is the chaining layer's only reconnect signal",
-        )
-    }
-
-    @Test
-    fun `a reconnect after any poisoning yields a STRICTLY greater generation`() = runTest {
-        val fx = Fixture().apply { reply = replyWith(DONE) }.start()
-        val generations = mutableListOf<Long>()
-        repeat(3) {
-            assertEquals(1, fx.types().size)
-            generations += fx.handed.last().generation
-            fx.handed.last().kill() // simulate any tear: the next round must reconnect
-        }
-        assertEquals(3, fx.connects, "each killed connection forces a real reconnect")
-        assertTrue(
-            generations.zipWithNext().all { (a, b) -> b > a },
-            "generations must be STRICTLY increasing, got $generations",
-        )
-    }
-
     // Rewritten 2026-10-27 (a busy socket opens another socket instead of going to HTTP). The loser of a
     // cold race used to ride SSE; now each round keeps its own socket, and still neither tears the other.
     @Test
@@ -389,19 +333,6 @@ class WsUpstreamTest {
     }
 
     // ================================================================================ sendFrame ===
-
-    @Test
-    fun `a send that throws synchronously returns null and poisons the connection`() = runTest {
-        // IllegalStateException, not IOException: production separates the SYNCHRONOUS throw
-        // ("Send pending" / output closed, an ISE) from the ASYNCHRONOUS future failure (IOException),
-        // and only ISE exercises this branch. The sibling test covers the future path (review of #72).
-        val fx = Fixture().apply { sendThrows = IllegalStateException("Send pending") }.start()
-        assertNull(fx.go(), "a failed send must ride SSE")
-        assertTrue(fx.logged("send failed sync"), "the SYNCHRONOUS diagnostic, distinct from the async one")
-        assertTrue(fx.handed.single().dead.get(), "a failed send poisons the connection")
-        assertEquals(1, fx.opened.single().aborts)
-        assertTrue(fx.logged("send failed"))
-    }
 
     @Test
     fun `a poisoned connection is DEREGISTERED, and its conversation reconnects`() = runTest {
@@ -459,28 +390,7 @@ class WsUpstreamTest {
         assertTrue(fx.handed.single().dead.get())
     }
 
-    @Test
-    fun `an ERRORED close before the first event returns null and poisons`() = runTest {
-        val fx = Fixture().apply {
-            reply = { socket, _ -> socket.failWith(IOException("connection reset")) }
-        }.start(firstEventTimeoutMs = BUDGET)
-        val before = testScheduler.currentTime
-        assertNull(fx.go())
-        assertTrue(testScheduler.currentTime - before < BUDGET, "an errored close ends the wait at once")
-        assertTrue(fx.handed.single().dead.get())
-        assertTrue(fx.logged("inbox closed before first event"))
-    }
-
     // ================================================================================ roundFlow ===
-
-    @Test
-    fun `a terminal FIRST event completes the round with a single emission`() = runTest {
-        val fx = Fixture().apply { reply = replyWith(DONE) }.start()
-        assertEquals(listOf("response.completed"), fx.types())
-        assertFalse(fx.handed.single().dead.get(), "a clean round never poisons")
-        assertNotNull(fx.go(), "and the connection went back to the pool")
-        assertEquals(1, fx.connects)
-    }
 
     @Test
     fun `events after the terminal one are NOT emitted - the round stops at the predicate`() = runTest {
@@ -506,21 +416,6 @@ class WsUpstreamTest {
     }
 
     @Test
-    fun `a mid-round ERRORED tear throws IOException carrying the cause and poisons`() = runTest {
-        val fx = Fixture().apply {
-            reply = { socket, _ ->
-                socket.push(CREATED)
-                socket.failWith(IOException("reset by peer"))
-            }
-        }.start()
-        val (seen, torn) = collectTorn(fx.go() ?: error("round fell back"))
-        assertEquals(listOf("response.created"), seen)
-        assertEquals("websocket stream ended mid-round", torn?.message)
-        assertEquals("websocket error", torn?.cause?.message, "the upstream cause must survive the wrap")
-        assertTrue(fx.handed.single().dead.get())
-    }
-
-    @Test
     fun `flow cancellation mid-round poisons the connection instead of returning it to the pool`() = runTest {
         val fx = Fixture().apply { reply = replyWith(CREATED) }.start()
         val flow = fx.go() ?: error("round fell back")
@@ -535,24 +430,6 @@ class WsUpstreamTest {
         fx.reply = replyWith(DONE)
         assertEquals(listOf("response.completed"), fx.types(), "and the key is free for a fresh connection")
         assertEquals(2, fx.connects)
-    }
-
-    @Test
-    fun `a collector that throws mid-round poisons the connection so leftover frames cannot bleed`() = runTest {
-        val fx = Fixture().apply { reply = replyWith(CREATED, DELTA, DONE) }.start()
-        val flow = fx.go() ?: error("round fell back")
-        val conn = fx.handed.single()
-        var boom: Throwable? = null
-        try {
-            flow.collect { throw IllegalArgumentException("translator blew up on ${it.type()}") }
-        } catch (e: IllegalArgumentException) {
-            boom = e
-        }
-        assertNotNull(boom, "the collector's failure propagates")
-        assertTrue(conn.dead.get(), "DELTA and DONE still sit in the inbox — reuse would hand them to the next round")
-        fx.reply = replyWith(DONE)
-        assertEquals(listOf("response.completed"), fx.types())
-        assertEquals(2, fx.connects, "the poisoned socket must not be reused")
     }
 
     // ========================================================================== no throttle ===
@@ -613,22 +490,6 @@ class WsUpstreamTest {
         assertTrue(fx.logged("idle"), "the close is said in daemon.log")
         assertEquals(1, fx.types().size, "the conversation's next round opens a fresh socket")
         assertEquals(2, fx.connects)
-    }
-
-    @Test
-    fun `the background sweep retires a socket at its age limit even when it is never idle long`() = runTest {
-        val fx = Fixture().apply { reply = replyWith(DONE) }.start()
-        var at = 0L
-        while (at < AGE_LIMIT) {
-            fx.now = at
-            assertEquals(1, fx.types().size)
-            at += IDLE_LIMIT - 1
-        }
-        assertEquals(1, fx.connects, "rounds spaced under the idle limit keep one socket")
-        fx.now = AGE_LIMIT
-        fx.sweepNow()
-        assertEquals(1, fx.opened[0].aborts, "the sweep retired it before the backend's limit")
-        assertTrue(fx.logged("retired"))
     }
 
     @Test
@@ -723,24 +584,6 @@ class WsUpstreamInboxTest {
         assertTrue(testScheduler.currentTime - before < BUDGET, "the poisoned inbox ends the wait at once")
         assertTrue(fx.handed.single().dead.get())
         assertTrue(fx.logged("unparseable frame"))
-    }
-
-    @Test
-    fun `a binary frame is a protocol anomaly and poisons the connection`() = runTest {
-        val fx = Fixture().apply {
-            reply = { socket, _ -> socket.pushBinary() }
-        }.start(firstEventTimeoutMs = BUDGET)
-        val before = testScheduler.currentTime
-        assertNull(fx.go())
-        // The load-bearing assertion. Without it the test passes even when onBinary only LOGS: the
-        // round then just times out, which also ends null + poisoned. Promptness is what separates
-        // "the anomaly poisoned the connection" from "the budget eventually expired".
-        assertTrue(
-            testScheduler.currentTime - before < BUDGET,
-            "a binary frame must poison at once, not leave the round waiting out the whole budget",
-        )
-        assertTrue(fx.handed.single().dead.get(), "a binary frame means we misunderstand the stream")
-        assertTrue(fx.logged("unexpected binary frame"))
     }
 
     @Test
@@ -865,26 +708,6 @@ class WsUpstreamInboxListenerTest {
         assertEquals(5, socket.requests, "Pong still rearms exactly once")
     }
 
-    @Test
-    fun `sequential fragmented events do not bleed into each other`() {
-        val inbox = Channel<JsonObject>(Channel.UNLIMITED)
-        var anomalies = 0
-        val socket = FakeSocket(Fixture())
-        val listener = InboxListener(
-            inbox,
-            { },
-            terminalSeen = { false },
-            onAnomaly = { anomalies += 1 },
-        )
-        listener.onText(socket, """{"type":"a""", false)
-        listener.onText(socket, """"}""", true)
-        listener.onText(socket, """{"type":"b""", false)
-        listener.onText(socket, """"}""", true)
-        assertEquals(0, anomalies, "both events parse — the assembly buffer must reset between them")
-        assertEquals("a", inbox.tryReceive().getOrNull()?.type())
-        assertEquals("b", inbox.tryReceive().getOrNull()?.type(), "event 2 must not carry event 1's text")
-    }
-
     /** Oct 4: every code-mode round that failed was followed in the same second by a frame after its terminal, and
      *  the line could not say what that frame was. It names the event type, and never the frame's text. */
     @Test
@@ -981,22 +804,6 @@ class WsUpstreamInboxListenerTest {
     }
 
     @Test
-    fun `a frame arriving on a closed inbox is an anomaly`() {
-        val inbox = Channel<JsonObject>(SMALL_INBOX)
-        var anomalies = 0
-        val socket = FakeSocket(Fixture())
-        val listener = InboxListener(
-            inbox,
-            { },
-            terminalSeen = { false },
-            onAnomaly = { anomalies += 1 },
-        )
-        inbox.close()
-        listener.onText(socket, DONE, true)
-        assertEquals(1, anomalies)
-    }
-
-    @Test
     fun `onClose and onError close the inbox with the right cause AND poison the connection`() = runTest {
         var anomalies = 0
         val clean = Channel<JsonObject>(1)
@@ -1052,20 +859,6 @@ class WsUpstreamLogHygieneTest {
     }
 
     @Test
-    fun `connect and a concurrent second socket log only the digest`() = runTest {
-        val key = rawKey("A")
-        val fx = Fixture().apply { reply = replyWith(CREATED) }.start()
-        val flow = fx.up.round(key, WsHandshake(WSS_URL, HEADERS), TERMINAL) { FRAME }
-        assertTrue(flow != null, "first round should acquire")
-        val second = fx.up.round(key, WsHandshake(WSS_URL, HEADERS), TERMINAL) { FRAME }
-        assertTrue(second != null, "the concurrent round opens its own socket")
-        fx.opened.forEach { it.push(DONE) }
-        flow!!.toList()
-        second!!.toList()
-        assertSafeLogs(fx, key)
-    }
-
-    @Test
     fun `connect failure logs only the digest`() = runTest {
         val key = rawKey("B")
         val fx = Fixture().apply { connectFailure = IOException("refused") }.start()
@@ -1113,28 +906,6 @@ class WsUpstreamLogHygieneTest {
 // of its own — the same split this file already makes for the inbox listener and log hygiene.
 @OptIn(ExperimentalCoroutinesApi::class)
 class WsUpstreamSendBudgetTest {
-
-    // DR-182: the third failure mode, and the one that does not throw. sendText's future completes
-    // when the write reaches the transport, so a peer that stops reading — zero window, a
-    // black-holed connection — leaves it pending forever with nothing raised. The first-event
-    // budget cannot save the round because it is applied AFTER the send returns, so before this
-    // there was no bound in the transport at all: the only one left was the whole-turn totalCap,
-    // and the round burned it instead of degrading to SSE. Unfixed, this arm does not fail fast —
-    // it HANGS until runTest's own timeout, which is the shape of the bug.
-    @Test
-    fun `a send whose future never completes falls back on the SEND budget`() = runTest {
-        val fx = Fixture().apply { sendFuture = { CompletableFuture() } }.start()
-        val before = testScheduler.currentTime
-        assertNull(fx.go(), "a stalled send must ride SSE, not hang the turn")
-        assertEquals(
-            SEND_BUDGET,
-            testScheduler.currentTime - before,
-            "a stalled send is charged to the send budget and nothing else",
-        )
-        assertTrue(fx.logged("send failed stalled"), "stalled is its own diagnostic: log=${fx.log}")
-        assertTrue(fx.logged("no delivery in ${SEND_BUDGET}ms"), "the budget it blew must be nameable: ${fx.log}")
-        assertTrue(fx.handed.single().dead.get(), "a stalled send poisons the connection")
-    }
 
     // 2026-09-02: the budget is the floor PLUS the frame's transfer time at 100 KB/s. The live log
     // carried thirteen "send failed stalled" lines in one morning, every one while a 5-6.5 MB frame

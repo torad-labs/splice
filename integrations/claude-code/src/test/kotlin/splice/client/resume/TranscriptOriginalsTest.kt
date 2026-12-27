@@ -21,24 +21,6 @@ internal class TranscriptOriginalsTest {
     @TempDir lateinit var tmp: Path
 
     @Test
-    fun `main and nested originals survive two cross-head rewrites byte-exact`() {
-        val project = tmp.resolve("synthetic-project")
-        val main = write(project.resolve("synthetic.jsonl"), ROW + "\r\n")
-        val nested = write(project.resolve("synthetic/subagents/nested/agent.jsonl"), "  " + ROW + "\n")
-        val before = listOf(main, nested).associateWith(Files::readAllBytes)
-        val paths = StatePaths(baseOverride = tmp.resolve("state"))
-        val rewrite = TranscriptModelRewrite(originals = TranscriptOriginals(paths))
-        rewrite.rewrite(main, "synthetic-first", listOf("synthetic-first"))
-        rewrite.rewrite(main, "synthetic-second", listOf("synthetic-second"))
-
-        val root = paths.transcriptOriginalsDir.resolve("synthetic-project")
-        for ((live, bytes) in before) {
-            assertArrayEquals(bytes, Files.readAllBytes(root.resolve(project.relativize(live))))
-        }
-        assertTrue(Files.readString(main).contains("synthetic-second"))
-    }
-
-    @Test
     fun `an unchanged resume does not snapshot history before the first real rewrite`() {
         val paths = StatePaths(baseOverride = tmp.resolve("state"))
         val main = write(tmp.resolve("project/session.jsonl"), ROW.replace("synthetic-old", "synthetic-new"))

@@ -40,7 +40,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { recordHandledError } from "./handled-error.ts";
-import { isGitCheckout, isSnapshotRoot, layout, snapshotTreeFiles } from "./repo.ts";
+import { isGitCheckout, isSnapshotRoot, snapshotTreeFiles } from "./repo.ts";
 import {
   analyzeShell,
   analyzeWords,
@@ -313,11 +313,6 @@ export function factsOf(root: string, sources: readonly Source[], lenient = fals
   return new Map(extracted.map((e, i) => [e.path, { interpreter: interpreter[i]!, calls: calls[i]! }]));
 }
 
-/** Does this file RUN or install the interpreter? [path] picks the reading; [text] is what would be in the file. */
-export function invokesPython(path: string, text: string, root: string = layout().repoRoot): boolean {
-  return factsOf(root, [{ path, text }], true).get(path)!.interpreter;
-}
-
 /** Calls whose interpreter does not match the script's extension: the interpreter on a .ts, bun on a .py. */
 export function mismatchedCalls(calls: readonly Call[]): string[] {
   const out: string[] = [];
@@ -479,7 +474,7 @@ export function wall(root: string): WallReport {
 // a message.
 //
 // WHAT IT REFUSES, and nothing more: any .py file written into the repo; a write whose TEXT runs or installs the
-// interpreter (invokesPython, judged on what the call would put into the file); and a caller line running a file with
+// interpreter (judged on what the call would put into the file); and a caller line running a file with
 // the wrong runtime.
 
 type Event = { tool_name?: string; tool_input?: Record<string, unknown> };

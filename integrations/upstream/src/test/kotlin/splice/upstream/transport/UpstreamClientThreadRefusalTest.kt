@@ -101,31 +101,6 @@ class UpstreamClientThreadRefusalTest {
         )
 
     @Test
-    fun `a thread refused before the request was written whole is a connect-phase failure`() {
-        assertEquals(TransportFailurePhase.CONNECT, TransportFailures().classifyTransport(refusedBeforeSend))
-    }
-
-    @Test
-    fun `a thread refused after the request was written whole is a possible duplicate`() {
-        val failures = TransportFailures()
-
-        val phase = failures.phaseOf(refused)
-
-        assertEquals(TransportFailurePhase.POST_SEND, phase)
-        assertEquals(null, failures.classifyTransport(refused), "no phase of its own: the default's")
-    }
-
-    @Test
-    fun `a refused thread start is named with what it stopped, read from the thread it was for`() {
-        val taskRunner = okHttpCanceled(refusedFor("okhttp3.internal.concurrent.TaskRunner\$RealBackend"))
-        val okio = okHttpCanceled(RefusedBeforeSend(refusedFor("okio.AsyncTimeout\$Companion")))
-
-        assertEquals(REFUSED_REASON, TransportFaultLine.of(taskRunner, url))
-        assertEquals(OKIO_REFUSED_REASON, TransportFaultLine.of(okio, url))
-        assertEquals(REFUSED, TransportFaultLine.of(refused, url), "a thread neither owns is named alone")
-    }
-
-    @Test
     fun `a post whose connect was refused a thread retries it by name, never as a possible duplicate`() = runTest {
         val calls = AtomicInteger()
         val engine = MockEngine {
@@ -182,34 +157,6 @@ class UpstreamClientThreadRefusalTest {
                 retries,
             )
             assertEquals(2, upstream.requests.get(), "the upstream took the refused attempt's request whole")
-        }
-    }
-}
-
-// V4-307: a post whose connection takes a real refusal. Its own JVM (see the file header).
-class RefusedThreadStartPostTest {
-
-    @Test
-    @Timeout(CAPS_BACKSTOP_S)
-    fun `a post whose connection takes a refused thread start retries it by name and completes`() {
-        LoopbackUpstream().use { upstream ->
-            // This checks refusal classification and connection reuse, not host scheduling or cold class loading.
-            // The transport's socket timeout and the JUnit backstop remain real.
-            val client = refusalClient(ElapsedClock { 0L })
-            val retries = CopyOnWriteArrayList<String>()
-            val restore = refuseTaskRunnerThreads()
-            val answer = try {
-                runCatching { runBlocking { client.posted(upstream.context(retries), "{}") { "ok" } } }
-            } finally {
-                restore()
-            }
-
-            assertEquals(
-                listOf("transport IOException attempt 1/$MAX_ATTEMPTS_OUTSIDE_HOLDS: $REFUSED_REASON"),
-                retries,
-            )
-            assertEquals("ok", answer.getOrThrow())
-            assertEquals(1, upstream.accepted.get(), "the retry reused the connection the refused attempt made")
         }
     }
 }

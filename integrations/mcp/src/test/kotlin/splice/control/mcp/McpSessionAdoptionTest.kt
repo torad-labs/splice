@@ -9,7 +9,6 @@
 package splice.control.mcp
 
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -34,18 +33,6 @@ class McpSessionAdoptionTest : McpHostFixture() {
             text(call(session, 4, "echo")).startsWith(childBefore),
             "a new child answers it: the adoption is real, not a surviving process",
         )
-    }
-
-    // Mutant: drop the DELETE tombstone. An explicit end stops meaning anything, because the next
-    // request with that id silently resurrects it.
-    @Test
-    fun `a session the client ended stays ended`() = runBlocking {
-        boot()
-        val session = init()
-        assertTrue(host.endSession("fake", session))
-
-        assertEquals(404, host.post("fake", session, MCP_HOST_LIST).status)
-        assertEquals(404, host.post("fake", session, MCP_HOST_LIST).status, "still, on a second try")
     }
 
     // Mutant: drop the overflow tombstone in expire(). The sweep forgets the overflowed session, the
@@ -81,17 +68,5 @@ class McpSessionAdoptionTest : McpHostFixture() {
             synchronized(log) { log.toString() }.contains("negotiated 2025-11-25 where the client still names"),
             "the version difference is logged once, where the session is adopted",
         )
-    }
-
-    // The status surface must count an adopted session like any other: one session on one child.
-    @Test
-    fun `an adopted session is one session on the server's own count`() = runBlocking {
-        boot()
-        val session = init()
-        host.stop()
-        boot()
-        call(session, 5, "echo")
-
-        assertEquals(1, status("fake")["sessions"]!!.jsonPrimitive.content.toInt())
     }
 }

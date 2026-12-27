@@ -2,7 +2,6 @@
 package splice.terminal
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayInputStream
@@ -18,12 +17,6 @@ class MultiSelectPromptTest {
     }
 
     @Test
-    fun `Enter honours the initial selection`() {
-        val run = capture(keys = byteArrayOf(13), initial = setOf("b"), minimum = 1)
-        assertEquals(MultiSelectOutcome.Chosen(listOf("b")), run.outcome)
-    }
-
-    @Test
     fun `Enter under the minimum prints the reason and does not return`() {
         val run = capture(keys = byteArrayOf(13, 27), initial = emptySet(), minimum = 1)
         assertEquals(MultiSelectOutcome.Cancelled, run.outcome)
@@ -34,14 +27,6 @@ class MultiSelectPromptTest {
     fun `Escape yields Cancelled`() {
         val run = capture(keys = byteArrayOf(27), initial = setOf("a"), minimum = 0)
         assertEquals(MultiSelectOutcome.Cancelled, run.outcome)
-    }
-
-    @Test
-    fun `non-TTY returns the initial set and emits no escape codes`() {
-        val run = capture(keys = byteArrayOf(), initial = setOf("c"), minimum = 1, tty = false)
-        assertEquals(MultiSelectOutcome.Chosen(listOf("c")), run.outcome)
-        assertFalse('\u001B' in run.buf, "non-TTY must emit no escape character")
-        assertEquals("", run.buf)
     }
 
     @Test

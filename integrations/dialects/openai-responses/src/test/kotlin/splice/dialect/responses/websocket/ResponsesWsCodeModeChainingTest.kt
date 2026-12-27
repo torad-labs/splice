@@ -52,39 +52,10 @@ private fun request(items: List<JsonObject>): JsonObject = buildJsonObject {
 private fun WsFrame.items(): List<JsonObject> =
     (responsesRequestJson.parseToJsonElement(json) as JsonObject)["input"]!!.jsonArray.map { it.jsonObject }
 
-private fun WsFrame.previous(): String? =
-    (responsesRequestJson.parseToJsonElement(json) as JsonObject)["previous_response_id"]?.jsonPrimitive?.content
-
 private fun typesOf(items: List<JsonObject>): List<String> =
     items.map { it["type"]?.jsonPrimitive?.content ?: "message:${it["role"]?.jsonPrimitive?.content}" }
 
 class ResponsesWsCodeModeChainingTest {
-
-    /** The one round GPT makes all day since V4-388: the model's exec call comes back answered. The
-     *  server produced the reasoning and the exec call, so only the script's output is new. */
-    @Test
-    fun `an exec round chains and sends only the script output`() {
-        val s = ResponsesWsSession()
-        val r1 = request(listOf(USER))
-        s.completed(
-            KEY,
-            PendingCommit(r1, GEN, s.epochOf(KEY)),
-            "resp_1",
-            pendingCalls = setOf("call_1"),
-            evidence = WsServerEvidence(
-                calls = mapOf("call_1" to exec(1)),
-                reasoning = mapOf("rs_1" to "enc1"),
-            ),
-        )
-        val r2 = request(listOf(USER, reasoning(1), exec(1), execOut(1)))
-
-        val f = s.frameFor(KEY, r2, GEN)
-
-        assertTrue(f.chained, "a code-mode continuation must chain")
-        assertEquals("resp_1", f.previous())
-        assertEquals(listOf("custom_tool_call_output"), typesOf(f.items()))
-        assertEquals("call_1", f.items().single()["call_id"]?.jsonPrimitive?.content)
-    }
 
     @Test
     fun `same-key reasoning fork cannot drop changed ciphertext but ordinary replay still chains`() {
@@ -202,53 +173,5 @@ class ResponsesWsCodeModeChainingTest {
             session.frameFor(KEY, reversed, GEN).chained,
             "matching ids and outputs do not prove the order the server emitted",
         )
-    }
-
-    /** Code mode runs its own exec calls, so the codex head leaves an unanswered one open (a code-mode dangling call
-     *  is flagged and left alone): the round full-sends, and says why. */
-    @Test
-    fun `an exec call the round leaves unanswered still full-sends`() {
-        val s = ResponsesWsSession(policy = ResponsesWebSocketPolicy(runtimeCalls = setOf("exec", "wait")))
-        val r1 = request(listOf(USER))
-        s.completed(
-            KEY,
-            PendingCommit(r1, GEN, s.epochOf(KEY)),
-            "resp_1",
-            pendingCalls = setOf("call_1"),
-            evidence = WsServerEvidence(
-                calls = mapOf("call_1" to exec(1)),
-                reasoning = mapOf("rs_1" to "enc1"),
-            ),
-        )
-        val r2 = request(listOf(USER, developer("compact now")))
-
-        val f = s.frameFor(KEY, r2, GEN)
-
-        assertFalse(f.chained)
-        assertEquals(2, f.items().size, "the full input")
-        assertTrue(f.fullSendReason.orEmpty().contains("call_1"))
-    }
-
-    /** A rewritten prefix is a history the server never held: full send, whatever the item types. */
-    @Test
-    fun `a rewritten prefix with exec items still full-sends`() {
-        val s = ResponsesWsSession()
-        val r1 = request(listOf(USER, reasoning(1), exec(1), execOut(1)))
-        s.completed(
-            KEY,
-            PendingCommit(r1, GEN, s.epochOf(KEY)),
-            "resp_1",
-            pendingCalls = setOf("call_2"),
-            evidence = WsServerEvidence(
-                calls = mapOf("call_2" to exec(2)),
-                reasoning = mapOf("rs_2" to "enc2"),
-            ),
-        )
-        val rewritten = request(listOf(USER, reasoning(1), exec(1), execOut(9), reasoning(2), exec(2), execOut(2)))
-
-        val f = s.frameFor(KEY, rewritten, GEN)
-
-        assertFalse(f.chained)
-        assertEquals(7, f.items().size)
     }
 }

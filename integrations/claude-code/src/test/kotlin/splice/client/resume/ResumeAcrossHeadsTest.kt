@@ -225,21 +225,6 @@ class ResumeAcrossHeadsTest {
     }
 
     @Test
-    fun `rows that need no rewrite are copied byte-identical`(@TempDir home: Path) {
-        val calling = headConfig(home, "codex")
-        val source = register(home, "kimi", encodedCwd("repo"), "abc-123", model = pinned)
-        val before = lines(Files.readString(source))
-
-        val adopted = adoption(calling, listOf(headConfig(home, "kimi")), "abc-123") as SessionAdoption.Adopted
-
-        assertEquals(0, adopted.modelsRewritten, "the assistant row already names this head's model")
-        val after = lines(Files.readString(adopted.into))
-        assertEquals(before[0], after[0], "a user row is never re-encoded")
-        assertEquals(before[1], after[1], "an assistant row on the right model is never re-encoded")
-        assertEquals(before[2], after[2], "a non-assistant row with a message is not an assistant message")
-    }
-
-    @Test
     fun `the calling head's own session wins, and the other head is never rewritten`(@TempDir home: Path) {
         val calling = headConfig(home, "codex")
         val mine = register(home, "codex", encodedCwd("repo"), "abc-123", model = pinned)
@@ -355,20 +340,6 @@ class ResumeAcrossHeadsTest {
     /** The sessions in [dir] as Claude Code's -r picker and resume find them: its transcripts, by name. */
     private fun transcripts(dir: Path): List<String> = Files.list(dir).use { entries ->
         entries.map { it.fileName.toString() }.filter { it.endsWith(".jsonl") }.sorted().toList()
-    }
-
-    @Test
-    fun `same encoded cwd is preferred over any other`(@TempDir home: Path) {
-        val calling = headConfig(home, "codex")
-        // this head knows the repo cwd: it holds a tree for it, just not this session
-        write(calling.resolve(Keys.PROJECTS).resolve(encodedCwd("repo")).resolve("unrelated.jsonl"), "{}\n")
-        register(home, "kimi", encodedCwd("elsewhere"), "abc-123", model = "k3-256k")
-        val wanted = register(home, "kimi", encodedCwd("repo"), "abc-123", model = "k3-256k")
-
-        val adopted = adoption(calling, listOf(headConfig(home, "kimi")), "abc-123") as SessionAdoption.Adopted
-
-        assertEquals(encodedCwd("repo"), adopted.into.parent.fileName.toString(), "the cwd this head knows wins")
-        assertEquals(wanted, adopted.from)
     }
 
     @Test

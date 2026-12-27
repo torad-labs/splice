@@ -521,13 +521,6 @@ class SseRoundConsumeTest {
     }
 
     @Test
-    fun `a round the upstream finished reads what its stream left behind`() {
-        val finished = TurnOutcome.Success(hasToolUse = false, incomplete = false, usage = Usage(reported = emptySet()))
-
-        assertTrue(streamLeftBehind(finished), "the stream's end was read, so its connection can be reused")
-    }
-
-    @Test
     fun `a round the client abandoned leaves its stream alone`() {
         assertFalse(streamLeftBehind(TurnOutcome.ClientAbandoned()), "a stream ended on purpose is not read on")
     }

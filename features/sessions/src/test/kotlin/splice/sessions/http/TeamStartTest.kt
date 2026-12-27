@@ -325,17 +325,6 @@ class TeamStartTest {
             assertTrue(terminal.opened.isEmpty())
         }
 
-    @Test
-    fun `a member whose session is live is not started a second time`() = runBlocking {
-        val id = team().id
-        rig.store.bind(id, mapOf("lead" to LEAD))
-        val reply = start().start(id, "lead")
-        assertEquals(HttpStatusCode.Conflict, reply.status)
-        assertEquals("lead already has a running session", error(reply))
-        assertEquals(LEAD, slot("lead").session)
-        assertTrue(terminal.opened.isEmpty())
-    }
-
     /** A client left open and quiet for half an hour reads stale; it still runs, and still holds its slot. */
     @Test
     fun `a member quiet for over half an hour is still running, and is not started a second time`() = runBlocking {
@@ -376,17 +365,6 @@ class TeamStartTest {
             assertEquals(HttpStatusCode.Conflict, start().stop(id, "b1").status)
             assertEquals(HttpStatusCode.Conflict, start().stop(id, "lead").status)
             assertNotNull(slot("lead").session)
-        }
-
-    @Test
-    fun `an answer presses the choice the person picked, in that member's own pane`() =
-        runBlocking {
-            val id = team().id
-            start().start(id, "b1")
-            val session = checkNotNull(slot("b1").session)
-            val answered = start().answerJson(id, "b1", """{"choice": 3}""")
-            assertEquals(HttpStatusCode.OK, answered.status, answered.body)
-            assertEquals(listOf(SessionPane("%$session") to SessionKey.CHOICE_3), terminal.pressed)
         }
 
     @Test

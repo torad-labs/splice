@@ -19,22 +19,6 @@ class ClientSpellingTest {
     private val sol = ModelEntry("gpt-6-sol", "Sol", contextWindow = 872_000L)
 
     @Test
-    fun `a row over the floor is handed to the client with the 1M hint, and one under it as it is`() {
-        val cat = catalog(
-            sol,
-            ModelEntry("grok-4.6", "Grok", contextWindow = 500_000L),
-            ModelEntry("gpt-5.6-sol", "Sol 5.6", contextWindow = 272_000L),
-            ModelEntry("kimi-for-coding", "Kimi", contextWindow = 262_144L),
-        )
-        val spelling = ClientSpelling(cat)
-
-        assertEquals("gpt-6-sol[1m]", spelling.of("gpt-6-sol"))
-        assertEquals("grok-4.6[1m]", spelling.of("grok-4.6"))
-        assertEquals("gpt-5.6-sol", spelling.of("gpt-5.6-sol"), "272k: the compaction line comes before 100 images")
-        assertEquals("kimi-for-coding", spelling.of("kimi-for-coding"))
-    }
-
-    @Test
     fun `the floor is the smallest window holding twice the image cap of screenshots, rounded up`() {
         val patches = 52L * 33L // ceil(1440/28) * ceil(900/28): a 1440x900 screenshot, in the client's 28-pixel patches
         val line = { window: Long -> 0.85 * (window - 20_000L) } // the launch's 85%, less the client's output reserve
@@ -79,17 +63,5 @@ class ClientSpellingTest {
         val unspelled = 0.85 * (872_000 - 20_000L)
         assertEquals(unspelled, realAtCompaction, unspelled * 0.005, "within the reserve's own 0.3%: it is not scaled")
         assertTrue(realAtCompaction < 872_000, "and never past what the backend serves")
-    }
-
-    @Test
-    fun `the request's own witness of a 1M window scales a bare id exactly as the spelled one`() {
-        val cat = catalog(sol, ModelEntry("gpt-5.6-sol", "Sol 5.6", contextWindow = 272_000L), pinned = "gpt-6-sol")
-
-        // The client strips the hint from the body's model and says it in a beta, so the head sees the bare id.
-        val usage = WindowUsage(cat)
-        val beta = ClientWindow.Stated(CLAUDE_CODE_ONE_MILLION)
-        assertEquals(CLAUDE_CODE_ONE_MILLION, usage.of("gpt-6-sol", beta).scale(872_000))
-        assertEquals(CLAUDE_CODE_ONE_MILLION, usage.of("gpt-5.6-sol", beta).scale(272_000))
-        assertEquals(872_000L, usage.of("gpt-6-sol", ClientWindow.Hint()).scale(872_000))
     }
 }

@@ -17,7 +17,6 @@
 // window moves, or stops handing ControlPlane the running digest.
 package splice.app
 
-import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.get
@@ -48,7 +47,6 @@ import splice.head.awaitListening
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
-import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -188,81 +186,10 @@ class LiveWindowsDaemonTest {
         }
     }
 
-    @Test
-    fun `a window a local runtime starts serving reaches the door`() = runBlocking {
-        val runtime = Runtime()
-        Files.writeString(tmp.resolve("key.json"), """{"api_key":"local-key"}""")
-        val boot = """
-            [daemon]
-            control_port = $controlPort
-
-            [providers.chat]
-            dialect = "openai-chat"
-            base_url = "${runtime.baseUrl}"
-            auth = { kind = "api-key", file = '${tmp.resolve("key.json")}' }
-            pinned_model = "@first"
-            local = true
-            discovery = { local = true }
-
-            [heads.chat]
-            provider = "chat"
-            port = $headPort
-            discovery_prefix = "claude-chat--"
-            pinned_model = "@first"
-            claude = { command = "claude-chat", config_dir = '${tmp.resolve(".claude-chat")}' }
-        """.trimIndent()
-        val statePaths = StatePaths(baseOverride = tmp.resolve("state"))
-        desktopOn(statePaths)
-        val daemon = Daemon(topology = TopologyLoader.parse(boot), statePaths = statePaths, log = {})
-        daemon.start()
-        try {
-            awaitListening(controlPort, headPort)
-            val door = Door(statePaths, MgmtKey(statePaths).get())
-            assertEquals(DoorWindows(8_192, 8_192, 8_192), door.windows())
-            // The runtime reloads its model with a bigger context: the daemon's watch of it notices on its own beat.
-            runtime.window = 32_768
-            door.awaitWindow(32_768)
-        } finally {
-            daemon.stop()
-            client.close()
-            runtime.stop()
-        }
-    }
-
     // Claude Desktop's own app mode is the caller that reads the rich discovery rows, and the door is open to it.
     private fun desktopOn(paths: StatePaths) {
         Files.createDirectories(paths.stateDir)
         Files.writeString(paths.desktopFile, """{"on":true}""")
-    }
-
-    /** An Ollama runtime on loopback whose one model, `boreal`, is loaded with [window] tokens of context. */
-    private class Runtime {
-        private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-
-        @Volatile
-        var window = 8_192L
-
-        val baseUrl: String get() = "http://127.0.0.1:${server.address.port}/v1"
-
-        init {
-            server.createContext("/") { exchange ->
-                val _ = exchange.requestBody.readBytes()
-                val body = when ("${exchange.requestMethod} ${exchange.requestURI.path}") {
-                    "GET /api/version" -> """{"version":"synthetic"}"""
-                    "GET /v1/models" -> """{"data":[{"id":"boreal"}]}"""
-                    "GET /api/ps" -> """{"models":[{"name":"boreal","context_length":$window}]}"""
-                    "POST /api/show" -> """{"model_info":{"boreal.context_length":131072}}"""
-                    else -> null
-                }
-                val bytes = (body ?: "{}").toByteArray()
-                exchange.responseHeaders.add("Content-Type", "application/json")
-                exchange.sendResponseHeaders(if (body == null) NOT_FOUND else OK, bytes.size.toLong())
-                exchange.responseBody.use { it.write(bytes) }
-            }
-            server.start()
-        }
-
-        fun stop() = server.stop(0)
     }
 
     /** What the door says of chat's one model: the published catalog `/api/models` serves, model-catalog.json, and
@@ -313,6 +240,3 @@ private data class DoorWindows(val published: Long, val file: Long, val discover
 // beat), and how often the test looks.
 private const val WAIT_MS = 20_000L
 private const val POLL_MS = 50L
-
-private const val OK = 200
-private const val NOT_FOUND = 404

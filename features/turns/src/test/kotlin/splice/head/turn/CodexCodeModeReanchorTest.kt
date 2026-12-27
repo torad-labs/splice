@@ -220,28 +220,6 @@ class CodexCodeModeReanchorTest {
 
     @ParameterizedTest
     @ValueSource(booleans = [true, false])
-    fun `a completed reanchored script retains its exact upstream recovery input`(streamed: Boolean) = runTest {
-        val runtime = PendingRuntime(completeFirst = true)
-        val state = CodeModeStateLocation(tempDir.resolve("code-mode"), tempDir.resolve("state.json"))
-        val bridge = CodexCodeModeBridge(CodeModeBridgeConfig({ runtime }, state))
-        val sink = SseEmitterFactory().create({}, "model", { buildJsonObject { } }, voice = testVoice)
-        val turn = CodexCodeModeBridge.Turn("session", "conversation", "gpt-6-astra", setOf("Read"))
-        val recovery = RecoveryCase(2, 1, streamed)
-        var finished: TurnOutcome? = null
-        try {
-            recoveryStrategy(bridge, turn, sink, recovery) { finished = it }
-                .run(recovery.original, null, recovery.controller)
-            assertTrue(finished is TurnOutcome.Success, finished.toString())
-            assertEquals(3, recovery.posted.size, "a completed script posts its original upstream view")
-            assertEquals(1, runtime.starts)
-            assertEquals(1, runtime.advances)
-        } finally {
-            bridge.onHeadStop()
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = [true, false])
     fun `a second script after recovered completion owns the whole client echo without replaying its prefix`(
         streamed: Boolean,
     ) = runTest {

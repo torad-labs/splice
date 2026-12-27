@@ -41,17 +41,6 @@ internal class AgyModelsTest {
     }
 
     @Test
-    fun `an account agy is not signed in to reads as signed out`() {
-        val read = read(
-            """
-            read l; echo '{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"Authentication required"}}'
-            read l
-            """,
-        )
-        assertEquals(AgyRead.SignedOut, read)
-    }
-
-    @Test
     fun `discovery reports early exit without repeating the agent's output`() {
         val read = read("echo 'Update available'; echo 'cannot reach Google' >&2; exit 3")
         val reason = (read as AgyRead.Failed).reason

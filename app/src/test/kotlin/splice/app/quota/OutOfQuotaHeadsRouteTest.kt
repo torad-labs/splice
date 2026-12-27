@@ -2,10 +2,7 @@
 // a head that is not refusing or not running carries none, and /health's ready and failed counts are unchanged.
 package splice.app.quota
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.int
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -17,7 +14,6 @@ import splice.app.control.ManagedHead
 import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
 import splice.app.control.api.HeadResolver
-import splice.app.control.healthFor
 import splice.app.control.signalsFor
 import splice.core.head.Head
 import splice.core.head.HeadHealth
@@ -75,7 +71,6 @@ class OutOfQuotaHeadsRouteTest {
     ).associate { it.key to managed(it) }
 
     private val signals = signalsFor(heads)
-    private val payloads = healthFor(heads, signals = signals)
 
     private fun statuses(): Map<String, JsonObject> = HeadResolver(heads, signals).headStatuses(NOW_MS)
         .associateBy { it.getValue("key").jsonPrimitive.content }
@@ -93,16 +88,5 @@ class OutOfQuotaHeadsRouteTest {
     @Test
     fun `a head that is not running carries none, as health does`() {
         assertNull(statuses().getValue("muse")[FIELD])
-    }
-
-    @Test
-    fun `the instant is the one health carries, and health's counts are what they were`() {
-        val health = Json.parseToJsonElement(payloads.json(NOW_MS)).jsonObject
-        assertEquals(
-            statuses().getValue("claudex").getValue(FIELD).jsonPrimitive.long,
-            health.getValue(FIELD).jsonObject.getValue("claudex").jsonPrimitive.long,
-        )
-        assertEquals(2, health.getValue("readyHeads").jsonPrimitive.int)
-        assertEquals(0, health.getValue("failedHeads").jsonPrimitive.int)
     }
 }

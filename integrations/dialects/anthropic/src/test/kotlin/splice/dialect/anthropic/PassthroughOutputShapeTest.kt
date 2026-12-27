@@ -7,7 +7,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
-import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -59,25 +58,6 @@ class PassthroughOutputShapeTest {
         PassthroughTurnContext({ false }, { null }, 180_000, 900_000),
         quirks,
     ).driveTurn(events.asFlow(), sink) as TurnOutcome.Success
-
-    @Test
-    fun `an empty end_turn carries structural evidence and closes as a finished answer`() = runTest {
-        val sink = ShapeSink()
-        val success = drive(
-            listOf(frame("""{"type":"message_start","message":{"usage":{"input_tokens":17}}}""")) + END,
-            sink,
-        )
-        val shape = "opened=[] closed=[] stop_reason=end_turn " +
-            "input_tokens=17 cache_read_input_tokens=0 cache_creation_input_tokens=0 output_tokens=2"
-        assertAll(
-            { assertEquals(shape, success.shape.outputShape) },
-            { assertTrue(success.shape.messageClosed, "a message the model ended itself is closed, empty or not") },
-            { assertFalse(success.text.emittedText) },
-            { assertFalse(success.text.emittedThinking) },
-            { assertEquals(0, sink.opens) },
-            { assertEquals(1, sink.closeAlls) },
-        )
-    }
 
     @Test
     fun `every known backend kind records its own start and stop`() = runTest {

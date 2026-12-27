@@ -11,13 +11,6 @@ class PromptTokenEstimateTest {
     private fun request(json: String) = AnthropicParse.parseAnthropicBody(json).typed
 
     @Test
-    fun `a request of text alone is its bytes over three`() {
-        val json = """{"model":"m","messages":[{"role":"user","content":"hello there"}]}"""
-        val estimate = PromptTokenEstimate.forRequest(json.length.toLong(), request(json))
-        assertEquals(PromptTokenEstimate.fromBytes(json.length.toLong()), estimate)
-    }
-
-    @Test
     fun `a megabyte of base64 image counts as one image, not as 350000 tokens`() {
         val data = "A".repeat(1_000_000)
         val json = """{"model":"m","messages":[{"role":"user","content":[

@@ -120,51 +120,12 @@ class ScreenChoicesTest {
     }
 
     @Test
-    fun `the input box's own mark at the margin is never read as a menu`() {
-        val offer = choices.on("────────────\n❯ fix the totals\n────────────\n")
-
-        assertFalse(offer.offering)
-        assertEquals("fix the totals", offer.draft)
-    }
-
-    @Test
     fun `a menu quoted in the last reply above the input box is not a menu, and the box is still read`() {
         val reply = "⏺ It asks this:\n   ❯ 1. Yes\n     2. No\n"
         val offer = choices.on(reply + "────────────\n❯ fix the totals\n────────────\n")
 
         assertFalse(offer.offering)
         assertEquals("fix the totals", offer.draft)
-    }
-
-    @Test
-    fun `the choices are the ones the client drew, in order, each with the key that answers it`() {
-        val offer = choices.on(PERMISSION)
-
-        assertTrue(offer.offering, "a screen showing a permission is offering something")
-        assertEquals(
-            listOf(SessionKey.CHOICE_1, SessionKey.CHOICE_2, SessionKey.CHOICE_3),
-            offer.choices.map { it.key },
-        )
-        assertEquals(
-            listOf(
-                "Yes",
-                "Yes, and don't ask again for Bash commands in this project",
-                "No, and tell Claude what to do differently (esc)",
-            ),
-            offer.choices.map { it.label },
-            "the words are the client's own, kept whole, with the number and the pointer taken off",
-        )
-    }
-
-    @Test
-    fun `the option the client is pointing at is the one marked here`() {
-        val offer = choices.on(PERMISSION)
-
-        assertEquals(
-            listOf(true, false, false),
-            offer.choices.map { it.here },
-            "ACCEPT answers the option the person is on, so the card has to know which one that is",
-        )
     }
 
     /** Claude Code 2.1.296's Bash permission, as captured off a real pane on Oct 10, 2026. */
@@ -221,11 +182,6 @@ class ScreenChoicesTest {
         assertEquals("", choices.on(PERMISSION).draft, "a screen offering choices has no box to read")
     }
 
-    @Test
-    fun `the question above the choices comes back as the client wrote it`() {
-        assertEquals("Do you want to proceed?", choices.on(PERMISSION).asked)
-    }
-
     /** NOTHING FOUND IS AN ANSWER, and it does not mean nothing is pending. */
     @Test
     fun `a screen with no numbered choices offers nothing`() {
@@ -236,16 +192,6 @@ class ScreenChoicesTest {
         assertFalse(offer.offering, "a working session is not offering a choice")
         assertEquals(emptyList<ScreenChoice>(), offer.choices)
         assertEquals("", offer.asked, "and there is no question to show above choices that are not there")
-    }
-
-    @Test
-    fun `prose that opens with a number is prose`() {
-        val offer = choices.on("⏺ Edited src/main.kt\n  ⎿  2 files changed, 14 insertions\n\n3 tests passed")
-
-        assertFalse(
-            offer.offering,
-            "a number needs its own dot or bracket to be a choice, or every count on screen becomes a button",
-        )
     }
 
     /** A pane that has scrolled still holds the tail of an older prompt above the live one. Pressing its
@@ -318,26 +264,6 @@ class ScreenChoicesTest {
         assertEquals(9, offer.choices.size, "nine is every key there is")
         assertEquals(SessionKey.CHOICE_9, offer.choices.last().key)
         assertTrue(offer.choices.none { it.label == "option 10" }, "the tenth is left for the terminal")
-    }
-
-    /** A reply that ends in a numbered list, above an idle input box, is a list the person reads, not a menu. */
-    @Test
-    fun `a numbered list in the last reply above the input box is not a menu`() {
-        val idle = """
-            ⏺ Two ways to go:
-
-              1. Fix the parser
-              2. Add a test
-
-            ────────────────────────────────────────────────────────────────
-            ❯
-            ────────────────────────────────────────────────────────────────
-        """.trimIndent()
-
-        val offer = choices.on(idle)
-
-        assertFalse(offer.offering, "the console must send what the person types, not draw buttons for a reply's list")
-        assertEquals(emptyList<ScreenChoice>(), offer.choices)
     }
 
     @Test

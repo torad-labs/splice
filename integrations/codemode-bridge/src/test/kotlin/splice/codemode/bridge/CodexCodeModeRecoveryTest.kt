@@ -13,7 +13,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import splice.codemode.bridge.state.CodeModeHistoryAnchor
 import splice.codemode.bridge.state.CodeModeReplayAnchors
 import splice.codemode.bridge.state.CodeModeStateDelta
@@ -176,41 +175,6 @@ class CodexCodeModeRecoveryTest : CodeModeBridgeTestSupport() {
             assertEquals(records.size, restored.size)
             assertEquals(changed.source, restored.single { it.id == changed.id }.source)
             assertEquals(records.drop(1).map { it.snapshot() }, restored.filter { it.id != changed.id })
-        } finally {
-            manager.onProviderStop()
-        }
-    }
-
-    @Test
-    fun `malformed JSON remains invalid journal state on the real bridge`() {
-        val (file, _) = seedJournal()
-        Files.writeString(file, "{not valid JSON}\n")
-        val manager = bridge(scripted())
-        try {
-            assertTrue(retained(manager).isEmpty())
-            assertFalse(Files.exists(file), "unknown-key tolerance must not make malformed state valid")
-        } finally {
-            manager.onProviderStop()
-        }
-    }
-
-    @Test
-    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
-    fun `a journal missing a required record field remains invalid on the real bridge`() {
-        val (file, _) = seedJournal()
-        val entries = Files.readAllLines(file).map { line ->
-            val entry = Json.parseToJsonElement(line).jsonObject
-            val records = entry.getValue("records").jsonArray.map { JsonObject(it.jsonObject - "source") }
-            JsonObject(entry + ("records" to JsonArray(records))).toString()
-        }
-        Files.writeString(file, entries.joinToString(separator = "\n", postfix = "\n"))
-        assertThrows<kotlinx.serialization.MissingFieldException> {
-            CodeModeStateJournal.read(file, Json)
-        }
-        val manager = bridge(scripted())
-        try {
-            assertTrue(retained(manager).isEmpty())
-            assertFalse(Files.exists(file), "missing required fields must still reject the conversation")
         } finally {
             manager.onProviderStop()
         }

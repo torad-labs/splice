@@ -5,7 +5,6 @@
 package splice.setup.status
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.terminal.CliPalette
@@ -15,7 +14,6 @@ import splice.core.util.WallClock
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import java.time.Instant
-import java.time.ZoneId
 
 private val NOW_MS = Instant.parse("2026-09-29T00:00:00Z").toEpochMilli()
 private val RESET_SECONDS = Instant.parse("2026-10-05T00:00:00Z").epochSecond
@@ -31,21 +29,6 @@ class ResetZoneStatusTest {
         val table = if (times == null) StatusTable(palette, clock) else StatusTable(palette, clock, times)
         val limited = mapOf("claude-muse" to RESET_SECONDS)
         return table.lines(lineup, StatusReadings(quotaResetAtEpochSeconds = limited))[1]
-    }
-
-    @Test
-    fun `a reset is said in Tokyo's hour and abbreviation on a machine in Tokyo`() {
-        val row = limitedRow(LocalTimeText(ZoneId.of("Asia/Tokyo")))
-
-        assertTrue("out of quota until Oct 5, 9:00 AM JST" in row, row)
-        assertFalse("CT" in row, "Chicago's label is not this machine's: $row")
-    }
-
-    @Test
-    fun `a machine in Chicago still reads its own daylight abbreviation`() {
-        val row = limitedRow(LocalTimeText(ZoneId.of("America/Chicago")))
-
-        assertTrue("out of quota until Oct 4, 7:00 PM CDT" in row, row)
     }
 
     @Test

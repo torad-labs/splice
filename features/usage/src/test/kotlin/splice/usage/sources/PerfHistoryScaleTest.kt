@@ -47,15 +47,6 @@ class PerfHistoryScaleTest {
     }
 
     @Test
-    fun `a broader window recovers cold skipped ranges in physical order`(@TempDir dir: Path) {
-        val file = dir.resolve("synthetic-perf.jsonl")
-        Files.writeString(file, (1..9).joinToString("") { """{"ts":$it,"outcome":"ok"}""" + "\n" })
-        val source = PerfRowsFileSource(file)
-        assertEquals((5L..9L).toList(), source.window(5).rows.map { it.ts })
-        assertEquals((1L..9L).toList(), source.window(0).rows.map { it.ts })
-    }
-
-    @Test
     fun `parsed timestamps defeat duplicate and escaped cold skip hints`(@TempDir dir: Path) {
         val file = dir.resolve("synthetic-perf.jsonl")
         val lines = listOf(

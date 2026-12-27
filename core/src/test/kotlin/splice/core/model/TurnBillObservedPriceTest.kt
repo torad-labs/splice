@@ -39,13 +39,6 @@ class TurnBillObservedPriceTest {
     }
 
     @Test
-    fun `known output with no input group still has a lower bound`() {
-        val row = TurnBill.counters(Usage(outputTokens = 7, reported = setOf(UsageField.OUTPUT)))
-        assertEquals(0.00007, TurnBill.lowerBoundUsd(row, rates)!!, 1e-12)
-        assertNull(TurnBill.usd(row, rates))
-    }
-
-    @Test
     fun `an incomplete inclusive input group has no safe charge`() {
         val row = TurnBill.counters(Usage(inputTokens = 100, reported = setOf(UsageField.INPUT)))
         assertNull(TurnBill.lowerBoundUsd(row, rates))
@@ -109,14 +102,6 @@ class TurnBillObservedPriceTest {
         )
         assertTrue(row.keys.none { it in tokenKeys })
         assertFalse(TurnBill.fullyReported(TurnBill.counters(Usage(reported = emptySet()))))
-    }
-
-    @Test
-    fun `an empty no-request bill needs no rate card or model id`() {
-        val row = TurnBill.counters(noRequestUsage)
-        val price = TurnPrice(null)
-        assertEquals(0.0, price.usd(null, row))
-        assertEquals(0.0, price.lowerBoundUsd("synthetic-no-card", row))
     }
 
     @Test

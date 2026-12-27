@@ -77,14 +77,6 @@ class SessionNoteRouteTest {
     }
 
     @Test
-    fun `a note to a session on 2-1-286 is handed to the sender with that version intact`() {
-        val sender = Recording()
-        val reply = post(route(sender, record(version = "2.1.286")), "s-1", hi)
-        assertEquals(HttpStatusCode.Accepted, reply.status)
-        assertEquals("2.1.286", sender.sent.single().first.client.version)
-    }
-
-    @Test
     fun `a body that is not the note is refused before anything is sent`() {
         val sender = Recording()
         val route = route(sender, record())

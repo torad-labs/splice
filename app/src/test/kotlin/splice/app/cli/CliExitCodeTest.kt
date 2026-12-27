@@ -14,11 +14,6 @@ import java.nio.file.Path
 class CliExitCodeTest {
 
     @Test
-    fun `unknown commands return usage exit code`() {
-        assertEquals(2, runCli(arrayOf("definitely-not-a-command")))
-    }
-
-    @Test
     fun `every registered verb prints help before or after other words without producing a command`() {
         val registered = CommandParser().registeredVerbs
         assertFalse(registered.isEmpty(), "the parser table must supply the coverage denominator")

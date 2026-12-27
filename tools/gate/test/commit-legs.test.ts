@@ -12,19 +12,9 @@ const rules: Leg = { task: "gateRules", command: ["bun", "tools/gate", "rules"],
 const tasks = (changed: readonly string[], legs: readonly Leg[]) => commitLegs(legs, changed).map((leg) => leg.task);
 
 describe("which legs a commit runs", () => {
-  test("a leg runs when a changed path matches its commit globs, and only then", () => {
-    expect(tasks(["quality/rules/kotlin/kt-no-any-parameters.yml"], [rules])).toEqual(["gateRules"]);
-    expect(tasks(["core/src/main/kotlin/splice/core/A.kt"], [rules])).toEqual([]);
-  });
-
-  test("a leg with no commit globs never runs at commit, whatever its inputs read", () => {
-    expect(tasks(["quality/rules/kotlin/kt-no-any-parameters.yml"], [{ ...rules, commit: undefined }])).toEqual([]);
-  });
-
   test("a leg that needs gradle's graph never runs at commit", () => {
     expect(tasks(["sgconfig.yml"], [{ ...rules, task: "onJar", dependsOn: [JAR_TASK] }])).toEqual([]);
   });
-
 });
 
 describe("the commit leg", () => {

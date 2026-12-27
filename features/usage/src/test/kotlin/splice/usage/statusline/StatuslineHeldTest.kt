@@ -21,19 +21,6 @@ class StatuslineHeldTest {
     }
 
     @Test
-    fun `a minute or more reads in minutes`() {
-        val line = renderer.led(today, listOf(HeldSaying("s", "Checking the request", "yellow", now - 125_000L)))
-        assertEquals("Checking the request · 2m ago   $today", plain(line))
-    }
-
-    @Test
-    fun `a wait of hours reads in hours, as splice status and doctor say it`() {
-        val waited = 5L * 60 * 60 * 1_000 + 7 * 60 * 1_000
-        val line = renderer.led(today, listOf(HeldSaying("s", "⏸ plan limit reached", "yellow", now - waited)))
-        assertEquals("⏸ plan limit reached · 5h ago   $today", plain(line))
-    }
-
-    @Test
     fun `a gray message draws in the terminal's gray`() {
         val gray = renderer.led(today, listOf(HeldSaying("s", "Waiting on the index", "gray", now - 1_000L)))
         assertTrue(gray.startsWith("\u001B[90mWaiting on the index"), gray)

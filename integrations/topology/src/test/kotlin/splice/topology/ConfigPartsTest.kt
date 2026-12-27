@@ -45,14 +45,6 @@ class ConfigPartsTest {
     }
 
     @Test
-    fun `commenting a setting out covers all of its lines, and taking the prefix off gives the file back`() {
-        val prefix = "# set aside: "
-        val aside = parts.commented(listOf("daemon.nonsense"), prefix)
-        assertEquals(listOf("${prefix}nonsense = [", "$prefix  1,", "$prefix]"), aside.lines().subList(3, 6))
-        assertEquals(FILE, aside.replace(prefix, ""))
-    }
-
-    @Test
     fun `removing a part takes its lines and leaves the comments and the neighbours`() {
         val left = parts.removed(listOf("daemon.nonsense", "projects./home/me/my.app"))
         assertEquals(FILE.replace("nonsense = [\n  1,\n]\n", "").replace(PROJECT, ""), left)

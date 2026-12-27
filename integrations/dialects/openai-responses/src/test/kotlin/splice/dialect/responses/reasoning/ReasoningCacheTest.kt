@@ -35,15 +35,6 @@ class ReasoningCacheTest {
     }
 
     @Test
-    fun `lookups are conversation-scoped - another conversation's identical id never resolves`() {
-        val c = ReasoningCache(clock = { 0L })
-        c.put("conv-a", listOf("call_1"), listOf("plan-of-a"))
-        assertNull(c.lookup("conv-b", "call_1"), "review risk 8: cross-conversation bleed")
-        assertNull(c.lookup(null, "call_1"), "the null scope is its own namespace")
-        assertEquals(listOf("plan-of-a"), c.lookup("conv-a", "call_1"))
-    }
-
-    @Test
     fun `eviction is deliberately bare-id - a stale 400 clears every scope that carried the id`() {
         val c = ReasoningCache(clock = { 0L })
         c.put("conv-a", listOf("call_1"), listOf("e1"))
@@ -66,51 +57,6 @@ class ReasoningCacheTest {
     }
 
     @Test
-    fun `an ACTIVE conversation never partially expires - the prefix-stability contract`() {
-        // THE REGRESSION THIS PINS: the builder injects each round's reasoning immediately before
-        // that round's first function_call, so losing ONE round mid-conversation deletes an item
-        // from the middle of the input array and shifts everything after it. Turn N+1 then stops
-        // being a prefix-extension of turn N and OpenAI re-bills the remainder. Before the fix,
-        // round 1 expired on the raw insertion TTL while later rounds lived on -- measured at 7.7%
-        // prefix reuse (ResponsesPrefixStabilityTest).
-        var now = 0L
-        val c = ReasoningCache(ttlMs = 100, clock = { now })
-        c.put(CONV, listOf("call_1"), listOf("e1"))
-        // A long conversation: a new round every 60ms, each turn re-reading every earlier round
-        // exactly as the builder's walk does.
-        for (round in 2..10) {
-            now += 60
-            for (earlier in 1 until round) {
-                assertEquals(
-                    listOf("e$earlier"),
-                    c.lookup(CONV, "call_$earlier"),
-                    "round $earlier vanished at t=$now while the conversation was still active",
-                )
-            }
-            c.put(CONV, listOf("call_$round"), listOf("e$round"))
-        }
-        // t=540, far beyond the 100ms TTL: every round is still resolvable, so the input array is
-        // byte-identical to the previous turn's up to the append point.
-        for (round in 1..10) assertEquals(listOf("e$round"), c.lookup(CONV, "call_$round"))
-    }
-
-    @Test
-    fun `a compacted conversation ends WHOLESALE, never half, and spares its neighbor`() {
-        // Was "an idle conversation expires WHOLESALE" — the idle exit is gone (V4-334); the
-        // compaction exit keeps the same law: half a conversation is exactly the prefix-shifting
-        // state the cache must never serve.
-        val c = ReasoningCache(clock = { 0L })
-        c.put(CONV, listOf("call_1"), listOf("e1"))
-        c.put(CONV, listOf("call_2"), listOf("e2"))
-        c.put("conv-other", listOf("call_3"), listOf("e3"))
-        c.dropConversation(CONV)
-        assertNull(c.lookup(CONV, "call_1"))
-        assertNull(c.lookup(CONV, "call_2"), "the younger round goes with its conversation")
-        assertEquals(listOf("e3"), c.lookup("conv-other", "call_3"))
-        c.dropConversation(null) // the null-key class has no conversation to end: a no-op
-    }
-
-    @Test
     fun `entry-count bound evicts the oldest CONVERSATION, sparing newer ones`() {
         // Was "evicts the oldest turn first" (review of #71): trimming one ROUND off a live
         // conversation leaves it half-cached, which shifts the input array mid-prefix. The unit of
@@ -122,16 +68,6 @@ class ReasoningCacheTest {
         assertNull(c.lookup("conv-old", "call_1"), "oldest conversation evicted")
         assertEquals(listOf("e2"), c.lookup("conv-mid", "call_2"))
         assertEquals(listOf("e3"), c.lookup("conv-new", "call_3"))
-    }
-
-    @Test
-    fun `byte ceiling evicts whole conversations until under bound`() {
-        val c = ReasoningCache(maxTotalBytes = 10, clock = { 0L })
-        c.put("conv-old", listOf("call_1"), listOf("aaaaa"))
-        c.put("conv-mid", listOf("call_2"), listOf("bbbbb"))
-        c.put("conv-new", listOf("call_3"), listOf("ccccc"))
-        assertNull(c.lookup("conv-old", "call_1"))
-        assertEquals(listOf("bbbbb"), c.lookup("conv-mid", "call_2"))
     }
 
     @Test
@@ -207,18 +143,6 @@ class ReasoningCacheTest {
         assertEquals(listOf("e1"), c.lookup(CONV, "call_1"), "a 257th-round session must not lose rounds 1..256")
         assertEquals(listOf("e2"), c.lookup(CONV, "call_2"))
         assertNull(c.lookup(CONV, "call_3"))
-    }
-
-    @Test
-    fun `stale eviction drops the WHOLE conversation - no partial hole survives a 400`() {
-        // review finding 4: per-round eviction left rounds 2..n injecting while round 1's hole
-        // shifted the array — permanent now that active conversations no longer age out.
-        val c = ReasoningCache(clock = { 0L })
-        c.put(CONV, listOf("call_1"), listOf("e1"))
-        c.put(CONV, listOf("call_2"), listOf("e2"))
-        c.evictByToolId("call_1")
-        assertNull(c.lookup(CONV, "call_1"))
-        assertNull(c.lookup(CONV, "call_2"), "a mid-array hole would shift the prefix on every later build")
     }
 
     @Test

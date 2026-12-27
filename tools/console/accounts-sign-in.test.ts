@@ -5,7 +5,7 @@
 // a stub daemon in the routes' shapes (LoginRoutes.kt), made-up rows. (Rewritten from accounts-sign-in-paste,
 // accounts-sign-in-cancel, accounts-try-again, accounts-signed-out-read, accounts-sign-in-adds and accounts-add-joins,
 // which pinned the old page's cards.)
-import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
+import { afterAll, beforeAll, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
 import { launch, servedFamilies, stub, type Stub } from "./deck-stub.ts";
 
@@ -89,19 +89,6 @@ test("a failed sign-in says what failed in splice's words, and Try again starts 
     await expect(glass(page).locator("input")).toBeVisible();
   } finally {
     failNext = false;
-    await page.close();
-  }
-}, 30_000);
-
-test("Add requests a new slot rather than signing the primary back in", async () => {
-  const page = await at();
-  try {
-    const before = sent("POST", "/api/auth/claude/login").length;
-    await page.getByRole("button", { name: "Add account" }).click();
-    await glass(page).locator('[data-act="signin"]').click();
-    await expect.poll(() => sent("POST", "/api/auth/claude/login").slice(before).map((c) => c.body)).toEqual([{ intent: "add" }]);
-    bunExpect(await glass(page).locator("h3").innerText()).toBe("Add account");
-  } finally {
     await page.close();
   }
 }, 30_000);

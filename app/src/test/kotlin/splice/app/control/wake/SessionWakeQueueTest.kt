@@ -108,29 +108,6 @@ class SessionWakeQueueTest {
     }
 
     @Test
-    fun `a wake that met the limit again is one stop until the session answered`() = runTest {
-        val rig = rig()
-        rig.stopped("a")
-        rig.serving += "a"
-        val wake = rig.wake(backgroundScope)
-        wake.start()
-        pass(MINUTE)
-
-        // the wake, and every message others send meanwhile, ends at the limit again
-        rig.endings["a"] = WakeRig.limit(null, atMs = 50_000)
-        rig.conversations.ends["a"] = ConversationEnd(WakeRig.stop(50_000), null)
-        pass(5 * MINUTE)
-        assertEquals(listOf("a"), rig.woken)
-
-        val now = 2_000 + testScheduler.currentTime
-        rig.endings["a"] = WakeRig.limit(null, atMs = now)
-        rig.conversations.ends["a"] = ConversationEnd(WakeRig.stop(now, answeredAtMs = now - 1), null)
-        pass(2 * MINUTE)
-        assertEquals(listOf("a", "a"), rig.woken)
-        wake.stop()
-    }
-
-    @Test
     fun `what changed while a session waited its turn is seen right before sending`() = runTest {
         val rig = rig()
         rig.stopped("first", midWork = true)

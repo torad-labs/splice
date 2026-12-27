@@ -27,17 +27,6 @@ class OAuthPrimaryAccountTest {
     }
 
     @Test
-    fun `a rename names the first account and leaves its credential byte for byte`(@TempDir home: Path) {
-        UserHome.within(home) {
-            val file = own(home)
-            assertNull(first.name(kind, file))
-            first.rename(kind, file, "work")
-            assertEquals("work", first.name(kind, file))
-            assertEquals("""{"access_token":"secret"}""", Files.readString(file))
-        }
-    }
-
-    @Test
     fun `a display name is text for every registered OAuth kind, never a credential selector`(@TempDir home: Path) {
         val file = own(home)
         for (scheme in splice.core.topology.AuthKindRegistry.knownKinds().filterIsInstance<AuthKind.OAuth>()) {

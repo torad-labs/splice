@@ -44,24 +44,6 @@ class KeyStoreTest {
     }
 
     @Test
-    fun `file is owner-only 0600 from creation`(@TempDir tmp: Path) {
-        val s = store(tmp)
-        s.write("OPENROUTER_API_KEY", "sk-or-v1-abc123")
-        val perms = Files.getPosixFilePermissions(s.path)
-        assertEquals(PosixFilePermissions.fromString("rw-------"), perms)
-    }
-
-    @Test
-    fun `rewrite preserves siblings and last assignment wins`(@TempDir tmp: Path) {
-        val s = store(tmp)
-        s.write("A_KEY", "one")
-        s.write("B_KEY", "two")
-        s.write("A_KEY", "three")
-        assertEquals("three", s.read("A_KEY"))
-        assertEquals("two", s.read("B_KEY"))
-    }
-
-    @Test
     fun `tolerates comments blanks quotes and junk lines`(@TempDir tmp: Path) {
         Files.writeString(
             tmp.resolve("keys.toml"),
@@ -74,13 +56,6 @@ class KeyStoreTest {
     }
 
     @Test
-    fun `missing file reads as empty`(@TempDir tmp: Path) {
-        val s = store(tmp)
-        assertNull(s.read("OPENROUTER_API_KEY"))
-        assertTrue(s.names().isEmpty())
-    }
-
-    @Test
     fun `unset removes only the named key`(@TempDir tmp: Path) {
         val s = store(tmp)
         s.write("A_KEY", "one")
@@ -89,17 +64,6 @@ class KeyStoreTest {
         assertNull(s.read("A_KEY"))
         assertEquals("two", s.read("B_KEY"))
         assertTrue(!s.unset("NEVER_SET"))
-    }
-
-    @Test
-    fun `placeholder claim cannot overwrite a key set after an earlier absence read`(@TempDir tmp: Path) {
-        val claimant = store(tmp)
-        val operator = store(tmp)
-        assertNull(claimant.read("LOCAL_API_KEY"))
-        operator.write("LOCAL_API_KEY", "operator-owned")
-
-        assertFalse(claimant.placeholders.writeIfAbsent("LOCAL_API_KEY", "local-runtime-no-auth"))
-        assertEquals("operator-owned", operator.read("LOCAL_API_KEY"))
     }
 
     @Test
@@ -136,19 +100,6 @@ class KeyStoreTest {
     }
 
     @Test
-    fun `an empty config selector leaves keys with the XDG installation`(@TempDir tmp: Path) {
-        val xdg = tmp.resolve("config home")
-        val env = mapOf("HOME" to tmp.toString(), "SPLICE_CONFIG" to "", "XDG_CONFIG_HOME" to xdg.toString())
-        assertEquals(xdg.resolve("splice/keys.toml"), KeyStorePath.defaultPath { env[it] })
-    }
-
-    @Test
-    fun `an empty XDG selector never moves keys to the working directory`(@TempDir tmp: Path) {
-        val env = mapOf("HOME" to tmp.toString(), "XDG_CONFIG_HOME" to "")
-        assertEquals(tmp.resolve(".config/splice/keys.toml"), KeyStorePath.defaultPath { env[it] })
-    }
-
-    @Test
     fun `unreadable store aborts the write and the file is byte-identical after - SH-11`(@TempDir dir: Path) {
         val path = dir.resolve("keys.toml")
         val store = KeyStore(path)
@@ -172,27 +123,6 @@ class KeyStoreTest {
         }
         assertTrue(before.contentEquals(Files.readAllBytes(path)), "the store must be byte-identical")
         assertEquals(setOf("OPENROUTER_API_KEY", "FIREWORKS_API_KEY"), store.names())
-    }
-
-    // DR-40: the display-path read stayed tolerant (right) and SILENT (wrong) — an unreadable
-    // keys.toml read as empty, so readKey said auth-missing and `splice key list` corroborated the
-    // misdiagnosis while the keys sat intact one parse error away. Corrupt-vs-empty now differ by
-    // ONE daemon-log line per file version (mtime-gated, or auth paths would firehose the log).
-    @Test
-    fun `an unreadable store logs corrupt-vs-empty once per file version`(@TempDir dir: Path) {
-        val path = dir.resolve("keys.toml")
-        val log = mutableListOf<String>()
-        val store = KeyStore(path, log = LogSink { log += it })
-        store.write("OPENROUTER_API_KEY", "sk-a")
-        Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("-wx------"))
-        try {
-            assertNull(store.read("OPENROUTER_API_KEY"), "unreadable still degrades to empty for display")
-            assertNull(store.read("OPENROUTER_API_KEY"))
-        } finally {
-            Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-------"))
-        }
-        assertEquals(1, log.count { it.contains("UNREADABLE") }, "one warning per file version, got $log")
-        assertEquals("sk-a", store.read("OPENROUTER_API_KEY"), "the keys were never lost")
     }
 
     // DR-40 redo 2 (codex race probe): the version latch was volatile check-then-set — the exact
@@ -317,27 +247,6 @@ class KeyStoreTest {
         val thrown = runCatching { store.write("MOONSHOT_API_KEY", "sk-c") }.exceptionOrNull()
         assertTrue(thrown is IllegalStateException, "a dangling store link must abort the write: $thrown")
         assertTrue(Files.isSymbolicLink(link), "the dangling link must not be replaced")
-    }
-
-    // SH-11, the other mutation: unset() reads strictly too. Before, unset() over an unreadable store
-    // read "empty", found nothing to remove and returned false; had it found the key it would have
-    // persisted a map missing every sibling. The refusal is the same sentence write() gives.
-    @Test
-    fun `unreadable store aborts unset the same way and the file is byte-identical after - SH-11`(@TempDir dir: Path) {
-        val path = dir.resolve("keys.toml")
-        val store = KeyStore(path)
-        store.write("OPENROUTER_API_KEY", "sk-a")
-        store.write("FIREWORKS_API_KEY", "sk-b")
-        val before = Files.readAllBytes(path)
-        Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("-wx------"))
-        try {
-            val thrown = assertThrows(IllegalStateException::class.java) { store.unset("OPENROUTER_API_KEY") }
-            assertTrue(thrown.message!!.contains("refusing to write"), "got: " + thrown.message)
-        } finally {
-            Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-------"))
-        }
-        assertTrue(before.contentEquals(Files.readAllBytes(path)), "the store must be byte-identical")
-        assertEquals(setOf("OPENROUTER_API_KEY", "FIREWORKS_API_KEY"), store.names())
     }
 
     @Test

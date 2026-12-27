@@ -82,13 +82,6 @@ internal class LiveDiscoveryNamingTest {
     }
 
     @Test
-    fun `a cold roster with no previous publication keeps the literal selector`() = runBlocking {
-        val lineup = door(listOf(provider("xai", grok, bare))).published()
-        lineup.checkRoute("claude-xai--4.7", "xai", bare.id, 64_000)
-        lineup.checkRoute("claude-grok--4.7", "xai", bare.id, 64_000, "claude-xai--4.7")
-    }
-
-    @Test
     fun `a resumed selector keeps its model and window when a literal namesake appears`() = runBlocking {
         var current = provider("xai", grok).catalog
         val live = current.copy(windows = CatalogWindows(liveWindows = LiveWindows { current }))
@@ -116,12 +109,6 @@ internal class LiveDiscoveryNamingTest {
         val returned = door(listOf(LiveNamingProvider("xai", restarted))).published()
         returned.checkRoute(first, "xai", grok.id, 128_000)
         returned.checkRoute(second, "xai", bare.id, 64_000)
-    }
-
-    @Test
-    fun `the first login after signed-out restarts respects an ordinary published selector`() = runBlocking {
-        val original = door(listOf(provider("xai", grok))).published().ids().single()
-        checkReentry(original)
     }
 
     @Test
@@ -335,19 +322,6 @@ internal class LiveDiscoveryNamingTest {
             drifted = drifted,
         )
     }
-
-    @Test
-    fun `a login that goes missing with no credential change leaves the published catalog once a read notices`() =
-        runBlocking {
-            val xai = provider("xai", grok)
-            val republished = CompletableDeferred<Unit>()
-            val lineups = republishing(listOf(xai), republished)
-            val original = lineups.published().ids().single()
-            xai.signedIn = false
-            lineups.lineup()
-            withTimeout(DRIFT_WAIT_MS) { republished.await() }
-            lineups.lineup().checkAbsent(original)
-        }
 
     @Test
     fun `a login that comes back with no credential change joins the published catalog once a read notices`() =

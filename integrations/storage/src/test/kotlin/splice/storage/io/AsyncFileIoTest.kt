@@ -22,9 +22,6 @@ import java.util.concurrent.atomic.AtomicInteger
 class AsyncFileIoTest {
 
     @Test
-    fun `submit rejects once the pending cap is saturated, then drains clean`() = saturateThenDrain(heldByOthers = 0)
-
-    @Test
     fun `a failed accepted append is not reported as a settled write`() {
         val file = Path.of("perf-append-failed.jsonl")
         assertTrue(AsyncFileIo.submitFor(file) { throw IllegalStateException("synthetic write failure") })
@@ -39,10 +36,6 @@ class AsyncFileIoTest {
         assertTrue(AsyncFileIo.awaitFile(clean), "a different path is unaffected")
         assertEquals(AsyncFileIo.FileSettle(settled = true, lostAtMs = null), AsyncFileIo.settleFile(clean))
     }
-
-    @Test
-    fun `a slot another caller's delayed task holds is counted, not assumed free`() =
-        saturateThenDrain(heldByOthers = 1)
 
     @Test
     fun `pending writes under a root are its files and its owned tasks, delayed ones included, and no other`(

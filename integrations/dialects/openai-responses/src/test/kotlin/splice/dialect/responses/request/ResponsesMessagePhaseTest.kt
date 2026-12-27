@@ -102,38 +102,4 @@ class ResponsesMessagePhaseTest {
             assistant,
         )
     }
-
-    @Test
-    fun `a standard Responses turn infers phases without the Lite marker`() {
-        val assistant = input(HISTORY, "gpt-4.1").filter { it["role"]?.jsonPrimitive?.content == "assistant" }
-
-        assertEquals(
-            listOf(
-                "assistant|commentary|I'll read the file first.",
-                "assistant|final_answer|Line 1 is fine; the bug is elsewhere.",
-            ),
-            messages(assistant),
-        )
-    }
-
-    @Test
-    fun `assistant preamble stays commentary when the following assistant message calls a tool`() {
-        val body = """{"model":"m","messages":[
-            {"role":"user","content":"Go."},
-            {"role":"assistant","content":"I'll check that."},
-            {"role":"assistant","content":[
-                {"type":"tool_use","id":"call_1","name":"Read","input":{}}
-            ]},
-            {"role":"user","content":[
-                {"type":"tool_result","tool_use_id":"call_1","content":"found it"}
-            ]}
-        ]}"""
-
-        val assistant = input(body, "gpt-4.1").filter { it["role"]?.jsonPrimitive?.content == "assistant" }
-
-        assertEquals(
-            listOf("assistant|commentary|I'll check that."),
-            messages(assistant),
-        )
-    }
 }

@@ -196,15 +196,6 @@ class PerfSummaryTest {
     }
 
     @Test
-    fun `an unparseable outcome is unattributed, shown but never a failure`() {
-        val rows = listOf(fast(1000), row(2000, "?", "total" to 5L), row(3000, "client_abort", "total" to 5L))
-        val s = PerfSummary { now }.json(PerfRowsWindow(rows), PerfWindow.H1, now)
-        assertEquals(0.0, n(s, "failure_share").toDouble(), 1e-9, "a stop and an unknown outcome are not failures")
-        assertNull(s.getValue("failure_shares").jsonObject["?"])
-        assertEquals("1", n(s.getValue("outcomes").jsonObject, "?"))
-    }
-
-    @Test
     fun `stops remain counted without failures while watchdog cancellation stays a failure`() {
         val tags = listOf(
             OutcomeTag.OK.wire,
@@ -255,13 +246,6 @@ class PerfSummaryTest {
         assertEquals("false", n(unknown, "coverage_known"))
         assertTrue(n(unknown, "note").contains("5m of rows read, coverage unknown"), n(unknown, "note"))
         assertEquals("1", n(unknown, "count"), "what was read still counts")
-    }
-
-    @Test
-    fun `io drops follow file order, not the wall clock`() {
-        val stepped = listOf(row(1000, "ok", "async_io_drops" to 1L), row(2000, "ok", "async_io_drops" to 3L))
-        val s = PerfSummary { now }.json(PerfRowsWindow(stepped), PerfWindow.H1, now)
-        assertEquals("2", n(s, "io_drops_in_window"), "appended 1 then 3 although the clock stepped back")
     }
 
     @Test

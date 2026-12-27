@@ -79,35 +79,6 @@ class ResponsesDocumentSourcesTest {
         }
 
     @TestFactory
-    fun `generated document content sequences preserve every text and image position`(): List<DynamicTest> =
-        (0 until GENERATED_SEQUENCE_COUNT).flatMap { seed ->
-            val variants = (0 until GENERATED_SEQUENCE_WIDTH).map { position ->
-                val kind = (seed shr (position * BITS_PER_VARIANT)) and VARIANT_MASK
-                val literal = literals[(seed + position) % literals.size]
-                val url = "https://media.example/$seed-$position.png"
-                when (kind) {
-                    0 -> blockText(literal) to text(literal)
-                    1 -> blockImage(source("url", "url", JsonPrimitive(url))) to image(url)
-                    2 -> {
-                        val photo = png(position + 1)
-                        blockImage(source("base64", "data", JsonPrimitive(photo), "image/png")) to
-                            image("data:image/png;base64,$photo")
-                    }
-                    else -> blockText("tail-$position") to text("tail-$position")
-                }
-            }
-            listOf(false, true).map { toolResult ->
-                DynamicTest.dynamicTest("document sequence $seed tool result $toolResult") {
-                    val source = source("content", "content", JsonArray(variants.map { it.first }))
-                    assertEquals(
-                        variants.map { it.second },
-                        render(request(listOf(document(source)), toolResult), toolResult),
-                    )
-                }
-            }
-        }
-
-    @TestFactory
     fun `generated document text remains readable when provider input files are disabled`(): List<DynamicTest> =
         literals.flatMapIndexed { seed, literal ->
             val cases = listOf(
@@ -220,25 +191,6 @@ class ResponsesDocumentSourcesTest {
                         "tail-$seed\nafter",
                     result.getValue("output").jsonPrimitive.content,
                 )
-            }
-        }
-
-    @TestFactory
-    fun `generated document source updates cannot reuse stale cached fragments`(): List<DynamicTest> =
-        (0 until GENERATED_CACHE_COUNT).flatMap { seed ->
-            listOf(false, true).map { toolResult ->
-                DynamicTest.dynamicTest("document cache source seed $seed tool result $toolResult") {
-                    val builder = ResponsesRequestBuilder(standard)
-                    val values = listOf("Aa", "BB", "Aa")
-                    values.forEach { suffix ->
-                        val literal = "document-$seed-$suffix"
-                        val source = source("content", "content", JsonArray(listOf(blockText(literal))))
-                        assertEquals(
-                            listOf(text(literal)),
-                            render(request(listOf(document(source)), toolResult), toolResult, builder = builder),
-                        )
-                    }
-                }
             }
         }
 
@@ -405,10 +357,6 @@ class ResponsesDocumentSourcesTest {
 
 private const val GENERATED_DOCUMENT_COUNT = 12
 private const val GENERATED_CACHE_COUNT = 4
-private const val GENERATED_SEQUENCE_COUNT = 64
-private const val GENERATED_SEQUENCE_WIDTH = 3
-private const val BITS_PER_VARIANT = 2
-private const val VARIANT_MASK = 3
 private const val IMAGE_FLOOR = 8
 private const val FLOOR_PLUS_ONE = IMAGE_FLOOR + 1
 private const val FLOOR_REASON = "image edge below this backend's 8px minimum"

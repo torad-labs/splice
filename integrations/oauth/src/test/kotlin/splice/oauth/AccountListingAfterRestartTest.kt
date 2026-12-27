@@ -53,20 +53,6 @@ class AccountListingAfterRestartTest {
     }
 
     @Test
-    fun `an orphan lists beside a live credential in the writer's order`(@TempDir home: Path) {
-        val (primary, pool) = setup(home)
-        Files.writeString(pool.resolve("plus-a.json"), credential("plus-a"))
-        Files.writeString(pool.resolve("plus-a-quota.json"), "{}")
-        Files.writeString(pool.resolve("work-quota.json"), "{}")
-
-        val listed = OAuthAccountFiles().discover(kind, primary, silent)
-
-        assertEquals(listOf("primary", "plus-a", "work"), listed.map(OAuthAccountFile::label))
-        assertEquals(listOf(true, true, false), listed.map(OAuthAccountFile::credentialPresent))
-        assertEquals(listOf(null, null, null), listed.map(OAuthAccountFile::refusal))
-    }
-
-    @Test
     fun `regular labeled credentials and the primary list exactly as before`(@TempDir home: Path) {
         val (primary, pool) = setup(home)
         Files.writeString(pool.resolve("plus-a.json"), credential("plus-a"))

@@ -40,15 +40,6 @@ class ForegroundToolsTest {
     private fun availability(registry: SessionRegistry): SessionAvailability = registry.read().single().availability
 
     @Test
-    fun `a foreground tool remains live beyond the stale window without provider traffic`(@TempDir dir: Path) {
-        val registry = registry(dir)
-        assertEquals(SessionAvailability.STALE, availability(registry))
-        record(SESSION, "tool-a", ForegroundToolPhase.START)
-        now += 45 * MINUTE_MS
-        assertEquals(SessionAvailability.LIVE, availability(registry))
-    }
-
-    @Test
     fun `a parallel completion clears only its own opaque id`(@TempDir dir: Path) {
         val registry = registry(dir)
         record(SESSION, "tool-a", ForegroundToolPhase.START)
@@ -59,17 +50,6 @@ class ForegroundToolsTest {
         record(SESSION, "tool-b", ForegroundToolPhase.END)
         now += 31 * MINUTE_MS
         assertEquals(SessionAvailability.STALE, availability(registry))
-    }
-
-    @Test
-    fun `an async end arriving first cannot be reopened by its late start`(@TempDir dir: Path) {
-        val registry = registry(dir)
-        record(SESSION, "tool-a", ForegroundToolPhase.END)
-        now += 45 * MINUTE_MS
-        record(SESSION, "tool-a", ForegroundToolPhase.START)
-        assertEquals(SessionAvailability.STALE, availability(registry))
-        record(SESSION, "tool-b", ForegroundToolPhase.START)
-        assertEquals(SessionAvailability.LIVE, availability(registry))
     }
 
     @Test

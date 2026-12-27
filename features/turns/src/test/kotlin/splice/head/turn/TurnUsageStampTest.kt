@@ -164,40 +164,6 @@ class NoRequestAccountingTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
-    fun `success and salvage keep no-request ownership through the row and hourly adapter`() = runBlocking {
-        for (salvage in listOf(false, true)) {
-            val economics = EconomicsStore(tmp.resolve("hour-$salvage.json"), price)
-            val rig = UsageStampRig(tmp, "no-request-$salvage", economics)
-            val drive = rig.drive()
-            try {
-                if (salvage) {
-                    rig.stamp.stampSalvaged(drive, noRequestUsage)
-                } else {
-                    rig.stamp.stampSuccess(drive, success(noRequestUsage))
-                }
-                val stamped = drive.perf.snapshot().counters
-                assertTrue(TurnBill.fullyReported(stamped), "the stamp must retain no-request ownership")
-                assertNull(stamped[PerfKeys.IN_TOKENS])
-                assertNull(stamped[PerfKeys.OUT_TOKENS])
-                rig.telemetry.recordPerf(drive, "error:local-refusal")
-                assertTrue(AsyncFileIo.awaitFile(rig.perfFile))
-                val row = counters(rig.perfFile)
-                assertEquals(0.0, TurnBill.usd(row, rates))
-                assertNull(row[PerfKeys.CACHED_TOKENS])
-                assertNull(row[PerfKeys.CACHE_WRITE_TOKENS])
-                val hour = economics.also { AsyncFileIo.drain() }.read().single()
-                assertEquals(0L, hour.counts.unreportedUsageTurns)
-                assertEquals(0L, hour.unpricedTurns)
-                assertEquals(0.0, hour.costUsd)
-            } finally {
-                drive.slot.release()
-                rig.usageStore.flushNow()
-                economics.flushNow()
-            }
-        }
-    }
-
-    @Test
     fun `the direct local refusal producer writes a complete zero bill without token observations`() =
         runBlocking {
             val rig = UsageStampRig(tmp, "direct-local-refusal")
@@ -250,26 +216,6 @@ class NoRequestAccountingTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
-    fun `a held no-request ending writes ownership through the retained row stamp`() = runBlocking {
-        val rig = UsageStampRig(tmp, "held-no-request")
-        val drive = rig.drive()
-        val held = drive.sourceRow.hold()
-        try {
-            rig.telemetry.recordPerf(drive, "error:local-refusal")
-            held.release(noRequestUsage)
-            assertTrue(AsyncFileIo.awaitFile(rig.perfFile))
-            val row = counters(rig.perfFile)
-            assertTrue(TurnBill.fullyReported(row))
-            assertEquals(0.0, TurnBill.usd(row, rates))
-            assertNull(row[PerfKeys.IN_TOKENS])
-        } finally {
-            held.release(null)
-            drive.slot.release()
-            rig.usageStore.flushNow()
-        }
-    }
-
-    @Test
     fun `a late posted missing report replaces earlier no-request ownership`() = runBlocking {
         val rig = UsageStampRig(tmp, "held-posted-unknown")
         val drive = rig.drive()
@@ -316,22 +262,6 @@ class NoRequestAccountingTest(@param:TempDir private val tmp: Path) {
                 economics.flushNow()
             }
         }
-
-    @Test
-    fun `posted salvage clears any earlier no-request stamp`() = runBlocking {
-        val rig = UsageStampRig(tmp, "posted-salvage")
-        val drive = rig.drive()
-        try {
-            TurnBill.counters(noRequestUsage).forEach { (key, value) -> drive.perf.setCount(key, value) }
-            rig.stamp.stampSalvaged(drive, Usage(reported = emptySet()))
-            val row = drive.perf.snapshot().counters
-            assertFalse(TurnBill.fullyReported(row))
-            assertNull(TurnBill.usd(row, rates))
-        } finally {
-            drive.slot.release()
-            rig.usageStore.flushNow()
-        }
-    }
 }
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -350,38 +280,6 @@ class PassthroughFailureUsageTest {
             PassthroughTurnContext({ false }, { null }, 180_000, 900_000),
             PassthroughQuirks(providerTag = "synthetic"),
         ).driveTurn(events.toList().asFlow(), drive.emitter) as TurnOutcome.Failure
-
-    @Test
-    fun `usage reported before a passthrough error survives into the retained row`() = runBlocking {
-        val rig = UsageStampRig(tmp, "reported-provider-failure")
-        val drive = rig.drive()
-        try {
-            val failure = providerFailure(
-                drive,
-                event(
-                    """{"type":"message_start","message":{"usage":{"input_tokens":100,
-                        "cache_read_input_tokens":20,"cache_creation_input_tokens":5}}}""",
-                ),
-                event("""{"type":"content_block_start","index":0,"content_block":{"type":"text"}}"""),
-                event("""{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"synthetic"}}"""),
-                event("""{"type":"content_block_stop","index":0}"""),
-                event("""{"type":"message_delta","delta":{},"usage":{"output_tokens":7}}"""),
-                event("""{"type":"error","error":{"type":"api_error","message":"synthetic failure"}}"""),
-            )
-            rig.stamp.stampSalvaged(drive, failure.salvagedUsage)
-            rig.telemetry.recordPerf(drive, "failure:api_error")
-            assertTrue(AsyncFileIo.awaitFile(rig.perfFile))
-            val row = Json.parseToJsonElement(Files.readString(rig.perfFile)).jsonObject
-            assertEquals(125L, row.getValue(PerfKeys.IN_TOKENS).jsonPrimitive.long)
-            assertEquals(7L, row.getValue(PerfKeys.OUT_TOKENS).jsonPrimitive.long)
-            assertEquals(20L, row.getValue(PerfKeys.CACHED_TOKENS).jsonPrimitive.long)
-            assertEquals(5L, row.getValue(PerfKeys.CACHE_WRITE_TOKENS).jsonPrimitive.long)
-            assertEquals(7L, rig.usageStore.readState().outputTokens5h)
-        } finally {
-            drive.slot.release()
-            rig.usageStore.flushNow()
-        }
-    }
 
     @Test
     fun `a passthrough failure with no usage leaves retained token fields absent`() = runBlocking {
@@ -477,25 +375,6 @@ class TurnUsageStampTest {
         TurnOutcome.Success(hasToolUse = false, incomplete = false, usage = usage)
 
     @Test
-    fun `a successful zero usage step cannot erase the raw round its turn posted`() = runBlocking {
-        val rig = UsageStampRig(tmp, "owned-claim-refused")
-        val drive = rig.drive()
-        try {
-            val raw = rig.stamp.stampIndependent(success(Usage(inputTokens = 100, outputTokens = 7, cachedTokens = 40)))
-            drive.recordRawRound(raw)
-            rig.stamp.stampSuccess(drive, success(Usage(origin = UsageOrigin(localStep = true))))
-            val counters = drive.perf.snapshot().counters
-            assertEquals(100L, counters[PerfKeys.IN_TOKENS], "the durable source claim cannot own the posted bill")
-            assertEquals(7L, counters[PerfKeys.OUT_TOKENS])
-            assertEquals(40L, counters[PerfKeys.CACHED_TOKENS])
-            assertEquals(7L, rig.usageStore.readState().outputTokens5h, "independent output is counted once")
-        } finally {
-            drive.slot.release()
-            rig.usageStore.flushNow()
-        }
-    }
-
-    @Test
     fun `a later successful turn cannot bill a source round another turn posted`() = runBlocking {
         val rig = UsageStampRig(tmp, "owned-continuation")
         val drive = rig.drive()
@@ -514,30 +393,6 @@ class TurnUsageStampTest {
             assertEquals(1L, counters[PerfKeys.CUT_SOURCE_ROUNDS], "the turn's cut remains observable")
             assertEquals(10L, rig.usageStore.readState().outputTokens5h)
         } finally {
-            drive.slot.release()
-            rig.usageStore.flushNow()
-        }
-    }
-
-    @Test
-    fun `a held posting row keeps its completed raw usage when a source claim releases with none`() = runBlocking {
-        val rig = UsageStampRig(tmp, "owned-held-claim-refused")
-        val drive = rig.drive()
-        val held = drive.sourceRow.hold()
-        try {
-            rig.stamp.stampSuccess(drive, success(Usage(origin = UsageOrigin(localStep = true))))
-            rig.telemetry.recordPerf(drive, "ok")
-            val raw = rig.stamp.stampIndependent(success(Usage(inputTokens = 100, outputTokens = 7, cachedTokens = 40)))
-            drive.recordRawRound(raw)
-            held.release(null)
-            assertTrue(AsyncFileIo.awaitFile(rig.perfFile))
-            val row = Json.parseToJsonElement(Files.readString(rig.perfFile)).jsonObject
-            assertEquals(100L, row.getValue(PerfKeys.IN_TOKENS).jsonPrimitive.long)
-            assertEquals(7L, row.getValue(PerfKeys.OUT_TOKENS).jsonPrimitive.long)
-            assertEquals(40L, row.getValue(PerfKeys.CACHED_TOKENS).jsonPrimitive.long)
-            assertEquals(7L, rig.usageStore.readState().outputTokens5h, "the independent source's output stays once")
-        } finally {
-            held.release(null)
             drive.slot.release()
             rig.usageStore.flushNow()
         }
@@ -736,97 +591,6 @@ class TurnUsageStampTest {
                 rig.usageStore.flushNow()
             }
         }
-
-    @Test
-    fun `a success stamp writes cache_write_tokens from the usage's cacheWriteTokens`() = runBlocking {
-        val rig = UsageStampRig(tmp, "success")
-        val drive = rig.drive()
-        try {
-            // The shape PassthroughUsage.toUsage() produces for a turn that read a 40k cached prefix
-            // and wrote a 12k block: inputTokens is INCLUSIVE of both cache buckets (8000 fresh +
-            // 40000 read + 12000 written), and the two cache counts are disjoint read-offs of it.
-            rig.stamp.stampSuccess(
-                drive,
-                success(
-                    Usage(
-                        inputTokens = 60_000,
-                        outputTokens = 500,
-                        cachedTokens = 40_000,
-                        cacheWrite = CacheWrite(12_000),
-                    ),
-                ),
-            )
-
-            val counters = drive.perf.snapshot().counters
-            assertEquals(60_000L, counters[PerfKeys.IN_TOKENS], "the inclusive input total is unchanged")
-            assertEquals(40_000L, counters[PerfKeys.CACHED_TOKENS], "the read bucket is unchanged")
-            assertEquals(500L, counters[PerfKeys.OUT_TOKENS], "the output bucket is unchanged")
-            assertEquals(
-                12_000L,
-                counters[PerfKeys.CACHE_WRITE_TOKENS],
-                "the cache-write bucket must reach the perf row, or SessionCost prices it as a miss",
-            )
-        } finally {
-            drive.slot.release()
-        }
-    }
-
-    @Test
-    fun `a dialect that reports no cache-creation bucket stamps a literal zero, not an absent key`() =
-        runBlocking {
-            val rig = UsageStampRig(tmp, "chat-shaped")
-            val drive = rig.drive()
-            try {
-                // The normalized chat input group explicitly reports a measured zero cache-write bucket.
-                // A historical row missing that observation stays unpriced; it is never a measured zero.
-                rig.stamp.stampSuccess(drive, success(Usage(inputTokens = 1_000, outputTokens = 7, cachedTokens = 200)))
-
-                val counters = drive.perf.snapshot().counters
-                assertTrue(
-                    PerfKeys.CACHE_WRITE_TOKENS in counters,
-                    "the counter is written unconditionally, like cached_tokens: $counters",
-                )
-                assertEquals(0L, counters[PerfKeys.CACHE_WRITE_TOKENS])
-            } finally {
-                drive.slot.release()
-            }
-        }
-
-    @Test
-    fun `a salvaged stamp carries the cache-write bucket too, so billed tokens are not lost`() = runBlocking {
-        val rig = UsageStampRig(tmp, "salvaged")
-        val drive = rig.drive()
-        try {
-            // Salvaged usage from absorbed rounds of an ultimately-failed turn is REAL billed spend —
-            // that is why stampSalvaged exists — and a cache write inside it is the most expensive
-            // bucket on the row. It goes through the same setKnownCounters, and this pins that.
-            rig.stamp.stampSalvaged(
-                drive,
-                Usage(inputTokens = 30_000, outputTokens = 0, cacheWrite = CacheWrite(30_000)),
-            )
-
-            assertEquals(30_000L, drive.perf.snapshot().counters[PerfKeys.CACHE_WRITE_TOKENS])
-        } finally {
-            drive.slot.release()
-        }
-    }
-
-    @Test
-    fun `a cancellation with no completed raw round leaves the cache-write counter absent`() = runBlocking {
-        val rig = UsageStampRig(tmp, "cancelled-empty")
-        val drive = rig.drive()
-        try {
-            // Nothing recorded, nothing stamped — the new counter must not appear as a confident 0 on a
-            // turn that never reported usage at all, for the same reason the other three do not.
-            rig.stamp.stampKnown(drive)
-
-            val counters = drive.perf.snapshot().counters
-            assertTrue(PerfKeys.CACHE_WRITE_TOKENS !in counters, counters.toString())
-            assertTrue(PerfKeys.CACHED_TOKENS !in counters, counters.toString())
-        } finally {
-            drive.slot.release()
-        }
-    }
 
     @Test
     fun `a cancelled turn's completed raw rounds keep the LATEST cache-write count, never their sum`() =

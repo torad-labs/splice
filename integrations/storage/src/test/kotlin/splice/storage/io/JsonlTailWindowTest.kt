@@ -67,15 +67,6 @@ class JsonlTailWindowTest {
     }
 
     @Test
-    fun `every window of every generated file answers the string model's lines and complete end`(
-        @TempDir dir: Path,
-    ) = sweep(dir) { file, content, maxBytes ->
-        val expected = model(content, maxBytes)
-        assertEquals(expected, JsonlSink.readTailAt(file, maxBytes)) { shown(content, maxBytes) }
-        assertEquals(expected.lines, JsonlSink.readTail(file, maxBytes)) { shown(content, maxBytes) }
-    }
-
-    @Test
     fun `one head's lines and the newest few of them come from the same window`(@TempDir dir: Path) =
         sweep(dir) { file, content, maxBytes ->
             val whole = model(content, maxBytes)

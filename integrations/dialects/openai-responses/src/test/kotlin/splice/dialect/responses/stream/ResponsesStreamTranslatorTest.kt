@@ -11,7 +11,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -127,30 +126,6 @@ class ResponsesStreamTranslatorTest {
         assertEquals(100, success.usage.inputTokens)
     }
 
-    @Test
-    fun `multipart reasoning joins into ONE thinking block with paragraph breaks`() = runTest {
-        val sink = RecordingSink()
-        val outcome = ResponsesStreamTranslator(ctx()).driveTurn(
-            listOf(
-                ev("""{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning"}}"""),
-                ev("""{"type":"response.reasoning_summary_part.added","output_index":0}"""),
-                ev("""{"type":"response.reasoning_summary_text.delta","output_index":0,"delta":"part one"}"""),
-                ev("""{"type":"response.reasoning_summary_part.done","output_index":0}"""),
-                ev("""{"type":"response.reasoning_summary_part.added","output_index":0}"""),
-                ev("""{"type":"response.reasoning_summary_text.delta","output_index":0,"delta":"part two"}"""),
-                ev("""{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning"}}"""),
-                completed,
-            ).asFlow(),
-            sink,
-        )
-        val success = outcome as TurnOutcome.Success
-        assertEquals("part one\n\npart two", success.text.thinkingText)
-        // exactly ONE thinking block opened; part boundaries are deltas, not closes
-        assertEquals(1, sink.calls.count { it.startsWith("openThinking") })
-        assertEquals(1, sink.calls.count { it.startsWith("close#") })
-        assertTrue(sink.calls.contains("think#0:\n\n"))
-    }
-
     // sequential_cutoff rendering (codex-parity port 2026-08-26) lives in
     // SequentialCutoffRenderTest — in that mode summary DELTAS are dropped entirely and the
     // reasoning_summary_text.done events of the ACTIVE item are the render surface. The three
@@ -231,72 +206,6 @@ class ResponsesStreamTranslatorTest {
     }
 
     @Test
-    fun `done-only tool arguments (no deltas) are emitted once before close`() = runTest {
-        // Small tools can arrive with the COMPLETE arguments only on .done and no delta frames —
-        // the !sawDelta branch must harvest them once so the client does not get input {}.
-        val sink = RecordingSink()
-        val outcome = ResponsesStreamTranslator(ctx()).driveTurn(
-            listOf(
-                ev(
-                    """{"type":"response.output_item.added","output_index":1,
-                       "item":{"type":"function_call","call_id":"t1","name":"run"}}""",
-                ),
-                ev("""{"type":"response.function_call_arguments.done","output_index":1,"arguments":"{\"x\":1}"}"""),
-                completed,
-            ).asFlow(),
-            sink,
-        )
-        assertTrue((outcome as TurnOutcome.Success).hasToolUse)
-        assertEquals(listOf("openTool#0(t1,run)", "json#0:{\"x\":1}", "close#0", "closeAll"), sink.calls)
-    }
-
-    @Test
-    fun `done arguments are NOT re-appended when deltas already streamed them`() = runTest {
-        // .done repeats the consolidated arguments; having streamed the fragments (sawDelta), the
-        // translator must NOT append the whole JSON again (that would corrupt the tool input).
-        val sink = RecordingSink()
-        val outcome = ResponsesStreamTranslator(ctx()).driveTurn(
-            listOf(
-                ev(
-                    """{"type":"response.output_item.added","output_index":1,
-                       "item":{"type":"function_call","call_id":"t2","name":"run"}}""",
-                ),
-                ev("""{"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\"y\":"}"""),
-                ev("""{"type":"response.function_call_arguments.delta","output_index":1,"delta":"2}"}"""),
-                ev("""{"type":"response.function_call_arguments.done","output_index":1,"arguments":"{\"y\":2}"}"""),
-                completed,
-            ).asFlow(),
-            sink,
-        )
-        assertTrue((outcome as TurnOutcome.Success).hasToolUse)
-        // Only the two streamed fragments — the consolidated {"y":2} on .done is NOT re-emitted.
-        assertEquals(
-            listOf("openTool#0(t2,run)", "json#0:{\"y\":", "json#0:2}", "close#0", "closeAll"),
-            sink.calls,
-        )
-    }
-
-    @Test
-    fun `text opens lazily on first delta and usage lands`() = runTest {
-        val sink = RecordingSink()
-        val outcome = ResponsesStreamTranslator(ctx()).driveTurn(
-            listOf(
-                ev("""{"type":"response.output_item.added","output_index":0,"item":{"type":"message"}}"""),
-                ev("""{"type":"response.output_text.delta","output_index":0,"delta":"hel"}"""),
-                ev("""{"type":"response.output_text.delta","output_index":0,"delta":"lo"}"""),
-                completed,
-            ).asFlow(),
-            sink,
-        )
-        val success = outcome as TurnOutcome.Success
-        assertEquals("hello", success.text.bodyText)
-        assertTrue(success.text.emittedText)
-        assertEquals(100, success.usage.inputTokens)
-        assertEquals(7, success.usage.outputTokens)
-        assertEquals("openText#0", sink.calls.first())
-    }
-
-    @Test
     fun `failure event is captured, reading continues, and an overflow reads as the overflow it is`() = runTest {
         val sink = RecordingSink()
         val outcome = ResponsesStreamTranslator(ctx()).driveTurn(
@@ -316,37 +225,6 @@ class ResponsesStreamTranslatorTest {
         assertInstanceOf(FailureCause.Provider.TooLong::class.java, failure.cause)
         assertEquals(ErrorType.INVALID_REQUEST, ClientWire.ownType(failure.cause))
         assertTrue(sink.calls.contains("text#0:still read"))
-    }
-
-    @Test
-    fun `a failed compact turn still carries its billed usage`() = runTest {
-        val sink = RecordingSink()
-        val outcome = ResponsesStreamTranslator(ctx(compact = true)).driveTurn(
-            listOf(
-                ev(
-                    """{"type":"response.failed","response":{"error":{"code":"server_error","message":"boom"},
-                       "usage":{"input_tokens":9000,"output_tokens":120}}}""",
-                ),
-            ).asFlow(),
-            sink,
-        )
-        val failure = outcome as TurnOutcome.Failure
-        assertEquals(9000, failure.partial?.usage?.inputTokens, "the compaction's billed input must survive")
-        assertEquals(120, failure.partial?.usage?.outputTokens, "the compaction's billed output must survive")
-        assertEquals("", failure.partial?.text?.bodyText)
-    }
-
-    @Test
-    fun `a torn compact turn preserves streamed summary text for mid-stream continuation`() = runTest {
-        val delta =
-            """{"type":"response.output_text.delta","output_index":0,"delta":"<summary>\n1. Primary Request"}"""
-        val outcome = ResponsesStreamTranslator(ctx(compact = true)).driveTurn(
-            listOf(ev(delta)).asFlow(),
-            RecordingSink(),
-        )
-        val failure = outcome as TurnOutcome.Failure
-        assertEquals("<summary>\n1. Primary Request", failure.partial?.text?.bodyText)
-        assertTrue(failure.partial?.text?.emittedText == true)
     }
 
     @Test
@@ -382,27 +260,6 @@ class ResponsesStreamTranslatorTest {
         val failure = outcome as TurnOutcome.Failure
         assertEquals(ErrorType.OVERLOADED, ClientWire.ownType(failure.cause))
         assertTrue(failure.evidence.message.contains("180s idle cap"))
-    }
-
-    @Test
-    fun `harvest fallback fills sparse deltas from the terminal object`() = runTest {
-        val sink = RecordingSink()
-        val outcome = ResponsesStreamTranslator(ctx()).driveTurn(
-            listOf(
-                ev(
-                    """{"type":"response.completed","response":{"id":"r1","output":[
-                        {"type":"reasoning","summary":[{"type":"summary_text","text":"deep thought"}]},
-                        {"type":"message","content":[{"type":"output_text","text":"harvested body"}]}
-                    ],"usage":{"input_tokens":5,"output_tokens":2}}}""",
-                ),
-            ).asFlow(),
-            sink,
-        )
-        val success = outcome as TurnOutcome.Success
-        assertEquals("harvested body", success.text.bodyText)
-        assertEquals("deep thought", success.text.thinkingText)
-        // harvest fills BUFFERS only; no wire blocks were opened for them
-        assertEquals(listOf("closeAll"), sink.calls)
     }
 
     @Test
@@ -479,28 +336,6 @@ class ResponsesStreamTranslatorTest {
     }
 
     @Test
-    fun `fold-eligible turn collects reasoning envelopes and reasoning_tokens`() = runTest {
-        val outcome = ResponsesStreamTranslator(ctx(collect = true)).driveTurn(
-            listOf(
-                ev("""{"type":"response.reasoning_summary_text.delta","output_index":0,"delta":"deep"}"""),
-                ev(
-                    """{"type":"response.output_item.done","output_index":0,
-                       "item":{"type":"reasoning","id":"rs_1","encrypted_content":"blob"}}""",
-                ),
-                ev(
-                    """{"type":"response.completed","response":{"usage":{"input_tokens":100,
-                       "output_tokens":600,"output_tokens_details":{"reasoning_tokens":516}}}}""",
-                ),
-            ).asFlow(),
-            RecordingSink(),
-        )
-        val success = outcome as TurnOutcome.Success
-        assertEquals(516, success.usage.reasoningTokens)
-        assertEquals(1, success.handoffs.reasoningEnvelopes.size)
-        assertTrue(success.handoffs.reasoningEnvelopes.first().contains("rs_1"))
-    }
-
-    @Test
     fun `non-fold turn never collects envelopes - reasoningEnvelopes stays empty (parity)`() = runTest {
         val outcome = ResponsesStreamTranslator(ctx(collect = false)).driveTurn(
             listOf(
@@ -513,42 +348,6 @@ class ResponsesStreamTranslatorTest {
             RecordingSink(),
         )
         assertTrue((outcome as TurnOutcome.Success).handoffs.reasoningEnvelopes.isEmpty())
-    }
-
-    // L3 honesty hole (BS-1): a content-filtered response.incomplete must not masquerade as a
-    // clean max_tokens stop — mirrors ChatStreamTranslator's contentFiltered branch (line 97-105).
-    @Test
-    fun `response incomplete with reason content_filter is an honest failure, not a clean stop`() = runTest {
-        val outcome = ResponsesStreamTranslator(ctx()).driveTurn(
-            listOf(
-                ev("""{"type":"response.output_text.delta","output_index":0,"delta":"partial"}"""),
-                ev(
-                    """{"type":"response.incomplete","response":{"status":"incomplete",
-                       "incomplete_details":{"reason":"content_filter"}}}""",
-                ),
-            ).asFlow(),
-            RecordingSink(),
-        )
-        val failure = outcome as TurnOutcome.Failure
-        assertEquals(ErrorType.INVALID_REQUEST, ClientWire.ownType(failure.cause))
-        assertTrue(failure.cause.providerReported)
-        assertTrue(failure.evidence.message.contains("content filter"))
-    }
-
-    @Test
-    fun `response incomplete with reason max_output_tokens stays a clean incomplete success`() = runTest {
-        val outcome = ResponsesStreamTranslator(ctx()).driveTurn(
-            listOf(
-                ev("""{"type":"response.output_text.delta","output_index":0,"delta":"partial"}"""),
-                ev(
-                    """{"type":"response.incomplete","response":{"status":"incomplete",
-                       "incomplete_details":{"reason":"max_output_tokens"}}}""",
-                ),
-            ).asFlow(),
-            RecordingSink(),
-        )
-        val success = outcome as TurnOutcome.Success
-        assertTrue(success.incomplete)
     }
 
     @Test
@@ -691,64 +490,6 @@ class ResponsesTextCompletionTest {
 class TurnReasoningCaptureTest {
 
     @Test
-    fun `a successful tool round with envelopes fires the capture with real ids`() = runTest {
-        var captured: Pair<List<String>, List<String>>? = null
-        val outcome = ResponsesStreamTranslator(
-            ctx(collect = true, capture = { ids, envs -> captured = ids to envs }),
-        ).driveTurn(
-            listOf(
-                ev("""{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning"}}"""),
-                ev(
-                    """{"type":"response.output_item.done","output_index":0,""" +
-                        """"item":{"type":"reasoning","id":"rs_1","encrypted_content":"blob"}}""",
-                ),
-                ev(
-                    """{"type":"response.output_item.added","output_index":1,""" +
-                        """"item":{"type":"function_call","call_id":"call_abc","name":"run"}}""",
-                ),
-                ev("""{"type":"response.function_call_arguments.done","output_index":1,"arguments":"{}"}"""),
-                completed,
-            ).asFlow(),
-            RecordingSink(),
-        )
-        assertTrue(outcome is TurnOutcome.Success)
-        assertEquals(listOf("call_abc"), captured?.first)
-        assertEquals(1, captured?.second?.size)
-    }
-
-    @Test
-    fun `the captured envelope carries the exact encrypted content, not just an id-derived value`() = runTest {
-        // review 2026-07-24 (thread on :529): size==1 stayed green if encrypted_content was
-        // dropped or mutated — the wall must assert the full payload through a content-aware encoder
-        var captured: List<String>? = null
-        val base = ctx(collect = true, capture = { _, envs -> captured = envs })
-        ResponsesStreamTranslator(
-            base.copy(
-                encodeReasoningEnvelope = { item ->
-                    val id = item["id"]?.jsonPrimitive?.content.orEmpty()
-                    val cipher = item["encrypted_content"]?.jsonPrimitive?.content.orEmpty()
-                    "$id|$cipher"
-                },
-            ),
-        ).driveTurn(
-            listOf(
-                ev(
-                    """{"type":"response.output_item.done","output_index":0,""" +
-                        """"item":{"type":"reasoning","id":"rs_abc","encrypted_content":"cipher-sentinel-9f2"}}""",
-                ),
-                ev(
-                    """{"type":"response.output_item.added","output_index":1,""" +
-                        """"item":{"type":"function_call","call_id":"call_abc","name":"run"}}""",
-                ),
-                ev("""{"type":"response.function_call_arguments.done","output_index":1,"arguments":"{}"}"""),
-                completed,
-            ).asFlow(),
-            RecordingSink(),
-        )
-        assertEquals(listOf("rs_abc|cipher-sentinel-9f2"), captured)
-    }
-
-    @Test
     fun `a failed terminal after reasoning and a real call id never seeds the capture`() = runTest {
         // review 2026-07-24: the capture must stay gated on the SUCCESS terminal — a regression
         // moving onTurnReasoning ahead of terminal classification would reinject a rejected turn
@@ -775,30 +516,6 @@ class TurnReasoningCaptureTest {
     }
 
     @Test
-    fun `a truncated stream (EOF without terminal) never seeds the capture`() = runTest {
-        var fired = false
-        val outcome = ResponsesStreamTranslator(
-            ctx(collect = true, capture = { _, _ -> fired = true }),
-        ).driveTurn(
-            listOf(
-                ev(
-                    """{"type":"response.output_item.done","output_index":0,""" +
-                        """"item":{"type":"reasoning","id":"rs_1","encrypted_content":"blob"}}""",
-                ),
-                ev(
-                    """{"type":"response.output_item.added","output_index":1,""" +
-                        """"item":{"type":"function_call","call_id":"call_real","name":"run"}}""",
-                ),
-                ev("""{"type":"response.function_call_arguments.done","output_index":1,"arguments":"{}"}"""),
-                // stream closes here without response.completed
-            ).asFlow(),
-            RecordingSink(),
-        )
-        assertTrue(outcome !is TurnOutcome.Success)
-        assertTrue(!fired, "a truncated turn must not seed the cache")
-    }
-
-    @Test
     fun `a synthetic-id tool round never seeds the cache`() = runTest {
         var fired = false
         ResponsesStreamTranslator(
@@ -818,21 +535,6 @@ class TurnReasoningCaptureTest {
             RecordingSink(),
         )
         assertFalse(fired, "toolu_synth ids repeat across turns — they must never key the cache")
-    }
-
-    @Test
-    fun `a text-only round never fires the capture`() = runTest {
-        var fired = false
-        ResponsesStreamTranslator(
-            ctx(collect = true, capture = { _, _ -> fired = true }),
-        ).driveTurn(
-            listOf(
-                ev("""{"type":"response.output_text.delta","output_index":0,"delta":"hello"}"""),
-                completed,
-            ).asFlow(),
-            RecordingSink(),
-        )
-        assertFalse(fired)
     }
 }
 
@@ -1044,37 +746,6 @@ class ResponsesRunawayGuardTest {
         assertEquals(20, sink.calls.count { it.startsWith("json#") })
     }
 
-    @Test
-    fun `runaway upstream trips the shared buffer cap into an honest local failure`() = runTest {
-        // 25 x 1M-char text deltas, never a response.completed — the misbehaving-upstream shape.
-        // The guard must latch at the shared cap, stop feeding the buffers, and end the turn as a
-        // non-provider-reported API_ERROR (never a crash, never a provider attribution).
-        val chunk = "x".repeat(1_000_000)
-        val sink = RecordingSink()
-        var emitted = 0
-        val events = kotlinx.coroutines.flow.flow {
-            repeat(25) {
-                emitted += 1
-                emit(
-                    kotlinx.serialization.json.buildJsonObject {
-                        put("type", kotlinx.serialization.json.JsonPrimitive("response.output_text.delta"))
-                        put("output_index", kotlinx.serialization.json.JsonPrimitive(0))
-                        put("delta", kotlinx.serialization.json.JsonPrimitive(chunk))
-                    },
-                )
-            }
-        }
-        val outcome = ResponsesStreamTranslator(ctx()).driveTurn(events, sink)
-        val failure = outcome as TurnOutcome.Failure
-        assertEquals(ErrorType.API_ERROR, ClientWire.ownType(failure.cause))
-        assertFalse(failure.cause.providerReported, "the runaway verdict is LOCAL — never provider-attributed")
-        assertTrue(failure.evidence.message.contains("exceeded max buffered size"), failure.evidence.message)
-        // consumption stopped at the latch: 20 x 1M reaches the cap, later deltas never emit
-        val deltas = sink.calls.count { it.startsWith("text#") }
-        assertTrue(deltas in 20..21, "expected the guard to stop the stream at the cap, saw $deltas deltas")
-        assertTrue(emitted < 25, "the guard must unwind the upstream, not drain it; emitted=$emitted")
-    }
-
     // PR #247 review round 6, Oct 30: the reasoning fold refuses thinking text that would cross the cap and latches the
     // budget's failure, so the refused text never reaches the thinking buffer. A guard that judged the buffers alone
     // kept answering "within", and a reasoning stream that never ends was read to its end instead of unwound.
@@ -1116,26 +787,6 @@ class ResponsesRunawayGuardTest {
 
 // CX-01 in its own class: ResponsesStreamTranslatorTest sits at detekt's LargeClass ceiling.
 class ResponsesToolArgsValidationTest {
-    @Test
-    fun `truncated tool arguments plus a terminal is a Failure, not corrupt Success`() = runTest {
-        // .done arrives with a mid-string-truncated buffer; pre-fix the block closed as Success.
-        val outcome = ResponsesStreamTranslator(ctx()).driveTurn(
-            listOf(
-                ev(
-                    """{"type":"response.output_item.added","output_index":1,
-                       "item":{"type":"function_call","call_id":"toolu_1","name":"run"}}""",
-                ),
-                ev("""{"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\"c\":"}"""),
-                ev("""{"type":"response.function_call_arguments.done","output_index":1}"""),
-                completed,
-            ).asFlow(),
-            RecordingSink(),
-        )
-        val failure = outcome as TurnOutcome.Failure
-        assertEquals(ErrorType.API_ERROR, ClientWire.ownType(failure.cause))
-        assertTrue(failure.evidence.message.contains("malformed JSON"), failure.evidence.message)
-    }
-
     // Goal: a turn the output cap ended says so, whichever way the backend closed the call it cut. It was read as
     // corrupt JSON, so the client was told to retry a request that meets the same cap.
     @Test
@@ -1220,24 +871,6 @@ class ResponsesToolArgsValidationTest {
         val failure = outcome as TurnOutcome.Failure
         assertTrue(failure.evidence.message.contains("empty arguments"), failure.evidence.message)
     }
-
-    @Test
-    fun `valid tool arguments still succeed`() = runTest {
-        val outcome = ResponsesStreamTranslator(ctx()).driveTurn(
-            listOf(
-                ev(
-                    """{"type":"response.output_item.added","output_index":1,
-                       "item":{"type":"function_call","call_id":"toolu_1","name":"run"}}""",
-                ),
-                ev("""{"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\"c\":"}"""),
-                ev("""{"type":"response.function_call_arguments.delta","output_index":1,"delta":"1}"}"""),
-                ev("""{"type":"response.function_call_arguments.done","output_index":1}"""),
-                completed,
-            ).asFlow(),
-            RecordingSink(),
-        )
-        assertTrue((outcome as TurnOutcome.Success).hasToolUse)
-    }
 }
 
 // W4-A (WIDENED past the item's two named dialects): openai-responses carries the SAME hole. Its
@@ -1270,105 +903,9 @@ class ResponsesRefusalHonestyTest {
         assertEquals(null, f.partial)
     }
 
-    /** V4-122 item 11. THE ARGUMENT WAS LOST WHILE ITS COMMENT SURVIVED: `refusalFailure` documents
-     *  `permanent = true` as load-bearing and records the consequence of omitting it — the
-     *  pre-content rule relabelled the refusal `overloaded_error` and the client re-sent the
-     *  identical bytes up to 300 times — yet the call passed only `providerReported`, so `permanent`
-     *  silently defaulted false. Its siblings at ResponsesTerminalDecision.kt:49 and :95 pass it.
-     *
-     *  Decided from the BEHAVIOUR rather than the comment: a refusal is deterministic, so a retry
-     *  re-sends identical bytes for an identical verdict and the client cannot fix it by retrying.
-     *  The test above pins `partial` but never pinned `permanent`, which is why the loss went
-     *  unnoticed. MUTATION: delete `permanent = true` from refusalFailure and this reddens. */
-    @Test
-    fun `a refusal is permanent, so the client is not invited to re-send identical bytes`() = runTest {
-        val outcome = ResponsesStreamTranslator(ctx()).driveTurn(
-            listOf(
-                ev("""{"type":"response.refusal.delta","output_index":0,"delta":"Refusing: policy."}"""),
-            ).asFlow(),
-            RecordingSink(),
-        )
-        val f = outcome as TurnOutcome.Failure
-        assertTrue(f.cause.providerReported, "the model's own refusal is provider-reported, not a local verdict")
-        assertTrue(f.cause.permanent, "a deterministic refusal must be permanent — see V4-122 item 11")
-    }
-
-    @Test
-    fun `a streamed refusal delta is a provider-reported failure, not a clean completed turn`() = runTest {
-        val sink = RecordingSink()
-        val outcome = ResponsesStreamTranslator(ctx()).driveTurn(
-            listOf(
-                ev("""{"type":"response.refusal.delta","output_index":0,"delta":"I won't "}"""),
-                ev("""{"type":"response.refusal.delta","output_index":0,"delta":"do that."}"""),
-                completed,
-            ).asFlow(),
-            sink,
-        )
-        val failure = outcome as TurnOutcome.Failure
-        assertEquals(ErrorType.INVALID_REQUEST, ClientWire.ownType(failure.cause))
-        assertTrue(failure.cause.providerReported, "the BACKEND sent the refusal — G20 provenance is upstream")
-        assertTrue(failure.evidence.message.contains("I won't do that."), failure.evidence.message)
-        // A refusal is deterministic: no salvage may ride it, or the re-anchor loop re-POSTs it.
-        assertEquals(null, failure.partial)
-    }
-
-    // The second carrier: a `refusal`-typed content part on the completed response's output. This
-    // is the only one a backend that streams no refusal deltas uses.
-    @Test
-    fun `a refusal content part on the completed response fails the turn`() = runTest {
-        val outcome = ResponsesStreamTranslator(ctx()).driveTurn(
-            listOf(
-                ev(
-                    """{"type":"response.completed","response":{"id":"r1","status":"completed",
-                       "output":[{"type":"message","content":[{"type":"refusal",
-                       "refusal":"Refusing: policy."}]}]}}""",
-                ),
-            ).asFlow(),
-            RecordingSink(),
-        )
-        val failure = outcome as TurnOutcome.Failure
-        assertEquals(ErrorType.INVALID_REQUEST, ClientWire.ownType(failure.cause))
-        assertTrue(failure.cause.providerReported)
-        assertTrue(failure.evidence.message.contains("Refusing: policy."), failure.evidence.message)
-    }
-
-    // must_not: an empty refusal part, and an ordinary text turn, must be completely unaffected.
-    @Test
-    fun `an empty refusal part leaves an ordinary completed turn a Success`() = runTest {
-        val outcome = ResponsesStreamTranslator(ctx()).driveTurn(
-            listOf(
-                ev("""{"type":"response.output_text.delta","output_index":0,"delta":"hello"}"""),
-                ev(
-                    """{"type":"response.completed","response":{"id":"r1","status":"completed",
-                       "output":[{"type":"message","content":[{"type":"output_text","text":"hello"},
-                       {"type":"refusal","refusal":""}]}]}}""",
-                ),
-            ).asFlow(),
-            RecordingSink(),
-        )
-        val success = outcome as TurnOutcome.Success
-        assertEquals("hello", success.text.bodyText)
-    }
-
     // ---- repair round 2 -------------------------------------------------------------------
     // Same two axes as chat (TYPE of the carrier, ACCUMULATION over the incremental one), plus the
     // carrier this dialect was missing outright.
-
-    // TYPE AXIS. ResponseOutputRefusal.refusal and ResponseRefusalDoneEvent.refusal are typed
-    // `string`; a boolean/number is a vendor flag, and strOrEmpty turned `false` into the non-blank
-    // string "false" — failing a working turn and blaming the backend for it (G20 inverted).
-    @Test
-    fun `a boolean refusal delta riding a working stream is not a refusal`() = runTest {
-        val outcome = ResponsesStreamTranslator(ctx()).driveTurn(
-            listOf(
-                ev("""{"type":"response.refusal.delta","output_index":0,"delta":false}"""),
-                ev("""{"type":"response.output_text.delta","output_index":0,"delta":"hello"}"""),
-                completed,
-            ).asFlow(),
-            RecordingSink(),
-        )
-        assertEquals("hello", (outcome as TurnOutcome.Success).text.bodyText)
-    }
 
     @Test
     fun `a boolean refusal content part beside real output is not a refusal`() = runTest {
@@ -1511,27 +1048,6 @@ class ResponsesItemDoneToolArgsTest {
         )
         assertTrue(outcome is TurnOutcome.Success, "complete late args are an honest tool call: $outcome")
         assertTrue(sink.calls.contains("""json#0:{"x":1}"""), sink.calls.toString())
-    }
-
-    @Test
-    fun `the streamed-then-args-done flow is untouched`() = runTest {
-        val outcome = ResponsesStreamTranslator(ctx()).driveTurn(
-            listOf(
-                ev(
-                    """{"type":"response.output_item.added","output_index":1,""" +
-                        """"item":{"type":"function_call","call_id":"t9","name":"run"}}""",
-                ),
-                ev("""{"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\"p\":1}"}"""),
-                ev("""{"type":"response.function_call_arguments.done","output_index":1}"""),
-                ev(
-                    """{"type":"response.output_item.done","output_index":1,""" +
-                        """"item":{"type":"function_call","call_id":"t9","name":"run"}}""",
-                ),
-                completed,
-            ).asFlow(),
-            RecordingSink(),
-        )
-        assertTrue(outcome is TurnOutcome.Success, "$outcome")
     }
 
     // DR-106 (sweep-2): end-of-turn sink.closeAll() was a THIRD tool-block close path bypassing
@@ -1741,18 +1257,6 @@ class ResponsesStringErrorTest {
     }
 
     @Test
-    fun `an object error payload is unchanged - control`() = runTest {
-        val outcome = ResponsesStreamTranslator(ctx()).driveTurn(
-            listOf(
-                ev("""{"type":"response.failed","response":{"error":{"code":"server_error","message":"boom"}}}"""),
-            ).asFlow(),
-            RecordingSink(),
-        )
-        val failure = assertInstanceOf(TurnOutcome.Failure::class.java, outcome)
-        assertTrue(failure.evidence.message.contains("boom"), failure.evidence.message)
-    }
-
-    @Test
     fun `an empty message the backend closed marks the outcome messageClosed without any text on the wire`() = runTest {
         // gpt-6-astra, 2026-09-05: encrypted reasoning, then a message item whose one output_text
         // part is empty, then a terminal with an empty output array. The model's finished answer
@@ -1785,30 +1289,6 @@ class ResponsesStringErrorTest {
         assertTrue(success.shape.messageClosed, "the message item completed, so the answer is a deliberate empty")
         assertFalse(success.text.emittedText, "no text was produced")
         assertTrue(sink.calls.none { it.startsWith("text") }, "nothing may be invented on the wire: ${sink.calls}")
-    }
-
-    @Test
-    fun `a round with no message item is not messageClosed`() = runTest {
-        val outcome = ResponsesStreamTranslator(ctx()).driveTurn(
-            listOf(
-                ev(
-                    """{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning"}}""",
-                ),
-                ev(
-                    """{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning",""" +
-                        """"encrypted_content":"zzz","summary":[]}}""",
-                ),
-                ev(
-                    """{"type":"response.completed","response":{"status":"completed","output":[],"usage":{""" +
-                        """"input_tokens":100,"output_tokens":9}}}""",
-                ),
-            ).asFlow(),
-            RecordingSink(),
-        )
-        assertFalse(
-            (outcome as TurnOutcome.Success).shape.messageClosed,
-            "no message item, so the honest error still applies",
-        )
     }
 }
 

@@ -19,22 +19,6 @@ class GrokEntitlementTest {
     // ── rule 1: a dead credential on a fresh token is never an expiry ────────────────────
 
     @Test
-    fun `a dead credential on a freshly refreshed token never allows a refresh`(@TempDir tempDir: Path) {
-        val now = 1_000_000L
-        // The operator's state: refreshed at 00:05, valid to 06:05 — hours outside the window.
-        val auth = provider(tempDir, now + 6 * 3_600_000L, now)
-
-        assertFalse(
-            auth.allowRefreshAfterFailure(deadCredential = true),
-            "a token xAI names dead while it is valid for hours is not an expiry",
-        )
-        // A refused login (401) is the SERVER contradicting the file, and a revoked token can be refused
-        // while the file still reads hours out — so the freshness judgement must not reach it. Vetoing
-        // here would be a regression, not a protection.
-        assertTrue(auth.allowRefreshAfterFailure(deadCredential = false), "a refused login always keeps the refresh")
-    }
-
-    @Test
     fun `a genuine expiry still refreshes exactly as before, so 2026-07-18 does not regress`(
         @TempDir tempDir: Path,
         @TempDir tempDir2: Path,

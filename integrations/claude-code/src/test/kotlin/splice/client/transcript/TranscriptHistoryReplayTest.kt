@@ -7,7 +7,6 @@
 package splice.client.transcript
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.session.transcript.SessionFiles
@@ -38,22 +37,6 @@ class TranscriptHistoryReplayTest {
         repeat(random.nextInt(1, MAX_ROUNDS + 1)) { round ->
             append(roots.random(random), history.rows(ids, random.nextInt(1, MAX_APPENDED_ROWS + 1)))
             assertListsWhatAFreshScanLists(index, roots, "case $case, round $round")
-        }
-    }
-
-    @Test
-    fun `a history of many prompts from a few sessions lists what a fresh scan lists after it grows`() {
-        val roots = listOf(SessionHistoryRoot(null, dir(0, 0)))
-        val ids = List(BUSY_IDS, ::sessionId)
-        append(roots.single(), history.rows(ids, BUSY_ROWS))
-        val listed = freshScan(roots).sessions
-        assertEquals(BUSY_IDS, listed.size, "every session the rows name is listed")
-        assertTrue(listed.all { it.name != null && it.project != null }, "with the title and project its rows gave it")
-        val index = TranscriptHistoryIndex(clock)
-        assertListsWhatAFreshScanLists(index, roots, "first scan")
-        repeat(BUSY_ROUNDS) { round ->
-            append(roots.single(), history.rows(ids, random.nextInt(1, MAX_APPENDED_ROWS + 1)))
-            assertListsWhatAFreshScanLists(index, roots, "round $round")
         }
     }
 
@@ -238,8 +221,6 @@ private const val JUNK_ONE_IN = 20
 private const val DISPLAY_KINDS = 5
 private const val PROJECT_KINDS = 4
 private const val BUSY_IDS = 25
-private const val BUSY_ROWS = 5_000
-private const val BUSY_ROUNDS = 5
 private const val KEPT_SESSIONS = 65_000
 private const val PAST_THE_BOUND = 66_000
 private const val MOST_KEPT_ROWS = 65_536

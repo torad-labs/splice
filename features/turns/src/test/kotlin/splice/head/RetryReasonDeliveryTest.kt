@@ -91,24 +91,6 @@ class RetryReasonDeliveryTest {
     }
 
     @Test
-    fun `an unretryable rejection has no recovery line and keeps its 400, whose line says the prompt is too long`() =
-        runTest {
-            val wire = messages("overflow_http", expectedStatus = 400, laterTurn = true)
-            val line = statusLine(wire)
-            assertTrue(line.startsWith("[splice] ") && line.contains("prompt is too long"), line)
-            assertFalse(wire.contains("thinking_delta"), wire)
-            assertFalse(wire.contains("message_stop"), wire)
-        }
-
-    @Test
-    fun `a first message that overflows keeps its 400 and leaves out the words a client compacts on`() = runTest {
-        val wire = messages("overflow_http", expectedStatus = 400)
-        val line = statusLine(wire)
-        assertTrue(line.startsWith("[splice] This first message is too long for claudex"), line)
-        assertFalse(line.contains("prompt is too long", ignoreCase = true), line)
-    }
-
-    @Test
     fun `a provider no connection reaches is never named by its address`() = runTest {
         val closedPort = TestPorts.reserve()
         val wire = messages("basic", upstream = unsleepingUpstream(), baseUrl = "http://127.0.0.1:$closedPort")

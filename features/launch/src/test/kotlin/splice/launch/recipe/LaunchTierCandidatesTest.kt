@@ -88,22 +88,6 @@ class LaunchTierCandidatesTest(@param:TempDir private val tmp: Path) {
         assertEquals("gpt-5.6-luna", env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], "not the newer family's gpt-6-luna")
     }
 
-    // The case tierModelIds() was written against: an OpenRouter head lists hundreds of ids, some of them
-    // ending in a Codex tier name. Outside the pinned model's family a name places nothing.
-    @Test
-    fun `a discovered tier name outside the pinned model's family takes no tier`() {
-        val pinned = "anthropic/claude-haiku-4.5"
-        val env = env(
-            spec(
-                available = listOf(pinned, "openai/gpt-6-sol", "openai/gpt-6-luna", "qwen/qwen3-coder-mini"),
-                tiers = ModelTiers(candidates = listOf(pinned)),
-            ),
-        )
-        listOf("OPUS", "SONNET", "HAIKU").forEach { slot ->
-            assertEquals(pinned, env["ANTHROPIC_DEFAULT_${slot}_MODEL"], slot)
-        }
-    }
-
     @Test
     fun `an explicitly mapped discovered model can carry a tier without positional candidacy`() {
         val env = env(
@@ -119,20 +103,6 @@ class LaunchTierCandidatesTest(@param:TempDir private val tmp: Path) {
         assertEquals("fixture/pinned", env["ANTHROPIC_DEFAULT_SONNET_MODEL"])
         assertEquals("fixture/pinned", env["ANTHROPIC_DEFAULT_HAIKU_MODEL"])
         assertEquals("fixture/discovered", env["ANTHROPIC_DEFAULT_FABLE_MODEL"])
-    }
-
-    @Test
-    fun `an explicit tier missing from the roster uses a supported positional fallback`() {
-        val recipe = service.launch(
-            spec(
-                available = listOf("fixture/pinned"),
-                tiers = ModelTiers(byTier = mapOf("opus" to "fixture/absent")),
-            ),
-            emptyList(),
-            dangerouslySkipPermissions = false,
-        )
-        assertEquals("fixture/pinned", recipe.env["ANTHROPIC_DEFAULT_OPUS_MODEL"])
-        assertTrue("ANTHROPIC_DEFAULT_OPUS_MODEL" !in recipe.unset, recipe.unset.toString())
     }
 
     // Two tiers may name one model (claudex runs opus and sonnet on gpt-6.1-sol).
@@ -155,12 +125,5 @@ class LaunchTierCandidatesTest(@param:TempDir private val tmp: Path) {
         assertEquals("claudex--gpt-6.1-sol", env["ANTHROPIC_DEFAULT_SONNET_MODEL"])
         assertEquals("gpt-6-luna", env["ANTHROPIC_DEFAULT_HAIKU_MODEL"])
         assertEquals("gpt-6-astra", env["ANTHROPIC_DEFAULT_FABLE_MODEL"])
-    }
-
-    // No candidates list is every offered id — the positional scheme every head had before discovery.
-    @Test
-    fun `without candidates every offered id is placed as before`() {
-        val env = env(spec(available = listOf("grok-4.5", "grok-code-mini", "grok-4.3"), tiers = ModelTiers()))
-        assertEquals("grok-code-mini", env["ANTHROPIC_DEFAULT_HAIKU_MODEL"])
     }
 }

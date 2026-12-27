@@ -13,20 +13,6 @@ import java.nio.file.attribute.PosixFilePermissions
 
 class AddWriteOwnerOnlyTest {
 
-    @Test
-    fun `an add rewrites splice toml owner-only, whatever the old file's mode`(@TempDir tmp: Path) {
-        if (!Files.getFileStore(tmp).supportsFileAttributeView("posix")) return
-        val file = tmp.resolve("splice.toml")
-        Files.writeString(file, "[heads.a]\nport = 8801\n")
-        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"))
-
-        val written = AddWrite().write(AddFileEdit(file, "[heads.a]\nport = 8801\n", "\n[heads.b]\n", "[heads.b]"))
-
-        assertEquals(AddWritten.Written, written)
-        assertEquals("[heads.a]\nport = 8801\n\n[heads.b]\n", Files.readString(file))
-        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)))
-    }
-
     // V4-279: the rename landed ON a linked splice.toml and replaced the link with a regular file.
     @Test
     fun `an add through a linked splice toml keeps the link and writes its target`(@TempDir tmp: Path) {

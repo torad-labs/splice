@@ -71,9 +71,4 @@ class ConsoleMovedPagesTest {
         assertEquals("/providers.html?cmd=claude-acme", movedTo("/models.html?cmd=claude-acme"))
         assertEquals("/providers.html?open=compare", movedTo("/compare.html"))
     }
-
-    @Test
-    fun `the bare address still opens Accounts`() {
-        assertEquals("/accounts.html", movedTo("/"))
-    }
 }

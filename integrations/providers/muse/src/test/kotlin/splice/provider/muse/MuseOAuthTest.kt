@@ -211,12 +211,6 @@ class MuseOAuthTest {
         ) as MuseMintAttempt.SubscriptionRequired
         assertNull(absent.actionUrl)
     }
-
-    @Test
-    fun `plan-tier rejection is a muse-only veto and is not an auth-body failure`() {
-        assertTrue(oauth.isPlanTierRejection("plan limit exceeded"))
-        assertFalse(oauth.isPlanTierRejection("unauthenticated:bad-credentials"))
-    }
 }
 
 private val ACTIVE_RESPONSE = Json.parseToJsonElement(

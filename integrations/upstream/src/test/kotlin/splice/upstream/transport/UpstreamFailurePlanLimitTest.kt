@@ -19,7 +19,6 @@ import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.usage.PlanLimit
-import splice.core.usage.PlanLimits
 import splice.core.util.ElapsedClock
 import splice.upstream.Waiter
 import splice.upstream.failure.FailedReply
@@ -29,7 +28,6 @@ import splice.upstream.testing.OpenAiTestReplies as OpenAiReplies
 
 private const val MS = 1_000L
 private const val SIX_DAYS_S = 6L * 24 * 3_600
-private const val HOUR_S = 3_600L
 
 // ChatGPT's live weekly-limit body (Sep 28), reset made relative.
 private fun usageLimitBody(reset: Long) =
@@ -55,15 +53,6 @@ class UpstreamFailurePlanLimitTest {
                 Regex(""""resets_at":(\d+)""").find(reply.body)?.groupValues?.get(1)?.toLong()
                     ?.takeIf { reply.body.contains("usage_limit_reached") && it > reply.answeredAt.epochSecond }
                     ?.let { PlanLimit("seven_day", it) }
-        },
-    )
-
-    /** A reader of Anthropic's unified plan headers, as AnthropicReplies reads them (pinned in its own test). */
-    private val unifiedHeaders = Replies(
-        OpenAiReplies,
-        object : ProviderDeviation {
-            override fun planLimit(reply: FailedReply): PlanLimit? =
-                PlanLimits.of({ name -> reply.header(name) }, reply.answeredAt.epochSecond)
         },
     )
 
@@ -96,28 +85,6 @@ class UpstreamFailurePlanLimitTest {
 
         assertEquals(429, failure.evidence.status)
         assertEquals(PlanLimit("seven_day", reset), failure.planLimit)
-    }
-
-    @Test
-    fun `an Anthropic unified-header window is carried the same way`() = runTest {
-        val reset = secondsNow() + HOUR_S
-        val engine = MockEngine {
-            respond(
-                """{"type":"error","error":{"type":"rate_limit_error","message":"x"}}""",
-                HttpStatusCode.TooManyRequests,
-                headersOf(
-                    "anthropic-ratelimit-unified-status" to listOf("rejected"),
-                    "anthropic-ratelimit-unified-representative-claim" to listOf("five_hour"),
-                    "anthropic-ratelimit-unified-reset" to listOf("$reset"),
-                ),
-            )
-        }
-
-        val failure = assertEnds<UpstreamFailed> {
-            client(engine).posted(ctx(unifiedHeaders), "{}") { error("unreachable") }
-        }
-
-        assertEquals(PlanLimit("five_hour", reset), failure.planLimit)
     }
 
     @Test

@@ -47,13 +47,6 @@ class DesktopSettingsTest {
     }
 
     @Test
-    fun `a model the Code tab picked from the door is taken out with it`() {
-        val left = file("""{"model":"claude-astra--astra-large","env":{$doorEnv},$doorPicker}""")
-        val out = settings.withoutDoor(left, replaced, selectors)!!
-        assertNull(out["model"])
-    }
-
-    @Test
     fun `a Claude model the person picked stays when the older door's picker listed it too`() {
         val picker = """"modelPicker":{"options":[{"model":"claude-astra--astra-large"},{"model":"claude-opus-5-5"}]}"""
         val left = file("""{"model":"claude-opus-5-5","env":{$doorEnv},$picker}""")

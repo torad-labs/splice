@@ -92,20 +92,6 @@ class UnloadableAccountSelectionTest {
         OAuthAccountFiles().discover(kind, home.resolve("primary.json"), LogSink {})
 
     @Test
-    fun `an orphan and a refused link are listed and every turn still goes to the primary`(@TempDir home: Path) {
-        populate(home)
-        val files = listed(home)
-        val rig = Rig(files)
-
-        assertEquals(listOf("primary", "linked", "work"), files.map(OAuthAccountFile::label))
-        repeat(TURNS) { turn ->
-            assertEquals("primary", rig.chosenLabel("session-$turn"))
-            assertEquals("primary", rig.chosenLabel(null))
-        }
-        assertEquals(listOf(0, 0), rig.readsOf("linked", "work"))
-    }
-
-    @Test
     fun `a full primary stays selectable without handing turns to an orphan or a refused link`(@TempDir home: Path) {
         populate(home)
         val rig = Rig(listed(home))

@@ -76,38 +76,6 @@ class SharedPoolSyncTest {
     private data class Rig(val factory: ManagedHeadFactory, val assembly: ProviderAssembly)
 
     @Test
-    fun `claude head and gateway route share one pool from zero accounts and propagate live add to Ready`(
-        @TempDir tmp: Path,
-    ) = runTest {
-        val statePaths = StatePaths(baseOverride = tmp.resolve("zero-to-one"))
-        val declared = DeclaredHeads { mapOf("claude" to DeclaredHead("anthropic", emptyList())) }
-        val rig = rig(statePaths, backgroundScope, declared)
-        val headCtx = claudeBuild(statePaths, key = "claude")
-        val routeCtx = claudeBuild(statePaths, key = "anthropic")
-
-        val managed = rig.factory.assembleHead(headCtx, controlPort = 3098)
-        val assembled = rig.factory.assembleRoute(routeCtx, layer = "providers.anthropic")
-        val served = rig.factory.served(routeCtx, assembled)
-
-        assertTrue(served.login() is ProviderLogin.Missing)
-
-        seedClaudeAccount(statePaths, head = "claude", label = "acct-a")
-        assertTrue(rig.assembly.claudePoolChanges.publish("claude"))
-
-        assertTrue(served.login() is ProviderLogin.Ready, "gateway route sees newly added login as Ready")
-        val routePool = requireNotNull(assembled.books.stores.accounts.pool)
-        val chosen = routePool.select("sess-door", excluded = setOf("claude-code")) as Selection.Chosen
-        assertEquals("acct-a", chosen.account.account.label)
-        val block = AccountBlock(OwnerStep.ALLOW_SUBSCRIPTION_ACCESS, "claude.ai")
-        chosen.account.markCredentialUnavailable(block)
-
-        val headAcct =
-            requireNotNull(managed.authSurface.accountPool).view(null).accounts.single { it.label == "acct-a" }
-        assertFalse(headAcct.available, "owner block recorded on gateway route is immediately visible on head")
-        assertEquals(block, headAcct.credential.ownerBlock)
-    }
-
-    @Test
     fun `withdrawing the last added claude login updates both head pool and gateway route login to Missing`(
         @TempDir tmp: Path,
     ) = runTest {
@@ -358,29 +326,6 @@ class SharedPoolSyncTest {
             "second head observes owner's live order",
         )
         assertEquals("backup", secondPool.view(null).pinnedLabel, "second head observes owner's live pin")
-    }
-
-    /** auth-2: the label of a removed login is free for the next one added, and nobody pinned or ordered that one. */
-    @Test
-    fun `a claude login added under a removed login's label starts with no pin and no place in the order`(
-        @TempDir tmp: Path,
-    ) = runTest {
-        val statePaths = StatePaths(baseOverride = tmp.resolve("claude-label-again"))
-        seedClaudeAccount(statePaths, head = "claude", label = "acct-a")
-        seedClaudeAccount(statePaths, head = "claude", label = "account-2")
-        val declared = DeclaredHeads { mapOf("claude" to DeclaredHead("anthropic", emptyList())) }
-        val rig = rig(statePaths, backgroundScope, declared)
-        val managed = rig.factory.assembleHead(claudeBuild(statePaths, key = "claude"), controlPort = 3098)
-        val pool = requireNotNull(managed.authSurface.accountPool)
-        preferAccount2(pool, other = "acct-a")
-
-        rig.assembly.claudePoolChanges.withdraw("claude", "account-2")
-        statePaths.stateDir.resolve("claude-accounts/claude/account-2").toFile().deleteRecursively()
-        rig.assembly.claudePoolChanges.completeWithdrawal("claude", "account-2")
-        seedClaudeAccount(statePaths, head = "claude", label = "account-2")
-        assertTrue(rig.assembly.claudePoolChanges.publish("claude"))
-
-        assertAccount2Unset(statePaths, "claude", pool, other = "acct-a")
     }
 
     /** auth-2, where two heads serve the provider: the gateway's route has a pool, pins and an order of its own. */

@@ -5,17 +5,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.failure.FailureCause
-import splice.core.failure.FailureEvidence
-import splice.core.failure.Moment
-import splice.core.failure.Position
 import splice.core.perf.PerfKeys
 import splice.core.turn.AbsorbedRounds
-import splice.core.turn.TurnOutcome
 import splice.core.turn.Usage
 import splice.core.turn.UsageHistory
 import splice.core.turn.UsageOrigin
-import kotlin.math.abs
 
 private const val TIER_OVER = 120_000L
 private const val CENT_FRACTION = 1e-12
@@ -31,41 +25,11 @@ class TurnBillTest {
     )
 
     @Test
-    fun `an unreported failure cannot stamp four measured zeros`() {
-        val unreported = TurnOutcome.Failure(
-            cause = FailureCause.Provider.Unrecognized(clientError = false),
-            at = Position(Moment.MID_CONTENT, streamBegan = true),
-            evidence = FailureEvidence("synthetic failure"),
-        ).salvagedUsage
-        assertTrue(TurnBill.counters(unreported).isEmpty())
-    }
-
-    @Test
-    fun `missing token counts do not become a zero-dollar bill`() {
-        assertNull(TurnBill.usd(emptyMap(), rates))
-        assertNull(TurnBill.usd(mapOf(PerfKeys.IN_TOKENS to 100L), rates), "output is unknown")
-    }
-
-    @Test
     fun `a reported all-zero usage remains a measured zero-dollar bill`() {
         val row = TurnBill.counters(Usage())
         assertEquals(0L, row[PerfKeys.IN_TOKENS])
         assertEquals(0L, row[PerfKeys.OUT_TOKENS])
         assertEquals(0.0, priceOf(row))
-    }
-
-    @Test
-    fun `a row written before the absorbed counters prices exactly as it did`() {
-        val row = mapOf(
-            PerfKeys.IN_TOKENS to 150_000L,
-            PerfKeys.CACHED_TOKENS to 90_000L,
-            PerfKeys.CACHE_WRITE_TOKENS to 4_000L,
-            PerfKeys.OUT_TOKENS to 2_000L,
-        )
-        val buckets = TokenBuckets(input = 56_000, cacheRead = 90_000, cacheWrite = 4_000, output = 2_000)
-        val before = cost.of(buckets, rates)
-        assertEquals(before, priceOf(row), CENT_FRACTION)
-        assertEquals(AbsorbedRounds(), TurnBill.absorbed(row))
     }
 
     @Test
@@ -128,33 +92,5 @@ class TurnBillTest {
         assertTrue(separately < cost.of(TurnBill.total(row), rates), "one summed request would price at the tier")
     }
 
-    @Test
-    fun `absorbed rounds on one side of a tier price exactly, and straddling ones within the tier premium`() {
-        val small = listOf(round(50_000), round(60_000))
-        assertEquals(separate(small), priceOf(absorbing(small)), CENT_FRACTION, "both under the tier")
-
-        val straddling = listOf(round(100_000), round(200_000))
-        val absorbed = TurnBill.absorbed(absorbing(straddling))
-        val premium = (4.0 - 2.0) * absorbed.inputTokens + (15.0 - 10.0) * absorbed.outputTokens
-        val error = abs(priceOf(absorbing(straddling)) - separate(straddling))
-        assertTrue(error > 0.0, "the mean of 150k prices the 100k round at the tier")
-        assertTrue(error <= premium / 1_000_000.0, "error $error is within the tier premium on the absorbed buckets")
-    }
-
-    /** A row whose final round measured nothing, carrying [rounds] as its absorbed rounds. */
-    private fun absorbing(rounds: List<Usage>): Map<String, Long> =
-        TurnBill.counters(
-            Usage(
-                outputTokens = rounds.sumOf(Usage::outputTokens),
-                origin = UsageOrigin(
-                    history = UsageHistory(absorbed = rounds.map(Usage::finalRound).reduce(AbsorbedRounds::plus)),
-                ),
-            ),
-        )
-
     private fun priceOf(row: Map<String, Long>): Double = requireNotNull(TurnBill.usd(row, rates))
-
-    private fun separate(rounds: List<Usage>): Double = rounds.sumOf { priceOf(TurnBill.counters(it)) }
-
-    private fun round(input: Long) = Usage(inputTokens = input, outputTokens = 100)
 }

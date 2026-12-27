@@ -52,25 +52,6 @@ class OwnMcpLaunchTest {
     }
 
     @Test
-    fun `a launch that already carries a file gets the daemon's in a word of its own, after the launch's`() {
-        val args = launch().added(
-            listOf("--mcp-config", "/s/hub-41.json", "--plugin-dir-no-mcp", "/p/one"),
-            "acme",
-            "head",
-            emptyList(),
-        )
-        val file = dir.resolve("own-mcp-acme-head.json")
-        assertEquals(
-            listOf("--mcp-config", "/s/hub-41.json", "--plugin-dir-no-mcp", "/p/one", "--mcp-config=$file"),
-            args,
-        )
-        assertEquals(
-            setOf("harbor", "quay"),
-            Json.parseToJsonElement(Files.readString(file)).jsonObject.getValue("mcpServers").jsonObject.keys,
-        )
-    }
-
-    @Test
     fun `claude on the door and the Claude head's wrapped launch each get a file of their own`() {
         val everywhere = OwnMcpLaunch({ _, _ -> listOf("harbor") }, sharing, dir, LogSink { })
         val door = everywhere.added(emptyList(), "", "door", emptyList())

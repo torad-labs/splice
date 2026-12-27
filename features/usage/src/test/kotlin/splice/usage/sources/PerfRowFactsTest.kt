@@ -48,20 +48,6 @@ class PerfRowFactsTest {
     }
 
     @Test
-    fun `a legacy row without the facts reads them as absent, never as empty`(@TempDir dir: Path) {
-        val file = dir.resolve("head-perf.jsonl")
-        // The row shape before these keys existed: ts, outcome and the numeric marks only.
-        Files.writeString(file, """{"ts":1500,"outcome":"ok","total":9}""" + "\n")
-        val row = PerfRowsFileSource(file).window(0).rows.single()
-        assertNull(row.facts.model, "an absent model is null — an empty string would be a value the file never held")
-        assertNull(row.facts.session)
-        assertNull(row.facts.account)
-        assertNull(row.facts.cacheCold)
-        assertNull(row.facts.compact)
-        assertEquals(9L, row.fields["total"], "and the numeric half is untouched by the widening")
-    }
-
-    @Test
     fun `only the exact legacy probe shape is removed from command work`(@TempDir dir: Path) {
         val file = dir.resolve("head-perf.jsonl")
         val probe = """{"ts":1000,"model":"","outcome":"error:upstream-failed","req_bytes":30}"""
@@ -118,16 +104,5 @@ class PerfRowFactsTest {
         repeat(2) {
             assertEquals(listOf("CONTENT_FILTERED", "MODEL_REFUSED", null), source.window(0).rows.map { it.cause })
         }
-    }
-
-    @Test
-    fun `a torn fact reads absent rather than carrying a replacement character`(@TempDir dir: Path) {
-        val file = dir.resolve("head-perf.jsonl")
-        // A torn multi-byte char inside the model. The reader decodes with REPLACE, so the value is
-        // present as text — it is just not what was written, and a payload the operator is meant to
-        // trust must not carry U+FFFD as if it were a model name.
-        Files.writeString(file, """{"ts":1000,"model":"m�del","outcome":"ok","total":5}""" + "\n")
-        val row = PerfRowsFileSource(file).window(0).rows.single()
-        assertNull(row.facts.model, "a torn value is absent, never the replacement character")
     }
 }

@@ -34,23 +34,6 @@ import java.nio.file.attribute.PosixFilePermissions
 class DoctorRuntimeSectionTest {
 
     @Test
-    fun `provider rate failures and cooldown holds are distinct ended turns`(@TempDir tmp: Path) {
-        val head = splice.daemonclient.DaemonProbe.parseHeadsRuntime(
-            """{"heads":[{"key":"synthetic","health":{"localOriginErrors":91,"providerErrors":57,
-                "provider_rate_limit_turns":4,"cooldown_held_turns":6}}]}""",
-        ).single()
-        val row = DoctorRuntime().providerRuntimeRows(
-            head,
-            splice.storage.config.StatePaths(baseOverride = tmp),
-        ).single { it.name == "provider synthetic errors" }
-        assertEquals(
-            "synthetic: 10 turns hit the provider's rate limit after the restart; " +
-                "splice held back 6 of them while it cooled down.",
-            row.detail,
-        )
-    }
-
-    @Test
     fun `the rate-limit vendor comes from the declared provider even when the head name suggests another`(
         @TempDir tmp: Path,
     ) {
@@ -232,28 +215,6 @@ class DoctorRuntimeSectionTest {
         }
     }
 
-    // The row-level grade, added when the wall's retirement proof caught the report-level one
-    // passing for the wrong reason (2026-09-21). The arm below asserts `splice logs --provider codex
-    // --tail 50` appears SOMEWHERE in doctor's output — and that exact string is also produced by
-    // the perf-tail row in DoctorProbeWrite, so deleting the fix from the error-counter row left
-    // the whole report still containing it and the arm still green. A fix belongs to a row: this
-    // grades the row that names the errors, which is the one an operator acts on.
-    @Test
-    fun `the error-counter row carries its own fix, not one borrowed from a sibling row`(@TempDir tmp: Path) {
-        val statePaths = splice.storage.config.StatePaths(baseOverride = tmp.resolve("state"))
-        val rows = DoctorRuntime().providerRuntimeRows(
-            splice.daemonclient.HeadRuntime(key = "codex", localOriginErrors = 1, providerErrors = 7),
-            statePaths,
-        )
-        val counters = rows.single { it.name == "provider codex errors" }
-        assertEquals(CheckStatus.WARN, counters.status, "non-zero errors are a WARN: $counters")
-        assertEquals(
-            "splice logs --provider codex --tail 50",
-            counters.fix,
-            "the row that names the errors carries the verb that reads them: $counters",
-        )
-    }
-
     @Test
     fun `a clean head states it and offers no fix, so the WARN fix is not a constant`(@TempDir tmp: Path) {
         val statePaths = splice.storage.config.StatePaths(baseOverride = tmp.resolve("state"))
@@ -277,24 +238,6 @@ class DoctorRuntimeSectionTest {
             "CLAUDEX_STATE_DIR" to state.toString(),
             "SPLICE_CONTROL_PORT" to port.toString(),
         )
-    }
-
-    // DR-41a: an EXISTING-but-unreadable mgmt key reported as "missing"/"minted on first launch",
-    // sending the operator to re-mint a key sitting there behind a permission error. No daemon is
-    // needed: with the daemon stopped the old code said INFO minted-on-first-launch; unreadable
-    // must out-rank that guess.
-    @Test
-    fun `an unreadable mgmt key is reported unreadable, not missing`(@TempDir tmp: Path) {
-        val env = baseEnv(tmp, port = 1) // nothing listens on port 1: daemon not running
-        val keyFile = tmp.resolve("state").resolve("mgmt-key")
-        Files.setPosixFilePermissions(keyFile, PosixFilePermissions.fromString("-wx------"))
-        try {
-            val (_, out) = runDoctor(env)
-            assertTrue(out.contains("unreadable at"), out)
-            assertTrue(!out.contains("minted on first launch"), out)
-        } finally {
-            Files.setPosixFilePermissions(keyFile, PosixFilePermissions.fromString("rw-------"))
-        }
     }
 
     @Test

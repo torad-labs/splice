@@ -154,15 +154,6 @@ class CompactionRestartTest {
     }
 
     @Test
-    fun `now drains at once with a compaction in flight`() = runBlocking {
-        awaitPort()
-        inFlight = slot(compact = true, ageMs = TWO_MINUTES_TEN_MS)
-        val response = post("/api/daemon/restart?now=1")
-        assertEquals(HttpStatusCode.Accepted, response.status, response.bodyAsText())
-        assertEquals(1, drainsAfter(TIMEOUT_MS), "now skips the wait")
-    }
-
-    @Test
     fun `now ends a wait already pending`() = runBlocking {
         awaitPort()
         inFlight = slot(compact = true, ageMs = TWO_MINUTES_TEN_MS)

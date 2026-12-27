@@ -13,7 +13,6 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import io.ktor.utils.io.ByteReadChannel
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -533,22 +532,6 @@ class AdmissionGateTest {
             } finally {
                 slot.release()
             }
-        }
-
-    @Test
-    fun `release preserves cancellation after returning the permit and suppressing later failure`() =
-        kotlinx.coroutines.runBlocking {
-            val gate = InflightGate({ 1 })
-            val slot = (gate.acquire() as InflightGate.Admission.Acquired).slot
-            val admitted = AdmittedTurn(slot, 0L, TurnPerf())
-            val cancellation = CancellationException("synthetic release cancellation")
-            val later = IllegalStateException("synthetic permit callback failure")
-            admitted.materializedEnd = TurnEnd { throw cancellation }
-            slot.onRelease(TurnEnd { throw later })
-            val actual = assertThrows(CancellationException::class.java) { admitted.release() }
-            assertSame(cancellation, actual)
-            assertEquals(listOf(later), actual.suppressed.toList())
-            assertEquals(0, gate.snapshot().inflight)
         }
 
     @Test

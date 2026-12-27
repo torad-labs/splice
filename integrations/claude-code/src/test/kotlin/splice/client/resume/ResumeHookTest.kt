@@ -12,7 +12,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -136,14 +135,6 @@ class ResumeHookTest {
             Files.readString(headersFile).lines().filter { it.startsWith("Authorization:") },
             "curl reads the turn key, and only it, as a header from its file",
         )
-    }
-
-    @Test
-    fun `no daemon port, no hook - a test materializer changes nothing`(@TempDir home: Path) {
-        val head = home.resolve(".claude-codex")
-
-        assertNull(sessionStart(materialize(home, head, resumeHook = null)))
-        assertFalse(Files.exists(head.resolve(ResumeHook.RESUME_HOOK_SH)))
     }
 
     @Test

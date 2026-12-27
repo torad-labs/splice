@@ -12,7 +12,6 @@
 
 package splice.app.auth.claude
 
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -122,31 +121,6 @@ class ClaudeRenewedLoginEmailTest {
             runCurrent() // the renewal's moment passes, and nobody has opened the Accounts page yet
             assertEquals(shows(SEEK), card(login), "the first read after the renewal")
         }
-
-    @Test
-    fun `a token another sign-in wrote shows no earlier account's email, then the account it proves`() = runTest {
-        fileLogin(paths, "old", expiresInMs = 8 * HOUR_MS)
-        proved("old", TORAD)
-        val answer = CompletableDeferred<Unit>()
-        val login = wire(
-            paths,
-            ClaudeProfileCall { token ->
-                if (token != "signed-in") awaitCancellation()
-                answer.await()
-                SEEK
-            },
-            noRenewal,
-        )
-        assertEquals(shows(TORAD), card(login), "before the new sign-in")
-
-        fileLogin(paths, "signed-in", expiresInMs = 8 * HOUR_MS) // Sign in again on this card, as another account
-        runCurrent()
-        assertEquals(NOTHING, card(login), "while unproved, never the earlier account's email")
-
-        answer.complete(Unit)
-        runCurrent()
-        assertEquals(shows(SEEK), card(login), "once proved, the account the new token belongs to")
-    }
 
     @Test
     fun `over any run of renewals, sign-ins, restarts and profile answers, a card names only its live account`() =

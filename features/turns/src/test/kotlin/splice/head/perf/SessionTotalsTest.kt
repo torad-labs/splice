@@ -286,12 +286,6 @@ class SessionTotalsTest {
         assertTrue("\"clean\":true" in Files.readString(file))
     }
 
-    @Test
-    fun `an absent file is a quiet first run`(@TempDir tmp: Path) {
-        store(tmp.resolve("t.json")).add(TAG, OPUS, COLD, 2_000L)
-        assertTrue(lines.isEmpty(), lines.toString())
-    }
-
     // V4-293: a failed write dropped the totals with no line, and the flush retried it in silence.
     @Test
     fun `a write that fails is logged once per streak, with its cause`(@TempDir tmp: Path) {

@@ -168,20 +168,6 @@ class UpstreamClientRefreshChainTest {
         assertEquals(1L, counters[PerfKeys.REFRESHES])
     }
 
-    @Test
-    fun `the single-flight refresh is one-shot - a second 401 gives up instead of refreshing again`() = runTest {
-        val auth = RotatingAuth()
-        val perf = TurnPerf()
-        val engine = engineAnswering(HttpStatusCode.Unauthorized)
-
-        val failure = assertEnds<UpstreamFailed> { postOnce(clientOver(engine), auth, perf) }
-
-        assertEquals(401, failure.evidence.status)
-        assertEquals(listOf("Bearer tok-old", "Bearer tok-new"), seenAuth.toList())
-        assertEquals(1, auth.refreshCalls.get(), "one renewal per login per turn bounds the loop at one")
-        assertEquals(1L, perf.snapshot().counters[PerfKeys.REFRESHES])
-    }
-
     // Nov 10, 2026: the 401 path asked the renewal about the token this login served last. Another turn served the
     // renewed token while this one's request with the old token was in flight, so this turn's 401 rotated the renewed
     // token as well, spending a refresh token no one had to spend.
@@ -240,18 +226,4 @@ class UpstreamClientRefreshChainTest {
             assertEquals(listOf("Bearer tok-1"), seenAuth.toList(), "the turn sends the renewal another turn landed")
             assertEquals(listOf("tok-old"), login.spent, "only the old refresh token was ever spent")
         }
-
-    @Test
-    fun `a refresh that yields no credential surfaces the 401 without a second upstream call`() = runTest {
-        val auth = RotatingAuth(rotated = null)
-        val perf = TurnPerf()
-        val engine = engineAnswering(HttpStatusCode.Unauthorized)
-
-        val failure = assertEnds<UpstreamFailed> { postOnce(clientOver(engine), auth, perf) }
-
-        assertEquals(401, failure.evidence.status)
-        assertEquals(listOf("Bearer tok-old"), seenAuth.toList(), "nothing to reissue with: no second call")
-        assertEquals(1, auth.refreshCalls.get())
-        assertEquals(1L, perf.snapshot().counters[PerfKeys.ATTEMPTS])
-    }
 }

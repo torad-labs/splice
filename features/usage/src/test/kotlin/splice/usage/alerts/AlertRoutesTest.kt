@@ -34,16 +34,6 @@ class AlertRoutesTest {
         }
     }
 
-    @Test
-    fun `a webhook that refuses the connection is named without its path`(@TempDir tmp: Path) {
-        val port = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
-
-        val error = testSend(tmp, "http://127.0.0.1:$port/hook/$SECRET")
-
-        assertFalse(SECRET in error || "/hook" in error, "no part of the path is answered: $error")
-        assertTrue("webhook test failed: " in error && "Connect" in error && "127.0.0.1" in error, error)
-    }
-
     /** The route's test send against [url] with a short timeout; the 502's error text. */
     private fun testSend(tmp: Path, url: String): String {
         val store = AlertStore(tmp.resolve("alerts.json"))

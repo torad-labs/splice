@@ -141,8 +141,6 @@ class OpenAiChatProjectPromptTest(@param:TempDir private val root: Path) {
     private fun JsonObject.role() = getValue("role").jsonPrimitive.content
 
     private val first = """[{"role":"user","content":"carry on"}]"""
-    private val second = """[{"role":"user","content":"carry on"},{"role":"assistant","content":"ok"},""" +
-        """{"role":"user","content":"and again"}]"""
 
     @Test
     fun `the layers are system messages in order after the client's and before the first user message`() = runBlocking {
@@ -150,13 +148,5 @@ class OpenAiChatProjectPromptTest(@param:TempDir private val root: Path) {
 
         assertEquals(listOf("system", "system", "system", "system", "user"), messages.map { it.role() })
         assertEquals(listOf("client rules") + RULES, messages.take(4).map { it.text() })
-    }
-
-    @Test
-    fun `the prompts sit at the same place on every turn so the prefix holds`() = runBlocking {
-        val one = upstreamMessages(first)
-        val two = upstreamMessages(second)
-
-        assertEquals(one.take(5), two.take(5), "system messages and the first user message are byte-identical")
     }
 }

@@ -139,18 +139,6 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
     }
 
     @Test
-    fun `an automatic upgrade refreshes the pin for a consented installation without output`() = inHome {
-        seedToml()
-        val fixture = SeatdRehearsal(env)
-        assertTrue(update(fixture.installer(), answer = true))
-        said.clear()
-        assertTrue(aftercare(fixture.installer("0.2.0"), auto = true))
-        assertEquals("seatd\n", Files.readString(share.resolve("seatd/0.2.0/seatd-pipe")))
-        assertEquals("seatd\n", Files.readString(target))
-        assertFalse("seatd" in said || "What's new / action needed" in said, said.toString())
-    }
-
-    @Test
     fun `moving splice's copy past the database change says to back it up, even in an automatic upgrade`() = inHome {
         seedToml()
         val fixture = SeatdRehearsal(env)

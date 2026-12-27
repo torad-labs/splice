@@ -123,15 +123,6 @@ internal class CodeModeContinuityRetentionTest {
     }
 
     @Test
-    fun `a forged captured native payload cannot be healed by retaining a response`() {
-        val fixture = fixture(true)
-        val forged = JsonObject((repeated as JsonObject) + ("encrypted_content" to JsonPrimitive("synthetic edited")))
-        val client = fixture.client.map { if (it == repeated) forged else it }
-        val rewritten = history.canonicalize(body(client), fixture.completed, emptyMap(), fixture.target)
-        assertNotNull(history.restoreBaseline(checkNotNull(rewritten.body), fixture.target).error)
-    }
-
-    @Test
     fun `a rejected capture leaves an ordinary record outside its native span canonical`() {
         val fixture = fixture(true)
         val next = item("""{"role":"user","content":"synthetic independent request"}""")

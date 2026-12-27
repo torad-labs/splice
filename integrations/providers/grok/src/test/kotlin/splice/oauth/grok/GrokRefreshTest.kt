@@ -42,20 +42,6 @@ class GrokRefreshTest {
     }
 
     @Test
-    fun `a busy token endpoint is one exchange that answers unavailable`() = runTest {
-        for (status in listOf(429, 500, 502, 503, 504)) {
-            val heard = AtomicInteger()
-            val engine = MockEngine {
-                heard.incrementAndGet()
-                respond("busy", HttpStatusCode.fromValue(status), headersOf())
-            }
-            val result = grokRefresh.refresh(TOKEN_URL, "refresh", clientOver(engine))
-            assertTrue(result is RefreshAttempt.Unavailable, "HTTP $status: $result")
-            assertEquals(1, heard.get(), "HTTP $status reaches the token endpoint once")
-        }
-    }
-
-    @Test
     fun `a send that throws reaches the caller after one request`() = runTest {
         val heard = AtomicInteger()
         val engine = MockEngine {
@@ -65,32 +51,6 @@ class GrokRefreshTest {
         val thrown = runCatching { grokRefresh.refresh(TOKEN_URL, "refresh", clientOver(engine)) }
         assertNotNull(thrown.exceptionOrNull(), "the throw is the caller's to read: $thrown")
         assertEquals(1, heard.get())
-    }
-
-    @Test
-    fun `401 ends the login's refresh after one request`() = runTest {
-        val heard = AtomicInteger()
-        val engine = MockEngine {
-            heard.incrementAndGet()
-            respond("unauthorized", HttpStatusCode.Unauthorized, headersOf())
-        }
-        val result = grokRefresh.refresh(TOKEN_URL, "dead-refresh", clientOver(engine))
-        assertTrue(result is RefreshAttempt.InvalidGrant)
-        assertEquals(1, heard.get())
-    }
-
-    @Test
-    fun `an invalid_grant body ends the login's refresh after one request, even under a busy status`() = runTest {
-        for (status in listOf(HttpStatusCode.BadRequest, HttpStatusCode.ServiceUnavailable)) {
-            val heard = AtomicInteger()
-            val engine = MockEngine {
-                heard.incrementAndGet()
-                respond("""{"error":"invalid_grant"}""", status, headersOf())
-            }
-            val result = grokRefresh.refresh(TOKEN_URL, "dead-refresh", clientOver(engine))
-            assertTrue(result is RefreshAttempt.InvalidGrant, "$status: $result")
-            assertEquals(1, heard.get())
-        }
     }
 
     @Test

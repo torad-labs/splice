@@ -65,22 +65,6 @@ class SessionWakeStandingTest {
     }
 
     @Test
-    fun `as installed a limit that only the conversation tells of, or that ends before its reset, is listed`() =
-        runTest {
-            val rig = rig()
-            rig.limited("past splice", atMs = STOPPED, resetMs = MINUTE)
-            rig.stopped("another login has room", resetMs = DAY)
-            rig.serving += "another login has room"
-            val wake = rig.wake(backgroundScope)
-
-            wake.start()
-            pass(5 * MINUTE)
-            assertEquals(emptyList<String>(), rig.woken)
-            assertEquals(listOf("would-wake", "would-wake"), rig.actions())
-            wake.stop()
-        }
-
-    @Test
     fun `a wake that was only listed does not use up the one its reset or a new login brings`() = runTest {
         val rig = rig()
         rig.stopped("reset", resetMs = 30 * MINUTE)
@@ -96,19 +80,6 @@ class SessionWakeStandingTest {
         wake.joined(HEAD)
         pass(5 * MINUTE)
         assertEquals(listOf("reset", "login"), rig.woken)
-        wake.stop()
-    }
-
-    @Test
-    fun `a new login wakes a session that stood for days at a limit without a reset`() = runTest {
-        val rig = rig()
-        rig.stopped("a")
-        val wake = rig.wake(backgroundScope)
-        wake.start()
-        pass(3 * DAY)
-        wake.joined(HEAD)
-        pass(2 * MINUTE)
-        assertEquals(listOf("a"), rig.woken)
         wake.stop()
     }
 

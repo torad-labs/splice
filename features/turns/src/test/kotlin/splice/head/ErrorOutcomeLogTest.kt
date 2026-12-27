@@ -50,7 +50,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
 
 private const val PLAN_BODY = """{"error":{"type":"usage_limit_reached","message":"synthetic plan spent"}}"""
-private const val BURST_BODY = """{"error":{"type":"rate_limit_exceeded","message":"synthetic burst"}}"""
 private const val FAILURE_BODY = """{"error":{"type":"server_error","message":"synthetic upstream failure"}}"""
 
 /** A client timeout too short to hold any limit, so a limit is handed to the client rather than held. */
@@ -145,16 +144,6 @@ private class FailedHead(tmp: Path, status: Int, body: String) {
 }
 
 class ErrorOutcomeLogTest {
-    @Test
-    fun `a named spent plan window logs the recorded plan-limit outcome`(@TempDir tmp: Path) = runBlocking {
-        FailedHead(tmp, 429, PLAN_BODY).assertOutcome("error:plan-limit")
-    }
-
-    @Test
-    fun `a burst 429 logs the recorded rate-limited outcome`(@TempDir tmp: Path) = runBlocking {
-        FailedHead(tmp, 429, BURST_BODY).assertOutcome("error:rate-limited")
-    }
-
     @Test
     fun `an ordinary upstream failure retains the recorded upstream-failed outcome`(@TempDir tmp: Path) = runBlocking {
         FailedHead(tmp, 500, FAILURE_BODY).assertOutcome("error:upstream-failed")

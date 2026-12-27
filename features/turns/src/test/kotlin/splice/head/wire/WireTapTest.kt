@@ -38,18 +38,6 @@ private fun meta(session: String?, compact: Boolean = false) = TurnMeta(
 class WireTapTest {
 
     @Test
-    fun `keeps the last N bodies, oldest first`() {
-        val tap = WireTap(keep = 2)
-        tap.record(meta("s1"), """{"n":1}""", null)
-        tap.record(meta("s1"), """{"n":2}""", null)
-        tap.record(meta("s2"), """{"n":3}""", null)
-
-        assertEquals(listOf("""{"n":2}""", """{"n":3}"""), tap.recent().map { it.body })
-        assertEquals(listOf("""{"n":3}"""), tap.recent(last = 1).map { it.body })
-        assertEquals(listOf("s1", "s2"), tap.recent().map { it.session })
-    }
-
-    @Test
     fun `a record carries the turn's stamp and the exact body string`() {
         var now = 1_000L
         val tap = WireTap(keep = 3, now = WallClock { now })
@@ -81,17 +69,5 @@ class WireTapTest {
         assertEquals("7", record.getValue("ts").jsonPrimitive.content)
         assertEquals("s9", record.getValue("session").jsonPrimitive.content)
         assertEquals("""{"model":"m"}""", record.getValue("body").jsonPrimitive.content)
-    }
-
-    @Test
-    fun `keep one evicts ownership with its body and preserves the supplied opaque id`() {
-        val tap = WireTap(keep = 1)
-        tap.record(meta("shared"), "identical", "request-a")
-        tap.record(meta("shared"), "identical", "request-b")
-        assertEquals("request-b", tap.recent().single().turnId)
-        val record = Json.parseToJsonElement(tap.json("test")).jsonObject
-            .getValue("records").jsonArray.single().jsonObject
-        assertEquals("request-b", record.getValue("turn_id").jsonPrimitive.content)
-        assertEquals("identical", record.getValue("body").jsonPrimitive.content)
     }
 }

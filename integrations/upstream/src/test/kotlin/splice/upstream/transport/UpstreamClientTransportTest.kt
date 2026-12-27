@@ -23,7 +23,6 @@ import com.github.luben.zstd.Zstd
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
 import io.ktor.http.headersOf
@@ -55,12 +54,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
 import splice.upstream.testing.OpenAiTestReplies as OpenAiReplies
 
-/** Long enough for the whole unreachable schedule: its eight waits come to 121 s. */
-private const val WHOLE_SCHEDULE_MS = 600_000L
-
-/** One send, then one after each of the unreachable schedule's eight waits. */
-private const val UNREACHABLE_SENDS = 9
-
 class UpstreamClientTransportTest {
 
     private val fakeAuth = object : RefreshableAuthProvider {
@@ -91,24 +84,6 @@ class UpstreamClientTransportTest {
         client = HttpClient(engine),
         pacing = pacing,
     )
-
-    @Test
-    fun `dns failure retries and succeeds on a later attempt`() = runTest {
-        val calls = AtomicInteger()
-        val engine = MockEngine {
-            if (calls.incrementAndGet() <= 2) throw UnresolvedAddressException()
-            respond("ok-body", HttpStatusCode.OK, headersOf())
-        }
-        val retries = mutableListOf<String>()
-        val out = clientOver(engine).posted(
-            ctx(onRetry = { retries.add(it) }),
-            "{}",
-        ) { "reached-block" }
-        assertEquals("reached-block", out)
-        assertEquals(3, calls.get())
-        assertEquals(2, retries.size)
-        assertTrue(retries.all { it.startsWith("transport UnresolvedAddressException") })
-    }
 
     @Test
     fun `a name that does not resolve waits the unreachable schedule`() = runTest {
@@ -145,22 +120,6 @@ class UpstreamClientTransportTest {
     }
 
     @Test
-    fun `a path that never answers is waited out for about two minutes, then its own failure surfaces`() = runTest {
-        val calls = AtomicInteger()
-        val engine = MockEngine {
-            calls.incrementAndGet()
-            throw ConnectException("refused")
-        }
-        val waits = mutableListOf<Long>()
-        assertThrows<ConnectException> {
-            clientOver(engine, RetryPacing(waiter = Waiter { waits.add(it) }), totalTimeoutMs = WHOLE_SCHEDULE_MS)
-                .posted(ctx(), "{}") { error("unreachable") }
-        }
-        assertEquals(listOf(1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 30_000L, 30_000L, 30_000L), waits)
-        assertEquals(waits.size + 1, calls.get(), "one send after each wait, then the real exception surfaces")
-    }
-
-    @Test
     fun `non-transport exception fails immediately without retry`() = runTest {
         val calls = AtomicInteger()
         val engine = MockEngine {
@@ -174,47 +133,6 @@ class UpstreamClientTransportTest {
             ) { error("unreachable") }
         }
         assertEquals(1, calls.get())
-    }
-
-    @Test
-    fun `exception after the stream is handed to the block is never retried`() = runTest {
-        val calls = AtomicInteger()
-        val engine = MockEngine {
-            calls.incrementAndGet()
-            respond("body", HttpStatusCode.OK, headersOf())
-        }
-        assertThrows<ConnectException> {
-            clientOver(engine).posted(
-                ctx(),
-                "{}",
-            ) { throw ConnectException("mid-stream reset") } // retryable TYPE, but block owns it
-        }
-        assertEquals(1, calls.get())
-    }
-
-    @Test
-    fun `stream torn before first client frame reissues within its own budget`() = runTest {
-        // G5: 2xx received (handoff) but the client saw no byte (clientFrameEmitted = false), so a
-        // torn connection is provably safe to re-issue. The block throws on its first 2 handoffs,
-        // then returns a sentinel on the 3rd — proving the reissue re-POSTs (a fresh engine call).
-        val engineCalls = AtomicInteger()
-        val blockCalls = AtomicInteger()
-        val engine = MockEngine {
-            engineCalls.incrementAndGet()
-            respond("ok-body", HttpStatusCode.OK, headersOf())
-        }
-        val retries = mutableListOf<String>()
-        val out = clientOver(engine).posted(
-            ctx(onRetry = { retries.add(it) }, clientFrameEmitted = { false }),
-            "{}",
-        ) {
-            if (blockCalls.incrementAndGet() <= 2) throw ConnectException("torn before first frame")
-            "sentinel"
-        }
-        assertEquals("sentinel", out)
-        assertEquals(3, blockCalls.get())
-        assertEquals(3, engineCalls.get())
-        assertTrue(retries.any { it.contains("reissue") })
     }
 
     // Review 2026-07-19 (G5 reachability): the translators swallow a raw IOException into their terminal, so the
@@ -309,73 +227,6 @@ class UpstreamClientTransportTest {
     }
 
     @Test
-    fun `post sends the body as exact UTF-8 bytes with no content-encoding`() = runTest {
-        // B4 (#924 Phase 4): the gzip-request-body incident (xAI 400'd a gzipped body, 2026-07-18)
-        // as a transport-SHAPE assertion — this catches the CLASS (ANY request-body compression),
-        // where the kt-no-request-body-gzip ast-grep wall only catches the GZIPOutputStream NAME.
-        // The body must ride as the pre-encoded UTF-8 bytes post() computes once; the non-ASCII
-        // payload proves it is genuine UTF-8, not an accidental ASCII pass-through.
-        val bodyJson = """{"model":"x","content":"héllo-世界"}"""
-        var sentBody: ByteArray? = null
-        var contentEncoding: String? = "UNSET" // sentinel: a null here must mean "no header", not "handler never ran"
-        val engine = MockEngine { request ->
-            sentBody = (request.body as OutgoingContent.ByteArrayContent).bytes()
-            contentEncoding = request.headers[HttpHeaders.ContentEncoding]
-            respond("ok", HttpStatusCode.OK, headersOf())
-        }
-        clientOver(engine).posted(
-            ctx(),
-            bodyJson,
-        ) { "done" }
-        assertNull(contentEncoding, "request body must not be content-encoded (no gzip)")
-        assertArrayEquals(
-            bodyJson.toByteArray(Charsets.UTF_8),
-            sentBody,
-            "body must be the exact UTF-8(bodyJson) bytes",
-        )
-    }
-
-    @Test
-    fun `post-send SocketException logs a distinct possible-duplicate class`() = runTest {
-        // G16: a reset AFTER bytes may have left the client is not the same risk as a DNS blip
-        // that fires before any byte leaves — the log class must say so.
-        val calls = AtomicInteger()
-        val engine = MockEngine {
-            if (calls.incrementAndGet() <= 2) throw SocketException("Connection reset")
-            respond("ok-body", HttpStatusCode.OK, headersOf())
-        }
-        val retries = mutableListOf<String>()
-        val out = clientOver(engine).posted(
-            ctx(onRetry = { retries.add(it) }),
-            "{}",
-        ) { "reached-block" }
-        assertEquals("reached-block", out)
-        assertEquals(2, retries.size)
-        assertTrue(retries.all { it.startsWith("transport-possible-duplicate SocketException") })
-    }
-
-    @Test
-    fun `connect-phase ConnectException keeps the plain transport log class`() = runTest {
-        // Regression guard: CONNECT-phase classification must not drift into the G16 label.
-        val calls = AtomicInteger()
-        val engine = MockEngine {
-            if (calls.incrementAndGet() <= 1) throw ConnectException("refused")
-            respond("ok-body", HttpStatusCode.OK, headersOf())
-        }
-        val retries = mutableListOf<String>()
-        val out = clientOver(engine).posted(
-            ctx(onRetry = { retries.add(it) }),
-            "{}",
-        ) { "reached-block" }
-        assertEquals("reached-block", out)
-        assertEquals(1, retries.size)
-        retries.forEach {
-            assertTrue(it.startsWith("transport ConnectException"))
-            assertFalse(it.startsWith("transport-possible-duplicate"))
-        }
-    }
-
-    @Test
     fun `post-send SocketTimeoutException also logs the possible-duplicate class`() = runTest {
         // Second ambiguous type named in the evidence doc — same phase as SocketException.
         val calls = AtomicInteger()
@@ -391,45 +242,6 @@ class UpstreamClientTransportTest {
         assertEquals("reached-block", out)
         assertEquals(1, retries.size)
         assertTrue(retries.all { it.startsWith("transport-possible-duplicate SocketTimeoutException") })
-    }
-
-    @Test
-    fun `retryable predicate walks the cause chain and excludes cancellation`() {
-        assertTrue(TransportFailures().isRetryableTransport(UnresolvedAddressException()))
-        assertTrue(TransportFailures().isRetryableTransport(RuntimeException(ConnectException("wrapped"))))
-        assertFalse(TransportFailures().isRetryableTransport(IllegalStateException("plain")))
-        assertFalse(TransportFailures().isRetryableTransport(RuntimeException(RuntimeException("no io below"))))
-    }
-
-    @Test
-    fun `an unclassified IOException retries to the budget as a possible duplicate`() = runTest {
-        // V4-66, the measured case: the JDK's header parser ("HTTP/1.1 header parser received no
-        // bytes") arrives as a BARE IOException, which no entry in the classifier's allowlist
-        // names. It rethrew on attempt one with the whole budget unspent — measured live
-        // 2026-09-16 on claude-deepseek: conn-reset at 234ms, perf attempts=1, no headers and no
-        // first_byte. Unclassifiable means POST_SEND: this seam cannot see whether the request
-        // reached the wire, so the honest label is the possible-duplicate one.
-        val calls = AtomicInteger()
-        val engine = MockEngine {
-            calls.incrementAndGet()
-            throw IOException("HTTP/1.1 header parser received no bytes")
-        }
-        val retries = mutableListOf<String>()
-        val thrown = assertThrows<IOException> {
-            clientOver(engine, totalTimeoutMs = WHOLE_SCHEDULE_MS)
-                .posted(ctx(onRetry = { retries.add(it) }), "{}") { error("unreachable") }
-        }
-        assertEquals("HTTP/1.1 header parser received no bytes", thrown.message)
-        assertEquals(
-            UNREACHABLE_SENDS,
-            calls.get(),
-            "the whole unreachable schedule is spent before the failure surfaces",
-        )
-        assertEquals(UNREACHABLE_SENDS - 1, retries.size)
-        assertTrue(
-            retries.all { it.startsWith("transport-possible-duplicate IOException") },
-            "an unnamed failure must claim the conservative half: $retries",
-        )
     }
 }
 

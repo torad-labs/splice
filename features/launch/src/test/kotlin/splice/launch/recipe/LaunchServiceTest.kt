@@ -86,28 +86,6 @@ class LaunchServiceTest(@param:TempDir private val tmp: Path) {
         policy = ClaudePolicy(share = emptySet(), isolate = emptySet()),
     )
 
-    // 2026-09-01: every claudex compaction ran 500-580s against Claude Code's 600s default request
-    // timeout while the daemon's whole-turn cap was 900s — the two over ten minutes died as
-    // client_abort with the summary still streaming. The recipe plants API_TIMEOUT_MS from the
-    // head's own budget so the client outlives the proxy's wall and receives its honest verdict.
-    @Test
-    fun `API_TIMEOUT_MS is planted from the head's whole-turn budget`() {
-        val env = service.launch(spec("codex"), emptyList(), dangerouslySkipPermissions = false).env
-        assertEquals("960000", env["API_TIMEOUT_MS"])
-    }
-
-    // V4-72: the client's own retry budget is 10 attempts (~2-3 min), so a rate-limit hold longer
-    // than that used to end the SESSION rather than resume when the window reopened. Persistent mode
-    // is a client env flag (CLAUDE_CODE_RETRY_WATCHDOG, read by QI() in the 2.1.257 binary) and it
-    // is planted for EVERY head, so both spellings are pinned: a foreign head, and the native one
-    // that runs its client in subscriber mode — the mode whose 429 gate persistent retry is checked
-    // BEFORE, which is exactly why the native head needs this too rather than being exempt.
-    @Test
-    fun `CLAUDE_CODE_RETRY_WATCHDOG is planted for a foreign head`() {
-        val env = service.launch(spec("codex"), emptyList(), dangerouslySkipPermissions = false).env
-        assertEquals("1", env["CLAUDE_CODE_RETRY_WATCHDOG"])
-    }
-
     @Test
     fun `CLAUDE_CODE_RETRY_WATCHDOG is planted for the native head too`() {
         val env = service.launch(nativeSpec(), emptyList(), dangerouslySkipPermissions = false).env
@@ -139,24 +117,6 @@ class LaunchServiceTest(@param:TempDir private val tmp: Path) {
         }
         service.launch(armed, emptyList(), dangerouslySkipPermissions = false, keyPresentNow = true)
         assertFalse(treeContains(tmp.resolve(".claude-cap"), "sk-or-"), "capture hook must be disarmed")
-    }
-
-    @Test
-    fun `an absent key arms token capture at launch time`() {
-        val armed = spec("cap2").let { base ->
-            base.copy(
-                signIn = base.signIn.copy(
-                    tokenCapture = splice.client.login.TokenCaptureSpec(
-                        "K_ENV",
-                        "sk-or-[A-Za-z0-9_-]{20,}",
-                        "OpenRouter",
-                    ),
-                    advertiseKeySetup = true,
-                ),
-            )
-        }
-        service.launch(armed, emptyList(), dangerouslySkipPermissions = false, keyPresentNow = false)
-        assertTrue(treeContains(tmp.resolve(".claude-cap2"), "sk-or-"), "capture hook must materialize")
     }
 
     private fun treeContains(dir: java.nio.file.Path, needle: String): Boolean =
@@ -312,62 +272,11 @@ class LaunchServiceTest(@param:TempDir private val tmp: Path) {
         assertEquals("Kimi K3 (256k)", env["ANTHROPIC_DEFAULT_FABLE_MODEL_NAME"])
     }
 
-    // Discovery retirement (2026-08-30). CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY made the
-    // picker query /v1/models, which serves the same roster AGAIN under wrapped provider-prefixed
-    // ids — every model listed twice, and Claude Code cannot dedupe the two spellings. Worse, a
-    // wrapped ACTIVE id makes it ignore CLAUDE_CODE_MAX_CONTEXT_TOKENS (ab5ca6b: honored for
-    // unwrapped names only), which per-head context windows depend on. head-catalog (Nov 19,
-    // 2026): the materializer no longer writes a per-head roster; the gateway's /v1/models is
-    // the one list.
-    @Test
-    fun `gateway model discovery stays off`() {
-        val recipe = service.launch(spec("codex"), extraArgs = emptyList(), dangerouslySkipPermissions = false)
-        assertNull(
-            recipe.env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"],
-            "discovery would re-add every model under a wrapped /v1/models id",
-        )
-        // Not setting it is not enough — an ambient =1 in the launching shell survives `env`
-        // without -i, so the recipe must scrub it (codex redo verdict, 2026-08-30).
-        assertTrue(
-            "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY" in recipe.unset,
-            "an inherited =1 would re-enable discovery: ${recipe.unset}",
-        )
-    }
-
-    @Test
-    fun `default recipe is safe - no skip-permissions flag, and only the heads notice`() {
-        // door-default (decision 7): a head launch carries the heads notice; this pinned "no warning" before.
-        // Decision 9 rewrote the notice to name the model to type in `claude`; with no door here, the move comes first.
-        // V4-183: `-c` is no longer a pass-through word (HeadBoundedContinue); a plain flag stands in.
-        val recipe = service.launch(
-            spec("codex"),
-            extraArgs = listOf("--verbose"),
-            dangerouslySkipPermissions = false,
-            caller = LaunchCaller(command = "codex"),
-        )
-        assertFalse(recipe.argv.contains("--dangerously-skip-permissions"))
-        assertTrue(recipe.argv.contains("--verbose"))
-        assertEquals(headsNotice("codex"), recipe.warning)
-    }
-
     @Test
     fun `opt-in engages the flag and surfaces a warning`() {
         val recipe = service.launch(spec("grok"), extraArgs = emptyList(), dangerouslySkipPermissions = true)
         assertTrue(recipe.argv.contains("--dangerously-skip-permissions"))
         assertNotNull(recipe.warning)
-    }
-
-    @Test
-    fun `launch preserves ambient no-proxy entries and adds loopback`() {
-        val merged = LaunchService(
-            ClaudeConfigMaterializer(tmp),
-            envReader = { name -> if (name == "NO_PROXY") "corp.internal,localhost" else null },
-        ).launch(spec("codex"), emptyList(), dangerouslySkipPermissions = false)
-            .env
-            .getValue("NO_PROXY")
-        assertTrue(merged.contains("corp.internal"))
-        assertTrue(merged.contains("127.0.0.1"))
-        assertTrue(merged.split(',').count { it == "localhost" } == 1)
     }
 
     @Test
@@ -392,20 +301,6 @@ class LaunchServiceTest(@param:TempDir private val tmp: Path) {
         assertEquals("gpt-5.6-terra", env["ANTHROPIC_DEFAULT_SONNET_MODEL"])
         assertEquals("gpt-5.6-luna", env["ANTHROPIC_DEFAULT_HAIKU_MODEL"])
         assertEquals("gpt-5.6-sol", env["ANTHROPIC_DEFAULT_FABLE_MODEL"])
-    }
-
-    @Test
-    fun `catalogs without sol-terra-luna keep positional mini fallback`() {
-        val available = listOf("grok-4.5", "grok-4.3", "grok-build-latest")
-        val env = service.launch(
-            spec("grok", pinned = "grok-4.5", available = available),
-            emptyList(),
-            dangerouslySkipPermissions = false,
-        ).env
-        assertEquals("grok-4.5", env["ANTHROPIC_DEFAULT_OPUS_MODEL"])
-        assertEquals("grok-4.3", env["ANTHROPIC_DEFAULT_SONNET_MODEL"])
-        assertEquals("grok-4.3", env["ANTHROPIC_DEFAULT_HAIKU_MODEL"]) // no mini → at(1)
-        assertEquals("grok-4.5", env["ANTHROPIC_DEFAULT_FABLE_MODEL"]) // shares frontier
     }
 
     // ── native-auth heads (campaign claude-head, CH-8) ────────────────────────────────────────

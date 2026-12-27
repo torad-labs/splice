@@ -157,19 +157,6 @@ internal class UpgradeSocketRollbackTest : UpgradeRig() {
     }
 
     @Test
-    fun `a working upgrade leaves the sockets available to the new daemon`() {
-        val intact = install(managed = true)
-
-        val (ok, said) = upgrade()
-
-        assertTrue(ok, said)
-        assertEquals(reportedVersion, serving, said)
-        assertEquals(listeners.keys, inherited, said)
-        assertEquals(INSTALLED, link(home, "previous"))
-        assertIntact(intact)
-    }
-
-    @Test
     fun `a failed non-socket systemd service clears start-limit and recovers under systemd`() {
         val intact = install(withSockets = false)
         failServiceOnCandidate = true

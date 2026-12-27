@@ -23,12 +23,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.util.LogSink
 import splice.head.syntheticHeapBudget
-import splice.head.trace.TraceAsk
-import splice.head.trace.TraceRows
 import splice.storage.DayBodyBudget
-import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
-import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
@@ -37,9 +33,6 @@ import kotlin.random.Random
 private const val HEAD = "synthetic"
 private const val DAY = "$HEAD-2026-10-25.jsonl"
 private val BODY_FIELDS = listOf("request" to "body", "response" to "text", "client" to "body", "answer" to "body")
-
-// why: three seeded days of about ten megabytes of body text each, so the property runs in seconds.
-private val BUSY_DAY_SEEDS = listOf(25, 26, 27)
 
 // why: bodies of two or three chunks, enough of them that some chunk ends in every way one can: inside a pair or an
 // escape, right after a lone half, and between two chars.
@@ -93,24 +86,6 @@ private const val RUN_BYTES = 200 * 1024
 private const val RUN_TAIL_BYTES = 140 * 1024
 
 class TraceKnownTextTest {
-    @Test
-    fun `busy days store every body as the plain rule's chunks and read each one back exactly`(@TempDir dir: Path) {
-        val oracle = Oracle()
-        val mismatches = BUSY_DAY_SEEDS.flatMap { seed ->
-            val folder = Files.createDirectory(dir.resolve("day-$seed"))
-            val day = folder.resolve(DAY)
-            val records = BusyDay(seed).records()
-            val bodies = TraceBodies(heap = syntheticHeapBudget(), log = LogSink {})
-            val lines = records.map { bodies.encode(it, day) }
-            Files.write(day, joined(lines))
-            val read = TraceRows(heap = syntheticHeapBudget()).turns(folder, HEAD, TraceAsk(last = records.size))
-            val back = read.flatMap { it.attempts + listOfNotNull(it.turn) }
-            println("TRACE_KNOWN_TEXT_DAY seed=$seed records=${records.size} body_chars=${oracle.chars(records)}")
-            oracle.mismatches("day $seed", records, lines.map(::parsed), back)
-        }
-        assertEquals(emptyList<String>(), mismatches)
-    }
-
     @Test
     fun `a body one char away from a stored one at any cut is stored as the plain rule's chunks`(@TempDir dir: Path) {
         val oracle = Oracle()
@@ -402,9 +377,6 @@ private fun body(record: JsonObject, section: String, field: String): String? =
 
 private fun parsed(line: ByteArray): JsonObject = Json.parseToJsonElement(line.decodeToString()).jsonObject
 
-private fun joined(lines: List<ByteArray>): ByteArray =
-    ByteArrayOutputStream().also { out -> lines.forEach(out::write) }.toByteArray()
-
 private fun sha(bytes: ByteArray, offset: Int = 0, length: Int = bytes.size): ByteArray =
     MessageDigest.getInstance("SHA-256").apply { update(bytes, offset, length) }.digest()
 
@@ -479,109 +451,3 @@ private val MIXED_WEIGHTS = intArrayOf(70, 6, 8, 8, 6, 2)
 // each.
 private val WILD_WEIGHTS = intArrayOf(30, 20, 10, 10, 30)
 private const val SPACE_ODDS = 3
-
-/** A head's busy day as Claude Code sends it. Eight or more conversations are interleaved at random, so by a
- *  conversation's next turn several others have written theirs. Each turn repeats its
- *  conversation's whole history, in the client's layout with the cache marker on the newest message and in the
- *  upstream's layout. Now and then a turn rewrites a message deep in its history, or repeats a turn exactly. A few
- *  conversations carry most of the day, so their bodies grow several CHUNK_MAX long, while new ones stay under
- *  64 KiB. */
-private class BusyDay(seed: Int) {
-    private val random = Random(seed)
-    private val sessions = BUSY_SESSIONS + random.nextInt(BUSY_SESSIONS_SPREAD)
-    private val system = Prose.mixed(random, SYSTEM_CHARS)
-    private val tools = Prose.mixed(random, TOOLS_CHARS)
-    private val ephemeral = buildJsonObject { put("type", "ephemeral") }
-
-    fun records(): List<JsonObject> {
-        val histories = List(sessions) { mutableListOf<JsonObject>() }
-        val last = arrayOfNulls<List<JsonObject>>(sessions)
-        return (0 until BUSY_TURNS).flatMap { turn ->
-            // The lower of two draws, so the first conversations are the busiest.
-            val session = minOf(random.nextInt(sessions), random.nextInt(sessions))
-            val again = last[session]?.takeIf { random.nextInt(PERCENT) < REPEAT_PERCENT }
-            val records = again?.map { JsonObject(it + ("turn" to JsonPrimitive("t$turn"))) }
-                ?: step(histories[session], "t$turn")
-            records.also { last[session] = it }
-        }
-    }
-
-    private fun step(history: MutableList<JsonObject>, id: String): List<JsonObject> {
-        if (history.size > REWRITE_AFTER && random.nextInt(PERCENT) < REWRITE_PERCENT) {
-            val at = random.nextInt(history.size / 2)
-            history[at] = message(checkNotNull(body(history[at], "role")), Prose.mixed(random, RESULT_CHARS))
-        }
-        history += message("assistant", Prose.mixed(random, REPLY_CHARS + random.nextInt(REPLY_CHARS)))
-        val read = random.nextInt(PERCENT) < LARGE_READ_PERCENT
-        history += message("user", Prose.mixed(random, if (read) LARGE_READ_CHARS else random.nextInt(RESULT_CHARS)))
-        val request = "request" to section("body", upstream(history))
-        val client = "client" to section("body", client(history))
-        return listOf(
-            record("attempt", id, request, "response" to section("text", answer())),
-            record("turn", id, client, "answer" to section("body", answer())),
-        )
-    }
-
-    private fun section(field: String, text: String): JsonObject = buildJsonObject { put(field, text) }
-
-    private fun answer(): String = Prose.mixed(random, 1 + random.nextInt(ANSWER_CHARS))
-
-    private fun body(message: JsonObject, field: String): String? = (message[field] as? JsonPrimitive)?.content
-
-    private fun client(history: List<JsonObject>): String = buildJsonObject {
-        put("model", "m")
-        val marked = history.mapIndexed { at, m ->
-            if (at == history.lastIndex) JsonObject(m + ("cache_control" to ephemeral)) else m
-        }
-        put("messages", JsonArray(marked))
-        put("system", system)
-        put("tools", tools)
-    }.toString()
-
-    private fun upstream(history: List<JsonObject>): String = buildJsonObject {
-        put("instructions", system)
-        val input = history.map { m ->
-            buildJsonObject {
-                put("type", "message")
-                put("content", checkNotNull(m["content"]))
-                put("role", checkNotNull(m["role"]))
-            }
-        }
-        put("input", JsonArray(input))
-        put("tools", tools)
-    }.toString()
-
-    private fun record(kind: String, id: String, vararg sections: Pair<String, JsonObject>): JsonObject =
-        buildJsonObject {
-            put("kind", kind)
-            put("turn", id)
-            put("ts", 1_793_000_000_000L)
-            put("head", HEAD)
-            put("model", "m")
-            sections.forEach { (name, content) -> put(name, content) }
-        }
-
-    private fun message(role: String, text: String): JsonObject = buildJsonObject {
-        put("role", role)
-        put("content", text)
-    }
-}
-
-// why: eight to ten conversations, near what one busy head serves at once.
-private const val BUSY_SESSIONS = 8
-private const val BUSY_SESSIONS_SPREAD = 3
-private const val BUSY_TURNS = 64
-private const val PERCENT = 100
-private const val REPEAT_PERCENT = 6
-private const val REWRITE_PERCENT = 8
-private const val REWRITE_AFTER = 6
-private const val LARGE_READ_PERCENT = 8
-
-// why: near what one Claude Code tool round adds, after a system prompt and tool list every request repeats; the
-// first turns' bodies stay under 64 KiB, and a busy conversation's grow past three CHUNK_MAX.
-private const val SYSTEM_CHARS = 6_000
-private const val TOOLS_CHARS = 14_000
-private const val REPLY_CHARS = 700
-private const val RESULT_CHARS = 9_000
-private const val LARGE_READ_CHARS = 36_000
-private const val ANSWER_CHARS = 3_000

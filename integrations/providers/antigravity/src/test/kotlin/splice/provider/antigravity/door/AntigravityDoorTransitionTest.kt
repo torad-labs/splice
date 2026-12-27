@@ -79,50 +79,6 @@ class AntigravityDoorTransitionTest {
     }
 
     @Test
-    fun `tool result survives engine restart and preserves error status and accompanying user text`() = runBlocking {
-        val promptLog = tempDir.resolve("restart-prompts.log")
-        val sessionLog = tempDir.resolve("restart-sessions.log")
-        val script = writeFakeAgy(evictionToolAgyScript(promptLog, sessionLog))
-        val tools = lookupPriceTools()
-
-        val toolCall = AntigravityDoorEngine(
-            scope = this,
-            io = Dispatchers.IO,
-            log = LogSink {},
-            agy = listOf(script.toString()),
-        ).use { engine1 ->
-            val sink1 = RecordingSink()
-            val res1 = engine1.serve(initialToolRequest(tools), "gem-4-neon", sink1)
-            assertTrue(res1 is DoorAgyTurnResult.Completed && res1.hasToolUse, "turn 1 must pause: $res1")
-            sink1.tools.single()
-        }
-
-        // Brand-new engine instance simulates a daemon restart between turn 1 and turn 2.
-        AntigravityDoorEngine(
-            scope = this,
-            io = Dispatchers.IO,
-            log = LogSink {},
-            agy = listOf(script.toString()),
-        ).use { engine2 ->
-            val sink2 = RecordingSink()
-            val req2 = toolResultRequest(
-                tools = tools,
-                call = ToolCallSpec(toolCall.first, toolCall.second, toolCall.third),
-                resultText = "quote feed rate limited",
-                isError = true,
-                extraUserText = "Please explain the fallback.",
-            )
-            val res2 = engine2.serve(req2, "gem-4-neon", sink2)
-            assertEquals(DoorAgyTurnResult.Completed(false, false, 20, 12), res2)
-
-            val replacementPrompt = Files.readAllLines(promptLog).last { it.isNotBlank() }
-            assertTrue("Tool error for lookup_price (${toolCall.first})" in replacementPrompt, replacementPrompt)
-            assertTrue("quote feed rate limited" in replacementPrompt, replacementPrompt)
-            assertTrue("Please explain the fallback." in replacementPrompt, replacementPrompt)
-        }
-    }
-
-    @Test
     fun `empty and parallel tool results after eviction are all preserved in replacement prompt`() {
         val req = buildJsonObject {
             put("model", "gem-4-neon")

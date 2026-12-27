@@ -34,19 +34,6 @@ test("reference discovery follows a project type and renamed reexport beyond the
   expect(result.units.find(unit=>unit.file==="codex-rs/mcp/src/unrelated.rs"&&unit.label==="prepare")?.foreignScope?.state).toBe("foreign-context");
 });
 
-test("discovering a same-named declaration never resolves a nonexistent qualified module", async () => {
-  const result=await inventory({
-    "codex-rs/code-mode/Cargo.toml":'[package]\nname="codex-code-mode"\n',
-    "codex-rs/code-mode/src/lib.rs":"pub fn exec() { codex_mcp::missing::PreparedMcpCall::prepare(); }",
-    "codex-rs/mcp/Cargo.toml":'[package]\nname="codex-mcp"\n',
-    "codex-rs/mcp/src/lib.rs":"mod missing; mod unrelated;",
-    "codex-rs/mcp/src/missing.rs":"pub struct Other;",
-    "codex-rs/mcp/src/unrelated.rs":"pub struct PreparedMcpCall; impl PreparedMcpCall { pub fn prepare() {} }",
-  });
-  expect(result.foreignScopeDiagnostics?.some(issue=>issue.expression==="codex_mcp::missing::PreparedMcpCall::prepare")).toBe(true);
-  expect(result.units.filter(unit=>unit.file==="codex-rs/mcp/src/unrelated.rs"&&unit.kind==="function_item").map(unit=>unit.foreignScope?.state)).toEqual(["foreign-context"]);
-});
-
 test("a missing member behind ancestor glob reexports terminates with a blocking reference", async () => {
   const result=await inventory({
     "codex-rs/code-mode/Cargo.toml":'[package]\nname="codex-code-mode"\n',

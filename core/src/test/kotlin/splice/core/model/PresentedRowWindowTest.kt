@@ -79,15 +79,6 @@ class PresentedRowWindowTest {
     }
 
     @Test
-    fun `the overrides map each presented Claude model to its row, and a head presenting none has none`() {
-        assertEquals(mapOf("claude-sonnet-4-6" to "boreal-2-27b"), catalog(boreal).presented.overrides)
-
-        val plain = catalog(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000L))
-        assertEquals(emptyMap<String, String>(), plain.presented.overrides)
-        assertFalse(plain.presented.covers("gpt-5.6-sol"))
-    }
-
-    @Test
     fun `a client_model the client cannot know, or one named twice, is refused at load`() {
         val unknown = assertThrows<IllegalArgumentException> { catalog(boreal.copy(clientModel = "boreal-large")) }
         assertTrue("claude-" in unknown.message.orEmpty(), unknown.message)

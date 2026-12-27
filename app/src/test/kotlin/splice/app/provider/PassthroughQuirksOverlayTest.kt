@@ -6,9 +6,7 @@ package splice.app.provider
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
 import splice.core.topology.ProviderConfig
@@ -61,18 +59,6 @@ class PassthroughQuirksOverlayTest {
         )
         assertEquals(false, quirks.request.stripCacheControl)
         assertEquals(false, quirks.request.mfjsSanitize)
-    }
-
-    // compact_effort is RETIRED (2026-09-05): a compaction is built exactly like a turn and
-    // inherits the session's effort, or the prompt cache misses the whole transcript. The key is
-    // still parsed so a config that sets it fails LOUDLY at load, naming the fix, instead of
-    // being ignored in silence (the DR-121 vocabulary wall it replaces lived on the same seam).
-    @Test
-    fun `compact_effort is retired - any value fails at config construction`() {
-        for (value in listOf("low", "medium", "high")) {
-            val ex = assertThrows<IllegalArgumentException> { QuirksConfig(compactEffort = value) }
-            assertTrue("compact_effort" in ex.message!! && "retired" in ex.message!!, ex.message)
-        }
     }
 
     // V4-41: reanchor_prefill selects the continuation SHAPE — PREFILL (kimi and deepseek, both

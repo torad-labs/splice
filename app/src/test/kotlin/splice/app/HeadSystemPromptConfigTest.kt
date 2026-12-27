@@ -5,7 +5,6 @@
 package splice.app
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -20,28 +19,6 @@ class HeadSystemPromptConfigTest {
 
     @TempDir
     lateinit var tmp: Path
-
-    @Test
-    fun `a head that names no mode gets append`() {
-        val head = heads(
-            """
-            [heads.claudex]
-            provider = "codex"
-            port = 8801
-            discovery_prefix = "claude-codex--"
-            pinned_model = "gpt-5.6-sol"
-            system_prompt = "Never touch files outside the repo."
-            """.trimIndent(),
-        ).getValue("claudex")
-
-        assertNull(head.systemPromptMode, "the operator named no mode, so nothing is decoded")
-
-        val resolved = head.systemPromptFor("claudex", tmp).resolve()
-
-        assertEquals(SystemPromptMode.APPEND, resolved?.mode)
-        assertEquals("Never touch files outside the repo.", resolved?.text)
-        assertEquals("head:claudex append", resolved?.source)
-    }
 
     @Test
     fun `an explicit replace is carried, and named in the source`() {

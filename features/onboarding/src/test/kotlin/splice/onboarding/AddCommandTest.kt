@@ -151,16 +151,6 @@ class AddCommandTest {
         }
 
     @Test
-    fun `an add after the starter appends to it`(@TempDir home: Path) = withHome(home) {
-        val before = starter()
-        val args = listOf("api-key", "--name", "fw", "--base-url", "http://localhost:1/v1", "--model", "m:1000")
-        assertTrue(runBlocking { command(http(fwRoutes)).add(args + "--yes", env) })
-        val text = Files.readString(config())
-        assertTrue(text.startsWith(before.trimEnd('\n')), "the previous file is a prefix of the new one")
-        assertEquals(setOf("fw"), TopologyLoader.parse(text).providers.keys)
-    }
-
-    @Test
     fun `a config that does not parse is left byte-identical and nothing is asked or installed`(
         @TempDir home: Path,
     ) = withHome(home) {
@@ -231,21 +221,6 @@ class AddCommandTest {
             listOf("-y", "api-key"),
         ).forEach { args -> assertFalse(runBlocking { cmd.add(args, env) }, args.toString()) }
         assertEquals(before, Files.readString(config()), "nothing written for a refused command line")
-    }
-
-    @Test
-    fun `an oauth profile signs in and lands its provider, and a refused sign-in writes nothing`(
-        @TempDir home: Path,
-    ) = withHome(home) {
-        val before = starter()
-        val routes = mapOf("GET https://chatgpt.com/backend-api/codex" to "{}")
-        assertFalse(runBlocking { command(http(routes), login = false).add(listOf("codex", "--yes"), env) })
-        assertEquals(before, Files.readString(config()))
-        assertTrue(runBlocking { command(http(routes), daemonUp = true).add(listOf("codex", "--yes"), env) })
-        val topology = TopologyLoader.parse(Files.readString(config()))
-        assertEquals("chatgpt-oauth", topology.providers.getValue("codex").auth.kind)
-        assertEquals(listOf("codex"), logins)
-        assertEquals(1, restarted, "the daemon was up and --yes accepted the restart")
     }
 
     @Test

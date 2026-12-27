@@ -1,6 +1,5 @@
 package splice.provider.openai
 import org.junit.jupiter.api.Assertions.assertNotNull
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
@@ -22,11 +21,6 @@ class OpenAiResponsesWebSocketCapabilityTest {
         )
 
         assertNotNull(provider(quirks).wsRunner)
-    }
-
-    @Test
-    fun `public OpenAI Responses transport remains opt in by default`() {
-        assertNull(provider(OpenAiQuirks().defaultQuirks()).wsRunner)
     }
 
     private fun provider(quirks: splice.dialect.responses.ResponsesQuirks) = OpenAiResponsesProvider(

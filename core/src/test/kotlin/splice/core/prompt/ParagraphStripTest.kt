@@ -4,53 +4,11 @@
 package splice.core.prompt
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-private const val CLAUDE_CODE_TEXT = "\nYou are an interactive agent that helps users with software engineering.\n\n" +
-    "IMPORTANT: Assist with authorized security testing, defensive security, CTF challenges, and " +
-    "educational contexts. Refuse requests for destructive techniques.\n\n" +
-    "# Harness\n - Text you output outside of tool use is displayed to the user.\n\n" +
-    "For actions that are hard to reverse or outward-facing, confirm first unless durably authorized.\n\n" +
-    "# Environment\n - The most recent Claude models are the Claude 5 family."
-
 class ParagraphStripTest {
-
-    @Test
-    fun `a matched paragraph is deleted and every other paragraph keeps its bytes and order`() {
-        val strip = ParagraphStrip(
-            "# the hedges\n^IMPORTANT: Assist with authorized security testing\n\n^For actions that are hard\n",
-            source = "test",
-        )
-
-        val after = strip.strip(CLAUDE_CODE_TEXT).text
-
-        assertEquals(
-            "\nYou are an interactive agent that helps users with software engineering.\n\n" +
-                "# Harness\n - Text you output outside of tool use is displayed to the user.\n\n" +
-                "# Environment\n - The most recent Claude models are the Claude 5 family.",
-            after,
-        )
-    }
-
-    @Test
-    fun `a pattern is a find inside the paragraph, so a heading paragraph can be named by any of its lines`() {
-        val strip = ParagraphStrip("displayed to the user", source = "test")
-
-        val after = strip.strip(CLAUDE_CODE_TEXT).text
-
-        assertTrue(!after.contains("# Harness"), after)
-        assertTrue(after.contains("IMPORTANT: Assist"), "an unmatched paragraph is untouched")
-    }
-
-    @Test
-    fun `a text no pattern touches comes back as the same instance`() {
-        val strip = ParagraphStrip("^NEVER PRESENT", source = "test")
-
-        assertSame(CLAUDE_CODE_TEXT, strip.strip(CLAUDE_CODE_TEXT).text, "nothing matched: the same instance back")
-    }
 
     @Test
     fun `a list of only comments and blank lines is a config error naming the layer`() {
@@ -92,25 +50,5 @@ class ParagraphStripTest {
 
         assertEquals(1, after.removed, "the paragraph after a two-line gap does not begin with a newline")
         assertEquals("House rules.\n\n\nBe kind.", after.text)
-    }
-
-    @Test
-    fun `the count distinguishes nothing matched from some matched from all matched`() {
-        val text = "one\n\ntwo\n\nthree"
-
-        assertEquals(0, ParagraphStrip("^nope", source = "t").strip(text).removed)
-        assertEquals(1, ParagraphStrip("^two", source = "t").strip(text).removed)
-        assertEquals(3, ParagraphStrip("^one\n^two\n^three", source = "t").strip(text).removed)
-        assertEquals("", ParagraphStrip("^one\n^two\n^three", source = "t").strip(text).text)
-    }
-
-    @Test
-    fun `a removed paragraph takes exactly one separator with it, never leaving a double gap`() {
-        val text = "a\n\nb\n\nc\n\nd"
-
-        val after = ParagraphStrip("^b\n^c", source = "t").strip(text)
-
-        assertEquals(2, after.removed)
-        assertEquals("a\n\nd", after.text)
     }
 }

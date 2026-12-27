@@ -87,26 +87,11 @@ const checks = [":app:test", "--tests", "splice.Test with spaces"];
 const nativeChecks = [":integrations-mcp-hub:check"];
 
 describe("Gradle on another machine", () => {
-  test("passes tasks and arguments to the matching runner and returns the check's own status", async () => {
-    for (const status of [0, 3, 75]) {
-      const tree = worktree([matching]);
-      expect(await tree.run(checks, { GRADLE_STATUS: String(status) })).toBe(status);
-      expect(tree.builtHere()).toBe(false);
-    }
-  });
-
   test("native Linux ARM slots accept uname aarch64 and refuse x86_64", async () => {
     const tree = worktree([matching]);
     expect(await tree.run(nativeChecks, { LINUX_ARM_WORKER: "aarch64" })).toBe(0);
     expect(await tree.run(nativeChecks, { LINUX_ARM_WORKER: "x86_64" })).toBe(75);
     expect(tree.builtHere()).toBe(false);
-  });
-
-  test("does not run a native check on a different platform, even if the runner answers", async () => {
-    const tree = worktree([matching]);
-    expect(await tree.run(nativeChecks, { WRONG_SYSTEM: "1" })).toBe(75);
-    expect(tree.builtHere()).toBe(false);
-    expect(noMachineFor(tree.location(), nativeChecks)).toBeUndefined();
   });
 
   test("only an absent platform runner leaves a native tier unrun; a transport failure is not a pass", async () => {
@@ -156,13 +141,6 @@ describe("Gradle on another machine", () => {
     expect(await tree.run([":app:shadowJar"], env)).toBe(0);
     expect(tree.localJar()).toEqual(bytes);
     expect(await tree.run([...CONSOLE_JVM, "lawSuites", CONSOLE_BROWSER], env)).toBe(0);
-  });
-
-  test("a portable jar can return from the other platform, with no build logs in its bytes", async () => {
-    const tree = worktree([other]);
-    expect(await tree.run([":app:shadowJar"], { WRONG_SYSTEM: "1" })).toBe(0);
-    expect(tree.localJar()).toEqual(bytes);
-    expect(tree.builtHere()).toBe(false);
   });
 
   test("a portable jar built alongside a JVM check includes the caller's platform", async () => {

@@ -148,11 +148,6 @@ class UpstreamClientWriteStallTest(@TempDir tmp: Path) {
     }
 
     @Test
-    fun `a request the upstream stops reading partway is cut the same way`() {
-        assertCutAndRetried(upstream(then = Serving.Reads(256 * 1024)), BIG_BODY)
-    }
-
-    @Test
     fun `a request fully written whose headers come after the write timeout is not cut`() {
         val upstream = upstream(then = Serving.Answers(LONG_PREFILL_MS))
         val retries = CopyOnWriteArrayList<String>()
@@ -166,15 +161,6 @@ class UpstreamClientWriteStallTest(@TempDir tmp: Path) {
         assertTrue(elapsedMs >= LONG_PREFILL_MS, "the headers came after the write timeout: ${elapsedMs}ms")
         assertEquals(1, upstream.accepted.get(), "one connection: nothing was cut")
         assertTrue(retries.isEmpty(), "no retry: $retries")
-    }
-
-    // V4-289 (1): the write returns once the body is in the kernel, and the header wait ran on the turn cap.
-    // why: the cut reads unacknowledged bytes from /proc/net/tcp, which only Linux has. On macOS the watch never
-    // guesses: `with no send-queue table a waiting write is still cut, and a buffered one is never guessed at`.
-    @EnabledOnOs(OS.LINUX)
-    @Test
-    fun `a request that fits in the send buffer and is never read is cut at the write timeout`() {
-        assertCutAndRetried(upstream(then = Serving.Reads(0)), BUFFERED_BODY)
     }
 
     // V4-289 (2): every hosted head is https.

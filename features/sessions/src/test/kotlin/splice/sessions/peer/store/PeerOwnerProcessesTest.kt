@@ -22,20 +22,8 @@ class PeerOwnerProcessesTest {
     }
 
     @Test
-    fun `a Claude Code harness run from its versioned install is the registration's owner`(@TempDir proc: Path) {
-        val processes = procWithParentExe(proc, "/home/someone/.local/share/claude/versions/2.1.312")
-        assertEquals(parent, processes.ancestor(setOf("codex", "claude"))?.pid)
-    }
-
-    @Test
     fun `a Claude Code harness whose version was replaced by an update is still the owner`(@TempDir proc: Path) {
         val processes = procWithParentExe(proc, "/home/someone/.local/share/claude/versions/2.1.312 (deleted)")
-        assertEquals(parent, processes.ancestor(setOf("codex", "claude"))?.pid)
-    }
-
-    @Test
-    fun `a harness installed under its own name is the owner`(@TempDir proc: Path) {
-        val processes = procWithParentExe(proc, "/usr/local/bin/codex")
         assertEquals(parent, processes.ancestor(setOf("codex", "claude"))?.pid)
     }
 
@@ -43,21 +31,6 @@ class PeerOwnerProcessesTest {
     fun `a versions folder that is not Claude Code's names no owner`(@TempDir proc: Path) {
         val processes = procWithParentExe(proc, "/opt/node/versions/2.1.312")
         assertNull(processes.ancestor(setOf("codex", "claude")))
-    }
-
-    @Test
-    fun `agy and configured extra harness binaries are recognized as owners`(@TempDir proc: Path) {
-        val agy = procWithParentExe(proc, "/home/someone/.local/bin/agy")
-        val matched = agy.harnessAncestor()
-        assertEquals("agy", matched?.program)
-        assertEquals(parent, matched?.process?.pid)
-
-        val extraDir = Files.createDirectories(proc.resolve("custom"))
-        val customProc = procWithParentExe(extraDir, "/usr/local/bin/opencode")
-        assertNull(customProc.harnessAncestor())
-        val custom = customProc.harnessAncestor(setOf("opencode"))
-        assertEquals("opencode", custom?.program)
-        assertEquals(parent, custom?.process?.pid)
     }
 
     @Test

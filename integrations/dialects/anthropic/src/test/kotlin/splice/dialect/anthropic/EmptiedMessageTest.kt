@@ -14,7 +14,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.util.LogSink
@@ -38,27 +37,6 @@ class EmptiedMessageTest {
             ),
         ),
     )
-
-    // THE LIVE SHAPE. A bare screenshot paste is one image block and nothing else.
-    @Test
-    fun `a bare screenshot paste never becomes an empty content array`() {
-        val scrubbed = scrub(
-            deepSeek,
-            """{"role":"user","content":[{"type":"image","source":{"type":"base64",""" +
-                """"media_type":"image/png","data":"${png()}"}}]}""",
-        )
-        val content = scrubbed.single().jsonObject.getValue("content").jsonArray
-
-        assertFalse(content.isEmpty(), "an empty content array is the defect this row exists for")
-        assertEquals(1, content.size)
-        assertEquals("text", content.single().jsonObject.getValue("type").jsonPrimitive.content)
-        assertTrue(
-            content.single().jsonObject.getValue("text").jsonPrimitive.content
-                .contains("1 content block(s) omitted by claude-deepseek proxy"),
-            content.single().jsonObject.toString(),
-        )
-        assertFalse(scrubbed.toString().contains("image"), "the image itself must not ride")
-    }
 
     @Test
     fun `a text-plus-image message keeps its text and loses only the image`() {

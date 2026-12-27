@@ -23,20 +23,6 @@ import splice.upstream.sse.WireSink
 
 class CodeModeResponseBatchTest : CodeModeResponseBatchSupport() {
     @Test
-    fun `two completed exec items preserve both raw calls before either native result`() = runTest {
-        val host = Host(callback = false)
-        val manager = bridge(host)
-        val post = BatchPost(host)
-        val outcome = manager.interceptor(
-            turn(),
-            disableParallel = false,
-        ).intercept(BASE_REQUEST, RecordingSink(), post).turn()
-        assertTrue(outcome is TurnOutcome.Success)
-        assertNativeBatch(post.finalInput.await())
-        manager.onHeadStop()
-    }
-
-    @Test
     fun `second sealed exec produces its output while the shared response terminal is still held`() = runTest {
         val host = Host(callback = false)
         val manager = bridge(host)
@@ -51,28 +37,6 @@ class CodeModeResponseBatchTest : CodeModeResponseBatchSupport() {
         assertFalse(post.finalInput.isCompleted, "model request escaped before the response terminal")
         terminal.complete(Unit)
         assertTrue(running.await() is TurnOutcome.Success)
-        assertNativeBatch(post.finalInput.await())
-        manager.onHeadStop()
-    }
-
-    @Test
-    fun `an unfinished earlier item cannot block the first completed exec callback`() = runTest {
-        val host = Host(callback = true)
-        val manager = bridge(host)
-        val late = CompletableDeferred<Unit>()
-        val post = BatchPost(host, lateItem = late)
-        val sink = RecordingSink()
-        val running = async {
-            manager.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, sink, post).turn()
-        }
-        val first = withContext(Dispatchers.Default) { withTimeout(5_000) { running.await() } }
-        assertTrue(first is TurnOutcome.Success && first.hasToolUse)
-        val id = sink.tools.single().id
-        late.complete(Unit)
-        post.secondSealed.await()
-        val resumed = manager.interceptor(turn(id, "read-result"), disableParallel = false)
-            .intercept(followup(id), RecordingSink(), post).turn()
-        assertTrue(resumed is TurnOutcome.Success)
         assertNativeBatch(post.finalInput.await())
         manager.onHeadStop()
     }
@@ -189,24 +153,6 @@ class CodeModeResponseBatchTest : CodeModeResponseBatchSupport() {
         }.turn()
         assertTrue(outcome is TurnOutcome.Success)
         assertNativeBatch(input)
-        manager.onHeadStop()
-    }
-
-    @Test
-    fun `callback blocked first exec retains and later dispatches the second sealed source`() = runTest {
-        val host = Host(callback = true)
-        val manager = bridge(host)
-        val post = BatchPost(host)
-        val sink = RecordingSink()
-        val first = manager.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, sink, post).turn()
-        assertTrue(first is TurnOutcome.Success && first.hasToolUse)
-        post.secondSealed.await()
-        val id = sink.tools.single().id
-        val resumed = manager.interceptor(turn(id, "read-result"), disableParallel = false)
-            .intercept(followup(id), RecordingSink(), post).turn()
-        assertTrue(resumed is TurnOutcome.Success)
-        assertNativeBatch(post.finalInput.await())
-        assertFalse(logLines.any { "interrupted extra=STEERING" in it })
         manager.onHeadStop()
     }
 

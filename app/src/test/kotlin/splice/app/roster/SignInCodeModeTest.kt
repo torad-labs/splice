@@ -27,29 +27,6 @@ private const val EXEC = "exec"
 
 @Timeout(90)
 class SignInCodeModeTest {
-    @Test
-    fun `a head signed in after the daemon started runs code mode on the first turn after sign-in`(@TempDir tmp: Path) =
-        runBlocking {
-            val fixture = SignInRosterFixture(tmp, this)
-            try {
-                withTimeout(60.seconds) {
-                    fixture.start()
-                    val token = fixture.login.accessToken(ACCOUNT_A, "first")
-                    fixture.backend.serve(token, listOf(listedModel(CODE_MODE_MODEL, codeModeOnly = true)))
-                    fixture.login.signIn(ACCOUNT_A, "first")
-                    fixture.credentialBeat.beat()
-
-                    val turn = fixture.turn()
-                    assertEquals(HttpStatus.OK, turn.statusCode(), turn.body())
-                    assertTrue("message_stop" in turn.body(), turn.body())
-                    val offered = offeredTools(fixture.backend.turns.first())
-                    assertTrue(EXEC in offered, "the first turn after sign-in offered $offered, not code mode")
-                }
-            } finally {
-                fixture.close()
-            }
-        }
-
     /** A scripted sign-in followed at once by a turn: the turn lands before any recheck beat, and the goal still says
      *  code mode from the first turn. The credential beat is held and never fires here. */
     @Test

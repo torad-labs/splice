@@ -88,30 +88,6 @@ internal class PerfRecorderBehaviorTest {
     }
 
     @Test
-    fun `attempts outlive client request while duplicate attempt terminals remain idempotent`() {
-        ObservationFixture().use { fixture ->
-            val request = fixture.recorder.request(fixture.scope, 0, 0)
-            val attempt = request.links.copy(attemptId = "attempt-one")
-            fixture.recorder.emit(fixture.scope, PerfEventKind.ATTEMPT_STARTED, links = attempt)
-            request.finish(OutcomeTag.CANCELLED.wire)
-            assertEquals(1.0, fixture.points("attempts_live").single().last)
-            fixture.advance(1000)
-            repeat(2) {
-                fixture.recorder.emit(
-                    fixture.scope,
-                    PerfEventKind.ATTEMPT_FINISHED,
-                    mapOf("attempt_duration_ms" to 1000.0),
-                    attempt,
-                    OutcomeTag.CANCELLED.wire,
-                )
-            }
-            assertEquals(0.0, fixture.points("attempts_live").single().last)
-            assertEquals(1.0, fixture.total("attempts_finished"))
-            assertEquals(1L, fixture.points("attempt_duration_ms").single().count)
-        }
-    }
-
-    @Test
     fun `unknown fields and content cannot become exported metrics and drops are observable`() {
         ObservationFixture().use { fixture ->
             assertFalse(

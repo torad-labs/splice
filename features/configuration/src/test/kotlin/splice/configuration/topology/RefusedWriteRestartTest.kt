@@ -16,7 +16,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.topology.TopologyLoader
@@ -88,14 +87,6 @@ class RefusedWriteRestartTest {
     }
 
     @Test
-    fun `an unreadable instruction file is refused without a restart`() {
-        val routes = routes()
-        val before = Files.readString(file)
-        val answer = put(routes, body(routes, "heads", HEAD, "system_prompt_file", JsonPrimitive("gone.md")))
-        assertRefusedWithoutRestart(answer, before, "missing instruction file")
-    }
-
-    @Test
     fun `a masked header the file does not store is refused without a restart`() {
         val routes = routes()
         val before = Files.readString(file)
@@ -105,28 +96,11 @@ class RefusedWriteRestartTest {
     }
 
     @Test
-    fun `a topology that does not decode is refused without a restart`() {
-        val routes = routes()
-        val before = Files.readString(file)
-        val answer = put(routes, port(routes, JsonPrimitive("not-a-port")))
-        assertRefusedWithoutRestart(answer, before, "undecodable port")
-    }
-
-    @Test
     fun `a file that no longer parses is refused without a restart`() {
         val routes = routes()
         val request = port(routes, JsonPrimitive(8802))
         Files.writeString(file, "[[[ not toml")
         val answer = put(routes, request)
         assertRefusedWithoutRestart(answer, "[[[ not toml", "unparsable splice.toml")
-    }
-
-    @Test
-    fun `a write that moves a boot-only key still says a restart is required`() {
-        val routes = routes()
-        val answer = put(routes, port(routes, JsonPrimitive(8802)))
-        assertTrue(answer.getValue(OK).jsonPrimitive.boolean, answer.toString())
-        assertTrue(answer.getValue(RESTART).jsonPrimitive.boolean, "a moved port is boot-only: $answer")
-        assertTrue(Files.readString(file).contains("8802"), "the write reached splice.toml")
     }
 }

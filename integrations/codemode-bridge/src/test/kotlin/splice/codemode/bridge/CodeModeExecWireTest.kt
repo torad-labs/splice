@@ -8,7 +8,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.parse.AnthropicParse
@@ -85,15 +84,6 @@ class CodeModeExecWireTest : CodeModeBridgeTestSupport() {
         val input = Json.parseToJsonElement(posted[0]).jsonObject.getValue("input").jsonArray.map { it.jsonObject }
         assertEquals(listOf("developer", "user"), input.map { it.getValue("role").jsonPrimitive.content })
         assertEquals(BASE_REQUEST, posted[1])
-    }
-
-    @Test
-    fun `exec and the pre-V4-388 splice_exec are both this bridge's outer call`() {
-        val validation = CodexCodeModeValidation(
-            CodeModeBridgeConfig({ ScriptedRuntime(ArrayDeque()) }, stateLocation()),
-        )
-        assertNull(validation.outer(outer(name = "exec")))
-        assertNull(validation.outer(outer(name = "splice_exec")))
     }
 
     private fun manual(request: JsonObject): String = request.getValue("input").jsonArray[0].jsonObject

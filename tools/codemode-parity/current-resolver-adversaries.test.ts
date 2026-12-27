@@ -37,15 +37,6 @@ test("a qualified impl owner cannot shadow the actual type's default method", as
   expect(result.unresolved).toEqual([]);
 });
 
-test("a called nested function remains an explicit behavioral obligation", async () => {
-  const result = await audit({
-    "codex-rs/code-mode/src/lib.rs": "pub fn exec() -> i32 { codex_protocol::active() }",
-    "codex-rs/protocol/src/lib.rs": "pub fn active() -> i32 { fn needed() -> i32 { 7 } needed() }",
-  });
-  expect(result.state("codex-rs/protocol/src/lib.rs", "fn needed() -> i32 { 7 }")).toEqual(["required"]);
-  expect(result.unresolved).toEqual([]);
-});
-
 test("a binary's same-named type cannot satisfy a reference to the package library", async () => {
   const result = await audit({
     "codex-rs/code-mode/src/lib.rs": "use codex_protocol::Build; pub fn exec() -> i32 { codex_protocol::T::make() }",

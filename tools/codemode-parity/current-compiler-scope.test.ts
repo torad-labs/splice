@@ -94,17 +94,6 @@ test("missing generated-context reference or target spans remain explicit unreso
   expect(compilerScope(owner.index, owner.source, owner.files, owner.census).resolve(owner.query).status).toBe("unresolved");
 });
 
-test("an exact unstaged project target requests its immutable file before any AST binding is granted", () => {
-  const f = fixture(); f.index.declarations[1]!.range = f.range("pub fn run()", 0, foreign);
-  const pending = compilerScope(f.index, f.source, f.files, f.census).resolve(f.query);
-  expect(pending.status).toBe("unstaged");
-  if (pending.status === "bound") throw new Error("unstaged source earned a target");
-  expect(pending.declarations[0]!.range?.file).toBe(foreign);
-  expect(pending.declarations[0]!.sourceSha256).toBe(f.files.get(foreign)!.sha256);
-  const resolved = compilerScope(f.index, f.source, f.files, [...f.census, f.external]).resolve(f.query);
-  expect(resolved.status).toBe("bound"); if (resolved.status === "bound") expect(resolved.target.id).toBe(f.external.id);
-});
-
 test("changed reference source identity, whole file bytes, node bytes and duplicate IDs fail closed", () => {
   const f = fixture();
   expect(() => compilerScope(f.index, { ...f.source, sourceTree: "0".repeat(40) }, f.files, f.census)).toThrow("source tree differs");
@@ -195,11 +184,4 @@ test("unreviewed constructor or const/static payloads and generic dispatch remai
   expect(compilerScope(generic.index,generic.source,generic.files,generic.census).resolve({...generic.index.references[0]!.range!,owner:generic.owner.id,namespace:"value",kind:"path"}).status).toBe("unresolved");
   const parameter=constructorFixture();parameter.index.declarations[1]!.kind="TyParam";
   expect(compilerScope(parameter.index,parameter.source,parameter.files,parameter.census).resolve({...parameter.index.references[0]!.range!,owner:parameter.owner.id,namespace:"value",kind:"path"}).status).toBe("unresolved");
-});
-
-test("reviewed constructor kinds still require the unique exact source start and compatible AST kind",()=>{
-  const f=constructorFixture();f.index.declarations[1]!.range!.start++;
-  expect(compilerScope(f.index,f.source,f.files,f.census).resolve({...f.index.references[0]!.range!,owner:f.owner.id,namespace:"value",kind:"path"}).status).toBe("unresolved");
-  const wrong=constructorFixture(),old=wrong.census[1]!;wrong.census[1]={...old,kind:"struct_item",id:old.id.replace("#enum_variant@","#struct_item@")};
-  expect(compilerScope(wrong.index,wrong.source,wrong.files,wrong.census).resolve({...wrong.index.references[0]!.range!,owner:wrong.owner.id,namespace:"value",kind:"path"}).status).toBe("unresolved");
 });

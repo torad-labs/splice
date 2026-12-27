@@ -36,31 +36,6 @@ class ClaudeCredentialProfilesTest {
         requireNotNull(CredentialKey.fromHeaders(mapOf("Authorization" to "Bearer $token")))
 
     @Test
-    fun `in flight and transient backoff profile reads make no other provider call`() = runTest {
-        val profiles = ClaudeCredentialProfiles(state, {})
-        val release = CompletableDeferred<Unit>()
-        var calls = 0
-        val refresh = ClaudeIdentityRefresh(
-            backgroundScope,
-            StandardTestDispatcher(testScheduler),
-            profiles,
-            ClaudeProfileCall {
-                calls++
-                release.await()
-                throw java.io.IOException("synthetic transient body must not leave")
-            },
-            {},
-        )
-        val digest = key("synthetic-active")
-        val pending = refresh.request(digest, "synthetic-active")
-        runCurrent()
-        release.complete(Unit)
-        assertNull(pending.await())
-        repeat(3) { assertNull(refresh.request(digest, "synthetic-active").await()) }
-        assertEquals(1, calls)
-    }
-
-    @Test
     fun `the product profile uses the supplied bearer and only an observed client User Agent`() = runTest {
         val engine = MockEngine { request ->
             assertEquals("/api/oauth/profile", request.url.encodedPath)

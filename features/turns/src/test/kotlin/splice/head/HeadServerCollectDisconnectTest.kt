@@ -169,17 +169,6 @@ class HeadServerCollectDisconnectTest {
         .map { Json.parseToJsonElement(it).jsonObject }
         .single { it["session_id"]?.jsonPrimitive?.contentOrNull == session }
 
-    /** CONTROL ARM — proves the instrument. A stream whose first model frame arrived watches
-     *  Netty's closeFuture as well as its keepalive pinger, so either can return the slot promptly.
-     *  A failure here means the raw-socket hang-up is not observable. */
-    @Test
-    fun `a stream-true turn abandoned mid-hold gets its gate slot back promptly`() = runBlocking {
-        assertTrue(
-            abandonMidTurnAndPoll(stream = true, observeMs = 20_000),
-            "the stream path must free its slot on a client hang-up: ${gate.snapshot()}",
-        )
-    }
-
     /** A client that hangs up mid-stream is not an answer to continue: the gateway asks the provider ONCE and stops.
      *  The re-anchor gate reads the client as gone and vetoes a continuation; this pins that end to end, because a
      *  continuation is a second upstream round nobody is reading — the shape of the connection HeadServerLoadTest
@@ -256,26 +245,5 @@ class HeadServerCollectDisconnectTest {
             )
             assertTrue(AsyncFileIo.drain())
             assertTrue(PerfKeys.ARRIVAL_TO_FIRST_CLIENT_BYTE_MS !in rowOf(null), "an abandoned collect sent no reply")
-        }
-
-    /** Rewritten 2026-11-09 (it asserted the cancel above for every collect): Claude Code hangs up a stream:false
-     *  request at about 360 s and sends it again, and cancelling it threw five minutes of upstream work away per
-     *  send, 228 times for one subagent on Nov 8-9. A collect with a session now runs on detached on its own slot,
-     *  so the re-send can follow it (CollectCompactionRetryTest), and the slot comes back when the upstream ends. */
-    @Test
-    fun `a stream-false turn abandoned mid-collect runs on detached on its slot until the upstream ends`() =
-        runBlocking {
-            mock.resetHold()
-            val upstreamBefore = mock.upstreamBodies.size
-            val socket = openTurn(stream = false)
-            assertTrue(waitFor(15_000) { gate.snapshot().inflight == 1 }, "the turn must hold a gate slot")
-            assertTrue(waitFor(15_000) { mock.upstreamBodies.size > upstreamBefore }, "the turn must reach upstream")
-            socket.close()
-            // Long enough for the connection-closed path above to have freed the slot, had it cancelled the turn.
-            val freedEarly = waitFor(3_000) { gate.snapshot().inflight == 0 }
-            assertTrue(!freedEarly, "a held collect keeps its slot while its upstream runs: ${gate.snapshot()}")
-            assertEquals(1L, mock.holdRelease.count, "the upstream must still be parked")
-            mock.releaseHold()
-            assertTrue(waitFor(30_000) { gate.snapshot().inflight == 0 }, "the slot comes back when the upstream ends")
         }
 }

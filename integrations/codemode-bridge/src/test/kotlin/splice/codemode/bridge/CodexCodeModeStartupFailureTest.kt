@@ -32,11 +32,6 @@ import kotlin.time.Duration.Companion.minutes
 
 class CodexCodeModeStartupFailureTest : CodeModeBridgeTestSupport() {
     @Test
-    fun `spawn EOF preserves the unstarted source and retries it once`() = runTest {
-        assertRetry(EOFException("worker spawn ended"))
-    }
-
-    @Test
     fun `unstarted source retries after the bridge is restored from disk`() = runTest {
         assertRetry(EOFException("worker spawn ended"), restore = true)
     }

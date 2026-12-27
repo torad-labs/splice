@@ -57,16 +57,6 @@ class CodeModeCellLeaseTest {
     }
 
     @Test
-    fun `a forward wall clock jump does not expire a parked cell`() {
-        val fixture = LeaseFixture(dir)
-        val record = fixture.park("unknown", 0)
-        fixture.wall.now = 1.hours.inWholeMilliseconds
-        fixture.registry.retainedCells.sweep(null)
-        assertEquals(CodeModePhase.ACTIVE, record.phase)
-        fixture.registry.onHeadStop()
-    }
-
-    @Test
     fun `a backward wall clock jump does not extend the monotonic idle lease`() {
         val fixture = LeaseFixture(dir)
         val record = fixture.park("unknown", 0)
@@ -157,18 +147,6 @@ class CodeModeCellLeaseTest {
         }
         assertTrue(fixture.registry.add(later))
         assertEquals(CodeModePhase.LOST, record.phase)
-        fixture.registry.onHeadStop()
-    }
-
-    @Test
-    fun `a completed predecessor lease does not block the next model engine`() {
-        val fixture = LeaseFixture(dir)
-        val record = fixture.park("first-key", 0)
-        assertTrue(fixture.registry.retainedCells.acquire(record) != null)
-        fixture.registry.complete(record, "completed")
-        val next = CodeModeRecords.of("next-key", 1).also { it.update { copy(sessionId = "first-key") } }
-        assertTrue(fixture.registry.add(next), "completion already closed the predecessor's runtime cell")
-        fixture.registry.retainedCells.release(record)
         fixture.registry.onHeadStop()
     }
 

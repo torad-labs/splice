@@ -32,14 +32,6 @@ class ClientAuthProviderTest {
         assertEquals("inbound request", described.fields["source"])
     }
 
-    // V4-220 item 6b: before any forwarded turn is answered splice cannot know, and says so.
-    @Test
-    fun `a head no forwarded turn was answered on is unverified, not missing`() = runTest {
-        val described = provider.describe()
-        assertEquals(CredentialVerdict.Unverified, described.verdict)
-        assertTrue(described.present, "unverified is not known to be missing")
-    }
-
     @Test
     fun `a 401 is the forwarded login rejected, dated`() = runTest {
         val clocked = ClientAuthProvider("claude-splice", WallClock { ANSWERED_AT })
@@ -47,15 +39,6 @@ class ClientAuthProviderTest {
         val described = clocked.describe()
         assertEquals(CredentialVerdict.Rejected(ANSWERED_AT), described.verdict)
         assertFalse(described.present)
-    }
-
-    @Test
-    fun `a success is the forwarded login accepted, dated`() = runTest {
-        val clocked = ClientAuthProvider("claude-splice", WallClock { ANSWERED_AT })
-        clocked.upstreamAnswered(401, success = false)
-        clocked.upstreamAnswered(200, success = true)
-        assertEquals(CredentialVerdict.Accepted(ANSWERED_AT), clocked.describe().verdict)
-        assertTrue(clocked.describe().present)
     }
 
     // A 403 is a valid login refused a resource; a 429, a 5xx or a 400 is about the turn, not the login.

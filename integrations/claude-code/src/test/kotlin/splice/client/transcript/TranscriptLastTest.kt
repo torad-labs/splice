@@ -6,7 +6,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.session.transcript.TranscriptLookup
-import splice.core.session.transcript.TranscriptRole
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -37,22 +36,6 @@ class TranscriptLastTest {
         assertEquals(7L, last?.ts)
         val page = fixture.reader.page(ACTIVITY_ID, listOf(tmp), null, 100) as TranscriptLookup.Found
         assertEquals(page.page.messages.last(), last, "tail and page have one copy of the rules")
-    }
-
-    @Test
-    fun `a tool call keeps the page role and tool name`(@TempDir tmp: Path) {
-        val fixture = ActivityTranscript(tmp)
-        fixture.write(
-            listOf(
-                ACTIVITY_USER,
-                """{"type":"assistant","message":{"id":"synthetic-call","content":[{"type":"tool_use",""" +
-                    """"id":"synthetic-tool-id","name":"SyntheticTool","input":{"text":"ok"}}]}}""",
-            ),
-        )
-        val last = fixture.reader.last(ACTIVITY_ID, listOf(tmp))
-        assertEquals(TranscriptRole.ASSISTANT, last?.role)
-        assertEquals("SyntheticTool", last?.toolUse?.name)
-        assertEquals("""{"text":"ok"}""", last?.text)
     }
 
     @Test

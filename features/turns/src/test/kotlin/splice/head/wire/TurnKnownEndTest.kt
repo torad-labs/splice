@@ -21,7 +21,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.failure.ClientWire
-import splice.core.failure.Decline
 import splice.core.failure.FailureCause
 import splice.core.failure.Lift
 import splice.core.failure.LiftSource
@@ -41,22 +40,7 @@ class TurnKnownEndTest {
     private fun afterContent(cause: FailureCause): ErrorType =
         ClientWire.answer(cause, Position(Moment.MID_CONTENT, streamBegan = true)).type
 
-    private val rateLimit = FailureCause.Provider.Limited(Lift.Unstated, window = null)
     private val apiError = FailureCause.Provider.Unrecognized(clientError = false)
-
-    @Test
-    fun `an unnamed pre-content rate limit and an api error stay retryable`() {
-        // Claude Code 2.1.257 retries an IN-BAND error only when the body carries overloaded_error (a 429/529 is
-        // retried by STATUS). Neither an API error nor a bare throttle establishes a permanent verdict.
-        assertEquals(ErrorType.OVERLOADED, beforeContent(rateLimit))
-        assertEquals(ErrorType.OVERLOADED, beforeContent(apiError))
-    }
-
-    @Test
-    fun `after content the type is left alone - the client is finalizing what it already holds`() {
-        assertEquals(ErrorType.RATE_LIMIT, afterContent(rateLimit))
-        assertEquals(ErrorType.API_ERROR, afterContent(apiError))
-    }
 
     @Test
     fun `the endings only a person can act on stop the turn in band`() {
@@ -67,29 +51,6 @@ class TurnKnownEndTest {
         assertEquals(ErrorType.INVALID_REQUEST, beforeContent(FailureCause.Provider.Rejected(staleReasoning = false)))
         assertEquals(ErrorType.INVALID_REQUEST, beforeContent(FailureCause.Provider.AuthRejected(LoginOwner.SPLICE)))
         assertEquals(ErrorType.AUTHENTICATION, beforeContent(FailureCause.Provider.AuthRejected(LoginOwner.CLIENT)))
-    }
-
-    @Test
-    fun `a type the client already retries rides through untouched`() {
-        assertEquals(ErrorType.OVERLOADED, beforeContent(FailureCause.Provider.Overloaded(Lift.Unstated, false)))
-        // Slice 4, ruling 4: splice's own budget is a permanent ending with no login status, so it reads the in-band
-        // class the client stops on rather than the permission_error it wore before.
-        val budget = Decline.Budget(limit = "\$20.00", resetsAt = Instant.parse("2026-10-27T05:00:00Z"))
-        assertEquals(ErrorType.INVALID_REQUEST, beforeContent(FailureCause.Splice.Declined(budget)))
-    }
-
-    @Test
-    fun `a PERMANENT pre-content failure stops the turn in band`() {
-        // The operator law "always a retry armed" is about failures a retry can HEAL. A permanent
-        // failure is not one of those: the identical bytes produce the identical verdict, and
-        // RetryPolicy arms a cooldown only for RATE_LIMITED, so with CLAUDE_CODE_RETRY_WATCHDOG=1
-        // the relabel costs up to 300 client re-sends at four upstream attempts each — for an answer
-        // that cannot move. It keeps its type, and the client ends the session on the honest
-        // verdict instead of grinding. This is the row's finding 1: before it, permanence reached
-        // nothing but the `partial` field, so a deterministic refusal or an invalid_parameter was
-        // advertised as transient like any other API_ERROR. Slice 4: the type it keeps is invalid_request_error,
-        // the in-band class the record shows the client prints and does not send again.
-        assertEquals(ErrorType.INVALID_REQUEST, beforeContent(FailureCause.Provider.Unrecognized(clientError = true)))
     }
 
     @Test

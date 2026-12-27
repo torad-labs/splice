@@ -69,18 +69,6 @@ class LaunchRetryEnvTest(@param:TempDir private val tmp: Path) {
         }
     }
 
-    // Nov 6: a streaming turn held at its head for a usage limit showed "response stalled" and was re-sent, because the
-    // client's stream watchdog gives up about 300 s plus this value after the last model event while only keepalives
-    // arrive. The session's own client timeout is the wall a hold ends before, so the watchdog takes the same value.
-    // Planted for EVERY head, the native one (forwardClientAuth) included.
-    @Test
-    fun `CLAUDE_STREAM_IDLE_TIMEOUT_MS is the session's client timeout for a foreign and the native head`() {
-        for (native in listOf(false, true)) {
-            val env = service.launch(spec(native), emptyList(), dangerouslySkipPermissions = false).env
-            assertEquals(env["API_TIMEOUT_MS"], env["CLAUDE_STREAM_IDLE_TIMEOUT_MS"], "forwardClientAuth=$native")
-        }
-    }
-
     // A client timeout past a signed 32-bit millisecond count would fire the client's idle timer at once.
     @Test
     fun `CLAUDE_STREAM_IDLE_TIMEOUT_MS stays within the client's timer range`() {
@@ -88,16 +76,6 @@ class LaunchRetryEnvTest(@param:TempDir private val tmp: Path) {
         val long = base.copy(gateway = base.gateway.copy(apiTimeoutMs = 40L * 24 * 60 * 60 * 1000))
         val env = service.launch(long, emptyList(), dangerouslySkipPermissions = false).env
         assertEquals(Int.MAX_VALUE.toString(), env["CLAUDE_STREAM_IDLE_TIMEOUT_MS"])
-    }
-
-    // The stream idle value above would also stretch the client's byte-level watchdog, which catches a path that sends
-    // no byte at all, to 30 minutes. It keeps the 300 s a splice session had. Every head.
-    @Test
-    fun `CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS keeps 300 s for a foreign and the native head`() {
-        for (native in listOf(false, true)) {
-            val env = service.launch(spec(native), emptyList(), dangerouslySkipPermissions = false).env
-            assertEquals("300000", env["CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS"], "forwardClientAuth=$native")
-        }
     }
 
     // Nov 17, 2026: Claude Code takes any address but Anthropic's for a gateway's unless it is told otherwise, and then

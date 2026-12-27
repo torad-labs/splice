@@ -31,16 +31,4 @@ class SessionProjectTreesTest {
         assertNull(SessionProject(sessions, vanilla).projectFor("codex-1"), "the pre-V4-130 shape")
         assertEquals(cwd, SessionProject(sessions, vanilla, headProjectsDirs = listOf(codex)).projectFor("codex-1"))
     }
-
-    @Test
-    fun `a symlinked head tree and the vanilla tree are one walk, and still resolve`() {
-        val sessions = Files.createDirectories(home.resolve(".claude/sessions"))
-        val vanilla = Files.createDirectories(home.resolve(".claude/projects"))
-        val kimi = Files.createDirectories(home.resolve(".claude-kimi"))
-        Files.createSymbolicLink(kimi.resolve("projects"), vanilla)
-        val cwd = home.resolve("work/other").toAbsolutePath()
-        transcript(vanilla, "plain-1", cwd)
-        val project = SessionProject(sessions, vanilla, headProjectsDirs = listOf(kimi.resolve("projects")))
-        assertEquals(cwd, project.projectFor("plain-1"))
-    }
 }

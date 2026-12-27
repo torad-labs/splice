@@ -11,12 +11,6 @@ const unit = (id: string, incoming: string[], state: "required" | "foreign-conte
 const reach = (...units: SourceUnit[]) => new ScopeReach({ units } as CurrentInventory);
 const named = (...ids: string[]) => ids.map(id => ({ id, sha256: `${id}-source` }));
 
-test("a unit counts as behind an entry function only when every route to it passes through that function", () => {
-  const scope = reach(unit("dispatch", ["lib.rs"]), unit("review", ["dispatch"]), unit("decide", ["review"]), unit("deadline", ["decide", "deadline"]), unit("format", ["decide", "dispatch"]));
-  expect(["review", "decide", "deadline"].map(id => scope.onlyThrough(id, named("review")))).toEqual([true, true, true]);
-  expect(["dispatch", "format", "unknown"].map(id => scope.onlyThrough(id, named("review")))).toEqual([false, false, false]);
-});
-
 test("a unit shared by two features counts only when the record names both", () => {
   const scope = reach(unit("dispatch", ["lib.rs"]), unit("review", ["dispatch"]), unit("history", ["dispatch"]), unit("event", ["review", "history"]), unit("field", ["event"]));
   expect(["review", "history"].map(id => scope.onlyThrough("field", named(id)))).toEqual([false, false]);

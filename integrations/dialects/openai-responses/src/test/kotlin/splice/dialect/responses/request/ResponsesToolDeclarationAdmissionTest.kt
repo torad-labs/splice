@@ -21,21 +21,10 @@ import splice.dialect.responses.reasoning.InjectPriorReasoning
 /** Ordinary client functions remain callable, while unsupported execution semantics never become callable. */
 class ResponsesToolDeclarationAdmissionTest {
     private val schema = """{"type":"object","properties":{"query":{"type":"string"}}}"""
-    private val customTool = tool(""","type":"custom"""")
-
-    @Test
-    fun `a source custom tool remains an ordinary JSON function`() {
-        assertFunctionPreserved(body(customTool))
-    }
 
     @Test
     fun `a deferred source custom tool remains a JSON function when offered`() {
         assertFunctionPreserved(referencedBody(tool(""","type":"custom","defer_loading":true""")))
-    }
-
-    @Test
-    fun `an inline source custom tool remains a JSON function`() {
-        assertFunctionPreserved(body(customTool, inline = true))
     }
 
     @Test

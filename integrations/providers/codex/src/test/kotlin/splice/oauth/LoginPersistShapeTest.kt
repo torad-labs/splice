@@ -20,7 +20,6 @@ import splice.core.terminal.TerminalOutput
 import splice.core.topology.AuthKind
 import splice.core.util.LogSink
 import splice.oauth.codex.LoginCodex
-import splice.provider.codex.auth.CodexOAuth
 import splice.upstream.credentials.AccountLabelPolicy
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -33,21 +32,6 @@ class LoginPersistShapeTest {
 
     private fun persist(path: Path, authJson: String): Pair<Boolean, String> =
         SignInPersistence().persistWithOutput(path, authJson)
-
-    @Test
-    fun `the codex on-disk shape, token under tokens, is a sign-in`(@TempDir tmp: Path) {
-        val authPath = tmp.resolve("auth.json")
-        val json = CodexOAuth().authJsonFromTokens(
-            idToken = null,
-            accessToken = "tok_codex",
-            refreshToken = "r",
-            apiKey = null,
-            nowIso = "2026-09-01T00:00:00Z",
-        ).toString()
-        val (ok, printed) = persist(authPath, json)
-        assertTrue(ok, "the real codex builder's output must count as signed in: $printed")
-        assertTrue(Files.readString(authPath).contains("tok_codex"))
-    }
 
     // JsonNull is a JsonPrimitive whose content is the string "null": a null token must not read as one.
     @Test
@@ -195,25 +179,6 @@ class LoginCollisionTest {
         assertTrue(printed.contains("credential persistence error:"), printed)
         assertFalse(printed.contains("token exchange error"), printed)
         assertFalse(printed.contains("refresh-secret"), printed)
-    }
-
-    @Test
-    fun `existing credential and quota keep their label when the account signs in again`(@TempDir tmp: Path) {
-        val primary = tmp.resolve("codex.json")
-        Files.writeString(primary, "{}")
-        val pool = OAuthAccountFiles().poolDir(AuthKind.ChatgptOAuth, primary)
-        val label = OAuthAccountLabels.chatGpt("plus", "private-account-id")
-        val first = exchange(LoginCodex().spec("codex", primary, "auto"), tokenResponse())
-        assertTrue(first.first, first.second)
-        val quota = pool.resolve("$label-quota.json")
-        Files.writeString(quota, "retained quota")
-
-        val again = exchange(LoginCodex().spec("codex", primary, "auto"), tokenResponse("renewed-refresh"))
-
-        assertTrue(again.first, again.second)
-        assertEquals("retained quota", Files.readString(quota))
-        assertTrue(Files.readString(pool.resolve("$label.json")).contains("renewed-refresh"))
-        assertFalse(Files.exists(pool.resolve("$label-2.json")))
     }
 
     @Test

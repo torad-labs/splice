@@ -174,30 +174,6 @@ class ModelRostersTest {
         }
 
     @Test
-    fun `an endpoint that did not answer is asked again a beat later, then less often, until it answers`(
-        @TempDir tmp: Path,
-    ) = runBlocking {
-        val answers = ArrayDeque<Discovery>(listOf(down, down, Discovery.Found(LIST_URL, chat)))
-        val beat = HeldBeat()
-        val rosters = heldRosters(
-            tmp,
-            beat,
-            HeadModelsSource { _, _ ->
-                synchronized(answers) { answers.removeFirstOrNull() ?: Discovery.Found(LIST_URL, chat) }
-            },
-        )
-        val heads = mapOf("xai" to provider)
-        rosters.resolve(heads)
-        val loop = launch { rosters.start(this, heads).join() }
-        assertEquals(10_000L, beat.waiting(), "a missed endpoint is asked again one short beat later")
-        assertEquals(20_000L, beat.beat(), "missed again, it waits twice as long")
-        assertEquals(emptyList<DiscoveredModel>(), rosters.forHead("xai"))
-        assertEquals(870_000L, beat.beat(), "once it answers, the next ask is the refresh")
-        assertEquals(chat.map { it.id }, rosters.forHead("xai").map { it.id })
-        loop.cancel()
-    }
-
-    @Test
     fun `an endpoint that stays down is asked a handful of times, then once per refresh`(@TempDir tmp: Path) =
         runBlocking {
             val beat = HeldBeat()

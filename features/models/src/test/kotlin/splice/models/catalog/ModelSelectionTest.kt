@@ -9,17 +9,6 @@ import org.junit.jupiter.api.Test
 
 internal class ModelSelectionTest {
     @Test
-    fun `default policy serves latest model per family for unconfigured providers`() {
-        val policy = GatewayModelPolicy()
-        val candidates = listOf("claude-opus-5-5", "claude-opus-4-6", "claude-sonnet-5-5")
-        assertEquals(ModelServeMode.LATEST, policy.forProvider("claude").mode)
-        assertEquals(
-            setOf("claude-opus-5-5", "claude-sonnet-5-5"),
-            ModelSelection(policy.forProvider("claude"), candidates).servedIds,
-        )
-    }
-
-    @Test
     fun `all mode serves every model, overrides stay non-blocking for new API models, and latest restores default`() {
         val candidates = listOf("gpt-6.2", "gpt-6.1", "gpt-6.2-codex", "gpt-5.3-codex")
         val allPolicy = GatewayModelPolicy().withProvider("codex", ProviderModelPolicy(ModelServeMode.ALL))

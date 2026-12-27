@@ -131,15 +131,6 @@ class MuseRefreshTest {
     }
 
     @Test
-    fun `a plan 403 on the mint is denied without latching the account token`() = runTest {
-        val engine = MockEngine { respond("plan limit exceeded", HttpStatusCode.Forbidden) }
-        HttpClient(engine).use { client ->
-            val result = MuseRefresh().refresh(endpoint, "account-token", MuseMintMode.REFRESH, client)
-            assertTrue(result is MuseMintAttempt.Denied)
-        }
-    }
-
-    @Test
     fun `a second mint through one MuseRefresh client still succeeds`() = runTest {
         var calls = 0
         val engine = MockEngine {

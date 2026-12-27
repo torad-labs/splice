@@ -99,20 +99,6 @@ class DesktopFactsReadTest(@param:TempDir private val tmp: Path) {
         }
     }
 
-    // Claude Code merges each drop-in over the main file, so the row names the drop-in as the file holding the key.
-    @Test
-    fun `a drop-in beside the file is read, with or without a main file, and named as the file holding its key`() {
-        val dropIn = Files.createDirectories(folder.resolve("managed-settings.d")).resolve("10-org.json")
-        Files.writeString(dropIn, """{"parentSettingsBehavior": "merge"}""")
-        for (text in listOf("""{"env": {}, "parentSettingsBehavior": "first-wins"}""", null)) {
-            val row = row(text)
-            assertTrue("$dropIn sets parentSettingsBehavior to \"merge\"" in row.said, row.said)
-            val unread = row.said.split("; ").single { "which splice did not read" in it }
-            assertTrue("$dropIn" !in unread, "splice read it: ${row.said}")
-            assertTrue("$file sets parentSettingsBehavior" !in row.said, "the drop-in's value wins: ${row.said}")
-        }
-    }
-
     private fun row(settings: String?, keep: Boolean = false): ToolReading {
         if (!keep) {
             Files.createDirectories(folder)

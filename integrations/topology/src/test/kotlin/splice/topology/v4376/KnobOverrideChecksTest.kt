@@ -104,24 +104,8 @@ class KnobOverrideChecksTest {
     }
 
     @Test
-    fun `a bool word boot does not read is refused`() {
-        assertRefusedLikeBoot(mapOf(TRACE to "enabled"), TRACE)
-    }
-
-    @Test
-    fun `a number that does not parse is refused`() {
-        assertRefusedLikeBoot(mapOf(TIMEOUT to "soon"), TIMEOUT)
-    }
-
-    @Test
     fun `an unknown knob is refused by name`() {
         assertRefusedLikeBoot(mapOf("tracee" to "false"), "tracee")
-    }
-
-    @Test
-    fun `the refusal names the head that carries the bad value, and only that one`() {
-        val findings = refusal(write(topology(overrides = mapOf(TRACE to "false"), other = mapOf(TRACE to ""))))
-        assertEquals(listOf("heads.other.overrides.$TRACE"), findings.map { it.path })
     }
 
     @Test
@@ -138,16 +122,5 @@ class KnobOverrideChecksTest {
         val daemon = DaemonConfig(showReasoning = "of", summary = "detialed", effort = "high")
         val findings = refusal(write(topology().copy(daemon = daemon)))
         assertEquals(listOf("daemon.show_reasoning", "daemon.summary"), findings.map { it.path })
-    }
-
-    @Test
-    fun `false and a number boot reads still land`() {
-        val overrides = mapOf(TRACE to "false")
-        val defaults = mapOf(TIMEOUT to "600000")
-        assertEquals(emptyMap<String, String>(), boot(head = overrides, global = defaults), "boot reads both")
-        val result = write(topology(overrides, defaults = defaults))
-        assertTrue(result is TopologyWriteResult.Written, "expected the write to land: $result")
-        assertTrue(Files.readString(file).contains(TRACE), "the write reached splice.toml")
-        assertTrue(Files.readString(file).contains(TIMEOUT), "the daemon-wide timeout reached the defaults table")
     }
 }

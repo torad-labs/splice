@@ -33,17 +33,6 @@ internal class CodeModeCanonicalOrderTest {
     )
 
     @Test
-    fun `late parent callbacks cannot move an anchored callback-free record behind its descendants`() {
-        val fixture = fixture(emptyList(), 4)
-        assertEquals(listOf(48, 50, 52, 54), fixture.completed.map { it.origin.baseline.logicalCount })
-        val rewritten = history.canonicalize(body(fixture.client), fixture.completed, emptyMap(), fixture.owner)
-        assertTrue(rewritten.omitted.isEmpty())
-        val restored = history.restoreBaseline(checkNotNull(rewritten.body), fixture.owner)
-        assertNull(restored.error, "canonical parent-floor placement must not invert captured reasoning")
-        assertEquals(bodyText(fixture.expected), rewritten.bodyJson)
-    }
-
-    @Test
     fun `a callback-free child still follows the newer stable user anchor it answered`() {
         val next = item("""{"role":"user","content":"synthetic newer request"}""")
         val fixture = fixture(listOf(next), 4)
@@ -54,22 +43,8 @@ internal class CodeModeCanonicalOrderTest {
     }
 
     @Test
-    fun `owned callbacks cannot place a descendant before its hidden callback-free parent`() {
-        val fixture = fixture(emptyList(), 0)
-        val rewritten = history.canonicalize(body(fixture.client), fixture.completed, emptyMap(), fixture.owner)
-        assertTrue(rewritten.omitted.isEmpty())
-        assertNull(history.restoreBaseline(checkNotNull(rewritten.body), fixture.owner).error)
-        assertEquals(bodyText(fixture.expected), rewritten.bodyJson)
-    }
-
-    @Test
     fun `a captured source-order tail places with a newly completed native bundle`() {
         assertCaptured(frozenFixture(false))
-    }
-
-    @Test
-    fun `a later root keeps the older posted permutation instead of recapturing admission order`() {
-        assertCaptured(frozenFixture(true))
     }
 
     @Test

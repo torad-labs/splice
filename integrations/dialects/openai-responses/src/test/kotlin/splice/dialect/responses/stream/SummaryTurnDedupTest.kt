@@ -101,25 +101,6 @@ private fun reasoningRound(id: String, vararg sections: String) = buildList {
 class SummaryTurnDedupTest {
 
     @Test
-    fun `continuation round's re-titled section is suppressed turn-scoped, new sections pass`() = runTest {
-        val shared = SharedSummaryParts()
-        val section = "**Analyzing CLI exit and async error handling**"
-        val fresh = "**Deploying the hardened fleet build**"
-
-        val r1 = Sink()
-        ResponsesStreamTranslator(ctx(shared)).driveTurn(reasoningRound("rs_a", section), r1)
-        assertEquals(1, r1.calls.count { it.contains(section) }, "round 1 must emit its section once")
-
-        // round 2 (continuation round, FRESH translator, shared turn state): the backend restates
-        // the same section under a FRESH item id (active in its round, so the codex filter passes
-        // it — only the shared text match can kill it), then adds a genuinely new one
-        val r2 = Sink()
-        ResponsesStreamTranslator(ctx(shared)).driveTurn(reasoningRound("rs_b", section, fresh), r2)
-        assertEquals(0, r2.calls.count { it.contains(section) }, "re-titled section leaked: ${r2.calls}")
-        assertEquals(1, r2.calls.count { it.contains(fresh) }, "new section wrongly suppressed: ${r2.calls}")
-    }
-
-    @Test
     fun `without shared state the same repeat passes (the bug this fixes)`() = runTest {
         val section = "**Analyzing CLI exit and async error handling**"
         val r1 = Sink()

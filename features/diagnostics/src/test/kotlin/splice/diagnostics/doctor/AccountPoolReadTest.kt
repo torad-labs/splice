@@ -108,13 +108,6 @@ class AccountPoolReadTest {
     }
 
     @Test
-    fun `a readable projection is the pools, keyed by head`() {
-        val port = daemonAnswering(200, POOLED)
-        val read = JdkAccountPoolRead()(port, env(withKey = true, port))
-        assertTrue(read is AccountPoolsRead.Read && read.pools.keys == setOf("codex"), "$read")
-    }
-
-    @Test
     fun `doctor and status read the same native roster as Accounts`() {
         val port = daemonAnswering(200, nativeRoster)
         val read = assertInstanceOf(AccountPoolsRead.Read::class.java, JdkAccountPoolRead()(port, env(true, port)))

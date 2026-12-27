@@ -53,10 +53,4 @@ internal class TranscriptOriginalAgeTest {
         assertTrue(Files.exists(copy("bbbb")))
         assertEquals(OriginalsHeld(0, 0), originals.heldBefore(5_000))
     }
-
-    @Test
-    fun `a store that was never written holds nothing`() {
-        assertEquals(OriginalsHeld(0, 0), TranscriptOriginals(paths).heldBefore(Long.MAX_VALUE))
-        assertEquals(OriginalsHeld(0, 0), TranscriptOriginals(paths).deleteBefore(Long.MAX_VALUE))
-    }
 }

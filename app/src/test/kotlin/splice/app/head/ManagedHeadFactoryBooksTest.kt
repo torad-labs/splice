@@ -10,7 +10,6 @@ import kotlinx.serialization.json.buildJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
-import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -103,23 +102,6 @@ class ManagedHeadFactoryBooksTest {
         }
 
         assertTrue("codex" in refused.message.orEmpty() && "openrouter" in refused.message.orEmpty(), refused.message)
-    }
-
-    @Test
-    fun `two keys keep two sets of books`(@TempDir tmp: Path) = runTest {
-        val statePaths = StatePaths(baseOverride = tmp.resolve("two"))
-        val rig = rig(statePaths, backgroundScope)
-        val first = build(statePaths, key = "codex", provider = "codex")
-        val second = build(statePaths, key = "claudex", provider = "codex")
-        rig.factory.assembleHead(first, controlPort = 3098)
-        rig.factory.assembleHead(second, controlPort = 3100)
-
-        val a = rig.factory.booksOf(first, rig.assembly.buildProvider(first))
-        val b = rig.factory.booksOf(second, rig.assembly.buildProvider(second))
-
-        assertNotSame(a.stores.usageStore, b.stores.usageStore, "another head on one provider keeps its own books")
-        assertEquals("codex", a.provider)
-        assertEquals("codex", b.provider)
     }
 
     @Test

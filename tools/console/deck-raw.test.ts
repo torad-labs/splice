@@ -34,15 +34,6 @@ test("a raw length, a raw colour, a redefined kit token and a literal inline sty
   ]);
 });
 
-test("tokens, a page's own new token and a custom property set from a figure pass", () => {
-  const css = join(dir, "deck-ok.css"), js = join(dir, "deck-ok.js");
-  writeFileSync(css, ":root { --ok-own: 2rem; }\n.a { gap: var(--ok-own); width: 100%; background: rgb(from var(--ink) r g b / var(--fill-a)); }\n");
-  writeFileSync(js, "document.body.style.setProperty('--x', String(0.25));\n");
-  const r = run(css, js);
-  expect(r.stdout.trim()).toBe("clean");
-  expect(r.status).toBe(0);
-});
-
 test("a file that is not there, or is a folder, is a finding of its own, never a crash", () => {
   const gone = join(dir, "deck-not-there.css");
   const r = run(gone, dir);

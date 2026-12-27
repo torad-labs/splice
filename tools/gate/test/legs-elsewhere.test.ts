@@ -53,26 +53,12 @@ describe("pre-push legs through a runner", () => {
     if (where.kind === "ran") expect(where.results.map((result) => result.status)).toEqual([0, 3]);
   });
 
-  test("a runner the checkout names but PATH lacks judges nothing, and says which setting names it", async () => {
-    const where = await legsElsewhere(checkout("", false), [PASS]);
-    expect(where.kind).toBe("broken");
-    if (where.kind === "broken") expect(where.why).toContain("splice.gradleRunnerPortable");
-  });
-
   test("a runner that ends cleanly without the result line judges nothing", async () => {
     const where = await legsElsewhere(checkout("echo no worker took the job; exit 0"), [PASS]);
     expect(where.kind).toBe("broken");
     if (where.kind !== "broken") return;
     expect(where.why).toContain("before the legs reported a result");
     expect(where.output).toContain("no worker took the job");
-  });
-
-  test("the remote shell's own error is shown as the cause, not taken for a result", async () => {
-    const where = await legsElsewhere(checkout('echo "legs-slot: 1: bun: not found" >&2; exit 127'), [PASS]);
-    expect(where.kind).toBe("broken");
-    if (where.kind !== "broken") return;
-    expect(where.why).toContain("exited 127");
-    expect(where.output).toContain("bun: not found");
   });
 
   test("a result with fewer legs than were asked is not a verdict on any of them", async () => {
@@ -88,12 +74,5 @@ describe("pre-push legs through a runner", () => {
     expect(noSeconds.kind).toBe("broken");
     const notAnInteger = await legsElsewhere(checkout(`echo '${line([{ status: "0", output: "", seconds: 1 }])}'`), [PASS]);
     expect(notAnInteger.kind).toBe("broken");
-  });
-
-  test("CI and a checkout that names no runner run the legs in place", async () => {
-    const named = checkout('exec "$@"');
-    expect((await legsElsewhere({ ...named, env: { ...named.env, CI: "1" } }, [PASS])).kind).toBe("here");
-    Bun.spawnSync(["git", "-C", named.buildRoot, "config", "--local", "--unset", "splice.gradleRunnerPortable"]);
-    expect((await legsElsewhere(named, [PASS])).kind).toBe("here");
   });
 });

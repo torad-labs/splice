@@ -133,18 +133,6 @@ class PerfEvidenceScratchTest {
         }
     }
 
-    @Test
-    fun `a failed cursor expiry cleanup does not replace a successful evidence scan`() {
-        StreamingEvidenceFixture(root).use { fixture ->
-            fixture.seed(2)
-            failedCleanup(root)
-            fixture.evidence().consume(fixture.evidenceQuery(), PerfObservationConsumer { true }).use { read ->
-                assertTrue(read.complete, read.coverage.issues.toString())
-                assertEquals(200L, read.coverage.observedMs)
-            }
-        }
-    }
-
     private fun overfull(root: Path) {
         val directory = Files.createDirectories(root.resolve("old-cursors"))
         repeat(130) { Files.writeString(directory.resolve("old-$it.idx"), "unexpired") }

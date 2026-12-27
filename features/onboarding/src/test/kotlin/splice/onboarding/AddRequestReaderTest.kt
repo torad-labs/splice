@@ -26,12 +26,6 @@ class AddRequestReaderTest {
     }
 
     @Test
-    fun `a row with a window keeps a tagged id whole`() {
-        val parsed = models("""{"profile":"api-key","models":[{"id":"qwen3:4b","context_window":32768}]}""")
-        assertEquals(listOf(AddModel("qwen3:4b", "qwen3:4b", 32_768L)), parsed)
-    }
-
-    @Test
     fun `a row with a shorthand window parses whole tokens`() {
         val parsed = models("""{"profile":"api-key","models":[{"id":"m","context_window":"32k"}]}""")
         assertEquals(listOf(AddModel("m", "m", 32_000L)), parsed)

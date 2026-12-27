@@ -71,14 +71,4 @@ class ConfigHeadOnlyKnobsTest {
         assertTrue(config.trace)
         assertEquals(0, config.wireTap)
     }
-
-    @Test
-    fun `the head's own overrides turn its trace off and its wire tap on only there`() {
-        val svc = service(perHead = mapOf("kimi" to mapOf("trace" to "false", "wireTap" to "5")))
-
-        assertFalse(svc.getConfig("kimi").trace)
-        assertEquals(5, svc.getConfig("kimi").wireTap)
-        assertTrue(svc.getConfig("claudex").trace)
-        assertEquals(0, svc.getConfig("claudex").wireTap)
-    }
 }

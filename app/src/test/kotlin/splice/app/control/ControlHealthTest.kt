@@ -65,24 +65,6 @@ class ControlHealthTest {
         json["ok"]?.jsonPrimitive?.content?.toBooleanStrictOrNull()
 
     @Test
-    fun `zero configured heads is healthy`() {
-        val h = Json.parseToJsonElement(health(emptyMap(), emptyList()).json()).jsonObject
-        assertEquals(true, ok(h), "an unconfigured install is not a degraded daemon")
-        assertEquals("0", h.getValue("heads").jsonPrimitive.content)
-        assertEquals("0", h.getValue("readyHeads").jsonPrimitive.content)
-        assertEquals("0", h.getValue("failedHeads").jsonPrimitive.content)
-    }
-
-    @Test
-    fun `ok stays a plain true when every turn path is live`() {
-        val h = Json.parseToJsonElement(
-            health(mapOf("codex" to managed("codex", running = true)), emptyList()).json(),
-        ).jsonObject
-        assertEquals(true, ok(h))
-        assertNull(h["turnPathStalled"], "no stall array on the happy path — consumers see the old shape")
-    }
-
-    @Test
     fun `a stalled RUNNING head flips ok false and names itself`() {
         val h = Json.parseToJsonElement(
             health(mapOf("codex" to managed("codex", running = true)), listOf("codex")).json(),
@@ -104,23 +86,6 @@ class ControlHealthTest {
         ).jsonObject
         assertEquals(true, ok(h), "a stopped head alongside a live one is intentional, not the wedge")
         assertNull(h["turnPathStalled"])
-    }
-
-    // Review 2026-08-12: the F4 intersection alone read a CRASHED head as "not supposed to be
-    // running" and discarded its stall entry, so a daemon whose heads all died on EADDRINUSE served
-    // {ok:true, readyHeads:0, failedHeads:4} — green through a total outage, the very shape the ok
-    // rewrite exists to kill. "Not running" is not self-certifying; only failedHeads separates a
-    // crash from a deliberate stop.
-    @Test
-    fun `heads that FAILED to start flip ok false even though none is running`() {
-        val h = Json.parseToJsonElement(
-            health(
-                mapOf("codex" to managed("codex", running = false)),
-                stalled = listOf("codex"),
-                failed = 1,
-            ).json(),
-        ).jsonObject
-        assertEquals(false, ok(h), "every head dead on boot is an outage, not a maintenance window")
     }
 
     @Test

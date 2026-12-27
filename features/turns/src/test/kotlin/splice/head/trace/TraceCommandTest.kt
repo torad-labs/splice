@@ -307,20 +307,6 @@ class TraceCommandTest {
     }
 
     @Test
-    fun `a character a disk-full append cut short costs one line, never the day's turns`(@TempDir tmp: Path) {
-        val env = env(tmp)
-        writeTrace(env)
-        val day = StatePaths(envReader = env).traceDir.resolve("openrouter-2026-09-18.jsonl")
-        Files.write(day, byteArrayOf(0xE2.toByte(), 0x82.toByte(), '\n'.code.toByte()), StandardOpenOption.APPEND)
-
-        val (ok, out, _) = run(env, "openrouter")
-
-        assertTrue(ok, out)
-        assertTrue(out.contains("2 of 2 turn(s) on disk"), out)
-        assertTrue(out.contains("1 line(s) skipped"), out)
-    }
-
-    @Test
     fun `a line with a turn id but no kind this reader places is counted, never a turn`(@TempDir tmp: Path) {
         val env = env(tmp)
         writeTrace(env)

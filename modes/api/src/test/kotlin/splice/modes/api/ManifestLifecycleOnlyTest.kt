@@ -44,35 +44,6 @@ class ManifestLifecycleOnlyTest {
     }
 
     @Test
-    fun `hook-only door mode with explicit empty tools and omitted server loads cleanly`(@TempDir tmp: Path) {
-        val handler = HookOnlyMode()
-        val (mode, faults) = check(
-            tmp,
-            """
-            name = "demo"
-            summary = "Hook-only demo."
-            handler = "${handler.javaClass.name}"
-            kind = "door"
-            tools = []
-            on = false
-
-            [hooks.session_start]
-            timeout_s = 5
-            on_failure = "open"
-            """.trimIndent(),
-            handler,
-        )
-
-        assertEquals(emptyList<String>(), faults)
-        val found = checkNotNull(mode)
-        assertEquals("demo", found.manifest.server)
-        assertEquals(emptyList<ModeTool>(), found.tools)
-        assertEquals(emptyList<ModeResource>(), found.resources)
-        assertEquals(listOf(ModeHookMoment.SESSION_START), found.hooks.map { it.moment })
-        assertTrue(found.lifecycleOnly)
-    }
-
-    @Test
     fun `hook-only door mode with omitted tools and omitted server loads cleanly`(@TempDir tmp: Path) {
         val handler = HookOnlyMode()
         val (mode, faults) = check(

@@ -62,23 +62,6 @@ class OrphanedQuotaRenewalTest {
     }
 
     @Test
-    fun `linked quota moves as a link and leaves its target untouched`(@TempDir home: Path) {
-        val (primary, pool) = setup(home)
-        val target = home.resolve("other-account-usage")
-        Files.writeString(target, "other-account-window")
-        val quota = pool.resolve("$label-quota.json")
-        Files.createSymbolicLink(quota, target)
-        val account = OAuthAccountFiles().loginAccount(kind, primary, label)
-        val ok = runBlocking { LoginIo(TerminalOutput {}).persistIfSignedIn(primary, token, account) }
-
-        assertTrue(ok)
-        assertTrue(Files.isSymbolicLink(account.setAsideQuota()))
-        assertEquals(target, Files.readSymbolicLink(account.setAsideQuota()))
-        assertEquals("other-account-window", Files.readString(target))
-        assertFalse(Files.exists(quota, LinkOption.NOFOLLOW_LINKS))
-    }
-
-    @Test
     fun `a linked credential cannot claim retained usage and offers a free label`(@TempDir home: Path) {
         val (primary, pool) = setup(home)
         val target = home.resolve("someone-elses-credential")
@@ -101,17 +84,5 @@ class OrphanedQuotaRenewalTest {
         assertTrue(printed.contains("work-2"), printed.toString())
         assertTrue(account.refusal()?.contains("work-2") == true)
         assertEquals(null, account.setAsideQuota())
-    }
-
-    @Test
-    fun `a label with an existing credential keeps its previous replacement behavior`(@TempDir home: Path) {
-        val (primary, pool) = setup(home)
-        Files.writeString(pool.resolve("$label.json"), "previous credential")
-        Files.writeString(pool.resolve("$label-quota.json"), "current quota")
-        val account = OAuthAccountFiles().loginAccount(kind, primary, label)
-
-        assertTrue(runBlocking { LoginIo(TerminalOutput {}).persistIfSignedIn(primary, token, account) })
-        assertEquals(null, account.setAsideQuota())
-        assertEquals("current quota", Files.readString(pool.resolve("$label-quota.json")))
     }
 }

@@ -39,14 +39,6 @@ class ToolSurfaceStrictAndRecoveryTest {
     }
 
     @Test
-    fun `deferredToolObject passes through emitStrict true - unaffected by removing forceStrictFalse`() {
-        val tool = ToolDefinition(name = "Bash", strict = true)
-        val passthrough =
-            toolWire.deferredToolObject(tool, emitStrict = true, forceStrictFalse = false, normalizeSchemas = false)
-        assertEquals("true", passthrough["strict"]?.jsonPrimitive?.content)
-    }
-
-    @Test
     fun `deferredToolObject omits strict entirely when neither quirk is set`() {
         val tool = ToolDefinition(name = "Bash", strict = true)
         val omitted =

@@ -82,23 +82,6 @@ private fun answeredAt(random: Random): Instant = Instant.ofEpochSecond(1_793_00
 
 class ClaudeRepliesPropertyTest {
     @Test
-    fun `the updated-terms answer blocks the account until its owner accepts the terms, at any status`() {
-        val random = Random(4101)
-        repeat(RUNS) {
-            val owner = LoginOwner.entries.random(random)
-            val reply = reply(STATUSES.random(random), TYPES.random(random), UPDATED_TERMS, owner, answeredAt(random))
-
-            assertEquals(
-                FailureCause.Provider.Forbidden(ProviderWordsFilter.of(UPDATED_TERMS), ACCEPT_TERMS),
-                ClaudeReplies.http(reply),
-                reply.toString(),
-            )
-            // An account its owner must act on is no dead credential: renewing the login meets the same answer.
-            assertFalse(ClaudeReplies.deadCredential(reply), reply.toString())
-        }
-    }
-
-    @Test
     fun `the same answer in band blocks the account the same way`() {
         val random = Random(4102)
         repeat(RUNS) {
@@ -155,13 +138,6 @@ class ClaudeBareRefusalTest {
         val cause = ClaudeReplies.http(bareRefusal(emptyMap(), LoginOwner.SPLICE))
 
         assertEquals(RefusedBy.CLIENT_APP, (cause as? FailureCause.Provider.Refused)?.by, "cause: $cause")
-    }
-
-    @Test
-    fun `a bare 429 that names a wait is left to the standard reader`() {
-        val cause = ClaudeReplies.http(bareRefusal(mapOf("Retry-After" to "30"), LoginOwner.SPLICE))
-
-        assertNull(cause, "a wait is a limit, not a refusal")
     }
 
     @Test

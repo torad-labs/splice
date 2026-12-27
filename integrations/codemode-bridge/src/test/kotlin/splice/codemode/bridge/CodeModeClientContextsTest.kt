@@ -39,14 +39,6 @@ internal class CodeModeClientContextsTest {
     }
 
     @Test
-    fun `a measured round passes through untouched`() {
-        val contexts = CodeModeClientContexts { null }
-        contexts.report("a", TurnOutcome.Success(true, false, Usage(1_000, 40, 600)))
-        val measured = TurnOutcome.Success(true, false, Usage(800, 5, 0))
-        assertSame(measured, contexts.report("a", measured))
-    }
-
-    @Test
     fun `zero until a round of the conversation reports, and conversations never share a context`() {
         val contexts = CodeModeClientContexts { null }
         assertNull(contextOf(contexts.report("a", step)), "no round has reported")

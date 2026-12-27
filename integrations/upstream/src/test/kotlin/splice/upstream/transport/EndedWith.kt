@@ -5,7 +5,7 @@
 //
 // It keeps taking the body as TEXT: a test that writes a body as a literal is handing text, and
 // RoundBody.Text is exactly that. The tree-shaped RoundBody.Tree is the production path's and is
-// measured where it matters (RoundSerializationTest, RequestParseAllocationTest).
+// measured where it matters (JsonWireTest, RequestParseAllocationTest).
 package splice.upstream.transport
 
 import org.junit.jupiter.api.Assertions.assertInstanceOf

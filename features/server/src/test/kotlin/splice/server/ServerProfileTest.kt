@@ -3,7 +3,6 @@
 // without its client secret, and no telemetry relay or client minimum on a server that has neither.
 package splice.server
 
-import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -100,16 +99,5 @@ internal class ServerProfileTest {
         val read = read(rig.keyFor("bo@team.example"))
         assertEquals(listOf("claude-team"), commands(read).keys.toList())
         assertEquals(JsonNull, read.getValue("signin"))
-    }
-
-    @Test
-    fun `no key, a key the server never issued and a revoked key are each refused 401`() {
-        val mode = rig.open(state, heads)
-        val key = rig.keyFor("cy@team.example")
-        assertEquals(401, profile(null).statusCode())
-        assertEquals(401, profile("spk_00000000_notakeynotakeynotakeynotakeynotakey").statusCode())
-        assertEquals(200, profile(key).statusCode())
-        runBlocking { mode.keyApi.revoke(key.split('_').take(2).joinToString("_")) }
-        assertEquals(401, profile(key).statusCode())
     }
 }

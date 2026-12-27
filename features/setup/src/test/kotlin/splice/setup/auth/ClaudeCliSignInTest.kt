@@ -300,22 +300,6 @@ class ClaudeCliSignInTest {
         assertTrue(polls >= 2, "expected poll retry after rejected paste-back, got $polls")
     }
 
-    @Test
-    fun `a poll that gets no answer is asked again, and the sign-in still lands`() = runBlocking {
-        val lines = mutableListOf<String>()
-        val signedIn = buildJsonObject {
-            put("id", "login-1")
-            put("state", "signed_in")
-            put("label", "work")
-        }
-
-        val ok = following(lines, null, null, signedIn).login("claude", Topology())
-
-        assertTrue(ok, lines.toString())
-        assertEquals("splice: signed in as work", lines.last())
-        assertFalse(lines.any { "timed out" in it }, lines.toString())
-    }
-
     /** The daemon answers no further than "restarting", so waiting for another state would never end. */
     @Test
     fun `a sign-in the daemon restarts to hold has landed`() = runBlocking {

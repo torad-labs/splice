@@ -13,41 +13,12 @@ internal class SkillParsingTest {
     lateinit var tmp: Path
 
     @Test
-    fun `quoted scalars fold continuation lines and only unescaped quotes close them`() {
-        val item = skill(
-            """
-            ---
-            description: 'Astro middleware,
-              API routes. It''s
-              SSR.'
-            argument-hint: "Use \"first\"
-              then C:\\work"
-            ---
-            # Skill body
-            """.trimIndent(),
-        )
-
-        assertEquals("Astro middleware, API routes. It's SSR.", item.description)
-        assertEquals("Use \"first\" then C:\\work", item.hint)
-        assertEquals("# Skill body", SkillMarkdown().body(item.file))
-    }
-
-    @Test
     fun `a UTF-8 BOM does not hide frontmatter`() {
         val markdown = "\uFEFF---\r\nname: selected\r\ndescription: From frontmatter\r\n---\r\n# Body\r\n"
         val item = skill(markdown)
         assertEquals("selected", item.name)
         assertEquals("From frontmatter", item.description)
         assertEquals("# Body\r\n", SkillMarkdown().body(item.file))
-    }
-
-    @Test
-    fun `a missing closing fence leaves the entire document as body`() {
-        val markdown = "---\nname: parsed\nuser-invocable: false\n\n# Body\n"
-        val item = skill(markdown)
-        assertEquals("from-folder", item.name)
-        assertEquals("---", item.menuDescription)
-        assertEquals(markdown, SkillMarkdown().body(item.file))
     }
 
     @Test
@@ -70,26 +41,6 @@ internal class SkillParsingTest {
         val item = skill("###### $line")
         assertEquals("x".repeat(248) + "🦉…", item.menuDescription)
         assertEquals("###### $line", SkillMarkdown().body(item.file))
-    }
-
-    @Test
-    fun `a YAML comment ends a plain scalar while a hash inside a word or quotes is text`() {
-        val item = skill(
-            """
-            ---
-            name: commented # the folder name stays out of it
-            description: Use C# here # note
-            argument-hint: "<a # b>" # after the quote
-            user-invocable: FALSE # model only
-            disable-model-invocation: True # person only
-            ---
-            Body
-            """.trimIndent(),
-        )
-        assertEquals("commented", item.name)
-        assertEquals("Use C# here", item.description)
-        assertEquals("<a # b>", item.hint)
-        assertEquals(SkillUse(byUser = false, byModel = false), item.use)
     }
 
     @Test

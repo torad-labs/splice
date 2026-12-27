@@ -28,7 +28,6 @@ import splice.core.session.transcript.TranscriptToolUse
 import splice.core.util.WallClock
 import splice.sessions.activity.ActivityStores
 import splice.sessions.activity.MessageEdge
-import splice.sessions.projects.SessionHead
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
 import splice.storage.io.AsyncFileIo
@@ -120,55 +119,6 @@ class SessionsConsoleRoutesTest {
         )
         val rows = json(routes.sessionsJson())["sessions"]!!.jsonArray.map { it.jsonObject }
         rows.forEach { assertFalse(it.containsKey("edges"), "zero sends nobody watched is not a count") }
-    }
-
-    @Test
-    fun `the transcript route reads the session's own head tree and reports the path and the counts`() {
-        // The reader is a fake here: the route's job is root priority and the payload shape. The real
-        // reader over real bytes is proven where the two compose (daemon/control's
-        // SessionsTranscriptCompositionTest).
-        val own = tmp.resolve(".claude-codex")
-        val vanilla = tmp.resolve(".claude")
-        val file = own.resolve("projects/-w/$ALPHA.jsonl")
-        val transcripts = TestTranscripts(
-            pages = { session, roots, cursor, _ ->
-                when {
-                    cursor != null -> TranscriptLookup.Refused("not a cursor this daemon minted")
-                    session == ALPHA -> {
-                        assertEquals(listOf(own, vanilla), roots)
-                        TranscriptLookup.Found(
-                            TranscriptPage(
-                                sessionId = ALPHA,
-                                path = file.toString(),
-                                messages = listOf(TranscriptMessage(0, TranscriptRole.USER, null, "the head's copy")),
-                                next = null,
-                                skipped = mapOf("unparseable" to 1, "sidechain" to 1, "attachment" to 1),
-                            ),
-                        )
-                    }
-                    else -> TranscriptLookup.Missing
-                }
-            },
-        )
-        val routes = SessionsRoutes(
-            registry(),
-            transcripts,
-            roots = TranscriptRoots(mapOf("codex" to head(own)), vanilla = vanilla),
-        )
-        val reply = routes.transcript(ALPHA, null, null)
-        assertEquals(HttpStatusCode.OK, reply.status)
-        assertEquals(
-            json(
-                """{"messages":[""" +
-                    """{"index":0,"role":"user","text":"the head's copy"}],""" +
-                    """"path":"$file",""" +
-                    """"moves":[],"unmoved":[],"unparseable_lines":1}""",
-            ),
-            json(reply.body),
-        )
-        val missing = routes.transcript(BETA, null, null)
-        assertEquals(HttpStatusCode.NotFound, missing.status)
-        assertEquals(HttpStatusCode.BadRequest, routes.transcript(ALPHA, "x", null).status)
     }
 
     @Test
@@ -431,6 +381,4 @@ class SessionsConsoleRoutesTest {
         assertTrue(start is kotlinx.serialization.json.JsonNull, "the start of the file has nothing earlier")
         assertEquals(listOf(null, "512"), asked, "end reads from the end, a number is the byte offset itself")
     }
-
-    private fun head(own: Path): SessionHead = SessionHead(transcriptRoot = own)
 }

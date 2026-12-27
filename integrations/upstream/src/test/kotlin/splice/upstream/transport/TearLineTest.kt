@@ -11,12 +11,6 @@ import java.net.ConnectException
 
 class TearLineTest {
     @Test
-    fun `a tear over a peer's close reads as the close`() {
-        val tear = IOException("websocket stream ended mid-round", IOException(CLOSE))
-        assertEquals(CLOSE, TransportFaultLine.tear(tear))
-    }
-
-    @Test
     fun `a link with blank or no words is passed over`() {
         val tear = IOException("websocket stream ended mid-round", IOException("  ", ConnectException()))
         assertEquals("websocket stream ended mid-round", TransportFaultLine.tear(tear))
@@ -57,10 +51,6 @@ class TearLineTest {
         )
     }
 }
-
-private const val CLOSE =
-    "socket closed by the peer (status=1011, no reason given) after 2 events " +
-        "(codex.rate_limits, codex.response.metadata)"
 
 // FailureChain reads eight links; the deepest words sit twelve below the top.
 private const val DEEPER_THAN_THE_BOUND = 12

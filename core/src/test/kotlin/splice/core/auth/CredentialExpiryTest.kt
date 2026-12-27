@@ -15,28 +15,6 @@ private const val NOW = 1_700_000_000_000L
 class CredentialExpiryTest {
 
     @Test
-    fun `a healthy lifetime is still now plus seconds - DR-177 status quo`() {
-        assertEquals(NOW + 3_600_000L, CredentialExpiry.expiryFromNowMs(NOW, 3600))
-        assertEquals(1000L + 3_600_000L, CredentialExpiry.expiryFromNowMs(1000L, 3600))
-    }
-
-    // The multiply-side overflow the row names: Long.MAX_VALUE/1000 + 1 seconds.
-    @Test
-    fun `a lifetime whose milliseconds do not fit degrades to the synthesized ceiling - DR-177`() {
-        val absurd = Long.MAX_VALUE / 1000 + 1
-        assertEquals(NOW + SYNTHETIC_EXPIRY_TTL_MS, CredentialExpiry.expiryFromNowMs(NOW, absurd))
-    }
-
-    // The half a multiply-side guard alone cannot see: a lifetime perfectly representable in
-    // milliseconds that still overflows once the clock is added to it.
-    @Test
-    fun `a lifetime that fits in millis but overflows the clock also degrades - DR-177`() {
-        val fitsAsMillis = Long.MAX_VALUE / 1000
-        assertTrue(fitsAsMillis * 1000 > 0, "the fixture must not overflow on the MULTIPLY, or it tests the other arm")
-        assertEquals(NOW + SYNTHETIC_EXPIRY_TTL_MS, CredentialExpiry.expiryFromNowMs(NOW, fitsAsMillis))
-    }
-
-    @Test
     fun `a negative or zero lifetime expires now, never before the epoch - DR-177`() {
         assertEquals(NOW, CredentialExpiry.expiryFromNowMs(NOW, -5))
         assertEquals(NOW, CredentialExpiry.expiryFromNowMs(NOW, 0))

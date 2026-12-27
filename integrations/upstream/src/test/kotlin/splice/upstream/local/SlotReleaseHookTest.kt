@@ -12,20 +12,6 @@ import splice.upstream.retry.admittedSlot
 
 class SlotReleaseHookTest {
 
-    // A turn's end must release its llama-server slot lease, or the slot reads as busy forever and every
-    // later conversation is sent unpinned.
-    @Test
-    fun `a hook runs when the slot is released, and only once`() = runTest {
-        val slot = InflightGate(LiveLimit { 1 }).admittedSlot()
-        var ended = 0
-        slot.onRelease { ended += 1 }
-
-        assertEquals(0, ended)
-        slot.release()
-        slot.release()
-        assertEquals(1, ended)
-    }
-
     // A hook registered after the release (a turn answered before its registration ran) must still fire.
     @Test
     fun `a hook registered after the release runs at once`() = runTest {

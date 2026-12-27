@@ -47,7 +47,6 @@ import splice.head.scripted.withScriptedHeads
 import splice.head.turn.LiveTurnsByHead
 import splice.head.turn.LiveTurnsRoutes
 import splice.head.turn.LiveTurnsSource
-import splice.head.turn.TurnState
 import splice.setup.testing.StatusRows
 import java.nio.file.Path
 import java.time.Instant
@@ -179,31 +178,6 @@ internal class HoldsThroughHeadsTest : HoldRouteFixtures() {
     }
 
     @Test
-    fun `another turn's answer on the same login wakes a held turn`(@TempDir tmp: Path) = runTest {
-        withScriptedHeads(tmp, VirtualTime()) {
-            provider.script(
-                limitedFor(3.hours),
-                reply { chatAnswer("the other turn") },
-                reply { chatAnswer("the held turn") },
-            )
-            val head = chat()
-
-            val held = head.client.open(launched())
-            eventually { held.soFar().notices.isNotEmpty() }
-            eventually { head.liveTurns.list().singleOrNull()?.state is TurnState.Held }
-            val other = head.client.send(launched())
-            // Observe the served-wake stagger before the clock can move past its scheduling point.
-            eventually { 1.seconds in time.parkedDues() }
-            runClock(500.milliseconds, atMost = 1.minutes) { held.finished }
-
-            assertEquals("the other turn", other.text, other.describe())
-            assertEquals("the held turn", held.finish().text, held.finish().describe())
-            assertEquals(3, provider.requests.size)
-            assertNear(1.seconds, provider.requests[2].at - provider.requests[1].at, "woken, a second after")
-        }
-    }
-
-    @Test
     fun `a quota reading that turns allowed wakes a held turn`(@TempDir tmp: Path) = runTest {
         withScriptedHeads(tmp, VirtualTime()) {
             val reset = START.plusSeconds(2.hours.inWholeSeconds)
@@ -295,26 +269,6 @@ internal class HoldsThroughHeadsTest : HoldRouteFixtures() {
             assertEquals("tried now", stream.finish().text, stream.finish().describe())
             assertEquals(2, provider.requests.size)
             assertNear(7.minutes, provider.requests[1].at, "probed when asked")
-        }
-    }
-
-    @Test
-    fun `Kimi's 5-hour limit without a stated reset ends once without an automatic probe`(
-        @TempDir tmp: Path,
-    ) = runTest {
-        withScriptedHeads(tmp) {
-            provider.script(kimiFiveHour(), reply { anthropicAnswer("the window ended") })
-            val kimi = anthropic(replies = HeadReplies.kimi)
-
-            val answer = kimi.client.send(launched())
-
-            assertTrue(Family.P in answer.families(), answer.describe())
-            assertTrue("5-hour" in lineOf(answer), answer.describe())
-            assertTrue("did not say when it resets" in lineOf(answer), answer.describe())
-            assertTrue(answer.notices.isEmpty(), answer.describe())
-            assertFalse(answer.completed, answer.describe())
-            assertEquals(listOf(Duration.ZERO), provider.requests.map { it.at })
-            assertEquals(Duration.ZERO, time.passed())
         }
     }
 

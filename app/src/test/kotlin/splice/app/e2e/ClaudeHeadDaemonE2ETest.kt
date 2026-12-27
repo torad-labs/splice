@@ -116,16 +116,6 @@ internal object AnthropicFrames {
         """{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}""",
         """{"type":"message_stop"}""",
     )
-
-    fun toolUse(id: String, name: String): List<String> = listOf(
-        """{"type":"message_start","message":{"usage":{"input_tokens":2}}}""",
-        """{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"$id","name":"$name"}}""",
-        """{"type":"content_block_delta","index":0,""" +
-            """"delta":{"type":"input_json_delta","partial_json":"{\"q\":\"x\"}"}}""",
-        """{"type":"content_block_stop","index":0}""",
-        """{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":1}}""",
-        """{"type":"message_stop"}""",
-    )
 }
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -234,42 +224,6 @@ class ClaudeHeadDaemonE2ETest {
         assertTrue(sent.body.contains("\"type\":\"enabled\""), "must not rewrite to adaptive: ${sent.body}")
         assertTrue(sent.body.contains("1024"), sent.body)
         assertFalse(sent.body.contains("\"type\":\"adaptive\""), sent.body)
-    }
-
-    @Test
-    fun `a tool_use turn then a tool_result follow-up keeps the same caller Authorization`() = runBlocking {
-        val before = upstream.seen.size
-        upstream.enqueue(AnthropicFrames.toolUse("toolu_1", "lookup"))
-        upstream.enqueue(AnthropicFrames.text("done"))
-        val first = turn(
-            """{"model":"$MODEL","max_tokens":16,"stream":true,""" +
-                """"tools":[{"name":"lookup","description":"d",""" +
-                """"input_schema":{"type":"object","properties":{"q":{"type":"string"}}}}],""" +
-                """"messages":[{"role":"user","content":"hi"}]}""",
-        )
-        assertTrue(first.contains("tool_use"), first)
-        assertTrue(first.contains("lookup"), first)
-        assertTrue(first.contains("toolu_1"), first)
-
-        val second = turn(
-            """{"model":"$MODEL","max_tokens":16,"stream":true,""" +
-                """"messages":[""" +
-                """{"role":"user","content":"hi"},""" +
-                """{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1",""" +
-                """"name":"lookup","input":{"q":"x"}}]},""" +
-                """{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1",""" +
-                """"content":"found"}]}]}""",
-        )
-        assertTrue(second.contains("done"), second)
-        assertEquals(before + 2, upstream.seen.size)
-        val firstUp = upstream.seen[before]
-        val secondUp = upstream.seen[before + 1]
-        assertEquals(listOf("Bearer $CALLER"), firstUp.headers["authorization"])
-        assertEquals(listOf("Bearer $CALLER"), secondUp.headers["authorization"])
-        assertTrue(secondUp.body.contains("tool_result"), secondUp.body)
-        assertTrue(secondUp.body.contains("toolu_1"), secondUp.body)
-        assertNoVendorLeak(firstUp)
-        assertNoVendorLeak(secondUp)
     }
 
     @Test

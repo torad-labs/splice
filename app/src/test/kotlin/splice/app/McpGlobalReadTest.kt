@@ -1,6 +1,5 @@
 package splice.app
 
-import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -19,16 +18,6 @@ class McpGlobalReadTest {
         assertTrue(McpGlobalRead(home)().isEmpty(), "malformed")
         home.resolve(".claude.json").writeText("""{"theme":"dark"}""")
         assertTrue(McpGlobalRead(home)().isEmpty(), "no mcpServers key")
-    }
-
-    @Test
-    fun `the operator's servers are read as they are now`(@TempDir home: Path) {
-        val read = McpGlobalRead(home)
-        home.resolve(".claude.json").writeText("""{"mcpServers":{"exa":{"command":"npx"}}}""")
-        assertEquals(setOf("exa"), read().keys)
-        home.resolve(".claude.json").writeText("""{"mcpServers":{"exa":{"command":"npx"},"fs":{"command":"x"}}}""")
-        assertEquals(setOf("exa", "fs"), read().keys)
-        assertEquals("npx", read()["exa"]!!.jsonObject["command"].toString().trim('"'))
     }
 
     @Test

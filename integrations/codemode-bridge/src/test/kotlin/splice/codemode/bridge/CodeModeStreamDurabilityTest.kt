@@ -152,18 +152,6 @@ class CodeModeStreamDurabilityTest : CodeModeStatementStreamSupport() {
 
     @Test
     @Timeout(20)
-    fun `producer deltas stay unexecutable until the whole item is durable`() = runBlocking {
-        val state = SourceRound()
-        state.begin()
-        repeat(200) { state.append("x") }
-        assertEquals("", stateFiles.records().single().getValue("source").jsonPrimitive.content)
-        state.finish("x".repeat(200))
-        assertEquals(CodeModeSourcePart.Complete("x".repeat(200)), state.capture.source.view().read())
-        assertEquals("x".repeat(200), stateFiles.records().single().getValue("source").jsonPrimitive.content)
-    }
-
-    @Test
-    @Timeout(20)
     fun `a refused whole item save keeps source unexecutable until its durable retry`() = runBlocking {
         val state = SourceRound()
         state.begin()

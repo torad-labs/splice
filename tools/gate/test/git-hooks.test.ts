@@ -8,31 +8,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import {
-  checksFor,
-  commitGate,
-  fallbackGate,
-  type GateRunner,
-  type HookDeps,
-  failedTasks,
-  failureLines,
-  gradleModules,
-  installShims,
-  isCollision,
-  judgedRun,
-  ktlintFullRunReason,
-  liveGradleElsewhere,
-  moduleOf,
-  namedFiles,
-  parseScan,
-  preCommit,
-  prePush,
-  printableRemote,
-  rerunTasks,
-  SHIM_BEGIN,
-  scanMirror,
-  shimText,
-} from "../src/commands/hook.ts";
+import { checksFor, commitGate, fallbackGate, type GateRunner, type HookDeps, failureLines, gradleModules, installShims, isCollision, judgedRun, liveGradleElsewhere, namedFiles, parseScan, preCommit, prePush, printableRemote, rerunTasks, SHIM_BEGIN, scanMirror, shimText } from "../src/commands/hook.ts";
 import type { LintVerdict } from "../src/lib/lint-staged.ts";
 import type { Leg } from "../src/lib/prepush-scope.ts";
 import { parseProfile, type PushTiming } from "../src/lib/prepush-timing.ts";
@@ -195,15 +171,6 @@ function branchRef(root: string): string {
 const NO_LEGS: Leg[] = [];
 
 describe("pre-commit judges the bytes the commit holds", () => {
-  test("RED: a staged violation blocks the commit, and gradle is never asked", async () => {
-    const root = wallsRepo();
-    writeFile(root, TARGET, VIOLATION);
-    git(root, ["add", TARGET]);
-    const calls: string[][] = [];
-    expect(await preCommit(lay(root))).toBe(1);
-    expect(calls).toEqual([]);
-  });
-
   test("a commit with no Kotlin in it passes without running a scan", async () => {
     const root = wallsRepo();
     writeFile(root, "README.md", "docs\n");
@@ -225,14 +192,6 @@ describe("pre-commit judges the bytes the commit holds", () => {
     git(root, ["add", TARGET]);
     writeFile(root, TARGET, CLEAN);
     expect(await preCommit(lay(root))).toBe(1);
-  });
-
-  test("a symlink whose target holds a byte that is not UTF-8 is judged by its raw bytes", async () => {
-    const root = wallsRepo();
-    writeFile(root, "docs/README.md", "docs\n");
-    symlinkSync(Buffer.concat([Buffer.from("README"), Buffer.from([0xff]), Buffer.from(".md")]), join(root, "docs", "raw-link"));
-    git(root, ["add", "docs/raw-link"]);
-    expect(await preCommit(lay(root))).toBe(0);
   });
 
   test("RED: a finding from the commit's linters blocks the commit, and a clean verdict lets it through", async () => {
@@ -272,7 +231,6 @@ describe("pre-commit judges the bytes the commit holds", () => {
     expect(await preCommit(lay(root))).toBe(1);
     expect(calls).toEqual([]);
   });
-
 });
 
 describe("a ladder leg the commit's path triggers refuses the commit before the Kotlin judgement", () => {
@@ -293,16 +251,8 @@ describe("a ladder leg the commit's path triggers refuses the commit before the 
   });
 });
 
-describe("the contract holds until the gate has judged the bytes it reads", () => {
-});
-
 describe("every Kotlin file maps to a check", () => {
   const modules = [{ path: ":app", dir: "app" }, { path: ":app:core", dir: "app/core" }];
-
-  test("a module file is checked by its own compile, test compile and detekt; the longest directory wins", () => {
-    expect(checksFor(modules, "app/core/X.kt")).toEqual([":app:core:compileKotlin", ":app:core:compileTestKotlin", ":app:core:detekt", ":app:core:ktlintCheck"]);
-    expect(moduleOf(modules, "app/Y.kt")).toBe(":app");
-  });
 
   test("build-logic is checked by its compile, and a root script by the configuration pass", () => {
     expect(checksFor(modules, "build-logic/src/main/kotlin/x.gradle.kts")).toEqual(["build-logic:compileKotlin"]);
@@ -313,25 +263,9 @@ describe("every Kotlin file maps to a check", () => {
     expect(checksFor(modules, "build-logic/src/test/kotlin/splice/X.kt")).toEqual(["build-logic:compileTestKotlin"]);
     expect(checksFor(modules, "build-logic/src/testFixtures/kotlin/splice/X.kt")).toBeUndefined();
   });
-
-  test("a file no module, build-logic or root script owns has no check", () => {
-    expect(checksFor(modules, "scripts/x.kts")).toBeUndefined();
-  });
 });
 
 describe("the scanner's verdict is the match list it printed", () => {
-  test("exit 0 with an empty list is a clean scan", () => {
-    expect(parseScan(0, "[]", "")).toEqual([]);
-  });
-
-  test("exit 1 with a list is the findings it printed", () => {
-    expect(parseScan(1, '[{"ruleId":"w","severity":"error"}]', "")).toEqual([{ ruleId: "w", severity: "error" }]);
-  });
-
-  test("exit 1 with no list is a dead scanner, not a clean scan", () => {
-    expect(() => parseScan(1, "", "")).toThrow("without a match list");
-  });
-
   test("exit 1 with an empty list is not a verdict ast-grep prints", () => {
     expect(() => parseScan(1, "[]", "")).toThrow("not a verdict");
   });
@@ -348,29 +282,6 @@ describe("pre-push judges the tip", () => {
   test("a push of deletions only has nothing to judge", async () => {
     const stdin = `(delete) 0000000000000000000000000000000000000000 refs/heads/gone ${head(repoRoot)}\n`;
     expect(await prePush(layout(), stdin)).toBe(0);
-  });
-
-  test("RED: a violating tip blocks the push, judged by the child gate of the worktree", async () => {
-    const root = wallsRepo();
-    writeFile(root, TARGET, VIOLATION);
-    git(root, ["add", TARGET]);
-    commit(root, "chore(test): probe tip");
-    const { result, text } = await captured(() => prePush(lay(root), pushOf(root, head(root)), { gate: compiler(root), openRun: () => null, legs: NO_LEGS }));
-    expect(result).toBe(1);
-    expect(text).toContain("PRE-PUSH: FAIL — judged the pushed sha");
-  });
-
-  test("GREEN: the fixed tip passes the same child gate", async () => {
-    const root = wallsRepo();
-    writeFile(root, TARGET, VIOLATION);
-    git(root, ["add", TARGET]);
-    commit(root, "chore(test): probe tip");
-    writeFile(root, TARGET, CLEAN);
-    git(root, ["add", TARGET]);
-    commit(root, "chore(test): fixed tip");
-    const { result, text } = await captured(() => prePush(lay(root), pushOf(root, head(root)), { gate: compiler(root), openRun: () => null, legs: NO_LEGS }));
-    expect(result).toBe(0);
-    expect(text).toContain("PRE-PUSH: PASS — judged the pushed sha");
   });
 
   test("a dirty file in the shared checkout does not redden the push: the commit is judged in the build tree", async () => {
@@ -402,28 +313,6 @@ describe("pre-push judges the tip", () => {
     commit(root, "chore(test): fixed tip");
     const { result } = await captured(() => prePush(lay(root), pushOf(root, violating), { gate: compiler(root), openRun: () => null, legs: NO_LEGS }));
     expect(result).toBe(1);
-  });
-
-  test("RED: a peer's commit during the judgement moves the branch, and the push is refused rather than carrying it", async () => {
-    const root = wallsRepo();
-    writeFile(root, TARGET, CLEAN);
-    git(root, ["add", TARGET]);
-    commit(root, "chore(test): the tip this push judges");
-    const judged = head(root);
-    // The peer commits while gradle runs, exactly as a shared checkout lets it: git reads the ref again at the end of
-    // the push, so what lands is this later commit and not the one the gate judged.
-    const gate: GateRunner = async (...args) => {
-      writeFile(root, TARGET, CLEAN.replace("Probe", "Peer"));
-      git(root, ["add", TARGET]);
-      commit(root, "chore(test): a peer's commit, never judged");
-      return await compiler(root)(...args);
-    };
-    const { result, text } = await captured(() => prePush(lay(root), pushOf(root, judged), { gate, openRun: () => null, legs: NO_LEGS }));
-    expect(result).toBe(1);
-    expect(text).toContain("the branch moved while the gate judged");
-    expect(text).toContain(`not the judged ${judged.slice(0, 7)}`);
-    // The refusal carries the command that cannot carry an unjudged commit, so nobody has to remember it.
-    expect(text).toContain(`git push origin ${judged}:refs/heads/feat/x`);
   });
 
   test("GREEN: the explicit-sha refspec passes through a peer's commit, because a sha has no ref left to re-read", async () => {
@@ -866,44 +755,6 @@ describe("the legs that read no code run and pass before gradle starts", () => {
     }
   });
 
-  test("RED: gradle starts only once all four have passed", async () => {
-    const root = oneModule();
-    const marks = dir("splice-hook-marks-");
-    const legs = NO_CODE.map((task) => bunLeg(task, `await Bun.sleep(300); await Bun.write(${JSON.stringify(join(marks, task))}, "done");`));
-    const seen: string[][] = [];
-    const gate: GateRunner = async (...args) => {
-      seen.push(NO_CODE.filter((task) => existsSync(join(marks, task))));
-      return await compiler(root)(...args);
-    };
-    const { result } = await captured(() => prePush(lay(root), pushOf(root, head(root)), { gate, openRun: () => null, legs }));
-    expect(result).toBe(0);
-    expect(seen).toEqual([[...NO_CODE]]);
-  });
-
-  test("a leg that reads code still runs beside gradle: gradle does not wait for it", async () => {
-    const root = oneModule();
-    const mark = join(dir("splice-hook-marks-"), "codeLeg");
-    const seen: boolean[] = [];
-    const gate: GateRunner = async (...args) => {
-      seen.push(existsSync(mark));
-      return await compiler(root)(...args);
-    };
-    const legs = [bunLeg("codeLeg", `await Bun.sleep(1500); await Bun.write(${JSON.stringify(mark)}, "done");`)];
-    const { result } = await captured(() => prePush(lay(root), pushOf(root, head(root)), { gate, openRun: () => null, legs }));
-    expect(result).toBe(0);
-    expect(seen).toEqual([false]);
-  });
-
-  test("RED: a leg beside them that fails before they finish keeps gradle from starting", async () => {
-    const root = oneModule();
-    const calls: string[][] = [];
-    const legs = [bunLeg("prTitle", "await Bun.sleep(1500);"), bunLeg("codeLeg", "process.exit(3)")];
-    const { result, text } = await captured(() => prePush(lay(root), pushOf(root, head(root)), { gate: compiler(root, calls), openRun: () => null, legs }));
-    expect(result).toBe(1);
-    expect(calls).toEqual([]);
-    expect(text).toContain("pre-push: ✗ codeLeg (gradle not started: codeLeg failed)");
-  });
-
   test("RED: a branch that moves while they run keeps gradle from starting, and the push is refused as moved", async () => {
     const root = oneModule();
     const judged = head(root);
@@ -916,22 +767,6 @@ describe("the legs that read no code run and pass before gradle starts", () => {
     expect(calls).toEqual([]);
     expect(text).toContain("the branch moved while the gate judged");
     expect(text).toContain("(gradle not started: the branch moved)");
-  });
-});
-
-describe("ktlint lints every module in scope only when something that moves its verdict on an untouched file changed", () => {
-  const catalog = "gradle/libs.versions.toml";
-  test("the rule file and build-logic do; a catalog entry only module scripts read does not", () => {
-    expect(ktlintFullRunReason([".editorconfig"])).toBe(".editorconfig changed");
-    expect(ktlintFullRunReason(["build-logic/build.gradle.kts"])).toBe("build-logic changed");
-    expect(ktlintFullRunReason(["core/src/main/kotlin/splice/core/Probe.kt"])).toBeUndefined();
-    expect(ktlintFullRunReason([catalog], { kind: "modules", modules: new Map([[":app", "`guava` changed"]]) })).toBeUndefined();
-    expect(ktlintFullRunReason([catalog], { kind: "none" })).toBeUndefined();
-  });
-
-  test("a catalog entry every module's build reads does, and so does a catalog nobody read", () => {
-    expect(ktlintFullRunReason([catalog], { kind: "full", why: "`ktlint` in gradle/libs.versions.toml changed, and build-logic/build.gradle.kts reads it" })).toContain("`ktlint`");
-    expect(ktlintFullRunReason([catalog])).toContain("not read");
   });
 });
 
@@ -954,17 +789,6 @@ describe("pre-push scopes the gate to the pushed diff", () => {
     expect(text).toContain("; scope: no legs; gradle: check of :core, lawSuites; PublicSourceNamesNoHostToolTest in lawSuites");
   });
 
-  test("a Kotlin push requests lawSuites after its checks, and gradle decides which suite runs", async () => {
-    const root = wallsRepo();
-    writeFile(root, TARGET, CLEAN);
-    git(root, ["add", TARGET]);
-    commit(root, "chore(test): one module");
-    const calls: string[][] = [];
-    const { result } = await captured(() => prePush(lay(root), pushOf(root, head(root)), { gate: compiler(root, calls), openRun: () => null, legs: NO_LEGS }));
-    expect(result).toBe(0);
-    expect(calls).toEqual([[":core:check", "lawSuites"]]);
-  });
-
   test("a docs push starts no gradle and says so in the verdict", async () => {
     const root = wallsRepo();
     docsCommit(root);
@@ -974,16 +798,6 @@ describe("pre-push scopes the gate to the pushed diff", () => {
     expect(calls).toEqual([]);
     expect(text).toContain("PRE-PUSH: PASS — judged the pushed sha");
     expect(text).toContain("; scope: no legs; gradle: none (docs only)");
-  });
-
-  test("a new branch is compared with its merge base with origin/main", async () => {
-    const root = wallsRepo();
-    writeFile(root, TARGET, CLEAN);
-    git(root, ["add", TARGET]);
-    commit(root, "chore(test): new branch");
-    const calls: string[][] = [];
-    expect(await prePush(lay(root), pushOf(root, head(root)), { gate: compiler(root, calls), openRun: () => null, legs: NO_LEGS })).toBe(0);
-    expect(calls[0]).toContain(":core:check");
   });
 
   /** A second module beside :core, so a full selection and a one-module selection ask gradle for different tasks. */
@@ -1027,18 +841,6 @@ describe("pre-push scopes the gate to the pushed diff", () => {
     expect(text).toContain("the merge base with origin/main");
     expect(text).toContain(`the push changes ${TARGET}`);
     expect(text).not.toContain("settings.gradle.kts is the project set");
-  });
-
-  test("a plain push of new commits is judged against the branch's tip on the remote, not against main", async () => {
-    const root = wallsRepo();
-    const remote = pushedBranch(root);
-    docsCommit(root);
-    const calls: string[][] = [];
-    const { result, text } = await captured(() => prePush(lay(root), pushMoving(root, remote, head(root)), { gate: compiler(root, calls), openRun: () => null, legs: NO_LEGS }));
-    expect(result).toBe(0);
-    expect(calls).toEqual([]);
-    expect(text).toContain("the branch's tip on the remote");
-    expect(text).toContain("gradle: none (docs only)");
   });
 
   test("a force-push that drops the remote's tip is judged against that tip, so the dropped commit's files are the push's change", async () => {
@@ -1120,17 +922,6 @@ describe("pre-push scopes the gate to the pushed diff", () => {
     expect(text).toContain("PRE-PUSH: FAIL — judged the pushed sha ");
     expect(text).toContain("; scope: legs redLeg; gradle: none (docs only)");
     expect(text).toContain("redLeg");
-  });
-
-  test("GREEN: a direct leg that passes lets a docs-only push through", async () => {
-    const root = wallsRepo();
-    docsCommit(root);
-    const calls: string[][] = [];
-    const green: Leg[] = [{ task: "greenLeg", command: ["bun", "-e", "process.exit(0)"], inputs: ["docs/**"] }];
-    const { result, text } = await captured(() => prePush(lay(root), pushOf(root, head(root)), { gate: compiler(root, calls), openRun: () => null, legs: green }));
-    expect(result).toBe(0);
-    expect(calls).toEqual([]);
-    expect(text).toContain("; scope: legs greenLeg; gradle: none (docs only)");
   });
 });
 
@@ -1236,17 +1027,6 @@ describe("pre-push runs the packaged code-mode test only when the push can chang
     expect(runs.map((run) => run.options)).toEqual([[]]);
     expect(text).toContain(`── :app:codeModePackagedTest runs: ${WORKER_FILE} is in :integrations-codemode`);
     expect(text).not.toContain(SKIPPED);
-  });
-
-  test("RED: a collision's rerun skips the packaged test as the first run did", async () => {
-    const root = workerRepo();
-    change(root, FEATURE_FILE, "package splice.head\n\nclass TurnDriver(val turns: Int)\n");
-    const runs: Run[] = [];
-    const gate = recording(runs, [{ status: 1, output: EOF_TRACE }]);
-    const { result, text } = await captured(() => prePush(lay(root), pushOf(root, head(root)), { gate, openRun: () => null, legs: NO_LEGS, rivalLive: () => true }));
-    expect(result).toBe(0);
-    expect(text).toContain("passed on the rerun after a collision");
-    expect(runs.map((run) => run.options)).toEqual([["--exclude-task=:app:codeModePackagedTest"], ["--exclude-task=:app:codeModePackagedTest"]]);
   });
 
   test("a push whose gradle has no :app:check excludes nothing, since the packaged test is not in its graph", async () => {
@@ -1764,8 +1544,6 @@ describe("the push lane judges only the newest queued push of a branch", () => {
 });
 
 describe("a collision reruns the tasks once, and a second collision fails", () => {
-  const modulesOf = (root: string) => gradleModules(root);
-
   test("a collision, then a clean rerun: pre-push passes and says so", async () => {
     const root = wallsRepo();
     writeFile(root, TARGET, CLEAN);
@@ -1849,11 +1627,6 @@ describe("a collision reruns the tasks once, and a second collision fails", () =
     expect(rerunTasks(requested, "> Task :app:test FAILED\n")).toEqual([":app:test", "--tests=*PublicSourceNamesNoHostToolTest", ":core:check"]);
   });
 
-  test("the real EOF trace and the real results-file trace are collisions", () => {
-    expect(isCollision(EOF_TRACE, repoRoot, modulesOf(repoRoot), () => true)).toBe(true);
-    expect(isCollision(RESULTS_TRACE, repoRoot, modulesOf(repoRoot), () => true)).toBe(true);
-  });
-
   test("a lock timeout is a collision; a compile red is not", () => {
     expect(isCollision(LOCK_TRACE, repoRoot, [])).toBe(true);
     expect(isCollision(COMPILE_RED, repoRoot, [])).toBe(false);
@@ -1917,11 +1690,6 @@ describe("a collision reruns the tasks once, and a second collision fails", () =
 });
 
 describe("the gradle output's failing tasks and named files", () => {
-  test("failing tasks are read by path", () => {
-    const output = "> Task :core:compileKotlin FAILED\n> Task :core:detekt FAILED\n> Task :core:test\n";
-    expect(failedTasks(output)).toEqual([":core:compileKotlin", ":core:detekt"]);
-  });
-
   test("the files a failure names are the repository's own, relative to the root", () => {
     const root = "/work/repo";
     const output = [

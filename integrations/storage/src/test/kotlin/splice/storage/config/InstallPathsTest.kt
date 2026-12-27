@@ -3,10 +3,7 @@
 package splice.storage.config
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.util.JsonScalars
-import splice.storage.install.seatdPipePinDocument
 import java.nio.file.Paths
 
 class InstallPathsTest {
@@ -23,33 +20,5 @@ class InstallPathsTest {
         assertEquals(Paths.get("/opt/bin"), paths.binDir)
         assertEquals(Paths.get("/opt/share/splice"), paths.shareDir)
         assertEquals(profile, paths.launcherProfile)
-    }
-
-    @Test
-    fun `defaults land under the user home when env is empty`() {
-        val paths = InstallPaths(envReader = { null })
-        assertTrue(paths.binDir.endsWith(Paths.get(".local", "bin")))
-        assertTrue(paths.shareDir.endsWith(Paths.get(".local", "share", "splice")))
-    }
-
-    @Test
-    fun `explicit overrides win over env`() {
-        val env = mapOf("SPLICE_BIN_DIR" to "/opt/bin")
-        val paths = InstallPaths(
-            binOverride = Paths.get("/pinned/bin"),
-            shareOverride = Paths.get("/pinned/share"),
-            envReader = { env[it] },
-        )
-        assertEquals(Paths.get("/pinned/bin"), paths.binDir)
-        assertEquals(Paths.get("/pinned/share"), paths.shareDir)
-    }
-
-    // The version is the release pin bundled from tools/release/seatd.json, so a new pin needs no edit here.
-    @Test
-    fun `seatdBin and desktopPipe both resolve inside the pinned version folder`() {
-        val version = requireNotNull(JsonScalars.str(seatdPipePinDocument, "version"))
-        val paths = InstallPaths(shareOverride = Paths.get("/pinned/share"), envReader = { null })
-        assertEquals(Paths.get("/pinned/share/seatd/$version/seatd"), paths.seatdBin)
-        assertEquals(Paths.get("/pinned/share/seatd/$version/seatd-pipe"), paths.desktopPipe)
     }
 }

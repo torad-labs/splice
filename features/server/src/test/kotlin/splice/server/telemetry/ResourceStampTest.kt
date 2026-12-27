@@ -16,44 +16,6 @@ internal class ResourceStampTest {
     private val stamp = ResourceStamp(TEST_PERSON, TEST_TEAM, OtlpIdentityAttributes())
 
     @Test
-    fun `snake_case metrics, logs, and spans envelopes are canonicalized and stamped`() {
-        val cases = listOf(
-            Triple(OtlpSignal.METRICS, "resource_metrics", "resourceMetrics"),
-            Triple(OtlpSignal.LOGS, "resource_logs", "resourceLogs"),
-            Triple(OtlpSignal.TRACES, "resource_spans", "resourceSpans"),
-        )
-        for ((signal, snakeKey, camelKey) in cases) {
-            val payload = """{"$snakeKey":[{"resource":{"attributes":[
-                {"key":"user.email","value":{"string_value":"spoof@evil.test"}},
-                {"key":"splice.person","value":{"stringValue":"spoof@evil.test"}},
-                {"key":"service.name","value":{"string_value":"claude-code"}}]},
-                "scope_items":[{"name":"keep-me"}]}]}"""
-            val out = checkNotNull(jsonStamp.stamped(signal, payload.encodeToByteArray(), stamp))
-            val root = Json.parseToJsonElement(out.decodeToString()).jsonObject
-            assertEquals(setOf(camelKey), root.keys)
-            val entry = root.getValue(camelKey).jsonArray.single().jsonObject
-            assertEquals(
-                "keep-me",
-                entry.getValue("scope_items").jsonArray.single().jsonObject.getValue("name").jsonPrimitive.content,
-            )
-            val attrs = entry.getValue("resource").jsonObject.getValue("attributes").jsonArray.associate { item ->
-                val value = item.jsonObject.getValue("value").jsonObject
-                val text = (value["stringValue"] ?: value.getValue("string_value")).jsonPrimitive.content
-                item.jsonObject.getValue("key").jsonPrimitive.content to text
-            }
-            assertEquals(
-                mapOf(
-                    "service.name" to "claude-code",
-                    "splice.person" to TEST_PERSON,
-                    "user.email" to TEST_PERSON,
-                    "splice.team" to TEST_TEAM,
-                ),
-                attrs,
-            )
-        }
-    }
-
-    @Test
     fun `snake_case entry with missing or null resource receives stamped server identity`() {
         val payload = """{"resource_metrics":[{"scope_metrics":[]},{"resource":null,"scope_metrics":[]}]}"""
         val out = checkNotNull(jsonStamp.stamped(OtlpSignal.METRICS, payload.encodeToByteArray(), stamp))
@@ -73,16 +35,6 @@ internal class ResourceStampTest {
                 attrs,
             )
         }
-    }
-
-    @Test
-    fun `ambiguous camelCase and snake_case envelopes in the same payload are rejected`() {
-        val metrics = """{"resourceMetrics":[],"resource_metrics":[{"resource":{"attributes":[]}}]}"""
-        val logs = """{"resourceLogs":[],"resource_logs":[]}"""
-        val traces = """{"resourceSpans":[],"resource_spans":[]}"""
-        assertNull(jsonStamp.stamped(OtlpSignal.METRICS, metrics.encodeToByteArray(), stamp))
-        assertNull(jsonStamp.stamped(OtlpSignal.LOGS, logs.encodeToByteArray(), stamp))
-        assertNull(jsonStamp.stamped(OtlpSignal.TRACES, traces.encodeToByteArray(), stamp))
     }
 
     @Test

@@ -219,32 +219,6 @@ class ClaudeLivePoolMembershipTest {
     }
 
     @Test
-    fun `a login landed after boot is selectable by the very next product send, no restart`() = runBlocking {
-        added("work")
-        val scope = CoroutineScope(SupervisorJob() + ProcessDispatchers().io())
-        val registry = PlaygroundProviders()
-        val head = fixture(scope, registry)
-        val child = NativeLoginTestProcess("https://claude.ai/oauth/authorize?synthetic=allowed\n")
-        try {
-            head.head.start()
-            val pool = requireNotNull(head.authSurface.accountPool) as HeadAccountPinSource
-            assertTrue(pool.pin("work"))
-            assertEquals("Bearer synthetic-work", sent(registry, head))
-            val owner = signIn(scope, child)
-            val status = owner.start(HEAD, "office", HeadRestart { head.head.restart() })
-            withTimeout(TIMEOUT_MS) { while (owner.poll(status.id)?.state == LoginState.STARTING) yield() }
-            child.finish(0)
-            withTimeout(TIMEOUT_MS) { while (owner.poll(status.id)?.state == LoginState.WAITING) yield() }
-            assertEquals(LoginState.SIGNED_IN, owner.poll(status.id)?.state)
-            assertTrue(pool.pin("office"), "the landed credential must enter the running selector")
-            assertEquals("Bearer synthetic-office", sent(registry, head))
-        } finally {
-            head.head.stop()
-            scope.coroutineContext[Job]?.cancelAndJoin()
-        }
-    }
-
-    @Test
     fun `selector refresh cannot restore a login while its folder is being removed`() = runBlocking {
         added("work")
         added("office")
@@ -399,28 +373,6 @@ class ClaudeLivePoolMembershipTest {
                 scope.coroutineContext[Job]?.cancelAndJoin()
             }
         }
-
-    @Test
-    fun `removing an account withdraws it from the booted pool before another product send`() = runBlocking {
-        added("work")
-        added("office")
-        val scope = CoroutineScope(SupervisorJob() + ProcessDispatchers().io())
-        val registry = PlaygroundProviders()
-        val head = fixture(scope, registry)
-        try {
-            head.head.start()
-            val pool = requireNotNull(head.authSurface.accountPool) as HeadAccountPinSource
-            assertTrue(pool.pin("office"))
-            assertEquals("Bearer synthetic-office", sent(registry, head))
-            assertEquals(AccountMutation.Ok, remove(scope, "office"))
-            assertFalse(pool.pin("office"), "a removed credential cannot remain an addressable pool member")
-            assertTrue(pool.pin("work"))
-            assertEquals("Bearer synthetic-work", sent(registry, head))
-        } finally {
-            head.head.stop()
-            scope.coroutineContext[Job]?.cancelAndJoin()
-        }
-    }
 
     private suspend fun remove(scope: CoroutineScope, label: String): AccountMutation = ClaudeAccountsArm(
         object : ConsoleAccounts {

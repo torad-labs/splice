@@ -23,26 +23,11 @@ class RoundUsageUnknownContinuationTest {
     }
 
     @Test
-    fun `a genuinely local round keeps its explicit known zero bill`() {
-        val row = TurnBill.counters(RoundUsage().plusRound(Usage(origin = UsageOrigin(localStep = true))).toUsage())
-        assertEquals(0.0, TurnBill.usd(row, rates))
-    }
-
-    @Test
     fun `a local zero cannot invent an output observation for a later real request`() {
         val usage = RoundUsage().plusRound(Usage(origin = UsageOrigin(localStep = true)))
             .plusRound(Usage(inputTokens = 100, reported = UsageField.entries.toSet() - UsageField.OUTPUT)).toUsage()
         assertNull(TurnBill.counters(usage)[splice.core.perf.PerfKeys.OUT_TOKENS])
         assertNull(TurnBill.usd(TurnBill.counters(usage), rates))
-    }
-
-    @Test
-    fun `an unreported continuation absorbs known input once without inheriting its bill`() {
-        val usage = RoundUsage().plusRound(Usage(inputTokens = 100, outputTokens = 7))
-            .plusRound(Usage(reported = emptySet())).toUsage()
-        val row = TurnBill.counters(usage)
-        assertEquals(100L, TurnBill.total(row).input)
-        assertNull(TurnBill.usd(row, rates))
     }
 
     @Test

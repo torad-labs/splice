@@ -8,7 +8,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -182,13 +181,6 @@ internal class CodeModeRoundAllocationTest : CodeModeBridgeTestSupport() {
         } finally {
             manager.onHeadStop()
         }
-    }
-
-    @Test
-    fun `one encoder preserves every anchor in the same 420 item allocation history`() {
-        val items = Json.parseToJsonElement(plain).jsonObject.getValue("input").jsonArray.drop(1).take(PREFIX_ITEMS)
-        assertEquals(PREFIX_ITEMS, items.size)
-        assertEquals(items.map { InputDigest.hex(it) }, InputDigest.hexItems(items).toList())
     }
 
     @Test

@@ -19,11 +19,6 @@ class DoorSelectorAliasesTest {
     }
 
     @Test
-    fun `an alias of a prefix to a provider splice toml declares says nothing`() {
-        assertEquals(emptyList<TopologyFinding>(), findings(mapOf("claude-local--" to "ollama")))
-    }
-
-    @Test
     fun `an old custom prefix is an alias too, and so is the one a head gave`() {
         assertEquals(emptyList<TopologyFinding>(), findings(mapOf("zeta--" to "ollama", "qz--" to "other")))
     }

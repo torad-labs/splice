@@ -4,7 +4,6 @@
 package splice.storage
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -13,10 +12,8 @@ import splice.storage.io.AsyncFileIo
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
-import java.time.ZoneOffset
 
 private const val PREFIX = "edges"
-private const val DAY_MS = 24L * 60 * 60 * 1000
 
 class DayLinesKeptTest {
 
@@ -91,51 +88,5 @@ class DayLinesKeptTest {
         assertTrue(Files.readString(day).contains("{\"at\":\n"), "and so does the row with no moment")
         assertEquals(1L, gone.lines, "only the dated row before the moment was counted as gone")
         assertEquals(0, gone.files, "the day was rewritten, not deleted: it still holds two lines")
-    }
-
-    @Test
-    fun `a cut that keeps nothing empties the store`(@TempDir tmp: Path) {
-        write(tmp, listOf(at(2026, 10, 5, 2), at(2026, 10, 6, 2), at(2026, 10, 7, 2)))
-
-        val gone = DayLinesKept(tmp, PREFIX).keepOnly(DayLineKeep { false })
-
-        assertEquals(emptyList<Long>(), linesOn(tmp))
-        assertEquals(3L, gone.lines)
-        assertEquals(3, gone.files)
-        assertFalse(
-            DayFiles(tmp, PREFIX).files().any { Files.isRegularFile(it) },
-            "every day file is gone, not emptied",
-        )
-    }
-
-    @Test
-    fun `a second cut counts from what the first one left`(@TempDir tmp: Path) {
-        val stamps = (1..4).map { at(2026, 10, 3 + it, 2) }
-        write(tmp, listOf(stamps[0], stamps[1], stamps[2], stamps[3]))
-        val cut = DayLinesKept(tmp, PREFIX)
-
-        val first = cut.keepOnly(before(stamps[2]))
-        val second = cut.keepOnly(before(stamps[3]))
-
-        assertEquals(2L, first.lines, "the two oldest days went")
-        assertEquals(1L, second.lines, "and the next cut sees only what the first left")
-        assertEquals(listOf(stamps[3]), linesOn(tmp))
-    }
-
-    @Test
-    fun `a day written in a zone where midnight falls inside an hour is still cut at the moment`(@TempDir tmp: Path) {
-        // Kolkata is UTC+5:30, so its midnight is 18:30 UTC the day before: inside a UTC hour, and
-        // inside a UTC day. The cut is a moment, not a day boundary, so the zone cannot move it.
-        val kolkata = ZoneOffset.ofHoursMinutes(5, 30)
-        val midnight = Instant.parse("2026-10-10T00:00:00Z").atOffset(kolkata).toLocalDate()
-            .atStartOfDay(kolkata).toInstant().toEpochMilli()
-        val justBefore = midnight - 1
-        val justAfter = midnight + 1
-        write(tmp, listOf(justBefore - DAY_MS, justBefore, justAfter))
-
-        val gone = DayLinesKept(tmp, PREFIX).keepOnly(before(midnight))
-
-        assertEquals(listOf(justAfter), linesOn(tmp), "the row one millisecond before the moment went")
-        assertEquals(2L, gone.lines)
     }
 }

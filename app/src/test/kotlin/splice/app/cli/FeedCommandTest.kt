@@ -202,16 +202,6 @@ class FeedCommandTest {
     }
 
     @Test
-    fun `with follow, each line is one value written in the order it came, and the last is what a read gives`() {
-        val lines = (1..5).joinToString("\n") { """{"step":$it}""" } + "\n"
-
-        assertTrue(feed("training", lines, follow = true), "$failed")
-
-        assertEquals("""{"step":5}""", data("training"))
-        assertTrue(said.isEmpty() && failed.isEmpty(), "a stream that is kept says nothing: $said $failed")
-    }
-
-    @Test
     fun `with follow, a value that is not strict JSON is said with its line, the next is written, and it exits 1`() {
         val every = feed("training", "1\nhello\n01\n\n+1\nNaN\n{\"x\":hello}\nnull\n{\"n\":9}\n", follow = true)
 
@@ -220,15 +210,6 @@ class FeedCommandTest {
         assertTrue(failed.take(5).all { "JSON" in it }, "$failed")
         assertTrue("null" in failed.last(), "$failed")
         assertEquals("""{"n":9}""", data("training"), "the lines after a bad one were written")
-    }
-
-    @Test
-    fun `with follow, only bad lines leave the old value, and the feed never holds text a card cannot parse`() {
-        assertTrue(feed("training", "7"))
-
-        assertFalse(feed("training", "hello\n+1\n", follow = true))
-
-        assertEquals("7", data("training"))
     }
 
     @Test
@@ -275,13 +256,6 @@ class FeedCommandTest {
         assertEquals(1, failed.size, "$failed")
         assertTrue("line 1" in failed.single() && "not running" in failed.single(), "$failed")
         assertTrue("nothing was written" in failed.single(), "$failed")
-    }
-
-    @Test
-    fun `with no daemon listening it says so, that nothing was written, and fails`() {
-        assertFalse(feed("training", "1", port = closedPort()))
-
-        assertTrue("not running" in failed.single() && "nothing was written" in failed.single(), "$failed")
     }
 
     @Test

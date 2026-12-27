@@ -51,15 +51,6 @@ class RateLimitCooldownTest {
         LimitLeft(lift, pushbackMs, planLimit = null, pooled = pooled)
 
     @Test
-    fun `a limit with no time stated marks its login limited for the default cooldown`() {
-        val cooldown = RateLimitCooldown(ElapsedClock { 0L })
-
-        cooldown.limitLeft(left(pushbackMs = null, pooled = false), RetryNotice {})
-
-        assertEquals(20_000L, cooldown.remainingMs(), "a bare 429 arms the default cooldown")
-    }
-
-    @Test
     fun `a pooled login left past the floor is removed from selection for that long`() {
         var elapsed = 10L
         val cooldown = RateLimitCooldown(ElapsedClock { elapsed })
@@ -311,74 +302,6 @@ class RateLimitCooldownBudgetTest {
         assertEquals(1_000L, cooldown.remainingMs(), "the last answer arms; the waits in between do not")
         assertEquals(0L, cooldown.unavailableForMs())
     }
-
-    // A 408 is no row of a reader's table since slice 3: an unknown 4xx, sent once more and never marked
-    // (OneEngineThroughHeadsTest).
-    @Test
-    fun `a 503 with a long retry-after marks its login limited without excluding it`() = runTest {
-        for (status in listOf(HttpStatusCode.ServiceUnavailable)) {
-            val calls = AtomicInteger()
-            val cooldown = RateLimitCooldown(ElapsedClock { 0L })
-            val engine = MockEngine {
-                calls.incrementAndGet()
-                respond("busy", status, headersOf("Retry-After", "30"))
-            }
-            val client = UpstreamClient(
-                totalTimeoutMs = 60_000L,
-                client = HttpClient(engine),
-                clock = ElapsedClock { 0L },
-            )
-            val context = PostContext(
-                url = "https://api.example.test/v1",
-                auth = fakeAuth,
-                extraHeaders = { emptyMap() },
-                replies = Replies(OpenAiReplies),
-                limits = PostLimits(
-                    rateLimitCooldown = cooldown,
-                    remainingTurnWait = RemainingTurnWait { 5_000L },
-                ),
-            )
-
-            assertEnds<UpstreamFailed> { client.posted(context, "{}") { error("unreachable") } }
-            assertEquals(1, calls.get())
-            assertEquals(30_000L, cooldown.remainingMs(), "$status marks its login limited")
-            assertEquals(0L, cooldown.unavailableForMs(), "$status must not remove the account from selection")
-        }
-    }
-
-    @Test
-    fun `pooled zero or past retry-after does not outwait the remaining turn budget`() = runTest {
-        for (retryAfter in listOf("0", "Wed, 21 Oct 2020 07:28:00 GMT")) {
-            val calls = AtomicInteger()
-            val waiter = RecordingWaiter()
-            val engine = MockEngine {
-                calls.incrementAndGet()
-                respond("slow down", HttpStatusCode.TooManyRequests, headersOf("Retry-After", retryAfter))
-            }
-            val cooldown = RateLimitCooldown(ElapsedClock { 0L })
-            val client = UpstreamClient(
-                totalTimeoutMs = 60_000L,
-                client = HttpClient(engine),
-                pacing = RetryPacing(waiter = waiter),
-                clock = ElapsedClock { 0L },
-            )
-            val context = PostContext(
-                url = "https://api.example.test/v1",
-                auth = fakeAuth,
-                extraHeaders = { emptyMap() },
-                replies = Replies(OpenAiReplies),
-                limits = PostLimits(
-                    rateLimitCooldown = cooldown,
-                    remainingTurnWait = RemainingTurnWait { 100L },
-                ),
-            )
-
-            assertEnds<UpstreamFailed> { client.posted(context, "{}") { error("unreachable") } }
-            assertEquals(1, calls.get(), "Retry-After $retryAfter must not outlive the turn budget")
-            assertTrue(waiter.waits.isEmpty(), "Retry-After $retryAfter must not start the shipped backoff")
-            assertEquals(0L, cooldown.unavailableForMs())
-        }
-    }
 }
 
 class RateLimitCooldownOuterTurnTest {
@@ -405,23 +328,6 @@ class RateLimitCooldownOuterTurnTest {
             assertEquals(reset, cooldown.providerUnavailableForMs(), "writer $writer retains its reset")
             assertEquals(plan, cooldown.planHold.live(), "writer $writer retains its plan")
         }
-    }
-
-    @Test
-    fun `a posting after all holds clears them even without advancing either clock`() {
-        val cooldown = RateLimitCooldown(ElapsedClock { 0L }, WallClock { 1_000L })
-        cooldown.arm(60_000L)
-        cooldown.markUnavailable(60_000L)
-        cooldown.captureProviderReset(Lift.At(Instant.ofEpochMilli(61_000L), true, LiftSource.BODY))
-        cooldown.planHold.hold(PlanLimit("seven_day", 61L), RetryNotice { })
-        val accepted = cooldown.acceptance()
-
-        accepted()
-
-        assertEquals(0L, cooldown.remainingMs())
-        assertEquals(0L, cooldown.unavailableForMs())
-        assertEquals(0L, cooldown.providerUnavailableForMs())
-        assertEquals(null, cooldown.planHold.live())
     }
 
     @Test

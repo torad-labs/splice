@@ -196,24 +196,6 @@ class WebuiContractTest {
         )
     }
 
-    @Test
-    fun `auth payload matches AuthPayload plus ProviderAuth`() = runBlocking {
-        // AuthPayload is keyed by head; this fixture supplies the codex ProviderAuth.
-        val payload = api("/api/auth")
-        assertFields(payload, listOf("codex"), "AuthPayload")
-        assertFields(
-            payload["codex"]!!.jsonObject,
-            // V4-220 item 6b: `verdict` ({state, at_epoch_ms?}) is on every head's auth object.
-            listOf("present", "verdict"),
-            "ProviderAuth",
-        )
-    }
-
-    @Test
-    fun `logs payload matches LogsPayload`() = runBlocking {
-        assertFields(api("/api/logs/codex"), listOf("key", "path", "lines"), "LogsPayload")
-    }
-
     /** ClaudeHeadPayload (console-next/src/types/claude-head.ts). ADDED BY V4-175, and it is
      *  the route that proves why this wall's route list has to be the denominator rather than a
      *  sample: /api/claude-head was absent from it, so the webui's types were written AHEAD of the

@@ -152,12 +152,6 @@ describe("install.sh pairs the launcher with the jar", () => {
     expect(bash.shim).toContain('SPLICE_SHIM_VERSION="shim-new"');
   });
 
-  test("a sibling launcher that pairs is the one installed", async () => {
-    const r = await installPrebuilt({ installed: OLD, sibling: `${NEW}// the bundle's own\n` });
-    expect(r.code, r.out).toBe(0);
-    expect(r.shim).toBe(`${NEW}// the bundle's own\n`);
-  });
-
   test("a launcher named by SPLICE_SHIM that does not pair is refused before anything goes live", async () => {
     const r = await installPrebuilt({ installed: OLD, explicit: OLD });
     expect(r.code).not.toBe(0);

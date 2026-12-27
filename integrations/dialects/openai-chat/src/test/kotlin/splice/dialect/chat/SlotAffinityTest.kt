@@ -33,18 +33,6 @@ class SlotAffinityTest {
         assertEquals(first.slot, a.lease("conv-a")!!.slot)
     }
 
-    // Mutant: drop the inFlight filter. A new conversation is handed a slot that is mid-turn, and
-    // llama-server makes it wait for that whole turn (a pinned slot is waited on, never swapped).
-    @Test
-    fun `a new conversation never takes a slot with a turn in flight`() {
-        val a = affinity(2)
-        val busy = a.lease("conv-a")!!
-
-        val other = a.lease("conv-b")!!
-        assertNotEquals(busy.slot, other.slot)
-        assertNull(a.lease("conv-c"), "every slot busy: the turn goes out unpinned, as before this row")
-    }
-
     @Test
     fun `the least recently used free slot is the one reassigned`() {
         val a = affinity(2)

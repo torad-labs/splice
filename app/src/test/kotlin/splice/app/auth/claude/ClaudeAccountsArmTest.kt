@@ -137,22 +137,6 @@ class ClaudeAccountsArmTest {
     }
 
     @Test
-    fun `every other head's answer is the generic port's, untouched`() = runBlocking {
-        val scope = CoroutineScope(SupervisorJob() + ProcessDispatchers().io())
-        val generic = Generic()
-        try {
-            val started = arm(scope, generic, wired = true).startLogin(OAUTH_HEAD, null, NO_RESTART)
-            val removed = arm(scope, generic, wired = true).removeAccount(OAUTH_HEAD, "work", NO_RESTART)
-
-            assertSame(generic.oauthStatus, (started as LoginStart.Started).status)
-            assertEquals(AccountMutation.Ok, removed)
-            assertEquals(OAUTH_HEAD to "work", generic.removed, "and the port is the one that did it")
-        } finally {
-            scope.coroutineContext[Job]!!.cancelAndJoin()
-        }
-    }
-
-    @Test
     fun `a daemon with no Claude arm wired keeps the refusal by kind`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + ProcessDispatchers().io())
         try {

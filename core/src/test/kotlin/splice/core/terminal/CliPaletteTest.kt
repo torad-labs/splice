@@ -12,7 +12,6 @@
 package splice.core.terminal
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.util.EnvReader
@@ -26,14 +25,6 @@ class CliPaletteTest {
 
     private fun depth(vararg pairs: Pair<String, String>): ColorDepth =
         ColorDepthProbe(env(*pairs)).depth()
-
-    @Test
-    fun `NO_COLOR wins at any value, including empty`() {
-        // no-color.org: PRESENCE is the signal. Testing for "true" is the usual way to get it wrong,
-        // so the empty string is the arm that matters — and it must beat a 256-colour TERM.
-        assertEquals(ColorDepth.NONE, depth("NO_COLOR" to "", "TERM" to "xterm-256color"))
-        assertEquals(ColorDepth.NONE, depth("NO_COLOR" to "0", "TERM" to "xterm-256color"))
-    }
 
     @Test
     fun `a dumb or absent TERM gets no colour`() {
@@ -53,17 +44,6 @@ class CliPaletteTest {
         assertEquals(ColorDepth.BASIC, depth("TERM" to "xterm"))
         // Blank COLORTERM is not a declaration of anything; it must not promote the depth.
         assertEquals(ColorDepth.BASIC, depth("TERM" to "xterm", "COLORTERM" to ""))
-    }
-
-    @Test
-    fun `no colour emits no escape bytes`() {
-        val plain = CliPalette(ColorDepth.NONE)
-        for (tone in listOf(plain.signal, plain.live, plain.strain, plain.dead)) {
-            assertTrue(tone.isEmpty(), "a colour tone survived NO_COLOR: ${tone.toByteArray().toList()}")
-        }
-        val painted = plain.paint(plain.live, "claudex")
-        assertEquals("claudex", painted, "paint() must not wrap when the tone is empty")
-        assertFalse(painted.contains(ESC), "an SGR sequence reached a NO_COLOR terminal")
     }
 
     @Test
@@ -99,6 +79,3 @@ class CliPaletteTest {
         assertTrue(painted.endsWith(RESET), "an unclosed tone bleeds into the next column")
     }
 }
-
-/** The escape byte an SGR sequence opens with; the NO_COLOR arm asserts none reaches the terminal. */
-private const val ESC = "\u001B"

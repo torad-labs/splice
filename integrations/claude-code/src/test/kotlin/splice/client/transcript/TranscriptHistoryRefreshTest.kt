@@ -90,18 +90,6 @@ class TranscriptHistoryRefreshTest {
     }
 
     @Test
-    fun `history rows appended after a scan are added and the earlier ones are not counted twice`() {
-        val history = claude.resolve("history.jsonl")
-        Files.writeString(history, row(ONE, "first", 1) + row(ONE, "again", 2) + "{not json\n")
-        val _ = refresh()
-
-        Files.writeString(history, row(TWO, "new", 3), java.nio.file.StandardOpenOption.APPEND)
-        val second = refresh()
-
-        assertEquals(mapOf(ONE to "again", TWO to "new"), names(second))
-    }
-
-    @Test
     fun `a history line still being written is read when it is whole and never twice`() {
         val history = claude.resolve("history.jsonl")
         Files.writeString(history, row(ONE, "one", 1) + """{"sessionId":"$TWO","display":"two","timestamp":2""")

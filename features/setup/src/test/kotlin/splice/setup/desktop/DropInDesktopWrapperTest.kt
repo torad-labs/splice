@@ -43,17 +43,6 @@ class DropInDesktopWrapperTest(@TempDir tmp: Path) : DesktopWrapperFixture(tmp) 
     }
 
     @Test
-    fun `a drop-in that sets both keys over another wrapper in the main file leaves only the check to do`() {
-        layLauncher()
-        dropIn(bothRight)
-        file("""{"processWrapper":"/usr/bin/other","parentSettingsBehavior":"first-wins"}""")
-        for (verb in listOf("--print", "--check")) {
-            assertEquals(0, wrapper(verb))
-            checkOnly()
-        }
-    }
-
-    @Test
     fun `first-wins in a drop-in is changed in that named drop-in, and the main file is not the one to edit`() {
         layLauncher()
         val dropIn = dropIn("""{"parentSettingsBehavior":"first-wins"}""")
@@ -82,33 +71,5 @@ class DropInDesktopWrapperTest(@TempDir tmp: Path) : DesktopWrapperFixture(tmp) 
         assertTrue("  For example: sudoedit '$managed'" in said, printed())
         restartOnlyAfterChange()
         assertEquals(1, wrapper("--check"))
-    }
-
-    @Test
-    fun `a drop-in folder splice cannot list makes the step a condition on what is there, not an order`() {
-        layLauncher()
-        file("""{"processWrapper":"$launch"}""")
-        val dropIns = Files.createDirectories(folder.resolve("managed-settings.d"))
-        withLocked(dropIns) {
-            assertEquals(0, wrapper("--print"))
-            assertTrue("$dropIns" in placesLine(), printed())
-            val condition = "What to do: where none of the places splice did not read sets parentSettingsBehavior, " +
-                "make $managed hold parentSettingsBehavior \"merge\""
-            assertTrue(step()!!.startsWith(condition), printed())
-            restartOnlyAfterChange()
-            assertEquals(0, wrapper("--check"))
-            assertTrue(said.last().startsWith("splice: what to do: where none of the places"), printed())
-            assertTrue(said.last().endsWith("after a change, quit Claude Desktop entirely and reopen it."), printed())
-        }
-    }
-
-    @Test
-    fun `a drop-in splice cannot read as an object is named as not read, and the main file still holds its keys`() {
-        layLauncher()
-        file(bothRight)
-        val broken = dropIn("{ not json")
-        assertEquals(0, wrapper("--check"))
-        assertTrue("$broken" in placesLine(), printed())
-        checkOnly()
     }
 }

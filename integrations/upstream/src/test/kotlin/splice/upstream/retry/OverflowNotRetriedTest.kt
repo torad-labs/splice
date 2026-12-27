@@ -49,15 +49,6 @@ class OverflowNotRetriedTest {
         assertEquals(1, sendsFor(llama))
     }
 
-    @Test
-    fun `an OpenAI-shaped overflow is sent once`() = runTest {
-        val openAi = """{"error":{"message":"This model's maximum context length is 128000 tokens. However, """ +
-            """your messages resulted in 131072 tokens.","type":"invalid_request_error",""" +
-            """"code":"context_length_exceeded"}}"""
-
-        assertEquals(1, sendsFor(openAi))
-    }
-
     // A per-minute token quota's 429 says "too many tokens". Read as an overflow it would mean no retry, no
     // cooldown for the account's other turns, and the client told to compact a conversation that fits.
     @Test

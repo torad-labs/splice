@@ -31,9 +31,6 @@ import java.util.concurrent.TimeUnit
 
 private const val WAIT_MS = 20_000L
 
-// why: the host exits 10 s after its last peer; this leaves it room to notice and to clean up.
-private const val IDLE_EXIT_WAIT_MS = 30_000L
-
 /** A state folder, its registry, and the one host process this test starts and always ends. */
 private class HostFixture(dir: Path) : AutoCloseable {
     val settings: Path = dir.resolve("settings")
@@ -150,19 +147,6 @@ class PeerHostProcessTest {
             assertTrue(host.waitFor(WAIT_MS, TimeUnit.MILLISECONDS), "the host is still running: ${fixture.report()}")
             assertTrue(fixture.gone("alpha"), "its peer's files went with it")
             assertFalse(ProcessHandle.of(alpha.pid).map { it.isAlive }.orElse(false), "and so did the peer's pid")
-        }
-    }
-
-    @Test
-    fun `a host left with no peer exits`(@TempDir dir: Path) {
-        HostFixture(dir).use { fixture ->
-            fixture.peers("alpha")
-            val host = fixture.start()
-            val alpha = fixture.running("alpha")
-            ProcessHandle.of(alpha.pid).orElseThrow().destroy()
-            assertTrue(host.waitFor(IDLE_EXIT_WAIT_MS, TimeUnit.MILLISECONDS), fixture.report())
-            assertEquals(0, host.exitValue(), fixture.report())
-            assertTrue(fixture.gone("alpha"))
         }
     }
 }

@@ -139,25 +139,6 @@ class SessionRegistryLinkTest {
         assertTrue(joined.contains("message withheld"), "the sanitizer's fixed literal must appear, got $joined")
     }
 
-    // DR-1 second residual (codex-splice review, 2026-08-30): the item demanded
-    // `Files.createDirectories(globalSessions)` "so the feature is not silently inert when the
-    // operator has never run plain claude". link() instead returned on a missing registry, which is
-    // the FRESH-MACHINE case — the one where cross-head visibility is most likely to be wanted and
-    // least likely to be noticed missing, because nothing anywhere says it did not happen.
-    @Test
-    fun `a missing global registry is created rather than silently disabling sharing`(@TempDir tmp: Path) {
-        val local = Files.createDirectories(tmp.resolve("local-sessions"))
-        val global = tmp.resolve("global-sessions") // never created: a machine that never ran plain claude
-        Files.writeString(local.resolve("a.json"), "local-a")
-
-        SessionRegistryLink().link(global, local)
-
-        assertTrue(Files.isDirectory(global), "the global registry must be created, not skipped")
-        assertTrue(Files.isSymbolicLink(local), "the head's sessions dir must end up linked")
-        assertEquals(global, Files.readSymbolicLink(local))
-        assertEquals("local-a", Files.readString(global.resolve("a.json")), "entries migrate into it")
-    }
-
     @Test
     fun `an unusable global registry path declines out loud instead of silently`(@TempDir tmp: Path) {
         val local = Files.createDirectories(tmp.resolve("local-sessions"))

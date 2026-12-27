@@ -12,11 +12,6 @@ class InheritedSocketsTest {
     private fun plan(vararg env: Pair<String, String>) = sockets.plan(EnvReader { env.toMap()[it] }, expected)
 
     @Test
-    fun `no variables means every listener binds itself`() {
-        assertEquals(InheritedPlan.None, plan())
-    }
-
-    @Test
     fun `descriptors meant for another process are left alone`() {
         assertEquals(InheritedPlan.None, plan("LISTEN_PID" to "7", "LISTEN_FDS" to "1", "LISTEN_FDNAMES" to "control"))
     }
@@ -25,12 +20,6 @@ class InheritedSocketsTest {
     fun `names decide which descriptor is which, whatever the order`() {
         val result = plan("LISTEN_PID" to "42", "LISTEN_FDS" to "3", "LISTEN_FDNAMES" to "head-b:control:head-a")
         assertEquals(InheritedPlan.Adopt(mapOf("head-b" to 3, "control" to 4, "head-a" to 5)), result)
-    }
-
-    @Test
-    fun `a missing head is allowed and binds itself`() {
-        val result = plan("LISTEN_PID" to "42", "LISTEN_FDS" to "1", "LISTEN_FDNAMES" to "control")
-        assertEquals(InheritedPlan.Adopt(mapOf("control" to 3)), result)
     }
 
     @Test

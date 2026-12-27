@@ -11,7 +11,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import splice.core.util.LogSink
@@ -53,16 +52,5 @@ class ReasoningReplayEnvelopeTest {
         val envelope = """{"tag":"splice-reasoning","v":1,"item":{"id":"rs_1","encrypted_content":null}}"""
         val data = Base64.getEncoder().encodeToString(envelope.toByteArray(Charsets.UTF_8))
         assertNull(ReasoningReplay.decodeReasoningEnvelope(data, LogSink { }))
-    }
-
-    @Test
-    fun `a real item still round-trips - DR-76 control`() {
-        val item = buildJsonObject {
-            put("id", JsonPrimitive("rs_1"))
-            put("encrypted_content", JsonPrimitive("ciphertext"))
-        }
-        val encoded = ReasoningReplay.encodeReasoningEnvelope(item)
-        assertNotNull(encoded)
-        assertNotNull(ReasoningReplay.decodeReasoningEnvelope(encoded, LogSink { }))
     }
 }

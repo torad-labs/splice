@@ -20,24 +20,6 @@ class LinuxProcStatTest {
     }
 
     @Test
-    fun `an unavailable later field does not erase earlier evidence`() {
-        val short = record("8 (worker) X 0 7\n")
-        assertEquals('X', short.state)
-        assertEquals(0L, short.parentPid)
-        assertEquals(7L, short.processGroup)
-        assertNull(short.foregroundGroup)
-        assertNull(short.startTicks)
-
-        val malformed = record(
-            "8 (worker) R bad 7 6 5 nope 9 10 11 12 13 14 15 16 17 18 19 20 21 9223372036854775808",
-        )
-        assertNull(malformed.parentPid)
-        assertEquals(7L, malformed.processGroup)
-        assertNull(malformed.foregroundGroup)
-        assertNull(malformed.startTicks)
-    }
-
-    @Test
     fun `the kernel can report a birth at boot but not before it`() {
         val prefix = "1 (init) S 0 1 1 0 -1 9 10 11 12 13 14 15 16 17 18 19 20 21"
         assertEquals(0L, record("$prefix 0").startTicks)

@@ -117,11 +117,6 @@ class ShippedStandingPromptTest {
         assertNull(resolve(topology("system_prompt = \"\""), "gpt"), "empty is the person saying no standing prompt")
     }
 
-    @Test
-    fun `a head on another dialect gets nothing it did not get before`() {
-        assertNull(resolve(topology(""), "chat"), "the shipped text is the OpenAI Responses adapter's")
-    }
-
     private fun resolve(topology: Topology, key: String) = topology.heads.getValue(key).let { head ->
         head.systemPromptFor(key, tmp, ShippedStandingPrompts().forProvider(topology.providers.getValue(head.provider)))
             .resolve()

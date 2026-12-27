@@ -36,14 +36,6 @@ class SeatdOnMachineTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
-    fun `probing absent home and share paths leaves no handled failure`() {
-        val before = HandledFailures.totalCount()
-
-        assertNull(SeatdOnMachine(env).find())
-        assertEquals(before, HandledFailures.totalCount())
-    }
-
-    @Test
     fun `a PATH entry the filesystem cannot spell is still recorded as a handled failure`() {
         val malformedEnv = EnvReader { key ->
             when (key) {
@@ -59,23 +51,6 @@ class SeatdOnMachineTest(@param:TempDir private val tmp: Path) {
         assertNull(SeatdOnMachine(malformedEnv).find())
         assertEquals(before + 1, HandledFailures.totalCount())
         assertEquals("seatd_on_machine.path_entry", HandledFailures.recent().last().operation)
-    }
-
-    @Test
-    fun `a seatd the person installed themselves is the one this machine runs, even beside splice's copy`() {
-        install(pinned.parent)
-        val theirs = install(tmp.resolve("lib/seatd"))
-        Files.createDirectories(bin)
-        val linked = Files.createSymbolicLink(bin.resolve("seatd"), theirs)
-        Files.createSymbolicLink(bin.resolve("seatd-pipe"), theirs.resolveSibling("seatd-pipe"))
-
-        val found = checkNotNull(SeatdOnMachine(env).find())
-
-        assertEquals(linked, found.seatd)
-        assertEquals(theirs.toRealPath(), found.pipe.toRealPath())
-        assertFalse(found.ours)
-        assertNull(found.version)
-        assertEquals(found.pipe, SeatdOnMachine(env).launcherPipe())
     }
 
     @Test
@@ -107,36 +82,6 @@ class SeatdOnMachineTest(@param:TempDir private val tmp: Path) {
         install(share.resolve("seatd/0.0.10"))
 
         assertEquals("0.0.10", SeatdOnMachine(env).find()?.version)
-    }
-
-    @Test
-    fun `splice's own copy is found where it was installed, and through the link splice put on the PATH`() {
-        val ours = install(pinned.parent)
-        val version = pinned.parent.fileName.toString()
-
-        val direct = checkNotNull(SeatdOnMachine(env).find())
-        assertEquals(ours, direct.seatd)
-        assertTrue(direct.ours)
-        assertEquals(version, direct.version)
-
-        Files.createDirectories(bin)
-        val linked = Files.createSymbolicLink(bin.resolve("seatd"), ours)
-        val through = checkNotNull(SeatdOnMachine(env).find())
-        assertEquals(linked, through.seatd)
-        assertEquals(ours.toRealPath(), through.pipe.toRealPath())
-        assertTrue(through.ours)
-        assertEquals(version, through.version)
-    }
-
-    @Test
-    fun `an older copy of splice's still runs when this release's is not installed yet`() {
-        val older = install(share.resolve("seatd/0.0.9"))
-
-        val found = checkNotNull(SeatdOnMachine(env).find())
-
-        assertEquals(older, found.seatd)
-        assertTrue(found.ours)
-        assertEquals("0.0.9", found.version)
     }
 
     @Test

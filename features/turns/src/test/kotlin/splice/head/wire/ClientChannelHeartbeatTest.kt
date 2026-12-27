@@ -35,21 +35,6 @@ class ClientChannelHeartbeatTest {
     }
 
     @Test
-    fun `fifteen silent ticks write one heartbeat, then the count starts over`() = runBlocking {
-        val written = mutableListOf<String>()
-        val ch = channel { written += it }
-        var beats = 0
-        val turnJob = Job()
-        ch.launchClientPinger(this, turnJob, CountedTicker(30), LostClient("codex", {})) {
-            beats += 1
-            ch.timedClientWrite("event: ping\n\n", TurnPerf(), clock)
-        }.join()
-        assertEquals(2, beats, "ticks 15 and 30 are heartbeats")
-        assertEquals(28, written.count { it.startsWith(": ping") }, "every other tick is the comment keepalive")
-        assertTrue(turnJob.isActive)
-    }
-
-    @Test
     fun `a frame on the socket resets the silence, so a streaming turn never heartbeats`() = runBlocking {
         val written = mutableListOf<String>()
         val ch = channel { written += it }

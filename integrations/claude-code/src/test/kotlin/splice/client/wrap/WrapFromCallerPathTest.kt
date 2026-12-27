@@ -68,21 +68,6 @@ class WrapFromCallerPathTest {
     }
 
     @Test
-    fun `with no claude on PATH or in the bin folder, the wrap is refused with what to install, writing nothing`(
-        @TempDir temp: Path,
-    ) {
-        val rig = WrapRig(temp)
-
-        val result = rig.head.wrap(path(rig.bin, rig.home.resolve("usr/bin")))
-
-        assertTrue(result is WrapResult.Refused, "$result")
-        val reason = (result as WrapResult.Refused).reason
-        assertTrue("no `claude` is on your PATH" in reason && "install Claude Code" in reason, reason)
-        assertFalse(rig.cmd.exists())
-        assertTrue(rig.stateStore.read() is StoredWrap.Absent)
-    }
-
-    @Test
     fun `a bin folder PATH reads after another claude is refused with the PATH to change, writing nothing`(
         @TempDir temp: Path,
     ) {

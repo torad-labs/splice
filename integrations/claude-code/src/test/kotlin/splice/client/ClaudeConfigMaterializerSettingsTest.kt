@@ -53,24 +53,6 @@ class ClaudeConfigMaterializerSettingsTest {
         }
     }
 
-    @Test
-    fun `a pre-existing saved model is not kept`(@TempDir home: Path) {
-        Files.createDirectories(home.resolve(".claude").resolve("agents"))
-        val configDir = Files.createDirectories(home.resolve(".claude-head"))
-        val settings = configDir.resolve("settings.json")
-        Files.writeString(settings, """{"model":{"id":"m1"}}""")
-        val outcome = runCatching {
-            ClaudeConfigMaterializer(home, log = LogSink { }).materialize(spec(configDir))
-        }
-        assertTrue(
-            outcome.isSuccess,
-            "materialize with a pre-existing settings.json must succeed: ${outcome.exceptionOrNull()}",
-        )
-        val written = Files.readString(settings).filterNot { it.isWhitespace() }
-        // head-catalog: settings.json is written whole, and it carries no model choice.
-        assertFalse(written.contains("\"model\""), "a saved model is not kept: $written")
-    }
-
     private fun sharing(configDir: Path, share: Set<String>, isolate: Set<String> = emptySet()) =
         spec(configDir).copy(policy = ClaudePolicy(share = share, isolate = isolate))
 

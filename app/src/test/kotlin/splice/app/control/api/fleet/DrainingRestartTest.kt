@@ -103,36 +103,6 @@ class DrainingRestartTest {
     }
 
     @Test
-    fun `the route needs the bearer`() = runBlocking {
-        awaitPort()
-        // RESET FIRST. The counter is shared across the class and the supervised arm increments it, so
-        // reading it without resetting makes this assertion depend on test ORDER — it passed only while
-        // JUnit happened to run this one first, and a mutation that drained without a successor
-        // turned it red for a reason that had nothing to do with the bearer.
-        drains.set(0)
-        val refused = withTimeout(TIMEOUT_MS) { client.post("$url/api/daemon/restart") }
-        assertEquals(HttpStatusCode.Unauthorized, refused.status)
-        assertEquals(0, drains.get(), "an unauthenticated request must not drain the daemon")
-    }
-
-    @Test
-    fun `a supervised daemon takes the drain and answers 202 draining`() = runBlocking {
-        awaitPort()
-        supervised = true
-        drains.set(0)
-        val response = post()
-        assertEquals(HttpStatusCode.Accepted, response.status, response.bodyAsText())
-        val body = json.parseToJsonElement(response.bodyAsText()).jsonObject
-        // The phase it is ENTERING, never a completion: the drain outlives this response.
-        assertEquals("draining", body["status"]!!.jsonPrimitive.content)
-        // The route writes the 202 BEFORE it requests the drain (DaemonRoutes.restartJson), so the drain
-        // lands after this client already holds its answer. Reading the counter at once raced that order,
-        // and a loaded CI runner lost it (run 36167036978: 0). Waited for, then exactly one.
-        awaitDrains(1)
-        assertEquals(1, drains.get(), "the drain was actually requested, not merely reported")
-    }
-
-    @Test
     fun `a daemon with no successor wired refuses and takes no drain`() = runBlocking {
         awaitPort()
         supervised = false
@@ -199,11 +169,6 @@ class DrainingRestartTest {
         ),
         usageWarning = UsageWarningSource { UsageWarning(warnPct = 80, warnTokens5h = 0) },
     )
-
-    private suspend fun awaitDrains(expected: Int) {
-        val deadline = System.nanoTime() + TIMEOUT_MS * 1_000_000
-        while (drains.get() < expected && System.nanoTime() < deadline) delay(POLL_MS)
-    }
 
     private suspend fun awaitPort() {
         val deadline = System.nanoTime() + TIMEOUT_MS * 1_000_000

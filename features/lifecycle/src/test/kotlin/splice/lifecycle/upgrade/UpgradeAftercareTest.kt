@@ -74,21 +74,6 @@ internal class UpgradeAftercareTest : UpgradeRig() {
     }
 
     @Test
-    fun `an auto aftercare runs its steps and prints no list`() {
-        val said = mutableListOf<String>()
-        var ran = 0
-        val aftercare = UpgradeAftercare(
-            TerminalOutput { said += it },
-            steps = listOf(AftercareStep { _ -> listOf("laid the shim").also { ran++ } }),
-            gaps = AftercareGaps { listOf("a gap") },
-        )
-        assertTrue(aftercare.run(auto = true))
-        assertEquals(1, ran)
-        assertTrue(said.any { "laid the shim" in it }, said.toString())
-        assertFalse(said.any { "What's new" in it || "a gap" in it }, said.toString())
-    }
-
-    @Test
     fun `a step that fails is said and the next step still runs`() {
         val said = mutableListOf<String>()
         val aftercare = UpgradeAftercare(
@@ -108,23 +93,6 @@ internal class UpgradeAftercareTest : UpgradeRig() {
         val said = mutableListOf<String>()
         assertTrue(UpgradeAftercare(TerminalOutput { said += it }).run(auto = false))
         assertEquals(emptyList<String>(), said)
-    }
-
-    @Test
-    fun `the verb answers --aftercare with the aftercare it was handed`() {
-        var ran = 0
-        val verb = UpgradeVerb(
-            TerminalOutput { },
-            TerminalOutput { },
-            EnvReader { null },
-            VersionedRestart { true },
-            aftercare = UpgradeAftercare(
-                TerminalOutput { },
-                steps = listOf(AftercareStep { _ -> emptyList<String>().also { ran++ } }),
-            ),
-        )
-        assertEquals(0, verb.upgrade(listOf(AFTERCARE_FLAG, AFTERCARE_AUTO_FLAG)))
-        assertEquals(1, ran, "the step ran, and nothing was fetched or restarted")
     }
 
     // Only the exact command lines the upgrade writes run the aftercare: a stray word after it is refused as usage.

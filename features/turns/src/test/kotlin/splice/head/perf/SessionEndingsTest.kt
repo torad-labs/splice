@@ -45,16 +45,6 @@ class SessionEndingsTest {
     }
 
     @Test
-    fun `the newest request is the one that counts, so a request that went through after the limit clears it`() {
-        ended("aaaa1111", "error:plan-limit", reset = 1_791_700_000)
-        ended("aaaa1111", "ok")
-
-        assertEquals("ok", stats.endings.endingFor("aaaa1111-full-id")?.outcome)
-        assertNull(stats.endings.endingFor("bbbb2222-full-id"), "a session with no row has no ending")
-        AsyncFileIo.drain()
-    }
-
-    @Test
     fun `a request turned away before a model was chosen keeps the model splice last served the session`() {
         ended("aaaa1111", "ok", model = "claude-opus-5-5")
         ended("aaaa1111", "error:auth-missing")

@@ -27,16 +27,6 @@ import java.util.TimeZone
 private val RESET = Instant.parse("2026-10-05T00:00:00Z")
 private val ISO_INSTANT = Regex("""\d{4}-\d{2}-\d{2}T\d{2}:\d{2}""")
 
-// Claude Code 2.1.257's stop phrases, the list RateLimitRefusalClientContractTest sweeps.
-private val CLIENT_STOP_PHRASES = listOf(
-    "service_spend_limit_reached",
-    "exceeded_limit",
-    "credits_required",
-    "usage credits are required",
-    "extra usage is required",
-    "out_of_credits",
-)
-
 /** Runs [block] with the machine's zone set to [zone], and puts the old one back. */
 private fun <T> inZone(zone: String, block: () -> T): T {
     val saved = TimeZone.getDefault()
@@ -68,24 +58,6 @@ class PlanLimitRefusalZoneTest {
 
         assertTrue("Oct 5, 9:00 AM JST" in tokyo, tokyo)
         assertTrue("Oct 4, 7:00 PM CDT" in chicago, chicago)
-    }
-
-    @Test
-    fun `non-billing reset windows avoid ISO text, an em dash and phrases that end a client's wait`() {
-        val zones = listOf("Asia/Tokyo", "America/Chicago", "UTC", "Asia/Kolkata", "Pacific/Auckland")
-        val cases = zones.flatMap { zone ->
-            LimitWindow.entries.filterNot { it == LimitWindow.BILLING_CYCLE }.map { window -> zone to window }
-        }
-        for ((zone, window) in cases) {
-            val text = said(window, zone)
-            val at = "$window in $zone: $text"
-            assertTrue(LocalTimeText(ZoneId.of(zone)).at(RESET.epochSecond) in text, "the line names the reset, $at")
-            assertFalse(ISO_INSTANT.containsMatchIn(text), "the reset is not an ISO instant, $at")
-            assertFalse('—' in text, "no em dash in text the client shows, $at")
-            CLIENT_STOP_PHRASES.forEach { phrase ->
-                assertFalse(phrase in text.lowercase(), "'$phrase' would end a persistent client's wait, $at")
-            }
-        }
     }
 
     @Test

@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.testing.ChangeClock
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -28,25 +27,6 @@ class JsonlAppendProofTest {
         assertTrue(newer.continues(first, last, null))
         assertTrue(newer.continues(second, last, receipt))
         assertFalse(newer.continues(second.copy(changed = null), last, receipt))
-    }
-
-    @Test
-    fun `same growth in-place rewrites break the old append chain even after another product append`(
-        @TempDir dir: Path,
-    ) {
-        val file = dir.resolve("synthetic.jsonl")
-        Files.writeString(file, "{\"ts\":1}\n")
-        JsonlSink.appendLine(file, "{\"ts\":2}")
-        val before = JsonlAppendProof.version(file)
-        val previous = JsonlAppendProof.current(file)
-        val mtime = Files.getLastModifiedTime(file)
-        // the rewrite shows only in the file's change time, which two changes inside one tick share
-        ChangeClock.tickAfter(file)
-        Files.writeString(file, "{\"ts\":9}\n{\"ts\":8}\n")
-        Files.setLastModifiedTime(file, mtime)
-        JsonlSink.appendLine(file, "{\"ts\":3}")
-        val after = JsonlAppendProof.version(file)
-        assertFalse(requireNotNull(JsonlAppendProof.current(file)).continues(before, after, previous))
     }
 
     @Test

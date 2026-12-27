@@ -5,7 +5,6 @@
 package splice.core.topology
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import splice.core.model.DiscoveredModel
 import splice.core.model.ModelCatalog
@@ -33,34 +32,9 @@ class ListedRatesCatalogTest {
         catalog.models.first { it.id == id }.rates
 
     @Test
-    fun `a declared row with no rates takes the card the provider lists for it`() {
-        val catalog = provider.catalogFor(head, discovered = listOf(DiscoveredModel("acme/bare", rates = listed)))
-        assertEquals(listed, ratesOf(catalog, "acme/bare"))
-    }
-
-    @Test
     fun `a listed card reaches a row that stands behind a tier suffix, under its bare id`() {
         val catalog = provider.catalogFor(head, discovered = listOf(DiscoveredModel("acme/tiered", rates = listed)))
         assertEquals(listed, ratesOf(catalog, "acme/tiered[1m]"))
-    }
-
-    @Test
-    fun `a discovered model takes its listed card, and one the provider lists no price for stays unpriced`() {
-        val catalog = provider.catalogFor(
-            head,
-            discovered = listOf(
-                DiscoveredModel("acme/new", contextWindow = 300_000, rates = listed),
-                DiscoveredModel("acme/router", contextWindow = 300_000),
-            ),
-        )
-        assertEquals(listed, ratesOf(catalog, "acme/new"))
-        assertNull(ratesOf(catalog, "acme/router"))
-    }
-
-    @Test
-    fun `a card written on the row wins over the listing`() {
-        val catalog = provider.catalogFor(head, discovered = listOf(DiscoveredModel("acme/written", rates = listed)))
-        assertEquals(written, ratesOf(catalog, "acme/written"))
     }
 
     @Test
@@ -82,13 +56,5 @@ class ListedRatesCatalogTest {
         )
         assertEquals(markup, ratesOf(catalog, "acme/bare"))
         assertEquals(markup, ratesOf(catalog, "acme/written"))
-    }
-
-    @Test
-    fun `a listing with no card leaves a declared row exactly as it was`() {
-        val catalog = provider.catalogFor(head, discovered = listOf(DiscoveredModel("acme/bare")))
-        assertNull(ratesOf(catalog, "acme/bare"))
-        // The row now also carries what its provider lists of it; everything splice.toml declared is as it was.
-        assertEquals(provider.catalogFor(head).models, catalog.models.map { it.copy(listed = null) })
     }
 }

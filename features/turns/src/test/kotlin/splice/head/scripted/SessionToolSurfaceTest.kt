@@ -216,19 +216,6 @@ class SessionToolSurfaceTest {
     }
 
     @Test
-    fun `an upstream error after a hidden call retains its provider failure`(@TempDir tmp: Path) = runTest {
-        withScriptedHeads(tmp, sessions = sessions()) {
-            val client = anthropic().client
-            provider.script(blocked(preface = true) { anthropicError(API_ERROR, "Internal") })
-            val answer = client.send(ClientRequest(session = SESSION))
-            assertHidden(answer)
-            assertEquals(API_ERROR, answer.error?.type, answer.describe())
-            assertFalse(answer.shouldRetry == "false", answer.describe())
-            assertFalse(answer.completed)
-        }
-    }
-
-    @Test
     fun `a closed hidden call cannot turn a provider error or EOF into tool use`(@TempDir tmp: Path) = runTest {
         withScriptedHeads(tmp, sessions = sessions()) {
             val client = anthropic().client

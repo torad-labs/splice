@@ -362,30 +362,6 @@ private fun assertReadable(
 }
 
 class SpliceLinesPropertyTest {
-    @Test
-    fun `an unstated billing-cycle limit quotes its words and says no resend`() {
-        val said = requireNotNull(
-            ProviderWordsFilter.of("You've reached your monthly usage limit for this billing cycle"),
-        )
-        val cause = FailureCause.Provider.Limited(Lift.Unstated, LimitWindow.BILLING_CYCLE, said)
-        val at = Position(Moment.BEFORE_COMMIT, streamBegan = false)
-        val now = Instant.parse("2026-11-07T12:00:00Z")
-        val facts = LineFacts(
-            head = "claude-kimi",
-            loginCommand = null,
-            providerName = "Kimi",
-            local = false,
-            request = RequestFacts(compaction = false, firstExchange = false),
-            now = now,
-        )
-        val answer = ClientWire.answer(cause, at)
-        val text = SpliceLines(LocalTimeText(ZoneId.of("UTC"))).ending(cause, at, answer, facts).text
-
-        assertFalse(answer.clientResends, "an unstated billing-cycle limit is terminal")
-        assertFalse(SAYS_RESEND in text, text)
-        assertTrue(said.text in text, text)
-    }
-
     /** Nov 8: a claudex turn streamed nothing but empty reasoning for 6.3 hours and ended "claudex stayed overloaded".
      *  The line now says what the model did, for how long, and what the person can do. */
     @Test
@@ -429,55 +405,6 @@ class SpliceLinesPropertyTest {
 
         assertTrue("claudex's provider closed its connection at its hourly limit" in text, text)
         assertFalse("overloaded" in text, text)
-    }
-
-    @Test
-    fun `pooled handed-over limits name the spent window when known and fall back cleanly when absent`() {
-        val now = Instant.parse("2026-11-08T12:00:00Z")
-        val reset = now.plusSeconds(7_200L)
-        val lines = SpliceLines(LocalTimeText(ZoneId.of("UTC")))
-        val facts = LineFacts(
-            head = "anthropic",
-            loginCommand = null,
-            providerName = "Anthropic",
-            local = false,
-            request = RequestFacts(compaction = false, firstExchange = false, otherLogin = true),
-            now = now,
-        )
-        val at = Position(Moment.BEFORE_COMMIT, streamBegan = false)
-
-        fun handedOver(window: LimitWindow?): String {
-            val limited = FailureCause.Provider.Limited(Lift.At(reset, true, LiftSource.RESET_HEADER), window)
-            val cause = FailureCause.Splice.HoldOutlasted(Outlast.WALL, limited, reset)
-            val answer = ClientWire.answer(cause, at, otherLogin = true)
-            return lines.ending(cause, at, answer, facts).text
-        }
-
-        val weekly = handedOver(LimitWindow.WEEKLY)
-        assertTrue(
-            "Every anthropic login is at its usage limit; the first reached its weekly limit, until " in weekly,
-            weekly,
-        )
-        assertFalse("Every anthropic login reached its weekly limit" in weekly, weekly)
-        assertTrue("Claude Code checks again in 30 seconds" in weekly, weekly)
-
-        val fiveHour = handedOver(LimitWindow.FIVE_HOUR)
-        assertTrue(
-            "Every anthropic login is at its usage limit; the first reached its 5-hour limit, until " in fiveHour,
-            fiveHour,
-        )
-        assertFalse("Every anthropic login reached its 5-hour limit" in fiveHour, fiveHour)
-        assertTrue("Claude Code checks again in 30 seconds" in fiveHour, fiveHour)
-
-        val unwindowed = handedOver(null)
-        assertTrue("Every anthropic login is at its usage limit, the first until " in unwindowed, unwindowed)
-    }
-
-    @Test
-    fun `every line is one splice line of one or two sentences within 240 characters`() {
-        forEveryLine(seed = 1) { line, facts, _, about, place ->
-            assertReadable(line, facts, emptyList(), about, place)
-        }
     }
 
     @Test

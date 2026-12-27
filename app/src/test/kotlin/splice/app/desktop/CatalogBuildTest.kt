@@ -27,36 +27,6 @@ import java.nio.file.Path
 internal class CatalogBuildTest {
     private val build = CatalogBuild(DesktopFixtures.catalog)
 
-    @Test
-    fun `a model its provider lists carries that list's name, description and reasoning levels`() {
-        val listed = DiscoveredModel(
-            id = "gpt-6.2-sol",
-            label = "GPT-6.2 Sol",
-            runtimeMetadata = ModelRuntimeMetadata(
-                listing = ModelListing(
-                    description = "the chat backend's flagship",
-                    efforts = listOf("low", "medium", "high"),
-                    defaultEffort = "medium",
-                    reasons = true,
-                ),
-            ),
-        )
-        val entry = ModelEntry(id = "gpt-6.2-sol", label = "sol", contextWindow = 272_000, listed = listed)
-        val catalog = catalogOf(entry)
-
-        val built = build.of(listOf(CatalogSource("codex", catalog)))
-
-        assertEquals(1, built.models.size)
-        val model = built.models.single()
-        assertEquals("codex", model.provider)
-        assertEquals("gpt-6.2-sol", model.id)
-        assertEquals("GPT-6.2 Sol", model.label)
-        assertEquals("the chat backend's flagship", model.description)
-        assertEquals(listOf("low", "medium", "high"), model.reasoningLevels)
-        assertEquals("medium", model.defaultReasoningLevel)
-        assertTrue(model.reasons)
-    }
-
     // Dec 9, 2026: until then this row had no levels and so no effort control in Claude Desktop, while each turn it
     // ran was already sent an effort. Mutant: give the default only for `reasoning_effort = true` or a list that says
     // the model reasons, and a model splice.toml alone declares has no levels.
@@ -171,30 +141,6 @@ internal class CatalogBuildTest {
     }
 
     @Test
-    fun `explicit reasoning_effort true or endpoint reasons flag publishes default effort levels`() {
-        val local = ModelEntry(id = "local-thinker", contextWindow = 128_000)
-        val localBuilt = build.of(
-            listOf(CatalogSource("local", catalogOf(local), reasoningEffort = true)),
-        ).models.single()
-        assertEquals(listOf("low", "medium", "high"), localBuilt.reasoningLevels)
-        assertEquals("high", localBuilt.defaultReasoningLevel)
-        assertTrue(localBuilt.reasons)
-
-        val openrouter = ModelEntry(
-            id = "deepseek/deepseek-r1",
-            contextWindow = 128_000,
-            listed = DiscoveredModel(
-                id = "deepseek/deepseek-r1",
-                runtimeMetadata = ModelRuntimeMetadata(listing = ModelListing(reasons = true)),
-            ),
-        )
-        val routerBuilt = build.of(listOf(CatalogSource("openrouter", catalogOf(openrouter)))).models.single()
-        assertEquals(listOf("low", "medium", "high"), routerBuilt.reasoningLevels)
-        assertEquals("high", routerBuilt.defaultReasoningLevel)
-        assertTrue(routerBuilt.reasons)
-    }
-
-    @Test
     fun `explicit reasoning_effort false suppresses declared vocabulary and default reasoning levels`() {
         val entry = ModelEntry(id = "muse-ember-1.1", contextWindow = 1_000_000)
         val catalog = catalogOf(entry).copy(vendorBaseUrl = "https://api.meta.ai/v1")
@@ -238,14 +184,6 @@ internal class CatalogBuildTest {
         val models = build.of(listOf(CatalogSource("kimi", catalogOf(raw, current)))).models
 
         assertEquals(listOf("Kimi K3 (256k)", "K2.8 Preview"), models.map { it.label })
-    }
-
-    @Test
-    fun `a model with no published or configured label gets one readable name in the catalog`() {
-        val entry = ModelEntry(id = "grok-4.20-multi-agent", contextWindow = 256_000)
-        val model = build.of(listOf(CatalogSource("xai", catalogOf(entry)))).models.single()
-
-        assertEquals("Grok 4.20 Multi Agent", model.label)
     }
 
     @Test

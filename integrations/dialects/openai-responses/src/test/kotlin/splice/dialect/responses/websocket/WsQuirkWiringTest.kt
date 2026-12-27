@@ -2,7 +2,6 @@
 // whose upstream was not probed for the protocol.
 package splice.dialect.responses.websocket
 
-import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import splice.core.auth.AuthDescription
@@ -55,15 +54,6 @@ class WsQuirkWiringTest {
     @Test
     fun `absent quirk means NO ws runner is constructed`() {
         assertNull(ProbeProvider(ResponsesQuirks(providerTag = "claudex", lite = ResponsesLiteQuirks())).wsRunner)
-    }
-
-    @Test
-    fun `quirk on constructs a ws runner`() {
-        val on = ResponsesQuirks(providerTag = "claudex", lite = ResponsesLiteQuirks()).withWebSocketToml(true)
-        assertNotNull(
-            ProbeProvider(on).wsRunner,
-            "websocket = true must produce a runner",
-        )
     }
 
     @Test

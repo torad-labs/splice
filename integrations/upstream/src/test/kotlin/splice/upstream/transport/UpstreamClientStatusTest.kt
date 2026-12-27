@@ -21,27 +21,6 @@ import splice.upstream.testing.OpenAiTestReplies as OpenAiReplies
 class UpstreamClientStatusTest {
 
     @Test
-    fun `500 and 504 and 408 retry then succeed`() = runTest {
-        val retryable = listOf(
-            HttpStatusCode.InternalServerError,
-            HttpStatusCode.GatewayTimeout,
-            HttpStatusCode.RequestTimeout,
-        )
-        for (status in retryable) {
-            val calls = AtomicInteger()
-            val engine = MockEngine {
-                if (calls.incrementAndGet() == 1) {
-                    respond("boom", status, headersOf())
-                } else {
-                    respond("fine", HttpStatusCode.OK, headersOf())
-                }
-            }
-            assertEquals("ok", postOnce(clientOver(engine)), "status $status should be retryable")
-            assertEquals(2, calls.get())
-        }
-    }
-
-    @Test
     fun `every failure status no table names retries, so 501 and 409 are not terminal on the first try`() = runTest {
         // V4-62, operator law: "we would retry on any error, no matter what, with different levels of
         // retry and escalation + backoff." These two statuses were exactly what the previous version

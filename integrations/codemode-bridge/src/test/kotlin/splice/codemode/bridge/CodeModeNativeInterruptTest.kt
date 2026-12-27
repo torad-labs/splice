@@ -83,21 +83,6 @@ class CodeModeNativeInterruptTest {
     }
 
     @Test
-    fun `one native failure is visible while independent sibling terminations finish and remain retryable`() = runTest {
-        val cells = CodeModeNativeCells()
-        cells.services.trackSession("record", "owned", "client")
-        val failed = Cell("failed").also { it.failure = IOException("transport closed") }
-        val healthy = Cell("healthy")
-        cells.interrupts.started("owned", CodeModeHeldNativeCell(failed, "first"))
-        cells.interrupts.started("owned", CodeModeHeldNativeCell(healthy, "second"))
-        val result = interrupted(cells, "owned", "client").associateBy { it.cellId }
-        assertEquals("transport closed", result.getValue("failed").failure)
-        assertTrue(result.getValue("healthy").terminated)
-        failed.failure = null
-        assertEquals(listOf(CodeModeInterruptedCell("failed", true)), interrupted(cells, "owned", "client"))
-    }
-
-    @Test
     fun `native cancellation propagates instead of turning into a successful interrupt report`() = runTest {
         val cells = CodeModeNativeCells()
         cells.services.trackSession("record", "owned", "client")

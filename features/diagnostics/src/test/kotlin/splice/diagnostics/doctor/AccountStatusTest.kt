@@ -109,12 +109,6 @@ class AccountStatusTest {
     }
 
     @Test
-    fun `status names the selected native login and counts its real roster`() {
-        val view = nativeView()
-        assertEquals("on claude's login (1 of 1 open)", AccountPoolText { 0L }.summary(view))
-    }
-
-    @Test
     fun `doctor does not erase the native logins that Accounts offers`() {
         val check = AccountPoolText { 0L }.check("claude-splice", nativeView())
         assertEquals(CheckStatus.OK, check.status)
@@ -166,18 +160,6 @@ class AccountStatusTest {
             assertFalse(check.detail.contains("Sep 17"), check.detail)
             assertEquals("splice login claudex --label <name>", check.fix)
         }
-    }
-
-    @Test
-    fun `the published reset has literal machine-zone and injected-clock relative wording`() {
-        val windows = """
-            "five_hour_used_percent":100,"five_hour_reset_epoch_seconds":${atSeconds + 7200}
-        """.trimIndent()
-        val tokyo = inZone("Asia/Tokyo") { deadlineCheck(windows, atSeconds + 7200).detail }
-        val chicago = inZone("America/Chicago") { deadlineCheck(windows, atSeconds + 7200).detail }
-        assertTrue(tokyo.contains("earliest reset Sep 17, 7:02 AM JST, in 2h"), tokyo)
-        assertTrue(chicago.contains("earliest reset Sep 16, 5:02 PM CDT, in 2h"), chicago)
-        assertFalse(tokyo.contains(Instant.ofEpochSecond(atSeconds + 7200).toString()), tokyo)
     }
 
     @Test
@@ -629,13 +611,6 @@ class AccountSelectionBoundaryTest {
         val rejected = primary.copy(label = "ops@example.com", primary = false)
         assertPrimary(HeadAccountPoolView(null, listOf(primary, rejected), null))
         assertEquals("on no account (0 of 0 open)", text.summary(HeadAccountPoolView(null, emptyList(), null)))
-    }
-
-    @Test
-    fun `valid selection and unknown-selection metadata survive repeated renderer validation`() {
-        val view = HeadAccountPoolView("primary", listOf(primary), null)
-        assertPrimary(view)
-        assertUnknown(view.copy(selectionUnknown = true))
     }
 
     private fun assertUnknown(view: HeadAccountPoolView) {

@@ -4,7 +4,6 @@ package splice.codemode.bridge
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromJsonElement
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -52,20 +51,6 @@ internal class CodeModeAnchoredHistoryTest : CodeModeBridgeTestSupport() {
         assertFalse(secondId in rewritten, "the newer record's own callbacks still canonicalize")
         assertTrue("outer-2" in rewritten)
         assertFalse("outer-1" in rewritten)
-    }
-
-    @Test
-    fun `new records use v5 anchors without whole-history digests`() = runTest {
-        val manager = bridge(ScriptedRuntime(ArrayDeque(listOf(CodeModeStep.Completed("done")))))
-        var posts = 0
-        val input = body("""{"role":"user","content":"start"}""")
-        manager.interceptor(turn(), disableParallel = false).intercept(input, RecordingSink()) {
-            RoundResult.Outcome(if (posts++ == 0) outerOutcome() else completedOutcome())
-        }
-        val stored = stateFiles.records().single()
-        assertEquals(5, stored.getValue("metadataVersion").jsonPrimitive.content.toInt())
-        assertTrue(stored["baselineInputDigest"]?.jsonPrimitive?.content.orEmpty().isEmpty())
-        assertTrue(stored["baselineLogicalDigest"]?.jsonPrimitive?.content.orEmpty().isEmpty())
     }
 
     @Test

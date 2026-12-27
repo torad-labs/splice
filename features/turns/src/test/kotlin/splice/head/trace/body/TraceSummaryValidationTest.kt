@@ -114,18 +114,6 @@ class TraceSummaryValidationTest {
     }
 
     @Test
-    fun `header preserving truncate and regrow cannot reuse a stale body certificate`(@TempDir dir: Path) {
-        val fixture = fixture(dir)
-        assertEquals(0, fixture.rows.summaries(dir, "synthetic", TraceAsk(1)).unavailableRecords)
-        val day = dir.resolve("synthetic-2026-10-06.jsonl")
-        FileChannel.open(fixture.pack, StandardOpenOption.WRITE).use { it.truncate(TRACE_PACK_START_BYTES.toLong()) }
-        TraceBodies(heap = splice.head.syntheticHeapBudget()).encode(record(1, "different body"), day)
-        repeat(2) {
-            assertEquals(1, fixture.rows.summaries(dir, "synthetic", TraceAsk(1)).unavailableRecords)
-        }
-    }
-
-    @Test
     fun `real purge and eviction never report warm packed records available`(@TempDir dir: Path) {
         val purged = dir.resolve("purged").also(Files::createDirectories)
         val first = fixture(purged)

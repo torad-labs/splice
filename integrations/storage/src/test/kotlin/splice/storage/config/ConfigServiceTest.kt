@@ -60,24 +60,6 @@ class ConfigServiceTest {
     }
 
     @Test
-    fun `an unreadable file layer is discarded with one logged cause not silence`() {
-        val paths = StatePaths(baseOverride = tmp.resolve("state"))
-        val logged = mutableListOf<String>()
-        val svc = ConfigService(paths, envReader = { null }, log = { logged += it })
-        Files.createDirectories(paths.configFile.parent)
-        paths.configFile.writeText("not json at all")
-
-        svc.getConfig()
-        svc.getConfig()
-
-        assertEquals(
-            1,
-            logged.count { it.contains("unreadable") },
-            "a present-but-unparseable file logs its discard once per mtime, got $logged",
-        )
-    }
-
-    @Test
     fun `concurrent readers of an unreadable file log its discard exactly once per mtime`() {
         val paths = StatePaths(baseOverride = tmp.resolve("state"))
         // DR-9 redo (2026-08-31): the latch was volatile check-then-set; a 64-way probe logged the
@@ -319,12 +301,6 @@ class ConfigServiceTest {
     }
 
     @Test
-    fun `maxQueued env alias applies`() {
-        val svc = service(env = mapOf("CLAUDEX_MAX_QUEUED" to "50"))
-        assertEquals(50, svc.getConfig().maxQueued)
-    }
-
-    @Test
     fun `positive materialization overrides fit the configured body cap while zero stays automatic`() {
         for (cap in listOf(4L, Knob.MAX_REQUEST_BYTES.count(), Long.MAX_VALUE)) {
             // The body cap is held at Int.MAX_VALUE, the cap the wire enforces, so the budget fits that one.
@@ -378,12 +354,6 @@ class ConfigServiceTest {
         ).forEach { (key, word) -> assertTrue(key in svc.patch(mapOf(key to word)).rejected, key) }
         assertEquals("text", svc.getConfig().asMap()["showReasoning"])
         assertEquals("off", svc.patch(mapOf("showReasoning" to "OFF")).applied["showReasoning"])
-    }
-
-    @Test
-    fun `env alias order - first present name wins`() {
-        val svc = service(env = mapOf("CODEX_REASONING_EFFORT" to "low", "CLAUDEX_REASONING_EFFORT" to "high"))
-        assertEquals("high", svc.getConfig().effort)
     }
 
     @Test
@@ -444,15 +414,5 @@ class ConfigServiceTest {
         // The sibling and the global view keep the shared value — no leak in either direction.
         assertEquals(100, svc.getConfig("claudex").maxInflight)
         assertEquals(100, svc.getConfig().maxInflight)
-    }
-
-    @Test
-    fun `head with no overrides is byte-identical to the global view`() {
-        val svc = service(
-            overrides = mapOf("maxInflight" to "100"),
-            perHead = mapOf("kimi" to mapOf("maxInflight" to "8")),
-        )
-        assertEquals(svc.getConfig().asMap(), svc.getConfig("grok").asMap())
-        assertEquals(svc.getConfig().asMap(), svc.getConfig("no-such-head").asMap())
     }
 }

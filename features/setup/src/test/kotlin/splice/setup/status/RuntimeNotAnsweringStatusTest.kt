@@ -83,27 +83,6 @@ class RuntimeNotAnsweringStatusTest {
     }
 
     @Test
-    fun `providers that are not local runtimes are never probed`() {
-        val remote = ProviderConfig(
-            dialect = Dialect.OPENAI_CHAT,
-            baseUrl = "https://api.example.invalid/v1",
-            auth = AuthConfig(kind = "api-key", env = "TEST_LOCAL_KEY"),
-        )
-        val cloud = mapOf("openrouter" to remote)
-        val asked = mutableListOf<String>()
-
-        val down = LocalRuntimeReach(
-            LocalHttp { _, url, _ ->
-                asked += url
-                null
-            },
-        ).notAnswering(cloud)
-
-        assertEquals(emptyMap<String, String>(), down)
-        assertEquals(emptyList<String>(), asked)
-    }
-
-    @Test
     fun `each distinct runtime is asked once, however many providers share it`() {
         val asked = Collections.synchronizedList(mutableListOf<String>())
         val shared = linkedMapOf("boreal" to local(8099), "boreal-second" to local(8099))

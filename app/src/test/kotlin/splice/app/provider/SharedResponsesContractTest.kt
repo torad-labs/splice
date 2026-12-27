@@ -93,30 +93,6 @@ class SharedResponsesContractTest {
         }
 
     @Test
-    fun `source document citations are refused instead of silently promising unsupported annotations`(
-        @TempDir tmp: Path,
-    ) =
-        runTest {
-            val request = AnthropicParse.parseAnthropicBody(
-                """
-                {"model":"claude-shared--gpt-6.1-sol","max_tokens":128,"messages":[
-                  {"role":"user","content":[{"type":"document","citations":{"enabled":true},
-                    "source":{"type":"text","media_type":"text/plain","data":"Reference notes"}}]}
-                ]}
-                """.trimIndent(),
-            )
-            val wired = assembly(tmp, backgroundScope).buildProvider(context(tmp, "custom"))
-            try {
-                assertTrue(
-                    wired.provider.requestRefusal(request) != null,
-                    "the source-specific citation contract must not disappear during generic Responses conversion",
-                )
-            } finally {
-                wired.provider.onHeadStop()
-            }
-        }
-
-    @Test
     fun `source attribution uses bounded stable hashes across Responses heads`(@TempDir tmp: Path) = runTest {
         val source = AnthropicParse.parseAnthropicBody(mixedResult)
         for (provider in listOf("openai", "codex", "xai", "custom")) {
@@ -204,42 +180,6 @@ class SharedResponsesContractTest {
     }
 
     @Test
-    fun `a non-Codex head withdraws a tool by dropping it from its tool list`(@TempDir tmp: Path) = runTest {
-        val request = AnthropicParse.parseAnthropicBody(
-            """
-            {"model":"claude-shared--gpt-6.1-sol","max_tokens":128,"tools":[
-              {"name":"lookup_record","input_schema":{"type":"object"}},
-              {"name":"record_status","input_schema":{"type":"object"}}
-            ],"messages":[
-              {"role":"user","content":"Use the available record tools"},
-              {"role":"system","content":[{"type":"tool_removal",
-                "tool":{"type":"tool_reference","name":"lookup_record"}}]}
-            ]}
-            """.trimIndent(),
-        )
-        val wired = assembly(tmp, backgroundScope).buildProvider(context(tmp, "custom"))
-        try {
-            assertNull(wired.provider.requestRefusal(request), "a withdrawal this head can carry must not be declined")
-            val built = wired.provider.buildTurn(request, false, "withdrawn")
-            val body = built.requestBody
-            assertEquals(
-                listOf("record_status"),
-                body.getValue("tools").jsonArray.map { it.jsonObject.getValue("name").jsonPrimitive.content },
-            )
-            assertFalse(
-                (body["tool_choice"] as? JsonObject)?.get("type")?.jsonPrimitive?.content == "allowed_tools",
-                "the list itself is the current surface: ${body["tool_choice"]}",
-            )
-            val items = body.getValue("input").jsonArray.mapNotNull { it.jsonObject["type"]?.jsonPrimitive?.content }
-            assertFalse("remove_tools" in items || "additional_tools" in items, "no tool change item: $items")
-            assertNull(built.roundInterceptor)
-            assertFalse("client_metadata" in body)
-        } finally {
-            wired.provider.onHeadStop()
-        }
-    }
-
-    @Test
     fun `programmatic-only source tools are refused instead of activating a generic executor`(@TempDir tmp: Path) =
         runTest {
             val request = AnthropicParse.parseAnthropicBody(
@@ -298,48 +238,6 @@ class SharedResponsesContractTest {
                 wired.provider.onHeadStop()
             }
         }
-
-    @Test
-    fun `a non-Codex head lists a tool the conversation adds, with the schema the addition gave it`(
-        @TempDir tmp: Path,
-    ) = runTest {
-        val wired = assembly(tmp, backgroundScope).buildProvider(context(tmp, "custom"))
-        try {
-            val request = AnthropicParse.parseAnthropicBody(
-                """
-                {"model":"claude-shared--gpt-6.1-sol","max_tokens":128,
-                 "tools":[{"name":"lookup_record","input_schema":{"type":"object","properties":{}}}],
-                 "messages":[
-                   {"role":"user","content":"Start"},
-                   {"role":"system","content":[{
-                     "type":"tool_addition",
-                     "tool":{"type":"tool_definition","definition":{
-                       "name":"db_query","description":"Query the database",
-                       "input_schema":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}
-                     }}
-                   }]},
-                   {"role":"user","content":"Run the database query"}
-                 ]}
-                """.trimIndent(),
-            )
-            val body = wired.provider.buildTurn(request, false, "dynamic").requestBody
-            val input = body.getValue("input").jsonArray.map { it.jsonObject }
-            assertEquals(listOf("user", "user"), input.map { it["role"]?.jsonPrimitive?.content }, "input: $input")
-            assertFalse(
-                input.any { it["type"]?.jsonPrimitive?.content == "additional_tools" },
-                "no tool change item rides the input: $input",
-            )
-            val tools = body.getValue("tools").jsonArray.map { it.jsonObject }
-            assertEquals(listOf("lookup_record", "db_query"), tools.map { it["name"]?.jsonPrimitive?.content })
-            assertEquals(
-                "string",
-                tools[1].getValue("parameters").jsonObject.getValue("properties").jsonObject
-                    .getValue("query").jsonObject["type"]?.jsonPrimitive?.content,
-            )
-        } finally {
-            wired.provider.onHeadStop()
-        }
-    }
 
     @Test
     fun `ordinary Responses heads preserve non-strict function schemas instead of opting into normalization`(

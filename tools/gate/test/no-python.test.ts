@@ -21,7 +21,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { WallError, enumerate, factsOf, guardVerdict, invokesPython, mismatchedCalls, wall } from "../src/lib/no-python.ts";
+import { WallError, enumerate, factsOf, guardVerdict, mismatchedCalls, wall } from "../src/lib/no-python.ts";
 import { layout } from "../src/lib/repo.ts";
 
 const { repoRoot } = layout();
@@ -289,12 +289,6 @@ describe("the no-python wall: invocations by structure", () => {
       commit(r);
     }, (r) => isTracked(r, path));
   }
-
-  test("invokesPython reads the file kind: the same words are an invocation in a script and prose in a README", () => {
-    expect(invokesPython("run.sh", "python3 x\n")).toBe(true);
-    expect(invokesPython("README.md", "python3 x\n")).toBe(false);
-    expect(invokesPython("t.ts", "// python3 x\n")).toBe(false);
-  });
 });
 
 // ─── the shape fixtures ────────────────────────────────────

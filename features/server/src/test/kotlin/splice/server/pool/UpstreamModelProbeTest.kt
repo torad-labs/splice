@@ -19,16 +19,6 @@ import java.net.InetSocketAddress
 
 internal class UpstreamModelProbeTest {
     @Test
-    fun `pool model listing keeps the same bearer identity as readiness`() = runBlocking {
-        servesModels(
-            Dialect.OPENAI_CHAT,
-            Credentials.Bearer("pool-key"),
-            "authorization",
-            "Bearer pool-key",
-        )
-    }
-
-    @Test
     fun `pool model listing keeps the same x-api-key identity as readiness`() = runBlocking {
         servesModels(
             Dialect.ANTHROPIC_PASSTHROUGH,

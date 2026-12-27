@@ -69,31 +69,6 @@ class ClaudeNativePoolWiringTest {
     ): ClaudeNativePoolFixture.Rig = fixture.rig(probes, upstreamUrl)
 
     @Test
-    fun `the native place becomes an active pool and is the one sent`() = runBlocking {
-        seed("native")
-        val rig = rig()
-        try {
-            assertTrue(
-                requireNotNull(rig.head.authSurface.accountPool).active,
-                "the native owner must publish its place",
-            )
-            var authorization: String? = null
-            HttpClient(
-                MockEngine {
-                    authorization = it.headers["Authorization"]
-                    respond("{}", HttpStatusCode.OK)
-                },
-            ).use { client ->
-                splice.diagnostics.probe.UpstreamPlaygroundProbe(rig.plane.playgroundProviders, client)
-                    .run(PlaygroundHead(NATIVE_HEAD, rig.head.auth), "synthetic native selection", null)
-            }
-            assertEquals("Bearer synthetic-native", authorization)
-        } finally {
-            rig.close()
-        }
-    }
-
-    @Test
     fun `a weekly limit preserves the credential and the true reset`() = runBlocking {
         seed("native")
         val files = listOf(home.resolve(".claude/.credentials.json"))

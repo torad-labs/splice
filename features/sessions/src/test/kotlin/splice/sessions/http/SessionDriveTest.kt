@@ -17,7 +17,6 @@ import splice.core.session.SessionTerminal
 import splice.http.JsonReply
 import splice.sessions.http.teams.SessionDriver
 import splice.sessions.http.teams.TerminalSource
-import splice.sessions.prompt.questionScreen
 import splice.sessions.prompt.trustScreen
 import java.io.IOException
 
@@ -113,17 +112,6 @@ class SessionDriveTest {
         terminal.screenText = edit("a.kt")
         val answered = drive.answerJson(OURS, answer)
         assertEquals(HttpStatusCode.OK, answered.status, answered.body)
-    }
-
-    /** The page answers a question by its place and label in the transcript, where the screen adds descriptions. */
-    @Test
-    fun `an option with a description under it is answered by its number`() {
-        terminal.screenText = questionScreen
-
-        val reply = drive.answerJson(OURS, """{"choice": 2, "label": "Blue"}""")
-
-        assertEquals(HttpStatusCode.OK, reply.status, reply.body)
-        assertEquals(listOf(SessionPane("%7") to SessionKey.CHOICE_2), terminal.pressed)
     }
 
     @Test

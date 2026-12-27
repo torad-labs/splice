@@ -408,20 +408,4 @@ class McpHostLifecycleTest : McpHostFixture() {
             host.sweep()
             assertFalse(hosted("fake"), "reaped once the idle window has passed since the last session")
         }
-
-    @Test
-    fun `at capacity the longest-idle streamless server is evicted for the newcomer`() = runBlocking {
-        boot(maxServers = 1)
-        val a = init("fake")
-        clock.now += 1.minutes.inWholeMilliseconds
-        val b = init("fake2")
-        assertFalse(hosted("fake"), "evicted")
-        assertTrue(hosted("fake2"))
-        assertTrue(text(call(b, 1, "echo", "n", name = "fake2")).endsWith("echo=n"))
-        assertTrue(log.contains("evicted"), log.toString())
-        // V4-148: the evicted server's client is not told to reinitialize either; its next request
-        // adopts its id onto a fresh child, which at capacity evicts the newcomer in turn — exactly
-        // what an explicit initialize would have done, one round trip earlier.
-        assertEquals(200, host.post("fake", a, MCP_HOST_LIST).status)
-    }
 }

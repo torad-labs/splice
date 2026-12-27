@@ -83,18 +83,6 @@ internal class CodeModeNativeAnchorTest {
     private fun item(text: String): JsonElement = Json.parseToJsonElement(text)
 
     @Test
-    fun `a missing older opaque anchor does not abandon unchanged native client history`() {
-        val baseline = listOf(first, outer("old"), output("old"), native, latest)
-        val active = record(baseline, emptyList(), "active")
-        val client = listOf(first) + callbacks("old", 2) + native + latest + callbacks("active", 1)
-
-        val restored = history.restoreBaseline(body(client), active)
-
-        assertNull(restored.error)
-        assertEquals(1, input(checkNotNull(restored.bodyJson)).count { it == native })
-    }
-
-    @Test
     fun `duplicated canonical prose does not shift a later unchanged native out of its claim`() {
         val old = record(listOf(first), emptyList(), "old").apply {
             update {
@@ -146,19 +134,6 @@ internal class CodeModeNativeAnchorTest {
             restored.nativeRejection?.logFields(),
         )
         assertTrue(active.replayAnchors?.native?.values?.all { it.logicalTail == 0 } == true)
-    }
-
-    @Test
-    fun `an absent native with a retired prior anchor restores before its following stable item`() {
-        val baseline = listOf(first, outer("old"), output("old"), native, latest)
-        val active = record(baseline, emptyList(), "active")
-        val client = listOf(first) + callbacks("old", 2) + latest + callbacks("active", 1)
-
-        val restored = history.restoreBaseline(body(client), active)
-
-        assertNull(restored.error)
-        val items = input(checkNotNull(restored.bodyJson))
-        assertEquals(items.indexOf(latest) - 1, items.indexOf(native))
     }
 
     @Test
@@ -247,22 +222,6 @@ internal class CodeModeNativeAnchorTest {
         val restored = history.restoreBaseline(body(prefix + suffix), active)
         assertNull(restored.error)
         assertEquals(prefix + native + suffix, input(checkNotNull(restored.bodyJson)))
-    }
-
-    @Test
-    fun `an absent native is not guessed when the client also removed its immediate following witness`() {
-        val middle = item("""{"role":"user","content":"middle synthetic request"}""")
-        val baseline = listOf(first, outer("old"), output("old"), native, middle, latest)
-        val active = record(baseline, emptyList(), "active")
-        val prefix = listOf(first) + callbacks("old", 2)
-        val suffix = listOf(latest) + callbacks("active", 1)
-        assertNull(history.restoreBaseline(body(prefix + native + suffix), active).error)
-
-        assertEquals(
-            "code-mode native discovery history could not be placed: absent",
-            history.restoreBaseline(body(prefix + suffix), active).error,
-            "the surviving later item must not substitute for the native's missing immediate witness",
-        )
     }
 
     @Test

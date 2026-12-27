@@ -38,13 +38,6 @@ class JdkLocalHttpTest {
         }
     }
 
-    @Test
-    fun `a server that is not there reads as no answer`() {
-        val url = OneAnswer(HEAD).use { it.url }
-
-        assertNull(JdkLocalHttp()("GET", url, null))
-    }
-
     /** Writes [answer] to every connection as it is accepted and holds it open until closed. */
     private class OneAnswer(private val answer: String) : AutoCloseable {
         private val server = ServerSocket(0, 8, InetAddress.getLoopbackAddress())

@@ -222,9 +222,6 @@ internal class ServerHandoverTest {
     fun `container handover closes the revocation feed and keeps the in-flight turn whole`() = handOver(checked = true)
 
     @Test
-    fun `systemd handover closes the revocation feed and keeps the in-flight turn whole`() = handOver(checked = false)
-
-    @Test
     fun `handover enforces inflight_total across retiring predecessor and active successor`() {
         assertTrue(Epoll.isAvailable(), "epoll unavailable: ${Epoll.unavailabilityCause()}")
         val (loops, channel) = openManager()

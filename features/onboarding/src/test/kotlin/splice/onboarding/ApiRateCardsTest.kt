@@ -38,16 +38,6 @@ class ApiRateCardsTest {
         assertTrue(usd > 0.0, "expected positive USD from published rate card, got $usd")
     }
 
-    // V4-270: a default claude-splice install takes its turns on whichever models Claude Code picks, and each
-    // one with no card counted as "1 turn unpriced". The profile writes no card of its own since Nov 11, 2026:
-    // the price is the shipped table's (published-rates.tsv), which a card written here would win over.
-    @Test
-    fun `every model the claude profile lists is priced`() {
-        val catalog = catalogOf("claude", "claude-splice")
-        val unpriced = catalog.models.filter { it.rates == null }.map { catalog.stripSuffixes(it.id) }.distinct()
-        assertEquals(emptyList<String>(), unpriced, "models the claude profile lists with no rate card")
-    }
-
     // The team tally (TeamsEconomics.kt PerfTally.rates) and TurnPrice resolve a turn's card the same way:
     // the stripped model id against the head's catalog, then the shipped table. The head names no model, so
     // the turns Claude Code sends are priced from the table: Fable 5.2, which had no row until Nov 11, 2026

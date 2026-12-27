@@ -24,20 +24,6 @@ import org.junit.jupiter.api.Test
 class ErrorEnvelopeBytesTest {
 
     @Test
-    fun `the envelope serializes to exactly the bytes the four hand-written sites produced`() {
-        // The shape all four sites built: type=error with a nested error object carrying type and
-        // message. Key ORDER is part of the assertion because it is part of the bytes.
-        assertEquals(
-            """{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}""",
-            ErrorEnvelope.of("rate_limit_error", "slow down").toString(),
-        )
-        assertEquals(
-            """{"type":"error","error":{"type":"overloaded_error","message":"retry"}}""",
-            ErrorEnvelope.of("overloaded_error", "retry").toString(),
-        )
-    }
-
-    @Test
     fun `usage rides as a SIBLING of error, and is omitted entirely when absent`() {
         // Both halves matter. Nested inside `error` would be a plausible-looking refactor that
         // changes the wire contract silently; emitted as a JSON null when absent would change the

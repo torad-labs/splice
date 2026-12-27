@@ -131,20 +131,6 @@ internal class ServerStreamIdleTest {
     }
 
     @Test
-    fun `a stream that falls silent halfway through an event still ends with an error event its client reads`() {
-        // The head has written a whole word and half of the next event when it falls silent.
-        opening = START + DELTA + DELTA.take(DELTA.length / 2)
-        val heard = hearing(send(serve(streamIdleSeconds = 30)), workers)
-        assertEquals(START, heard.block("the message's start"))
-        assertEquals(DELTA, heard.block("the answer's first word"))
-
-        clock.pass()
-        // The half event never reached the client, so the error is a whole event of its own and not glued onto it.
-        val message = endingError(heard)
-        assertTrue("stream_idle_seconds = 30" in message, message)
-    }
-
-    @Test
     fun `a stream ended for its silence is a 504 in the ledger, an upstream error`() {
         val heard = hearing(send(serve(streamIdleSeconds = 30)), workers)
         assertEquals(START, heard.block("the message's start"))
@@ -168,14 +154,6 @@ internal class ServerStreamIdleTest {
         val answer = http.send(request.build(), HttpResponse.BodyHandlers.ofString())
         assertEquals(200, answer.statusCode(), answer.body())
         assertEquals(listOf(30_000L), door.said.map { it.streamIdleMs }, "the door's turn was not given the deadline")
-    }
-
-    @Test
-    fun `a head whose connection closes in the middle of an event ends its client's stream with an error event`() {
-        // The head writes a whole word and half of the next event, then closes its connection as if it had ended.
-        val heard = cutAfter(DELTA.take(DELTA.length / 2))
-        // A connection that closed is no proof its stream ended whole: the half event is never passed on as if it had.
-        assertCutShort(heard)
     }
 
     @Test

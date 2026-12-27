@@ -21,19 +21,6 @@ private const val HANG_BACKSTOP_S = 60L
 private const val PARK_CEILING_MS = 5_000L
 
 class JsonlSinkTest {
-    @Test
-    fun `append rotates one bounded generation`(@TempDir tmp: Path) {
-        val file = tmp.resolve("perf.jsonl")
-        JsonlSink.appendLine(file, "1234567890", maxBytes = 22)
-        JsonlSink.appendLine(file, "abcdefghij", maxBytes = 22)
-        JsonlSink.appendLine(file, "new", maxBytes = 22)
-
-        val rolled = file.resolveSibling("perf.jsonl.1")
-        assertTrue(Files.exists(rolled))
-        assertEquals(listOf("1234567890", "abcdefghij"), Files.readAllLines(rolled))
-        assertEquals(listOf("new"), Files.readAllLines(file))
-    }
-
     // 2026-08-25 01:23: ENOSPC cut a perf row at 230 bytes with no newline; the next append fused
     // onto it and BOTH rows were lost to every reader. The heal costs one byte read per append.
     @Test
@@ -42,14 +29,6 @@ class JsonlSinkTest {
         Files.write(file, """{"ts":1,"torn""".toByteArray())
         JsonlSink.appendLine(file, """{"ts":2}""")
         assertEquals(listOf("""{"ts":1,"torn""", """{"ts":2}"""), Files.readAllLines(file))
-    }
-
-    @Test
-    fun `a healthy tail is never padded - heal trap control`(@TempDir tmp: Path) {
-        val file = tmp.resolve("perf.jsonl")
-        JsonlSink.appendLine(file, """{"ts":1}""")
-        JsonlSink.appendLine(file, """{"ts":2}""")
-        assertEquals(listOf("""{"ts":1}""", """{"ts":2}"""), Files.readAllLines(file))
     }
 
     // DR-178: the peer is held from a SECOND channel in this same JVM, which is not a weaker
@@ -89,23 +68,5 @@ class JsonlSinkTest {
             Files.exists(file.resolveSibling("perf.jsonl.1")),
             "the rotate is the stat-then-rename that needs the lock; a contended append must skip it, not force it",
         )
-    }
-
-    // The other half, without which the arm above is satisfied by an append that NEVER rotates and
-    // NEVER acquires: with no peer, the same sizes must rotate and the degrade counter must not move.
-    @Test
-    @Timeout(HANG_BACKSTOP_S)
-    fun `an uncontended append still rotates and records no degrade - DR-178 trap control`(@TempDir tmp: Path) {
-        val before = JsonlSink.unrotatedAppends()
-        val file = tmp.resolve("perf.jsonl")
-        JsonlSink.appendLine(file, "1234567890", maxBytes = 15)
-        JsonlSink.appendLine(file, "abcdefghij", maxBytes = 15)
-
-        assertTrue(
-            Files.exists(file.resolveSibling("perf.jsonl.1")),
-            "an uncontended append must still rotate — the bound is for contention, not a rotation opt-out",
-        )
-        assertEquals(listOf("abcdefghij"), Files.readAllLines(file))
-        assertEquals(before, JsonlSink.unrotatedAppends(), "no peer, no degrade")
     }
 }

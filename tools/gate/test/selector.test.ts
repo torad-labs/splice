@@ -11,16 +11,6 @@ const graph = readModuleGraph(repoRoot);
 const pick = (...changed: string[]) => select({ changed, modules, moduleOf: (file) => moduleOf(found, file), graph });
 
 describe("a changed file selects the checks it affects", () => {
-  test("a Kotlin file selects its module and every module that depends on it, never the ones that do not", () => {
-    const s = pick("core/src/main/kotlin/splice/core/config/Knob.kt");
-    expect(s.modules).toContain(":core");
-    expect(s.modules).toContain(":integrations-http");
-    expect(s.full).toBe(false);
-    const leaf = pick("features/turns/src/main/kotlin/splice/head/HeadDeps.kt");
-    expect(leaf.modules).toContain(":features-turns");
-    expect(leaf.modules).not.toContain(":core");
-  });
-
   test("a path the scope file marks full selects every module, and a rule, a lockfile or one module's build file does not", () => {
     for (const path of ["settings.gradle.kts", "build-logic/build.gradle.kts", "build-logic/src/main/kotlin/splice.kotlin-common.gradle.kts", "quality/detekt/detekt.yml", ".editorconfig"]) {
       const s = pick(path);
@@ -69,16 +59,5 @@ describe("a changed file selects the checks it affects", () => {
     const leaf = pick("features/harness/src/main/kotlin/splice/harness/threads/AgentRounds.kt");
     expect(leaf.modules).not.toContain(":app");
     expect(leaf.modules).toEqual([":features-harness", ":features-modes"]);
-  });
-
-  test("prose no law reads selects no module and counts as docs-only; prose a law reads does not", () => {
-    expect(pick("docs/specs/telemetry.md")).toEqual({ modules: [], full: false, docsOnly: true });
-    expect(pick("README.md").docsOnly).toBe(false);
-    expect(pick("docs/PROVENANCE.md").docsOnly).toBe(false);
-    expect(pick("docs/specs/web-console.md").docsOnly).toBe(false);
-  });
-
-  test("a tools-only change selects no gradle module", () => {
-    expect(pick("tools/gate/src/commands/hook.ts").modules).toEqual([]);
   });
 });

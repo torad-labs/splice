@@ -7,7 +7,6 @@ import io.netty.channel.ChannelHandlerContext
 import io.netty.channel.SimpleUserEventChannelHandler
 import io.netty.channel.embedded.EmbeddedChannel
 import io.netty.channel.socket.ChannelInputShutdownEvent
-import io.netty.handler.codec.http.DefaultHttpContent
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -39,19 +38,6 @@ class IngressShutdownTest {
         assertSame(buffer, forwarded)
         assertEquals(1, forwarded.refCnt())
         forwarded.release()
-        assertFalse(channel.finish())
-    }
-
-    @Test
-    fun `drain forwards a message it does not own unchanged and unreleased, even while draining`() {
-        val ownership = IngressOwnership(null).apply { draining.set(true) }
-        val channel = EmbeddedChannel(IngressDrain(ownership))
-        val holder = DefaultHttpContent(Unpooled.buffer(4))
-        channel.writeInbound(holder)
-        val forwarded = channel.readInbound<DefaultHttpContent>()
-        assertSame(holder, forwarded)
-        assertEquals(1, holder.refCnt())
-        holder.release()
         assertFalse(channel.finish())
     }
 

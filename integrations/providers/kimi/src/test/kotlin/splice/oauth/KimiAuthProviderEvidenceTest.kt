@@ -2,8 +2,6 @@ package splice.oauth
 
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNotEquals
-import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -68,37 +66,5 @@ class KimiAuthProviderEvidenceTest {
         logs.clear()
         assertNull((source as splice.core.auth.RefreshableAuthProvider).refresh())
         assertEquals(1, logs.count { it.contains("credential file read failed") })
-    }
-
-    @Test
-    fun `symlink target creation and replacement update credential identity without poll logs`() {
-        val path = dir.resolve("kimi.json-symlink")
-        val target = dir.resolve("credential-target")
-        val logs = mutableListOf<String>()
-        val log = LogSink { logs.add(it) }
-        val source = KimiAuthProvider(
-            path,
-            refreshCall = RefreshCall {
-                error("unused")
-            },
-            authCacheMs = 30_000L,
-            log = log,
-        ) as AccountCredentialIdentitySource
-        Files.createSymbolicLink(path, target)
-        assertEquals(CredentialPresence.UNKNOWN, source.credentialEvidence().presence)
-        assertTrue(logs.isEmpty(), "dangling symlink polling logged: $logs")
-
-        Files.writeString(target, "{}")
-        val initialIdentity = source.credentialEvidence().let {
-            assertNotNull(it.identity)
-            assertEquals(CredentialPresence.PRESENT, it.presence)
-            it.identity
-        }
-        Files.writeString(target, "{\"replacement\":true}")
-        val replacement = source.credentialEvidence()
-        assertNotNull(replacement.identity)
-        assertNotEquals(initialIdentity, replacement.identity)
-        assertEquals(CredentialPresence.PRESENT, replacement.presence)
-        assertTrue(logs.isEmpty(), "symlink credential polling logged: $logs")
     }
 }

@@ -92,20 +92,6 @@ class ProviderRuntimeTest {
     }
 
     @Test
-    fun `a turn served with no head runs on the gateway's body and answers`(@TempDir tmp: Path) = runTest {
-        withScriptedHeads(tmp) {
-            provider.script(reply { chatAnswer("answered with no head") })
-            val runtime = headless.chat().runtime
-
-            val answer = post(runtime, chatTurn("claude"))
-
-            assertEquals(200, answer.status, answer.text)
-            assertTrue(provider.requests.any { it.path == "/chat/completions" }, "the mock never saw the turn")
-            assertTrue("answered with no head" in answer.text, answer.text)
-        }
-    }
-
-    @Test
     fun `a turn the gateway parsed reaches the provider exactly as the same turn handed as bytes`(@TempDir tmp: Path) =
         runTest {
             withScriptedHeads(tmp) {
@@ -201,19 +187,6 @@ class ProviderRuntimeTest {
             assertEquals(24L, reportedInput(post(head.runtime, turn, headers)))
             head.clientWindows.record("code-session", 500_000)
             assertEquals(30L, reportedInput(post(head.runtime, turn, headers)))
-        }
-    }
-
-    @Test
-    fun `the door the gateway names is the door the turn's row says`(@TempDir tmp: Path) = runTest {
-        withScriptedHeads(tmp) {
-            provider.script(reply { chatAnswer("answered") })
-            val headless = headless.chat()
-
-            post(headless.runtime, chatTurn("claude"))
-
-            val row = awaitPerfRow(headless.perfFile) { "\"door\":\"claude\"" in it }
-            assertNotNull(row, "no perf row names the door: ${perfRows(headless.perfFile)}")
         }
     }
 

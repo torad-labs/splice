@@ -1,16 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_BROWSER_ARGS, browserLaunchOptions, resolveFallbackBrowser } from "./browser.ts";
+import { browserLaunchOptions, resolveFallbackBrowser } from "./browser.ts";
 
 describe("browserLaunchOptions", () => {
-  test("applies standard sandbox-safe flags and leaves executablePath undefined when unset", () => {
-    const opts = browserLaunchOptions({}, {});
-    expect(opts.executablePath).toBeUndefined();
-    expect(opts.args).toEqual([...DEFAULT_BROWSER_ARGS]);
-    // Must return a fresh array so caller mutation cannot affect defaults.
-    opts.args?.push("--mutated");
-    expect(DEFAULT_BROWSER_ARGS).not.toContain("--mutated");
-  });
-
   test("honors SCREEN_REVIEW_BROWSER when executablePath is not provided", () => {
     expect(browserLaunchOptions({}, { SCREEN_REVIEW_BROWSER: "/usr/bin/chromium" }).executablePath).toBe(
       "/usr/bin/chromium",

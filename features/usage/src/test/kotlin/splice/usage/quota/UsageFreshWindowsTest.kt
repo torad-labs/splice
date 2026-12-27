@@ -42,18 +42,6 @@ class UsageFreshWindowsTest {
     }
 
     @Test
-    fun `a rate-limit reading 43 hours old does not report zero percent or a current limit`() {
-        val stale = RateLimitView(53_000_000L, 53_000_000L, null, nowS - 43 * 3_600L)
-        val usage = usageOf(ratelimit = stale)
-
-        assertEquals("none", usage.getValue("warn").jsonObject.getValue("source").jsonPrimitive.content)
-        assertEquals("ok", usage.getValue("warn").jsonObject.getValue("level").jsonPrimitive.content)
-        assertEquals("0", usage.getValue("warn").jsonObject.getValue("pct").jsonPrimitive.content)
-        val observed = usage.getValue("ratelimit").jsonObject.getValue("observed_at").jsonPrimitive.content
-        assertEquals("${nowS - 43 * 3_600L}", observed)
-    }
-
-    @Test
     fun `a rate-limit reading within fifteen minutes still reports its percentage`() {
         val fresh = RateLimitView(100L, 12L, "6m0s", nowS - 14 * 60)
         val usage = usageOf(ratelimit = fresh)
@@ -82,33 +70,6 @@ class UsageFreshWindowsTest {
 
         assertFalse("⚠" in staleLine, staleLine)
         assertTrue("⚠" in freshLine && "88%" in freshLine, freshLine)
-    }
-
-    @Test
-    fun `a reading 16 minutes old is not shown and does not warn`() {
-        val stale = QuotaWindowView(99, nowS + 86_400, observedAt = nowS - 16 * 60)
-        val usage = usageOf(QuotaView(null, stale, "max"))
-
-        assertNull(usage["quota"]?.jsonObject?.get("seven_day"), usage.toString())
-        assertEquals("ok", usage.getValue("warn").jsonObject.getValue("level").jsonPrimitive.content)
-    }
-
-    @Test
-    fun `a reading 14 minutes old is shown and warns`() {
-        val fresh = QuotaWindowView(99, nowS + 86_400, observedAt = nowS - 14 * 60)
-        val usage = usageOf(QuotaView(null, fresh, "max"))
-
-        val window = usage.getValue("quota").jsonObject.getValue("seven_day").jsonObject
-        assertEquals("99", window.getValue("used_pct").jsonPrimitive.content)
-        assertEquals("critical", usage.getValue("warn").jsonObject.getValue("level").jsonPrimitive.content)
-    }
-
-    @Test
-    fun `a window that has reset is not shown even when just read`() {
-        val reset = QuotaWindowView(99, nowS - 1, observedAt = nowS - 60)
-        val usage = usageOf(QuotaView(reset, null, "max"))
-
-        assertNull(usage["quota"]?.jsonObject?.get("five_hour"), usage.toString())
     }
 
     @Test

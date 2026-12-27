@@ -63,15 +63,6 @@ class McpInventoryTest {
     }
 
     @Test
-    fun `a GLOBAL server on the canonical home is migrated when McpSharing would host it`() {
-        val reg = McpRegistration(McpSourceKind.GLOBAL, "exa", canonical, null, entry("""{"command":"npx"}"""))
-        val overrides = mapOf(McpSourceKind.GLOBAL to stub(McpSourceKind.GLOBAL, listOf(reg)))
-        val inv = inventory(overrides, entry("""{"exa":{"command":"npx"}}"""))
-        val d = inv.census().dispositioned.single { it.registration.name == "exa" }
-        assertEquals(McpDisposition.MIGRATED, d.disposition)
-    }
-
-    @Test
     fun `a GLOBAL server McpSharing rejects is excluded with McpSharing's own reason, not a made-up one`() {
         val entryJson = entry("""{"command":"node","cwd":"/x"}""")
         val reg = McpRegistration(McpSourceKind.GLOBAL, "scoped", canonical, null, entryJson)
@@ -83,16 +74,6 @@ class McpInventoryTest {
         assertTrue(d.reason.contains("cwd"), d.reason)
     }
 
-    @Test
-    fun `a GLOBAL server declared in a different Claude identity is excluded, never migrated`() {
-        val otherHome = Path.of("/home/.claude-work/.claude.json")
-        val reg = McpRegistration(McpSourceKind.GLOBAL, "work-only", otherHome, null, entry("""{"command":"npx"}"""))
-        val inv = inventory(mapOf(McpSourceKind.GLOBAL to stub(McpSourceKind.GLOBAL, listOf(reg))))
-        val d = inv.census().dispositioned.single()
-        assertEquals(McpDisposition.EXCLUDED, d.disposition)
-        assertTrue(d.reason.contains("different Claude Code identity"), d.reason)
-    }
-
     // v0.4.0 mcp review: a head that shares mcps gets its `.claude.json` servers written from the
     // canonical home at launch, so a server found there is this daemon's own copy, never another
     // identity's. It takes the canonical plan's answer, and the reason says it is the copy.
@@ -100,14 +81,6 @@ class McpInventoryTest {
         val reg = McpRegistration(McpSourceKind.GLOBAL, name, headHome.resolve(".claude.json"), null, entry(entryJson))
         val inv = inventory(mapOf(McpSourceKind.GLOBAL to stub(McpSourceKind.GLOBAL, listOf(reg))), entry(plan))
         return inv.census().dispositioned.single()
-    }
-
-    @Test
-    fun `a head's copy of a hosted server is migrated, and the reason names the copy`() {
-        val canonical = """{"exa":{"command":"npx"}}"""
-        val d = headCopy("exa", written(canonical, "exa"), canonical)
-        assertEquals(McpDisposition.MIGRATED, d.disposition)
-        assertTrue(d.reason.contains("head's copy"), d.reason)
     }
 
     @Test

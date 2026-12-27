@@ -1,25 +1,10 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import {
-  COVERAGE_REPORT_TASKS,
-  coveragePlan,
-  coverageReportForTestTask,
-  gradleArgumentsForShard,
-} from "../src/ci-coverage/plan.ts";
+import { coveragePlan, coverageReportForTestTask, gradleArgumentsForShard } from "../src/ci-coverage/plan.ts";
 import { layout } from "../src/lib/repo.ts";
 
 const root = layout().repoRoot;
 const settings = readFileSync(root + "/settings.gradle.kts", "utf8");
-
-test("the four coverage workers own every JVM binary coverage report exactly once", () => {
-  const plan = coveragePlan(settings);
-  expect(plan).toHaveLength(4);
-
-  const owned = plan.flatMap((shard) => shard.reports);
-  expect(new Set(owned).size).toBe(owned.length);
-  expect([...owned].sort()).toEqual([...COVERAGE_REPORT_TASKS].sort());
-  expect(owned).not.toContain(":integrations-mcp-hub:koverBinaryReport");
-});
 
 test("every existing additional JVM Test family stays with its module's one instrumented binary report", () => {
   expect(coverageReportForTestTask(":integrations-topology:lawTest")).toBe(

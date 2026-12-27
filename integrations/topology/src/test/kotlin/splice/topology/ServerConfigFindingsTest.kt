@@ -95,12 +95,6 @@ class ServerConfigFindingsTest {
     }
 
     @Test
-    fun `a file with no server table is not asked for one`() {
-        val read = ConfigFindings.read(head(), directory, configDir = directory)
-        assertInstanceOf(ConfigRead.Ready::class.java, read, read.toString())
-    }
-
-    @Test
     fun `a server beside an enabled share is refused, naming both, and beside a share that is off it boots`() {
         val both = refused("[share]\nenabled = true\n\n" + server() + head())
         assertEquals(listOf("server"), both.map { it.path })

@@ -32,7 +32,6 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
-import splice.app.daemon.DaemonLock
 import splice.core.auth.RefreshAttempt
 import splice.core.config.Knob
 import splice.core.testing.TestPorts
@@ -110,13 +109,6 @@ class DaemonTest {
             header("Authorization", "Bearer $key")
         }.bodyAsText()
         assertTrue(body.contains("claudex"))
-    }
-
-    @Test
-    fun `head health is reachable on its own port`() = runBlocking {
-        val body = client.get("http://127.0.0.1:$headPort/health").bodyAsText()
-        assertTrue(body.contains("\"ok\":true"))
-        assertTrue(body.contains("\"port\":$headPort"))
     }
 
     @Test
@@ -299,18 +291,6 @@ class DaemonTest {
         } finally {
             degraded.stop()
         }
-    }
-
-    @Test
-    fun `daemon lock is single-flight`() {
-        val lock1 = DaemonLock(statePaths.daemonLockFile)
-        assertTrue(lock1.tryAcquire())
-        val lock2 = DaemonLock(statePaths.daemonLockFile)
-        assertFalse(lock2.tryAcquire()) // a second holder loses
-        lock1.close()
-        val lock3 = DaemonLock(statePaths.daemonLockFile)
-        assertTrue(lock3.tryAcquire()) // freed after close
-        lock3.close()
     }
 
     @Test

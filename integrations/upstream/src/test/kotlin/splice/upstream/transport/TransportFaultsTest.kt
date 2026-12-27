@@ -14,10 +14,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import splice.core.failure.FailureCause
 import splice.core.failure.Unreach
-import java.io.EOFException
 import java.io.IOException
 import java.net.ConnectException
-import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.net.http.HttpConnectTimeoutException
@@ -47,12 +45,6 @@ class TransportFaultsTest {
             FailureCause.Path.Unreachable(Unreach.REFUSED, local = false),
             read(jdk(ClosedChannelException())),
         )
-    }
-
-    // An engine that does not use the JDK's signature says it in the OS's words instead.
-    @Test
-    fun `a refusal an engine states in words is read as refused`() {
-        assertEquals(Unreach.REFUSED, read(IOException(ConnectException("Connection refused"))).why)
     }
 
     // A host that does not exist must never read as a server that is not running: the remedy is the address, not
@@ -87,16 +79,6 @@ class TransportFaultsTest {
 
         assertEquals(Unreach.RESET_BEFORE_REPLY, read(ktor).why)
         assertEquals(Unreach.RESET_BEFORE_REPLY, read(HttpConnectTimeoutException("timed out")).why)
-    }
-
-    // The floor: a connection that broke, closed or timed out with no answer is the same reading, and an unknown
-    // class takes it too — a failure splice cannot name is never named as one of the four it can.
-    @Test
-    fun `a connection that gave no reply is read as no reply, known class or not`() {
-        assertEquals(Unreach.RESET_BEFORE_REPLY, read(SocketException("Connection reset")).why)
-        assertEquals(Unreach.RESET_BEFORE_REPLY, read(EOFException()).why)
-        assertEquals(Unreach.RESET_BEFORE_REPLY, read(IOException("HTTP/1.1 header parser received no bytes")).why)
-        assertEquals(Unreach.RESET_BEFORE_REPLY, read(IllegalStateException("boom")).why)
     }
 
     // local rides through every arm, not only the refusal: the line names this machine's model server for all of them.

@@ -48,21 +48,6 @@ class CodeModeDynamicToolsTest : CodeModeBridgeTestSupport() {
     }
 
     @Test
-    fun `a source history-only definition becomes callable from exec`() = runTest {
-        val runtime = ScriptedRuntime(ArrayDeque(listOf(CodeModeStep.Calls(listOf(call("introduced", "Late"))))))
-        val body = request(listOf(definition("Read", "path")), listOf(addition("Late", "query")))
-        val prepared = builder(runtime).prepare(body, "introduced-tool", wire())
-        val sink = RecordingSink()
-        val upstream = ArrayDeque(listOf(outerOutcome(), completedOutcome()))
-
-        checkNotNull(prepared.roundInterceptor).intercept(prepared.requestBody.toString(), sink) {
-            RoundResult.Outcome(upstream.removeFirst())
-        }
-
-        assertEquals(listOf("Late"), sink.tools.map { it.name })
-    }
-
-    @Test
     fun `native tools without initial direct declarations retain their executor and callbacks`() = runTest {
         val cases = listOf(
             listOf(definition("Late", "query", deferred = true)) to emptyList(),

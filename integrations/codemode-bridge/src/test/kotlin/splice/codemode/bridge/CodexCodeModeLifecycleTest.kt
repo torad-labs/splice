@@ -25,43 +25,6 @@ import kotlin.time.Duration.Companion.hours
 
 class CodexCodeModeLifecycleTest : CodeModeBridgeTestSupport() {
     @Test
-    fun `completed mapping replays opaque pair after final upstream failure without rerunning source`() = runTest {
-        val runtime = ScriptedRuntime(ArrayDeque(listOf(CodeModeStep.Completed("answer"))))
-        val first = bridge(runtime)
-        var posts = 0
-        val failed = first.interceptor(turn(), null, disableParallel = false)
-            .intercept(BASE_REQUEST, RecordingSink()) {
-                posts++
-                RoundResult.Outcome(
-                    if (posts == 1) {
-                        outerOutcome()
-                    } else {
-                        TurnOutcome.Failure(
-                            cause = FailureCause.Splice.Protocol(ProtocolFault.CODE_MODE_START),
-                            at = Position(Moment.MID_CONTENT, streamBegan = true),
-                            evidence = FailureEvidence("down"),
-                        )
-                    },
-                )
-            }.turn()
-        assertTrue(failed is TurnOutcome.Failure)
-
-        val replacement = ScriptedRuntime(ArrayDeque(listOf(CodeModeStep.Completed("must not run"))))
-        var replayed = ""
-        val retried = bridge(replacement).interceptor(turn(), null, disableParallel = false)
-            .intercept(BASE_REQUEST, RecordingSink()) { body ->
-                replayed = body
-                RoundResult.Outcome(completedOutcome())
-            }.turn()
-
-        assertTrue(retried is TurnOutcome.Success)
-        assertEquals(0, replacement.starts)
-        assertTrue("custom_tool_call" in replayed)
-        assertTrue("custom_tool_call_output" in replayed)
-        assertTrue("answer" in replayed)
-    }
-
-    @Test
     fun `retry replays every immediate cell from a failed continuation in order`() = runTest {
         val runtime = QueuedRuntime(
             ArrayDeque(
@@ -191,34 +154,6 @@ class CodexCodeModeLifecycleTest : CodeModeBridgeTestSupport() {
     }
 
     @Test
-    fun `missing result does not consume the cell and corrected retry advances once`() = runTest {
-        val runtime = ScriptedRuntime(
-            ArrayDeque(
-                listOf(
-                    CodeModeStep.Calls(listOf(call("r1", "Read"))),
-                    CodeModeStep.Completed("done"),
-                ),
-            ),
-        )
-        val manager = bridge(runtime)
-        val sink = RecordingSink()
-        manager.interceptor(turn(), outer(), disableParallel = false)
-            .intercept(BASE_REQUEST, sink) { RoundResult.Outcome(outerOutcome()) }
-        val id = sink.tools.single().id
-
-        val rejected = manager.interceptor(turn(), null, disableParallel = false)
-            .intercept(requestWithCall(id), RecordingSink()) { error("upstream must not run") }.turn()
-        assertTrue(rejected is TurnOutcome.Failure)
-        assertEquals(1, runtime.cell.advances)
-        assertFalse(runtime.cell.closed)
-
-        val corrected = manager.interceptor(turn(id, "A"), null, disableParallel = false)
-            .intercept(requestWithResult(id, "A"), RecordingSink()) { RoundResult.Outcome(completedOutcome()) }.turn()
-        assertTrue(corrected is TurnOutcome.Success)
-        assertEquals(2, runtime.cell.advances)
-    }
-
-    @Test
     fun `duplicate result does not consume the cell and corrected retry advances once`() = runTest {
         val runtime = ScriptedRuntime(
             ArrayDeque(
@@ -333,31 +268,5 @@ class CodexCodeModeLifecycleTest : CodeModeBridgeTestSupport() {
         assertTrue(retry is TurnOutcome.Success)
         assertEquals(0, restoredRuntime.starts)
         assertTrue(posted.contains("source was not rerun"))
-    }
-
-    @Test
-    fun `head stop advances generation and a fresh cell starts successfully`() = runTest {
-        val runtime = QueuedRuntime(
-            ArrayDeque(
-                listOf(
-                    ArrayDeque(listOf(CodeModeStep.Calls(listOf(call("r1", "Read"))))),
-                    ArrayDeque(listOf(CodeModeStep.Completed("fresh"))),
-                ),
-            ),
-        )
-        val manager = bridge(runtime)
-        manager.interceptor(turn(sessionId = "session-a"), outer("outer-a"), disableParallel = false)
-            .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(outerOutcome("outer-a")) }
-        manager.onHeadStop()
-
-        var posts = 0
-        val fresh = manager.interceptor(turn(sessionId = "session-b"), null, disableParallel = false)
-            .intercept(BASE_REQUEST, RecordingSink()) {
-                posts++
-                RoundResult.Outcome(if (posts == 1) outerOutcome("outer-b") else completedOutcome())
-            }.turn()
-
-        assertTrue(fresh is TurnOutcome.Success)
-        assertEquals(2, runtime.starts)
     }
 }

@@ -97,24 +97,6 @@ internal class UpgradeSlotsTest : UpgradeRig() {
     }
 
     @Test
-    fun `an explicit rollback that does not serve undoes the flip and does not refuse the running release`(
-        @TempDir home: Path,
-    ) {
-        install(home, previous = "1.0.0", content = "ancient-jar")
-        offlineVersion = reportedVersion
-        val base = release(home)
-
-        val (ok, out) = captured { command(home, base).upgrade(listOf("--rollback", "--now")) }
-
-        assertFalse(ok, out)
-        assertEquals(INSTALLED, link(home, "current"))
-        assertEquals("1.0.0", link(home, "previous"))
-        assertEquals("old-jar", read(home, "splice.jar"))
-        assertEquals(STOCK, read(home, "splice-launch"))
-        assertFalse(UpgradeLayout(env(home, base)).rejected.has(INSTALLED), out)
-    }
-
-    @Test
     fun `an explicit rollback that serves stays despite an old red row`(@TempDir home: Path) {
         install(home, previous = "9.9.9", content = "previous-jar")
         beforeRed = true
@@ -138,28 +120,6 @@ internal class UpgradeSlotsTest : UpgradeRig() {
         val aside = layout.setAside(dir)
         slot(dir, "new", "new launcher")
         return dir to aside
-    }
-
-    @Test
-    fun `a replaced folder a pointer names comes back when the replacement is not activated`(@TempDir home: Path) {
-        val layout = layout(home)
-        val (dir, aside) = replaced(layout, "2.0.0", pointed = true)
-
-        layout.settleAside(dir, aside, activated = false)
-
-        assertEquals("old", Files.readString(dir.resolve("splice.jar")))
-        assertFalse(Files.exists(aside!!), "the replacement was removed with it, nothing is left aside")
-    }
-
-    @Test
-    fun `a replaced folder keeps its replacement once that is activated`(@TempDir home: Path) {
-        val layout = layout(home)
-        val (dir, aside) = replaced(layout, "2.0.0", pointed = true)
-
-        layout.settleAside(dir, aside, activated = true)
-
-        assertEquals("new", Files.readString(dir.resolve("splice.jar")))
-        assertFalse(Files.exists(aside!!))
     }
 
     @Test

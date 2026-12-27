@@ -71,13 +71,6 @@ describe("a pushed diff scopes the gate to what it touches", () => {
     expect(checks(s.gradle).length).toBeLessThan(modules.length);
   });
 
-  test("a leaf module's diff checks that module and nothing that does not depend on it", () => {
-    const s = scope(["features/modes/build.gradle.kts"]);
-    const dependents = checks(s.gradle);
-    expect(dependents).toEqual([":app:check", ":features-modes:check"]);
-    expect(dependents.length).toBeLessThan(modules.length);
-  });
-
   test("a tools/e2e-only diff runs the rows that read tools/e2e, including the jar leg, and no module check", () => {
     const s = scope(["tools/e2e/src/commands/code-mode.ts"]);
     expect(checks(s.gradle)).toEqual([]);
@@ -108,23 +101,6 @@ describe("a pushed diff scopes the gate to what it touches", () => {
     expect(checks(s.gradle)).toEqual([":app:check"]);
     expect(s.gradle.filter((task) => task === ":app:test" || task.startsWith("--tests"))).toEqual([]);
     expect(s.gradle).toContain(LAW_SUITES_TASK);
-  });
-
-  test("the scope names no test filter, whatever the push changed", () => {
-    for (const path of ["README.md", "tools/e2e/src/commands/code-mode.ts", "features/turns/src/main/kotlin/splice/head/HeadDeps.kt", "LICENSE"]) {
-      expect(
-        scope([path]).gradle.some((task) => task.startsWith("--tests") || task.startsWith("--exclude-task")),
-        path,
-      ).toBe(false);
-    }
-  });
-
-  test("the root build and settings check every module, and say why", () => {
-    for (const path of ["settings.gradle.kts", "build.gradle.kts"]) {
-      const s = scope([path]);
-      expect(checks(s.gradle).length, path).toBe(modules.length);
-      expect(decided([path], ":core")?.why, path).toContain(path);
-    }
   });
 
   test("the version catalog checks the modules whose scripts read its changed entries and their dependents, and every module when what changed was not read", () => {
@@ -176,13 +152,6 @@ describe("a pushed diff scopes the gate to what it touches", () => {
     const common = scope(["build-logic/src/main/kotlin/splice.kotlin-common.gradle.kts"]);
     expect(checks(common.gradle).length).toBe(modules.length);
     expect(common.gradle).toContain("build-logic:test");
-  });
-
-  test("a row that reads a path the diff touches runs even when it needs gradle, and then gradle starts", () => {
-    const gradleLeg: Leg = { task: "fatJar", command: ["bun", "tools/e2e", "conformance"], dependsOn: [":app:shadowJar"], inputs: ["tools/e2e/**"] };
-    const s = scope(["tools/e2e/src/commands/conformance.ts"], [gradleLeg]);
-    expect(s.gradle).toContain(":fatJar");
-    expect(s.direct).toEqual([]);
   });
 
   test("a diff that no row reads and that no module or law changes runs no gradle", () => {

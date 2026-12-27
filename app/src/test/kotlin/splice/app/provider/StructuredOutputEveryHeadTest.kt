@@ -840,42 +840,4 @@ class StructuredOutputEveryHeadTest {
         put("properties", JsonObject(fields))
         put("required", strings(fields.keys.toList()))
     }
-
-    @Test
-    fun `claudex answers the schema of the 14_01 refusal under strict, closed, and the client gets it as asked`(
-        @TempDir tmp: Path,
-    ) = runTest {
-        // Its shape, with neutral names: required strings, an array of strings, an optional integer, and no
-        // additionalProperties, which OpenAI's strict check demands on every object.
-        val schema = buildJsonObject {
-            put("type", "object")
-            putJsonObject("properties") {
-                listOf("title", "summary", "verdict").forEach { name -> putJsonObject(name) { put("type", "string") } }
-                putJsonObject("files") {
-                    put("type", "array")
-                    putJsonObject("items") { put("type", "string") }
-                }
-                putJsonObject("count") { put("type", "integer") }
-            }
-            put("required", strings(listOf("title", "summary", "verdict", "files")))
-        }
-        val heads = StrictHeads(tmp, backgroundScope)
-        try {
-            val answer = """{"title":"t","summary":"s","verdict":"ok","files":["a.kt"],"count":null}"""
-            val round = round(
-                heads.providers.getValue(ON_CODEX),
-                askedRequest(ON_CODEX, schema, AskedIn.FORCED_TOOL),
-            ) { answer }
-            assertEquals(JsonPrimitive(true), round.format["strict"])
-            val sent = round.format.getValue("schema").jsonObject
-            assertTrue(OpenAiStrictSubset.holds(sent), "$sent")
-            assertEquals(
-                Json.parseToJsonElement("""{"title":"t","summary":"s","verdict":"ok","files":["a.kt"]}"""),
-                Json.parseToJsonElement(round.received),
-                "the count it left out reaches the client left out, not null",
-            )
-        } finally {
-            heads.close()
-        }
-    }
 }

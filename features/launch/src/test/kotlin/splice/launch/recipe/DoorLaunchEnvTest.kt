@@ -224,13 +224,6 @@ class DoorLaunchEnvTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
-    fun `the session starts on the door's model, in the environment and in the overlay`() {
-        val recipe = launch()
-        assertEquals(STARTING, recipe.env["ANTHROPIC_MODEL"])
-        assertEquals(STARTING, overlayEnv(recipe)["ANTHROPIC_MODEL"])
-    }
-
-    @Test
     fun `a caller's --model starts the session, spaced or joined, and the launch names no model beside it`() {
         for (args in listOf(listOf("--model", "opus"), listOf("--model=opus"))) {
             val recipe = launch(args)

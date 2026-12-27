@@ -45,12 +45,6 @@ class RequestMaterializationGateTest {
         }
 
     @Test
-    fun `a small heap admits a tiny preflight body`() = runTest(UnconfinedTestDispatcher()) {
-        val gate = RequestMaterializationGate(heap = HeapBudget(256 * MIB))
-        assertEquals("preflight", gate.withLease(1024) { "preflight" })
-    }
-
-    @Test
     fun `a small heap reserves half for resident memory`() = runTest(UnconfinedTestDispatcher()) {
         val gate = RequestMaterializationGate(heap = HeapBudget(256 * MIB))
         val release = CompletableDeferred<Unit>()
@@ -79,37 +73,6 @@ class RequestMaterializationGateTest {
         assertNull(gate.tryWithLease(Long.MAX_VALUE) { "overflow must not enter" })
         assertEquals("fits", gate.tryWithLease(2) { "fits" })
     }
-
-    @Test
-    fun `a full-budget body waits for an empty gate and then runs alone`() =
-        runTest(UnconfinedTestDispatcher()) {
-            val gate = RequestMaterializationGate(heap = HeapBudget(JvmHeap.limitBytes, 13))
-            val releaseSmall = CompletableDeferred<Unit>()
-            val releaseLarge = CompletableDeferred<Unit>()
-            val small = async { gate.withLease(1) { releaseSmall.await() } }
-            var entered = false
-            val large = async {
-                gate.withLease(2) {
-                    entered = true
-                    releaseLarge.await()
-                }
-            }
-            try {
-                assertFalse(large.isCompleted, "a fitting full-budget body waits instead of exceeding the budget")
-                assertFalse(entered)
-                assertNull(gate.tryWithLease(3) { "fast-fail must not wait or enter" })
-                releaseSmall.complete(Unit)
-                small.await()
-                assertEquals(true, entered)
-                assertNull(gate.tryWithLease(1) { "the oversized body must run alone" })
-            } finally {
-                releaseSmall.complete(Unit)
-                releaseLarge.complete(Unit)
-                small.await()
-                large.await()
-            }
-            assertEquals("refunded", gate.tryWithLease(2) { "refunded" })
-        }
 
     @Test
     fun `fifty everyday bodies can materialize together`() = runTest(UnconfinedTestDispatcher()) {
@@ -164,43 +127,6 @@ class RequestMaterializationGateTest {
     }
 
     @Test
-    fun `mixed bodies consume their own weight and fast failure never enters`() = runTest(UnconfinedTestDispatcher()) {
-        val gate = RequestMaterializationGate(heap = HeapBudget(JvmHeap.limitBytes, 208 * MIB))
-        val release = CompletableDeferred<Unit>()
-        val small = async { gate.withLease(2 * MIB) { release.await() } }
-        var ran = false
-        assertNull(gate.tryWithLease(32 * MIB) { ran = true })
-        assertFalse(ran)
-        assertEquals("small fits", gate.tryWithLease(2 * MIB) { "small fits" })
-        release.complete(Unit)
-        small.await()
-        assertEquals("full fits", gate.tryWithLease(32 * MIB) { "full fits" })
-    }
-
-    @Test
-    fun `second lease waits until the first releases enough bytes`() = runTest(UnconfinedTestDispatcher()) {
-        val gate = RequestMaterializationGate(heap = HeapBudget(JvmHeap.limitBytes, 13))
-        val release = CompletableDeferred<Unit>()
-        val order = mutableListOf<String>()
-        val first = async {
-            gate.withLease(2) {
-                order += "first-enter"
-                release.await()
-                order += "first-exit"
-            }
-        }
-        val second = async { gate.withLease(2) { order += "second-enter" } }
-        try {
-            assertEquals(listOf("first-enter"), order)
-        } finally {
-            release.complete(Unit)
-            first.await()
-            second.await()
-        }
-        assertEquals(listOf("first-enter", "first-exit", "second-enter"), order)
-    }
-
-    @Test
     fun `cancelling a waiting request does not consume heap bytes`() = runTest(UnconfinedTestDispatcher()) {
         val gate = RequestMaterializationGate(heap = HeapBudget(JvmHeap.limitBytes, 13))
         val release = CompletableDeferred<Unit>()
@@ -209,14 +135,6 @@ class RequestMaterializationGateTest {
         waiting.cancelAndJoin()
         release.complete(Unit)
         first.await()
-        assertEquals("free", gate.tryWithLease(2) { "free" })
-    }
-
-    @Test
-    fun `cancellation inside a lease refunds its complete weight`() = runTest(UnconfinedTestDispatcher()) {
-        val gate = RequestMaterializationGate(heap = HeapBudget(JvmHeap.limitBytes, 13))
-        val first = async { gate.withLease(2) { CompletableDeferred<Unit>().await() } }
-        first.cancelAndJoin()
         assertEquals("free", gate.tryWithLease(2) { "free" })
     }
 

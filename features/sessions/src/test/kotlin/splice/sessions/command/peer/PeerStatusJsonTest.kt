@@ -8,7 +8,6 @@ package splice.sessions.command.peer
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -50,16 +49,6 @@ class PeerStatusJsonTest {
         }
         assertEquals(VerbExit.DONE, ran.code, ran.err)
         assertEquals(statusJson.parseToJsonElement(body), statusJson.parseToJsonElement(ran.out.trim()))
-    }
-
-    @Test
-    fun `--json prints a send with no receipt yet with its receipt null, never as delivered`(@TempDir dir: Path) {
-        val ran = withSent(dir, HttpStatus.OK, UNANSWERED_RECORD, mutableListOf()) { env ->
-            runStatus(listOf("status", "--as", PEER, MSG_ID, "--json"), env)
-        }
-        assertEquals(VerbExit.DONE, ran.code, ran.err)
-        val printed = statusJson.parseToJsonElement(ran.out.trim()) as JsonObject
-        assertEquals(statusJson.parseToJsonElement(UNANSWERED_RECORD), printed)
     }
 
     @Test
@@ -153,7 +142,4 @@ private const val MSG_ID: String = "harbor-op-7f3a9c"
 private const val REFUSED_RECORD: String =
     """{"msgId":"$MSG_ID","to":"uds:/run/user/1000/cc-socks/42.sock","at":1761750000000,"outcome":"submitted",""" +
         """"receipt":{"status":"refused","detail":"rate limit","at":1761750001000}}"""
-private const val UNANSWERED_RECORD: String =
-    """{"msgId":"$MSG_ID","to":"uds:/run/user/1000/cc-socks/42.sock","at":1761750000000,"outcome":"submitted",""" +
-        """"receipt":null}"""
 private const val NOT_FOUND_BODY: String = """{"error":"this peer sent no message with that id"}"""

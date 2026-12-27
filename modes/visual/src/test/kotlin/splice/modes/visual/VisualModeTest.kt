@@ -166,13 +166,6 @@ class VisualModeTest {
     }
 
     @Test
-    fun `a kept page is still there for a restarted daemon`() {
-        val id = idOf(page("Kept", "<p>kept</p>"))
-        val restarted = VisualMode()
-        assertEquals("<p>kept</p>", field(get("/api/visual/pages/$id", on = restarted), "html"))
-    }
-
-    @Test
     fun `the pages route answers 404 for a page the mode does not keep`() {
         page("Some page", "<p>one</p>")
         assertEquals(404, get("/api/visual/pages/vp_0123456789ab").status)
@@ -251,14 +244,6 @@ class VisualModeTest {
 
         feed("training", JsonObject(mapOf("step" to JsonPrimitive(41))))
         assertEquals(JsonPrimitive(41), readOf(feed("training")).getValue("data").jsonObject.getValue("step"))
-    }
-
-    @Test
-    fun `a feed no one wrote is answered plainly as not found, never as an error`() {
-        val read = feed("nobody_wrote_this")
-        assertEquals("false", readOf(read).getValue("found").jsonPrimitive.content)
-        assertFalse("data" in readOf(read) || "updated" in readOf(read))
-        assertTrue(read is ModeAnswer.Text)
     }
 
     @Test

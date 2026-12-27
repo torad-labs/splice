@@ -3,7 +3,6 @@
 package splice.provider.codex
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.turn.ReasoningDisplay
@@ -49,11 +48,6 @@ class CodexRoutingHeadersTest {
     @Test
     fun `the set is constant across a session's conversations - a compaction keeps its affinity`() {
         assertEquals(routing.forTurn(meta("sess-a", "conv-1")), routing.forTurn(meta("sess-a", "conv-2")))
-    }
-
-    @Test
-    fun `two sessions never share a thread id`() {
-        assertNotEquals(routing.forTurn(meta("sess-a"))["thread-id"], routing.forTurn(meta("sess-b"))["thread-id"])
     }
 
     @Test

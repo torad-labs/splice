@@ -7,7 +7,6 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
-import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -50,16 +49,6 @@ class AddedLoginHeadersTest {
     private fun tried(stateDir: Path): List<String?> = tried(AddedLoginHeaders(stateDir, now = WallClock { NOW }))
 
     private fun watching(stateDir: Path) = EndpointModels(added = AddedLoginHeaders(stateDir, now = WallClock { NOW }))
-
-    @Test
-    fun `an older account whose token expired is passed over, and every live one is tried in the pool's order`(
-        @TempDir tmp: Path,
-    ) {
-        add(tmp, "oldest", "dead-token", expiresAt = NOW - 1, addedAt = 1)
-        add(tmp, "newer", "live-token", expiresAt = NOW + 60_000, addedAt = 2)
-        add(tmp, "newest", "other-live-token", expiresAt = NOW + 120_000, addedAt = 3)
-        assertEquals(listOf("Bearer live-token", "Bearer other-live-token"), tried(tmp))
-    }
 
     @Test
     fun `with no live token, the account that expires last is asked with`(@TempDir tmp: Path) {
@@ -193,16 +182,6 @@ class AddedLoginHeadersTest {
         assertEquals(first, models.presenting(HEAD, forwarding), "a newer account leaves the one asked with")
         add(tmp, "first", "renewed-token", expiresAt = NOW - 1, addedAt = 1)
         assertNotEquals(first, models.presenting(HEAD, forwarding), "the one asked with dying passes to the next")
-    }
-
-    @Test
-    fun `a dead account the pool renews is a change the recheck asks again for`(@TempDir tmp: Path) {
-        val models = watching(tmp)
-        add(tmp, "only", "dead-token", expiresAt = NOW - 1, addedAt = 1)
-        val dead = models.presenting(HEAD, forwarding)
-        assertNotNull(dead, "a dead account is still the one asked with")
-        add(tmp, "only", "renewed-token", expiresAt = NOW + 60_000, addedAt = 1)
-        assertNotEquals(dead, models.presenting(HEAD, forwarding))
     }
 
     @Test

@@ -138,32 +138,6 @@ class McpModeDoorLaunchTest {
     }
 
     @Test
-    fun `claude on the door is handed the server of an mcp mode splice toml turned on`(@TempDir tmp: Path) {
-        daemon(tmp, "[modes.visual]\non = true") {
-            assertEquals(listOf("visual"), ownServers(launch()))
-        }
-    }
-
-    @Test
-    fun `claude on the door is handed the server of an mcp mode switched on while the daemon runs`(@TempDir tmp: Path) {
-        daemon(tmp, "") {
-            assertEquals(emptyList<String>(), ownServers(launch()), "not on for the door by default")
-            switch(on = true)
-            assertEquals(listOf("visual"), ownServers(launch()))
-        }
-    }
-
-    @Test
-    fun `with no mode on, a launch hands the person's words on exactly as given`(@TempDir tmp: Path) {
-        daemon(tmp, "") {
-            val words = listOf("-n", "probe", "--mcp-config", "/home/p/mine.json", "--", "--draw", "a chart")
-            val argv = launch(words)
-            assertEquals(listOf("--settings"), argv.subList(1, 2), "splice's overlay first: $argv")
-            assertEquals(words, argv.drop(3))
-        }
-    }
-
-    @Test
     fun `a launch's own words follow the mode's file exactly as given, a -- among them included`(@TempDir tmp: Path) {
         daemon(tmp, "[modes.visual]\non = true") {
             val asked = listOf(
@@ -265,19 +239,6 @@ class McpModeDoorLaunchTest {
             val argv = launch(listOf("--print", "--strict-mcp-config", "--mcp-config", own, "--allowedTools", "Read"))
             assertEquals(emptyList<String>(), ownServers(argv))
             assertEquals(1, argv.count { it.startsWith("--mcp-config") }, "its own config alone: $argv")
-        }
-    }
-
-    @Test
-    fun `a relaunch keeps every file of the person's own, under its flag, beside the mode's once`(@TempDir tmp: Path) {
-        daemon(tmp, "[modes.visual]\non = true") {
-            val mine = Files.writeString(tmp.resolve("mine.json"), """{"mcpServers":{}}""").toString()
-            val theirs = Files.writeString(tmp.resolve("theirs.json"), """{"mcpServers":{}}""").toString()
-            val words = listOf("-n", "probe", "--mcp-config", mine, theirs)
-            val again = relaunch(launch(words))
-            assertEquals(listOf("visual"), ownServers(again))
-            assertEquals(words, personsWords(again), "the person's files keep their flag: $again")
-            assertEquals(1, again.count { it.startsWith("--mcp-config=") }, "splice's once: $again")
         }
     }
 

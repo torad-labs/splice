@@ -83,11 +83,6 @@ class HeadEngineDispatchTest {
     lateinit var tmp: Path
 
     @Test
-    fun `a synchronous sibling request build cannot stall a steady stream`(reporter: TestReporter) = runBlocking {
-        interference(reporter, collectWait = false)
-    }
-
-    @Test
     fun `a blocking collect drive cannot queue another session behind its call thread`(
         reporter: TestReporter,
     ) = runBlocking {

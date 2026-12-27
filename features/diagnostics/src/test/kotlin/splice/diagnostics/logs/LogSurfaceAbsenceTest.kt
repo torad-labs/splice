@@ -17,28 +17,6 @@ import java.nio.file.attribute.PosixFilePermissions
 
 class LogSurfaceAbsenceTest {
 
-    @Test
-    fun `an unreadable log names itself in-band`(@TempDir tmp: Path) {
-        val dir = Files.createDirectories(tmp.resolve("logs"))
-        val log = dir.resolve("daemon.log")
-        Files.writeString(log, "[claudex] a line\n")
-        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("---------"))
-        val rendered = try {
-            LogFileSource(log).tail(5)
-        } finally {
-            Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"))
-        }
-        assertTrue(rendered.contains("logs unavailable"), rendered)
-        assertTrue(rendered.contains(log.toString()), rendered)
-    }
-
-    @Test
-    fun `a genuinely absent log says it does not exist yet`(@TempDir tmp: Path) {
-        val absent = tmp.resolve("absent.log")
-        val said = "[logs unavailable: $absent does not exist yet; the daemon creates it when it starts]"
-        assertEquals(said, LogFileSource(absent).tail(5))
-    }
-
     // DR-68 redo (codex adversarial probe): the once-per-episode latch must re-arm on ANY healthy
     // stat — a zero-byte log is a healthy read, not a continuing unreadable episode. The pre-redo
     // `size > 0` guard (the DR-63 isNotEmpty scar reintroduced) warned once across

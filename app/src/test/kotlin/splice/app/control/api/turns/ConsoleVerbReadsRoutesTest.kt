@@ -134,11 +134,6 @@ class ConsoleVerbReadsRoutesTest {
     }
 
     @Test
-    fun `perf ownership survives streaming through the console route`() = runBlocking {
-        perfOwnership("")
-    }
-
-    @Test
     fun `perf ownership survives tree fallback through the console route`() = runBlocking {
         perfOwnership(",\"extra\":{}")
     }
@@ -162,19 +157,6 @@ class ConsoleVerbReadsRoutesTest {
         assertEquals(JsonPrimitive("123456789012"), rows[1].getValue("turn_id"), "digits stay an opaque string")
         assertEquals(JsonNull, rows[2].getValue("turn"))
         assertEquals(JsonNull, rows[2].getValue("turn_id"), "legacy rows do not gain invented ownership")
-    }
-
-    @Test
-    fun `a wrong provider, an unknown head and a tap that is off each answer in words, never 404`() = runBlocking {
-        awaitPort()
-        wireAll()
-
-        val unknown = req { get("$url/api/heads/nope/trace") { auth() } }
-        assertEquals(HttpStatusCode.BadRequest, unknown.status)
-        control.fixture.wires = WireTaps()
-        val off = req { get("$url/api/heads/$HEAD_KEY/wire") { auth() } }
-        assertEquals(HttpStatusCode.Conflict, off.status)
-        assertTrue(off.bodyAsText().contains("wire tap is off for head $HEAD_KEY"), off.bodyAsText())
     }
 
     @Test

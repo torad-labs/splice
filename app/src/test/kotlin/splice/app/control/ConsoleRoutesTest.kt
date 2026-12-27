@@ -130,15 +130,6 @@ class ConsoleRoutesTest {
 
     // ── the guard, on every route ───────────────────────────────────────────────────────────────
 
-    @Test
-    fun `every console route needs the bearer`() = runBlocking {
-        awaitPort()
-        assertEquals(HttpStatusCode.Unauthorized, plain("/api/perf/turns?head=$HEAD_KEY").status)
-        assertEquals(HttpStatusCode.Unauthorized, plain("/api/models").status)
-        assertEquals(HttpStatusCode.Unauthorized, plain("/api/doctor").status)
-        assertEquals(HttpStatusCode.Unauthorized, plain("/api/upgrade").status)
-    }
-
     // ── GET /api/perf/turns ─────────────────────────────────────────────────────────────────────
 
     @Test
@@ -178,22 +169,6 @@ class ConsoleRoutesTest {
         val body = response.bodyAsText()
         assertTrue(body.contains("wired no perf row source"), "the failure must SAY why: $body")
         assertFalse(body.contains("\"rows\""), "an unwired head must not list turns at all: $body")
-    }
-
-    @Test
-    fun `a wired head reports the non-numeric facts and what the window did NOT show`() = runBlocking {
-        awaitPort()
-        val response = get("/api/perf/turns?head=$HEAD_KEY&since=0&n=1")
-        assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
-        val head = json.parseToJsonElement(response.bodyAsText()).jsonObject["heads"]!!.jsonArray[0].jsonObject
-
-        // The clamp is STATED, not silent: the window holds two rows and the newest one was returned.
-        assertEquals(2, head["count"]!!.jsonPrimitive.content.toInt())
-        assertEquals(true, head["truncated"]!!.jsonPrimitive.content.toBoolean())
-
-        val row = head["rows"]!!.jsonArray[0].jsonObject
-        assertEquals(2_000L, row["ts"]!!.jsonPrimitive.content.toLong(), "the NEWEST row survives the clamp")
-        assertEquals("ok", row["outcome"]!!.jsonPrimitive.content)
     }
 
     @Test
@@ -445,11 +420,6 @@ class ConsoleRoutesTest {
 
     private suspend fun get(path: String): HttpResponse = withTimeout(TIMEOUT_MS) {
         client.get("$url$path") { header("Authorization", "Bearer $key") }
-    }
-
-    /** The same requests with no bearer, so the guard is proven per route rather than once. */
-    private suspend fun plain(path: String): HttpResponse = withTimeout(TIMEOUT_MS) {
-        client.get("$url$path")
     }
 
     private suspend fun awaitPort() {

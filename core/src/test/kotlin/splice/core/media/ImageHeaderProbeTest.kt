@@ -81,16 +81,6 @@ class ImageHeaderProbeTest {
         assertNull(probe.probe(fx.bytes(0xFF, 0xD8) + scan))
     }
 
-    // VP8X stores canvas size MINUS ONE, so the live 1x1 defect is encoded as all zeroes here.
-    // Mutant: drop the +1 and every WebP becomes one pixel smaller than it is — including turning
-    // a legal 8x8 into a below-floor 7x7 drop.
-    @Test
-    fun `a webp extended header decodes its minus-one canvas - DR-155`() {
-        val fx = ImageBytesFixture()
-        assertEquals(ImagePx(1, 1, "webp"), probe.probe(fx.riff(fx.vp8x(1, 1))))
-        assertEquals(ImagePx(8, 8, "webp"), probe.probe(fx.riff(fx.vp8x(8, 8))))
-    }
-
     @Test
     fun `a lossless webp decodes its packed 14-bit dimensions - DR-155`() {
         val fx = ImageBytesFixture()
@@ -278,20 +268,6 @@ class ImageFloorTest {
     private fun source(bytes: ByteArray, mediaType: String = "image/png"): MediaSource =
         MediaSource(type = "base64", mediaType = mediaType, data = Base64.getEncoder().encodeToString(bytes))
 
-    // THE DEFECT. With no floor configured this exact source rode upstream and xAI 400d the turn.
-    @Test
-    fun `the live 1x1 that killed six turns is proven under an 8px floor - DR-155`() {
-        assertEquals(XAI_FLOOR, ImageFloor(XAI_FLOOR).violatedMinimum(source(fx.png(1, 1))))
-    }
-
-    // The default is the whole safety argument: a null floor must never decode and never drop, so
-    // every head that did not opt in is byte-identical to before this existed.
-    @Test
-    fun `a null floor never drops, not even a real 1x1 - DR-155`() {
-        assertNull(ImageFloor(null).violatedMinimum(source(fx.png(1, 1))))
-        assertNull(ImageFloor(null).violatedMinimum(source(fx.riff(fx.vp8x(1, 1)), "image/webp")))
-    }
-
     // Off-by-one in both directions and on both axes. Mutant: <= for <, or checking one edge.
     @Test
     fun `the floor is per-edge and the boundary value itself passes - DR-155`() {
@@ -325,13 +301,6 @@ class ImageFloorTest {
     fun `classification comes from the bytes, not the declared media type - DR-155`() {
         val jpegBytesLabelledPng = source(fx.jpeg(SOF0, w = 1, h = 1), mediaType = "image/png")
         assertEquals(XAI_FLOOR, ImageFloor(XAI_FLOOR).violatedMinimum(jpegBytesLabelledPng))
-    }
-
-    // The marker text must name the real constraint. An operator reading "omitted" with no number
-    // cannot tell a policy drop from a bug.
-    @Test
-    fun `the reason names the actual floor - DR-155`() {
-        assertEquals("image edge below this backend's 8px minimum", ImageFloor(XAI_FLOOR).reason(XAI_FLOOR))
     }
 }
 

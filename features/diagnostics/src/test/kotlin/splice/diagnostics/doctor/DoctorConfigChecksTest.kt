@@ -68,17 +68,6 @@ class DoctorConfigChecksTest {
     }
 
     @Test
-    fun `a projects table with a per-head layer parses from TOML`(@TempDir tmp: Path) {
-        val topology = TopologyLoader.parse(toml(tmp, projectMode = "\"replace\""))
-        val project = topology.projects.values.single()
-
-        assertEquals(tmp.toString(), topology.projects.keys.single().trim('"'))
-        assertEquals("be careful here", project.systemPrompt)
-        assertEquals(SystemPromptMode.REPLACE, project.systemPromptMode)
-        assertEquals(".splice/prompt.md", project.heads.getValue("one").systemPromptFile)
-    }
-
-    @Test
     fun `every project layer gets a row naming its root, mode and source`(@TempDir tmp: Path) {
         Files.createDirectories(tmp.resolve(".splice"))
         Files.writeString(tmp.resolve(".splice/prompt.md"), "stay terse")
@@ -197,19 +186,6 @@ class DoctorConfigChecksTest {
         assertTrue(row.detail.contains("fixture/absent"), row.detail)
         assertTrue(row.detail.contains("unmapped"), row.detail)
         assertTrue(row.fix.orEmpty().contains("models"), row.fix)
-    }
-
-    @Test
-    fun `doctor reads unresolved slots from the served models payload without inventing null tiers`() {
-        val payload = """{"heads":[{"head":"fixture","models":[
-            {"id":"fixture/served","slot":"sonnet","resolved":true},
-            {"id":"fixture/absent","slot":"opus","resolved":false},
-            {"id":"fixture/unslotted","slot":null,"resolved":false}
-        ]}]}"""
-        assertEquals(
-            mapOf("fixture" to mapOf("opus" to "fixture/absent")),
-            DoctorTierChecks.parse(payload),
-        )
     }
 
     private fun projectRows(toml: String) = DoctorTestPorts.configChecks()

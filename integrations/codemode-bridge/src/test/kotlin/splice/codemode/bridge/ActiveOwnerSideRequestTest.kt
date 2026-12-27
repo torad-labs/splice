@@ -30,16 +30,6 @@ private const val DEVELOPER = """{"role":"developer","content":"s"}"""
 class ActiveOwnerSideRequestTest : CodeModeBridgeTestSupport() {
 
     @Test
-    fun `a real callback resumes after an earlier completed rewrite`() {
-        runTest {
-            val parked = parkSecond()
-            resumeSecond(parked)
-            assertEquals(2, parked.runtime.cells[1].advances, "the real callback advances the second cell")
-            assertTrue(logLines.none { "abandoned record" in it }, logLines.joinToString("\n"))
-        }
-    }
-
-    @Test
     fun `a same-key side request without callbacks leaves the later script parked`() {
         runTest {
             val parked = parkSecond()

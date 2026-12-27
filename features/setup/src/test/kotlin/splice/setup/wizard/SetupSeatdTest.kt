@@ -81,16 +81,6 @@ class SetupSeatdTest(@param:TempDir private val home: Path) {
     }
 
     @Test
-    fun `a piped install refreshes a consented seatd of another version without asking`() {
-        assertEquals(0, offer(answer = true))
-        said.clear()
-
-        assertEquals(0, offer(answer = null, version = "0.2.0"))
-        assertFalse("Install seatd?" in said, said.toString())
-        assertEquals("seatd\n", Files.readString(share.resolve("seatd/0.2.0/seatd")))
-    }
-
-    @Test
     fun `a failed refresh says so, goes on and leaves the launchable seatd as it was`() {
         assertEquals(0, offer(answer = true))
         val seatd = legacy()

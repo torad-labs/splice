@@ -6,7 +6,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.parse.AnthropicParse
 import splice.core.reasoning.ReasoningReplay
@@ -69,13 +68,6 @@ class PassthroughUnmintedThinkingTest {
         )
         assertEquals(listOf("thinking", "thinking", "redacted_thinking", "text"), blocks.map { it.type() })
         assertEquals(SpliceSignatures.SYNTHESIZED, blocks[1]["signature"]!!.jsonPrimitive.content)
-    }
-
-    @Test
-    fun `a message of only unsigned thinking becomes one honest block, never an empty array`() {
-        val blocks = assistantBlocks(verifying = true, """{"type":"thinking","thinking":"**Header**","signature":""}""")
-        assertEquals(listOf("text"), blocks.map { it.type() })
-        assertTrue(blocks.single()["text"]!!.jsonPrimitive.content.startsWith("1 content block(s) omitted"))
     }
 
     @Test

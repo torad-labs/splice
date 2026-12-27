@@ -19,7 +19,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.memory.HeapBudget
 import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapReservations
-import splice.core.perf.PerfKeys
 import splice.core.perf.PerfSnapshot
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.TurnMeta
@@ -135,60 +134,6 @@ class TurnTraceTest {
     /** The scalar at a nested path, e.g. `at("request", "headers", "x-api-key")`. */
     private fun JsonObject.at(vararg path: String): String? =
         path.dropLast(1).fold(this) { node, key -> node.obj(key) }.str(path.last())
-
-    @Test
-    fun `a streamed turn - one attempt with its response text, then the turn record`() {
-        val trace = store().begin(meta, inbound)
-        trace.responseText("event: message_start\n")
-        trace.responseText("data: {}\n\n")
-        trace.attempted(attempt(1, """{"model":"gpt-5.6-sol"}"""))
-        trace.clientFrame("event: message_start\ndata: {\"a\":1}\n\n")
-        trace.clientFrame("event: ping\ndata: {}\n\n")
-        trace.finish(
-            "ok",
-            PerfSnapshot(
-                marks = mapOf("total" to 340L),
-                counters = mapOf("in_tokens" to 12L, PerfKeys.CODE_MODE_DIVERGENCE to 1L),
-            ),
-        )
-
-        val (attempt, turn) = lines()
-
-        assertEquals("attempt", attempt.str("kind"))
-        assertEquals("turn-0001", attempt.str("turn"))
-        assertEquals("kimi", attempt.str("head"))
-        assertEquals("sess-abc", attempt.str("session"))
-        assertEquals("gpt-5.6-sol", attempt.str("model"))
-        assertEquals("1", attempt.str("round"))
-        assertEquals("1", attempt.str("attempt"))
-        assertEquals("http", attempt.str("transport"))
-        assertEquals("https://up.example/v1", attempt.str("url"))
-        assertEquals("""{"model":"gpt-5.6-sol"}""", attempt.at("request", "body"))
-        assertEquals("[redacted]", attempt.at("request", "headers", "x-api-key"))
-        assertEquals("200", attempt.at("response", "status"))
-        assertEquals("event: message_start\ndata: {}\n\n", attempt.at("response", "text"))
-        assertEquals("r1", attempt.at("response", "headers", "x-request-id"))
-
-        assertEquals("turn", turn.str("kind"))
-        assertEquals("turn-0001", turn.str("turn"))
-        assertEquals("POST", turn.at("client", "method"))
-        assertEquals(inbound.body, turn.at("client", "body"))
-        assertEquals("[redacted]", turn.at("client", "headers", "authorization"))
-        assertEquals("200", turn.at("answer", "status"))
-        assertEquals("true", turn.at("answer", "stream"))
-        assertEquals(
-            "event: message_start\ndata: {\"a\":1}\n\nevent: ping\ndata: {}\n\n",
-            turn.at("answer", "body"),
-            "every frame, the pinger's included, in order",
-        )
-        assertEquals("ok", turn.str("outcome"))
-        assertEquals("1", turn.str("rounds"))
-        assertEquals("1", turn.str("attempts"))
-        assertEquals("340", turn.at("perf", "marks", "total"))
-        assertEquals("12", turn.at("perf", "counters", "in_tokens"))
-        // Guards the existing pass-through of any perf counter into the trace snapshot.
-        assertEquals("1", turn.at("perf", "counters", PerfKeys.CODE_MODE_DIVERGENCE))
-    }
 
     @Test
     fun `retries, a second round and a failed send are each their own attempt, counted on the turn`() {

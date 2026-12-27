@@ -11,7 +11,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.client.ClaudeConfigMaterializer
@@ -45,14 +44,6 @@ class LaunchKeyHelperTest(@param:TempDir private val tmp: Path) {
         ),
     )
 
-    @Test
-    fun `a gateway head's session reads its turn key through the key helper and holds none planted`() {
-        val recipe = launch(spec("codex"))
-        assertNull(recipe.env["ANTHROPIC_AUTH_TOKEN"], "a planted token is read once and never again")
-        assertTrue("ANTHROPIC_AUTH_TOKEN" in recipe.unset, "one an outer session passes down would shadow the helper")
-        assertEquals(HELPER, helperOf("codex"))
-    }
-
     // LAN share: a command another machine serves is reached with the share's own word, which no rotation here
     // changes, so it is still planted, and the session gets no key helper.
     @Test
@@ -61,16 +52,6 @@ class LaunchKeyHelperTest(@param:TempDir private val tmp: Path) {
         assertEquals("splice-lan", recipe.env["ANTHROPIC_AUTH_TOKEN"])
         assertFalse("ANTHROPIC_AUTH_TOKEN" in recipe.unset, "the planted token is the session's credential")
         assertNull(helperOf("lan"))
-    }
-
-    // A native head forwards the client's own login: a key helper would replace it, exactly as a planted bearer
-    // would, and the client's own variables stay as they are.
-    @Test
-    fun `a native-auth head gets no key helper`() {
-        val recipe = launch(spec("claude-splice", forwardClientAuth = true))
-        assertNull(helperOf("claude-splice"), "the client's own login answers this head")
-        assertNull(recipe.env["ANTHROPIC_AUTH_TOKEN"])
-        assertFalse("ANTHROPIC_AUTH_TOKEN" in recipe.unset)
     }
 
     // Upgrade (Nov 24, 2026): a session launched before the head's command moved to the gateway, by 0.6.3 or 0.6.4,

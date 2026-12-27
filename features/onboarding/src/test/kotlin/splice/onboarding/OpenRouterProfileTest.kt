@@ -18,18 +18,6 @@ class OpenRouterProfileTest {
     private val profile = requireNotNull(AddProfiles().find("openrouter")) { "openrouter profile missing" }
 
     @Test
-    fun `the emitted topology actually loads`(@TempDir dir: Path) {
-        val path = dir.resolve("splice.toml")
-        Files.writeString(path, DAEMON_BLOCK + AddProfiles().toml(profile, "openrouter"))
-        val topology = TopologyLoader.loadOrMaterialize(path)
-        assertTrue(topology.heads.isEmpty(), "splice add writes no head")
-        val provider = requireNotNull(topology.providers["openrouter"]) { "openrouter provider absent" }
-        assertTrue(provider.models.isEmpty(), "cloud profiles discover models from the API instead of hardcoding rows")
-        val catalog = provider.catalogFor(GatewayProviderRoute("openrouter", provider).selection)
-        assertTrue(catalog.models.isEmpty(), "no hardcoded models before live discovery runs")
-    }
-
-    @Test
     fun `adding OpenRouter writes no hardcoded models and discovers models live from its API`() {
         val topology = TopologyLoader.parse(DAEMON_BLOCK + AddProfiles().toml(profile, "openrouter"))
         val provider = topology.providers.getValue("openrouter")

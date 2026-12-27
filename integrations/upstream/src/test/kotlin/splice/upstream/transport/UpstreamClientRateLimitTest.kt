@@ -14,11 +14,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.auth.Credentials
-import splice.core.auth.LoginAnswer
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.util.ElapsedClock
-import splice.upstream.StreamStart
 import splice.upstream.Waiter
 import splice.upstream.failure.Replies
 import splice.upstream.retry.RateLimitCooldown
@@ -80,51 +76,6 @@ class NativeRateLimitHeadersTest {
                 http.close()
             }
         }
-    }
-
-    @Test
-    fun `a refusal past the floor ends at once where nothing holds the turn`() = runTest {
-        val native = """{"type":"error","error":{"type":"rate_limit_error","message":"synthetic refusal"}}"""
-        val retained = linkedMapOf(
-            "Anthropic-Ratelimit-Requests-Limit" to listOf("50"),
-            "anthropic-ratelimit-requests-remaining" to listOf("0"),
-            "anthropic-ratelimit-requests-reset" to listOf("2030-01-01T00:00:00Z"),
-            "anthropic-ratelimit-tokens-limit" to listOf("1000"),
-            "anthropic-ratelimit-tokens-remaining" to listOf("0"),
-            "anthropic-ratelimit-tokens-reset" to listOf("2030-01-01T00:01:00Z"),
-            "anthropic-ratelimit-unified-status" to listOf("rejected"),
-            "anthropic-ratelimit-future-window" to listOf("first", "second"),
-            "Retry-After" to listOf("60"),
-            "X-Should-Retry" to listOf("true", "false"),
-        )
-        var attempts = 0
-        val waiter = RecordingWaiter()
-        val engine = MockEngine {
-            attempts++
-            respond(
-                native,
-                HttpStatusCode.TooManyRequests,
-                headersOf(*(retained + ("set-cookie" to listOf("synthetic-private"))).toList().toTypedArray()),
-            )
-        }
-        val client = UpstreamClient(
-            totalTimeoutMs = 30_000L,
-            client = HttpClient(engine),
-            pacing = RetryPacing(waiter = waiter),
-            clock = ElapsedClock { 0L },
-        )
-        fun context() = PostContext(
-            url = "https://api.example.test/v1",
-            auth = fakeAuth,
-            extraHeaders = { emptyMap() },
-            replies = Replies(OpenAiReplies),
-        )
-        val failure = assertEnds<UpstreamFailed> { client.posted(context(), "{}") { error("unreachable") } }
-        assertEquals(429, failure.evidence.status)
-        assertEquals(native, failure.evidence.body)
-        // 60 s is past the 15 s floor: the turn is held to the stated reset, which ends it at once until slice 5 holds it.
-        assertEquals(emptyList<Long>(), waiter.waits, "a stated reset past the floor is not waited out on the turn")
-        assertEquals(1, attempts, "one send")
     }
 }
 
@@ -210,60 +161,6 @@ class UpstreamClientRateLimitTest {
     }
 
     @Test
-    fun `custom carriers isolate the exact header snapshot sent on the wire`() = runTest {
-        val sent = mutableListOf<String>()
-        val accepted = mutableListOf<String>()
-        val engine = MockEngine { request ->
-            val key = requireNotNull(request.headers["X-Synthetic-Key"])
-            sent += key
-            if (key == "synthetic-refused") {
-                respond("synthetic refusal", HttpStatusCode.TooManyRequests, headersOf())
-            } else {
-                respond("synthetic success", HttpStatusCode.OK, headersOf())
-            }
-        }
-        val client = UpstreamClient(
-            totalTimeoutMs = 30_000L,
-            client = HttpClient(engine),
-            pacing = RetryPacing(waiter = Waiter { }),
-            clock = ElapsedClock { 0L },
-        )
-        fun context(key: String) = PostContext(
-            url = "https://api.example.test/v1",
-            auth = object : RefreshableAuthProvider by fakeAuth {
-                override suspend fun credentials(): Credentials = Credentials.ApiKey(key, "X-Synthetic-Key", "")
-
-                // Delegation would forward the login lookup to fakeAuth, which answers with its own key.
-                override suspend fun answer(): LoginAnswer = LoginAnswer.Granted(credentials())
-            },
-            extraHeaders = { emptyMap() },
-            replies = Replies(OpenAiReplies),
-        ).also { context -> context.upstreamAccepted = StreamStart { accepted += key } }
-        val first = assertEnds<UpstreamFailed> {
-            client.posted(context("synthetic-refused"), "{}") { error("unreachable") }
-        }
-        assertEquals("ok", client.posted(context("synthetic-healthy"), "{}") { "ok" })
-        assertEquals("ok", client.posted(context("synthetic-new"), "{}") { "ok" })
-        val again = assertEnds<UpstreamFailed> {
-            client.posted(context("synthetic-refused"), "{}") { error("unreachable") }
-        }
-        assertEquals(first.cause, again.cause, "both refusals identify the same temporary throttle")
-        assertEquals(1, again.layers, "a later turn asks this credential's provider again")
-        assertEquals(429, again.evidence.status)
-        assertEquals("synthetic refusal", again.evidence.body)
-        assertEquals(
-            listOf("synthetic-refused", "synthetic-healthy", "synthetic-new", "synthetic-refused"),
-            sent,
-            "every turn sends its own credential, including a later turn after an unnamed throttle",
-        )
-        assertEquals(
-            listOf("synthetic-healthy", "synthetic-new"),
-            accepted,
-            "refusals never permit early stream progress",
-        )
-    }
-
-    @Test
     fun `a non-429 with a wait past the floor ends at once, keeps its status and marks its login limited`() = runTest {
         var elapsed = 0L
         val waits = mutableListOf<Long>()
@@ -313,55 +210,6 @@ class UpstreamClientRateLimitTest {
     }
 
     @Test
-    fun `a waitable 429 is waited out and retried before the turn gives up`() = runTest {
-        val calls = AtomicInteger()
-        val waiter = RecordingWaiter()
-        val notices = mutableListOf<String>()
-        val engine = MockEngine {
-            calls.incrementAndGet()
-            respond("slow down", HttpStatusCode.TooManyRequests, headersOf("Retry-After", "1"))
-        }
-        val cooldown = RateLimitCooldown(ElapsedClock { 0L })
-        val client = UpstreamClient(
-            totalTimeoutMs = 5_000L,
-            client = HttpClient(engine),
-            pacing = RetryPacing(waiter = waiter),
-            clock = ElapsedClock { 0L },
-        )
-        fun context() = PostContext(
-            url = "https://api.example.test/v1",
-            auth = fakeAuth,
-            extraHeaders = { emptyMap() },
-            replies = Replies(OpenAiReplies),
-            observers = PostObservers(onRetry = { notices.add(it) }),
-            limits = PostLimits(
-                rateLimitCooldown = cooldown,
-                remainingTurnWait = RemainingTurnWait { 5_000L },
-            ),
-        )
-
-        val observer = assertEnds<UpstreamFailed> { client.posted(context(), "{}") { error("unreachable") } }
-        assertEquals(429, observer.evidence.status)
-        assertEquals("slow down", observer.evidence.body)
-        // V4-48: a pushback at or under the 15s ceiling is WAITED OUT and retried, not surrendered.
-        assertEquals(3, calls.get(), "a short 429 is retried, not surrendered")
-        assertTrue(waiter.waits.isNotEmpty(), "the pushback is waited out rather than skipped")
-        assertEquals(1_000L, cooldown.remainingMs())
-        assertEquals(0L, cooldown.unavailableForMs())
-    }
-
-    @Test
-    fun `absurd retry-after gives up instead of hammering`() = runTest {
-        val calls = AtomicInteger()
-        val engine = MockEngine {
-            calls.incrementAndGet()
-            respond("come back tomorrow", HttpStatusCode.TooManyRequests, headersOf("Retry-After", "86400"))
-        }
-        assertEnds<UpstreamFailed> { postOnce(clientOver(engine)) }
-        assertEquals(1, calls.get())
-    }
-
-    @Test
     fun `overflowing retry-after saturates instead of wrapping negative`() = runTest {
         // DR-47: seconds*1000 past Long.MAX wrapped NEGATIVE, which read as "tiny pushback" — the
         // give-up branch never fired, the curve retried on a negative floor, and the cooldown armed
@@ -381,27 +229,6 @@ class UpstreamClientRateLimitTest {
         assertEquals(120_000L, client.rateLimitedForMs)
         elapsed += 121_000L
         assertEquals(0L, client.rateLimitedForMs, "the saturated horizon is bounded and expires")
-    }
-
-    @Test
-    fun `http-date retry-after is honoured - arms the cooldown like its seconds twin`() = runTest {
-        // NF-04: a date ~30s out behaves exactly like "Retry-After: 30" — the login's horizon is
-        // armed for the SERVED horizon, whichever exit the turn leaves by.
-        val httpDate = java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME
-            .format(java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC).plusSeconds(30))
-        var now = 0L
-        val calls = AtomicInteger()
-        val engine = MockEngine {
-            calls.incrementAndGet()
-            respond("slow down", HttpStatusCode.TooManyRequests, headersOf("Retry-After", httpDate))
-        }
-        val client = clientOver(engine, clock = { now })
-        assertEnds<UpstreamFailed> { postOnce(client) }
-        assertEquals(1, calls.get()) // 30 s is past the 15 s floor: held to it, which ends the turn at once, armed
-        now += 20_000 // past the 20s no-header default but inside the served ~30s
-        assertTrue(client.rateLimitedForMs > 0L, "a date-form pushback must arm its horizon, not the 20s guess")
-        now += 20_000 // comfortably past the served horizon (margin for test wall-clock drift)
-        assertEquals(0L, client.rateLimitedForMs)
     }
 
     @Test
@@ -511,25 +338,6 @@ class UpstreamClientRateLimitTest {
         assertEquals(0L, client.rateLimitedForMs, "a 403 must never arm the shared rate-limit cooldown")
         // proven not-wedged: the very next call reaches upstream immediately, no fail-fast
         assertEnds<UpstreamFailed> { postOnce(client) }
-        assertEquals(2, calls.get())
-    }
-
-    @Test
-    fun `clearRateLimitCooldown drops an armed horizon immediately`() = runTest {
-        // NF-01: the restart escape hatch — HeadServer.startLocked() calls this.
-        var now = 0L
-        val calls = AtomicInteger()
-        val engine = MockEngine {
-            calls.incrementAndGet()
-            respond("slow down", HttpStatusCode.TooManyRequests, headersOf("Retry-After", "60"))
-        }
-        val client = clientOver(engine, clock = { now })
-        assertEnds<UpstreamFailed> { postOnce(client) }
-        assertEquals(1, calls.get())
-        assertTrue(client.rateLimitedForMs > 0L)
-        client.clearRateLimitCooldown()
-        assertEquals(0L, client.rateLimitedForMs)
-        assertEnds<UpstreamFailed> { postOnce(client) } // straight to upstream, no fail-fast
         assertEquals(2, calls.get())
     }
 

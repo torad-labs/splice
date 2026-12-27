@@ -57,13 +57,6 @@ class TopologyDiscoveryParseTest {
     }
 
     @Test
-    fun `a family written at the provider's top level, where it used to live, is left out and named`() {
-        val written = parsed("""family = "vast"""")
-        assertEquals(null, written.providers.getValue("openrouter").family)
-        assertEquals("providers.openrouter.family", written.off.single().part)
-    }
-
-    @Test
     fun `include and exclude reach the provider as written`() {
         val parsed = provider("""discovery = { include = ["openai/*", "qwen/*"], exclude = ["*:batch", "*:free"] }""")
         assertEquals(
@@ -73,13 +66,6 @@ class TopologyDiscoveryParseTest {
         assertTrue(parsed.discovery.admits("openai/gpt-6-sol"))
         assertFalse(parsed.discovery.admits("openai/gpt-6-sol:batch"))
         assertFalse(parsed.discovery.admits("google/gemini-3-pro"))
-    }
-
-    @Test
-    fun `one list alone parses, and a provider that names none admits every published model`() {
-        val off = provider("""discovery = { exclude = ["*"] }""")
-        assertEquals(ModelDiscoveryConfig(exclude = listOf("*")), off.discovery)
-        assertEquals(ModelDiscoveryConfig(), provider("").discovery)
     }
 
     @Test

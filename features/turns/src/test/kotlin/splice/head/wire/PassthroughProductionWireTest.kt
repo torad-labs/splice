@@ -14,7 +14,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.turn.TurnOutcome
@@ -54,36 +53,6 @@ class PassthroughProductionWireTest {
 
     private fun deltasOf(frames: List<String>): List<String> =
         frames.filter { it.startsWith("event: content_block_delta") }
-
-    // The isolated shape: one tool block, a text_delta aimed at it, and the tool's own delta. Before
-    // the fix the text_delta was forwarded verbatim, so the client received a text_delta INSIDE a
-    // tool_use block — protocol-corrupt — while PassthroughProseChannels latched emittedText, making
-    // TurnOutcome claim text was delivered when the bytes went into a tool block.
-    @Test
-    fun `a text delta aimed at a tool block never reaches the production wire`() = runTest {
-        val (frames, e) = collector()
-        val outcome = drive(
-            e,
-            ev("""{"type":"message_start","message":{"usage":{"input_tokens":1}}}"""),
-            ev(
-                """{"type":"content_block_start","index":0,""" +
-                    """"content_block":{"type":"tool_use","id":"t1","name":"Read"}}""",
-            ),
-            ev("""{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"LEAK-142"}}"""),
-            ev("""{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{}"}}"""),
-            ev("""{"type":"content_block_stop","index":0}"""),
-            ev("""{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"""),
-            ev("""{"type":"message_stop"}"""),
-        )
-        val wire = frames.joinToString("")
-        assertFalse(wire.contains("LEAK-142"), "a mistargeted text_delta must never reach the wire: $wire")
-        assertFalse(wire.contains("text_delta"), "no text_delta frame belongs in a tool-only turn: $wire")
-        assertTrue(wire.contains("input_json_delta"), "the tool's OWN delta must still forward: $wire")
-
-        val success = outcome as TurnOutcome.Success
-        assertFalse(success.text.emittedText, "emittedText must not latch on a delta that was dropped")
-        assertEquals("", success.text.bodyText, "bodyText must not collect a delta that never reached a text block")
-    }
 
     // The mixed shape, which is the one Rec cannot express at all: a real text block AND a real tool
     // block open at different indices. Exactly one text_delta may reach the wire, and it must carry

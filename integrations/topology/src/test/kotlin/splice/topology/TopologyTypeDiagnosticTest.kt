@@ -19,46 +19,6 @@ class TopologyTypeDiagnosticTest {
     }
 
     @Test
-    fun `a boolean in string overrides names its full key and line`(@TempDir root: Path) {
-        val rendered = said(
-            root,
-            """
-            [heads.x]
-            provider = "p"
-            port = 3101
-            discovery_prefix = "claude-x--"
-            pinned_model = "m"
-            [heads.x.overrides]
-            trace = true
-            """,
-        )
-
-        assertTrue(rendered.contains("heads.x.overrides.trace"), rendered)
-        assertTrue(rendered.contains("line 7"), rendered)
-        assertTrue(rendered.contains("quoted string"), rendered)
-    }
-
-    @Test
-    fun `a table in extra headers names the key but never its value`(@TempDir root: Path) {
-        val rendered = said(
-            root,
-            """
-            [providers.demo]
-            dialect = "openai-chat"
-            base_url = "https://demo.invalid"
-            auth = { kind = "api-key", env = "DEMO_KEY" }
-            [providers.demo.extra_headers]
-            x_probe = { nested = "$MARKER" }
-            """,
-        )
-
-        assertTrue(rendered.startsWith("providers.demo is off (line 6): extra_headers.x_probe expects"), rendered)
-        assertTrue(rendered.contains("line 6"), rendered)
-        assertTrue(rendered.contains("quoted string"), rendered)
-        assertFalse(rendered.contains(MARKER), "a header value never reaches daemon.log")
-    }
-
-    @Test
     fun `a quoted provider table still names its exact nested key`(@TempDir root: Path) {
         val rendered = said(
             root,

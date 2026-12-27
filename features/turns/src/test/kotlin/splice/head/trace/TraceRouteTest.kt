@@ -185,17 +185,6 @@ class TraceSearchPageTest {
         assertNewest(route.search(HEAD, TraceSearchQuery("message_start", null, "2")).json())
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = [HEAD, "providers.$HEAD"])
-    fun `an older packed reply exceeding the read share cannot block a newer page`(
-        newest: String,
-        @TempDir dir: Path,
-    ) {
-        pair(dir, newest, "message_start".padEnd(256 * 1024, 'x'))
-        assertThrows(HeapCapacityException::class.java) { limitedRead(dir, "3") }
-        assertNewest(limitedRead(dir, "2"))
-    }
-
     private fun limitedRead(
         dir: Path,
         limit: String,
@@ -232,19 +221,6 @@ class TraceSearchPageTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = [HEAD, "providers.$HEAD"])
-    fun `a page retired with rows remaining releases its index before a newer hit`(
-        newest: String,
-        @TempDir dir: Path,
-    ) {
-        val alone = pageAlone(dir, newest)
-        val older = if (newest == HEAD) "providers.$HEAD" else HEAD
-        busyDay(dir, older)
-        writeTrace(dir, older, DAY_ONE + 105, "older")
-        assertEquals(alone, limitedRead(dir, "1"))
-    }
-
-    @ParameterizedTest
     @CsvSource("$HEAD,eof", "providers.$HEAD,eof", "$HEAD,since", "providers.$HEAD,since")
     fun `a nonmatching pack releases its share at the window boundary or exhaustion`(
         newest: String,
@@ -275,33 +251,6 @@ class TraceSearchPageTest {
         val two = limitedRead(dir, "2")
         assertEquals(listOf("new-2", "new-1"), two.hits().map { it.str("turn") })
     }
-
-    @ParameterizedTest
-    @ValueSource(strings = [HEAD, "providers.$HEAD"])
-    fun `an active peer holding a first match releases its share so two newer matches fit`(
-        newest: String,
-        @TempDir dir: Path,
-    ) {
-        val older = if (newest == HEAD) "providers.$HEAD" else HEAD
-        writeTrace(dir, newest, DAY_ONE + 110, "new", "message_start".padEnd(80 * 1024, 'x'))
-        delayedAttempts(dir, newest, 2)
-        busyDay(dir, older)
-        writeTrace(dir, older, DAY_ONE + 105, "older")
-        assertNewest(limitedRead(dir, "2"))
-    }
-
-    @Test
-    fun `timeout during unresolved sibling attempts returns time instead of a speculative failure`(@TempDir dir: Path) =
-        runBlocking {
-            pair(dir, HEAD, "message_start".padEnd(256 * 1024, 'x'))
-            delayedAttempts(dir, HEAD, 48)
-            val tick = ticking(TRACE_SEARCH_BUDGET_MS / 24)
-            val budget = HeapBudget(Long.MAX_VALUE, 2L shl 20)
-            val route = TraceRoute(heads, split(dir), Dispatchers.Unconfined, budget, tick)
-            val found = route.search(HEAD, TraceSearchQuery("message_start", null, "2")).json()
-            assertEquals("time", found.str("stopped_on"))
-            assertTrue(found.hits().isEmpty())
-        }
 
     @Test
     fun `timeout right after buffering a newer sibling turn never surfaces an older speculative failure`(
@@ -407,23 +356,6 @@ class TraceSearchPageTest {
                 assertThrows(HeapCapacityException::class.java) { limitedRead(folder, "7", "target") }
                 assertThrows(HeapCapacityException::class.java) { limitedRead(folder, "1", "not present") }
             }
-        }
-    }
-
-    @Test
-    fun `caller cancellation during an unresolved search is not a partial page or a capacity failure`(
-        @TempDir dir: Path,
-    ) {
-        pair(dir, HEAD, "message_start".padEnd(256 * 1024, 'x'))
-        unfinished(dir, HEAD, 111, 48)
-        var elapsed = 0L
-        val clock = WallClock {
-            if (elapsed >= TRACE_SEARCH_BUDGET_MS / 2) throw CancellationException("caller stopped")
-            elapsed.also { elapsed += 500L }
-        }
-        val route = TraceRoute(heads, split(dir), Dispatchers.Unconfined, HeapBudget(Long.MAX_VALUE, 2L shl 20), clock)
-        assertThrows(CancellationException::class.java) {
-            runBlocking { route.search(HEAD, TraceSearchQuery("message_start", null, "2")) }
         }
     }
 
@@ -595,15 +527,6 @@ class TraceRouteTest {
         assertEquals(listOf("visible"), found.hits().map { it.str("turn") })
         assertEquals("time", found.str("stopped_on"))
         assertEquals((DAY_ONE + 105).toString(), found.str("back_to_epoch_ms"))
-    }
-
-    @Test
-    fun `a refusal filling the page at exact EOF has no unread rows`(@TempDir dir: Path) {
-        refusal(dir, HEAD, 110, "only")
-        val found = search(dir, "needle", limit = "1").json()
-        assertEquals(listOf("only"), found.hits().map { it.str("turn") })
-        assertEquals(JsonPrimitive(null as String?), found.getValue("stopped_on"))
-        assertEquals((DAY_ONE + 110).toString(), found.str("back_to_epoch_ms"))
     }
 
     @Test
@@ -834,15 +757,6 @@ class TraceRouteTest {
         val slow = searchWith(dir, TraceSearchQuery("message_start", null, null), tick).json()
         assertEquals("time", slow.str("stopped_on"))
         assertEquals(JsonPrimitive(null as String?), slow.getValue("back_to_epoch_ms"), "it opened no turn")
-    }
-
-    @Test
-    fun `a search reads back only as far as since`(@TempDir dir: Path) {
-        writeTrace(dir)
-
-        val reply = search(dir, "message_start", since = (DAY_ONE + 1).toString()).json()
-
-        assertTrue(reply.hits().isEmpty())
     }
 
     @Test

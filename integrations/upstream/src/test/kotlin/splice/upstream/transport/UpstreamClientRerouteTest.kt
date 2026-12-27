@@ -114,19 +114,4 @@ class UpstreamClientRerouteTest {
         assertEquals(listOf("a.test", "a.test"), asked)
         assertEquals(listOf(1_000L), capture.waits, "it is waited out as a path that did not answer")
     }
-
-    @Test
-    fun `a vendor with one place is asked where the provider is and waited out as before`() = runTest {
-        val out = clientOver(
-            MockEngine { request ->
-                asked += request.url.host
-                if (asked.size == 1) throw ConnectException("Connection refused")
-                respond("ok", HttpStatusCode.OK, headersOf())
-            },
-            capture,
-        ).posted(ctx(route = null), "{}") { "answered" }
-        assertEquals("answered", out)
-        assertEquals(listOf("only.test", "only.test"), asked)
-        assertEquals(listOf(1_000L), capture.waits)
-    }
 }

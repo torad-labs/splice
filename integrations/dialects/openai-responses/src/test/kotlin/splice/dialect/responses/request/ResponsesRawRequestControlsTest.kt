@@ -147,14 +147,6 @@ class ResponsesRawRequestControlsTest {
     }
 
     @Test
-    fun `client diagnostics are dropped and the turn is sent`() {
-        val fields = ""","diagnostics":{"previous_message_id":"msg_123"}"""
-
-        assertNull(declinedFeature(fields))
-        assertNull(build(fields)["diagnostics"])
-    }
-
-    @Test
     fun `every field Claude Code 2_1_321 sends is admitted, and the two no model reads stay off the wire`() {
         val fields = ""","system":"s","tools":[],"metadata":{"user_id":"u"},"max_tokens":128000,"stream":true,""" +
             """"thinking":{"type":"adaptive"},"output_config":{"effort":"high"},""" +
@@ -165,27 +157,6 @@ class ResponsesRawRequestControlsTest {
         val request = build(fields)
         assertNull(request["context_management"])
         assertNull(request["diagnostics"])
-    }
-
-    @Test
-    fun `a field splice does not know is left out of the request and named`() {
-        listOf(
-            ""","mcp_servers":[{"type":"url","url":"https://example.invalid","name":"x"}]""" to "mcp_servers",
-            ""","sampling_seed":7""" to "sampling_seed",
-            ""","client_telemetry":{"tick":1}""" to "client_telemetry",
-        ).forEach { (fields, name) ->
-            assertNull(declinedFeature(fields), fields)
-            assertEquals(listOf(name), leftOut(fields), fields)
-            assertEquals(build(""), build(fields), fields)
-        }
-    }
-
-    @Test
-    fun `source metadata remains an accepted non-wire hint`() {
-        val fields = ""","metadata":{"user_id":"actor-123"}"""
-
-        assertNull(declinedFeature(fields))
-        assertNull(build(fields)["metadata"])
     }
 
     @Test

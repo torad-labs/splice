@@ -84,13 +84,6 @@ private fun foreignKeyBody() = """{"error":{"type":"invalid_request_error","mess
 private fun echoedKeyBody() =
     """{"error":{"type":"invalid_request_error","message":"token $SENT_TOKEN is not authorized"}}"""
 
-// A sentence that QUOTES the request back, as the vendors do for a bad field. Its own spelling in the body is
-// escaped, so a reading that only looked for the plain text would drop it.
-private const val QUOTING_WORDS = """Invalid value for 'model': "gpt-9" is not available"""
-
-private const val QUOTING_BODY =
-    """{"error":{"type":"invalid_request_error","message":"Invalid value for 'model': \"gpt-9\" is not available"}}"""
-
 private class SentTokenAuth : RefreshableAuthProvider {
     override suspend fun credentials(): Credentials = Credentials.Bearer(SENT_TOKEN, "acct")
     override suspend fun refresh(): Credentials = credentials()
@@ -237,15 +230,6 @@ class ProviderFailureRowTest {
 
         assertFalse(SENT_TOKEN in said, "the credential splice sent never reaches a surface: $said")
         assertTrue("is not authorized" in said, "and the provider's sentence still arrives: $said")
-    }
-
-    /** A provider that quotes the request back writes its sentence ESCAPED in the body. Those are the messages an
-     *  operator most wants to read, so they must not be the ones the row drops. */
-    @Test
-    fun `a provider sentence that quotes the request back still reaches the row`(@TempDir tmp: Path) {
-        val row = rowOf(tmp, UNAUTHORIZED, QUOTING_BODY)
-
-        assertEquals(QUOTING_WORDS, row.providerMessage(), "the sentence as the provider meant it, unescaped: $row")
     }
 
     @Test

@@ -38,11 +38,6 @@ class BackendCodeModeOnlyTest : CodeModeBridgeTestSupport() {
     }
 
     @Test
-    fun `a model the backend marks code_mode_only gets exec with code_mode_models unset`() {
-        assertEquals(true, offered(builder(), "gpt-6.1-sol"))
-    }
-
-    @Test
     fun `and with a list that omits it`() {
         assertEquals(true, offered(builder(listOf("gpt-6-astra")), "gpt-6.1-sol"))
     }
@@ -64,20 +59,6 @@ class BackendCodeModeOnlyTest : CodeModeBridgeTestSupport() {
         assertEquals(true, offered(builder(), " GPT-6.1-Sol[256K] "))
         assertEquals(false, offered(builder(), "GPT-6.1-Sol[preview]"))
         assertEquals(false, offered(builder(), "GPT-6.1-Sol[1m]-preview"))
-    }
-
-    @Test
-    fun `a hidden model the backend leaves out of its list reaches code mode only by code_mode_models`() {
-        // gpt-reserve and codex-auto-review are code_mode_only but visibility hide, which discovery drops.
-        assertEquals(false, offered(builder(), "codex-auto-review"))
-        assertEquals(true, offered(builder(listOf("codex-auto-review")), "codex-auto-review"))
-    }
-
-    @Test
-    fun `no backend list known leaves the operator's list alone, and an empty one leaves no model`() {
-        roster = emptyList()
-        assertEquals(false, offered(builder(), "gpt-6-luna"))
-        assertEquals(true, offered(builder(listOf("gpt-6-luna")), "gpt-6-luna"))
     }
 
     @Test

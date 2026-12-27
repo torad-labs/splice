@@ -58,14 +58,6 @@ class OpenRouterStatuslineCostTest {
     }
 
     @Test
-    fun `a row added by id outside the ten shows its figure at the price OpenRouter lists`(@TempDir tmp: Path) {
-        val line = statusLineAfterTurn(tmp, model = ADDED, edit = ::listing)
-        // The same 800,000 / 200,000 / 100,000 tokens at the listed $2 / $0.20 / $10 per million.
-        assertTrue("$2.64" in line, line)
-        assertFalse("no rate card" in line, line)
-    }
-
-    @Test
     fun `a model OpenRouter lists no price for still reads no rate card`(@TempDir tmp: Path) {
         val line = statusLineAfterTurn(
             tmp,

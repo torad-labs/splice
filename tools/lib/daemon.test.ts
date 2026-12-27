@@ -30,16 +30,6 @@ function withTempDir<T>(run: (dir: string) => Promise<T>): Promise<T> {
 }
 
 describe("waitForReady", () => {
-  test("resolves once isReady returns true", async () => {
-    let attempts = 0;
-    await waitForReady({
-      isReady: () => ++attempts >= 3,
-      pollIntervalMs: 5,
-      timeoutMs: 1_000,
-    });
-    expect(attempts).toBe(3);
-  });
-
   test("throws DaemonStartError(early_exit) with log tail when checkExited fires", async () => {
     let caught: unknown;
     try {

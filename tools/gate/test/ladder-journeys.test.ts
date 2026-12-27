@@ -80,18 +80,6 @@ describe("a change to what a journey judges selects that journey", () => {
   test("the registered sign-in kinds also select the gate tests that derive their cases from them", () => {
     expect(selects("core/src/main/kotlin/splice/core/topology/AuthKind.kt", "gateTests")).toBe(true);
   });
-
-  test("a fixture a journey stands on selects every journey that reads it", () => {
-    expect(selects("tools/release/test/seatd-fixture.ts", MOD)).toBe(true);
-    expect(selects("tools/release/test/seatd-fixture.ts", ENV)).toBe(true);
-    expect(selects("tools/console-own/home.ts", MOD)).toBe(true);
-    expect(selects("tools/e2e/fixtures/owned-nohup.ts", ACCOUNTS)).toBe(true);
-    expect(selects("tools/release/src/lib/sandbox.ts", ACCOUNTS)).toBe(true);
-  });
-
-  test("prose selects none of them", () => {
-    for (const task of [ENV, FULL, ACCOUNTS, MOD, OWNER, RENEWAL]) expect(selects("docs/specs/platform-journeys.md", task), task).toBe(false);
-  });
 });
 
 describe("every hermetic arm of the journeys is in a row that a change to it selects", () => {

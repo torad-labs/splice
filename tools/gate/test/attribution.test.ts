@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:tes
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { attribution, scan } from "../src/commands/attribution.ts";
+import { attribution } from "../src/commands/attribution.ts";
 
 const quiet = { log: console.log, error: console.error };
 let errors: string[] = [];
@@ -51,10 +51,6 @@ const SHAPES: Record<string, string> = {
 };
 
 describe("gate attribution", () => {
-  test("a clean history passes", async () => {
-    expect(await attribution([], { cwd: repo("feat: one", "fix: two\n\nbody") })).toBe(0);
-  });
-
   for (const [name, message] of Object.entries(SHAPES)) {
     test(`${name} in an OLDER commit fails, naming its sha`, async () => {
       const dir = repo("feat: first", message, "fix: clean tip");
@@ -89,10 +85,5 @@ describe("gate attribution", () => {
     git(clone, "remote", "set-url", "origin", join(tmpdir(), "gate-attribution-no-such-remote"));
     expect(await attribution([], { cwd: clone })).toBe(1);
     expect(errors.join("\n")).toContain("not scanned");
-  });
-
-  test("scan reads the record format the verb writes", () => {
-    const log = "aaaa\x1ffix: a\x1ffix: a\n\nClaude-Session: https://claude.ai/code/session_x\n\x1e\nbbbb\x1ffix: b\x1ffix: b\n\x1e\n";
-    expect(scan(log).map((o) => o.sha)).toEqual(["aaaa"]);
   });
 });

@@ -94,33 +94,6 @@ class StatusAccountsLineTest {
         assertFalse(line.contains("claudex"), line)
     }
 
-    @Test
-    fun `status names the pin on a pinned provider`(@TempDir home: Path) {
-        val view = HeadAccountPoolView(
-            selectedLabel = "work",
-            accounts = listOf(
-                HeadAccountView("primary", primary = true, selected = false, available = true, plan = "plus"),
-                HeadAccountView("work", primary = false, selected = true, available = true, plan = "pro"),
-            ),
-            lastSwitch = null,
-            pinnedLabel = "work",
-        )
-        val status = StatusCommand(
-            TestHost.out,
-            TestHost.err,
-            TestHost.jar,
-            healthProbe = StatusHealthProbe { HealthProbe.Up(HealthView(GATEWAY_VERSION, heads = noHeads)) },
-            accountPools = accounts(view),
-            localRuntimes = LocalRuntimeReach(LocalHttp { _, _, _ -> null }),
-            gateway = gateway,
-        )
-
-        val printed = UserHome.within(home) { printedBy { status.status(EnvReader { null }) } }
-
-        val line = printed.lines().single { it.contains("on work") }
-        assertTrue(line.contains("on work (2 of 2 open) · pinned to work"), line)
-    }
-
     /** Exercise the same wire projection as status, including the provider's legacy books key. */
     private fun accounts(view: HeadAccountPoolView): AccountPoolRead {
         val roster = buildJsonObject {

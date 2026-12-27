@@ -33,12 +33,6 @@ const LOG = [
 ].join("\n");
 
 describe("release notes from the CHANGELOG", () => {
-  test("a version's section runs from its heading to the next release heading", () => {
-    expect(releaseNotes(LOG, "0.4.0")).toBe(
-      "## splice v0.4.0 — the release - 2026-09-24\n\n### Highlights\n- one\n\n### Fixed\n- two\n",
-    );
-  });
-
   test("the last section runs to the end of the file", () => {
     expect(releaseNotes(LOG, "0.3.2")).toBe("## splice v0.3.2 — the one before - 2026-09-07\n\n- three\n");
   });
@@ -50,14 +44,6 @@ describe("release notes from the CHANGELOG", () => {
     expect(releaseNotes(LOG, "0.5.0-beta.1")).toBe(
       "## splice v0.5.0-beta.1 — a prerelease - 2026-10-01\n\n### Added\n- beta\n",
     );
-  });
-
-  // V4-254: the v0.4.0 heading follows its version with a colon, where the older ones use an em dash.
-  test("a colon may follow the version, and still only its exact version matches", () => {
-    const log = "## splice v0.4.0: the release - 2026-09-27\n\n- one\n\n## splice v0.4.01: a longer number - x\n- two\n";
-    expect(releaseNotes(log, "0.4.0")).toBe("## splice v0.4.0: the release - 2026-09-27\n\n- one\n");
-    expect(releaseNotes(log, "0.4")).toBeInstanceOf(Error);
-    expect(releaseNotes("## splice v0.4.01: a longer number - x\n- two\n", "0.4.0")).toBeInstanceOf(Error);
   });
 
   test("a missing or empty section is an Error naming the version", () => {

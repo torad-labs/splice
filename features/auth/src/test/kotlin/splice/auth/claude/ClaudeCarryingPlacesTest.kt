@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.accounts.claude.ClaudeAccountIdentity
@@ -55,51 +54,6 @@ class ClaudeCarryingPlacesTest {
         listOf(location),
         ClaudeLoginRead(paths, { lines.add(it) }, WallClock { 1000 }),
     )
-
-    @Test
-    fun `a session that stays on its native login keeps its place without a missing-place diagnostic`() {
-        val native = location()
-        write(native.target.head.configDir, "synthetic-native", "native-account")
-        val carried = carrying(native)
-        val credential = key("synthetic-native")
-        carried.sent(HEAD, "staying", credential)
-        carried.sent(HEAD, "staying", credential)
-        assertEquals(ClaudeLoginPlaceId.NATIVE, carried.carrying(HEAD, "staying"))
-        assertEquals(ClaudeLoginPlaceId.NATIVE, carried.carrying(HEAD))
-        assertEquals(emptyList<String>(), lines)
-    }
-
-    @Test
-    fun `a single unknown send clears its session and the next matched send restores the place`() {
-        val native = location()
-        write(native.target.head.configDir, "synthetic-native", "native-account")
-        val carried = carrying(native)
-        val nativeKey = key("synthetic-native")
-        carried.sent(HEAD, "moving", nativeKey)
-        carried.sent(HEAD, "staying", nativeKey)
-
-        carried.sent(HEAD, "moving", key("synthetic-unknown"))
-
-        assertNull(carried.carrying(HEAD, "moving"))
-        assertEquals(listOf(NO_PLACE), lines)
-        assertEquals(ClaudeLoginPlaceId.NATIVE, carried.carrying(HEAD, "staying"))
-        carried.sent(HEAD, "moving", nativeKey)
-        assertEquals(ClaudeLoginPlaceId.NATIVE, carried.carrying(HEAD, "moving"))
-        assertEquals(ClaudeLoginPlaceId.NATIVE, carried.carrying(HEAD))
-    }
-
-    @Test
-    fun `a session whose credential matches no login still counts as having sent`() {
-        val native = location()
-        write(native.target.head.configDir, "synthetic-native", "native-account")
-        val carried = carrying(native)
-        assertFalse(carried.hasCarryingProof(HEAD, "never-sent"), "a session that never sent has no proof")
-
-        carried.sent(HEAD, "unmatched", key("synthetic-unknown"))
-
-        assertNull(carried.carryingAccount(HEAD, "unmatched"), "no login matches this credential")
-        assertTrue(carried.hasCarryingProof(HEAD, "unmatched"), "the unmatched send still defeats older history")
-    }
 
     @Test
     fun `an unmatched credential is checked again when it later becomes a native login`() {

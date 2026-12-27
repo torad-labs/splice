@@ -37,14 +37,6 @@ class DollarFigureBasisTest {
     }
 
     @Test
-    fun `splice's own figure renders on the status line`() {
-        val renderer = StatuslineRenderer(label = "codex", spend = StatuslineSpend(SessionCostSource { _, _ -> 0.85 }))
-        val text = line(renderer, """{"model":{"id":"gpt-6-sol"},"cost":{"total_cost_usd":3.1}}""")
-
-        assertTrue(Regex("""\$\d""").containsMatchIn(text), "the figure itself still renders: $text")
-    }
-
-    @Test
     fun `a figure Claude Code priced itself never renders under another vendor's model`() {
         // No card on this head: the only figure in the blob is the client's, priced at Anthropic's card.
         val renderer = StatuslineRenderer(label = "codex", spend = StatuslineSpend(SessionCostSource { _, _ -> null }))

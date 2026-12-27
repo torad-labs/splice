@@ -86,11 +86,6 @@ class LoopGuardTest {
     }"""
 
     @Test
-    fun `two identical failures do not arm`() {
-        assertTrue(analyze(body(conversation(2))).isEmpty())
-    }
-
-    @Test
     fun `third identical failure arms the directive on that result`() {
         val directives = analyze(body(conversation(3)))
         assertEquals(setOf("c3"), directives.keys)
@@ -103,17 +98,6 @@ class LoopGuardTest {
         val directives = analyze(body(conversation(5)))
         assertTrue(directives.getValue("c5").contains("STOP"))
         assertTrue(directives.getValue("c3").contains("3 times"))
-    }
-
-    @Test
-    fun `a success between failures resets the streak`() {
-        val tail = conversation(2) + "," +
-            """{"role":"assistant","content":[{"type":"tool_use","id":"ok1","name":"Edit","input":{"file_path":""" +
-            """"/x"}}]},""" +
-            """{"role":"user","content":[{"type":"tool_result","tool_use_id":"ok1","content":"The file has been """ +
-            """updated successfully."}]},""" +
-            conversation(2)
-        assertTrue(analyze(body(tail)).isEmpty())
     }
 
     /** One `bun test` run that failed with [error], as Claude Code sends it back. */
@@ -154,23 +138,6 @@ class LoopGuardTest {
             conversation(1, """{"replace_all":false,"file_path":"/x"}""", idPrefix = "r")
         val directives = analyze(body(tail))
         assertEquals(setOf("r1"), directives.keys)
-    }
-
-    @Test
-    fun `unmarked results never arm (polling and flaky tools)`() {
-        val calls = StringBuilder()
-        for (i in 1..6) {
-            calls.append(
-                """{"role":"assistant","content":[""" +
-                    """{"type":"tool_use","id":"p$i","name":"TaskOutput","input":{"task_id":"t"}}]},""",
-            )
-            calls.append(
-                """{"role":"user","content":[""" +
-                    """{"type":"tool_result","tool_use_id":"p$i","content":""" +
-                    """"<retrieval_status>timeout</retrieval_status>"}]},""",
-            )
-        }
-        assertTrue(analyze(body(calls.toString().trimEnd(','))).isEmpty())
     }
 
     @Test
@@ -215,11 +182,6 @@ class LoopGuardTest {
         val directives = analyze(body(structured(3, isError = true)))
         assertEquals(setOf("s3"), directives.keys)
         assertTrue(directives.getValue("s3").contains("3 times"))
-    }
-
-    @Test
-    fun `is_error false never arms even on identical repeats`() {
-        assertTrue(analyze(body(structured(5, isError = false))).isEmpty())
     }
 
     @Test

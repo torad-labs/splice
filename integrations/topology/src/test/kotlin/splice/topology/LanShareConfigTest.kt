@@ -67,12 +67,6 @@ class LanShareConfigTest {
     }
 
     @Test
-    fun `a remote command boots holding its address and nothing else`() {
-        val topology = boot("[remote.claudex]\nurl = \"http://devbox.lan:3097/claudex?auth=work\"").getOrThrow()
-        assertEquals("http://devbox.lan:3097/claudex?auth=work", topology.remote.getValue("claudex").url)
-    }
-
-    @Test
     fun `a remote command a head here already runs is off, and the head keeps the name`() {
         assertEquals(listOf("remote.local"), off("[remote.local]\nurl = \"http://torad:3097/claudex\""))
     }

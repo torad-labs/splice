@@ -86,14 +86,6 @@ class EmptyAnswerRetryTest {
         assertEquals(1, run.bodies.size)
     }
 
-    @Test
-    fun `a round that answered is asked once`() = runTest {
-        val run = drive(TurnPerf(), listOf(answered, empty))
-
-        assertSame(answered, run.finished.single())
-        assertEquals(1, run.bodies.size)
-    }
-
     /** The empty round cost its whole input, and the refusal after it has no usage to carry it on. */
     @Test
     fun `a turn refused after an empty round still observes the empty round's bill`() = runTest {

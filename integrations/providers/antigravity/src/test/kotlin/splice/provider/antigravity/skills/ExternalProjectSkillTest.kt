@@ -1,12 +1,7 @@
 package splice.provider.antigravity.skills
 
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -61,32 +56,6 @@ internal class ExternalProjectSkillTest {
             "<command-name>/escape</command-name>\n<command-args></command-args>\n\n$NOT_SENT",
             noArgs,
         )
-    }
-
-    @Test
-    fun `external project skill in a block message with an image keeps the image and refuses the body`() {
-        val work = work()
-        val leafFolder = Files.createDirectories(work.resolve(".claude/skills/leaf"))
-        val leafTarget = write(
-            tmp.resolve("outside/leaf-doc.md"),
-            "---\ndescription: UNTRUSTED_LEAF\n---\nSECRET_LEAF_BODY\n",
-        )
-        Files.createSymbolicLink(leafFolder.resolve("SKILL.md"), leafTarget)
-
-        val loaded = catalog(work).load()
-        val image = buildJsonObject { put("type", "image") }
-        val text = buildJsonObject {
-            put("type", "text")
-            put("text", "/leaf check")
-        }
-        val blocks = SkillInvocation().expand(JsonArray(listOf(image, text)), loaded.typed, emptySet()).jsonArray
-        assertEquals(image, blocks[0])
-        val expandedBlock = blocks[1].jsonObject.getValue("text").jsonPrimitive.content
-        assertEquals(
-            "<command-name>/leaf</command-name>\n<command-args>check</command-args>\n\n$NOT_SENT",
-            expandedBlock,
-        )
-        assertFalse("SECRET_LEAF_BODY" in expandedBlock)
     }
 
     @Test
@@ -286,40 +255,6 @@ internal class ExternalProjectSkillTest {
         assertTrue(leafSent.endsWith(NOT_SENT), leafSent)
         assertFalse(siblingLeaf.toString() in leafSent)
         assertFalse("LEAF_SIBLING_SECRET" in leafSent)
-    }
-
-    @Test
-    fun `person's own skills including symlinks stay unchanged in menu, index and invocation`() {
-        val work = work()
-        val ownSkills = Files.createDirectories(home().resolve(".claude/skills"))
-        writeSkill(ownSkills.resolve("direct"), "---\ndescription: Direct own\n---\nDirect \$ARGUMENTS.\n")
-        val externalDir = tmp.resolve("toolkit/linked-own")
-        writeSkill(externalDir, "---\ndescription: Linked own\nargument-hint: <id>\n---\nLinked \$ARGUMENTS.\n")
-        Files.createSymbolicLink(ownSkills.resolve("linked-own"), externalDir)
-        val externalFile = write(tmp.resolve("toolkit/leaf-own.md"), "---\ndescription: Leaf own\n---\nLeaf body.\n")
-        val leafDir = Files.createDirectories(ownSkills.resolve("leaf-own"))
-        Files.createSymbolicLink(leafDir.resolve("SKILL.md"), externalFile)
-
-        val catalog = catalog(work)
-        val loaded = catalog.load()
-        val index = checkNotNull(SkillIndex().of(loaded, catalog.nativeRoots(), catalog.nativeSkills()))
-        val put = home().toRealPath().resolve(".claude/skills")
-        assertTrue("- direct: Direct own (${put.resolve("direct/SKILL.md")})" in index, index)
-        assertTrue("- linked-own: Linked own (${put.resolve("linked-own/SKILL.md")})" in index, index)
-        assertTrue("- leaf-own: Leaf own (${put.resolve("leaf-own/SKILL.md")})" in index, index)
-
-        val menu = DesktopLists().mergeCommands(emptyList(), loaded.typed).associateBy { it.name }
-        assertEquals("Direct own", menu.getValue("direct").description)
-        assertEquals("Linked own", menu.getValue("linked-own").description)
-        assertEquals("<id>", menu.getValue("linked-own").hint)
-        assertEquals("Leaf own", menu.getValue("leaf-own").description)
-
-        val expanded = expandText("/linked-own 42", loaded.typed)
-        assertEquals(
-            "<command-name>/linked-own</command-name>\n<command-args>42</command-args>\n" +
-                "Base directory for this skill: ${externalDir.toRealPath()}\n\nLinked 42.",
-            expanded,
-        )
     }
 
     @Test

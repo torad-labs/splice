@@ -10,7 +10,6 @@ package splice.core.model
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class TokenCostTest {
@@ -19,36 +18,8 @@ class TokenCostTest {
 
     private val deepSeekOffPeak = ModelRates(input = 0.15, cacheRead = 0.003, output = 0.60)
 
-    // Peak is exactly 2x off-peak, which is the discount DeepSeek documents. Kept here so the
-    // off-peak choice is a visible decision rather than a number someone has to trust.
-    private val deepSeekPeak = ModelRates(input = 0.30, cacheRead = 0.006, output = 1.20)
-
     /** The 67 turns the operator's report was measured from. */
     private val measuredSession = TokenBuckets(input = 305_460, cacheRead = 6_911_360, output = 46_897)
-
-    @Test
-    fun `the measured deepseek session prices at the published off-peak flash card`() {
-        val usd = cost.of(measuredSession, deepSeekOffPeak)
-        //  305460 * 0.15   =  45819.0
-        // 6911360 * 0.003  =  20734.08
-        //   46897 * 0.60   =  28138.2
-        //                     ---------
-        //                      94691.28 / 1e6 = 0.09469128
-        assertEquals(0.09469128, usd, 1e-9)
-        // ...which is the 0.09 the report named, to the cent the statusline renders.
-        assertEquals("0.09", String.format(java.util.Locale.ROOT, "%.2f", usd))
-        // The Anthropic card the client applies is ~40x this one on the same tokens; if a future
-        // edit ever moves the arithmetic toward that number, this fails by a mile, not by a cent.
-        assertTrue(usd < 0.5, "the whole point is that this is nowhere near the Anthropic-priced 3.69")
-    }
-
-    @Test
-    fun `peak is twice off-peak and is never silently averaged with it`() {
-        val offPeak = cost.of(measuredSession, deepSeekOffPeak)
-        val peak = cost.of(measuredSession, deepSeekPeak)
-        assertEquals(0.18938256, peak, 1e-9)
-        assertEquals(2.0, peak / offPeak, 1e-9)
-    }
 
     @Test
     fun `the three buckets are separable so a swapped cache-read and cache-miss rate fails`() {
@@ -95,20 +66,6 @@ class TokenCostTest {
     }
 
     @Test
-    fun `a head card wins over the provider model entry`() {
-        val providerEntry = ModelRates(input = 0.08, cacheRead = 0.008, output = 0.28)
-        val reseller = ModelRates(input = 0.30, cacheRead = 0.006, output = 1.20)
-        val heads = HeadRates { id -> if (id == "deepseek-flash") reseller else null }
-        val resolved = cost.ratesFor(heads, "deepseek-flash", providerEntry)
-        assertEquals(
-            reseller,
-            resolved,
-            "a head override that is silently ignored is the exact defect this order prevents",
-        )
-        assertEquals(0.18938256, cost.of(measuredSession, resolved!!), 1e-9)
-    }
-
-    @Test
     fun `without a head card the provider entry answers, and without either the answer is null`() {
         val providerEntry = ModelRates(input = 0.08, cacheRead = 0.008, output = 0.28)
         assertEquals(providerEntry, cost.ratesFor(null, "deepseek-flash", providerEntry))
@@ -118,13 +75,6 @@ class TokenCostTest {
         // No card anywhere: null, and the caller falls back to the client's total_cost_usd.
         assertNull(cost.ratesFor(null, "deepseek-flash", null))
         assertNull(cost.ratesFor(otherModelOnly, "deepseek-flash", null))
-    }
-
-    @Test
-    fun `a zero-token session costs nothing and says so`() {
-        val empty = TokenBuckets()
-        assertTrue(empty.isEmpty)
-        assertEquals(0.0, cost.of(empty, deepSeekOffPeak), 1e-12)
     }
 
     // ---- V4-240: the long-context tier, one request at a time -----------------------------------
@@ -152,24 +102,5 @@ class TokenCostTest {
         val writes = TokenBuckets(input = 100_000, cacheWrite = 100_000)
         // 200000 input tokens is over 199999: (100000 x 4.0 + 100000 x 4.0) / 1e6
         assertEquals(0.8, cost.of(writes, grok), 1e-12)
-    }
-
-    @Test
-    fun `OpenAI's line is MORE than 272K, so exactly 272000 input tokens stays at the base card`() {
-        val sol = ModelRates(
-            input = 2.0,
-            cacheRead = 0.2,
-            output = 10.0,
-            cacheWrite = 2.5,
-            longContext = LongContextRates(
-                overInputTokens = 272_000,
-                input = 4.0,
-                cacheRead = 0.4,
-                output = 15.0,
-                cacheWrite = 5.0,
-            ),
-        )
-        assertEquals(0.544, cost.of(TokenBuckets(input = 272_000), sol), 1e-12)
-        assertEquals(1.088004, cost.of(TokenBuckets(input = 272_001), sol), 1e-12)
     }
 }

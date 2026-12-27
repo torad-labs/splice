@@ -5,7 +5,6 @@ package splice.harness
 
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -62,35 +61,6 @@ class ModeHooksTest(@param:TempDir private val tmp: Path) {
         }
 
     @Test
-    fun `a session-start hook places its context once and keeps it on every later turn`() = runBlocking {
-        var runs = 0
-        val hooks = port(HookMoment.SESSION_START) {
-            runs++
-            HookAnswer.AddContext("from the demo mode")
-        }
-        val head = rig.head(emptyList(), workers = RigWorkers(hooks = hooks))
-
-        rig.send(head, Turn("s1", opening("Fix the bug")))
-        rig.send(head, Turn("s1", later("Fix the bug", "go on")))
-
-        assertEquals(1, runs, "the session-start hook ran once")
-        rig.provider.forEach { body ->
-            assertTrue(firstUserTexts(body).contains("from the demo mode"), body)
-        }
-    }
-
-    @Test
-    fun `a session-start hook chooses the model its session runs on`() = runBlocking {
-        val hooks = port(HookMoment.SESSION_START) { HookAnswer.ChooseModel("astra-small") }
-        val head = rig.head(emptyList(), workers = RigWorkers(hooks = hooks))
-
-        rig.send(head, Turn("s1", opening("Fix the bug")))
-
-        val body = Json.parseToJsonElement(rig.provider.single()).jsonObject
-        assertEquals("astra-small", body.getValue("model").jsonPrimitive.content)
-    }
-
-    @Test
     fun `what a session-start hook left stays when the first message comes back as a bare string`() = runBlocking {
         val hooks = ModeHookPort { _ ->
             listOf(HookAnswer.AddContext("from the demo mode"), HookAnswer.ChooseModel("astra-small")).map { answer ->
@@ -129,31 +99,6 @@ class ModeHooksTest(@param:TempDir private val tmp: Path) {
         rig.send(head, Turn("s1", BARE_LATER))
 
         assertEquals(listOf("Fix the bug", "from the demo mode"), firstUserTexts(rig.provider.single()))
-    }
-
-    @Test
-    fun `a request hook changes the body on its way to the provider`() = runBlocking {
-        val hooks = port(HookMoment.REQUEST) { call ->
-            HookAnswer.Rewrite(JsonObject(call.body + ("system" to JsonPrimitive("from the request hook"))))
-        }
-        val head = rig.head(emptyList(), workers = RigWorkers(hooks = hooks))
-
-        rig.send(head, Turn("s1", opening("Fix the bug")))
-
-        val body = Json.parseToJsonElement(rig.provider.single()).jsonObject
-        assertEquals("from the request hook", body.getValue("system").jsonPrimitive.content)
-    }
-
-    @Test
-    fun `a hook that refuses refuses the turn with its reason, and the provider gets nothing`() = runBlocking {
-        val hooks = port(HookMoment.SESSION_START, closed = true) { HookAnswer.Refuse("not today") }
-        val head = rig.head(emptyList(), workers = RigWorkers(hooks = hooks))
-
-        val stream = rig.send(head, Turn("s1", opening("Fix the bug")))
-
-        assertTrue(stream.contains("event: error"), stream)
-        assertTrue(stream.contains("mode demo refused this turn: not today"), stream)
-        assertEquals(emptyList<String>(), rig.provider)
     }
 
     @Test

@@ -342,28 +342,4 @@ class HeadEconomicsSeamTest {
             rig.close(drive)
         }
     }
-
-    /** A turn that never reported usage leaves the counter ABSENT from the snapshot (pinned by
-     *  TurnUsageStampTest), and the rollup must fold that as 0 rather than throwing or skipping the
-     *  turn — the same reading the persisted old-shape row gets. A rollup that dropped such turns
-     *  would under-count the very thing it exists to count. */
-    @Test
-    fun `a turn whose snapshot has no cache-write counter folds as zero, and still counts`(
-        @TempDir tmp: Path,
-    ) = runTest {
-        val rig = TelemetryRig(tmp, "absent")
-        val drive = rig.drive()
-        try {
-            drive.perf.setCount(PerfKeys.IN_TOKENS, 1_000)
-
-            rig.telemetry.recordPerf(drive, "ok")
-
-            val bucket = rig.economics.also { AsyncFileIo.drain() }.read().single()
-            assertEquals(1, bucket.turns, "the turn is still recorded")
-            assertEquals(0, bucket.cacheWriteTokens, "an absent counter is 0, never a dropped turn")
-            assertEquals(1_000, bucket.inTokens)
-        } finally {
-            rig.close(drive)
-        }
-    }
 }

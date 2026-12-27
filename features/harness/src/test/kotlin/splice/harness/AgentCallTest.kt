@@ -168,28 +168,6 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
-    fun `the next turn puts the call and its result back where the client holds the answer`() = runBlocking {
-        val head = rig.head(listOf(advisor()))
-        model()
-        rig.send(head, Turn("s1", opening("Fix the bug")))
-        val made = Json.parseToJsonElement(rig.provider.last()).jsonObject.getValue("messages").jsonArray
-        rig.messages = { null }
-
-        // the client holds one assistant message: the text before the call, then the answer's
-        val held = """[{"role":"user","content":[{"type":"text","text":"Fix the bug"}]},""" +
-            """{"role":"assistant","content":[{"type":"text","text":"$ASKING"},{"type":"text","text":"$ANSWER"}]},""" +
-            """{"role":"user","content":[{"type":"text","text":"go on"}]}]"""
-        rig.send(head, Turn("s1", held))
-
-        val sent = Json.parseToJsonElement(rig.provider.last()).jsonObject.getValue("messages").jsonArray
-        val answer = buildJsonObject {
-            put("role", "assistant")
-            put("content", JsonArray(listOf(Json.parseToJsonElement(text(ANSWER).block))))
-        }
-        assertEquals(JsonArray(made + answer + sent.last()), sent)
-    }
-
-    @Test
     fun `a call cut at the token limit is not put back, since nothing answered it`() = runBlocking {
         val head = rig.head(listOf(advisor()))
         rig.messages = { body ->

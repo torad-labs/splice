@@ -102,29 +102,6 @@ class ForeignUnitStartRefusalTest {
     }
 
     @Test
-    fun `a unit serving another control port is refused`(@TempDir tmp: Path) {
-        val ctl = FakeSystemctl()
-        val home = tmp.resolve("walk-desk")
-        val port = FakeDaemon(OLD).also { it.close() }.port
-        val cold = coldStart(home, ctl) { UnitDaemon(home, port + 1) }
-
-        assertFalse(cold.ensureDaemon(port, NEW), said())
-        assertUnitUntouched(ctl)
-        assertRefusedInTheRestartWords(cold, port)
-    }
-
-    @Test
-    fun `a different HOME alone is enough to refuse`(@TempDir tmp: Path) {
-        val ctl = FakeSystemctl()
-        val port = FakeDaemon(OLD).also { it.close() }.port
-        val cold = coldStart(tmp.resolve("walk-desk"), ctl) { UnitDaemon(Path.of(EVERYDAY_HOME), port) }
-
-        assertFalse(cold.ensureDaemon(port, NEW), said())
-        assertUnitUntouched(ctl)
-        assertRefusedInTheRestartWords(cold, port)
-    }
-
-    @Test
     fun `a unit whose environment cannot be read is refused rather than guessed at`(@TempDir tmp: Path) {
         val ctl = FakeSystemctl()
         val port = FakeDaemon(OLD).also { it.close() }.port

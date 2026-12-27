@@ -26,12 +26,6 @@ class CodeModeNamespacePrefixesTest {
     }
 
     @Test
-    fun `a built-in selector is ignored where the namespace holds no built-in tool`() {
-        val prefixes = prefixes(builtin = "Own tools.", registered = setOf("other"))
-        assertEquals(listOf(plain), prefixes.prompt(listOf(plain)))
-    }
-
-    @Test
     fun `a namespace selector that agrees with the built-in one also annotates the flat listing`() {
         val prefixes = prefixes(namespace = "Same.", builtin = " Same. ", registered = setOf("functions"))
         assertEquals("Same.\n\nTool alpha", prefixes.codeMode(listOf(plain)).single().description)

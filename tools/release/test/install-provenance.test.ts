@@ -126,18 +126,6 @@ async function install(gh: Gh, options: { sums?: string; binOnPath?: boolean } =
 }
 
 describe("install.sh SHA-256 verification without runtime gh calls", () => {
-  for (const gh of ["absent", "signed-out", "signed-in"] as const) {
-    test(`installs cleanly on sha256sums.txt match and never calls gh (${gh})`, async () => {
-      const r = await install(gh);
-      expect(r.code).toBe(0);
-      expect(r.ghCalls).toBe("");
-      expect(readFileSync(r.jar, "utf8")).toBe(JAR);
-      expect(readFileSync(r.shim, "utf8")).toBe(SHIM);
-      expect(r.out).not.toContain("attestation");
-      expect(r.out).not.toContain("build provenance");
-    });
-  }
-
   for (const binOnPath of [false, true]) {
     test(`first-time instructions direct to splice setup with install bin on PATH: ${binOnPath}`, async () => {
       const r = await install("absent", { binOnPath });

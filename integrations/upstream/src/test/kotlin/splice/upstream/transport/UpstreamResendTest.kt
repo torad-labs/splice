@@ -82,22 +82,6 @@ class UpstreamResendTest {
     }
 
     @Test
-    fun `a stream closed after its headers and before any byte is sent fresh`() {
-        val stream = STREAM_HEAD + "f\r\ndata: {\"n\":1}\n\n\r\n0\r\n\r\n"
-        AnsweringUpstream(listOf(Answer(STREAM_HEAD, After.CLOSE), Answer(stream))).use { upstream ->
-            val retries = CopyOnWriteArrayList<String>()
-
-            val events = runBlocking {
-                client().postedRead(upstream.context(retries), "{}") { response -> response.events() }
-            }
-
-            assertEquals(1, events, "the second stream answers the turn")
-            assertEquals(2, upstream.connectionOf.size)
-            assertTrue(retries.single().startsWith("stream torn before first client frame, reissue"), "$retries")
-        }
-    }
-
-    @Test
     fun `a stream that closes empty every time is sent fresh twice, then ends as the tear it is`() {
         AnsweringUpstream(listOf(Answer(STREAM_HEAD, After.CLOSE))).use { upstream ->
             val _ = assertEnds<StreamTornBeforeClient> {

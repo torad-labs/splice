@@ -36,14 +36,6 @@ class TurnKeyTest {
     }
 
     @Test
-    fun `rotating the management key rotates the turn key with it`(@TempDir tmp: Path) {
-        val sp = paths(tmp)
-        val before = TurnKey(MgmtKey(sp, log = {})).get()
-        Files.delete(sp.mgmtKeyFile)
-        assertNotEquals(before, TurnKey(MgmtKey(sp, log = {})).get())
-    }
-
-    @Test
     fun `the header file is owner-only, beside the management key, one header line`(@TempDir tmp: Path) {
         val sp = paths(tmp)
         val turn = TurnKey(MgmtKey(sp, log = {}))

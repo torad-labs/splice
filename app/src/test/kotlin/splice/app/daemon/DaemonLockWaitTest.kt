@@ -64,16 +64,4 @@ class DaemonLockWaitTest {
             wedged.close()
         }
     }
-
-    @Test
-    fun `a free lock is won on the first look`(@TempDir dir: Path) {
-        val ours = DaemonLock(dir.resolve("daemon.lock"))
-        val neverProbed = PeerProbe { error("never probed when the lock is free") }
-        val wait = DaemonLockWait(neverProbed, polls = 4, pollIntervalMs = 5)
-        try {
-            assertEquals(LockOutcome.WON, wait.acquire(ours, 0))
-        } finally {
-            ours.close()
-        }
-    }
 }

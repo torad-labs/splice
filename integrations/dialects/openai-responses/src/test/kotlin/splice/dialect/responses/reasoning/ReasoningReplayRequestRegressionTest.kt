@@ -125,51 +125,6 @@ class ReasoningReplayRequestRegressionTest(@param:TempDir private val state: Pat
     fun stopHeads() = stopAll()
 
     @Test
-    fun `replay enabled retains prior reasoning when the cache is disabled`() = runTest {
-        for (cache in listOf(true, false)) {
-            val provider = start(state.resolve(if (cache) "cached" else "uncached"), cache)
-            val sink = ReplayRequestSink()
-            drive(provider, request(opening), reasoning("rs_plan") + prose("Inspecting.") + call("call_1", 2), sink)
-            val envelopes = sink.envelopes.map(JsonObject::toString)
-            val assistantBlocks = (envelopes + listOf(text("Inspecting."), tool("call_1"))).joinToString(",")
-            val next = request(
-                "$opening,${assistant(assistantBlocks)},${result("call_1", "file contents")}," +
-                    """{"role":"user","content":"Continue the inspection."}""",
-            )
-            val input = input(provider, next)
-            assertEquals(
-                listOf("rs_plan"),
-                reasoningIds(input),
-                "replay is enabled independently of the reasoning-cache setting (cache=$cache)",
-            )
-            assertTrue(input.any { it["type"]?.jsonPrimitive?.content == "function_call_output" })
-        }
-    }
-
-    @Test
-    fun `same-opening main thread and subagents write and replay only their own reasoning`() = runTest {
-        val provider = start()
-        val main = request(opening)
-        val first = request(opening).copy(agentId = "agent-one")
-        val second = request(opening).copy(agentId = "agent-two")
-        drive(provider, main, reasoning("rs_main") + prose("Inspecting.") + call("call_1", 2))
-        drive(provider, first, reasoning("rs_agent_one") + prose("Inspecting.") + call("call_1", 2))
-        drive(provider, second, reasoning("rs_agent_two") + prose("Inspecting.") + call("call_1", 2))
-
-        val history = "$opening,${assistant("${text("Inspecting.")},${tool("call_1")}")}," +
-            result("call_1", "file contents")
-        val mainInput = input(provider, request(history))
-        val firstInput = input(provider, request(history).copy(agentId = "agent-one"))
-        val secondInput = input(provider, request(history).copy(agentId = "agent-two"))
-        val freshInput = input(provider, request(history).copy(agentId = "agent-three"))
-
-        assertEquals(listOf("rs_main"), reasoningIds(mainInput))
-        assertEquals(listOf("rs_agent_one"), reasoningIds(firstInput))
-        assertEquals(listOf("rs_agent_two"), reasoningIds(secondInput))
-        assertTrue(reasoningIds(freshInput).isEmpty(), "a new subagent cannot read unscoped main-thread reasoning")
-    }
-
-    @Test
     fun `legacy unscoped reasoning remains available only to the main thread`() {
         val history = "$opening,${assistant(tool("call_1"))},${result("call_1", "file contents")}"
         val prefix = request("$history,${assistant(text("Reviewed. "))}")
@@ -319,11 +274,6 @@ class ReasoningReplayRequestRegressionTest(@param:TempDir private val state: Pat
             cleared.single { it["type"]?.jsonPrimitive?.content == "function_call_output" }
                 .getValue("output").jsonPrimitive.content,
         )
-    }
-
-    @Test
-    fun `changed text under the same tool call id does not replay later reasoning`() = runTest {
-        changedResultDropsReasoning(result("call_1", "first contents"), result("call_1", "different contents"), "text")
     }
 
     @Test

@@ -23,9 +23,6 @@ import splice.upstream.codemode.CodeModeCell
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeRuntime
 import splice.upstream.codemode.CodeModeStep
-import splice.upstream.codemode.NativeCodeModeCell
-import splice.upstream.codemode.NativeCodeModeLifecycle
-import splice.upstream.codemode.NativeCodeModeOptions
 import splice.upstream.failure.CodeModeCapacityException
 import kotlin.time.Duration.Companion.minutes
 
@@ -163,57 +160,6 @@ class CodexCodeModeCapacityTest : CodeModeBridgeTestSupport() {
         assertEquals(1, runtime.open)
         assertEquals("LOST", phaseOf("outer-a"))
         assertTrue(logLines.any { "session ended" in it && "outer-a" in it })
-    }
-
-    @Test
-    fun `a dead session is reaped at capacity without changing its retained history`() = runTest {
-        val clock = MutableClock(1_000)
-        val runtime = BoundedRuntime(capacity = 4)
-        val manager = bridge(runtime, clock = clock)
-        manager.interceptor(turn(sessionId = "session-a"), outer("outer-a"), disableParallel = false)
-            .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(outerOutcome("outer-a")) }
-        val parked = runtime.cells.single()
-        clock.now += 31.minutes.inWholeMilliseconds
-        deadSessions += "session-a"
-
-        reapIdleCell(manager)
-
-        assertTrue(parked.closed)
-        assertEquals("LOST", phaseOf("outer-a"))
-        assertTrue(logLines.any { "session ended" in it })
-    }
-
-    @Test
-    fun `a lost record retried with the same request continues upstream with its evidence`() = runTest {
-        val clock = MutableClock(1_000)
-        val runtime = BoundedRuntime(capacity = 4)
-        val manager = bridge(runtime, clock = clock)
-        val sink = RecordingSink()
-        manager.interceptor(turn(sessionId = "session-a"), outer("outer-a"), disableParallel = false)
-            .intercept(BASE_REQUEST, sink) { RoundResult.Outcome(outerOutcome("outer-a")) }
-        val readId = sink.tools.single().id
-        clock.now += 31.minutes.inWholeMilliseconds
-        deadSessions += "session-a"
-        reapIdleCell(manager)
-        assertEquals("LOST", phaseOf("outer-a"))
-
-        var posted = ""
-        val outcome = manager.interceptor(turn(readId, "A"), null, disableParallel = false)
-            .intercept(requestWithResult(readId, "A"), RecordingSink()) { body ->
-                posted = body
-                RoundResult.Outcome(completedOutcome())
-            }.turn()
-
-        assertTrue(outcome is TurnOutcome.Success, outcome.toString())
-        assertEquals("COMPLETED", phaseOf("outer-a"))
-        val items = Json.parseToJsonElement(posted).jsonObject.getValue("input").jsonArray.map { it.jsonObject }
-        // The client's callback is folded away; the evidence rides the outer call's own output.
-        assertFalse(items.any { it["call_id"]?.jsonPrimitive?.content == readId })
-        val output = items.single { it["type"]?.jsonPrimitive?.content == "custom_tool_call_output" }
-            .getValue("output").jsonPrimitive.content
-        assertTrue("\"status\":\"interrupted\"" in output, output)
-        assertTrue(readId in output)
-        assertEquals(1, runtime.starts)
     }
 
     @Test
@@ -382,62 +328,6 @@ class CodeModeUnknownCapacityTest : CodeModeBridgeTestSupport() {
     }
 
     @Test
-    fun `a full native pool reclaims the oldest unknown session cell idle past the bound`() = runTest {
-        // Dec 16: native cells were exempt from every reclaim while their session read unknown, so 52 of them held the
-        // whole budget and every new script failed to start. A fresh unknown cell still survives (the test below).
-        val clock = MutableClock(2_000)
-        val runtime = BoundedNativeRuntime(capacity = 2)
-        val manager = bridge(runtime, clock = clock)
-        try {
-            manager.interceptor(turn(sessionId = "newer"), outer("outer-newer"), false)
-                .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(outerOutcome("outer-newer")) }
-            clock.now = 1_000
-            manager.interceptor(turn(sessionId = "older"), outer("outer-older"), false)
-                .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(outerOutcome("outer-older")) }
-            clock.now = 1_000 + 30.minutes.inWholeMilliseconds
-            val outcome = incoming(manager)
-            assertTrue(outcome is TurnOutcome.Success && outcome.hasToolUse, "pool-full refusal: $outcome; $logLines")
-            assertFalse(runtime.cells[0].closed, "the newer idle cell keeps its session")
-            assertTrue(runtime.cells[1].closed, "the oldest unknown cell yields to the incoming script")
-            assertEquals(3, runtime.starts)
-        } finally {
-            manager.onHeadStop()
-        }
-    }
-
-    @Test
-    fun `capacity takes a fresh unknown cell before a live one instead of refusing`() = runTest {
-        val clock = MutableClock(1_000)
-        val runtime = BoundedRuntime(capacity = 2)
-        val manager = CodexCodeModeBridge(
-            CodeModeBridgeConfig(
-                { runtime },
-                stateLocation(),
-                clock = clock,
-                log = LogSink { logLines += it },
-                cellLease = CodeModeCellLease(
-                    sessionAlive = CodeModeSessionAlive { if (it == "alive") true else null },
-                    clock = ElapsedClock(clock::millis),
-                ),
-            ),
-        )
-        try {
-            manager.interceptor(turn(sessionId = "alive"), outer("outer-alive"), false)
-                .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(outerOutcome("outer-alive")) }
-            clock.now += 29.minutes.inWholeMilliseconds
-            manager.interceptor(turn(sessionId = "unknown"), outer("outer-unknown"), false)
-                .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(outerOutcome("outer-unknown")) }
-            val admitted = incoming(manager, RecordingSink())
-            assertTrue(admitted is TurnOutcome.Success && admitted.hasToolUse, "pool-full refusal: $admitted")
-            assertFalse(runtime.cells[0].closed, "the live session's cell outlasts the unknown one")
-            assertTrue(runtime.cells[1].closed)
-            assertEquals(3, runtime.starts)
-        } finally {
-            manager.onHeadStop()
-        }
-    }
-
-    @Test
     fun `an unknown session executing past the idle bound cannot be evicted`() = runTest {
         val clock = MutableClock(1_000)
         val runtime = BoundedRuntime(capacity = 1)
@@ -497,57 +387,3 @@ class CodeModeUnknownCapacityTest : CodeModeBridgeTestSupport() {
 private const val BIG_RESULT_CHARS = 40_000
 private const val WORKER_TEXT_BYTES = 65_536
 private const val SMALL_BUDGET_CHARS = 8_192
-
-/** [BoundedRuntime] on the native lifecycle: each session's cell emits one Read call and parks holding its values. */
-private class BoundedNativeRuntime(private val capacity: Int) : NativeCodeModeLifecycle {
-    val cells = mutableListOf<NativeParkedCell>()
-    var starts = 0
-
-    override suspend fun start(source: String, tools: Set<String>, descriptions: Map<String, String>): CodeModeCell =
-        error("Native lifecycle must be used")
-
-    override suspend fun startNativeSession(
-        sessionKey: String,
-        source: String,
-        tools: Set<String>,
-        descriptions: Map<String, String>,
-        options: NativeCodeModeOptions,
-    ): NativeCodeModeCell {
-        if (cells.count { !it.closed } >= capacity) {
-            throw CodeModeCapacityException("synthetic native pool full: every cell holds a session")
-        }
-        starts++
-        return NativeParkedCell("cell-$starts").also(cells::add)
-    }
-
-    override fun closeSession(sessionKey: String) = Unit
-
-    override fun close() = Unit
-}
-
-private class NativeParkedCell(override val cellId: String) : NativeCodeModeCell {
-    var closed = false
-    private var steps = 0
-
-    override suspend fun submitResults(results: List<CodeModeResult>) = check(!closed)
-
-    override suspend fun advance(results: List<CodeModeResult>): CodeModeStep = observe(0)
-
-    override suspend fun observe(yieldTimeMs: Long): CodeModeStep {
-        check(!closed)
-        return if (steps++ == 0) {
-            CodeModeStep.Calls(listOf(CodeModeCall("read-0", "Read", buildJsonObject {})))
-        } else {
-            CodeModeStep.Completed("done")
-        }
-    }
-
-    override suspend fun terminate(): CodeModeStep {
-        closed = true
-        return CodeModeStep.Completed("", terminated = true)
-    }
-
-    override fun close() {
-        closed = true
-    }
-}

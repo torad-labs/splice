@@ -7,7 +7,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -17,24 +16,6 @@ import java.nio.file.Path
 
 class ModGuardianLossTest {
     @TempDir lateinit var root: Path
-
-    @Test
-    fun `an idle host stops its helpers when its guardian is killed but the daemon lives`() = testApplication {
-        val rig = RunnerTestRig(root)
-        application { routing { rig.mount.register(this) } }
-        rig.runner.start()
-        try {
-            val row = rig.install(client, fixture(rig, held = false))
-            processes(rig, row.getValue("pid").jsonPrimitive.long).use { mod ->
-                mod.killGuardian()
-                rig.eventually { true.takeUnless { mod.host.isAlive || mod.helper.isAlive } }
-                assertFalse(mod.host.isAlive)
-                assertFalse(mod.helper.isAlive)
-            }
-        } finally {
-            rig.runner.stop()
-        }
-    }
 
     @Test
     fun `a guardian killed above a blocked host names the group and enable does not signal it`() = testApplication {

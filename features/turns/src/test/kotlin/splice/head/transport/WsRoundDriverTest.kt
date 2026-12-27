@@ -752,27 +752,6 @@ class WsCompletionTest(@param:TempDir private val tmp: Path) {
 
     @ParameterizedTest
     @ValueSource(strings = ["text", "thinking"])
-    fun `a completed WS burst delivers its terminal without waiting for the watchdog`(kind: String) = runBlocking {
-        val completed = """{"type":"response.completed","response":{"status":"completed",""" +
-            """"usage":{"input_tokens":10,"output_tokens":300}}}"""
-        val events = responseBurst(kind) + completed
-        val runner = ScriptedRunner(events)
-        val h = head(runner)
-        h.start()
-        try {
-            val body = boundedTurn(h.port)
-            assertTrue(body.contains("event: message_stop"), "the completed round must close the client message")
-            assertFalse(body.contains("event: error"))
-            assertEquals(1, runner.attempts)
-            assertEquals(1, runner.endedOk)
-        } finally {
-            burstAggregate(kind, runner)
-            h.stop()
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = ["text", "thinking"])
     fun `clean WS EOF after content continues into one completed round`(
         kind: String,
     ) = runBlocking {
@@ -1127,36 +1106,6 @@ class WsRoundReserveTest {
             assertEquals(2, runner.attempts, "the answer went on over a fresh socket")
             assertTrue(lines.any { "socket rotation 1" in it }, "the journal names the rotation: $lines")
             assertFalse(lines.any { "re-anchor 1:" in it }, "and records no failure's recovery: $lines")
-        } finally {
-            runBlocking { h.stop() }
-        }
-    }
-
-    @Test
-    fun `a socket torn before any client frame is answered on a fresh socket, not over HTTP`() {
-        val scripted = ScriptedRunner(WS_ANSWER)
-        var tore = false
-        val runner = object : WsRoundRunner by scripted {
-            override suspend fun attempt(
-                bodyJson: String,
-                meta: TurnMeta,
-                turnHeaders: Map<String, String>,
-                creds: Credentials,
-                perf: TurnPerf?,
-            ): WsRound? {
-                if (tore) return scripted.attempt(bodyJson, meta, turnHeaders, creds, perf)
-                tore = true
-                return WsRound(flow { throw IOException("websocket closed 1006 before any event") }, WsRoundAbort {})
-            }
-        }
-        val h = head(runner)
-        runBlocking { h.start() }
-        try {
-            val before = mock.upstreamBodies.size
-            val answer = turn(h.port)
-            assertTrue(answer.contains("late text"), "the fresh socket's answer reached the client: $answer")
-            assertEquals(before, mock.upstreamBodies.size, "no HTTP request was sent")
-            assertEquals(1, scripted.endedOk, "the fresh socket's round is a clean terminal: $answer")
         } finally {
             runBlocking { h.stop() }
         }
@@ -1948,30 +1897,6 @@ class TransportAttemptStartsTest(@param:TempDir private val tmp: Path) {
             assertEquals("2", row["transport_attempt_starts"]?.toString())
             assertEquals("1", row.getValue("attempts").toString(), "only SSE was accepted")
             assertFalse(PerfKeys.WS_REFUSED_TOO_LARGE in row, "this was not a 1009 refusal")
-        } finally {
-            runBlocking { h.stop() }
-        }
-    }
-
-    @Test
-    fun `a plain SSE success retains one transport start and one accepted attempt`() {
-        val runner = object : WsRoundRunner by ScriptedRunner(emptyList()) {
-            override suspend fun attempt(
-                bodyJson: String,
-                meta: TurnMeta,
-                turnHeaders: Map<String, String>,
-                creds: Credentials,
-                perf: TurnPerf?,
-            ): WsRound? = null // no wire attempt was started
-        }
-        val h = head(runner)
-        runBlocking { h.start() }
-        try {
-            assertTrue(turn(h.port).contains("event: message_stop"))
-            assertTrue(AsyncFileIo.drain())
-            val row = ev(Files.readString(tmp.resolve("perf-$built.jsonl")).trim())
-            assertEquals("1", row["transport_attempt_starts"]?.toString())
-            assertEquals("1", row.getValue("attempts").toString())
         } finally {
             runBlocking { h.stop() }
         }

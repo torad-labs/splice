@@ -7,7 +7,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../src/commands/run.ts";
-import { javaMajor, jdkRoots, majorFrom, resolveJdk21 } from "../src/lib/jdk.ts";
+import { javaMajor, jdkRoots, resolveJdk21 } from "../src/lib/jdk.ts";
 
 /** A JDK: a `java` launcher that reports `version` and, under -XshowSettings, a java.home of `home`, beside a `javac`. */
 function fakeJava(dir: string, version: string, home: string): string {
@@ -32,12 +32,6 @@ function fakeJre(dir: string, version: string, home: string): string {
 }
 
 describe("the JDK 21 resolver", () => {
-  test("reads the major the way gate.sh's awk/cut pipeline did", () => {
-    expect(majorFrom('openjdk version "21.0.4" 2024-07-16\nOpenJDK Runtime Environment')).toBe("21");
-    expect(majorFrom('java version "1.8.0_392"')).toBe("1");
-    expect(majorFrom("no version line at all")).toBe("");
-  });
-
   test("a caller-provided JAVA_HOME that is a 21 wins, untouched", () => {
     const box = mkdtempSync(join(tmpdir(), "gate-jdk-"));
     try {

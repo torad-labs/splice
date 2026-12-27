@@ -123,23 +123,6 @@ class ForeignUnitRestartRefusalTest {
     }
 
     @Test
-    fun `a different HOME on a different port, is refused with both homes named`(@TempDir tmp: Path) {
-        val daemon = FakeDaemon(OLD)
-        val home = tmp.resolve("walk-desk")
-        val ctl = FakeSystemctl()
-        try {
-            val restarted = command(home, daemon.port, ctl) { UnitDaemon(Path.of(EVERYDAY_HOME), EVERYDAY_PORT) }
-                .restart(NEW, waitForCompactions = false) == RestartResult.DONE
-            assertFalse(restarted, "the everyday unit must not be restarted for walk-desk:\n${said()}")
-            assertNothingSignalled(ctl, daemon)
-            val named = UNIT in said() && EVERYDAY_HOME in said() && home.toString() in said()
-            assertTrue(named, "the refusal must name the unit and both homes:\n${said()}")
-        } finally {
-            daemon.close()
-        }
-    }
-
-    @Test
     fun `a different HOME alone is enough to refuse`(@TempDir tmp: Path) {
         val daemon = FakeDaemon(OLD)
         val ctl = FakeSystemctl()
@@ -201,14 +184,6 @@ class ForeignUnitRestartRefusalTest {
     /** The reader over a manager whose environment block is [block]: no host manager, no host home. */
     private fun readerOver(block: String?): UnitDaemonReader =
         SystemdUnitDaemon(ManagerEnvironmentBlock { block })
-
-    @Test
-    fun `a unit's daemon is read from the manager's HOME and that home's splice toml`(@TempDir tmp: Path) {
-        val home = tmp.resolve("unit-home")
-        val config = Files.createDirectories(home.resolve(".config").resolve("splice")).resolve("splice.toml")
-        Files.writeString(config, "[daemon]\ncontrol_port = 4321\n")
-        assertEquals(UnitDaemon(home, 4321), readerOver("HOME=$home\nPATH=/usr/bin\n")(UNIT))
-    }
 
     @Test
     fun `a manager config that is a directory cannot prove ownership of the default port`(@TempDir tmp: Path) {

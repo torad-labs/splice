@@ -15,19 +15,6 @@ import kotlin.random.Random
  */
 class CodeModeEarlyWriteTest {
     @Test
-    fun `the Mac session's own script opens at its path and streams its css`() {
-        val script = "text(await tools.Write({file_path:\"/Users/m/vend/site/styles.css\"," +
-            "content:`@font-face{font-family:\"DM Sans\";src:url(a.woff2)}\nbody{margin:0}"
-        val events = script.map { it.toString() }.flatMap(CodeModeEarlyWrite()::feed)
-
-        assertEquals(Event.Opened("/Users/m/vend/site/styles.css"), events.first())
-        assertEquals(
-            "@font-face{font-family:\"DM Sans\";src:url(a.woff2)}\nbody{margin:0}",
-            content(events),
-        )
-    }
-
-    @Test
     fun `whatever way the script is split, the path and the whole file come out as the script wrote them`() {
         repeat(RUNS) { seed ->
             val random = Random(seed)

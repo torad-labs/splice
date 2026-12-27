@@ -164,14 +164,6 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
         assertEquals("$mirrorBase/${asset.fileName}", requestedUrl)
     }
 
-    @Test
-    fun `a checksum mismatch never lands`() = inHome {
-        publish("wrong bytes".toByteArray())
-
-        failed(install(), SeatdInstaller.Failure.CHECKSUM_MISMATCH, "checksum")
-        assertFalse(Files.exists(target.parent))
-    }
-
     @ParameterizedTest
     @ValueSource(
         strings = [

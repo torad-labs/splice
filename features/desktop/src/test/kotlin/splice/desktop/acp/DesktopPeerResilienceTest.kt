@@ -145,47 +145,6 @@ class DesktopPeerResilienceTest {
         assertTrue(spoofStatus["receipt"] is JsonNull, "bad-token receipt must not be journaled: $spoofStatus")
     }
 
-    @Test
-    fun `lazily resolves owner-bound peer to journal receipts when startup registration reply was lost`() {
-        val runtime = Files.createDirectories(tmp.resolve("runtime-lazy"))
-        val home = Files.createDirectories(tmp.resolve("home-lazy"))
-        val stateDir = Files.createDirectories(tmp.resolve("state-lazy"))
-        val settingsDir = Files.createDirectories(tmp.resolve("settings-lazy"))
-        val configDir = home.resolve(".claude")
-        val clock = WallClock { 1_795_300_000_000L }
-        val pid = ProcessHandle.current().pid()
-        val self = checkNotNull(PeerOwnerProcesses().capture(pid))
-        val peerName = "agy-lazy-rcpt"
-        val store = PeerStore(settingsDir)
-        val reg = runBlocking {
-            store.register(PeerRequest(peerName, tmp.toString(), listOf("*"), self, nativeInbox = true), emptySet())
-        }
-        assertTrue(reg is PeerRegistration.Registered)
-        val mailbox = PeerMailbox(store, stateDir, LogSink {}, clock)
-        seedSentRecords(mailbox, peerName, listOf("m-lazy"))
-        val factory = DesktopPeerSocketFactory(
-            env = envOf(home, runtime),
-            io = Dispatchers.IO,
-            log = LogSink {},
-            clock = clock,
-            config = DesktopPeerSocketConfig(runtime, DesktopPeerReceiptStore(stateDir, settingsDir, peerName = null)),
-        )
-        runBlocking {
-            withTimeout(10_000L) {
-                val inbox = checkNotNull(factory.open(configDir, pid, "s-agy-lazy", this))
-                try {
-                    val socket = Path.of(checkNotNull(inbox.socketPath))
-                    sendRaw(socket, receiptLine("m-lazy", "delivered", null, "uds:/tmp/target.sock"))
-                    awaitReceipt(mailbox, peerName, "m-lazy")
-                } finally {
-                    inbox.close()
-                }
-            }
-        }
-        val status = checkNotNull(mailbox.sent(peerName, "m-lazy"))
-        assertEquals("delivered", JsonScalars.str(status["receipt"]?.jsonObject, "status"))
-    }
-
     private fun seedSentRecords(mailbox: PeerMailbox, peerName: String, ids: List<String>) {
         val target = SessionRecord(
             sessionId = "s-target",

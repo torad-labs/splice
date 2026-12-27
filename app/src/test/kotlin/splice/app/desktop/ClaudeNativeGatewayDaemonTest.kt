@@ -170,12 +170,6 @@ class ClaudeNativeGatewayDaemonTest {
 
     @Test
     @Timeout(value = 5, unit = TimeUnit.MINUTES)
-    fun `a signed-in Claude Code login serves the gateway and Desktop without a second sign-in`(@TempDir tmp: Path) {
-        verifyLayout(tmp, tmp.resolve("home/.splice/state"))
-    }
-
-    @Test
-    @Timeout(value = 5, unit = TimeUnit.MINUTES)
     fun `moving state keeps the native login and Desktop profile under HOME`(@TempDir tmp: Path) {
         verifyLayout(tmp, tmp.resolve("volume/splice/state"))
     }

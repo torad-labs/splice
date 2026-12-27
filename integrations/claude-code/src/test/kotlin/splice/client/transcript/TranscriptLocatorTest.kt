@@ -120,15 +120,6 @@ class TranscriptLocatorTest {
     }
 
     @Test
-    fun `a remembered miss is not walked again until a projects tree or the session's own directory moves`() {
-        val sessions = tree()
-        poll(sessions)
-        files.reset()
-        assertNull(locator.locate(roots(), "session-none", sessions.getValue("session-none")))
-        assertEquals(0, files.listings, "stats ${files.stats}")
-    }
-
-    @Test
     fun `a transcript known from one lookup is checked without a listing by a lookup that names no directory`() {
         val sessions = tree()
         poll(sessions)

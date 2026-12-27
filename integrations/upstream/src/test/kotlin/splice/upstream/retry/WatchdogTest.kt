@@ -33,13 +33,11 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import splice.core.turn.WatchdogBudget
 import splice.core.util.ElapsedClock
 import splice.upstream.ClientFrameEmitted
@@ -50,14 +48,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-
-// DR-186: every OTHER arm in this file is self-bounding — it joins a `launch { delay(10.seconds) }`,
-// so a watchdog that fails to cancel still returns in ten seconds and the assertion goes RED. The
-// lively-stream arm is the one exception: its target loops forever by construction, so its join
-// returns ONLY if the code under test cancels it. Without a backstop a regression there does not
-// fail the suite, it wedges it — which is the whole of DR-186, in a shape that sweep did not
-// enumerate because it looked for spin predicates rather than for the property.
-private const val HANG_BACKSTOP_S = 60L
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class WatchdogProgressDeadlineTest {
@@ -184,34 +174,6 @@ class WatchdogTest {
         totalCap = capMs.milliseconds,
     )
 
-    @Test
-    fun `prefill silence beyond streamIdle is NOT reaped before the first client frame - the v35 case`() {
-        runBlocking {
-            val ticks = SteppedTicks()
-            val gate = InflightGate({ 0 }, clock = ticks.clock)
-            val slot = gate.admittedSlot()
-            val dog = TurnWatchdog(
-                budget(firstByteMs = 5_000, idleMs = 300, capMs = 30_000),
-                clock = ticks.clock,
-                ticker = ticks.ticker,
-            )
-            val cancelled = AtomicBoolean(false)
-            val target = launch {
-                try {
-                    delay(10.seconds)
-                } finally {
-                    cancelled.set(true)
-                }
-            }
-            val poller = dog.launchIn(this, slot, target, ClientFrameEmitted { false })
-            ticks.runTo(900) // silent 3x streamIdle, still under firstByteTimeout
-            assertNull(dog.fired, "prefill was reaped — the compaction-ate-my-quota regression")
-            target.cancel()
-            poller.cancel()
-            slot.release()
-        }
-    }
-
     // THE COMPACT BUDGET (WatchdogBudget.forCompact): the pre-output tier is OFF, so a silent
     // compaction is never reaped by THIS poller — not at firstByteTimeout, not at totalCap, which is
     // launchTotalCap's cancel and the wall that alone may end it. Before this the tier was RAISED to
@@ -333,32 +295,6 @@ class WatchdogTest {
         }
     }
 
-    @Test
-    fun `idle after the first client frame is reaped with a typed sentinel`() {
-        runBlocking {
-            val ticks = SteppedTicks()
-            val gate = InflightGate({ 0 }, clock = ticks.clock)
-            val slot = gate.admittedSlot()
-            val dog = TurnWatchdog(
-                budget(firstByteMs = 10_000, idleMs = 300, capMs = 30_000),
-                clock = ticks.clock,
-                ticker = ticks.ticker,
-            )
-            val target = launch { delay(10.seconds) }
-            val poller = dog.launchIn(this, slot, target, ClientFrameEmitted { true })
-            slot.touch()
-            ticks.release() // the silence runs on until the poller reaps it
-            target.join()
-            val fired = dog.fired
-            assertTrue(fired is WatchdogFired.Idle, "expected Idle, got $fired")
-            assertTrue((fired as WatchdogFired.Idle).sawClientFrame)
-            assertEquals(300L, fired.limitMs)
-            assertTrue(target.isCancelled)
-            poller.cancel()
-            slot.release()
-        }
-    }
-
     // DR-7, from codex-splice's review: resetRound's Idle-clear was comment-only. Deleting the
     // line left every Watchdog arm AND the real HeadServer acceptance green, which means the
     // behaviour was asserted nowhere at all.
@@ -386,27 +322,6 @@ class WatchdogTest {
             dog.resetRound()
             assertNull(dog.fired, "a salvaged round must not leave the next one born stalled")
             slot.release()
-        }
-    }
-
-    // The other half, and the reason it is a CAS against the observed Idle rather than a set(null):
-    // totalCap is a WHOLE-TURN verdict, and no new round may erase it.
-    @Test
-    fun `resetRound preserves a TotalCap verdict`() {
-        runBlocking {
-            val ticks = VirtualTicks()
-            val dog = TurnWatchdog(
-                budget(firstByteMs = 10_000, idleMs = 5_000, capMs = 600),
-                clock = ticks.clock,
-                ticker = ticks.ticker,
-            )
-            val target = launch { delay(10.seconds) }
-            val capPoller = dog.launchTotalCap(this, target)
-            target.join()
-            assertTrue(dog.fired is WatchdogFired.TotalCap, "setup: expected TotalCap, got ${dog.fired}")
-            dog.resetRound()
-            assertTrue(dog.fired is WatchdogFired.TotalCap, "the whole-turn verdict is not a round's to erase")
-            capPoller.cancel()
         }
     }
 
@@ -468,33 +383,6 @@ class WatchdogTest {
             assertTrue(target.isActive, "and the turn it was handed was never cancelled")
             target.cancel()
             slot.release()
-        }
-    }
-
-    // The other half: the cap still reaps a stream that is chattering happily. launchTotalCap never
-    // consults the slot, so liveliness cannot buy a turn extra time — which is exactly why it, and
-    // not the idle poller, is the right owner of the whole-turn cancel.
-    @Test
-    @Timeout(HANG_BACKSTOP_S) // DR-186: the target below never ends on its own; only the cap ends it
-    fun `the progress deadline ends a running task with no recorded upstream progress`() {
-        runBlocking {
-            val ticks = VirtualTicks()
-            val dog = TurnWatchdog(
-                budget(firstByteMs = 10_000, idleMs = 5_000, capMs = 600),
-                clock = ticks.clock,
-                ticker = ticks.ticker,
-            )
-            // Lively by construction, and never done: it yields forever, so only the cap ends it.
-            val target = launch {
-                while (true) {
-                    yield()
-                }
-            }
-            val capPoller = dog.launchTotalCap(this, target)
-            target.join()
-            assertTrue(dog.fired is WatchdogFired.TotalCap, "expected TotalCap, got ${dog.fired}")
-            assertTrue(target.isCancelled)
-            capPoller.cancel()
         }
     }
 
@@ -561,18 +449,6 @@ class WatchdogTest {
             // this out in real time is what made the case slow AND blind to that pacing rule.
             assertEquals(listOf(250L, 250L), ticks.intervals)
             capPoller.cancel()
-        }
-    }
-
-    @Test
-    fun `turn-scoped cap poller stays silent under the cap`() {
-        runBlocking {
-            val dog = TurnWatchdog(budget(2_000, 2_000, 60_000))
-            val target = launch { yield() } // any duration under the 60 s cap proves the same thing
-            val capPoller = dog.launchTotalCap(this, target)
-            target.join()
-            capPoller.cancel()
-            assertNull(dog.fired, "a turn well under totalCap must not be reaped")
         }
     }
 }

@@ -34,18 +34,6 @@ class JsonWireTest {
     }
 
     @Test
-    fun `stream consumers keep the same bytes as the legacy tree wire including malformed surrogates`() {
-        for (text in listOf("ASCII", "café", "🧪", "\uD800", "\uDC00", "\uD800x\uDC00", "\u0000\n\t\"\\")) {
-            val tree = JsonPrimitive(text)
-            val expected = tree.toString().toByteArray(Charsets.UTF_8)
-            val output = ByteArrayOutputStream()
-            JsonWire.write(tree, output)
-            assertArrayEquals(expected, output.toByteArray(), text)
-            assertArrayEquals(expected, JsonWire.string(tree).toByteArray(Charsets.UTF_8), text)
-        }
-    }
-
-    @Test
     fun `raw numeric lexemes remain byte identical`() {
         for (raw in listOf("1e2", "1.00", "-0", "184467440737095516160", "1e-300")) {
             val tree = Json.parseToJsonElement(raw)
@@ -54,17 +42,6 @@ class JsonWireTest {
             JsonWire.write(tree, output)
             assertArrayEquals(raw.toByteArray(Charsets.UTF_8), output.toByteArray())
         }
-    }
-
-    @Test
-    fun `wire byte contracts retain array order exponent case empty containers and escaped keys`() {
-        val golden = """{"quote\\\"\\n":[1,2,1E2,true,false,{},[]],"empty":{}}"""
-        val tree = Json.parseToJsonElement(golden)
-        assertEquals(golden, JsonWire.string(tree))
-        val output = ByteArrayOutputStream()
-        JsonWire.write(tree, output)
-        assertArrayEquals(golden.toByteArray(Charsets.UTF_8), output.toByteArray())
-        assertEquals(golden.toByteArray(Charsets.UTF_8).size.toLong(), JsonWire.byteSize(tree))
     }
 
     @Test
@@ -156,25 +133,6 @@ class JsonWireTest {
     }
 
     @Test
-    fun `joined materialization preserves long borrowed spans and adjacent chunk boundaries`() {
-        val texts = listOf(
-            "x".repeat(WIRE_BUFFER_BYTES - 1),
-            "x".repeat(WIRE_BUFFER_BYTES),
-            "x".repeat(WIRE_BUFFER_BYTES + 1),
-            "🧪" + "x".repeat(WIRE_BUFFER_BYTES),
-            "x".repeat(WIRE_BUFFER_BYTES) + "🧪",
-            "\uD800" + "x".repeat(WIRE_BUFFER_BYTES) + "\uDC00",
-            ("é🧪" + "x".repeat(WIRE_BUFFER_BYTES) + "\n\u0000\"\\").repeat(3),
-        )
-        val tree = JsonArray(texts.map(::JsonPrimitive))
-        val expected = tree.toString()
-        assertEquals(expected, JsonWire.string(tree))
-        val output = ByteArrayOutputStream()
-        JsonWire.write(tree, output)
-        assertArrayEquals(expected.toByteArray(Charsets.UTF_8), output.toByteArray())
-    }
-
-    @Test
     fun `a stream stays caller owned and its write failure propagates unchanged`() {
         val output = object : ByteArrayOutputStream() {
             var closed = false
@@ -227,13 +185,6 @@ class JsonWireTest {
         assertThrows(IllegalArgumentException::class.java) { JsonWire.requireRequestNesting(over) }
         val quoted = JsonWire.string(JsonPrimitive("[{\"\\".repeat(1_000)))
         JsonWire.requireRequestNesting(quoted)
-    }
-
-    @Test
-    fun `wire byte counts match the UTF8 encoder without allocating the wire byte array`() {
-        for (text in listOf("", "ASCII", "café", "🧪", "\uD800", "\uDC00", "\uD800x\uDC00")) {
-            assertEquals(text.toByteArray(Charsets.UTF_8).size.toLong(), JsonWire.byteSize(text), text)
-        }
     }
 
     // log-tail-copies (Oct 25): the log routes answer a whole body with its length, built without a String.

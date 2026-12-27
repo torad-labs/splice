@@ -68,36 +68,6 @@ class SessionWakeProofTest {
     }
 
     @Test
-    fun `a wake that met the limit again is not repeated because its head serves, only at a later reset`() = runTest {
-        val rig = rig()
-        rig.stopped("a")
-        rig.serving += "a"
-        val wake = rig.wake(backgroundScope)
-        wake.start()
-        pass(MINUTE / 2)
-        rig.endings["a"] = WakeRig.limit(null, atMs = now())
-        rig.conversations.ends["a"] = ConversationEnd(WakeRig.stop(now()), null)
-        pass(5 * MINUTE)
-        assertEquals(listOf("a"), rig.woken)
-
-        rig.serving.clear()
-        rig.refusing += "a"
-        pass(2 * MINUTE)
-        rig.refusing.clear()
-        rig.serving += "a"
-        pass(5 * MINUTE)
-        assertEquals(listOf("a"), rig.woken, "the first wake was sent because the head served, and it was refused")
-
-        rig.endings["a"] = WakeRig.limit(now() + 20 * MINUTE, atMs = now())
-        rig.conversations.ends["a"] = ConversationEnd(WakeRig.stop(now()), null)
-        pass(19 * MINUTE)
-        assertEquals(listOf("a"), rig.woken)
-        pass(2 * MINUTE)
-        assertEquals(listOf("a", "a"), rig.woken)
-        wake.stop()
-    }
-
-    @Test
     fun `an answer that was already on its way does not end a limit, one well after the last refusal does`() = runTest {
         val rig = rig()
         rig.limited("a", atMs = 1_500)

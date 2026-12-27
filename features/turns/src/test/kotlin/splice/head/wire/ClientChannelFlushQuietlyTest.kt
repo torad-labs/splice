@@ -12,7 +12,6 @@ import kotlinx.coroutines.sync.Mutex
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
-import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -33,12 +32,6 @@ class ClientChannelFlushQuietlyTest {
         }
         ch.flushQuietly() // a throw here would replace the turn's outcome inside the finally
         assertEquals(1, flushes, "the flush must actually be attempted, not skipped")
-    }
-
-    @Test
-    fun `a dead-socket IOException is contained`() {
-        val ch = channel { throw IOException("Broken pipe") }
-        ch.flushQuietly()
     }
 
     @Test

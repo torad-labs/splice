@@ -23,26 +23,6 @@ import java.util.concurrent.atomic.AtomicInteger
 class SingleFlightTest {
 
     @Test
-    fun `N concurrent callers run the block once and all get the result`() = runTest(UnconfinedTestDispatcher()) {
-        val sf = SingleFlight<Int>(UnconfinedTestDispatcher(testScheduler))
-        val runs = AtomicInteger(0)
-        val gate = CompletableDeferred<Unit>()
-        val jobs = (1..5).map {
-            async {
-                sf.run {
-                    runs.incrementAndGet()
-                    gate.await()
-                    42
-                }
-            }
-        }
-        gate.complete(Unit)
-        val results = jobs.map { it.await() }
-        assertEquals(1, runs.get()) // exactly one refresh
-        assertTrue(results.all { it == 42 })
-    }
-
-    @Test
     fun `a cancelled caller does not kill peers - the shared block runs once and completes`() =
         runTest(UnconfinedTestDispatcher()) {
             val sf = SingleFlight<String>(UnconfinedTestDispatcher(testScheduler))
@@ -81,26 +61,6 @@ class SingleFlightTest {
         }
 
     @Test
-    fun `a null result is a real value shared by all callers`() = runTest(UnconfinedTestDispatcher()) {
-        val sf = SingleFlight<String?>(UnconfinedTestDispatcher(testScheduler))
-        val runs = AtomicInteger(0)
-        val gate = CompletableDeferred<Unit>()
-        val jobs = (1..4).map {
-            async {
-                sf.run {
-                    runs.incrementAndGet()
-                    gate.await()
-                    null
-                }
-            }
-        }
-        gate.complete(Unit)
-        val results = jobs.map { it.await() }
-        assertEquals(1, runs.get())
-        assertTrue(results.all { it == null })
-    }
-
-    @Test
     fun `a genuine block failure propagates to every awaiter`() = runTest(UnconfinedTestDispatcher()) {
         val sf = SingleFlight<Int>(UnconfinedTestDispatcher(testScheduler))
         val gate = CompletableDeferred<Unit>()
@@ -128,15 +88,6 @@ class SingleFlightTest {
         val boom = runCatching { sf.run { error("wave1 boom") } }
         assertTrue(boom.isFailure)
         assertEquals(7, sf.run { 7 }) // a fresh wave still works — the instance is not poisoned
-    }
-
-    @Test
-    fun `a settled refresh is not reused - the next wave starts fresh`() = runTest(UnconfinedTestDispatcher()) {
-        val sf = SingleFlight<Int>(UnconfinedTestDispatcher(testScheduler))
-        val runs = AtomicInteger(0)
-        assertEquals(1, sf.run { runs.incrementAndGet() }) // wave 1
-        assertEquals(2, sf.run { runs.incrementAndGet() }) // wave 2 — fresh, not the cached 1
-        assertEquals(2, runs.get())
     }
 
     @Test

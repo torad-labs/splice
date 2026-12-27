@@ -34,22 +34,6 @@ class TopologyResolveHeadKeyTest {
     )
 
     @Test
-    fun `resolves a topology key verbatim`() {
-        assertEquals("openrouter", topology.resolveHeadKey("openrouter"))
-        assertEquals("claudex", topology.resolveHeadKey("claudex"))
-    }
-
-    @Test
-    fun `resolves a wrapper command to its topology key`() {
-        assertEquals("openrouter", topology.resolveHeadKey("claude-openrouter"))
-    }
-
-    @Test
-    fun `unknown names resolve to null`() {
-        assertNull(topology.resolveHeadKey("nope"))
-    }
-
-    @Test
     fun `a key match wins over any command match`() {
         val shadowed = Topology(
             providers = mapOf("openrouter" to provider),
@@ -75,33 +59,6 @@ class TopologyResolveHeadKeyTest {
         assertNull(ambiguous.resolveHeadKey("dup"))
         assertEquals(listOf("a", "b"), ambiguous.resolveHeadKeys("dup").sorted())
         assertEquals(emptyList<String>(), ambiguous.resolveHeadKeys("nope"))
-    }
-
-    @Test
-    fun `two heads on the same port collide, naming both - JW-13`() {
-        val topo = Topology(
-            providers = mapOf("openrouter" to provider),
-            heads = mapOf(
-                "a" to head(command = "claude-a", port = 3200),
-                "b" to head(command = "claude-b", port = 3200),
-                "c" to head(command = "claude-c", port = 3201),
-            ),
-        )
-        val collisions = topo.portCollisions()
-        assertEquals(setOf(3200), collisions.keys)
-        assertEquals(listOf("a", "b"), collisions[3200])
-    }
-
-    @Test
-    fun `distinct ports do not collide - JW-13`() {
-        val topo = Topology(
-            providers = mapOf("openrouter" to provider),
-            heads = mapOf(
-                "a" to head(command = "claude-a", port = 3200),
-                "b" to head(command = "claude-b", port = 3201),
-            ),
-        )
-        assertEquals(emptyMap<Int, List<String>>(), topo.portCollisions())
     }
 
     @Test

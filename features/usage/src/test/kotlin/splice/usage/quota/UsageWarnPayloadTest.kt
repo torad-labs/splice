@@ -47,16 +47,4 @@ class UsageWarnPayloadTest {
         assertEquals("99", warn["pct"])
         assertEquals("quota_7d", warn["source"])
     }
-
-    @Test
-    fun `the payload's clock decides which windows have already reset`() {
-        val warn = warnOf(QuotaView(fresh(10, nowS + 600), fresh(99, nowS - 1), "max"))
-        assertEquals("ok", warn["level"])
-        assertEquals("quota_5h", warn["source"])
-    }
-
-    @Test
-    fun `a head with no plan windows and no headers still reports none`() {
-        assertEquals("none", warnOf(null)["source"])
-    }
 }

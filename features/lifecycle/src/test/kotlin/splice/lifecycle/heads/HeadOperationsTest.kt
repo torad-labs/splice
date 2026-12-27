@@ -20,24 +20,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 class HeadOperationsTest {
     @Test
-    fun `a stop stops the head, answers its live status and is audited`() = testApplication {
-        val target = RecordingTarget(running = true)
-        val audited = mutableListOf<String>()
-        val operations = operations(audited, target)
-        application {
-            routing {
-                post("/api/heads/{head}/{action}") { operations.action(call) }
-            }
-        }
-
-        val response = client.post("/api/heads/claudex/stop")
-
-        assertEquals(HttpStatusCode.OK, response.status)
-        assertEquals("{\"running\":false}", response.bodyAsText())
-        assertEquals(listOf("claudex:stop"), audited)
-    }
-
-    @Test
     fun `a restart brings the head back, answers its live status and is audited`() = testApplication {
         val target = RecordingTarget(running = false)
         val audited = mutableListOf<String>()

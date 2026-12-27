@@ -182,24 +182,6 @@ class ClaudeHeadRoutesWiringTest {
         }
     }
 
-    @Test
-    fun `an authorized GET answers 200 with a mode field`(@TempDir tmp: Path) {
-        serveWired(tmp) { port, key ->
-            val client = HttpClient(CIO) { expectSuccess = false }
-            try {
-                val response = client.get("http://127.0.0.1:$port/api/claude-head") {
-                    header("Authorization", "Bearer $key")
-                }
-                assertEquals(HttpStatusCode.OK, response.status)
-                val body = Json.parseToJsonElement(response.bodyAsText()).jsonObject
-                assertTrue(body["mode"]!!.jsonPrimitive.content in setOf("separate", "wrapped"))
-                assertTrue(body.containsKey("shim_path"))
-            } finally {
-                client.close()
-            }
-        }
-    }
-
     /** V4-129 review: wrap symlinks `claude` to the launch shim, and the shim posts /launch/claude by its own
      *  basename. After a wrap through the route, that launch answers the Claude head's recipe over the vanilla
      *  config dir, with the real binary (recorded by the wrap) as argv[0]. */

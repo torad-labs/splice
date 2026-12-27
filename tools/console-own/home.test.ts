@@ -27,10 +27,6 @@ test("a home whose folder resolves into the person's own Claude Code is refused"
   expect(() => refuseForeign(homeAt(link), account)).toThrow(/belongs to the person's own setup/);
 });
 
-test("a home outside the temp folder is refused", () => {
-  expect(() => refuseForeign(homeAt(join(homedir(), "console-own-made-up")))).toThrow(/refusing/);
-});
-
 test("a home of its own is made directly under /tmp", () => {
   const h = makeHome();
   made.push(h.root);

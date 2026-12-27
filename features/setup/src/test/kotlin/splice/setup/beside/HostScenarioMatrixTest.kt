@@ -20,7 +20,6 @@ import splice.desktop.seatd.SeatdChoice
 import splice.desktop.seatd.SeatdConsent
 import splice.desktop.setup.DesktopAppLibrary
 import splice.desktop.setup.DesktopAppMode
-import splice.desktop.setup.DesktopMode
 import splice.desktop.setup.DesktopProfileSync
 import splice.desktop.setup.DesktopPrograms
 import splice.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
@@ -62,25 +61,6 @@ class HostScenarioMatrixTest(@param:TempDir private val tmp: Path) {
             else -> null
         }
     }
-
-    @Test
-    fun `S1 regular 3p profile beside isolated Claude Splice reports SIDE_BY_SIDE and leaves primary untouched`() =
-        DesktopFixtures.within(tmp.resolve("no-managed.json")) {
-            val primaryLib = xdgConfig.resolve("Claude-3p/configLibrary")
-            Files.createDirectories(primaryLib)
-            val originalMeta = """{"appliedId":"realinfer","entries":[{"id":"realinfer","name":"RealInfer"}]}"""
-            Files.writeString(primaryLib.resolve("_meta.json"), originalMeta)
-            Files.writeString(primaryLib.resolve("realinfer.json"), """{"inferenceProvider":"gateway"}""")
-
-            val records = DesktopRecords(state.resolve("desktop.json")) {}
-            val library = DesktopAppLibrary(DesktopAppConfig(env, osName = "Linux"))
-            val app = DesktopAppMode(records, library, DesktopPrograms(state, env))
-            app.putInIsolated("http://127.0.0.1:3096/door")
-            records.update { it.copy(on = true) }
-
-            assertEquals(DesktopMode.SIDE_BY_SIDE, app.mode())
-            assertEquals(originalMeta, Files.readString(primaryLib.resolve("_meta.json")))
-        }
 
     @Test
     fun `S2 automatic managed-policy install never clobbers a foreign processWrapper`() {

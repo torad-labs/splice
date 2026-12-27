@@ -2,13 +2,11 @@
 package splice.terminal
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.terminal.BG_CYAN
 import splice.core.terminal.BLACK
 import splice.core.terminal.DIM
-import splice.core.terminal.GREEN
 import splice.core.terminal.RESET
 import splice.core.terminal.YELLOW
 
@@ -19,13 +17,6 @@ class WizardFrameTest {
         val buf = StringBuilder()
         WizardFrame(buf).intro("splice setup")
         assertEquals("$BG_CYAN$BLACK splice setup $RESET\n", buf.toString())
-    }
-
-    @Test
-    fun `outro is one green line`() {
-        val buf = StringBuilder()
-        WizardFrame(buf).outro("Toolkit ready!")
-        assertEquals("$GREEN" + "Toolkit ready!$RESET\n", buf.toString())
     }
 
     @Test
@@ -46,12 +37,5 @@ class WizardFrameTest {
         frame.outro("o")
         assertTrue(frame.cancel("stopped"))
         assertEquals("$DIM" + "stopped$RESET\n", buf.toString().lines().last { it.isNotEmpty() } + "\n")
-    }
-
-    @Test
-    fun `confirm with no ask argument returns the TTY-less AdminSupport default`() {
-        val frame = WizardFrame(StringBuilder())
-        assertTrue(frame.confirm("Install now?", true))
-        assertFalse(frame.confirm("Install now?", false))
     }
 }

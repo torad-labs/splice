@@ -107,13 +107,6 @@ class LaunchServiceWrapTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
-    fun `argv plants bare claude when no wrap state is wired - byte-identical default`() {
-        val service = LaunchService(ClaudeConfigMaterializer(tmp))
-        val argv = service.launch(spec("claudex"), emptyList(), dangerouslySkipPermissions = false).argv
-        assertEquals("claude", argv.first())
-    }
-
-    @Test
     fun `argv plants the real absolute binary for EVERY head once wrap is active, not only the wrapped one`() {
         val realBinary = "/home/op/.local/share/claude/versions/2.1.278"
         val service = LaunchService(

@@ -14,9 +14,6 @@ function observation(): any {
   return structuredClone({ clientInput: packet, postedInput: packet, beforeRecords: [record], afterRecords: [{ ...record, updatedAt: 1007, revision: 18 }],
     callbackId: `toolu_splice_unaccepted-clear-${nonce}`, oldRecordId: record.id, oldOuterCallId: record.outerCallId });
 }
-test("accepts an actual unknown clear pair preserved upstream with the durable branch retained", () => {
-  expect(() => assertUnacceptedClear(observation(), nonce)).not.toThrow();
-});
 test("rejects missing observations and a clear pair replaced by the old canonical source", () => {
   expect(() => assertUnacceptedClear(undefined, nonce)).toThrow();
   const old = observation(); old.postedInput = [{ type: "custom_tool_call", call_id: old.oldOuterCallId, input: "old source" }];

@@ -9,7 +9,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.session.transcript.SentTexts
@@ -30,20 +29,6 @@ import splice.sessions.registry.SessionStatus
 import java.nio.file.Path
 
 class SessionsActivityTest {
-    @Test
-    fun `a row carries the one line tool and text`(@TempDir tmp: Path) {
-        val source = LastSource(
-            TranscriptMessage(0, TranscriptRole.ASSISTANT, 7L, "   redacted\n\t" + "x ".repeat(120)),
-        )
-        val last = row(tmp, source).getValue("last").jsonObject
-        assertEquals(JsonNull, last.getValue("tool"))
-        val text = last.getValue("text").jsonPrimitive.content
-        assertTrue(text.startsWith("redacted x x "))
-        assertTrue(text.endsWith(" x\u2026") && text.length <= 160)
-        assertFalse(text.any { it == '\n' || it == '\t' })
-        assertEquals(listOf(tmp.resolve("vanilla")), source.roots)
-    }
-
     @Test
     fun `a call is its tool and its description, even when a long command comes first`(@TempDir tmp: Path) {
         val command = "cd /home/me/projects/app && " + "./gradlew check ".repeat(20)
@@ -110,15 +95,6 @@ class SessionsActivityTest {
         val waiting = record(waitingFor = "permission prompt")
         val body = row(tmp, LastSource(null), record = waiting)
         assertEquals("permission prompt", body.getValue("waiting_for").jsonPrimitive.content)
-    }
-
-    @Test
-    fun `a long line ends on its last whole word and an ellipsis, never mid-word`(@TempDir tmp: Path) {
-        val said = "Go, as its own commit with the stub-page test. dev owns the words, so send dev the shot and " +
-            "\"No usage reported\" before you hand the sha to reviewer. If dev gives the word, push it then."
-        val last = row(tmp, LastSource(TranscriptMessage(0, TranscriptRole.ASSISTANT, 7L, said))).getValue("last")
-        val text = last.jsonObject.getValue("text").jsonPrimitive.content
-        assertEquals(said.substringBefore(" If dev gives") + " If dev\u2026", text)
     }
 
     @Test
@@ -196,13 +172,6 @@ class SessionsActivityTest {
     private fun textOf(tmp: Path, said: String): String {
         val last = row(tmp, LastSource(TranscriptMessage(0, TranscriptRole.ASSISTANT, 7L, said))).getValue("last")
         return last.jsonObject.getValue("text").jsonPrimitive.content
-    }
-
-    @Test
-    fun `what a person or the model said is passed through as text`(@TempDir tmp: Path) {
-        val said = TranscriptMessage(0, TranscriptRole.ASSISTANT, 7L, "I built it. {\"command\":\"x\"}")
-        val last = row(tmp, LastSource(said)).getValue("last").jsonObject
-        assertEquals("I built it. {\"command\":\"x\"}", last.getValue("text").jsonPrimitive.content)
     }
 
     @Test

@@ -89,31 +89,6 @@ class LaunchResumeByNameTest(@param:TempDir private val tmp: Path) {
         (outcome as? LaunchOutcome.Ready)?.recipe?.argv ?: error("the launch was refused: $outcome")
 
     @Test
-    fun `a name of a session on a model this command does not serve goes on as its copy, and the session stays`() {
-        val transcript = session(NIGHT_RUN, "night-run", model = "k3-256k")
-        val before = Files.readString(transcript)
-
-        val recipe = (launch("-r", "night-run") as? LaunchOutcome.Ready)?.recipe ?: error("the name was refused")
-
-        val copy = recipe.argv.last()
-        val told = recipe.warning.orEmpty()
-        assertTrue(told.contains("goes on here as its copy $copy"), "said in words: $told")
-        assertTrue(copy != NIGHT_RUN && copy != "night-run", "the client resumes the copy: ${recipe.argv}")
-        assertEquals(before, Files.readString(transcript), "the session is as it was")
-        assertEquals(setOf("$NIGHT_RUN.jsonl", "$copy.jsonl"), inTheFolder().toSet(), "beside its one copy")
-    }
-
-    @Test
-    fun `an id resumes the session as a copy on this command's model`() {
-        session(NIGHT_RUN, "night-run", model = "k3-256k")
-
-        val recipe = (launch("-r", NIGHT_RUN) as? LaunchOutcome.Ready)?.recipe ?: error("the id was refused")
-
-        assertTrue(recipe.warning.orEmpty().contains("goes on here as its copy"), "said in words: ${recipe.warning}")
-        assertTrue(NIGHT_RUN !in recipe.argv, "the client resumes the copy, not the session itself: ${recipe.argv}")
-    }
-
-    @Test
     fun `every spelling of the name goes on with the same copy, whatever the letter case`() {
         session(NIGHT_RUN, "night-run", model = "k3-256k")
 

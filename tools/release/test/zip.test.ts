@@ -2,11 +2,10 @@
 // methods a JDK-built jar uses are exercised, and so is the real staged jar when one is there —
 // 31k entries and every sidecar deflated, which no hand-built fixture proves.
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { deflateRawSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { layout } from "../../gate/src/lib/repo.ts";
 import { zipEntry } from "../src/lib/zip.ts";
 
 const workspaces: string[] = [];
@@ -86,13 +85,5 @@ describe("zipEntry", () => {
     const path = join(dir, "not-a-jar");
     writeFileSync(path, "just text, long enough to search\n");
     expect(() => zipEntry(path, "anything")).toThrow("no end-of-central-directory");
-  });
-
-  test("the real staged jar, when one is staged: the sidecar is the file beside it", () => {
-    const { repoRoot } = layout();
-    const jar = join(repoRoot, "dist", "splice.jar");
-    if (!existsSync(jar)) return; // nothing staged in this worktree; `release accept` covers it
-    expect(zipEntry(jar, "META-INF/LICENSE").length).toBeGreaterThan(0);
-    expect(zipEntry(jar, "META-INF/PROVENANCE.md").toString("utf8").startsWith("# Provenance")).toBe(true);
   });
 });

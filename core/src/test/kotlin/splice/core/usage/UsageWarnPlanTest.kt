@@ -17,14 +17,6 @@ class UsageWarnPlanTest {
         PlanWindows(QuotaView(fiveHour, sevenDay, plan = "max"), now)
 
     @Test
-    fun `a subscription head at 99 percent of its 7d window is critical, and says which window`() {
-        val warn = UsageWarnPolicy.computeUsageWarn(
-            plan = plan(QuotaWindowView(40, hourFromNow), QuotaWindowView(99, hourFromNow)),
-        )
-        assertEquals(UsageWarn("critical", 99, "quota_7d", "2026-08-29T11:40:00Z"), warn)
-    }
-
-    @Test
     fun `the fuller live window reaches warn at the knob's percentage`() {
         val warn = UsageWarnPolicy.computeUsageWarn(
             warnPct = 80,

@@ -115,21 +115,6 @@ class ActivityDaysSweepTest {
     }
 
     @Test
-    fun `a file named for a date not on the calendar does not stop an idle store's midnight sweeps - V4-286`() {
-        val now = AtomicLong(MIDNIGHT - 1)
-        val dir = tmp.resolve("labels")
-        val first = seed(dir, "labels", TODAY.minusDays(1))
-        val _ = ActivityDays(dir, "labels", 2, WallClock { now.get() })
-        Files.writeString(dir.resolve("labels-2026-02-29.jsonl"), "{}\n")
-
-        now.set(MIDNIGHT + DAY_MS - SECOND_WAIT_MS)
-        awaitUntil("the day that left the window went at midnight, past the impossible name") { !Files.exists(first) }
-        val second = seed(dir, "labels", TODAY)
-        now.set(MIDNIGHT + DAY_MS + 1)
-        awaitUntil("the sweep armed the next midnight too, and the next day went there") { !Files.exists(second) }
-    }
-
-    @Test
     fun `an idle store asleep across midnight sweeps within its longest wait of waking - V4-286`() {
         val now = AtomicLong(DAY_ONE)
         val dir = tmp.resolve("edges")

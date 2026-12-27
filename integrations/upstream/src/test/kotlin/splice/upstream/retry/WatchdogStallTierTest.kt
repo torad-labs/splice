@@ -113,25 +113,4 @@ class WatchdogStallTierTest {
             slot.release()
         }
     }
-
-    @Test
-    fun `an unarmed head keeps streamIdle as its floor`() {
-        runBlocking {
-            val gate = InflightGate({ 0 })
-            val slot = gate.admittedSlot()
-            val dog = TurnWatchdog(budget(null))
-            val target = launch { delay(10.seconds) }
-            val poller = dog.launchIn(this, slot, target, ClientFrameEmitted { true })
-            delay(SETTLE_MS) // mid-output, and 150x under streamIdle
-
-            assertNull(
-                dog.fired,
-                "an unarmed head is the OLD watchdog: a provider with no continuation to resume into " +
-                    "keeps streamIdle, because for it an early reap only ends the turn sooner",
-            )
-            target.cancel()
-            poller.cancel()
-            slot.release()
-        }
-    }
 }

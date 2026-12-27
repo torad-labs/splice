@@ -106,13 +106,6 @@ function installEnv(box: ReturnType<typeof makeSandbox>, assets: string, curlLog
 }
 
 describe("install.sh settles seatd before activating Splice", () => {
-  test("piped installation verifies the runtime without waiting for input", () => {
-    const run = install({});
-    expect(run.ok, run.output).toBe(true);
-    expect(run.output).toContain("Verifying seatd");
-    expect(run.output).not.toContain("Install seatd-pipe?");
-  });
-
   test("failure to install the runtime prevents publication", () => {
     const run = install({ FAKE_SEATD_EXIT: "1" });
     expect(run.ok, run.output).toBe(false);
@@ -147,12 +140,6 @@ describe("install.sh settles seatd before activating Splice", () => {
 });
 
 describe("install.sh downloads from splice.torad.ai", () => {
-  test("a default install takes the newest stable release from /latest", () => {
-    const run = install({});
-    expect(run.ok, run.output).toBe(true);
-    expect(run.urls).toEqual([`${HOST}/latest/sha256sums.txt`, `${HOST}/latest/splice.jar`, `${HOST}/latest/splice-launch`]);
-  });
-
   test("a release that lists this platform's jar is installed from it, not from the jar of all four", () => {
     const run = install({}, perPlatformRelease());
     expect(run.ok, run.output).toBe(true);

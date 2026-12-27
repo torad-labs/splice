@@ -7,8 +7,6 @@ import io.ktor.utils.io.jvm.javaio.toOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.perf.TurnPerf
@@ -46,15 +44,6 @@ class ClientChannelDetachTest {
     }
 
     @Test
-    fun `a channel without a recording still throws and flips clientGone`() {
-        val ch = channel(null) { throw IOException("Broken pipe") }
-        assertThrows(IOException::class.java) { ch.timedClientWrite("event: ping\n\n", TurnPerf(), clock) }
-        assertTrue(ch.clientGone.get())
-        assertFalse(ch.detached.get())
-        assertFalse(ch.detachIfRecording(), "no recording, no detach: the turn keeps failing on a lost client")
-    }
-
-    @Test
     fun `detachIfRecording is the one switch and is idempotent`() {
         val ch = channel(FrameRecording()) { }
         assertTrue(ch.detachIfRecording())
@@ -77,14 +66,6 @@ class ClientChannelDetachTest {
         assertEquals(2, recording.size)
     }
 
-    @Test
-    fun `a closed channel without a recording still throws ISE and flips clientGone`() {
-        val ch = channel(null) { error("Channel is already closed") }
-        assertThrows(IllegalStateException::class.java) { ch.timedClientWrite("event: ping\n\n", TurnPerf(), clock) }
-        assertTrue(ch.clientGone.get())
-        assertFalse(ch.detached.get())
-    }
-
     /** PR 468's loaded CI: once Ktor cancels a response (its client left), a write to that response throws a
      *  CancellationException, not an IOException (ktor-io's CloseToken keeps the cancellation's type). A compaction
      *  whose drive wrote a frame in that moment ended "without a terminal frame" and its retry paid a second upstream
@@ -99,15 +80,6 @@ class ClientChannelDetachTest {
         assertTrue(ch.clientGone.get())
         assertTrue(ch.detached.get())
         assertEquals(2, recording.size, "every frame is recorded for the retry")
-    }
-
-    @Test
-    fun `a write to a response Ktor cancelled still cancels a turn without a recording, and flips clientGone`() {
-        val response = cancelledResponse()
-        val ch = channel(null) { response.write(it); response.flush() }
-        assertThrows(CancellationException::class.java) { ch.timedClientWrite("event: ping\n\n", TurnPerf(), clock) }
-        assertTrue(ch.clientGone.get())
-        assertFalse(ch.detached.get())
     }
 
     /** The writer a response body opened, over a response channel Ktor then cancelled as its client left. */

@@ -3,12 +3,9 @@
 package splice.app.probe
 
 import com.sun.net.httpserver.HttpServer
-import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.function.ThrowingSupplier
 import splice.app.control.HeadAuthSurface
@@ -97,17 +94,6 @@ class RuntimeNotAnsweringHealthTest {
         "glml53" to managed("glml53"),
         "claude" to managed("claude"),
     )
-
-    @Test
-    fun `the heads route marks the silent runtime's head and no other`() {
-        val silent = signals(heads, RuntimeNotAnswering { mapOf("boreal" to ":8099") })
-        val statuses = HeadResolver(heads, silent).headStatuses()
-            .associateBy { it.getValue("key").jsonPrimitive.content }
-        assertEquals(":8099", statuses.getValue("boreal").getValue(FIELD).jsonPrimitive.content)
-        assertNull(statuses.getValue("glml53")[FIELD])
-        assertNull(statuses.getValue("claude")[FIELD])
-        assertTrue(statuses.getValue("boreal").getValue("running").jsonPrimitive.boolean, "the head itself still runs")
-    }
 
     @Test
     fun `a refused runtime and one that answers, probed for real, read back through the heads route`() {

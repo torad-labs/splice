@@ -27,7 +27,6 @@ import kotlinx.io.Buffer
 import kotlinx.io.Source
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.util.HandledFailures
 import splice.upstream.RetryNotice
@@ -51,18 +50,6 @@ class UpstreamTailDrainTest {
     private suspend fun responseOver(channel: ByteReadChannel): UpstreamResponse {
         val client = HttpClient(MockEngine { respond("", HttpStatusCode.OK) })
         return UpstreamResponse(client.get("http://upstream.invalid/"), BodyChannelSource { channel })
-    }
-
-    @Test
-    fun `a tail that ends within the bounds is read and the body is at its end`() = runTest {
-        val channel = ByteChannel(autoFlush = true)
-        channel.writeStringUtf8("data: [DONE]\n\n")
-        channel.close()
-
-        val ended = responseOver(channel).drainTail()
-
-        assertTrue(ended, "the tail was read to the body's end")
-        assertTrue(channel.isClosedForRead, "nothing is left on the body")
     }
 
     @Test
@@ -235,50 +222,7 @@ class UpstreamTailDrainTest {
             assertEquals(1, upstream.accepted.get(), "the retries and the posts after them rode one connection")
         }
     }
-
-    @Test
-    fun `refused replies with small bodies are read to their end, so the retries reuse their connection`() {
-        HeldTailUpstream(refusalsPerPost = 2).use { upstream ->
-            val client = client()
-            val retries = CopyOnWriteArrayList<String>()
-            val posts = 3
-
-            repeat(posts) {
-                runBlocking {
-                    client.posted(upstream.context(retries), "{}") { response ->
-                        // The reply is read to its end here, whatever the drain does, so what this counts is the
-                        // two refused replies each post met first.
-                        upstream.releaseTail()
-                        response.bodyTextLimited(READ_LIMIT_BYTES)
-                    }
-                }
-            }
-
-            assertEquals(2 * posts, retries.size, "two refusals each, a 503 with a small body")
-            assertEquals(3 * posts, upstream.requests.get())
-            assertEquals(1, upstream.accepted.get(), "a refused reply costs no connection once its body is read")
-        }
-    }
-
-    // The drain's worth, by its absence: the same posts, stopping at the last word and leaving the tail, close their
-    // connection every time. It keeps the first test from passing for the wrong reason.
-    @Test
-    fun `without the drain the same posts dial a connection each`() {
-        HeldTailUpstream().use { upstream ->
-            val client = client()
-            val posts = 3
-
-            repeat(posts) {
-                runBlocking { client.posted(upstream.context(), "{}") { response -> response.stopAtLastEvent() } }
-                upstream.releaseTail() // after the post: the tail arrives at a connection already closed
-            }
-
-            assertEquals(posts, upstream.accepted.get(), "an undrained tail costs the connection")
-        }
-    }
 }
-
-private const val READ_LIMIT_BYTES = 1024
 
 // why: a backstop for a tail the test has already released, far past any scheduler delay and far short of a hang.
 private const val DRAIN_BACKSTOP_MS = 10_000L

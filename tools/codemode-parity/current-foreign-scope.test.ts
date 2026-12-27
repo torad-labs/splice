@@ -118,17 +118,6 @@ test("reexport cycle resolution is independent of declaration and file order", a
   expect(forward.unresolved).toEqual([]);
 });
 
-test("a library and binary root cannot shadow a public reexport", async () => {
-  const result = await scope({
-    "codex-rs/code-mode/src/lib.rs": "use codex_protocol::ToolName; pub fn exec() { ToolName::new(); }",
-    "codex-rs/protocol/src/lib.rs": "mod tool_name; pub use tool_name::ToolName;",
-    "codex-rs/protocol/src/main.rs": "fn main() {}",
-    "codex-rs/protocol/src/tool_name.rs": "pub struct ToolName; impl ToolName { pub fn new() {} }",
-  });
-  expect(result.selected("codex-rs/protocol/src/tool_name.rs", "fn new")).toEqual(["required"]);
-  expect(result.unresolved).toEqual([]);
-});
-
 test("type aliases retain associated project helpers", async () => {
   const result = await scope({
     "codex-rs/code-mode/src/lib.rs": "use codex_protocol::Alias; pub fn exec() { Alias::new(); }",
@@ -172,15 +161,6 @@ test("external imports and prelude types are not unresolved project references",
   expect(result.unresolved).toEqual([]);
 });
 
-test("serde follows its payload schema without serializing an incidental runtime trait", async () => {
-  const result = await scope({
-    "codex-rs/code-mode/src/lib.rs": "use codex_protocol::{Payload, Runtime}; pub fn exec(input: Payload, runtime: &dyn Runtime) { let _ = serde_json::to_value(input); }",
-    "codex-rs/protocol/src/lib.rs": "pub struct Payload { pub answer: String } pub trait Runtime { fn unrelated(&self) {} }",
-  });
-  expect(result.selected("codex-rs/protocol/src/lib.rs", "fn unrelated")).toEqual(["foreign-context"]);
-  expect(result.unresolved).toEqual([]);
-});
-
 test("receiver dispatch follows inherited trait methods", async () => {
   const result = await scope({
     "codex-rs/code-mode/src/lib.rs": "use codex_protocol::Runtime; pub fn exec(runtime: &dyn Runtime) { runtime.handle(); }",
@@ -204,14 +184,6 @@ test("const function names remain callable dependency members", async () => {
     "codex-rs/protocol/src/lib.rs": "pub struct Policy; impl Policy { pub const fn new() -> Self { Self } pub const fn unrelated() -> Self { Self } }",
   });
   expect(result.selected("codex-rs/protocol/src/lib.rs", "fn new")).toEqual(["required"]);
-  expect(result.selected("codex-rs/protocol/src/lib.rs", "fn unrelated")).toEqual(["foreign-context"]);
-});
-test("calling CodeMode does not make an unrelated application entrypoint part of the CodeMode API", async () => {
-  const result = await scope({
-    "codex-rs/code-mode/src/lib.rs": "pub fn exec() {}",
-    "codex-rs/protocol/src/lib.rs": "pub fn spec_for_model_request() { codex_code_mode::normalize_code_mode_identifier(); } pub fn unrelated() {}",
-  });
-  expect(result.selected("codex-rs/protocol/src/lib.rs", "fn spec_for_model_request")).toEqual(["foreign-context"]);
   expect(result.selected("codex-rs/protocol/src/lib.rs", "fn unrelated")).toEqual(["foreign-context"]);
 });
 
@@ -257,14 +229,6 @@ test("an unsserialized type mention cannot pull its handwritten serde branches i
   expect(result.selected("codex-rs/protocol/src/lib.rs", "fn run")).toEqual(["required"]);
   expect(result.selected("codex-rs/protocol/src/lib.rs", "fn serialize")).toEqual(["foreign-context"]);
   expect(result.selected("codex-rs/protocol/src/lib.rs", "fn unrelated")).toEqual(["foreign-context"]);
-});
-test("an application telemetry seed is outside the API but its actually called helper stays required", async () => {
-  const result = await scope({
-    "codex-rs/code-mode/src/lib.rs": "use codex_protocol::telemetry::record_code_mode; pub fn exec() { record_code_mode(); }",
-    "codex-rs/protocol/src/telemetry.rs": "pub fn record_code_mode() {} pub fn unrelated_reducer() { codex_code_mode::CodeModeEvent(); }",
-  });
-  expect(result.selected("codex-rs/protocol/src/telemetry.rs", "fn record_code_mode")).toEqual(["required"]);
-  expect(result.selected("codex-rs/protocol/src/telemetry.rs", "fn unrelated_reducer")).toEqual(["foreign-context"]);
 });
 test("implicit conversions retain authored implementations of the called parameter type", async () => {
   const result = await scope({

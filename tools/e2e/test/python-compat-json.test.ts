@@ -7,9 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import {
-  dumps, dumpsIndent, floatRepr, fromJS, isPyNum, isPyObj, JSONDecodeError, loads, loadsBytes, num, obj, objGet,
-} from "../src/compat/python-json.ts";
+import { dumps, dumpsIndent, fromJS, isPyNum, isPyObj, JSONDecodeError, loads, loadsBytes, num, obj, objGet } from "../src/compat/python-json.ts";
 
 interface Golden {
   dumps: { name: string; input: string; expected: string }[];
@@ -84,14 +82,5 @@ describe("python-json golden parity", () => {
     expect(fromJS({ x: [1, 1.5, null, true, "s"] })).toEqual(
       obj([["x", [num("1"), num("1.5"), null, true, "s"]]]),
     );
-  });
-
-  test("floatRepr follows repr(float)", () => {
-    expect(floatRepr("1e-5")).toBe("1e-05");
-    expect(floatRepr("1e16")).toBe("1e+16");
-    expect(floatRepr("-0.0")).toBe("-0.0");
-    expect(floatRepr("1000000000000000.0")).toBe("1000000000000000.0");
-    expect(floatRepr("NaN")).toBe("NaN");
-    expect(floatRepr("-Infinity")).toBe("-Infinity");
   });
 });

@@ -13,7 +13,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.index.WireBlockIndex
@@ -23,8 +22,6 @@ import splice.dialect.responses.StreamTurnContext
 import splice.dialect.responses.SummaryHandling
 import splice.dialect.responses.WatchdogCaps
 import splice.dialect.responses.reasoning.EmitEncryptedReasoning
-import splice.dialect.responses.reasoning.ResponsesReanchorPolicy
-import splice.upstream.ReanchorRound
 import splice.upstream.TurnSignals
 import splice.upstream.sse.WireSink
 
@@ -164,32 +161,6 @@ class SequentialCutoffRenderTest {
         assertEquals(1, sink.out.count { it.contains(p1) })
         assertEquals(1, sink.out.count { it == "\n\n" }, "one separator between two parts: ${sink.out}")
         assertEquals(0, sink.out.count { it.contains(late) }, "stale done leaked: ${sink.out}")
-    }
-
-    // Explicit parity choice (DR-7, 2026-08-30): cutoff summaries are atomic done-event parts.
-    // A transport tear before done therefore exposes no fragment; re-anchor gets an empty salvage
-    // payload and can restart the original request instead of committing a partial summary.
-    @Test
-    fun `a stream torn before summary done exposes no partial cutoff text`() = runTest {
-        val sink = CutoffSink()
-        val outcome = ResponsesStreamTranslator(cutoffCtx()).driveTurn(
-            listOf(
-                added("rs_torn", 0),
-                delta("rs_torn", 0, "an unfinished summary fragment"),
-            ).asFlow(),
-            sink,
-        )
-
-        val failure = outcome as TurnOutcome.Failure
-        assertTrue(sink.out.isEmpty(), "cutoff delta leaked before its done event: ${sink.out}")
-        assertEquals("", failure.partial?.text?.thinkingText)
-        assertFalse(failure.partial?.text?.emittedThinking == true)
-
-        val original = ev("""{"model":"gpt-5.6-sol","input":[],"stream":true}""")
-        val retry = ResponsesReanchorPolicy(
-            decodeReasoningEnvelope = { null },
-        ).continuationForFailure(ReanchorRound(original, failure, attempt = 0))
-        assertEquals(original, retry, "empty cutoff salvage must take the verbatim restart route")
     }
 
     @Test

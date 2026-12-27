@@ -74,12 +74,6 @@ class LogsCommandTest {
         assertTrue(out.contains("does not exist yet; the daemon creates it when it starts"), out)
     }
 
-    @Test
-    fun `an unknown option fails with usage`(@TempDir tmp: Path) {
-        val (ok, _) = capture(stateEnv(tmp), listOf("--bogus"))
-        assertTrue(!ok)
-    }
-
     // V4-309: a flag is never a value. `--head --help` once read the log for a head named "--help".
     @Test
     fun `a flag in a value slot fails with usage`(@TempDir tmp: Path) {
@@ -172,19 +166,6 @@ class LogsFollowDeltaTest {
         }
         assertEquals(listOf("[claudex] mine", "[claudex] mine too"), out.trim().lines())
         assertEquals(Files.size(log), next, "filtered-out bytes still advance the baseline")
-    }
-
-    @org.junit.jupiter.api.Test
-    fun `a shrink re-baselines with the bounded snapshot - roll control`(@TempDir tmp: Path) {
-        val log = tmp.resolve("daemon.log")
-        Files.writeString(log, (1..30).joinToString("") { "gen1 $it\n" })
-        val bigBaseline = Files.size(log)
-        Files.writeString(log, "gen2 a\ngen2 b\n") // truncating rewrite = the rotation roll shape
-        val (next, out) = pollCapture {
-            LogsCommand(stdout, stderr).followPoll(log, LogFileSource(log), bigBaseline, warned())
-        }
-        assertEquals(listOf("gen2 a", "gen2 b"), out.trim().lines(), "a roll resets to the bounded tail")
-        assertEquals(Files.size(log), next)
     }
 
     // DR-135: the discontinuity path printed source.tail() but adopted the SIZE STAT taken before

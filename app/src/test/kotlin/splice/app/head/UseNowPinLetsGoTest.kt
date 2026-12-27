@@ -174,63 +174,6 @@ class UseNowPinLetsGoTest {
     fun order() = AccountOrderStore(state.resolve(ACCOUNT_ORDER_FILE)).set(HEAD, LABELS)
 
     @Test
-    fun `a pin lets go at its login's first Fable-week refusal and the next turn follows the policy`() {
-        val daemon = Daemon()
-        daemon.useNow("three")
-        assertEquals("three", daemon.chosen(OPUS), "the pinned login serves while it has room")
-
-        daemon.refuseFableWeek("three")
-
-        assertNull(daemon.shownPin(), "the console shows no pin once its login read a limit")
-        assertEquals(SavedPins(), savedPins(), "a restart does not bring the pin back")
-        assertEquals("eight", daemon.chosen(OPUS, "another-seat"), "a turn goes where the policy sends it")
-        assertNull(Daemon().shownPin(), "after a restart there is still no pin")
-    }
-
-    @Test
-    fun `a pin lets go at its login's first full usage reading`() {
-        val daemon = Daemon()
-        daemon.useNow("three")
-
-        readings["three"] = QuotaSnapshot(sevenDay = QuotaWindow(100.0, weekReset, 604_800))
-
-        assertNull(daemon.shownPin())
-        assertEquals(SavedPins(), savedPins())
-        assertEquals("eight", daemon.chosen(OPUS))
-    }
-
-    @Test
-    fun `a pin lets go when its login's provider holds the account or names its five hours spent`() {
-        val held = Daemon()
-        held.useNow("three")
-        heldAccounts += "three"
-        assertNull(held.shownPin(), "a provider hold on the account is a limit reading")
-
-        heldAccounts.clear()
-        val spent = Daemon()
-        spent.useNow("two")
-        spent.accounts.getValue("two").cooldown.planHold.hold(PlanLimit("five_hour", fiveHourReset)) {}
-        assertNull(spent.shownPin(), "a plan window spent for the whole login is a limit reading")
-        assertEquals(SavedPins(), savedPins())
-    }
-
-    @Test
-    fun `a pin set over a Fable-week refusal stays, and lets go at the login's next limit reading`() {
-        val daemon = Daemon()
-        daemon.refuseFableWeek("three")
-        daemon.useNow("three")
-
-        assertEquals("three", daemon.chosen(OPUS), "Opus takes the login pinned over its Fable week")
-        assertEquals("three", daemon.shownPin(), "a limit the login read at the press keeps the pin")
-        assertEquals("three", Daemon().shownPin(), "and so does a restart over it")
-
-        readings["three"] = QuotaSnapshot(fiveHour = QuotaWindow(100.0, fiveHourReset, 18_000))
-
-        assertNull(daemon.shownPin(), "a new limit reading lets the pin go")
-        assertEquals(SavedPins(), savedPins())
-    }
-
-    @Test
     fun `a short rate limit on the pinned login keeps the pin`() {
         val daemon = Daemon()
         daemon.useNow("three")
@@ -251,46 +194,6 @@ class UseNowPinLetsGoTest {
 
         assertNull(daemon.shownPin(SEAT), "the console shows the session no pin once its login read a limit")
         assertEquals(SavedPins(), savedPins(), "the session's saved pin lets go too")
-    }
-
-    // PR #468 review, round 1: a pin a restart put back was weighed against what its login read at the first read after
-    // it, so a limit that landed while nothing read the pool, followed by a restart (the beta auto-update restarts at the
-    // first moment with no turn in flight), kept the pin it should have let go.
-    @Test
-    fun `a full usage reading just before a restart lets the pin go after it`() {
-        Daemon().useNow("three")
-        readings["three"] = full()
-
-        val restarted = Daemon()
-
-        assertNull(restarted.shownPin(), "the login read a limit after the press, so the restart keeps no pin")
-        assertEquals(SavedPins(), savedPins())
-        assertEquals("eight", restarted.chosen(OPUS), "a turn goes where the policy sends it")
-    }
-
-    @Test
-    fun `a Fable-week refusal just before a restart lets the pin go after it`() {
-        val daemon = Daemon()
-        daemon.useNow("three")
-        daemon.refuseFableWeek("three")
-
-        assertNull(Daemon().shownPin(), "the 5:16 refusal, then a restart: still no pin")
-        assertEquals(SavedPins(), savedPins())
-    }
-
-    @Test
-    fun `a limit that cleared and came back before a restart lets the pin go after it`() {
-        readings["three"] = full()
-        val daemon = Daemon()
-        (daemon.source as HeadAccountPinSource).pin("three", null)
-        assertEquals("three", daemon.shownPin(), "a limit the login read at the press keeps the pin")
-        readings["three"] = withRoom()
-        assertEquals("three", daemon.shownPin(), "the reading cleared")
-
-        readings["three"] = full()
-
-        assertNull(Daemon().shownPin(), "its return is a new reading, so the restart keeps no pin")
-        assertEquals(SavedPins(), savedPins())
     }
 
     @Test

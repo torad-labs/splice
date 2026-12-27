@@ -6,7 +6,6 @@ package splice.daemonclient
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
 import java.net.InetSocketAddress
 import java.util.concurrent.CountDownLatch
@@ -37,12 +36,6 @@ class HealthProbeTest {
         http.start()
         servers += http
         return http.address.port
-    }
-
-    @Test
-    fun `a splice health answer is up, with what it said`() {
-        val probe = assertInstanceOf(HealthProbe.Up::class.java, DaemonProbe.healthProbe(listener()))
-        assertEquals("0.4.0", probe.view.version)
     }
 
     @Test

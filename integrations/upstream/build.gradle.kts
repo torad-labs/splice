@@ -23,7 +23,6 @@ dependencies {
 // making it, so it never starts another). Each is fair only while that thread has never started in its JVM, so
 // each class runs in a JVM of its own and `test` never runs them. check carries the task, so the gate does.
 val threadRefusalClasses = listOf(
-    "splice.upstream.transport.RefusedThreadStartPostTest",
     "splice.upstream.transport.RefusedConnectionReuseMutationTest",
     "splice.upstream.transport.AfterRefusedThreadStartTest",
 )

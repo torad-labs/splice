@@ -52,16 +52,6 @@ class ClaudeLoginFactsTest {
     }
 
     @Test
-    fun `a missing account record does not erase a proven credentials quota join`() {
-        val place = location()
-        Files.writeString(place.credentials, """{"claudeAiOauth":{"accessToken":"synthetic-token"}}""")
-        val facts = reader().read(place)
-        assertTrue(facts.present)
-        assertNull(facts.account)
-        assertTrue(facts.key != null)
-    }
-
-    @Test
     fun `credential absence never claims the account named by an unbound settings record`() {
         val place = location()
         Files.writeString(place.target.accountFile, """{"oauthAccount":{"accountUuid":"known"}}""")

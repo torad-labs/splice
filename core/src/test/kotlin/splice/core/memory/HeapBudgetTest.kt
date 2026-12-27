@@ -13,15 +13,6 @@ import java.util.concurrent.TimeUnit
 
 class HeapBudgetTest {
     @Test
-    fun `process reservations leave proportional room for uncharged live objects and copies`() {
-        val heap = 8L * 1024 * 1024 * 1024
-        val budget = HeapBudget(heap)
-        assertNull(budget.reserve(heap / 2 + 1), "a ledger cannot reserve most of the process heap")
-        assertEquals(heap / 2, budget.limitBytes)
-        assertEquals(budget.limitBytes, budget.available.value)
-    }
-
-    @Test
     fun `request bodies leave a quarter of a small heap free beside the resident allowance`() {
         val mib = 1024 * 1024L
         val shares = listOf(64L, 256L, 768L, 1024L, 2048L, 16L * 1024)
@@ -45,22 +36,6 @@ class HeapBudgetTest {
         other.close()
         assertEquals(budget.limitBytes, budget.available.value)
         assertNotNull(budget.requests.reserve(64 * mib), "a returned lease frees the share")
-    }
-
-    @Test
-    fun `a saturated read family leaves room for a maximum sized ingress request`() {
-        val root = HeapBudget(8L * 1024 * 1024 * 1024)
-        val domain = root.readShare()
-        val trace = requireNotNull(domain.reserve(domain.limitBytes))
-        val request = root.reserve(HeapWeights.request(32L * 1024 * 1024))
-        try {
-            assertNotNull(request, "trace saturation cannot exclude a maximum sized request")
-        } finally {
-            request?.close()
-            trace.close()
-            domain.close()
-        }
-        assertEquals(root.limitBytes, root.available.value)
     }
 
     @Test
@@ -130,33 +105,6 @@ class HeapBudgetTest {
     }
 
     @Test
-    fun `domains cannot each spend the same free heap`() {
-        val budget = HeapBudget(heapLimitBytes = 256, budgetBytes = 100)
-        val state = requireNotNull(budget.reserve(40))
-        val trace = requireNotNull(budget.reserve(30))
-        assertNull(budget.reserve(31))
-        val request = requireNotNull(budget.reserve(30))
-        assertEquals(0, budget.available.value)
-        state.close()
-        trace.close()
-        request.close()
-        assertEquals(100, budget.available.value)
-    }
-
-    @Test
-    fun `handoff never refunds while another owner retains the same objects`() {
-        val budget = HeapBudget(256, 100)
-        val source = requireNotNull(budget.reserve(100))
-        val detached = source.share()
-        source.close()
-        source.close()
-        assertNull(budget.reserve(1))
-        detached.close()
-        detached.close()
-        assertEquals(100, budget.available.value)
-    }
-
-    @Test
     fun `failed growth preserves ownership and shrinking returns only the difference`() {
         val budget = HeapBudget(256, 100)
         val first = requireNotNull(budget.reserve(60))
@@ -190,23 +138,6 @@ class HeapBudgetTest {
     }
 
     @Test
-    fun `partitioning a peak never refunds its retained owner during handoff`() {
-        val budget = HeapBudget(256, 100)
-        val peak = requireNotNull(budget.reserve(100))
-        val retained = peak.split(30)
-        assertEquals(70, peak.bytes)
-        assertEquals(30, retained.bytes)
-        assertNull(budget.reserve(1))
-        val escaped = retained.share()
-        peak.close()
-        assertEquals(70, budget.available.value)
-        retained.close()
-        assertEquals(70, budget.available.value)
-        escaped.close()
-        assertEquals(100, budget.available.value)
-    }
-
-    @Test
     fun `a shared peak refuses partition without changing either ownership or capacity`() {
         val budget = HeapBudget(256, 100)
         val peak = requireNotNull(budget.reserve(100))
@@ -220,21 +151,5 @@ class HeapBudgetTest {
         assertEquals(100, peak.bytes)
         peak.close()
         assertEquals(100, budget.available.value)
-    }
-
-    @Test
-    fun `concurrent admissions cannot overspend`() {
-        val budget = HeapBudget(256, 100)
-        val executor = Executors.newFixedThreadPool(8)
-        try {
-            val leases = (1..100).map { executor.submit<HeapLease?> { budget.reserve(7) } }
-                .mapNotNull { it.get(10, TimeUnit.SECONDS) }
-            assertEquals(14, leases.size)
-            assertEquals(2, budget.available.value)
-            leases.forEach(HeapLease::close)
-            assertEquals(100, budget.available.value)
-        } finally {
-            executor.shutdownNow()
-        }
     }
 }

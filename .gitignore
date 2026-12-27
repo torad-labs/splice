@@ -18,6 +18,10 @@ __pycache__/
 .kotlin/
 build/
 
+# Cargo build output can be a directory or a worker's symlink to a shared build cache.
+/tools/codemode-parity/current-api-reference/target
+/tools/codemode-parity/current-client/target
+
 # agent worktrees (scratch repo copies)
 .claude/worktrees/
 # per-tool agent configs and media workspaces that live beside the repo, never in it

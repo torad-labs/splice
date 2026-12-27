@@ -120,6 +120,84 @@ class DoorAgyConcurrencyTest {
         }
 
     @Test
+    fun `split callbacks release the reader and attach a correction once despite repeated results`() = runBlocking {
+        TestGate().use { gate ->
+            val script = DoorTestFixtures.writeScript(tempDir, DoorTestFixtures.lateParallelScript(gate.port, tempDir))
+            val tools = DoorTestFixtures.lookupPriceTools()
+            val model = "gem-4-neon"
+            val start = DoorTestFixtures.toolRequest(tools, "prices")
+            AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
+                val first = RecordingSink()
+                val together = object : DoorAgySink by first {
+                    override suspend fun onToolUse(id: String, name: String, inputJson: String) {
+                        first.onToolUse(id, name, inputJson)
+                        gate.release()
+                        withTimeout(WAIT_MS) { gate.reached("call2-sent").await() }
+                    }
+                }
+                engine.serve(start, model, together)
+                assertEquals(2, first.tools.size)
+                val (a, b) = first.tools
+                val one = DoorTestFixtures.toolFollowUp(tools, "prices", first.tools, listOf("first"))
+                val partial = RecordingSink()
+                withTimeout(WAIT_MS) { engine.serve(one, model, partial) }
+                assertTrue(b.first in partial.text.single())
+                assertTrue(partial.tools.isEmpty())
+                val two = DoorTestFixtures.toolFollowUp(
+                    tools,
+                    "prices",
+                    listOf(b, b, a),
+                    listOf("second", "duplicate", "old"),
+                    correction = "switch currency",
+                )
+                val answer = withTimeout(WAIT_MS) { engine.serve(two, model, RecordingSink()) }
+                assertEquals(DoorAgyTurnResult.Completed(false, false, 20, 12), answer)
+                val content = Files.readString(tempDir.resolve("res2.json"))
+                val items = Json.parseToJsonElement(content).jsonObject.getValue("result").jsonObject
+                    .getValue("content").jsonArray.map { it.jsonObject }
+                val texts = items.mapNotNull { it["text"]?.jsonPrimitive?.content }
+                assertEquals("second", texts.first())
+                assertEquals(listOf("switch currency"), texts.drop(2))
+                assertEquals("SU1BR0U=", items.last().getValue("data").jsonPrimitive.content)
+            }
+        }
+    }
+
+    @Test
+    fun `an expired client call releases its pause and preserves uncertain work on the next user turn`() = runBlocking {
+        val model = "gem-4-neon"
+        val tools = DoorTestFixtures.lookupPriceTools()
+        val request = DoorTestFixtures.toolRequest(tools, "prices")
+        val journal = DoorToolJournal(tempDir)
+        journal.open(DoorAgyRequestParser.parse(request, model))
+        val abandoned = CompletableDeferred<PromptMailbox>()
+        DoorToolBridge(waitMs = 1000, abandoned = { abandoned.complete(it) }).use { bridge ->
+            bridge.setTools(listOf(AnthropicToolDef("lookup_price", "Lookup ticker", JsonObject(emptyMap()))))
+            val mailbox = requireNotNull(bridge.openPrompt())
+            val client = HttpClient.newHttpClient()
+            val call = async(Dispatchers.IO) { postToolCall(client, bridge, "lookup_price", "NVDA") }
+            val asked = withTimeout(WAIT_MS) { mailbox.calls.receive() }
+            journal.begin(asked)
+            assertTrue(bridge.offerToDesktop(mailbox, asked.id))
+            val steer = DoorTestFixtures.followUpWithTool(tools, "prices", "running", "also report in euros")
+            journal.queue(DoorAgyRequestParser.parse(steer, model))
+            val outcome = withTimeout(WAIT_MS) { call.await() }
+            assertTrue("timed out waiting for client tool result" in outcome)
+            assertTrue(withTimeout(WAIT_MS) { abandoned.await() } === mailbox)
+            assertTrue(bridge.outstanding(mailbox).isEmpty())
+            val next = DoorTestFixtures.followUpWithTool(tools, "prices", "running", "continue")
+            val ask = DoorAgyRequestParser.parse(next, model)
+            val replacement = DoorToolJournal(tempDir)
+            replacement.open(ask)
+            assertTrue("also report in euros" in replacement.replay(ask).latestUserContent.toString())
+            assertTrue(asked.id in replacement.uncertainty().orEmpty())
+            assertTrue(replacement.begin(asked.copy(id = "retry"))?.isError == true)
+            replacement.finish(listOf(textResult(asked.id, "late result")))
+            assertEquals(listOf(DoorToolRpc.text("late result")), replacement.begin(asked)?.content)
+        }
+    }
+
+    @Test
     fun `close racing in-flight prompt turn fails cleanly and terminates child process`() = runBlocking {
         val gate = TestGate()
         val pidFile = tempDir.resolve("close-prompt.pid")
@@ -362,7 +440,7 @@ class DoorAgyConcurrencyTest {
                 """{"type":"tool_result","tool_use_id":"second","content":"$142.50"},""" +
                 """{"type":"text","text":"check AMD too"}]}]}""",
         ).jsonObject
-        val (first, second) = DoorAgyRequestParser.parse(request, "gem-4-neon").trailingToolResults
+        val (first, second) = DoorAgyRequestParser.parse(request, "gem-4-neon").pendingResults(setOf("first", "second"))
         assertEquals(listOf(DoorToolRpc.text("one")), first.content)
         DoorToolBridge().use { bridge ->
             bridge.setTools(listOf(AnthropicToolDef("lookup_price", "Lookup ticker", JsonObject(emptyMap()))))
@@ -561,6 +639,7 @@ private object DoorTestFixtures {
         firstUser: String,
         calls: List<Triple<String, String, String>>,
         results: List<String>,
+        correction: String? = null,
     ): JsonObject = buildJsonObject {
         put("model", "gem-4-neon")
         put("tools", tools)
@@ -593,6 +672,19 @@ private object DoorTestFixtures {
                                     put("type", "tool_result")
                                     put("tool_use_id", call.first)
                                     put("content", result)
+                                },
+                            )
+                        }
+                        if (correction != null) {
+                            add(DoorToolRpc.text(correction))
+                            add(
+                                buildJsonObject {
+                                    put("type", "image")
+                                    putJsonObject("source") {
+                                        put("type", "base64")
+                                        put("media_type", "image/jpeg")
+                                        put("data", "SU1BR0U=")
+                                    }
                                 },
                             )
                         }

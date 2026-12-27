@@ -47,6 +47,10 @@ internal class PromptDriver(
     suspend fun drive(): DoorAgyTurnResult {
         var pausedForTools = false
         try {
+            tools.journal.uncertainty()?.let { notice ->
+                said.append(notice)
+                sink.onText(notice)
+            }
             val outcome = stepLoop()
             pausedForTools = outcome is DoorAgyTurnResult.Completed && outcome.hasToolUse
             return outcome
@@ -98,8 +102,9 @@ internal class PromptDriver(
         }
         val handler = sink.localTools[call.name]
         if (handler == null) {
-            sink.onToolUse(call.id, call.name, JsonWire.string(call.input))
-            return true
+            val offered = bridge.offerToDesktop(mailbox, call.id)
+            if (offered) sink.onToolUse(call.id, call.name, JsonWire.string(call.input))
+            return offered
         }
         localAnswer(handler, call)?.let { deliverLocal(call, it) }
         return false
@@ -198,15 +203,16 @@ internal class PromptDriver(
         if (incoming.id != promptId) return null
         val result = DoorPromptReply.read(incoming.message, counts.input, counts.output)
         if (result is DoorAgyTurnResult.Completed && tools.pages.unread()) {
-            if (tools.pages.direct) return continueParts(result)
+            if (tools.pages.direct) return continueParts()
             if (goOn("Read the remaining message pages before answering.")) return null
             return DoorAgyTurnResult.Failed("Gemini did not finish reading the message")
         }
         return if (DoorPromptReply.isBroken(result) && goOn()) null else result
     }
 
-    private fun continueParts(result: DoorAgyTurnResult.Completed): DoorAgyTurnResult? {
-        if (result.incomplete) return result
+    /** max_tokens on an intermediate acknowledgment still means agy accepted that part. Only the
+     * final answer can be truncated to the caller. Send every remaining part, including its images. */
+    private fun continueParts(): DoorAgyTurnResult? {
         val next = agy.prompt(tools.pages.nextPart()) ?: return DoorAgyTurnResult.Failed(PROMPT_REJECTED_MSG)
         promptId = next
         if (state.publishPrompt(ActivePrompt(next, mailbox))) return null

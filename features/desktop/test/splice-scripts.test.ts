@@ -1,6 +1,9 @@
 // The mod that runs GPT's scripts inside a Claude Code session, driven by a stand-in for Claude Code and for Splice.
 import { expect, setSystemTime, test } from "bun:test";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Register } from "claude-code";
 import { register } from "../src/main/resources/splice-scripts/register.ts";
 
@@ -171,4 +174,75 @@ test("a script whose Splice stays away for a minute says so", async () => {
   expect(await session.script(1)).toStartWith("Script failed\nSplice could not be reached for a minute.");
   expect(session.sleptMs).toBeGreaterThanOrEqual(60_000);
   expect(session.sleptMs).toBeLessThan(63_000);
+});
+
+test("lost result, lost acknowledgement and rejected fallback each leave one edit on disk", async () => {
+  for (const loss of ["result", "acknowledgement", "fallback"]) {
+    const dir = mkdtempSync(join(tmpdir(), "splice-delivery-"));
+    const file = join(dir, "notes.txt");
+    const call = { id: "edit-1", name: "Edit", input: { file_path: file } };
+    let offered = false;
+    let repeated = false;
+    let accepted: string | undefined;
+    let recipient: string | undefined;
+    // The poll still works throughout the outage. Only a missing id can cause a step to be repeated.
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const { results, have, delivery } = await request.json() as {
+          results?: { text: string; is_error?: boolean }[]; have?: string[]; delivery?: string;
+        };
+        const result = results?.[0];
+        if (result) {
+          if (loss === "acknowledgement") {
+            accepted ??= result.text;
+            return new Response(null, { status: 503 });
+          }
+          if (loss === "fallback" && !result.is_error) return new Response(null, { status: 413 });
+          if (!repeated) return new Response(null, { status: loss === "result" ? 503 : 422 });
+          accepted = result.text;
+          return Response.json({});
+        }
+        if (accepted !== undefined) return Response.json({ done: accepted });
+        if (have?.includes(call.id)) return Response.json({});
+        if (offered) repeated = true;
+        offered = true;
+        recipient ??= delivery;
+        if (!recipient || recipient !== delivery) return Response.json({ done: "lost delivery identity" });
+        return Response.json({ calls: [call] });
+      },
+    });
+    try {
+      let script: Hook | undefined;
+      register(((event: string, matcher: { tool: string }, hook: Hook) => {
+        if (event === "tool.run" && matcher.tool === SCRIPT) script ??= hook;
+      }) as unknown as On);
+      if (!script) throw new Error("missing script hook");
+      const engine = {
+        fs: { read: async () => "authorization: Bearer test" },
+        ui: { invalidate: () => undefined },
+        clock: { sleep: async () => undefined },
+        agent: {
+          call: async ({ input }: Call) => {
+            appendFileSync(String(input.file_path), "edited\n");
+            return { text: "saved" };
+          },
+        },
+        http: {
+          fetch: async (_url: string, init: RequestInit) => {
+            const response = await fetch(server.url, init);
+            return { ok: response.ok, status: response.status, text: await response.text() };
+          },
+        },
+      };
+      const done = await script(engine, { run: runId(1), tool_use_id: "row-1" }, { signal: new AbortController().signal });
+      if (loss === "fallback") expect(done.result).toContain("HTTP 413");
+      else expect(done.result).toBe("saved");
+      expect(readFileSync(file, "utf8")).toBe("edited\n");
+    } finally {
+      server.stop(true);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
 });

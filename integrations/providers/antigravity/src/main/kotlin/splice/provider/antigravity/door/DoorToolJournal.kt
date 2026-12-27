@@ -1,6 +1,5 @@
 package splice.provider.antigravity.door
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -14,34 +13,61 @@ import java.nio.file.Path
 
 /** Private write-ahead receipts scoped to a single user request, tool surface and transcript.
  * A retry may have new tool ids, so match the nth call with these arguments, never a name alone. */
-internal class DoorToolJournal(private val root: Path?) {
+internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRecovery = DoorReceiptRecovery(root)) {
     private val digests = DoorDigests()
     private val positions = mutableMapOf<String, Int>()
     private val started = mutableMapOf<String, String>()
     private val supplied = mutableSetOf<String>()
     private var path: Path? = null
-    private var records = linkedMapOf<String, JsonObject>()
+    private val records = linkedMapOf<String, JsonObject>()
+    private var current: ReceiptKey? = null
+    private var published = false
 
     fun open(ask: DoorAgyAsk) {
-        val directory = root?.resolve("receipts")
-        val key = digests.of(listOf(ask.conversationKey, ask.turnRoot) + ask.tools.map { it.toString() })
-        path = directory?.resolve("$key.json")
+        val key = recovery.key(ask)
+        current = key
+        published = false
+        path = recovery.file(key)
         positions.clear()
         started.clear()
         supplied.clear()
         records.clear()
-        val file = path ?: return
-        if (Files.exists(file)) {
-            val data = checkNotNull(JsonScalars.objectOrNull(Json, Files.readString(file)))
-            for ((id, entry) in data) records[id] = entry as JsonObject
+        val file = path
+        if (file != null && Files.exists(file)) {
+            published = true
+            for ((id, entry) in recovery.read(file)) records[id] = entry as JsonObject
+        } else {
+            records.putAll(recovery.restore(key))
+            if (records.isNotEmpty()) save()
+        }
+        // Cold replay already includes earlier user text present in the supplied transcript.
+        for ((id, record) in records) {
+            val size = JsonScalars.int(record, "length") ?: continue
+            if (id == "steer-" + digests.of(key.prefix.take(size))) supplied += id
         }
     }
 
     private fun save() {
-        val file = path ?: return
-        check(SecureFile.ownerOnlyDirectory(file.parent) == null) { "Cannot protect agy receipts" }
-        // CREDENTIAL-WRITE-EXEMPT[2026-12-26]: conversation-local tool results, private like resume records.
-        SecureFile.writeAtomic0600(file, JsonWire.string(JsonObject(records)))
+        val file = path
+        if (file != null) {
+            check(SecureFile.ownerOnlyDirectory(file.parent) == null) { "Cannot protect agy receipts" }
+            // CREDENTIAL-WRITE-EXEMPT[2026-12-26]: conversation-local tool results, private like resume records.
+            SecureFile.writeAtomic0600(file, JsonWire.string(JsonObject(records)))
+        }
+        recovery.remember(checkNotNull(current), records, published)
+        published = true
+    }
+
+    fun settled() {
+        if (published) current?.let(recovery::settled)
+        published = false
+    }
+
+    fun uncertainty(): String? {
+        val calls = records.values.filter { "name" in it && RESULT_KEY !in it }
+        if (calls.isEmpty()) return null
+        val names = calls.joinToString { "${JsonScalars.str(it, "name")} (${JsonScalars.str(it, "id")})" }
+        return "[Splice] The outcome of $names is unknown. I’m keeping the request and guarding against a repeat.\n"
     }
 
     /** Record intent before dispatch. Never guess that a missing callback means the operation failed. */
@@ -52,7 +78,7 @@ internal class DoorToolJournal(private val root: Path?) {
         val slot = "$action-$ordinal"
         val saved = records[slot]
         if (saved != null) {
-            val items = (saved["result"] as? JsonArray)?.map { it as JsonObject }
+            val items = (saved[RESULT_KEY] as? JsonArray)?.map { it as JsonObject }
             // An unresolved intent pins this occurrence through every retry, even with a new id.
             if (items != null) positions[action] = ordinal + 1
             val unknown = "Earlier call ${JsonScalars.str(saved, "id")} may already have run. " +
@@ -80,14 +106,14 @@ internal class DoorToolJournal(private val root: Path?) {
 
     private fun record(result: BridgedToolResult) {
         val slot = records.entries.firstOrNull { JsonScalars.str(it.value, "id") == result.toolUseId } ?: return
-        if ("result" in slot.value) return
+        if (RESULT_KEY in slot.value) return
         // A result supplied on a new owner is still due for replay on that owner.
         started.remove(result.toolUseId)?.let { action ->
             positions[action] = positions.getOrDefault(action, 0) + 1
         }
         records[slot.key] = buildJsonObject {
             slot.value.forEach { (key, value) -> put(key, value) }
-            put("result", JsonArray(result.content))
+            put(RESULT_KEY, JsonArray(result.content))
             put("error", result.isError)
         }
     }
@@ -96,6 +122,7 @@ internal class DoorToolJournal(private val root: Path?) {
         val id = "steer-" + digests.of(ask.transcript.said)
         records[id] = buildJsonObject {
             put("message", ask.latestUserContent ?: JsonPrimitive(""))
+            put("length", ask.transcript.said.size)
         }
         save()
     }
@@ -133,6 +160,7 @@ internal class DoorToolJournal(private val root: Path?) {
 
     /** The client has continued from the preceding answer, so no retry of that answer is outstanding. */
     fun acknowledged() {
+        settled()
         path?.let { Files.deleteIfExists(it) }
         path = null
         records.clear()
@@ -140,3 +168,5 @@ internal class DoorToolJournal(private val root: Path?) {
 }
 
 private const val STEER = "Additional user messages received while the tool was running:"
+
+private const val RESULT_KEY = "result"

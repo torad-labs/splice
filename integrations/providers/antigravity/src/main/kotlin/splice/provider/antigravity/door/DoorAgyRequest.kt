@@ -14,8 +14,7 @@ import splice.provider.antigravity.AgyPromptBudget
 import java.util.UUID
 
 /** Parsed view of an Anthropic `/v1/messages` request handled by [AntigravityDoorEngine]. [trailingToolResults] are the
- *  last user message's, for the tool calls agy waits on. What the person wrote beside them goes with the last one, so
- *  a message sent while agy works reaches it there and does not end its work. */
+ *  last user message's. Keep adjacent user blocks independent until the mailbox selects the actual deliveries. */
 internal data class DoorAgyAsk(
     val model: String,
     val effort: String?,
@@ -25,7 +24,17 @@ internal data class DoorAgyAsk(
     val trailingToolResults: List<BridgedToolResult>,
     val latestUserContent: JsonElement?,
     val turnRoot: String = "",
-)
+    val besideResults: List<JsonObject> = emptyList(),
+) {
+    /** The last raw result may be a repeat. Attach the correction once to a result agy will actually get. */
+    fun pendingResults(ids: Set<String>): List<BridgedToolResult> {
+        val pending = trailingToolResults.distinctBy { it.toolUseId }.filter { it.toolUseId in ids }
+        val last = pending.lastOrNull() ?: return pending
+        if (besideResults.isEmpty()) return pending
+        val beside = listOf(DoorToolRpc.text(CAME_BESIDE)) + DoorToolResults().items(JsonArray(besideResults))
+        return pending.dropLast(1) + last.copy(content = last.content + beside)
+    }
+}
 
 internal object DoorAgyRequestParser {
     private val attribution = Regex(
@@ -48,7 +57,8 @@ internal object DoorAgyRequestParser {
         val effort = parseEffort(request)
         val last = messages.lastOrNull()
         val lastIsUser = JsonScalars.str(last, ASK_ROLE) == ASK_USER
-        val trailingToolResults = if (lastIsUser) extractToolResults(last?.get(ASK_CONTENT)) else emptyList()
+        val content = last?.get(ASK_CONTENT).takeIf { lastIsUser }
+        val trailingToolResults = extractToolResults(content)
         val latestUserContent = if (lastIsUser) freshPromptContent(last?.get(ASK_CONTENT), messages) else null
         val conversationKey = deriveConversationKey(messages, turn.sessionHint)
         val earlier = if (messages.size > 1) messages.dropLast(1).mapNotNull(::formatMessage) else emptyList()
@@ -70,6 +80,7 @@ internal object DoorAgyRequestParser {
             ),
             conversationKey = conversationKey,
             trailingToolResults = trailingToolResults,
+            besideResults = if (trailingToolResults.isEmpty()) emptyList() else extractBeside(content),
             latestUserContent = latestUserContent,
             turnRoot = turnRoot(messages, systemPrompt),
         )
@@ -143,17 +154,17 @@ internal object DoorAgyRequestParser {
     }
 
     private fun extractToolResults(content: JsonElement?): List<BridgedToolResult> {
-        val (answers, beside) = (content as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
-            .partition { JsonScalars.str(it, ASK_TYPE) == BLOCK_TOOL_RESULT }
-        val results = answers.mapNotNull { block ->
+        return (content as? JsonArray).orEmpty().filterIsInstance<JsonObject>().mapNotNull { block ->
+            if (JsonScalars.str(block, ASK_TYPE) != BLOCK_TOOL_RESULT) return@mapNotNull null
             val id = JsonScalars.str(block, "tool_use_id") ?: return@mapNotNull null
             val isError = JsonScalars.str(block, "is_error") == "true"
             BridgedToolResult(id, toolResults.items(block[ASK_CONTENT]), isError)
         }
-        val last = results.lastOrNull() ?: return emptyList()
-        if (beside.isEmpty()) return results
-        val said = listOf(DoorToolRpc.text(CAME_BESIDE)) + toolResults.items(JsonArray(beside))
-        return results.dropLast(1) + last.copy(content = last.content + said)
+    }
+
+    private fun extractBeside(content: JsonElement?): List<JsonObject> {
+        return (content as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+            .filterNot { JsonScalars.str(it, ASK_TYPE) == BLOCK_TOOL_RESULT }
     }
 
     /** Prepares the latest user message's [content] for a fresh ACP prompt (initial turn or post-eviction/restart),

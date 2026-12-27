@@ -1013,3 +1013,8 @@ reason = """RuntimeUnread (app ControlPorts.kt) names the local heads the runtim
 signature = "(List<String>)->Int"
 names = ["DesktopBeside", "Systemctl"]
 reason = """DesktopBeside opens a second Claude Desktop with the person's arguments and returns that launch's exit code. Systemctl asks the user's service manager and returns its answer, where 0 is yes. Swapped, a launch would hand its arguments to systemctl, and a question about a unit would open an application."""
+
+[[groups]]
+signature = "(PromptMailbox)->Unit"
+names = ["AbandonedPrompt", "MailboxObserver"]
+reason = """MailboxObserver in DoorAgySession records the newly opened mailbox so a failure in the streaming request can clean it up. AbandonedPrompt in DoorToolBridge signals that the last pending Desktop callback expired and tells the session to retire that mailbox. Calling the expiry handler on open would close a working prompt. Recording the mailbox on expiry would leave later messages queued behind a tool that can no longer return."""

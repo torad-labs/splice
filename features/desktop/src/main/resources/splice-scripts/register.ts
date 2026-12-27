@@ -87,7 +87,8 @@ const TOOL = 'mcp__splice-scripts__run'
 const NESTED_SCRIPTS = 16
 
 // What a terminal shows for a script: the calls it made, in order, and the diff of each file it edited.
-type Shown = { title: string; about: string; state: 'running' | 'done' | 'failed'; diff: string; more: number }
+type Shown = { title: string; about: string; state: 'running' | 'done' | 'failed' | 'retrying delivery'; diff: string; more: number }
+type Receipt = { body: string; seen: Shown; failed: boolean }
 type Hunk = { oldStart: number; newStart: number; lines: string[] }
 const MOST_LINES = 24
 const MOST_SCRIPTS = 200
@@ -187,9 +188,13 @@ export const register: Register = on => {
       scripts.delete(old)
     }
 
+    // This tag distinguishes a retried poll from a different invocation after a client closed.
+    // It is not a credential. Every request is still authenticated above.
+    const delivery = `${row}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`
     const running = new Map<string, Promise<void>>()
+    const receipts = new Map<string, Receipt>()
     const context: string[] = []
-    const serve = async (call: Call): Promise<void> => {
+    const execute = async (call: Call): Promise<Receipt> => {
       const result: Record<string, unknown> = { id: call.id }
       const seen = show(call)
       shown.push(seen)
@@ -208,25 +213,43 @@ export const register: Register = on => {
         result.text = failure instanceof Error ? failure.message : String(failure)
         result.is_error = true
       }
-      seen.state = result.is_error ? 'failed' : 'done'
-      $.ui.invalidate('ui.render')
-      const body = fitResultBody(result)
       try {
-        await send(body)
-      } catch (failure) {
-        if (failure instanceof RejectedBody) {
-          const fallback = JSON.stringify({
+        return { body: fitResultBody(result), seen, failed: !!result.is_error }
+      } catch {
+        // A plugin can return a value that JSON cannot encode after the action has already run.
+        const text = 'The tool returned an unreadable result. Check the effect before repeating the action.'
+        return { body: JSON.stringify({ results: [{ id: call.id, is_error: true, text }] }), seen, failed: true }
+      }
+    }
+
+    const deliver = async (call: Call): Promise<void> => {
+      // Once an effect has happened, a repeated id can only request its saved output.
+      const receipt = receipts.get(call.id) ?? await execute(call)
+      receipts.set(call.id, receipt)
+      try {
+        try {
+          if (await send(receipt.body) === null) return
+        } catch (failure) {
+          if (!(failure instanceof RejectedBody)) throw failure
+          receipt.failed = true
+          receipt.body = JSON.stringify({
             results: [{
               id: call.id,
               is_error: true,
               text: `Tool output could not be delivered to Splice (HTTP ${failure.status}).`,
             }],
           })
-          await send(fallback).catch(() => {})
+          if (await send(receipt.body) === null) return
         }
-        // Transient reachability errors are reported once by the next-step loop below.
+        receipts.delete(call.id)
+        receipt.seen.state = receipt.failed ? 'failed' : 'done'
+      } catch (failure) {
+        // A poll without this id asks Splice whether it still needs the answer. If Splice
+        // accepted it and only its acknowledgement was lost, it will not ask for it again.
+        receipt.seen.state = 'retrying delivery'
+        if (failure instanceof RejectedBody && !next.signal.aborted) await $.clock.sleep(2_000)
       } finally {
-        running.delete(call.id)
+        $.ui.invalidate('ui.render')
       }
     }
 
@@ -235,7 +258,7 @@ export const register: Register = on => {
     for (;;) {
       let step: Step | null
       try {
-        step = await send(JSON.stringify({ have: [...running.keys()] }))
+        step = await send(JSON.stringify({ delivery, have: [...running.keys()] }))
       } catch {
         return {
           result: next.signal.aborted
@@ -250,13 +273,18 @@ export const register: Register = on => {
           result: started
             ? 'Script failed\nSplice restarted while this script ran. Steps it had already taken stand, values saved ' +
               'with store() are lost, and the script was not run again.'
-            : 'Script failed\nSplice restarted before this script started, so none of it ran. Run it again.',
+            : 'Script failed\nSplice no longer has this run. Check for earlier effects before starting another script.',
         }
       }
       started = true
-      for (const call of step.calls ?? []) if (!running.has(call.id)) running.set(call.id, serve(call))
+      for (const call of step.calls ?? []) {
+        if (!running.has(call.id)) running.set(call.id, deliver(call).finally(() => running.delete(call.id)))
+      }
       if (typeof step.done === 'string') {
         await Promise.all(running.values())
+        // The run finished, so any missing acknowledgement came after Splice took its result.
+        for (const { seen, failed } of receipts.values()) seen.state = failed ? 'failed' : 'done'
+        $.ui.invalidate('ui.render')
         return context.length ? { result: step.done, context } : { result: step.done }
       }
     }

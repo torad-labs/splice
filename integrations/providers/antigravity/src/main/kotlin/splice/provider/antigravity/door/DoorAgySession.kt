@@ -25,6 +25,7 @@ import splice.provider.antigravity.AGY_SIGN_IN
 import splice.provider.antigravity.AcpConnection
 import splice.provider.antigravity.AcpDispatch
 import splice.provider.antigravity.AcpIncoming
+import splice.provider.antigravity.AgentStarted
 import splice.provider.antigravity.AgyFolders
 import splice.provider.antigravity.AgyKeyring
 import splice.provider.antigravity.AgyOpen
@@ -45,13 +46,14 @@ internal class DoorAgySession(
     private val clock: WallClock,
     resumeDir: Path? = null,
     keyring: AgyKeyring? = null,
+    started: AgentStarted = AgentStarted {},
 ) : AutoCloseable {
     private val mutex = Mutex()
     private val bridge = DoorToolBridge()
     private val state = DoorAgySessionState(bridge, log)
     private val resume = DoorResume(resumeDir, log, initialTools)
     private val opener = DoorSessionOpener(
-        DoorChild(agyCommand, scope, io),
+        DoorChild(agyCommand, scope, io, started),
         log,
         initialTools,
         bridge,
@@ -220,7 +222,12 @@ private sealed class DoorStep<out T> {
     data class Failed(val failure: DoorAgyTurnResult.Failed) : DoorStep<Nothing>()
 }
 
-private data class DoorChild(val command: List<String>, val scope: CoroutineScope, val io: CoroutineDispatcher)
+private data class DoorChild(
+    val command: List<String>,
+    val scope: CoroutineScope,
+    val io: CoroutineDispatcher,
+    val started: AgentStarted,
+)
 
 /** Opens and configures the underlying `agy acp` process for a [DoorAgySession]. */
 private class DoorSessionOpener(
@@ -282,7 +289,14 @@ private class DoorSessionOpener(
         val folder = made.path ?: return unusable(made.reason)
         if (!state.publishScratch(made)) return closed()
         val connection = try {
-            AcpConnection(child.command, folder, folder.resolve("agy.err").toFile(), child.scope, child.io)
+            AcpConnection(
+                child.command,
+                folder,
+                folder.resolve("agy.err").toFile(),
+                child.scope,
+                child.io,
+                started = child.started,
+            )
         } catch (e: IOException) {
             return unusable("agy could not be started (${AgyStartFailure.reason(folder, e)})")
         }

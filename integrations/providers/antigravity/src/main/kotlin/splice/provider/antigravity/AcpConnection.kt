@@ -53,6 +53,11 @@ internal sealed class AcpAnswer {
     }
 }
 
+/** What is done with an agent's process as soon as it runs, such as giving it a cgroup of its own. */
+public fun interface AgentStarted {
+    public operator fun invoke(agent: Process)
+}
+
 /** The agent started from [command] in [workDir], its standard error written to [errors], its output read on [io] in
  *  [scope]. Starting it throws the IOException of a command that can't be run. */
 internal class AcpConnection(
@@ -62,6 +67,7 @@ internal class AcpConnection(
     scope: CoroutineScope,
     io: CoroutineDispatcher,
     extraEnv: Map<String, String> = emptyMap(),
+    started: AgentStarted = AgentStarted {},
 ) : AutoCloseable {
     private val process: Process = ProcessBuilder(command)
         .directory(workDir.toFile())
@@ -82,6 +88,8 @@ internal class AcpConnection(
     val incoming: ReceiveChannel<JsonObject> get() = messages
 
     init {
+        // Before the first request: an agent asked for nothing yet runs no tool that could be left behind.
+        started(process)
         scope.launch(io) { readAll() }
     }
 

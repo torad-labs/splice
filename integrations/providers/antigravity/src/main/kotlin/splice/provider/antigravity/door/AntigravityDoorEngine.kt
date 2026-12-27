@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.provider.antigravity.AGY_PROMPT_TOO_LONG_PREFIX
+import splice.provider.antigravity.AgentStarted
 import splice.provider.antigravity.AgyKeyring
 import splice.provider.antigravity.agyCommand
 import java.nio.file.Path
@@ -59,6 +60,7 @@ public class AntigravityDoorEngine(
     private val clock: WallClock = WallClock(System::currentTimeMillis),
     private val resumeDir: Path? = null,
     home: Path? = null,
+    private val started: AgentStarted = AgentStarted {},
 ) : AutoCloseable {
     private val poolLock = Any()
     private val sessions = LinkedHashMap<String, PooledSession>()
@@ -157,7 +159,7 @@ public class AntigravityDoorEngine(
                 is AcquireStep.Acquired -> return AcquireResult.Acquired(step.entry)
                 AcquireStep.Closed -> return AcquireResult.Closed
                 AcquireStep.NeedCreate ->
-                    candidate = DoorAgySession(agy, scope, io, log, ask.tools, clock, resumeDir, keyring)
+                    candidate = DoorAgySession(agy, scope, io, log, ask.tools, clock, resumeDir, keyring, started)
                 is AcquireStep.Wait -> {
                     candidate = null
                     awaitSlot(step.waiter)

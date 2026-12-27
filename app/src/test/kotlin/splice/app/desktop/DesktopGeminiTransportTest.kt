@@ -58,6 +58,7 @@ import java.util.concurrent.TimeUnit
 class DesktopGeminiTransportTest {
     @TempDir
     lateinit var tempDir: Path
+    private var launch = 0
 
     @ParameterizedTest
     @MethodSource("written")
@@ -127,6 +128,46 @@ class DesktopGeminiTransportTest {
         }
     }
 
+    @Test
+    fun `instructions go once and a restarted gateway resumes the matching chat`() {
+        val system = "project-rule".repeat(13_000)
+        val first = "four".repeat(10_000)
+        chat { desktop, agy ->
+            val reply = desktop.send(listOf(first), system)
+            assertEquals(listOf(first), agy.given(0))
+            assertTrue(system in agy.opening().toString())
+            agy.says(0, 0, "First reply")
+            agy.ends(0, 1)
+            assertEquals("First reply", reply.rest())
+        }
+        chat { desktop, agy ->
+            val reply = desktop.send(listOf(first, "First reply", "Continue"), system)
+            assertEquals(listOf("Continue"), agy.given(0))
+            val opening = agy.opening()
+            assertEquals("session/resume", opening.getValue("method").jsonPrimitive.content)
+            assertEquals("chat", opening.getValue("params").jsonObject.getValue("sessionId").jsonPrimitive.content)
+            assertTrue(system !in opening.toString())
+            agy.says(0, 0, "Second reply")
+            agy.ends(0, 1)
+            assertEquals("Second reply", reply.rest())
+        }
+    }
+
+    @Test
+    fun `oversized text crosses the authenticated reader in order without splitting Unicode`() = chat { desktop, agy ->
+        val message = "x".repeat(8_191) + "🌎" + "界".repeat(65_000) + "last word"
+        val reply = desktop.send(listOf(message))
+        val instruction = agy.given(0).single()
+        assertTrue("splice_read_message" in instruction)
+        assertTrue("Read page 1" in agy.readPage(2))
+        val count = instruction.substringAfter("Read all ").substringBefore(" pages").toInt()
+        val received = (1..count).joinToString("") { agy.readPage(it) }
+        assertEquals(message, received)
+        agy.says(0, 0, "Last word received")
+        agy.ends(0, 1)
+        assertEquals("Last word received", reply.rest())
+    }
+
     private fun chat(talk: (Desktop, Agy) -> Unit) = chat(tempDir, talk)
 
     private fun chat(dir: Path, talk: (Desktop, Agy) -> Unit) = UserHome.within(dir.resolve("home")) {
@@ -136,7 +177,7 @@ class DesktopGeminiTransportTest {
             val key = DesktopKey(state.desktopKeyFile, log)
             val records = DesktopRecords(state.desktopFile, log).also { kept -> kept.update { it.copy(on = true) } }
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            val agy = Agy(Files.createDirectories(dir))
+            val agy = Agy(Files.createDirectories(dir.resolve("agent-${launch++}")))
             val gemini = AntigravityJoin(ConfigService(state), log, command = listOf(agy.program.toString(), "acp"))
             val published = PublishedCatalog(CatalogFile(state.modelCatalogFile, log), Dispatchers.IO)
             val none = ServingProviders { emptyList() }
@@ -161,8 +202,9 @@ class DesktopGeminiTransportTest {
     /** Desktop's end of the wire. */
     private class Desktop(private val port: Int, private val key: String) {
         /** Sends the chat so far: what the person said and what was answered, in turn. */
-        fun send(said: List<String>): Reply {
+        fun send(said: List<String>, system: String? = null): Reply {
             val body = buildJsonObject {
+                if (system != null) put("system", system)
                 put("model", MODEL)
                 put("max_tokens", 1024)
                 put("stream", true)
@@ -221,6 +263,26 @@ class DesktopGeminiTransportTest {
         init {
             Files.writeString(program, PROGRAM.replace("@DIR@", dir.toString()))
             assertTrue(program.toFile().setExecutable(true))
+        }
+
+        fun opening(): JsonObject = Json.parseToJsonElement(Files.readString(dir.resolve("opening"))).jsonObject
+
+        fun readPage(page: Int): String {
+            val server = opening().getValue("params").jsonObject.getValue("mcpServers").jsonArray.single().jsonObject
+            val auth = server.getValue("headers").jsonArray.single().jsonObject.getValue("value").jsonPrimitive.content
+            val url = URI(server.getValue("url").jsonPrimitive.content).toURL()
+            val http = url.openConnection() as HttpURLConnection
+            http.requestMethod = "POST"
+            http.doOutput = true
+            http.readTimeout = WAIT_MS
+            http.setRequestProperty("Authorization", auth)
+            http.setRequestProperty("Content-Type", "application/json")
+            val call = """{"name":"splice_read_message","arguments":{"page":$page}}"""
+            val rpc = """{"jsonrpc":"2.0","id":$page,"method":"tools/call","params":$call}"""
+            http.outputStream.use { it.write(rpc.encodeToByteArray()) }
+            val body = http.inputStream.bufferedReader().use { it.readText() }
+            val result = Json.parseToJsonElement(body).jsonObject.getValue("result").jsonObject
+            return result.getValue("content").jsonArray.single().jsonObject.getValue("text").jsonPrimitive.content
         }
 
         private fun prompt(turn: Int): JsonObject {
@@ -309,8 +371,9 @@ class DesktopGeminiTransportTest {
             answer() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "${'$'}(sed -n 's/.*"id":\([0-9]*\).*/\1/p' <<<"${'$'}line")" "${'$'}1"; }
             while IFS= read -r line; do
               case "${'$'}line" in
-                *'"method":"initialize"'*) answer '{"protocolVersion":1,"agentCapabilities":{}}' ;;
-                *'"method":"session/new"'*)
+                *'"method":"initialize"'*) answer '{"protocolVersion":1,"agentCapabilities":{"_meta":{"antigravity":{"systemPrompt":{"append":true}}}}}' ;;
+                *'"method":"session/new"'*|*'"method":"session/resume"'*)
+                  printf '%s\n' "${'$'}line" > "@DIR@/opening"
                   answer '{"sessionId":"chat","configOptions":[{"id":"model","currentValue":"gemini-4-neon","options":[{"value":"gemini-4-neon","name":"Gemini 4 Neon"}]}]}'
                   echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"chat","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}' ;;
                 *'"method":"session/prompt"'*)

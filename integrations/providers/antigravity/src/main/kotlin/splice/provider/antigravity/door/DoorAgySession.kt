@@ -88,7 +88,11 @@ internal class DoorAgySession(
     suspend fun dispatch(ask: DoorAgyAsk): DoorAgyDispatch {
         if (state.snapshot().activePrompt != null) return ready(ask)
         val opened = opener.ensureOpen(ask)
-        if (opened is DoorStep.Failed) return DoorAgyDispatch.Ready { failureResult(opened.failure) }
+        if (opened is DoorStep.Failed) {
+            // A streaming response can render its error after the failed entry has been retired.
+            val result = failureResult(opened.failure)
+            return DoorAgyDispatch.Ready { result }
+        }
         val fresh = state.snapshot().heard.isEmpty()
         val wire = opener.forWire(ask)
         val overflow = DoorPromptSize().overflow(wire, fresh) ?: return ready(wire)
@@ -232,10 +236,10 @@ private class DoorSessionOpener(
     private var append = false
 
     fun offer(tools: List<AnthropicToolDef>) {
-        bridge.setTools(if (append) tools + pages.tool else tools)
+        bridge.setTools(tools + pages.tool)
     }
 
-    fun canPage(): Boolean = append && state.snapshot().mcpApplied
+    fun canPage(): Boolean = state.snapshot().mcpApplied
 
     fun forWire(ask: DoorAgyAsk): DoorAgyAsk {
         if (!append) return ask
@@ -298,7 +302,7 @@ private class DoorSessionOpener(
         offer(initialTools)
         val system = ask.transcript.systemOnlyPrefix?.substringAfter('\n')?.takeIf { append }
         val opener = AgyOpener(connection, cwd, OPEN_TIMEOUT_MS, system)
-        val bridged = initialTools.isNotEmpty() || append
+        val bridged = initialTools.isNotEmpty() || append || hello.httpTools
         val opened = opener.openSession(
             resume = previous,
             hello = hello,

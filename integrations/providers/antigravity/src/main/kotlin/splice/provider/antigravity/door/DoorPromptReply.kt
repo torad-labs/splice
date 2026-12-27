@@ -24,31 +24,37 @@ internal object DoorPromptReply {
         val result = msg["result"] as? JsonObject
         val stop = JsonScalars.str(result, "stopReason")
         val usage = result?.get("usage") as? JsonObject
-        val input = JsonScalars.long(usage, "inputTokens") ?: previousInput
-        val output = JsonScalars.long(usage, "outputTokens") ?: previousOutput
-        val terminal = classifyStopReason(stop, input, output)
-        if (terminal !is DoorAgyTurnResult.Completed || usage == null) return terminal
+        val terminal = classifyStopReason(stop, previousInput, previousOutput)
+        if (terminal !is DoorAgyTurnResult.Completed) return terminal
         return withCache(terminal, usage)
     }
 
     private fun withCache(
         terminal: DoorAgyTurnResult.Completed,
-        usage: JsonObject,
+        usage: JsonObject?,
     ): DoorAgyTurnResult.Completed {
-        val input = terminal.inputTokens
+        val input = counter(usage, "inputTokens", "input_tokens")
+        val output = counter(usage, "outputTokens", "output_tokens")
         val read = counter(usage, "cachedReadTokens", "cacheReadInputTokens", "cache_read_input_tokens")
         val write = counter(usage, "cachedWriteTokens", "cacheCreationInputTokens", "cache_creation_input_tokens")
         // agy's ACP split has fresh input. An explicit inclusive total or live context gauge already counts the cache.
-        val inclusive = JsonScalars.long(usage, "totalTokens") == input + terminal.outputTokens ||
-            "inputTokens" !in usage
+        val total = counter(usage, "totalTokens", "total_tokens")
+        val context = when {
+            input == null -> terminal.inputTokens
+            output != null && total == input + output -> input
+            else -> input + (read ?: 0) + (write ?: 0)
+        }
         return terminal.copy(
-            inputTokens = if (inclusive) input else input + (read ?: 0) + (write ?: 0),
+            inputTokens = context,
+            outputTokens = output ?: terminal.outputTokens,
+            measuredInput = input != null,
+            measuredOutput = output != null,
             cachedReadTokens = read,
             cachedWriteTokens = write,
         )
     }
 
-    private fun counter(usage: JsonObject, vararg keys: String): Long? {
+    private fun counter(usage: JsonObject?, vararg keys: String): Long? {
         return keys.firstNotNullOfOrNull { JsonScalars.long(usage, it) }?.takeIf { it >= 0 }
     }
 

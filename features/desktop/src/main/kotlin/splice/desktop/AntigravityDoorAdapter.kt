@@ -20,6 +20,8 @@ import splice.core.turn.CacheWrite
 import splice.core.turn.ToolSurfacePolicyResolver
 import splice.core.turn.Usage
 import splice.core.turn.UsageField
+import splice.core.turn.UsageMeasure
+import splice.core.turn.UsageOrigin
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.wire.HttpStatus
@@ -86,23 +88,29 @@ public class AntigravityDoorAdapter(
             is DoorAgyTurnResult.Completed -> DirectTurnOutcome(
                 hasToolUse = res.hasToolUse,
                 incomplete = res.incomplete,
-                usage = Usage(
-                    inputTokens = res.inputTokens,
-                    outputTokens = res.outputTokens,
-                    cachedTokens = res.cachedReadTokens ?: 0,
-                    cacheWrite = CacheWrite(res.cachedWriteTokens ?: 0),
-                    reported = buildSet {
-                        add(UsageField.INPUT)
-                        add(UsageField.OUTPUT)
-                        if (res.cachedReadTokens != null) add(UsageField.CACHED)
-                        if (res.cachedWriteTokens != null) add(UsageField.CACHE_WRITE)
-                    },
-                ),
+                usage = usage(res),
             )
             is DoorAgyTurnResult.Failed -> DirectTurnOutcome(
                 error = classifyFailure(res),
             )
         }
+
+    private fun usage(res: DoorAgyTurnResult.Completed): Usage {
+        val fields = buildMap {
+            if (res.measuredInput) put(UsageField.INPUT, UsageMeasure.INPUT)
+            if (res.measuredOutput) put(UsageField.OUTPUT, UsageMeasure.OUTPUT)
+            if (res.cachedReadTokens != null) put(UsageField.CACHED, UsageMeasure.CACHE_READ)
+            if (res.cachedWriteTokens != null) put(UsageField.CACHE_WRITE, UsageMeasure.CACHE_WRITE)
+        }
+        return Usage(
+            inputTokens = res.inputTokens,
+            outputTokens = res.outputTokens,
+            cachedTokens = res.cachedReadTokens ?: 0,
+            cacheWrite = CacheWrite(res.cachedWriteTokens ?: 0),
+            reported = fields.keys,
+            origin = UsageOrigin(measured = fields.values.toSet()),
+        )
+    }
 
     private fun classifyFailure(res: DoorAgyTurnResult.Failed): FailureCause.Provider = when {
         res.signedOut -> FailureCause.Provider.AuthRejected(LoginOwner.SPLICE)

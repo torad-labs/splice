@@ -136,6 +136,9 @@ class DoorAgyRecoveryAndStopReasonTest {
             assertEquals(listOf("hi"), ask("hi"))
             assertEquals(listOf("about ALPHA"), ask("hi", "partial", "about ALPHA"), "the same chat needs no replay")
 
+            val edited = ask("hi", "partial", "about  ALPHA", "partial", "keep going")
+            assertTrue("about  ALPHA" in edited.first(), "the spacing of user input changed")
+
             // Another chat opens with the same words, and the first is taken up again.
             assertEquals(listOf("hi"), ask("hi"))
             val back = ask("hi", "partial", "about ALPHA", "partial", "and then?")

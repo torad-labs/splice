@@ -173,9 +173,11 @@ to `/door/v1/messages` and `/door/v1/messages/count_tokens` over HTTP using Desk
 - **Gating (`DesktopDoor.desktopOnlyRoute`):** both messages and token counts require a Desktop caller, including
   on the share listener. Desktop project Chat and Code can send `claude-cli/`, `x-app: cli` and tools such as
   `Bash`, `Read` and `Edit`. Those are not credentials. Team Server Mode never routes desktop-only providers.
-- **Session pool and prompt handling (`AntigravityDoorEngine`, `DoorAgySession`, `DoorAgyRequestParser`):** keeps a
-  bounded pool (default 8 sessions, 10-minute idle TTL) of unmodified `agy acp` processes, each in an empty scratch
-  directory (`AgyFolders().make()`). A completed conversation leaves a private native session ID on retirement.
+- **Session pool and prompt handling (`AntigravityDoorEngine`, `DoorAgySession`, `DoorAgyRequestParser`):** keeps
+  unmodified `agy acp` processes in empty scratch directories. The default pool target is eight sessions with
+  a ten-minute idle timeout. A process waiting for a Desktop tool result keeps its mailbox and is exempt from
+  idle eviction. Another chat may temporarily borrow its slot. Only after the child exits can a completed
+  conversation publish its private native session ID for another owner.
   Its lookup digest covers the conversation, tools, instructions and full transcript including agy's answer.
   Only one process can claim a record. If resume fails, the new session receives the history, including
   complete historical text results and tool arguments. No system instructions are appended on resume.
@@ -184,7 +186,8 @@ to `/door/v1/messages` and `/door/v1/messages/count_tokens` over HTTP using Desk
   capabilities, instructions go through `systemPrompt.append` on a fresh session. Oversized text is available
   in order through a message-scoped, read-only tool on the authenticated bridge. No files or shell access
   are granted. When the required capabilities are unavailable, preserve the client's compaction signals.
-  Legacy chats immediately after compaction may omit middle messages with an explicit note.
+  With MCP paging the entire history is available even without system append. Without either capability,
+  legacy chats immediately after compaction may omit middle messages with an explicit note.
 - **Restart**. The ACP reader jobs are independent of the roster probes. The old daemon retires idle
   owners first, then drains active HTTP responses within its normal handover deadline before closing agy.
   A paused tool exchange has no active HTTP response and can require a fresh handoff.

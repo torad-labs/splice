@@ -32,7 +32,8 @@ internal class DoorResume(
         return try {
             Files.move(file, claimed, StandardCopyOption.ATOMIC_MOVE)
             try {
-                Files.readString(claimed).takeIf { it.isNotBlank() }
+                // If setup fails before the prompt starts, retirement can return the unmodified ID.
+                Files.readString(claimed).takeIf { it.isNotBlank() }?.also { completed = file to it }
             } finally {
                 Files.deleteIfExists(claimed)
             }

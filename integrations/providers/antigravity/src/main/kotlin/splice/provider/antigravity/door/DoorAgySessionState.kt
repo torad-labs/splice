@@ -26,7 +26,7 @@ private class PendingTeardown(
     private val connection: AcpConnection?,
     private val scratch: AgyScratch?,
 ) {
-    fun run(bridge: DoorToolBridge?, log: LogSink) {
+    fun run(bridge: DoorToolBridge?, log: LogSink): Boolean {
         if (bridge != null) {
             HandledFailures.recordResult(
                 Cancellables.runCatchingBestEffort { bridge.close() },
@@ -34,14 +34,14 @@ private class PendingTeardown(
                 log,
             )
         }
-        if (connection != null) {
-            HandledFailures.recordResult(
-                Cancellables.runCatchingBestEffort { connection.close() },
-                "antigravity.door_session.close_connection",
-                log,
-            )
+        val ended = connection?.let { owner ->
+            Cancellables.runCatchingBestEffort { owner.closeAndAwaitExit() }.also {
+                HandledFailures.recordResult(it, "antigravity.door_session.close_connection", log)
+            }
         }
         scratch?.remove(log)
+        if (ended?.getOrNull() == false) log("[antigravity] child exit unconfirmed, skipping native resume\n")
+        return ended?.getOrNull() == true
     }
 }
 
@@ -74,9 +74,9 @@ internal class DoorAgySessionState(
         SessionSnapshot(closed, dead, session, mcpApplied, activePrompt, heard)
     }
 
-    fun retryOpen() {
+    fun retryOpen(): Boolean {
         val teardown = synchronized(lock) { takeTeardownLocked(removeScratch = true) }
-        teardown.run(bridge = null, log = log)
+        return teardown.run(bridge = null, log = log)
     }
 
     fun markDead() {
@@ -97,13 +97,13 @@ internal class DoorAgySessionState(
         teardown?.run(bridge, log)
     }
 
-    fun close() {
+    fun close(): Boolean {
         val teardown = synchronized(lock) {
             closed = true
             unusable = true
             takeTeardownLocked(removeScratch = !turnRunning)
         }
-        teardown.run(bridge, log)
+        return teardown.run(bridge, log)
     }
 
     fun publishScratch(made: AgyScratch): Boolean {

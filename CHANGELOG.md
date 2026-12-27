@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+- **`desktoppeers.jar` now carries the Linux Cowork command,** the program that puts signed Torad Code replies into
+  Claude Desktop chats. One file installs and updates both. Splice doesn't run it and gives chats no way to reach it.
+
 ### Fixed
 - **`splice desktop on` works with an Antigravity-only account.** It refused with "no provider is in the door"
   while `splice desktop` listed the Gemini models. It now takes a Gemini model as Desktop's starting model too.

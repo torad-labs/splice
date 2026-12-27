@@ -14,6 +14,9 @@ From the checkout, with its files together:
 ln -s "$PWD/tools/cowork/main.ts" ~/.local/bin/splice-cowork
 ```
 
+Or take the files from an installed [Project mod](../../features/desktop/mods/desktoppeers/README.md), which carries
+them: `unzip ~/.splice/mods/desktoppeers.jar 'cowork/*' -d <private folder>`, then `bun <private folder>/cowork/main.ts`.
+
 Use the full Desktop local_ ID, CLI session UUID or registered Project dp- peer ID.
 For agent mail, send through Splice peers first, then notify the chat:
 

@@ -24,12 +24,10 @@ internal class PromptDriver(
     prompt: ActivePrompt,
     private val bridge: DoorToolBridge,
     private val sink: DoorAgySink,
-    tools: PromptTools,
+    private val tools: PromptTools,
     private val steer: CompletableDeferred<List<String>>,
     private val state: DoorAgySessionState,
 ) {
-    private val pages = tools.pages
-    private val journal = tools.journal
     var interruptedAt: List<String>? = null
         private set
     var cancelled = false
@@ -86,14 +84,14 @@ internal class PromptDriver(
     /** Only Desktop-owned calls pause HTTP. Local results complete the same authenticated MCP exchange. */
     private suspend fun forward(call: BridgedToolCall): Boolean {
         if (!bridge.isCallPending(mailbox, call.id)) return false
-        val page = pages.answer(call)
-        if (page != null || pages.unread()) {
+        val page = tools.pages.answer(call)
+        if (page != null || tools.pages.unread()) {
             val reply = page ?: DoorToolAnswer("Read the remaining message pages first.", true)
             val result = BridgedToolResult(call.id, listOf(DoorToolRpc.text(reply.text)), reply.error)
             bridge.supplyResults(mailbox, listOf(result))
             return false
         }
-        val recovered = journal.begin(call)
+        val recovered = tools.journal.begin(call)
         if (recovered != null) {
             bridge.supplyResults(mailbox, listOf(recovered))
             return false
@@ -109,7 +107,7 @@ internal class PromptDriver(
 
     private suspend fun deliverLocal(call: BridgedToolCall, answer: DoorToolAnswer) {
         val result = BridgedToolResult(call.id, listOf(DoorToolRpc.text(answer.text)), answer.error)
-        journal.finish(listOf(result))
+        tools.journal.finish(listOf(result))
         val status = if (answer.error) "reported an error" else "finished"
         val receipt = "\n[Splice] ${call.name} $status.\n"
         said.append(receipt)
@@ -199,8 +197,8 @@ internal class PromptDriver(
     private fun promptReply(incoming: AcpIncoming.Answer): DoorAgyTurnResult? {
         if (incoming.id != promptId) return null
         val result = DoorPromptReply.read(incoming.message, counts.input, counts.output)
-        if (result is DoorAgyTurnResult.Completed && pages.unread()) {
-            if (pages.direct) return continueParts(result)
+        if (result is DoorAgyTurnResult.Completed && tools.pages.unread()) {
+            if (tools.pages.direct) return continueParts(result)
             if (goOn("Read the remaining message pages before answering.")) return null
             return DoorAgyTurnResult.Failed("Gemini did not finish reading the message")
         }
@@ -209,7 +207,7 @@ internal class PromptDriver(
 
     private fun continueParts(result: DoorAgyTurnResult.Completed): DoorAgyTurnResult? {
         if (result.incomplete) return result
-        val next = agy.prompt(pages.nextPart()) ?: return DoorAgyTurnResult.Failed(PROMPT_REJECTED_MSG)
+        val next = agy.prompt(tools.pages.nextPart()) ?: return DoorAgyTurnResult.Failed(PROMPT_REJECTED_MSG)
         promptId = next
         if (state.publishPrompt(ActivePrompt(next, mailbox))) return null
         return DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
@@ -238,7 +236,7 @@ internal class PromptDriver(
         when (acp.sessionUpdate(update)) {
             "agent_thought_chunk" -> acp.contentText(update).takeIf(String::isNotEmpty)?.let { sink.onThinking(it) }
             "agent_message_chunk" -> acp.contentText(update).takeIf(String::isNotEmpty)?.let {
-                if (pages.unread()) return
+                if (tools.pages.unread()) return
                 said.append(it)
                 sink.onText(it)
             }

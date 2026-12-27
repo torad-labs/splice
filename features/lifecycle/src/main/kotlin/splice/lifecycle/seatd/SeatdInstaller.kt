@@ -5,6 +5,7 @@ import splice.core.util.HandledFailures
 import splice.lifecycle.release.ReleaseDirectories
 import splice.lifecycle.upgrade.JdkUpgradeFetch
 import splice.lifecycle.upgrade.ReleaseLock
+import splice.lifecycle.upgrade.ReleaseMutation
 import splice.lifecycle.upgrade.ReleaseOrder
 import splice.lifecycle.upgrade.UpgradeFetch
 import splice.storage.config.InstallPaths
@@ -132,7 +133,9 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
             SeatdBinLinks(versions.root, paths.binDir).link(location.path.parent)
             return Result.AlreadyInstalled(location)
         }
-        return existing() ?: underLock(versions.root, messages) {
+        // Creating bin links is a write too. If another install finishes first, verify its asset and
+        // reuse it under the same lock rather than running the download or activation again.
+        return underLock(versions.root, messages) {
             existing() ?: SeatdStage(versions, paths.binDir, location, fetch ?: downloader, messages).install(asset)
         }
     }
@@ -140,16 +143,16 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
     private fun versions(platform: SeatdPlatform): SeatdVersions =
         SeatdVersions(InstallPaths(envReader = env).seatdRoot, platform)
 
-    private inline fun underLock(
+    private fun underLock(
         root: Path,
         messages: SeatdInstallFailures,
-        run: () -> Result,
+        run: ReleaseMutation<Result>,
     ): Result = try {
         if (Files.isSymbolicLink(root)) {
             messages.notWritable(root)
         } else {
             val lock = ReleaseLock(root.resolve(SEATD_INSTALL_LOCK))
-            lock.held { run() } ?: messages.inProgress()
+            lock.held(run) ?: messages.inProgress()
         }
     } catch (failure: IOException) {
         HandledFailures.record("seatd_installer.lock", failure)

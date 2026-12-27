@@ -52,15 +52,18 @@ class ModGuardianLossTest {
                 assertTrue(why.contains("guardian was killed"), why)
                 assertTrue(why.contains("group ${mod.host.pid()} may still be running"), why)
 
-                val refused = rig.enable(client, "watched")
-                assertEquals("failed", refused.getValue("state").jsonPrimitive.content)
+                val pending = rig.enable(client, "watched")
+                assertEquals("starting", pending.getValue("state").jsonPrimitive.content)
+                val pendingWhy = pending.getValue("why").jsonPrimitive.content
+                assertTrue(pendingWhy.contains("Waiting to start automatically"), pendingWhy)
                 assertTrue(mod.host.isAlive)
                 assertTrue(mod.helper.isAlive)
 
                 mod.releaseHost()
                 rig.eventually { true.takeUnless { mod.host.isAlive || mod.helper.isAlive } }
-                val restarted = rig.enable(client, "watched")
-                assertEquals("running", restarted.getValue("state").jsonPrimitive.content)
+                val restarted = rig.eventually {
+                    rig.rows(client).single().takeIf { it["state"]?.jsonPrimitive?.content == "running" }
+                }
                 assertNotEquals(mod.host.pid(), restarted.getValue("pid").jsonPrimitive.long)
             }
         } finally {

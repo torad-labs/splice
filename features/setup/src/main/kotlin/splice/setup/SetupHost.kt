@@ -39,4 +39,6 @@ public data class SetupHost(
     internal val steps: HostSteps,
     internal val signIns: OAuthLoginSpecs,
     internal val prompt: AddPrompter,
-)
+) {
+    public val recovery: DaemonRecovery get() = DaemonRecovery(daemon, restart)
+}

@@ -27,6 +27,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.SafeFailureText
+import splice.desktop.setup.DesktopOverrideRepair
 import splice.desktop.setup.DesktopPolicySettings
 import splice.desktop.setup.DesktopPolicyTarget
 import splice.desktop.setup.PolicyOverridesRead
@@ -51,13 +52,15 @@ internal class DesktopPolicyRoutes(private val target: PolicyTargetSource) {
 
     suspend fun patch(call: ApplicationCall) {
         val desktop = target() ?: return reply(call, HttpStatusCode.ServiceUnavailable, refused(POLICY_NOT_WIRED))
-        val patch = settings.patch(call.receiveText())
+        val raw = call.receiveText()
+        val repair = DesktopOverrideRepair(raw, call.request.queryParameters["repair"])
+        val patch = settings.patch(raw)
             ?: return reply(call, HttpStatusCode.BadRequest, refused("expected a JSON object of policy keys"))
         patch.refusal()?.let { why ->
             val keys = JsonObject(patch.refused.mapValues { JsonPrimitive(it.value) })
             return reply(call, HttpStatusCode.BadRequest, JsonObject(refused(why) + ("keys" to keys)))
         }
-        val answer = mutation.withLock { withContext(io) { changed(desktop, patch) } }
+        val answer = mutation.withLock { withContext(io) { changed(desktop, patch, repair) } }
         reply(call, answer.status, answer.body)
     }
 
@@ -65,13 +68,17 @@ internal class DesktopPolicyRoutes(private val target: PolicyTargetSource) {
     private suspend fun changed(
         desktop: DesktopPolicyTarget,
         patch: DesktopPolicySettings.Edits,
+        repair: DesktopOverrideRepair,
     ): Answer {
         val store = desktop.policyLayers.overrides
-        return when (val read = store?.read()) {
-            null -> Answer(HttpStatusCode.ServiceUnavailable, refused(POLICY_NOT_WIRED))
-            is PolicyOverridesRead.Unreadable -> Answer(HttpStatusCode.Conflict, refused(read.why + UNREADABLE_FIX))
-            is PolicyOverridesRead.Held -> saved(desktop, patch.applyTo(read.values), patch)
+            ?: return Answer(HttpStatusCode.ServiceUnavailable, refused(POLICY_NOT_WIRED))
+        val read = store.read()
+        repair.conflict(store.file, (read as? PolicyOverridesRead.Unreadable)?.why)?.let {
+            return Answer(HttpStatusCode.Conflict, it)
         }
+        val held = (read as? PolicyOverridesRead.Held)?.values ?: JsonObject(emptyMap())
+        val answer = saved(desktop, patch.applyTo(held), patch)
+        return answer.copy(body = repair.report(answer.body))
     }
 
     /** Save and publish only the accepted changes, including explicit resets. */
@@ -121,6 +128,3 @@ internal class DesktopPolicyRoutes(private val target: PolicyTargetSource) {
 
 // What the routes answer before the daemon has wired its Desktop part.
 private const val POLICY_NOT_WIRED = "splice desktop: the Desktop policy opens once the daemon's door is up"
-
-// What a person does about an overrides file splice can't read, after why.
-private const val UNREADABLE_FIX = "; fix it or move it aside, and Settings shows splice's defaults again"

@@ -412,6 +412,18 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         mapOf("writeAtomic0600(" to 1),
     "integrations/mcp/src/main/kotlin/splice/control/mcp/hub/HubHolderRetirements.kt" to mapOf("writeAtomic0600(" to 1),
     "integrations/mcp/src/main/kotlin/splice/control/mcp/hub/HubDrainPins.kt" to mapOf("writeAtomic0600(" to 1),
+    // Private handover envelopes, operator-approved link repairs and damaged settings backups.
+    "features/desktop/src/main/kotlin/splice/desktop/acp/PeerTransfer.kt" to mapOf(
+        "createNew0600(" to 1,
+        "JsonlSink.appendLine(" to 1,
+    ),
+    "features/desktop/src/main/kotlin/splice/desktop/setup/DesktopOverrideRepair.kt" to mapOf(
+        "createNew0600(" to 1,
+    ),
+    "integrations/claude-code/src/main/kotlin/splice/client/resume/LinkRepair.kt" to mapOf(
+        "Files.move(" to 2,
+        "Files.createSymbolicLink(" to 1,
+    ),
     // Oct 13: canonical MCP publication replaces McpHubWiring's boot overwrite. One first-run create, then the
     // no-bootstrap fence, its copy carried from mcp-hub, the active key and its binding, in their disk page rows.
     "integrations/claude-code/src/main/kotlin/splice/client/mcp/McpAccessPublication.kt" to mapOf(

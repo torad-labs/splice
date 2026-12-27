@@ -17,9 +17,9 @@ import splice.core.wire.HttpStatus
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.ControlReply
 import splice.daemonclient.LocalDaemon
-import splice.daemonclient.MgmtKeyRead
 import splice.daemonclient.PostReading
 import splice.daemonclient.command.END_OF_FLAGS
+import splice.setup.DaemonRecovery
 
 /** The actions `splice console` takes, as its usage line prints them, after the one flag the bare command takes. */
 public const val CONSOLE_PILOT_USAGE: String =
@@ -56,6 +56,7 @@ internal class ConsolePilotCommand(
     env: EnvReader,
     private val out: TerminalOutput,
     private val err: TerminalOutput,
+    private val recovery: DaemonRecovery,
 ) {
     private val local = LocalDaemon(env, err)
     private val json = SpliceJson.ignoreUnknown
@@ -71,15 +72,21 @@ internal class ConsolePilotCommand(
             err.line("usage: splice console $CONSOLE_PILOT_USAGE")
             return USAGE_EXIT
         }
-        val url = local.url("/api/console/pilot")
-        val reading = when (val read = local.mgmtKey()) {
-            is MgmtKeyRead.Present -> ControlPlaneClient.post(url, read.key, order, READ_MS)
-            is MgmtKeyRead.Absent, is MgmtKeyRead.Unreadable ->
-                return refuse("splice holds no readable management key yet, so nothing was done.")
-        }
+        val port = local.controlPort()
+        val url = "http://127.0.0.1:$port/api/console/pilot"
+        val words = flagged.filterNot { it == JSON_FLAG } + literal
+        fun post(key: String) = ControlPlaneClient.post(url, key, order, READ_MS)
+        // A target from the last snapshot is valid only on the tab that showed it.
+        val reading = if (words.singleOrNull() in setOf("snapshot", "read")) {
+            recovery.write(local, port, ::post)
+        } else {
+            local.key()?.let(::post)
+        } ?: return refuse("No readable management key for this console. Check `splice status`.")
         return when (reading) {
             is PostReading.Answered -> said(reading.reply, raw)
-            PostReading.NotConnected -> refuse("the daemon isn't running, so nothing was done.")
+            PostReading.NotConnected -> refuse(
+                "The console is offline. Use `splice console snapshot` to reconnect and inspect the current page.",
+            )
             PostReading.CutAfterSending -> refuse(
                 "the daemon dropped the connection after the order went up, as a restart does, so it may have " +
                     "run. Run `splice console snapshot` before you try again.",
@@ -126,8 +133,7 @@ internal class ConsolePilotCommand(
         val done = reply.status in ControlPlaneClient.OK_RANGE && JsonScalars.str(body, "ok") == "true"
         return when {
             reply.status == HttpStatus.NOT_FOUND -> refuse(
-                "the daemon that is running is older than this splice and cannot drive the console. " +
-                    "Run `splice restart`, then try again.",
+                "The pilot route is unavailable. Use `splice console snapshot` to reconnect to a compatible daemon.",
             )
             raw -> {
                 out.line(reply.body)

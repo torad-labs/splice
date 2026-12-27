@@ -51,6 +51,8 @@ internal class ClientScriptRun(
 
     @Volatile var cell: ClientScriptCell? = null
 
+    @Volatile var awaitingSlot: Boolean = false
+
     @Volatile var stopped: Boolean = false
 
     /** The finished answer, given again to a reader that lost the first one. */

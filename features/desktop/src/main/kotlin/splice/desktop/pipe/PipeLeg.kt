@@ -9,13 +9,24 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
+import splice.desktop.acp.PeerTransfer
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 
 /** The running [process], whose session record is kept under [sessions]. */
-public class PipeLeg(private val process: Process, private val sessions: Path) {
+public class PipeLeg(
+    private val process: Process,
+    private val sessions: Path,
+    public val transfer: PeerTransfer = PeerTransfer(sessions),
+) {
+    /** Only this still-live program or its own wrapper child can claim a peer handover. */
+    public fun owns(pid: Long?): Boolean = process.isAlive && pid != null &&
+        (process.pid() == pid || process.toHandle().descendants().anyMatch { it.pid() == pid })
+
+    public val alive: Boolean get() = process.isAlive
+
     private val input = process.outputStream.bufferedWriter(StandardCharsets.UTF_8)
 
     /** Writes Desktop's [line] to the program; false once the program no longer reads. */

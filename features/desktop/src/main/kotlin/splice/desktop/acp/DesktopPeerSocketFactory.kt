@@ -85,7 +85,7 @@ public class DesktopPeerSocketFactory(
             user = user,
             sender = PeerSender(bound.socket.toString(), sessionId),
             outbox = outbox,
-            queue = DesktopPeerQueue(io, log),
+            queue = DesktopPeerQueue(io, log, TransferFiles.writer(env, sessionsDir, sessionId, log)),
             io = io,
             log = log,
         )
@@ -171,6 +171,10 @@ private class LiveDesktopPeerInbox(
     override val procStart: String? get() = target.procStart
 
     override val incoming: ReceiveChannel<DesktopPeerMessage> get() = context.queue.incoming
+
+    override fun handOver() {
+        context.queue.handOver()
+    }
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return

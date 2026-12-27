@@ -26,6 +26,7 @@ import splice.app.control.kept.StoreKeptRoutes
 import splice.app.control.kept.TranscriptCopiesKept
 import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.KeptHistoryStores
+import splice.app.control.mount.RetainedChanges
 import splice.codemode.bridge.state.kept.CodeModeKeptStore
 import splice.core.config.Knob
 import splice.core.util.Cancellables
@@ -41,6 +42,8 @@ import splice.http.JsonReply
 import splice.sessions.activity.SparedEdges
 import splice.storage.config.ConfigService
 import splice.usage.sources.EconomicsStoreSource
+
+private const val HISTORY_PATH = "/api/history"
 
 /** Settings > Your data's history row: what is held, what a shorter window would delete, and the
  *  save that deletes exactly that. */
@@ -58,6 +61,7 @@ internal class HistoryWiring(
     // The scan cache lives here, across calls; the routes are built per call like every other
     // console port, so a port wired after mount is still read.
     private val inventory = HistoryDays()
+    private val changes = RetainedChanges(fileIo)
 
     private val window = HistoryWindowStore { text ->
         val written = config.patch(mapOf(Knob.HISTORY_RETENTION_DAYS.key to text))
@@ -123,23 +127,23 @@ internal class HistoryWiring(
     }
 
     fun register(route: Route) {
-        route.get("/api/history") {
+        route.get(HISTORY_PATH) {
             guard.guarded(call) {
                 val days = call.request.queryParameters["days"]
-                withContext(fileIo) { routes().read(config.getConfig().historyWindow, days) }.send(call)
+                changes.read(call, HISTORY_PATH) { routes().read(config.getConfig().historyWindow, days) }
             }
         }
-        route.put("/api/history") {
+        route.put(HISTORY_PATH) {
             guard.guarded(call) {
                 val asked = call.receiveText()
-                withContext(fileIo) { routes().save(asked) }.send(call)
+                changes.change(call, HISTORY_PATH, asked) { routes().save(asked) }
             }
         }
         route.delete("/api/kept/turns") {
             guard.guarded(call) {
-                withContext(fileIo) {
+                changes.change(call, HISTORY_PATH) {
                     TurnKeptRoutes(ports.turnStatistics, liveTotals()).delete()
-                }.send(call)
+                }
             }
         }
         route.get("/api/kept/stores") {

@@ -338,6 +338,10 @@ public sealed class Command {
         override suspend fun run(): Int = sessionVerbs.relaunch()
     }
 
+    internal data object SessionsRelaunchWhenIdle : Command() {
+        override suspend fun run(): Int = sessionVerbs.relaunch(whenIdle = true)
+    }
+
     /** Oct 27, 2026: `splice sessions --json`, the same sessions as one JSON document, for a program to read. */
     internal data object SessionsAsJson : Command() {
         override suspend fun run(): Int {
@@ -378,7 +382,7 @@ public sealed class Command {
      *  `--follow`, each line of it is one value, written as it arrives. */
     internal data class Feed(val name: String, val follow: Boolean = false) : Command() {
         override suspend fun run(): Int {
-            val verb = FeedCommand(printed, warned)
+            val verb = FeedCommand(printed, warned, recovery = SetupWiring(warned, warned).host().recovery)
             return outcomeExitCode(verb.run(name, follow, environment))
         }
     }

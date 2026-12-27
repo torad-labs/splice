@@ -6,8 +6,7 @@
 // CHEAP ON EVERY OTHER PROMPT: the script calls the daemon only when the prompt opens with /fast, /ultrafast or the
 // skill's sentinel; every other prompt costs a bash glob. The daemon decides what is a command (`/fastidious` is not).
 //
-// A DAEMON THAT DOES NOT ANSWER still stops an exact command, saying the speed is unchanged: a /fast that went on to the
-// model would be read as a request to it, and the person would never learn the switch did not happen.
+// An unanswered toggle may have landed. Only retry a refused connection, never an ambiguous write.
 //
 // NO SECRET IN THE SCRIPT, NONE IN ARGV: the control port, the head key and the PATH of the daemon's 0600 turn-key
 // header file, which curl reads with `-H @file` (the resume hook's reason, ResumeHook).
@@ -37,7 +36,8 @@ internal object SpeedHook : DaemonHook {
             put("decision", "block")
             put(
                 "reason",
-                "splice's daemon did not answer, so this session's speed is unchanged. Try again once it is up.",
+                "splice's daemon did not answer. The speed is unconfirmed. Use the command with on or off " +
+                    "to set it explicitly when connected.",
             )
         },
     )
@@ -54,11 +54,27 @@ internal object SpeedHook : DaemonHook {
         }
         appendLine("  *) exit 0 ;;")
         appendLine("esac")
-        appendLine("out=\"$d(printf '%s' \"${d}input\" | curl -sSf -m ${ResumeHook.CURL_TIMEOUT_S} -X POST \\")
-        appendLine("  -H ${shellSingleQuote("@$authHeaderFile")} \\")
-        appendLine("  -H 'Content-Type: application/json' --data-binary @- \\")
-        appendLine("  \"http://127.0.0.1:$controlPort/hooks/speed/$headKey\" 2>/dev/null)\"")
-        appendLine("if [ -n \"${d}out\" ]; then printf '%s' \"${d}out\"; exit 0; fi")
+        appendLine("ask_splice_speed() {")
+        appendLine("  curl -sSf --connect-timeout 1 -m \"${d}1\" -X POST \\")
+        appendLine("    -H ${shellSingleQuote("@$authHeaderFile")} \\")
+        appendLine("    -H 'Content-Type: application/json' --data-binary @- \\")
+        appendLine("    \"http://127.0.0.1:$controlPort/hooks/speed/$headKey\" 2>/dev/null")
+        appendLine("}")
+        // curl 7 is a connect failure. All other failures can follow a successful toggle.
+        appendLine("for pause in 0 0.2 0.4 0.8 1.6; do")
+        appendLine("  if [ \"${d}pause\" != 0 ]; then sleep \"${d}pause\"; fi")
+        appendLine("  out=\"$d(printf '%s' \"${d}input\" | ask_splice_speed ${ResumeHook.CURL_TIMEOUT_S})\"")
+        appendLine("  code=$d?")
+        appendLine("  [ \"${d}code\" -eq 7 ] || break")
+        appendLine("done")
+        appendLine("if [ \"${d}code\" -eq 0 ] && [ -n \"${d}out\" ]; then printf '%s' \"${d}out\"; exit 0; fi")
+        // The read has no top-level prompt, so even an old daemon cannot mistake it for a second toggle.
+        appendLine("if [ \"${d}code\" -ne 7 ]; then")
+        appendLine("  out=\"$d(printf '{\"speed_after_no_reply\":%s}' \"${d}input\" | ask_splice_speed 2)\"")
+        appendLine("  if [ \"$d?\" -eq 0 ] && [[ ${d}out == *'\"decision\"'* ]]; then")
+        appendLine("    printf '%s' \"${d}out\"; exit 0")
+        appendLine("  fi")
+        appendLine("fi")
         // The daemon did not answer: on a dedicated ChatGPT head stop both /fast and /ultrafast, while on the
         // multi-provider door fail open for /fast so Claude Code's native /fast is never blocked when offline.
         val offlineCommands = if (headKey == DOOR_HOOK_KEY) "ultrafast" else "(fast|ultrafast)"

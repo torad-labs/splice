@@ -18,7 +18,6 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.time.LocalDate
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 /** A day file's own name, then JsonlSink's lock, its newest rolled generation and the trace body files beside it.
@@ -32,9 +31,6 @@ internal val daySiblings = listOf(
     DAY_BODY_EVICTED_SUFFIX,
     "$DAY_BODY_EVICTED_SUFFIX.tmp",
 )
-
-// A head's trace can span gigabytes; counting its rows before deletion must not time out at one screen's budget.
-private const val DELETE_WAIT_MS = 120_000L
 
 /** What one store physically holds, including rolled-only days: its rows, its bytes, and its oldest day holding data
  *  (null when none does). [bodiesRemoved] are the days still held whose prompts and answers the body budget removed
@@ -67,7 +63,7 @@ internal class DayDeleteMarker(private val dir: Path, prefix: String, private va
     }
 }
 
-/** Bounded wait for the file lane, keeping refusal and incomplete work distinct from a completed delete. */
+/** The single accepted deletion and the inventory it actually removed. */
 private class DayDeleteWait {
     val ready = CountDownLatch(1)
     val result = AtomicReference<Result<DayInventory>?>(null)
@@ -75,9 +71,8 @@ private class DayDeleteWait {
     @Throws(IOException::class, InterruptedException::class)
     fun await(queued: Boolean): DayInventory {
         if (!queued) throw IOException("the file lane refused the delete; nothing was removed")
-        if (!ready.await(DELETE_WAIT_MS, TimeUnit.MILLISECONDS)) {
-            throw IOException("the delete is still running; read inventory before retrying")
-        }
+        // The control route bounds each HTTP wait. The original operation follows the lane to completion.
+        ready.await()
         return checkNotNull(result.get()).getOrThrow()
     }
 }
@@ -135,7 +130,7 @@ public class DayFiles @JvmOverloads constructor(
     public fun deleted(): Boolean = marker.exists()
 
     /** Delete after earlier appends on the same file lane, then mark the empty store before later writes.
-     *  A rejected or timed-out lane never claims the deletion finished. Call from an I/O dispatcher. */
+     *  A rejected lane never claims the deletion finished. Call from an I/O dispatcher. */
     @Throws(IOException::class, InterruptedException::class)
     public fun deleteKept(retentionDays: Int): DayInventory {
         val wait = DayDeleteWait()

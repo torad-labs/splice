@@ -71,7 +71,7 @@ internal class SessionRegistryLink(
             // "link() logs its own declines" contract and sent the visibility hunt elsewhere.
             log(
                 "[materialize] sessions registry NOT linked: $dst is unexpected non-directory " +
-                    "content, kept as-is; move it aside to share the registry\n",
+                    "content, kept as-is. ${LinkRepair.offer(dst, globalSessions)}\n",
             )
             return
         }

@@ -243,11 +243,12 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
     // Oct 26, 2026: `sessions relaunch` relaunches each session holding a planted turn key (SessionsRelaunchCommand).
     // Oct 27, 2026: `sessions --json` prints the same sessions as one JSON document (SessionsJson).
     "sessions" to CommandRegistration(
-        "[relaunch | $CLI_JSON_FLAG]",
+        "[relaunch [--when-idle] | $CLI_JSON_FLAG]",
         CommandFactory { a ->
             when {
                 a.size == 1 -> Command.Sessions
                 a.size == 2 && a[1] == "relaunch" -> Command.SessionsRelaunch
+                a.drop(1) == listOf("relaunch", "--when-idle") -> Command.SessionsRelaunchWhenIdle
                 a.size == 2 && a[1] == CLI_JSON_FLAG -> Command.SessionsAsJson
                 else -> null
             }

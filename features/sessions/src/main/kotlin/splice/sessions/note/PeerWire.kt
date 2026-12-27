@@ -121,7 +121,7 @@ public object PeerWire {
     /** A peer's message to the session [sessionId], from [sender]: `from` and `from-name` both come from the sender.
      *  The frame's `from` takes the receipts and the envelope's `from` takes the replies (spec, Facts). A sender on
      *  another machine has no inbox here, and its frame names none: only its `from-name`, `<peer>@<machine>`. */
-    internal fun encodeMessage(msgId: String, sessionId: String?, text: String, sender: PeerSender): String =
+    public fun encodeMessage(msgId: String, sessionId: String?, text: String, sender: PeerSender): String =
         buildJsonObject {
             put("msgV", WIRE_VERSION)
             put("msg_id", msgId)

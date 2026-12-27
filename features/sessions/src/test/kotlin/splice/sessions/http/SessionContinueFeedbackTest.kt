@@ -197,7 +197,7 @@ class SessionContinueFeedbackTest {
             keepDraft(draftText(LEAD, "queued"))
         }
 
-        val reply = move(LEAD, """{"head":"codex"}""")
+        val reply = move(LEAD, """{"head":"codex","stop":true}""")
 
         assertEquals(HttpStatusCode.Conflict, reply.status, reply.body)
         val body = rig.json(reply.body)
@@ -223,7 +223,7 @@ class SessionContinueFeedbackTest {
             }
             val pressed = terminal.pressed.size
 
-            val reply = move(LEAD, """{"head":"codex"}""")
+            val reply = move(LEAD, """{"head":"codex","stop":true}""")
 
             assertEquals(HttpStatusCode.Conflict, reply.status, "left $left: ${reply.body}")
             val body = rig.json(reply.body)

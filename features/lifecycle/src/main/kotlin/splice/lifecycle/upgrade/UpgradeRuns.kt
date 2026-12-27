@@ -30,7 +30,8 @@ import splice.lifecycle.release.ReleaseDirectories
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 internal const val RUN_FILE = "run.json"
 internal const val RUN_OUTPUT = "output.log"
@@ -90,7 +91,7 @@ public data class UpgradeRunView(
 }
 
 public sealed class UpgradeRunStart {
-    public data class Started(val run: UpgradeRunView) : UpgradeRunStart()
+    public data class Started(val run: UpgradeRunView, val joined: Boolean = false) : UpgradeRunStart()
 
     /** Another run is still going, or starting; nothing new was started. */
     public data object Busy : UpgradeRunStart()
@@ -112,37 +113,31 @@ public class UpgradeRuns(env: EnvReader, private val launcher: UpgradeRunLaunche
     private val root: Path = layout.share.resolve("upgrade-runs")
     private val json = SpliceJson.ignoreUnknown
 
-    // One start at a time, without holding a monitor across the run's files and the launch: a second
-    // request while one starts is Busy, as one while a run goes is.
-    private val starting = AtomicBoolean(false)
-
-    // A run's id leads with its start in zero-padded millis, so the newest sorts last by name; two starts
-    // in one millisecond still get distinct, ordered stamps. Written only while [starting] is held.
+    // Serialize only creation. Once the launcher returns the on-disk run is authoritative across daemon restarts.
+    private val starting = ReentrantLock()
     private var lastStamp = 0L
 
     public fun start(request: UpgradeRequest): UpgradeRunStart {
         invalid(request)?.let { return UpgradeRunStart.Invalid(it) }
-        if (!starting.compareAndSet(false, true)) return UpgradeRunStart.Busy
-        return try {
-            begin(request)
-        } finally {
-            starting.set(false)
-        }
-    }
-
-    private fun begin(request: UpgradeRequest): UpgradeRunStart =
-        if (latest()?.state == UpgradeRunState.RUNNING) UpgradeRunStart.Busy else launch(request)
-
-    /** The run's directory and record, then the launch; a launch that fails leaves no run behind. */
-    private fun launch(request: UpgradeRequest): UpgradeRunStart {
-        val started = maxOf(System.currentTimeMillis(), lastStamp + 1).also { lastStamp = it }
-        val id = "%013d-%s".format(started, UUID.randomUUID().toString().take(ID_SUFFIX))
-        val dir = Files.createDirectories(root.resolve(id))
         val args = listOf("upgrade") + when {
             request.rollback -> listOf("--rollback")
             request.to != null -> listOf("--to", request.to)
             else -> emptyList()
         } + listOfNotNull("--auto".takeIf { request.auto }, request.option?.flag)
+        return starting.withLock {
+            val running = latest()?.takeIf { it.state == UpgradeRunState.RUNNING }
+            when {
+                running == null -> launch(args)
+                running.args == args -> UpgradeRunStart.Started(running, joined = true)
+                else -> UpgradeRunStart.Busy
+            }
+        }
+    }
+
+    private fun launch(args: List<String>): UpgradeRunStart {
+        val started = maxOf(System.currentTimeMillis(), lastStamp + 1).also { lastStamp = it }
+        val id = "%013d-%s".format(started, UUID.randomUUID().toString().take(ID_SUFFIX))
+        val dir = Files.createDirectories(root.resolve(id))
         Files.writeString(dir.resolve(RUN_FILE), record(id, args, started).toString())
         val refused = launcher.launch(dir, args)
         if (refused != null) {

@@ -1,8 +1,9 @@
 // What a sender is told of a message to a Desktop Antigravity session: nothing but `delivered` when the session takes
-// it at once, `held` and then its end when it waits, and a refusal at once when too many wait already.
+// it at once, `held` and then its end when it waits, and bounded admission when all slots are full.
 package splice.desktop.acp
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -50,21 +51,18 @@ class DesktopPeerQueueTest {
     }
 
     @Test
-    fun `one message past the most that wait is refused at once, and there is room again when one was taken`() =
-        runBlocking {
-            val waiting = List(MOST) { Sender() }
-            waiting.forEach { queue.add("hello", it) }
-            val refused = Sender()
-            queue.add("one too many", refused)
-            val (status, why) = checkNotNull(refused.now()) { "it is told before anything else happens" }
-            assertEquals(DeliveryStatus.REFUSED, status)
-            assertTrue("$MOST messages already wait" in why.orEmpty(), why)
-
-            queue.incoming.receive().outcome.complete(DesktopPeerOutcome.Delivered)
-            val next = Sender()
-            queue.add("now there is room", next)
-            assertEquals(DeliveryStatus.HELD, next.next().first)
-        }
+    fun `a full inbox retains the next message until a slot opens`() = runBlocking {
+        repeat(MOST) { queue.add("hello", Sender()) }
+        val next = Sender()
+        val waiting = async { queue.add("next", next) }
+        assertEquals(DeliveryStatus.HELD, next.next().first)
+        repeat(MOST) { queue.incoming.receive().outcome.complete(DesktopPeerOutcome.Delivered) }
+        waiting.await()
+        val last = queue.incoming.receive()
+        assertEquals("next", last.content)
+        last.outcome.complete(DesktopPeerOutcome.Delivered)
+        assertEquals(DeliveryStatus.DELIVERED, next.next().first)
+    }
 
     @Test
     fun `when the session ends every sender still waiting has been told before the process may go`() = runBlocking {

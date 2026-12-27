@@ -152,6 +152,7 @@ reason = """PerfSamplingWork executes one admitted periodic telemetry sample whi
 [[groups]]
 signature = "()->Boolean"
 names = [
+    "PeerHandoff",
     "ClientFrameEmitted",
     "ClientGone",
     "ConfigRepair",
@@ -189,7 +190,7 @@ names = [
     "ProvidersConfiguredProbe",
     "CodeModeServed",
 ]
-reason = """THE CANONICAL GROUP, documented in kt-no-lambda-seam.yml's own header. ClientGone (the \
+reason = """PeerHandoff records an unclaimed message for the successor. Testing readiness in its place would lose the message or duplicate a write. THE CANONICAL GROUP, documented in kt-no-lambda-seam.yml's own header. ClientGone (the \
 client hung up, so abandon the turn) and ClientFrameEmitted (the client already saw output, so a \
 retry would duplicate it) are read a few lines apart on the same retry path and drive OPPOSITE \
 decisions; swapping them compiled before HD-22 and produced either an abandoned healthy turn or \
@@ -1018,3 +1019,8 @@ reason = """DesktopBeside opens a second Claude Desktop with the person's argume
 signature = "(PromptMailbox)->Unit"
 names = ["AbandonedPrompt", "MailboxObserver"]
 reason = """MailboxObserver in DoorAgySession records the newly opened mailbox so a failure in the streaming request can clean it up. AbandonedPrompt in DoorToolBridge signals that the last pending Desktop callback expired and tells the session to retire that mailbox. Calling the expiry handler on open would close a working prompt. Recording the mailbox on expiry would leave later messages queued behind a tool that can no longer return."""
+
+[[groups]]
+signature = "()->JsonReply"
+names = ["RetainedInventory", "RetainedMutation"]
+reason = """RetainedInventory reads the current inventory when no receipt was requested. RetainedMutation runs an approved deletion once. Confusing them could trigger a deletion on a read or report an inventory as a completed change."""

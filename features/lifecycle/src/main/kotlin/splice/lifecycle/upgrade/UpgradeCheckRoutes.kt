@@ -1,7 +1,6 @@
 // NEW: the Settings Version card's "Check" (2026-10-12):
 //
-//   POST /api/upgrade/check   reads the newest published release once, answers the snapshot (409 while a read runs,
-//                             429 with Retry-After when the last began under ten seconds ago)
+//   POST /api/upgrade/check   joins an active read, reuses a recent answer or fetches the newest release.
 //
 // {state: "never_checked" | "read" | "not_read", latest, read_at_epoch_millis, reason}. The read blocks on the network,
 // so it runs on the injected [io] dispatcher and never on a request thread. Unwired answers a named 503, like the rest
@@ -9,10 +8,8 @@
 package splice.lifecycle.upgrade
 
 import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
-import io.ktor.server.response.header
 import io.ktor.server.response.respondText
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -34,11 +31,6 @@ public class UpgradeCheckRoutes(private val checks: UpgradeChecksSource, private
         val source = checks() ?: return unwired(call)
         when (val outcome = withContext(io) { source.check() }) {
             is UpgradeCheckOutcome.Done -> reply(call, view(outcome.snapshot), HttpStatusCode.OK)
-            UpgradeCheckOutcome.Busy -> refuse(call, "A check is already running.", HttpStatusCode.Conflict)
-            is UpgradeCheckOutcome.TooSoon -> {
-                call.response.header(HttpHeaders.RetryAfter, outcome.retryAfterSeconds.toString())
-                refuse(call, "Checked a moment ago; try again shortly.", HttpStatusCode.TooManyRequests)
-            }
         }
     }
 

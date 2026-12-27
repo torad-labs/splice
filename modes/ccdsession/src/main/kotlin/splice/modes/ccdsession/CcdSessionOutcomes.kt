@@ -33,12 +33,12 @@ internal data class SpawnResult(
 )
 
 internal class CcdTaskQueue {
-    /** Puts every task whose claim is older than its lease at [now] back in the queue: what claimed it went away. */
+    /** Apply the same dismissal on a lost claim as on a failed dispatch. Never stop a launched task. */
     fun releaseLapsed(bucket: SessionBucket, now: Instant) {
-        bucket.active.replaceAll { task ->
-            val lapsed = task.claim?.let { it.at.plusSeconds(CLAIM_LEASE_SECONDS) <= now } == true
-            if (lapsed) task.copy(state = TaskState.PENDING, claim = null) else task
+        val lapsed = bucket.active.indices.filter { index ->
+            bucket.active[index].claim?.at?.plusSeconds(CLAIM_LEASE_SECONDS)?.let { it <= now } == true
         }
+        lapsed.asReversed().forEach { resolveActive(bucket, it, "released", null) }
     }
 
     fun evictIfFull(bucket: SessionBucket): List<SuggestedTask> {
@@ -67,18 +67,17 @@ internal class CcdTaskQueue {
         startedSessionId: String?,
     ): SuggestedTask? {
         val task = bucket.active[activeIdx]
-        if (outcome == "released") {
+        if (outcome == "withdraw" && task.claim != null) {
+            val waiting = task.copy(claim = task.claim.copy(dismissOnRelease = true))
+            bucket.active[activeIdx] = waiting
+            return waiting
+        }
+        if (outcome == "released" && task.claim?.dismissOnRelease != true) {
             val pending = task.copy(state = TaskState.PENDING, claim = null)
             bucket.active[activeIdx] = pending
             return pending
         }
-        val nextState = when (outcome) {
-            "started" -> TaskState.STARTED
-            "here" -> TaskState.HERE
-            "dismissed" -> TaskState.DISMISSED
-            "expired" -> TaskState.EXPIRED
-            else -> return null
-        }
+        val nextState = resolvedState(outcome) ?: return null
         bucket.active.removeAt(activeIdx)
         val finished = task.copy(
             state = nextState,
@@ -87,6 +86,14 @@ internal class CcdTaskQueue {
         )
         recordResolved(bucket, finished)
         return finished
+    }
+
+    private fun resolvedState(outcome: String): TaskState? = when (outcome) {
+        "started" -> TaskState.STARTED
+        "here" -> TaskState.HERE
+        "dismissed", "withdraw", "released" -> TaskState.DISMISSED
+        "expired" -> TaskState.EXPIRED
+        else -> null
     }
 
     fun priorDismissOutcome(bucket: SessionBucket, taskId: String): DismissOutcome {

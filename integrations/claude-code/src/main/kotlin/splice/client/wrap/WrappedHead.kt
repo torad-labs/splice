@@ -26,6 +26,7 @@ package splice.client.wrap
 
 import splice.client.Keys
 import splice.client.SymlinkOp
+import splice.client.resume.LinkRepair
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
@@ -366,8 +367,7 @@ internal class WrapLinks(private val symlink: SymlinkOp, private val now: WallCl
             !Files.exists(cmd, NOFOLLOW_LINKS) -> elsewhere(cmd, shim, commandName, caller)
             !cmd.isSymbolicLink() ->
                 WrapPreflight.Refused(
-                    "$cmd exists and is not a symlink; refusing to overwrite a real file (move it aside, or make " +
-                        "it a link to Claude Code, and try again)",
+                    "$cmd is not a symlink. If this is the Claude Code executable, ${LinkRepair.offer(cmd)}",
                 )
             else -> SymlinkPreflight.ready(cmd)
         }

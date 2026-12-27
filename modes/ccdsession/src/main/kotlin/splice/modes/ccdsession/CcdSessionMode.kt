@@ -87,7 +87,10 @@ internal class CcdSessionMode(clock: Clock = Clock.systemUTC()) : Mode {
             DismissOutcome.Expired ->
                 ModeAnswer.Text("Task $taskId has already expired and is no longer shown; do not re-queue it.")
             DismissOutcome.InFlight ->
-                ModeAnswer.Text("Task $taskId is currently being started and cannot be withdrawn; nothing was changed.")
+                ModeAnswer.Text(
+                    "Dismissal saved for $taskId. If delivery fails or expires the suggestion will disappear. " +
+                        "A task already delivered will keep running.",
+                )
             DismissOutcome.NotFound ->
                 ModeAnswer.Text("No pending task with id $taskId was found in this session.")
         }

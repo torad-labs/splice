@@ -385,7 +385,7 @@ class DesktopPolicyRoutesTest {
     }
 
     @Test
-    fun `an overrides file that is no JSON is said, gives Desktop nothing, and is not written over`() = runBlocking {
+    fun `unreadable policy can be replaced only after approval of the exact edits and original`() = runBlocking {
         Files.createDirectories(overrides.parent)
         Files.writeString(overrides, "{not json")
         val body = json.parseToJsonElement(get().bodyAsText()).jsonObject
@@ -396,6 +396,21 @@ class DesktopPolicyRoutesTest {
         assertEquals(HttpStatusCode.Conflict, answer.status)
         assertEquals("{not json", Files.readString(overrides))
         assertEquals("standard", desktop().str("desktopHome"))
+
+        val token = json.parseToJsonElement(answer.bodyAsText()).jsonObject.str("repair")
+        val changedEdit = patch("""{"desktopHome":"off"}""", "?repair=$token")
+        assertEquals(HttpStatusCode.Conflict, changedEdit.status)
+        assertEquals("{not json", Files.readString(overrides))
+        Files.writeString(overrides, "{changed")
+        val stale = patch("""{"desktopHome":"simple"}""", "?repair=$token")
+        assertEquals(HttpStatusCode.Conflict, stale.status)
+        assertEquals("{changed", Files.readString(overrides))
+        val fresh = json.parseToJsonElement(stale.bodyAsText()).jsonObject.str("repair")
+        val repaired = patch("""{"desktopHome":"simple"}""", "?repair=$fresh")
+        assertEquals(HttpStatusCode.OK, repaired.status)
+        val backup = json.parseToJsonElement(repaired.bodyAsText()).jsonObject.str("backup")
+        assertEquals("{changed", Files.readString(Path.of(backup)))
+        assertEquals("simple", desktop().str("desktopHome"))
     }
 
     @Test
@@ -527,10 +542,11 @@ class DesktopPolicyRoutesTest {
     private suspend fun get(): HttpResponse =
         client.get("$baseUrl/api/desktop/policy") { header("Authorization", "Bearer $mgmtKey") }
 
-    private suspend fun patch(body: String): HttpResponse = client.patch("$baseUrl/api/desktop/policy") {
-        header("Authorization", "Bearer $mgmtKey")
-        jsonBody(body)
-    }
+    private suspend fun patch(body: String, suffix: String = ""): HttpResponse =
+        client.patch("$baseUrl/api/desktop/policy$suffix") {
+            header("Authorization", "Bearer $mgmtKey")
+            jsonBody(body)
+        }
 
     private fun io.ktor.client.request.HttpRequestBuilder.jsonBody(body: String) {
         contentType(ContentType.Application.Json)

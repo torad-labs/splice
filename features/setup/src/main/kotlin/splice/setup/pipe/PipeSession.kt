@@ -80,6 +80,9 @@ internal class PipeSession(
         if (id == null) err.line("splice desktop launch: the session's id is not known, so $model starts a new one")
         val leg = start(now.line.switchedTo(model, id)) ?: return false
         listOfNotNull(initialize, setModel).forEach(leg::send)
+        if (now.line.antigravity && id != null) {
+            scope.launch(io) { now.leg.transfer.submit(leg, id, io, err) }
+        }
         return true
     }
 

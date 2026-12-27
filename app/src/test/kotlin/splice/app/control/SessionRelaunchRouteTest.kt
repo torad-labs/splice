@@ -148,6 +148,10 @@ internal class SessionRelaunchRouteTest : SessionRelaunchRig() {
             val reply = daemon.relaunch(REVIEW)
 
             assertEquals(HttpStatusCode.Conflict, reply.first, reply.second)
+            assertTrue(""""when_idle":true""" in reply.second, reply.second)
+            val stale = daemon.move(REVIEW, """{"head":"claude","model":"other","owner":"replaced"}""")
+            assertEquals(HttpStatusCode.Conflict, stale.first, stale.second)
+            assertTrue(""""pane_taken"""" in stale.second, stale.second)
             assertTrue(terminal.sent.isEmpty() && terminal.held.isEmpty(), "nothing typed, no pane kept")
             assertTrue(terminal.restarted.isEmpty() && terminal.opened.isEmpty(), "nothing started")
             assertEquals(review, panes.paneFor(REVIEW), "it stays where it runs")

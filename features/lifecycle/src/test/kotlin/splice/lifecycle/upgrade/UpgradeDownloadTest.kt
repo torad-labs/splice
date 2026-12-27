@@ -174,6 +174,23 @@ internal class UpgradeDownloadTest {
     }
 
     @Test
+    fun `a stalled initial answer retries the full request and verifies the downloaded bytes`(@TempDir dir: Path) {
+        val url = serve { exchange, request ->
+            if (request == 1) {
+                now.addAndGet(61_000)
+                released.await(30, TimeUnit.SECONDS)
+            } else {
+                whole(exchange)
+            }
+        }
+        val target = dir.resolve("splice.jar")
+        val got = JdkUpgradeFetch(pacing).download(url, target, sha(body), QuietDownload())
+        assertEquals(Downloaded.Landed, got)
+        assertTrue(body.contentEquals(Files.readAllBytes(target)))
+        assertTrue(ranges.all { it == null })
+    }
+
+    @Test
     fun `a cut connection resumes from where it stopped`(@TempDir dir: Path) {
         val url = serve { exchange, request -> if (request == 1) cut(exchange, 400_000) else rest(exchange) }
         val seen = Seen(ProgressLines(TerminalOutput { }, "splice.jar")) { }

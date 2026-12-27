@@ -55,7 +55,7 @@ internal class DesktopCommand(
         lastError = line
         host.err.line(line)
     }
-    private val client = DoorClient("desktop", env, trackingErr, host.daemon)
+    private val client = DoorClient("desktop", env, trackingErr, host.recovery)
     private val verbs = DoorVerbs(
         client,
         out,

@@ -3,9 +3,13 @@
 package splice.sessions.http.moves
 
 import io.ktor.http.HttpStatusCode
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import splice.core.session.SessionKey
 import splice.core.session.SessionPane
 import splice.core.util.Cancellables
+import splice.core.util.JsonScalars
 import splice.http.JsonReply
 import splice.sessions.http.PaneTurns
 import splice.sessions.http.Refusal
@@ -29,7 +33,12 @@ private const val MOVE_NOT_OURS =
 // list counts as working. Its /exit answers "Background work is running" with "Exit and stop tasks" focused.
 
 /** What the press asked beyond the move: whether to empty the prompt, and the session's act count as it came. */
-internal data class MoveAsk(val clear: Boolean, val seen: Long)
+internal data class MoveAsk(val request: MoveRequest, val seen: Long, val turn: String?) {
+    fun permitsStop(): Boolean {
+        if (!request.stop) return false
+        return request.turn == null || request.turn == turn
+    }
+}
 
 internal class HandoverExecutor(
     private val drive: SessionDrive,
@@ -68,8 +77,16 @@ internal class HandoverExecutor(
         move: Move,
         ask: MoveAsk,
     ): JsonReply {
+        if (move.working) {
+            asking(driving, pane, move)?.let { return it }
+            if (!ask.permitsStop()) return stopChoice(ask)
+        }
+        // A legacy clear explicitly names the draft visible at the start of this request. It never
+        // covers text restored by Stop or typed while we waited in the pane's queue.
+        val draft = beforeStop(ask, move)
         if (move.working) stopTurn(driving, pane, move, ask)?.let { return it }
         asking(driving, pane, move)?.let { return it }
+        var clear = false
         val exit = object : PaneTurns.Exit {
             override val process = move.process
 
@@ -80,7 +97,7 @@ internal class HandoverExecutor(
                     // person's to send or discard, whatever else holds the session now, so it is named first
                     now != null && drive.feedback.unsent(now) -> Refusals.reply(
                         HttpStatusCode.Conflict,
-                        "$FEEDBACK_HELD, so nothing was started on ${move.head}",
+                        "$FEEDBACK_HELD. Review it in the terminal before moving.",
                         Refusal.FEEDBACK,
                     )
                     // working now, on a turn the move did not stop: one the person started in the terminal itself,
@@ -88,22 +105,26 @@ internal class HandoverExecutor(
                     // (RegistryHandover).
                     state in busy -> Refusals.reply(
                         HttpStatusCode.Conflict,
-                        "it started working while the move waited its turn, so nothing was started on ${move.head}",
+                        "A new turn started. The move will need to wait for that turn.",
                         Refusal.WORKING,
                     )
                     // background shells a stopped turn left running, or ones started since: /exit would stop them
                     state == RUNNING_SHELLS -> Refusals.reply(
                         HttpStatusCode.Conflict,
-                        "it has background work its /exit would stop, so nothing was started on ${move.head}",
+                        "The client has background work that would end on exit.",
                         Refusal.WORKING,
                     )
-                    ask.clear -> null
-                    else -> drive.drafted(move.session)
+                    now?.status?.waitingFor != null -> question()
+                    else -> {
+                        val held = drive.drafted(move.session)
+                        clear = ask.request.clear && draft != null && draftText(held) == draft
+                        held.takeUnless { clear }
+                    }
                 }
             }
 
             override fun keys(): JsonReply? = Cancellables.runCatchingCleanup {
-                if (ask.clear) driving.terminal.press(pane, SessionKey.CLEAR)
+                if (clear) driving.terminal.press(pane, SessionKey.CLEAR)
                 driving.terminal.send(pane, EXIT_COMMAND)
             }.exceptionOrNull()?.let(resume::refusedByTerminal)
 
@@ -113,7 +134,8 @@ internal class HandoverExecutor(
 
             override fun stayed(): JsonReply = Refusals.reply(
                 HttpStatusCode.GatewayTimeout,
-                "its client did not exit within ${EXIT_SECONDS}s, so nothing was started on ${move.head}",
+                "The original client is still exiting after ${EXIT_SECONDS}s. Keep waiting or inspect its terminal.",
+                Refusal.EXITING,
             )
         }
         return drive.turns.leave(pane, move.session, again(driving, move), exit) ?: resume.resume(driving, pane, move)
@@ -123,13 +145,13 @@ internal class HandoverExecutor(
      *  turn given to the session after the press came is not the one the move decided to stop (sixth review). */
     private suspend fun stopTurn(driving: SessionDriver, pane: SessionPane, move: Move, ask: MoveAsk): JsonReply? {
         drive.turns.ending(pane, move.session, again(driving, move)) {
-            changed(move, ask) ?: Cancellables.runCatchingCleanup { driving.terminal.press(pane, SessionKey.STOP) }
-                .exceptionOrNull()?.let(resume::refusedByTerminal)
+            changed(move, ask) ?: checkedStop(driving, pane, move, ask)
         }?.let { return it }
         if (!handover.stopped(move.session, STOP_SECONDS)) {
             return Refusals.reply(
                 HttpStatusCode.GatewayTimeout,
-                "its turn did not stop within ${STOP_SECONDS}s, so nothing was started on ${move.head}",
+                "The turn is still stopping after ${STOP_SECONDS}s. Keep waiting or inspect its terminal.",
+                Refusal.STOPPING,
             )
         }
         return null
@@ -140,11 +162,43 @@ internal class HandoverExecutor(
      *  refused, since nothing is typed there and the wait that follows is what ends its mark ([PaneTurns.leave]). */
     private fun asking(driving: SessionDriver, pane: SessionPane, move: Move): JsonReply? =
         drive.turns.ending(pane, move.session, again(driving, move)) {
-            Refusals.reply(
-                HttpStatusCode.Conflict,
-                "it is waiting on an answer, so nothing was started on ${move.head}; answer it before moving it",
-            ).takeIf { drive.asks(driving, pane) }
+            question().takeIf { drive.asks(driving, pane) }
         }
+
+    private fun checkedStop(driving: SessionDriver, pane: SessionPane, move: Move, ask: MoveAsk): JsonReply? {
+        val record = lookup.live(move.session) ?: return MoveIdentity.changed()
+        return when {
+            record.status.waitingFor != null || drive.asks(driving, pane) -> question()
+            record.status.state !in busy -> null
+            MoveIdentity.turnAt(record, ask.seen) != ask.turn -> MoveIdentity.changed()
+            else -> Cancellables.runCatchingCleanup { driving.terminal.press(pane, SessionKey.STOP) }
+                .exceptionOrNull()?.let(resume::refusedByTerminal)
+        }
+    }
+
+    private fun stopChoice(ask: MoveAsk): JsonReply = JsonReply(
+        HttpStatusCode.Conflict,
+        buildJsonObject {
+            put("reason", Refusal.WORKING.key)
+            put("error", "A turn is running. Wait for it to finish, stop that turn and move, or cancel the move.")
+            put("stop_turn", ask.turn)
+        }.toString(),
+    )
+
+    private fun beforeStop(ask: MoveAsk, move: Move): String? {
+        if (!ask.request.clear) return null
+        return ask.request.draft ?: draftText(drive.drafted(move.session))
+    }
+
+    private fun draftText(reply: JsonReply?): String? = reply?.let {
+        JsonScalars.str(JsonScalars.objectOrNull(Json, it.body), "draft")
+    }
+
+    private fun question(): JsonReply = Refusals.reply(
+        HttpStatusCode.Conflict,
+        "The session is waiting on an answer. Answer it in the terminal to continue.",
+        Refusal.QUESTION,
+    )
 
     /** Why the move stops in its pane's turn before a key goes, or null: anything given to the session since the
      *  press came, or a running client other than [Move.process], the one the move read, such as the same session
@@ -160,7 +214,7 @@ internal class HandoverExecutor(
         move.process?.sameAs(lookup.live(move.session)?.process) != true ->
             Refusals.reply(
                 HttpStatusCode.Conflict,
-                "its client was started again while the move waited its turn, so nothing was started on ${move.head}",
+                "The client changed during the move. Check the new session before applying this destination.",
                 Refusal.PANE_TAKEN,
             )
         else -> null

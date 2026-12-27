@@ -180,6 +180,12 @@
     for (const id of [...S.keys()]) if (!here.has(id) && !S.get(id).ended) { S.delete(id); const r = rowEl.get(id); rowEl.delete(id); if (r) r.remove(); if (openId === id) closeOpen(); }
     syncTeams();
     await readScreens();
+    for (const request of pendingMoves.values()) {
+      const session = S.get(request.id);
+      if (request.waiting && !request.sending && session?.state === 'idle' && !session.ask && !session.ended) {
+        sendMove(request, { owner: request.detail.owner });
+      }
+    }
     renderIfChanged();
     paint();
   }
@@ -1416,6 +1422,13 @@
    *  resolved as what came of it, or released when the session refused it */
   async function actSuggestedTask(task, mode) {
     const at = '/api/suggested-tasks/' + enc(task.task_id);
+    if (mode === 'dismissed' && task.state === 'in_flight') {
+      const result = await API.post(at + '/resolve', { outcome: 'withdraw' });
+      const pending = result.body?.task?.dismiss_on_release;
+      said(result, pending ? 'Dismissal saved. A task already sent keeps running.' : 'Suggestion dismissed', 'Check task status');
+      await read();
+      return;
+    }
     const claim = await API.post(at + '/claim', { surface: 'console' });
     if (!claim.ok) { composer.note('stalled', why(claim), 3000); await read(); return; }
     const sent = mode === 'here' ? await API.post('/api/sessions/' + enc(task.session_id) + '/say', { text: task.prompt }) : claim;
@@ -1428,7 +1441,7 @@
   function paintTasksAndChapters(s) {
     if (!F.tasksSec || !F.chapsSec) return;
     const tasks = suggestedTasks.filter(t => t.state === 'pending' || t.state === 'in_flight');
-    const tSig = tasks.map(t => t.task_id + ':' + t.state).join('|');
+    const tSig = tasks.map(t => t.task_id + ':' + t.state + ':' + !!t.dismiss_on_release).join('|');
     if (tSig !== F.tasksSig) {
       F.tasksSig = tSig;
       F.tasksList.replaceChildren();
@@ -1440,11 +1453,14 @@
         const btns = h('div', 'rl-task-acts');
         const busy = task.state === 'in_flight';
         const mk = (lbl, mode, cls) => {
-          const b = h('button', 'btn press ' + cls, lbl); b.type = 'button'; b.disabled = busy;
+          const b = h('button', 'btn press ' + cls, lbl); b.type = 'button'; b.disabled = busy && mode === 'here';
           b.addEventListener('click', () => actSuggestedTask(task, mode));
           return b;
         };
-        btns.append(mk('Do it here', 'here', 'primary'), mk('Dismiss', 'dismissed', 'quiet'));
+        if (busy) card.append(h('p', 'rl-task-tldr', task.dismiss_on_release
+          ? 'Dismissal saved. A task already sent keeps running.' : 'Sending… Dismiss if sending fails.'));
+        if (!busy) btns.append(mk('Do it here', 'here', 'primary'));
+        if (!task.dismiss_on_release) btns.append(mk(busy ? 'Dismiss if unsent' : 'Dismiss', 'dismissed', 'quiet'));
         card.append(btns);
         F.tasksList.append(card);
       }
@@ -1621,10 +1637,76 @@
     said(r, 'Redirected', 'Not redirected');
     await read();
   }
-  async function setModelOf(id, p, m) {
-    const r = await API.post('/api/sessions/' + enc(id) + '/continue', { head: p.launch, model: m[1] });
-    said(r, 'Continued on ' + m[0], 'Not moved');
-    await read();
+  // The tab keeps the destination. Only an explicit Wait retries, on the owner the service saw.
+  // Stop and Clear are single-use choices. Never put draft text into persistent browser storage.
+  const pendingMoves = new Map();
+  const moveCards = h('section', 'pending-moves');
+  moveCards.setAttribute('aria-label', 'Pending model changes');
+  moveCards.setAttribute('aria-live', 'polite');
+  moveCards.hidden = true;
+  board.before(moveCards);
+
+  function paintMoves() {
+    moveCards.replaceChildren();
+    for (const request of pendingMoves.values()) {
+      const { id, model, name, detail, waiting, sending } = request;
+      const card = h('div', 'rl-task');
+      card.append(h('div', 'rl-task-title', name + ' · Continue on ' + model));
+      const status = waiting ? 'Waiting for this session to become idle. Keep this tab open.' : request.message;
+      card.append(h('p', 'rl-task-tldr', sending ? 'Moving the session…' : status));
+      if (!sending && !waiting && detail.draft) card.append(h('pre', 'rl-task-tldr move-draft', detail.draft));
+      const actions = h('div', 'rl-task-acts');
+      const button = (label, act) => {
+        const b = h('button', 'btn quiet press', label);
+        b.type = 'button';
+        b.addEventListener('click', () => { if (pendingMoves.get(id) === request && !request.sending) act(); });
+        actions.append(b);
+      };
+      if (!sending && !waiting) {
+        if (detail.when_idle && detail.owner) {
+          button('Wait until idle', () => { request.waiting = true; paintMoves(); });
+        }
+        if (detail.stop_turn) button('Stop this turn and move', () => sendMove(request, {
+          owner: detail.owner, stop_turn: detail.stop_turn
+        }));
+        if (detail.draft && detail.clear_with) button('Clear shown draft and move', () => sendMove(request, {
+          owner: detail.owner, clear: true, draft: detail.draft
+        }));
+        button(detail.reason === 'pane_taken' ? 'Move current session' : 'Retry move', () => sendMove(request,
+          detail.owner ? { owner: detail.owner } : {}));
+      }
+      if (!sending) button('Cancel move', () => { pendingMoves.delete(id); paintMoves(); });
+      card.append(actions);
+      moveCards.append(card);
+    }
+    moveCards.hidden = pendingMoves.size === 0;
+  }
+  async function sendMove(request, choices = {}) {
+    if (request.sending || pendingMoves.get(request.id) !== request) return;
+    request.sending = true;
+    paintMoves();
+    const r = await API.post('/api/sessions/' + enc(request.id) + '/continue', { ...request.target, ...choices });
+    if (pendingMoves.get(request.id) !== request) return;
+    request.sending = false;
+    if (r.ok) {
+      pendingMoves.delete(request.id);
+      composer.note('idle', 'Continued on ' + request.model, 2500);
+    } else {
+      request.detail = r.body || {};
+      request.message = why(r);
+      request.waiting = request.waiting && !!request.detail.when_idle && request.detail.owner === choices.owner;
+    }
+    paintMoves();
+    if (r.ok) await read();
+    else if (!request.waiting) moveCards.scrollIntoView({ block: 'nearest' });
+  }
+  function setModelOf(id, p, m) {
+    const previous = pendingMoves.get(id);
+    if (previous?.sending && previous.target.head === p.launch && previous.target.model === m[1]) return;
+    const request = { id, model: m[0], name: S.get(id)?.name || id, target: { head: p.launch, model: m[1] },
+      waiting: false, sending: false, detail: {} };
+    pendingMoves.set(id, request);
+    return sendMove(request);
   }
   async function setAccountOf(id, label) {
     const s = S.get(id); if (!s) return;

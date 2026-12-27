@@ -197,8 +197,8 @@ class SessionRegistryLinkTest {
     // — but SILENTLY, contradicting the materializer's "link() logs its own declines" contract.
     // The registry quietly stayed private and the cross-head visibility hunt started elsewhere.
     @Test
-    fun `unexpected non-directory local sessions content declines out loud`(@TempDir tmp: Path) {
-        val global = Files.createDirectories(tmp.resolve("global-sessions"))
+    fun `a registry conflict preserves the file until approval and only backs up the file shown`(@TempDir tmp: Path) {
+        val global = Files.createDirectories(tmp.resolve("global/sessions"))
         val local = tmp.resolve("sessions")
         Files.writeString(local, "operator content")
         val log = mutableListOf<String>()
@@ -211,6 +211,18 @@ class SessionRegistryLinkTest {
             log.any { it.contains("sessions registry NOT linked") },
             "the preserved squatter must be loud: $log",
         )
+        val proof = log.single().trim().substringAfterLast(' ')
+        val paths = listOf(local.toString(), global.toString())
+        Files.writeString(local, "a subsequent edit")
+        assertEquals(1, LinkRepair.apply(paths + proof) { log += it })
+        assertEquals("a subsequent edit", Files.readString(local))
+        val refreshed = LinkRepair.offer(local, global).substringAfterLast(' ')
+        assertEquals(0, LinkRepair.apply(paths + refreshed) { log += it })
+        assertEquals(global, Files.readSymbolicLink(local))
+        val backup = Files.list(tmp).use { files ->
+            files.filter { it.fileName.toString().startsWith("sessions.before-splice-") }.findFirst().orElseThrow()
+        }
+        assertEquals("a subsequent edit", Files.readString(backup))
     }
 
     // DR-104: the bare `finally Files.deleteIfExists(staged)` let a cleanup throw REPLACE the

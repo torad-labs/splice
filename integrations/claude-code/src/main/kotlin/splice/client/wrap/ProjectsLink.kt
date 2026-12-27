@@ -59,6 +59,7 @@
 // `.claude-` literal); a blank key (test shims) parks as `.from-head`.
 package splice.client.wrap
 
+import splice.client.resume.LinkRepair
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
 import splice.core.util.HandledFailures
@@ -187,7 +188,7 @@ internal class ProjectsLink(
             // that link() logs its own declines.
             log(
                 "[materialize] projects transcripts NOT linked: $dst is unexpected non-directory " +
-                    "content, kept as-is; move it aside to share transcripts\n",
+                    "content, kept as-is. ${LinkRepair.offer(dst, globalProjects)}\n",
             )
             return
         }

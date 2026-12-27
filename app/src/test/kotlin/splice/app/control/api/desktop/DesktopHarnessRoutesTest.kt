@@ -235,7 +235,7 @@ class DesktopHarnessRoutesTest {
     }
 
     @Test
-    fun `a file splice can't read is reported, refused with 409, and never written over`() = runBlocking {
+    fun `an unreadable harness map survives until an explicit repair backs it up`() = runBlocking {
         Files.createDirectories(file.parent)
         val theirs = """{"version": 9, "families": "mine"}"""
         Files.writeString(file, theirs)
@@ -245,9 +245,16 @@ class DesktopHarnessRoutesTest {
 
         val refused = patch("""{"openai":{"harness":"codex"}}""")
         assertEquals(HttpStatusCode.Conflict, refused.status)
-        assertTrue(body(refused).str("error").contains("fix it or move it aside"))
+        val token = body(refused).str("repair")
         target.harnesses.publish()
         assertEquals(theirs, Files.readString(file), "neither a PATCH nor a start writes over it")
+
+        val repaired = patch("""{"openai":{"harness":"codex"}}""", "?repair=$token")
+        assertEquals(HttpStatusCode.OK, repaired.status)
+        val result = body(repaired)
+        assertEquals(theirs, Files.readString(Path.of(result.str("backup"))))
+        assertEquals("codex", family(result, "openai").str("harness"))
+        assertEquals(HttpStatusCode.Conflict, patch("""{"openai":{"harness":"codex"}}""", "?repair=$token").status)
     }
 
     @Test
@@ -279,10 +286,11 @@ class DesktopHarnessRoutesTest {
     private suspend fun get(): HttpResponse =
         client.get("$baseUrl/api/desktop/harnesses") { header("Authorization", "Bearer $mgmtKey") }
 
-    private suspend fun patch(body: String): HttpResponse = client.patch("$baseUrl/api/desktop/harnesses") {
-        header("Authorization", "Bearer $mgmtKey")
-        jsonBody(body)
-    }
+    private suspend fun patch(body: String, suffix: String = ""): HttpResponse =
+        client.patch("$baseUrl/api/desktop/harnesses$suffix") {
+            header("Authorization", "Bearer $mgmtKey")
+            jsonBody(body)
+        }
 
     private fun io.ktor.client.request.HttpRequestBuilder.jsonBody(body: String) {
         contentType(ContentType.Application.Json)

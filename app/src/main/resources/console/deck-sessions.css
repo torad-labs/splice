@@ -411,3 +411,8 @@ body.is-conv .comp-wrap .comp {
 /* the header's live lamp: verdigris while the reads land, vermilion once splice stops answering */
 .status-lamp { --c: var(--verdigris); }
 .status.is-off .status-lamp { --c: var(--vermilion); }
+
+/* Keep the original destination and each choice together above the board or conversation. */
+.pending-moves { display: grid; gap: var(--sp-2); margin-bottom: var(--sp-2); min-width: 0; }
+.pending-moves[hidden] { display: none; }
+.pending-moves .move-draft { white-space: pre-wrap; max-height: 20vh; overflow: auto; color: var(--ink); }

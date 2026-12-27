@@ -21,7 +21,8 @@ public class MachineVerbs(private val host: SetupHost, private val env: EnvReade
     public fun console(openBrowser: Boolean): Boolean =
         ConsoleCommand(out = host.out).open(env, host.daemon, host.err, openBrowser)
 
-    public fun consolePilot(args: List<String>): Int = ConsolePilotCommand(env, host.out, host.err).run(args)
+    public fun consolePilot(args: List<String>): Int =
+        ConsolePilotCommand(env, host.out, host.err, host.recovery).run(args)
 
     public fun key(args: List<String>): Boolean = KeyCommand(host.out, host.err, {
         KeyStorePath.defaultPath(env)

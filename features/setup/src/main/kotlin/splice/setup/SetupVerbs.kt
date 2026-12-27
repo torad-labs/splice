@@ -28,7 +28,7 @@ public class SetupVerbs(private val host: SetupHost, private val env: EnvReader)
     public suspend fun offerDesktop(showOnly: Boolean, quiet: Boolean = false): Int =
         DesktopOfferCommand(host, env).run(showOnly, quiet)
 
-    public fun claude(args: List<String>): Int = ClaudeCommand(env, host.out, host.err, host.daemon).run(args)
+    public fun claude(args: List<String>): Int = ClaudeCommand(env, host.out, host.err, host.recovery).run(args)
 
     public suspend fun mcp(args: List<String>): Int = McpServiceCommand(host.out, host.err, env).run(args)
 

@@ -6,7 +6,7 @@
 //
 // Dec 21, 2026 (peers on the tailnet): the listener also takes peer messages from this machine's owner's other
 // machines. It opens before the control plane builds the peer routes, so it reaches them through [DaemonShare.peers],
-// set once they exist; until then a message is answered 503, to be tried again.
+// which waits for the control listener before dispatching this request once.
 package splice.app.share
 
 import kotlinx.serialization.json.JsonObject
@@ -43,7 +43,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 internal fun interface SharePeersSource {
-    operator fun invoke(): SharePeers?
+    suspend operator fun invoke(): SharePeers?
 }
 
 internal class DaemonShare(
@@ -84,7 +84,7 @@ internal class DaemonShare(
         listener = null
     }
 
-    /** [peers] as they are at each request: answered 503 until the control plane has built them. */
+    /** Read the current owner after the startup grace period, before sending anything. */
     private inner class PeersWhenUp : SharePeers {
         override suspend fun send(machine: String, body: JsonObject?): SharePeerAnswer =
             peers()?.send(machine, body) ?: notUp()
@@ -92,7 +92,7 @@ internal class DaemonShare(
         override suspend fun list(machine: String): SharePeerAnswer = peers()?.list(machine) ?: notUp()
 
         private fun notUp(): SharePeerAnswer {
-            val reason = "this machine's peer routes are not up yet; try again in a moment"
+            val reason = "Peer routes did not open. No message was dispatched. Check splice status here."
             return SharePeerAnswer(
                 HttpStatus.SERVICE_UNAVAILABLE,
                 buildJsonObject {

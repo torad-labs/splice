@@ -55,7 +55,7 @@ public class SpeedHookRoute(
         val answer = Cancellables.runCatchingCancellable { decide(key, body) }
             .getOrElse { failure ->
                 HandledFailures.record("speed_hook.decide", failure, log)
-                blocked("splice could not switch this session's speed, so it is unchanged.")
+                blocked("splice could not confirm this session's speed. Use on or off to set it explicitly.")
             }
         call.respondText(JsonWire.string(answer), ContentType.Application.Json)
     }
@@ -63,17 +63,24 @@ public class SpeedHookRoute(
     /** The hook's answer to [body] on head [key]: `{}` for a prompt that is not a speed command, else a decision that
      *  stops it. Internal so the decision is tested without a socket. */
     internal fun decide(key: String, body: String): JsonObject {
-        val hook = Cancellables.runCatchingBestEffort { json.parseToJsonElement(body) as? JsonObject }
+        val input = Cancellables.runCatchingBestEffort { json.parseToJsonElement(body) as? JsonObject }
             .onFailure { HandledFailures.record("speed_hook.parse_body", it) }
             .getOrNull()
+        val read = input?.get("speed_after_no_reply") as? JsonObject
+        val hook = read ?: input
         val command = hook?.let { JsonScalars.str(it, "prompt") }?.let(SpeedCommands::parse)
             ?: return JsonObject(emptyMap())
         val session = JsonScalars.str(hook, "session_id").orEmpty()
+        return applyCommand(key, session, command, read != null)
+    }
+
+    private fun applyCommand(key: String, session: String, command: SpeedCommand, reading: Boolean): JsonObject {
         val target = heads.byKey(key)
         val head = target?.spec
         val unchanged = "so nothing changed."
         return when {
             !SESSION_ID_SHAPE.matches(session) -> blocked("${command.name} found no session to set, $unchanged")
+            reading -> observed(key, session, command, head != null)
             head != null -> {
                 val model = speeds.sessions.lastModel(session)
                     ?: LaunchModelSelection.pinned(head.models.pinnedModel, target.catalog?.live())
@@ -81,6 +88,17 @@ public class SpeedHookRoute(
             }
             doorResolve.isDoor(key) -> decideDoor(session, command, unchanged)
             else -> blocked("${command.name} works on a head splice serves; this one is not, $unchanged")
+        }
+    }
+
+    private fun observed(key: String, session: String, command: SpeedCommand, known: Boolean): JsonObject {
+        val onDoor = doorResolve.isDoor(key)
+        val match = if (onDoor) doorResolve.match(session, command, "speed unconfirmed.") else null
+        return when {
+            match == DoorSpeedMatch.PassThrough -> JsonObject(emptyMap())
+            known || match is DoorSpeedMatch.Matched ->
+                blocked("The reply was lost. This session currently runs at ${speeds.sessions.speedOf(session).title}.")
+            else -> blocked("The original target is unavailable. This session's speed is unconfirmed.")
         }
     }
 

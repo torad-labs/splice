@@ -218,7 +218,9 @@ internal class ControlServer(
         guard,
         launchSessions,
         topology = ports.desktop?.topology,
-        peerLaunch = peers?.let { mount -> LaunchService.PeerLaunch(mount::launched) },
+        peerLaunch = peers?.let { mount ->
+            LaunchService.PeerLaunch { caller, recipe -> mount.launched(caller, recipe, listeningPort) }
+        },
     )
 
     // Nov 16, 2026: Claude Desktop's Code tab (docs/specs/desktop-door.md): its door and `splice desktop`.

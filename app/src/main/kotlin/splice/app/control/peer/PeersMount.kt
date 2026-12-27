@@ -30,10 +30,12 @@ import splice.launch.recipe.LaunchCaller
 import splice.sessions.peer.store.PeerLimits
 import splice.sessions.peercontrol.PEER_MCP_ENDPOINT
 import splice.sessions.peercontrol.PEER_MCP_RELAY_ENDPOINT
+import splice.sessions.peercontrol.PEER_MCP_SESSION_ENDPOINT
 import splice.sessions.peercontrol.PeerCodexRoutes
 import splice.sessions.peercontrol.PeerLimitRoute
 import splice.sessions.peercontrol.PeerManagementRoutes
 import splice.sessions.peercontrol.PeerMcpRelay
+import splice.sessions.peercontrol.PeerMcpSession
 import splice.sessions.peercontrol.PeerMcpTools
 import splice.sessions.peercontrol.PeerParts
 import splice.sessions.peercontrol.PeerRegisterRoute
@@ -69,6 +71,7 @@ internal class PeersMount(
     private val limit = PeerLimitRoute(parts, limits)
     private val codex = PeerCodexRoutes(parts)
     private val tools = PeerMcpTools(parts, sending, self, policies)
+    private val session = PeerMcpSession(parts.store, tools)
     private val relay = PeerMcpRelay(parts.store.root.parent, StdioMgmtKey(guard::mintKey))
 
     /** Peer messaging as the share listener reaches it: messages from this machine's owner's other machines. */
@@ -81,15 +84,12 @@ internal class PeersMount(
         places.scope.launch { standIns.run(places) }
     }
 
-    suspend fun launched(caller: LaunchCaller, recipe: LaunchRecipe): LaunchRecipe {
-        if (!subscribe(caller)) return recipe
-        return recipe.copy(argv = PeerMcpLaunch(EnvReader(System::getenv)).inFront(recipe.argv))
-    }
-
-    private suspend fun subscribe(caller: LaunchCaller): Boolean {
-        val pid = caller.launch?.toLongOrNull() ?: return false
-        val cwd = caller.cwd ?: return false
-        return registration.subscribeClaude(pid, cwd)
+    suspend fun launched(caller: LaunchCaller, recipe: LaunchRecipe, controlPort: Int): LaunchRecipe {
+        val pid = caller.launch?.toLongOrNull() ?: return recipe
+        val cwd = caller.cwd ?: return recipe
+        if (!registration.subscribeClaude(pid, cwd)) return recipe
+        val port = controlPort.takeIf { session.supported(pid) }
+        return recipe.copy(argv = PeerMcpLaunch(EnvReader(System::getenv)).inFront(recipe.argv, port))
     }
 
     fun register(route: Route) {
@@ -114,5 +114,8 @@ internal class PeersMount(
         route.get("/api/peer/status/{msgId}") { guard.peer.guarded(call) { peer -> self.sent(call, peer) } }
         route.post(PEER_MCP_ENDPOINT) { guard.peer.guarded(call) { peer -> tools.post(call, peer) } }
         route.post(PEER_MCP_RELAY_ENDPOINT) { guard.guarded(call, Door.MANAGEMENT_KEY) { relay.answer(call) } }
+        route.post(PEER_MCP_SESSION_ENDPOINT) { session.guarded(call) }
+        route.get(PEER_MCP_SESSION_ENDPOINT) { session.guarded(call) }
+        route.delete(PEER_MCP_SESSION_ENDPOINT) { session.guarded(call) }
     }
 }

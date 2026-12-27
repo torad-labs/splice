@@ -54,8 +54,8 @@ class ModelRostersTest {
     private fun rosters(
         tmp: Path,
         source: HeadModelsSource,
-        changed: CredentialChanged? = null,
         deadline: Duration = 5.seconds,
+        changed: CredentialChanged? = null,
     ) = ModelRosters(StatePaths(baseOverride = tmp), log, source, deadline = deadline, credentialChanged = changed)
 
     @Test

@@ -123,8 +123,9 @@ any program of the same user can call, and it lends the keyboard to a Claude win
 ## Send now
 
 `--now` on `bridge` (feature `bridge-now`) or `act` (feature `act-now`) goes in at
-once: it waits for no open dialog, half-given answer or prompt.
-Words sent while a question is open are its answer; the waiting reason says so.
+once: it waits for no open dialog or half-given answer.
+A question or a request for permission in the chat still holds words, since they
+would be its answer; one that comes up before Send takes them out again.
 A draft with a file still waits, since the file would go with the words, and one
 the person is typing right now waits for a second without a key. With the ID of a
 request that still waits, it goes in that one's place, once.

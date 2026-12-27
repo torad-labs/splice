@@ -129,7 +129,6 @@ const askedHere = app => inPage(app, node => isPermission(node) || isField(node)
 
 /** What stands in the way of words in this chat. Words sent while it asks something would answer it. */
 function inTheWay(app) {
-  if (atOnce) return "";
   const reason = dialogHolds(app);
   if (reason) return reason;
   const asked = askedHere(app);
@@ -175,7 +174,7 @@ function perform(app, editor) {
   if (action === "submit") {
     if (!send || !holds(entry, text) || !enabled(send)) return false;
     // A question is in the log before it is on screen, and words sent then would answer it.
-    if (inTheWay(app) || activity() || (!atOnce && !act?.request && openRequests(logged()).length)) { outcome = INTERRUPTED; return true; }
+    if (inTheWay(app) || activity() || (!act?.request && openRequests(logged()).length)) { outcome = INTERRUPTED; return true; }
     if (isOver()) { outcome = OVER; return true; }
     if (!isHere(documentUri(entry)) || !isHere(documentUri(send)) || !holds(entry, text)) throw Error("The conversation or draft changed");
     click(send);

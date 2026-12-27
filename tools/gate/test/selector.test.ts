@@ -22,12 +22,16 @@ describe("a changed file selects the checks it affects", () => {
   });
 
   test("a path the scope file marks full selects every module, and a rule, a lockfile or one module's build file does not", () => {
-    for (const path of ["settings.gradle.kts", "build-logic/build.gradle.kts", "build-logic/src/main/kotlin/splice.kotlin-common.gradle.kts", "quality/detekt/detekt.yml", ".editorconfig"]) {
+    for (const path of ["settings.gradle.kts", "build-logic/build.gradle.kts", "build-logic/src/main/kotlin/splice.kotlin-common.gradle.kts"]) {
       const s = pick(path);
       expect(s.full, path).toBe(true);
       expect(s.modules, path).toEqual([...modules].sort());
       expect(s.why, path).toContain(path);
     }
+    for (const path of ["quality/detekt/detekt.yml", ".editorconfig", "core/.editorconfig", "features/turns/.editorconfig"]) {
+      expect(pick(path), path).toEqual({ modules: [], full: false, docsOnly: false });
+    }
+    expect(pick("app/src/main/resources/manager-home/.editorconfig").modules).toContain(":app");
     for (const path of ["quality/rules/x.yml", "package.json", "bun.lock", "features/turns/build.gradle.kts", "build-logic/src/test/kotlin/splice/ladder/LadderTableTest.kt"]) {
       const s = pick(path);
       expect(s.full, path).toBe(false);

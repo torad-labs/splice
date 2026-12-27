@@ -159,6 +159,9 @@ describe("a pushed diff scopes the gate to what it touches", () => {
     const narrow: Record<string, string[]> = {
       "features/turns/build.gradle.kts": TURN_CHECKS,
       "quality/rules/kotlin/kt-no-println.yml": [],
+      "quality/detekt/detekt.yml": [],
+      ".editorconfig": [],
+      "core/.editorconfig": [],
       "package.json": [],
       "build-logic/src/test/kotlin/splice/ladder/LadderTableTest.kt": [],
       "build-logic/src/main/kotlin/splice.gate-ladder.gradle.kts": [],
@@ -167,6 +170,16 @@ describe("a pushed diff scopes the gate to what it touches", () => {
     for (const [path, expected] of Object.entries(narrow)) {
       expect(checks(scope([path]).gradle), path).toEqual(expected);
     }
+    const detekt = "quality/detekt/detekt.yml";
+    expect(scope([detekt]).gradle).toEqual([LAW_SUITES_TASK, "detekt", "build-logic:detekt"]);
+    expect(decided([detekt], "detekt, build-logic:detekt")?.why).toContain(detekt);
+    expect(scope([".editorconfig"]).gradle).toEqual(["ktlintCheck", "build-logic:ktlintCheck"]);
+    expect(scope(["core/.editorconfig", "build-logic/.editorconfig"]).gradle).toEqual([LAW_SUITES_TASK, "ktlintCheck", "build-logic:ktlintCheck"]);
+    expect(decided(["core/.editorconfig"], ":core")?.selected).toBe(false);
+    const mixed = scope([detekt, "core/.editorconfig", "features/turns/src/main/kotlin/Head.kt"]);
+    expect(checks(mixed.gradle)).toEqual(TURN_CHECKS);
+    expect(mixed.gradle).toContain("detekt");
+    expect(mixed.gradle).toContain("ktlintCheck");
   });
 
   test("a build-logic change tests build-logic, and a convention plugin every module applies checks every module", () => {

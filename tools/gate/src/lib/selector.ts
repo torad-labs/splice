@@ -11,7 +11,7 @@
 // another folder is selected when the caller read the scripts (ci-selection.ts). A push whose every path is `docs` selects none.
 
 import type { CatalogImpact } from "./catalog-scope.ts";
-import { catalogRule, docsRule, fullRule, type ScopeRules, repoScope } from "./scope.ts";
+import { catalogRule, docsRule, fullRule, lintRule, type ScopeRules, repoScope } from "./scope.ts";
 
 /** The module law as a graph: each module to the project modules its main configurations may depend on. */
 export type ModuleGraph = ReadonlyMap<string, readonly string[]>;
@@ -104,6 +104,7 @@ export function select(input: SelectInput): Selection {
   const reasons = new Map(input.readers);
   const touched = new Set(reasons.keys());
   for (const path of changed) {
+    if (lintRule(path, scope)) continue;
     const module = input.moduleOf(path);
     if (module !== undefined) touched.add(module);
   }

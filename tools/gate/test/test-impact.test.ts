@@ -148,8 +148,17 @@ describe("the tests a change reaches", () => {
   });
 
   test("a test that names a changed class from another module's tests is selected, though its module's code never names it", () => {
-    const impact = testImpact(pushOf({ [CLOCK]: kt("splice.core", "class Clock {", "    fun now(): Long = 1", "}") }));
-    expect(shape(impact)).toEqual({ ":core": ["splice.core.ClockTest"], ":app": "none", ":features-turns": ["splice.turns.TurnClockTest"] });
+    const clock = kt("splice.core", "class Clock {", "    fun now(): Long = 1", "}");
+    const expected = { ":core": ["splice.core.ClockTest"], ":app": "none", ":features-turns": ["splice.turns.TurnClockTest"] };
+    expect(shape(testImpact(pushOf({ [CLOCK]: clock })))).toEqual(expected);
+    // A comment-only edit neither seeds unrelated tests nor removes the edited file
+    // from the reach of a real change. Filename readers still see the new comment.
+    const note = "// tracked in cents\n" + BASE[MONEY];
+    const mixed = pushOf({ [CLOCK]: clock, [MONEY]: note, [TURN_CLOCK_TEST]: "// check the clock\n" + BASE[TURN_CLOCK_TEST] });
+    expect(shape(testImpact(mixed))).toEqual(expected);
+    const reader = unit("app", "splice.app", "SourceTest.kt");
+    const input = pushOf({ [MONEY]: note }, { ...BASE, [reader]: junit("splice.app", "SourceTest", 'check(File("Money.kt").exists())') });
+    expect(shape(testImpact(input))).toEqual({ ":core": "none", ":app": ["splice.app.SourceTest"], ":features-turns": "none" });
   });
 
   test("a changed test file selects its own classes", () => {
@@ -229,7 +238,7 @@ describe("the tests a change reaches", () => {
         "import splice.core.math.plus",
       ]),
     };
-    const impact = testImpact(pushOf({ [math]: `${base[math]}\n// faster\n` }, base));
+    const impact = testImpact(pushOf({ [math]: base[math]!.replace("cents + other.cents", "other.cents + cents") }, base));
     expect(shape(impact)).toEqual({
       ":core": ["splice.core.math.SumTest"],
       ":app": ["splice.app.NamedPlusTest", "splice.app.TotalsTest"],
@@ -583,12 +592,13 @@ const TRIGGERS: readonly string[] = [
   "build-logic/src/main/kotlin/splice/modulelaw/ModuleLawTable.kt",
   "build-logic/src/main/kotlin/splice/testing/MachineLocalProperties.kt",
   "quality/compiler-plugin/src/main/kotlin/splice/plugin/Rewrite.kt",
-  "quality/detekt/detekt.yml",
-  ".editorconfig",
 ];
 
 /** Paths the old full-suite fallback treated as every module's concern, which are one module's or nobody's. */
 const NOT_FULL: readonly string[] = [
+  "quality/detekt/detekt.yml",
+  ".editorconfig",
+  "core/.editorconfig",
   "core/build.gradle.kts",
   "features/turns/build.gradle",
   "settings.gradle",
@@ -1503,7 +1513,7 @@ function generatePush(r: Rand, repo: GenRepo): GenPush {
   for (let i = 0; i < count; i++) {
     const roll = r.next();
     const source = r.pick(repo.sources);
-    if (roll < 0.35) edits[source.path] = `${repo.files[source.path] ?? ""}\n// edited\n`;
+    if (roll < 0.35) edits[source.path] = `${source.text}\nprivate val edited = 0\n`;
     else if (roll < 0.45 && !source.test && /^[QS]/.test(source.names[0] ?? "")) {
       // A rename in the file alone: its dependents still name the old name, and only the push's own build can say so.
       const old = source.names[0] ?? "";

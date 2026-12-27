@@ -1,4 +1,4 @@
-// The pre-push scope rules, read from tools/gate/config/scope.json. A changed path is full, a version catalog, docs, a
+// The pre-push scope rules, read from tools/gate/config/scope.json. A changed path is full, lint, a version catalog, docs, a
 // law input, or none of those. The lists live in the file so a new input of every module's build is a config line, not
 // a regex in this tree. A glob that is only `**` or `*` matches every path; it selects nothing, because a row that
 // named one ran on every push.
@@ -19,9 +19,15 @@ export interface CatalogRule extends ScopeRule {
   readonly accessor: string;
 }
 
+/** A configuration read by a linter, independently of any source or configuration laws. */
+export interface LintRule extends ScopeRule {
+  readonly task: "detekt" | "ktlintCheck";
+}
+
 /** The classes a changed path can fall into. Anything else is a module's own file. */
 export interface ScopeRules {
   readonly full: readonly ScopeRule[];
+  readonly lint: readonly LintRule[];
   readonly catalog: readonly CatalogRule[];
   readonly docs: readonly ScopeRule[];
   readonly laws: readonly ScopeRule[];
@@ -87,11 +93,21 @@ function asCatalogRules(value: unknown): CatalogRule[] {
   });
 }
 
+function asLintRules(value: unknown): LintRule[] {
+  if (value === undefined) return [];
+  return asRules(value, "lint").map((rule, index): LintRule => {
+    const task = (value as { task?: unknown }[])[index]?.task;
+    if (task !== "detekt" && task !== "ktlintCheck") throw new Error(`tools/gate/config/scope.json: lint[${index}] has no known lint task`);
+    return { ...rule, task };
+  });
+}
+
 /** The rules in [text], or the committed scope file when [text] is omitted. */
 export function loadScope(text: string = readFileSync(SCOPE_FILE, "utf8")): ScopeRules {
-  const parsed = JSON.parse(text) as { full?: unknown; catalog?: unknown; docs?: unknown; laws?: unknown };
+  const parsed = JSON.parse(text) as { full?: unknown; lint?: unknown; catalog?: unknown; docs?: unknown; laws?: unknown };
   return {
     full: asRules(parsed.full, "full"),
+    lint: asLintRules(parsed.lint),
     catalog: asCatalogRules(parsed.catalog),
     docs: asRules(parsed.docs, "docs"),
     laws: asRules(parsed.laws, "laws"),
@@ -105,7 +121,7 @@ export function repoScope(): ScopeRules {
   return (cached ??= loadScope());
 }
 
-function ruleFor(rules: readonly ScopeRule[], path: string): ScopeRule | undefined {
+function ruleFor<T extends ScopeRule>(rules: readonly T[], path: string): T | undefined {
   for (const rule of rules) {
     if (rule.except?.some((excluded) => excluded === path || globMatches(excluded, path))) continue;
     if (globMatches(rule.glob, path)) return rule;
@@ -118,9 +134,15 @@ export function fullRule(path: string, scope: ScopeRules = repoScope()): ScopeRu
   return ruleFor(scope.full, path);
 }
 
+/** Only known configuration paths are lint-only. A .editorconfig in packaged resources is data. */
+export function lintRule(path: string, scope: ScopeRules = repoScope()): LintRule | undefined {
+  const rule = ruleFor(scope.lint, path);
+  return rule && !fullRule(path, scope) ? rule : undefined;
+}
+
 /** The catalog rule [path] matches, or undefined when the path is not a version catalog. */
 export function catalogRule(path: string, scope: ScopeRules = repoScope()): CatalogRule | undefined {
-  return ruleFor(scope.catalog, path) as CatalogRule | undefined;
+  return ruleFor(scope.catalog, path);
 }
 
 /** The docs rule [path] matches, or undefined when the path is not prose no law reads. */

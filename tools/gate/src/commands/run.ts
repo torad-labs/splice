@@ -28,7 +28,7 @@
 // test — tools/gate/test/jdk.test.ts calls `run(["--java-home-only"])` directly, captures the
 // printed home, and asserts javaMajor reports 21 for its `bin/java`.
 import { join } from "node:path";
-import { ciSelection } from "../lib/ci-selection.ts";
+import { ciChanges, ciSelection } from "../lib/ci-selection.ts";
 import { resolveJdk21 } from "../lib/jdk.ts";
 import { utf8Env } from "../lib/locale.ts";
 import { GATE_TREE, type PrePushTree, preparePrePushTree } from "../lib/prepush-tree.ts";
@@ -112,7 +112,8 @@ async function runSince(base: string): Promise<number> {
   try {
     const { repoRoot } = judged.where;
     const hook = await import("./hook.ts");
-    const scope = ciSelection(repoRoot, hook.pathsSince(repoRoot, base));
+    const { changed, comments } = ciChanges(repoRoot, base);
+    const scope = ciSelection(repoRoot, changed, comments);
     console.error(`══ splice gate (pull request) ══  scope: ${scope.summary}`);
     const direct = hook.runDirectLegs(repoRoot, scope.direct);
     let gradleExit = 0;

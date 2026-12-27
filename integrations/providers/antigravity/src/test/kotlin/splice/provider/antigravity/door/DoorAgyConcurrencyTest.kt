@@ -372,12 +372,29 @@ class DoorAgyConcurrencyTest {
             val asked = withTimeout(WAIT_MS) { mailbox.calls.receive() }
             val answer = listOf(second.copy(toolUseId = asked.id))
             assertTrue(bridge.matchesAll(mailbox, answer), "the call agy waits on is answered, not replaced")
-            bridge.supplyResults(mailbox, answer)
+            val resume = tempDir.resolve("receipts-test")
+            val ask = DoorAgyRequestParser.parse(request, "gem-4-neon")
+            val steer = Json.parseToJsonElement(
+                """{"messages":[{"role":"user","content":"and report in euros"}]}""",
+            ).jsonObject
+            val journal = DoorToolJournal(resume)
+            journal.open(ask)
+            assertTrue(journal.begin(asked) == null)
+            journal.queue(DoorAgyRequestParser.parse(steer, "gem-4-neon"))
+            val restart = DoorToolJournal(resume)
+            restart.open(ask)
+            repeat(2) { assertTrue(restart.begin(asked.copy(id = "retry-$it"))?.isError == true) }
+            restart.finish(answer)
+            assertEquals(second.content, restart.begin(asked.copy(id = "known"))?.content)
+            assertEquals(1, bridge.supplyResults(mailbox, restart.withMessages(answer)))
+            restart.markMessagesSupplied()
+            assertEquals(answer, restart.withMessages(answer))
             val said = Json.parseToJsonElement(withTimeout(WAIT_MS) { call.await() }).jsonObject
                 .getValue("result").jsonObject.getValue("content").jsonArray
                 .map { it.jsonObject.getValue("text").jsonPrimitive.content }
             assertEquals("$142.50", said.first())
-            assertEquals("check AMD too", said.last())
+            assertTrue("check AMD too" in said)
+            assertEquals("and report in euros", said.last())
         }
     }
 

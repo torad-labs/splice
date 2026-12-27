@@ -24,6 +24,7 @@ internal data class DoorAgyAsk(
     val conversationKey: String,
     val trailingToolResults: List<BridgedToolResult>,
     val latestUserContent: JsonElement?,
+    val turnRoot: String = "",
 )
 
 internal object DoorAgyRequestParser {
@@ -70,7 +71,17 @@ internal object DoorAgyRequestParser {
             conversationKey = conversationKey,
             trailingToolResults = trailingToolResults,
             latestUserContent = latestUserContent,
+            turnRoot = turnRoot(messages, systemPrompt),
         )
+    }
+
+    /** A client tool callback is still part of the preceding user turn. */
+    private fun turnRoot(messages: List<JsonObject>, system: String?): String {
+        val last = messages.indexOfLast {
+            JsonScalars.str(it, ASK_ROLE) == ASK_USER && extractToolResults(it[ASK_CONTENT]).isEmpty()
+        }
+        val prefix = if (last < 0) messages else messages.take(last + 1)
+        return digests.of(listOf(system.orEmpty()) + prefix.map(digests::message))
     }
 
     // Exclude Claude Code's request attribution from both the instructions and their continuity digest.
@@ -104,7 +115,7 @@ internal object DoorAgyRequestParser {
         AnthropicToolDef(name, description, orderedObject(schema), local = name in localTools)
     }.sortedBy { it.name }
 
-    private fun orderedObject(schema: JsonObject): JsonObject =
+    internal fun orderedObject(schema: JsonObject): JsonObject =
         JsonObject(schema.toSortedMap().mapValues { ordered(it.value) })
 
     private fun ordered(element: JsonElement): JsonElement = when (element) {

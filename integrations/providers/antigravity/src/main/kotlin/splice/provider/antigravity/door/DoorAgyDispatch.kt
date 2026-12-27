@@ -25,6 +25,7 @@ public data class DoorTurnScope(
     val sessionHint: String? = null,
     val localTools: Set<String> = emptySet(),
     val compaction: Boolean = false,
+    val auxiliary: Boolean = false,
 )
 
 /** Handles a plan while its ACP session is reserved. */

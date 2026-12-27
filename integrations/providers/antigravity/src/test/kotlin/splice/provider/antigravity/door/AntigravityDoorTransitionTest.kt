@@ -101,10 +101,23 @@ class AntigravityDoorTransitionTest {
             io = Dispatchers.IO,
             log = LogSink {},
             agy = listOf(script.toString()),
+            resumeDir = tempDir.resolve("resume"),
         ).use { engine1 ->
             val sink1 = RecordingSink()
             val res1 = engine1.serve(initialToolRequest(tools), "gem-4-neon", sink1)
             assertTrue(res1 is DoorAgyTurnResult.Completed && res1.hasToolUse, "turn 1 must pause: $res1")
+            val first = initialToolRequest(tools)
+            val steer = buildJsonObject {
+                put("tools", tools)
+                putJsonArray("messages") {
+                    (first.getValue("messages") as JsonArray).forEach { add(it) }
+                    add(buildJsonObject { put("role", "user"); put("content", "Include the last close.") })
+                }
+            }
+            val receipt = RecordingSink()
+            engine1.serve(steer, "gem-4-neon", receipt)
+            assertTrue(receipt.text.single().contains("queued"))
+            engine1.retire()
             sink1.tools.single()
         }
 
@@ -114,6 +127,7 @@ class AntigravityDoorTransitionTest {
             io = Dispatchers.IO,
             log = LogSink {},
             agy = listOf(script.toString()),
+            resumeDir = tempDir.resolve("resume"),
         ).use { engine2 ->
             val sink2 = RecordingSink()
             val req2 = toolResultRequest(
@@ -128,6 +142,7 @@ class AntigravityDoorTransitionTest {
 
             val replacementPrompt = Files.readAllLines(promptLog).last { it.isNotBlank() }
             assertTrue("Tool error for lookup_price (${toolCall.first})" in replacementPrompt, replacementPrompt)
+            assertTrue("Include the last close." in replacementPrompt, replacementPrompt)
             assertTrue("quote feed rate limited" in replacementPrompt, replacementPrompt)
             assertTrue("Please explain the fallback." in replacementPrompt, replacementPrompt)
         }

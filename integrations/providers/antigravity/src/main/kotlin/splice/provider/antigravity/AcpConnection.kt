@@ -159,6 +159,10 @@ internal class AcpConnection(
     }
 
     /** A kill request is asynchronous. Never hand the native ID to a successor before the writer has exited. */
+    fun afterExit(ended: Runnable) {
+        process.onExit().thenRun(ended)
+    }
+
     fun closeAndAwaitExit(): Boolean {
         close()
         return process.waitFor(OWNER_EXIT_MS, TimeUnit.MILLISECONDS)

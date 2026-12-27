@@ -2,7 +2,7 @@
 import { closeSync, existsSync, mkdirSync, openSync, readSync, readdirSync, statSync, watch } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { fingerprint, inspect, type Generation, type Owners } from "./agy-generation";
+import { fingerprint, inspect, type Generation, type Origin, type Owners, type Read } from "./agy-generation";
 import { page } from "./agy-overview";
 import { Measures } from "./agy-measures";
 
@@ -32,18 +32,39 @@ function tail(path: string, size: number, end: number) {
   }
 }
 
+const children = new Set<string>();
+
+function originOf(text: string, chat: string, source: unknown): Origin {
+  const message = text.split("<USER_REQUEST>").at(-1)?.split("</USER_REQUEST>").at(0)?.trim().slice(0, 480) ?? "";
+  if (/^\[rig\] (work w_|seat )/m.test(message)) return "rig";
+  if (/<cross-session-message(?: |>)/.test(message)) return "peer";
+  if (message.includes("<ci-monitor-event")) return "ci";
+  if (children.has(fingerprint(chat))) return "subagent";
+  if (source === "SYSTEM_SDK") return "sdk";
+  return message ? "explicit" : "unknown";
+}
+
 function readsOf(chat: string) {
   const path = join(root, "brain", chat, ".system_generated/logs/transcript.jsonl");
-  const reads = new Map<number, { fresh: number; cached: number }>();
+  const reads = new Map<number, Read>();
+  let origin: Origin = "unknown";
   const size = statSync(path, { throwIfNoEntry: false })?.size;
   if (!size) return reads;
   const lines = tail(path, MiB, size).toString().split("\n");
   for (const line of lines) {
-    if (!line.includes('"PLANNER_RESPONSE"')) continue;
+    if (!/PLANNER_RESPONSE|USER_INPUT|Created the following subagent:/.test(line)) continue;
     try {
       const row = JSON.parse(line);
-      if (row.type === "PLANNER_RESPONSE" && Number.isSafeInteger(row.cache_read_tokens) && row.cache_read_tokens >= 0) {
-        reads.set(row.step_index, { fresh: row.input_tokens, cached: row.cache_read_tokens });
+      if (row.type === "GENERIC" && row.status === "DONE") {
+        const child = /Created the following subagent:[\s\S]*?([a-f0-9]{8}-[a-f0-9-]{27})/.exec(String(row.content));
+        if (child?.[1]) children.add(fingerprint(child[1]));
+        if (children.size > 4096) children.delete(children.values().next().value!);
+      }
+      if (row.type === "USER_INPUT") origin = originOf(String(row.content ?? ""), chat, row.source);
+      if (row.type === "PLANNER_RESPONSE") {
+        const cached = Number.isSafeInteger(row.cache_read_tokens) && row.cache_read_tokens >= 0
+          ? row.cache_read_tokens : undefined;
+        reads.set(row.step_index, { fresh: row.input_tokens, cached, origin });
       }
     } catch (error) {
       // The bounded tail may cut off a line at either end.
@@ -72,12 +93,13 @@ function append(path: string, visit: (line: string) => void, baseline = false) {
   if (offsets.size > 2048) offsets.delete(offsets.keys().next().value!);
 }
 
-function logFile(name: string) {
+function logFile(name: string, store: Measures, baseline = false) {
   if (!logPattern.test(name)) return;
   const transport = name.startsWith("cli-") ? "cli" : "acp";
   // ACP names contain the start time and PID. CLI names establish log continuity only.
   const owner = fingerprint(name);
   append(join(logs, name), line => {
+    if (!baseline) store.connection(line);
     if (!line.includes("streamGenerateContent")) return;
     const id = /ResponseID: (\S+)/.exec(line)?.[1];
     if (!id) return;
@@ -137,7 +159,9 @@ function run() {
   if (existsSync(traces)) {
     for (const file of readdirSync(traces).filter(f => perfPattern.test(f))) append(join(traces, file), () => {}, true);
   }
-  if (existsSync(logs)) for (const name of recent(logs, logPattern, 3600)) files.add(name);
+  if (existsSync(logs)) {
+    for (const name of recent(logs, logPattern, 3600)) logFile(name, store, true);
+  }
   for (const file of recent(conversations, filePattern, 3600)) schedule(file);
   store.event("start");
   let lastScan = since;
@@ -150,7 +174,7 @@ function run() {
       }
       for (const file of files) {
         files.delete(file);
-        logFile(file);
+        logFile(file, store);
       }
       if (readDoor) {
         readDoor = false;
@@ -202,7 +226,7 @@ function run() {
       if (!["127.0.0.1:9726", "localhost:9726"].includes(request.headers.get("host") ?? "") ||
           request.method !== "GET") return new Response(null, { status: 403 });
       if (url.pathname === "/metrics") return new Response(store.metrics(), { headers: { "Content-Type": "text/plain; version=0.0.4" } });
-      if (url.pathname === "/") return new Response(page(store.report(), store.spliceTotal()), { headers: { "Content-Type": "text/html; charset=utf-8",
+      if (url.pathname === "/") return new Response(page(store.report(), store.spliceTotal(), store.disconnects()), { headers: { "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" } });
       return new Response(null, { status: 404 });
     },

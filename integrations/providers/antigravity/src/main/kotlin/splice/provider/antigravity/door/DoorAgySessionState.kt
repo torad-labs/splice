@@ -165,10 +165,12 @@ internal class DoorAgySessionState(
     }
 
     /** Acknowledged cancellation retains only the prefix the next request can prove it shares. */
-    fun cancelled(ask: DoorAgyAsk, answer: String) {
+    fun cancelled(ask: DoorAgyAsk, answer: String, prefix: List<String>? = null) {
         synchronized(lock) {
             activePrompt = null
-            heard = if (answer.isEmpty()) ask.transcript.said else ask.transcript.said + digests.answer(answer)
+            val said = ask.transcript.said
+            val partial = said + digests.answer(answer)
+            heard = if (prefix == said || answer.isEmpty()) said else partial
         }
     }
 

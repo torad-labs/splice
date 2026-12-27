@@ -176,7 +176,7 @@ class DesktopDoorAntigravityTest {
         }
 
     @Test
-    fun `an oversize Gemini replay requests compaction before SSE and accepts a compacted retry`() =
+    fun `oversize Gemini messages and replays reach the same process in full before the client sees a reply`() =
         UserHome.within(tempDir.resolve("compact")) {
             testApplication {
                 buildHarness().use { harness ->
@@ -197,21 +197,28 @@ class DesktopDoorAntigravityTest {
                                     """"messages":[$turns{"role":"user","content":"$latest"}]}""",
                             )
                         }
-                    for (stream in listOf(true, false)) {
-                        val tooBig = ask(history, question, stream)
-                        assertEquals(HttpStatusCode.BadRequest, tooBig.status)
-                        assertEquals("false", tooBig.headers["x-should-retry"])
-                        val error = tooBig.bodyAsText()
-                        assertTrue("invalid_request_error" in error && "prompt is too long" in error, error)
-                        assertTrue("message_start" !in error && "event:" !in error, error)
+                    val log = Files.createFile(tempDir.resolve("large-prompts"))
+                    suspend fun delivered(prior: String?, latest: String, stream: Boolean) {
+                        val before = Files.readAllLines(log).size
+                        val response = ask(prior, latest, stream)
+                        val body = response.bodyAsText()
+                        val parts = Files.readAllLines(log).drop(before)
+                        val result = "Prior=${prior != null}, stream=$stream, parts=${parts.map { it.length }}. $body"
+                        assertEquals(HttpStatusCode.OK, response.status, result)
+                        assertTrue("Gemini received the tail" in body, result)
+                        assertTrue("Hello from Gemini 4 Neon" !in body, result)
+                        assertEquals(stream, "message_start" in body)
+                        assertTrue(parts.size > 1, result)
+                        assertEquals(1, parts.map { it.substringBefore(' ') }.distinct().size)
+                        assertEquals(history.length, parts.sumOf { part -> part.count { it == '界' } })
+                        val tail = if (latest == marker) marker else question
+                        assertTrue(tail in parts.last())
+                        assertTrue(parts.dropLast(1).none { tail in it })
                     }
-                    val summary = ask(history, marker, true)
-                    assertEquals(HttpStatusCode.BadRequest, summary.status)
-                    val shorterRetry = Regex("""prompt is too long: about \d+ tokens > \d+""")
-                    assertTrue(shorterRetry.containsMatchIn(summary.bodyAsText()))
-                    val first = ask(null, history, false)
-                    assertEquals(HttpStatusCode.BadRequest, first.status)
-                    assertTrue("prompt is too long" !in first.bodyAsText())
+                    delivered(history, question, true)
+                    delivered(history, question, false)
+                    delivered(history, marker, true)
+                    delivered(null, history + question, false)
                     val retry = ask("Earlier work summarized", question, true)
                     assertEquals(HttpStatusCode.OK, retry.status)
                     assertTrue("Gemini received the tail" in retry.bodyAsText())
@@ -488,9 +495,15 @@ class DesktopDoorAntigravityTest {
                 id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
                 echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{}}"
               elif [[ "${'$'}line" == *'"method":"session/prompt"'* ]]; then
-                id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                [[ "${'$'}line" =~ '"id":'([0-9]+) ]]
+                id=${'$'}{BASH_REMATCH[1]}
                 reply="Hello from Gemini 4 Neon"
-                if [[ "${'$'}line" == *"Keep the tail"* ]]; then reply="Gemini received the tail"; fi
+                if [[ -f "$tempDir/large-prompts" ]]; then
+                  printf '%s %s\n' "${'$'}${'$'}" "${'$'}line" >> "$tempDir/large-prompts"
+                fi
+                if [[ "${'$'}line" == *"Keep the tail"* || "${'$'}line" == *"detailed summary of this conversation"* ]]; then
+                  reply="Gemini received the tail"
+                fi
                 if [[ "${'$'}line" == *check-mode* ]]; then
                   rpc() { curl -fsS "${'$'}url" -H "Authorization: ${'$'}auth" -H "Content-Type: application/json" -d "${'$'}1"; }
                   tools=${'$'}(rpc '{"jsonrpc":"2.0","id":4,"method":"tools/list"}')

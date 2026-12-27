@@ -16,7 +16,7 @@ function escape(s: string) {
   return s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
-export function page(rows: Receipt[], spliceTurns: number) {
+export function page(rows: Receipt[], spliceTurns: number, disconnects = { exa: 0, brain: 0 }) {
   const observed = rows.filter(row => row.cached !== undefined);
   const misses = observed.filter(row => row.cached === 0);
   const total = rows.reduce((sum, row) => sum + row.fresh, 0);
@@ -35,11 +35,12 @@ export function page(rows: Receipt[], spliceTurns: number) {
   <header><small>LOCAL OBSERVER · LAST 50 GENERATIONS</small><h1>Gemini cache activity</h1>
   <p>New agy calls from Splice, seatd and other local sessions. The view refreshes every 20 seconds.</p></header>
   <section>${cards.map(([title, value]) => `<article>${title}<b>${number(Number(value))}</b></article>`).join("")}</section>
-  <div><table><thead><tr>${["Local time","Route","Gap","Fresh","Read","Event","Process log","Execution","Prompt changes"].map(x=>"<th>"+x+"</th>").join("")}</tr></thead>
+  <p>Unexpected MCP disconnects since tracking began &nbsp; Exa <strong>${number(disconnects.exa)}</strong> &nbsp; Eli Brain <strong>${number(disconnects.brain)}</strong></p>
+  <div><table><thead><tr>${["Local time","Route / origin","Gap","Fresh","Read","Event","Process log","Execution","Prompt changes"].map(x=>"<th>"+x+"</th>").join("")}</tr></thead>
   <tbody>${rows.map(row => `<tr><td>${new Date(row.at*1000).toLocaleString("en-US",{hour12:false})}</td>
-  <td>${escape(row.transport)}</td><td>${!row.snapshot?.inputOnly || row.gap == null ? "—" : number(row.gap)+"s"}</td>
+  <td>${escape(row.transport + " / " + (row.origin ?? "unknown"))}</td><td>${!row.snapshot?.inputOnly || row.gap == null ? "—" : number(row.gap)+"s"}</td>
   <td>${number(row.fresh)}</td><td class="${row.cached===0?"zero":""}">${number(row.cached)}</td>
-  <td>${escape(row.trigger)}</td><td>${escape(row.ownerBoundary ?? "unknown")}</td>
+  <td>${escape(row.events?.join(" + ") || row.trigger)}</td><td>${escape(row.ownerBoundary ?? "unknown")}</td>
   <td>${escape(row.executionBoundary ?? "unknown")}</td><td>${escape(changes(row))}</td></tr>`).join("")}</tbody></table></div>
   ${rows.length ? "" : "<p>Waiting for the next normal generation. Existing snapshots establish a baseline.</p>"}
   <p>Separate Splice feed · ${number(spliceTurns)} performance records across all providers since collection began.</p>

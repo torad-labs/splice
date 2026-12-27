@@ -45,6 +45,7 @@ public sealed class DoorAgyTurnResult {
         val cachedWriteTokens: Long? = null,
         val measuredInput: Boolean = !hasToolUse && inputTokens > 0,
         val measuredOutput: Boolean = !hasToolUse && outputTokens > 0,
+        val interrupted: Boolean = false,
     ) : DoorAgyTurnResult()
 
     /** [signedOut]: the turn failed because agy is signed in to no Google account, which the person fixes with
@@ -68,6 +69,7 @@ public class AntigravityDoorEngine(
     private val sessions = LinkedHashMap<String, PooledSession>()
     private val waiters = ArrayDeque<CompletableDeferred<Unit>>()
     private var closed = false
+    private var retiring = false
     private val keyring = home?.let { AgyKeyring(it, log) }
     private var turns = 0
     private var drained = CompletableDeferred(Unit)
@@ -75,7 +77,8 @@ public class AntigravityDoorEngine(
     /** Retire idle owners before releasing the daemon lock. Active replies retain their ACP readers. */
     public fun retire(): Int {
         val idle = synchronized(poolLock) {
-            val keys = sessions.filterValues { it.idle }.keys.toList()
+            retiring = true
+            val keys = sessions.filterValues { it.inFlight == 0 }.keys.toList()
             keys.mapNotNull { sessions.remove(it)?.session }
         }
         closeAll(idle)
@@ -94,8 +97,13 @@ public class AntigravityDoorEngine(
         sink: DoorAgySink,
         sessionHint: String? = null,
         compaction: Boolean = false,
+        auxiliary: Boolean = false,
     ): DoorAgyTurnResult =
-        withTurn(request, upstreamModel, DoorTurnScope(sessionHint, sink.localTools.keys, compaction)) { turn ->
+        withTurn(
+            request,
+            upstreamModel,
+            DoorTurnScope(sessionHint, sink.localTools.keys, compaction, auxiliary),
+        ) { turn ->
             when (turn) {
                 is DoorAgyDispatch.Ready -> turn.run(sink)
                 is DoorAgyDispatch.Overflow ->
@@ -116,10 +124,22 @@ public class AntigravityDoorEngine(
             if (turns++ == 0) drained = CompletableDeferred()
         }
         return try {
-            serveReserved(ask, respond)
+            if (turn.compaction || turn.auxiliary) {
+                serveAuxiliary(ask, respond)
+            } else {
+                serveReserved(ask, respond)
+            }
         } finally {
             val done = synchronized(poolLock) { if (--turns == 0) drained else null }
             done?.complete(Unit)
+        }
+    }
+
+    /** Titles, reviews and compaction have no claim on the chat's mailbox, workspace or resume record. */
+    private suspend fun <T> serveAuxiliary(ask: DoorAgyAsk, respond: DoorAgyResponder<T>): T {
+        if (synchronized(poolLock) { closed }) return respond(failed("antigravity door engine is closed"))
+        return DoorAgySession(agy, scope, io, log, ask.tools, clock, keyring = keyring).use {
+            respond(it.dispatch(ask))
         }
     }
 
@@ -181,7 +201,9 @@ public class AntigravityDoorEngine(
     private fun reserve(ask: DoorAgyAsk, candidate: DoorAgySession?): AcquireStep {
         val toClose = mutableListOf<DoorAgySession>()
         val step = synchronized(poolLock) {
-            reserveLocked(ask, candidate, toClose)
+            reserveLocked(ask, candidate, toClose).also {
+                if (it is AcquireStep.Acquired) it.entry.session.reserved(ask)
+            }
         }
         closeAll(toClose)
         return step
@@ -201,6 +223,7 @@ public class AntigravityDoorEngine(
             ?: return allocateSlotLocked(ask.conversationKey, candidate, toClose)
         return when {
             existing.inFlight > 0 -> {
+                existing.session.interruptFor(ask)
                 candidate?.let { toClose += it }
                 val waiter = CompletableDeferred<Unit>()
                 waiters.addLast(waiter)
@@ -273,6 +296,8 @@ public class AntigravityDoorEngine(
         return true
     }
 
+    private fun mustRelease(entry: PooledSession): Boolean = retiring || entry.isDisposable()
+
     private fun release(key: String, entry: PooledSession) {
         var toWake: List<CompletableDeferred<Unit>> = emptyList()
         val toClose = synchronized(poolLock) {
@@ -281,7 +306,7 @@ public class AntigravityDoorEngine(
                 toWake = waiters.toList()
                 waiters.clear()
             }
-            if (closed || entry.isDisposable()) {
+            if (mustRelease(entry)) {
                 if (sessions[key] === entry) sessions.remove(key)
                 entry.retired = true
                 if (entry.inFlight == 0) entry.session else null

@@ -1037,9 +1037,10 @@ async function main() {
           continue;
         }
         await stopFocusGuard();
-        clipboard = process.env.WAYLAND_DISPLAY ? borrowClipboard() : borrowXClipboard(options.includes("--replace-clipboard"));
+        const inPlace = ready === "here" && resume === text;
+        if (!inPlace) clipboard = process.env.WAYLAND_DISPLAY ? borrowClipboard() : borrowXClipboard(options.includes("--replace-clipboard"));
         writeFileSync(typing, "", { mode: 0o600 });
-        const typed = ready === "here" && resume === text ? "done" : await type(clipboard, ready === "here" ? resume : undefined).catch(async error => {
+        const typed = inPlace ? "done" : await type(clipboard!, ready === "here" ? resume : undefined).catch(async error => {
           // Nothing was sent: what went in is taken out again.
           if (await withdraw() === "edited") await clearBox();
           if (existsSync(typing)) unlinkSync(typing);

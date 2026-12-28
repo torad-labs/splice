@@ -541,12 +541,12 @@ function later(ms) {
 /** Gives it another while to show: something it did moved the page on. */
 function extend() {
   if (expiry) GLib.source_remove(expiry);
-  const lent = GLib.getenv("WAYLAND_DISPLAY") && ["paste-piece", "clear"].includes(action);
+  const lent = GLib.getenv("WAYLAND_DISPLAY") && ["paste-piece", "wake-resume", "clear"].includes(action);
   expiry = GLib.timeout_add(GLib.PRIORITY_DEFAULT, lent ? 1500 : 8000, () => {
     expiry = 0;
     if (own) outcome = inserted || pressedAny ? PENDING : NOT_SHOWN;
     else if (lent) outcome = INTERRUPTED;
-    else failure = Error(["submit", "paste-piece", "clear"].includes(action) ? "Check the draft in Desktop; it did not match the requested text." :
+    else failure = Error(["submit", "paste-piece", "wake-resume", "clear"].includes(action) ? "Check the draft in Desktop; it did not match the requested text." :
       "No matching reply box. Open Claude (Splice) with --force-renderer-accessibility and try again.");
     loop.quit();
     return GLib.SOURCE_REMOVE;

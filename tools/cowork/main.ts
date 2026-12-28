@@ -328,8 +328,8 @@ function restoreRemoteKeyboard(origPid: number, claudePid: number): number {
   return match ? Number(match[1]) : 0;
 }
 
-function startRemoteFocusGuard(origPid: number, claudePid: number): { stop: () => Promise<number> } {
-  const child = spawn("gjs", ["-m", join(import.meta.dir, "remote-keyboard.js"), "guard-restore", String(origPid), String(claudePid), "4000"], {
+function startRemoteFocusGuard(origPid: number, claudePid: number): { wait: (ms: number) => Promise<number>; stop: () => Promise<number> } {
+  const child = spawn("gjs", ["-m", join(import.meta.dir, "remote-keyboard.js"), "guard-restore", String(origPid), String(claudePid), "1500"], {
     stdio: ["ignore", "pipe", "ignore"],
   });
   let out = "";
@@ -343,19 +343,91 @@ function startRemoteFocusGuard(origPid: number, claudePid: number): { stop: () =
     child.once("error", () => resolve(0));
   });
   let stopped = false;
+  const stop = async () => {
+    if (!stopped) {
+      stopped = true;
+      if (child.exitCode === null) child.kill("SIGTERM");
+    }
+    return done;
+  };
   return {
-    async stop() {
-      if (!stopped) {
-        stopped = true;
-        if (child.exitCode === null) child.kill("SIGTERM");
+    wait: async (ms: number) => {
+      const result = await Promise.race([done, Bun.sleep(ms).then(() => -1)]);
+      return result >= 0 ? result : await stop();
+    },
+    stop,
+  };
+}
+
+function keyHoldArgs(): string[] {
+  const override = process.env.SPLICE_KEY_HOLD_CMD?.trim();
+  return override ? [override] : ["bun", join(import.meta.dir, "key-hold.ts")];
+}
+
+function keyHoldAvailable(): boolean {
+  const [cmd, ...rest] = keyHoldArgs();
+  const said = spawnSync(cmd!, [...rest, "check"], { encoding: "utf8" });
+  return !said.error && said.status === 0 && said.stdout.trim() === "ok";
+}
+
+type KeyHold = { grabbed: true; release: () => Promise<"released" | "timeout"> } | { grabbed: false; reason: "held" | "unavailable" };
+
+async function startKeyHold(): Promise<KeyHold> {
+  const [cmd, ...rest] = keyHoldArgs();
+  const child = spawn(cmd!, [...rest, "hold"], { stdio: ["pipe", "pipe", "ignore"] });
+  let trailing = "";
+  const first = await new Promise<string>(resolve => {
+    let buf = "";
+    const done = (value: string) => { child.stdout.off("data", onData); child.off("exit", onExit); resolve(value); };
+    const onData = (chunk: Buffer) => {
+      buf += chunk.toString();
+      for (let nl = buf.indexOf("\n"); nl >= 0; nl = buf.indexOf("\n")) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (line === "grabbed" || line === "held" || line === "unavailable") {
+          trailing = buf;
+          done(line);
+          return;
+        }
       }
-      return done;
+    };
+    const onExit = () => done(buf.trim() || "unavailable");
+    child.stdout.on("data", onData);
+    child.once("exit", onExit);
+  });
+  if (first !== "grabbed") {
+    child.stdin.end();
+    return { grabbed: false, reason: first === "held" ? "held" : "unavailable" };
+  }
+  let released = false;
+  return {
+    grabbed: true,
+    release: async () => {
+      if (released) return "released";
+      released = true;
+      if (child.exitCode !== null) return "timeout";
+      let restOut = trailing;
+      const onRest = (chunk: Buffer) => { restOut += chunk.toString(); };
+      child.stdout.on("data", onRest);
+      const exited = new Promise<void>(resolve => child.once("exit", () => resolve()));
+      try { child.stdin.write("release\n"); child.stdin.end(); } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EPIPE" && (err as NodeJS.ErrnoException).code !== "ERR_STREAM_DESTROYED") throw err;
+      }
+      await Promise.race([exited, Bun.sleep(2500)]);
+      child.stdout.off("data", onRest);
+      if (child.exitCode === null) {
+        try { child.kill("SIGKILL"); } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== "ESRCH") throw err;
+        }
+      }
+      return restOut.includes("timeout") ? "timeout" : "released";
     },
   };
 }
 
-async function lendRemoteKeyboard(pid: number): Promise<{ state: "lent" | "active" | "locked" | "unavailable"; at: number; release: () => Promise<number> }> {
-  const child = spawn("gjs", ["-m", join(import.meta.dir, "remote-keyboard.js"), "lend", String(pid)], { stdio: ["pipe", "pipe", "ignore"] });
+async function lendRemoteKeyboard(pid: number, held = false): Promise<{ state: "lent" | "active" | "locked" | "unavailable"; at: number; release: () => Promise<number> }> {
+  const args = ["-m", join(import.meta.dir, "remote-keyboard.js"), "lend", String(pid), ...(held ? ["held"] : [])];
+  const child = spawn("gjs", args, { stdio: ["pipe", "pipe", "ignore"] });
   const noop = async () => 0;
   let trailing = "";
   const first = await new Promise<string>(resolve => {
@@ -506,9 +578,12 @@ async function main() {
   };
   const interruptedBy = () => says(action === "wake" ? "Desktop activity or a prompt interrupted submission" : "Something in Desktop interrupted it, and it goes in again");
 
+  const canHoldKeys = Boolean(process.env.WAYLAND_DISPLAY) && keyHoldAvailable();
+
   /**
    * Runs steps that Desktop takes only while its window has the keyboard: its Cut, Paste and Undo do nothing without it.
-   * On GNOME Wayland, prefers the Keyboard lender extension; when it isn't loaded, falls back to Mutter RemoteDesktop.
+   * On GNOME Wayland, prefers the Keyboard lender extension; when it isn't loaded, holds physical keyboards via evdev
+   * EVIOCGRAB + uinput replay around Mutter RemoteDesktop focus borrowing, falling back to a 10s typing pause.
    */
   const withKeyboard = async <T>(steps: () => T): Promise<T> => {
     if (!process.env.WAYLAND_DISPLAY) return steps();
@@ -528,26 +603,41 @@ async function main() {
         await Bun.sleep(2000);
         continue;
       }
-      ui(state === "elsewhere" ? (switched ? "gap-after" : "gap") : "rest");
+      if (!canHoldKeys || state !== "elsewhere") {
+        ui(state === "elsewhere" ? (switched ? "gap-after" : "gap") : "rest");
+      }
       if (state !== "elsewhere") {
         try { return steps(); } catch (error) {
           throw Error("Desktop takes words only while its window has the keyboard. Install the Keyboard lender extension (tools/cowork/README.md).", { cause: error });
         }
       }
-      const remote = await lendRemoteKeyboard(pid);
-      if (remote.state === "locked") {
-        says("Screen is locked");
-        await Bun.sleep(2000);
-        continue;
+      let hold: Extract<KeyHold, { grabbed: true }> | undefined;
+      if (canHoldKeys) {
+        const grabbed = await startKeyHold();
+        if (!grabbed.grabbed) {
+          if (grabbed.reason === "held") { await Bun.sleep(50); continue; }
+        } else {
+          hold = grabbed;
+        }
       }
-      if (remote.at > idleSince) idleSince = remote.at;
-      try { return steps(); } catch (error) {
-        throw remote.state === "lent" || remote.state === "active"
-          ? error
-          : Error("Desktop takes words only while its window has the keyboard. Install the Keyboard lender extension (tools/cowork/README.md).", { cause: error });
+      try {
+        const remote = await lendRemoteKeyboard(pid, Boolean(hold));
+        if (remote.state === "locked") {
+          says("Screen is locked");
+          await Bun.sleep(2000);
+          continue;
+        }
+        if (remote.at > idleSince) idleSince = remote.at;
+        try { return steps(); } catch (error) {
+          throw remote.state === "lent" || remote.state === "active"
+            ? error
+            : Error("Desktop takes words only while its window has the keyboard. Install the Keyboard lender extension (tools/cowork/README.md).", { cause: error });
+        } finally {
+          const returnedAt = await remote.release();
+          if (returnedAt > idleSince) idleSince = returnedAt;
+        }
       } finally {
-        const returnedAt = await remote.release();
-        if (returnedAt > idleSince) idleSince = returnedAt;
+        await hold?.release();
       }
     }
   };
@@ -618,7 +708,7 @@ async function main() {
     let clipboard: Lent | undefined;
     let sent = false;
     let focusRestore: { mode: "lender" } | { mode: "remote"; origPid: number } | undefined;
-    let focusGuard: { stop: () => Promise<number> } | undefined;
+    let focusGuard: { wait: (ms: number) => Promise<number>; stop: () => Promise<number> } | undefined;
     const stopFocusGuard = async () => {
       const guard = focusGuard;
       if (!guard) return;
@@ -669,22 +759,39 @@ async function main() {
             }
             const origPid = typeof prior === "number" && prior !== pid ? prior : 0;
             focusRestore = { mode: "remote", origPid };
-            ui(gapStep);
+            if (!canHoldKeys) ui(gapStep);
           }
         }
       }
       idleSince = Date.now();
       if (place !== "here") {
         switched = true;
-        if (focusRestore?.mode === "remote") focusGuard = startRemoteFocusGuard(focusRestore.origPid, pid);
-        // A unit of its own: where Desktop closed just now, this start is the Desktop, and outlives whoever asked for it.
-        run(["systemd-run", "--user", "--quiet", "--collect", "-p", "ExitType=cgroup", "-p", "SuccessExitStatus=SIGKILL",
-          "--setenv=XDG_CONFIG_HOME=" + (isolated ? join(config, "claude-splice") : config), ...(isolated ? ["--setenv=CLAUDE_SPLICE_DESKTOP=1"] : []), "--",
-          "/bin/sh", join(import.meta.dir, "link.sh"), join(profile, "SingletonLock"), join(tmpdir(), "eli-desktop-link-" + userInfo().uid),
-          desktop, ...(isolated ? ["--class=ai.torad.claude-splice"] : []), "--user-data-dir=" + profile, at.replace("app://localhost/", "claude://claude.ai/")]);
-        if (focusRestore?.mode === "lender") {
-          await Bun.sleep(150);
-          await restoreFocus();
+        let linkHold: Extract<KeyHold, { grabbed: true }> | undefined;
+        if (focusRestore?.mode === "remote" && canHoldKeys) {
+          const grabbed = await startKeyHold();
+          if (grabbed.grabbed) linkHold = grabbed;
+          else if (grabbed.reason === "held") { await Bun.sleep(50); continue; }
+        }
+        try {
+          if (focusRestore?.mode === "remote") focusGuard = startRemoteFocusGuard(focusRestore.origPid, pid);
+          // A unit of its own: where Desktop closed just now, this start is the Desktop, and outlives whoever asked for it.
+          run(["systemd-run", "--user", "--quiet", "--collect", "-p", "ExitType=cgroup", "-p", "SuccessExitStatus=SIGKILL",
+            "--setenv=XDG_CONFIG_HOME=" + (isolated ? join(config, "claude-splice") : config), ...(isolated ? ["--setenv=CLAUDE_SPLICE_DESKTOP=1"] : []), "--",
+            "/bin/sh", join(import.meta.dir, "link.sh"), join(profile, "SingletonLock"), join(tmpdir(), "eli-desktop-link-" + userInfo().uid),
+            desktop, ...(isolated ? ["--class=ai.torad.claude-splice"] : []), "--user-data-dir=" + profile, at.replace("app://localhost/", "claude://claude.ai/")]);
+          if (focusRestore?.mode === "lender") {
+            await Bun.sleep(150);
+            await restoreFocus();
+          } else if (linkHold && focusRestore?.mode === "remote") {
+            // Wait for guard-restore to return focus to the editor (bounded by 1.5s) before replaying held keys.
+            const guardAt = focusGuard ? await focusGuard.wait(1500) : 0;
+            focusGuard = undefined;
+            if (guardAt > idleSince) idleSince = guardAt;
+            const returnedAt = restoreRemoteKeyboard(focusRestore.origPid, pid);
+            if (returnedAt > idleSince) idleSince = returnedAt;
+          }
+        } finally {
+          await linkHold?.release();
         }
       }
       const press = act && act.kind !== "reply";

@@ -366,11 +366,13 @@ try {
     print("returned " + Date.now());
     System.exit(0);
   }
-  startActiveWatch(() => {
-    cleanup();
-    print("returned " + Date.now());
-    loop.quit();
-  });
+  if (fallbackArg !== "held") {
+    startActiveWatch(() => {
+      cleanup();
+      print("returned " + Date.now());
+      loop.quit();
+    });
+  }
   print("lent " + Date.now());
   const stdin = new Gio.DataInputStream({ base_stream: new GioUnix.InputStream({ fd: 0, close_fd: false }) });
   stdin.read_line_async(GLib.PRIORITY_DEFAULT, null, (_src, res) => {

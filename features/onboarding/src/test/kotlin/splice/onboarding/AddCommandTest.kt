@@ -280,16 +280,28 @@ class AddCommandTest {
     }
 
     @Test
-    fun `a typed context window that is not a positive integer is asked again, three misses refuse the add`(
+    fun `a typed context window takes 32k or commas, asks again on non-integers, refuses after three misses`(
         @TempDir home: Path,
     ) = withHome(home) {
         val before = starter()
         val args = listOf("api-key", "--name", "fw", "--base-url", "http://localhost:1/v1", "--yes")
+        val shorthand = command(
+            http(fwRoutes),
+            answers = mapOf(
+                "model id (blank when done):" to ArrayDeque(listOf("m", "")),
+                "context window for m:" to ArrayDeque(listOf("32k")),
+            ),
+        )
+        assertTrue(runBlocking { shorthand.add(args, env) })
+        val firstSaved = TopologyLoader.parse(Files.readString(config())).providers.getValue("fw").models.single()
+        assertEquals(32_000L, firstSaved.contextWindow, "32k shorthand accepted directly")
+
+        Files.writeString(config(), before)
         val retried = command(
             http(fwRoutes),
             answers = mapOf(
                 "model id (blank when done):" to ArrayDeque(listOf("m", "")),
-                "context window for m:" to ArrayDeque(listOf("32k", "99999999999999999999", "64000")),
+                "context window for m:" to ArrayDeque(listOf("abc", "99999999999999999999", "64,000")),
             ),
         )
         assertTrue(runBlocking { retried.add(args, env) })
@@ -300,7 +312,7 @@ class AddCommandTest {
             http(fwRoutes),
             answers = mapOf(
                 "model id (blank when done):" to ArrayDeque(listOf("m", "")),
-                "context window for m:" to ArrayDeque(listOf("32k", "1.5", "-3", "64000")),
+                "context window for m:" to ArrayDeque(listOf("abc", "1.5", "-3", "64000")),
             ),
         )
         val out = capture { assertFalse(runBlocking { refused.add(args, env) }) }
@@ -311,6 +323,21 @@ class AddCommandTest {
         )
         assertTrue(!out.contains("withheld"), out)
         assertEquals(before, Files.readString(config()), "nothing written")
+    }
+
+    @Test
+    fun `omitting model window adopts the smaller window served by the endpoint instead of failing against 128000`(
+        @TempDir home: Path,
+    ) = withHome(home) {
+        starter()
+        val routes = fwRoutes + (
+            "GET http://localhost:1/v1/models" to """{"data":[{"id":"qwen3:4b","context_length":32768}]}"""
+            )
+        val address = listOf("--base-url", "http://localhost:1/v1")
+        val args = listOf("api-key", "--name", "fw") + address + listOf("--model", "qwen3:4b", "--yes")
+        assertTrue(runBlocking { command(http(routes)).add(args, env) }, said.joinToString("\n"))
+        val saved = TopologyLoader.parse(Files.readString(config())).providers.getValue("fw").models.single()
+        assertEquals("qwen3:4b" to 32_768L, saved.id to saved.contextWindow)
     }
 
     @Test

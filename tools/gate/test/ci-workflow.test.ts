@@ -5,11 +5,14 @@ import {layout} from '../src/lib/repo.ts';
 import { verifyReceipts, type Receipt } from '../src/ci/plan.ts';
 const workflow=Bun.YAML.parse(readFileSync(join(layout().repoRoot,'.github/workflows/ci.yml'),'utf8')) as {jobs:Record<string,any>};
 test('the existing required context joins all worker results without advisory workflows',()=>{
- expect(workflow.jobs.gate.needs).toEqual(['plan','workers','platforms','macos']);
+ expect(workflow.jobs.gate.needs).toEqual(['plan','workers','test-workers','platforms','macos']);
  expect(workflow.jobs.gate.if).toContain('!cancelled()');
  expect(workflow.jobs.workers.strategy['fail-fast']).toBe(false);
- expect(workflow.jobs.workers.needs).toBe('plan');
- expect(workflow.jobs.macos.needs).toEqual(["plan", "platforms"]);
+ expect(workflow.jobs['test-workers'].strategy['fail-fast']).toBe(false);
+ expect(workflow.jobs['test-workers'].needs).toEqual(['plan','test-classes']);
+ expect(workflow.jobs['test-workers'].steps).toEqual(workflow.jobs.workers.steps);
+ expect(workflow.jobs.workers.needs).toEqual(['plan','classes']);
+ expect(workflow.jobs.macos.needs).toEqual(["plan", "platforms", "classes"]);
  expect(workflow.jobs.macos.steps.some((s: { run?: string }) => s.run === 'bun tools/gate ci worker "$WORKER"')).toBe(true);
  expect(workflow.jobs.platforms.uses).toBe('./.github/workflows/platforms.yml');
  expect(workflow.jobs.macos.strategy['fail-fast']).toBe(false);
@@ -25,12 +28,19 @@ test("only a successful PR selection of no macOS lanes permits a skipped result"
   const check = workflow.jobs.gate.steps[0].run;
   function passes(overrides: Record<string, string>) {
     const env = { GITHUB_EVENT_NAME: "pull_request", PLAN: "success", WORKERS: "success",
+      TESTS: '{"include":[{"worker":"jvm-0"}]}', TEST_WORKERS: "success",
       PLATFORMS: "success", LANES: "[]", MACOS: "skipped", ...overrides };
     return Bun.spawnSync(["bash", "-ec", check], { env }).exitCode === 0;
   }
   expect(passes({})).toBe(true);
-  expect(passes({ PLATFORMS: "failure" })).toBe(false);
-  expect(passes({ WORKERS: "failure" })).toBe(false);
+  for (const job of ["PLAN", "WORKERS", "PLATFORMS", "TEST_WORKERS", "MACOS"]) {
+    for (const result of ["failure", "cancelled", "skipped", ""]) {
+      expect(passes({ LANES: '["packaged"]', MACOS: "success", [job]: result }), `${job}=${result}`).toBe(false);
+      if (job !== "MACOS") expect(passes({ [job]: result }), `${job}=${result} without macOS`).toBe(false);
+    }
+  }
+  expect(passes({ TESTS: '{"include":[]}', TEST_WORKERS: "skipped" })).toBe(true);
+  expect(passes({ TESTS: "", TEST_WORKERS: "skipped" })).toBe(false);
   expect(passes({ LANES: "" })).toBe(false);
   expect(passes({ LANES: '["portable"]' })).toBe(false);
   expect(passes({ LANES: '["packaged"]', MACOS: "failure" })).toBe(false);

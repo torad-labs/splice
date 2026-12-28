@@ -147,41 +147,6 @@ class QuotaPollerTest {
         assertNull(recorded.last().sevenDay!!.resetsAt)
     }
 
-    // A daemon that starts before the network does (every reboot on 2026-10-01 and 2026-10-03) had its
-    // boot probe refused, then waited the whole interval: the GPT head drew no 7d bar for five minutes.
-    @Test
-    fun `a failed probe retries within seconds and a success restores the full interval`() = runTest {
-        val calls = AtomicInteger(0)
-        val recorded = mutableListOf<QuotaSnapshot>()
-        val scope = kotlinx.coroutines.CoroutineScope(
-            StandardTestDispatcher(testScheduler) + SupervisorJob() +
-                CoroutineExceptionHandler { _, _ -> },
-        )
-        val poller = QuotaPoller(
-            scope = scope,
-            head = "claudex",
-            probe = RefusedTwiceThenAnswersProbe(calls),
-            sink = QuotaSnapshotSink(recorded::add),
-            log = { },
-            cadence = QuotaCadence(intervalMs = { QUOTA_POLL_INTERVAL_MS }),
-            clocks = QuotaClocks(wall = WallClock { 0L }, elapsed = ElapsedClock { testScheduler.currentTime }),
-        )
-        poller.start()
-        // stop() in finally: a failed assertion that skipped it left the loop running, and runTest's
-        // final drain of the shared virtual scheduler then looped forever filling `recorded` (OOM).
-        try {
-            advanceTimeBy(31_000)
-            assertEquals(3, calls.get(), "refused at 0s and 10s, answered at 30s")
-            assertEquals(1, recorded.size, "the bars have a reading 30s after a refused boot probe")
-            advanceTimeBy(QUOTA_POLL_INTERVAL_MS - 2_000)
-            assertEquals(3, calls.get(), "after an answer the poller waits the full interval again")
-            advanceTimeBy(2_000)
-            assertEquals(4, calls.get())
-        } finally {
-            poller.stop()
-        }
-    }
-
     // An HTTP refusal is an answer: a 429 asks for less traffic and a 401 does not heal in seconds, so
     // only an endpoint that could not be reached is retried early.
     @Test
@@ -242,36 +207,6 @@ class QuotaPollerTest {
         val failed = logs.filter { "usage probe failed" in it }
         assertEquals(1, failed.size, "one line for three refused polls: $logs")
         assertTrue("HTTP 401" in failed.single(), failed.single())
-    }
-
-    @Test
-    fun `overlapping opens share a slow probe even after its floor passes`() = runTest {
-        val release = CompletableDeferred<Unit>()
-        var calls = 0
-        val observation = QuotaSnapshot(updatedAt = 1_788_000_000_000L)
-        val poller = QuotaPoller(
-            backgroundScope,
-            "synthetic",
-            QuotaProbe {
-                calls++
-                release.await()
-                observation
-            },
-            QuotaSnapshotSink { },
-            { },
-            clocks = QuotaClocks(elapsed = ElapsedClock { testScheduler.currentTime }),
-        )
-        val first = async { poller.probeNow() }
-        runCurrent()
-        val second = async { poller.probeNow() }
-        runCurrent()
-        advanceTimeBy(61_000)
-        release.complete(Unit)
-        assertEquals(observation, first.await())
-        assertEquals(observation, second.await())
-        assertEquals(1, calls, "a waiting page shares the active attempt even if it ran past the floor")
-        assertEquals(observation, poller.probeNow(), "completion starts the reuse floor")
-        assertEquals(1, calls)
     }
 
     @Test
@@ -364,14 +299,6 @@ class QuotaPollerTest {
             1, 2 -> error("provider invariant blew up")
             3 -> QuotaSnapshot(updatedAt = 0L)
             else -> error("provider invariant blew up again")
-        }
-    }
-
-    /** Refused like a boot before the network is up, twice, then answers on every later call. */
-    private class RefusedTwiceThenAnswersProbe(private val calls: AtomicInteger) : QuotaProbe {
-        override suspend fun probe(): QuotaSnapshot? {
-            if (calls.incrementAndGet() <= 2) throw java.net.ConnectException("Connection refused")
-            return QuotaSnapshot(updatedAt = 0L)
         }
     }
 

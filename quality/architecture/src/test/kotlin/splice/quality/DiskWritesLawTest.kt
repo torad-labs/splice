@@ -412,6 +412,18 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         mapOf("writeAtomic0600(" to 1),
     "integrations/mcp/src/main/kotlin/splice/control/mcp/hub/HubHolderRetirements.kt" to mapOf("writeAtomic0600(" to 1),
     "integrations/mcp/src/main/kotlin/splice/control/mcp/hub/HubDrainPins.kt" to mapOf("writeAtomic0600(" to 1),
+    // Private handover envelopes, operator-approved link repairs and damaged settings backups.
+    "features/desktop/src/main/kotlin/splice/desktop/acp/PeerTransfer.kt" to mapOf(
+        "createNew0600(" to 1,
+        "JsonlSink.appendLine(" to 1,
+    ),
+    "features/desktop/src/main/kotlin/splice/desktop/setup/DesktopOverrideRepair.kt" to mapOf(
+        "createNew0600(" to 1,
+    ),
+    "integrations/claude-code/src/main/kotlin/splice/client/resume/LinkRepair.kt" to mapOf(
+        "Files.move(" to 2,
+        "Files.createSymbolicLink(" to 1,
+    ),
     // Oct 13: canonical MCP publication replaces McpHubWiring's boot overwrite. One first-run create, then the
     // no-bootstrap fence, its copy carried from mcp-hub, the active key and its binding, in their disk page rows.
     "integrations/claude-code/src/main/kotlin/splice/client/mcp/McpAccessPublication.kt" to mapOf(
@@ -452,6 +464,18 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "Files.move(" to 1,
         "Files.writeString(" to 1,
     ),
+    // The timeout marker and the native Desktop Chat session record documented in disk-and-privacy.
+    "integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/AgyKeyring.kt" to
+        mapOf("Files.move(" to 1),
+    "integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/door/DoorResume.kt" to
+        mapOf("Files.move(" to 1, "writeAtomic0600(" to 1),
+    // Stable owner lock files and private tool receipts under agy-chat-resume, documented in disk-and-privacy.
+    "integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/door/DoorOwner.kt" to
+        mapOf("FileChannel.open(" to 1),
+    "integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/door/DoorReceiptRecovery.kt" to
+        mapOf("writeAtomic0600(" to 1),
+    "integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/door/DoorToolJournal.kt" to
+        mapOf("writeAtomic0600(" to 1),
     // Dec 26, 2026: links to the person's own agy folder, without its MCP servers' file, for Desktop's Gemini chats.
     "integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/door/AgyChatFolder.kt" to
         mapOf("Files.createSymbolicLink(" to 1),
@@ -466,7 +490,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/modes/src/main/kotlin/splice/modeshost/ModArtifacts.kt" to mapOf("writeAtomic0600(" to 1),
     // Remembers served trusted project folders and their last advertised Desktop MCP server names.
     "features/mods/src/main/kotlin/splice/mods/ModProjects.kt" to mapOf("writeAtomic0600(" to 1),
-    "features/mods/src/main/kotlin/splice/mods/install/InstalledMods.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/mods/src/main/kotlin/splice/mods/install/InstalledMods.kt" to mapOf("writeAtomic0600(" to 2),
     "features/mods/src/main/kotlin/splice/mods/install/ModFiles.kt" to mapOf("Files.newOutputStream(" to 1),
     "features/mods/src/main/kotlin/splice/mods/install/ModHashes.kt" to mapOf("writeAtomic0600(" to 1),
     "features/mods/src/main/kotlin/splice/mods/install/ModStage.kt" to mapOf("Files.move(" to 1),

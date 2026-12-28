@@ -13,6 +13,8 @@ import { rules, usage as rulesUsage } from "./src/commands/rules.ts";
 import { sentinel, usage as sentinelUsage } from "./src/commands/sentinel.ts";
 import { run, usage as runUsage } from "./src/commands/run.ts";
 import { slot, usage as slotUsage } from "./src/commands/slot.ts";
+import { deadEnds, usage as deadEndsUsage } from "./src/commands/dead-ends.ts";
+import { tests, usage as testsUsage } from "./src/commands/tests.ts";
 import { title, usage as titleUsage } from "./src/commands/title.ts";
 import { typecheck, usage as typecheckUsage } from "./src/commands/typecheck.ts";
 
@@ -22,6 +24,8 @@ const VERBS = {
   slot: { usage: slotUsage, exec: (argv: string[]) => slot(argv) },
   sentinel: { usage: sentinelUsage, exec: (argv: string[]) => sentinel(argv) },
   rules: { usage: rulesUsage, exec: (argv: string[]) => rules(argv) },
+  "dead-ends": { usage: deadEndsUsage, exec: (argv: string[]) => deadEnds(argv) },
+  tests: { usage: testsUsage, exec: (argv: string[]) => tests(argv) },
   title: { usage: titleUsage, exec: (argv: string[]) => title(argv) },
   attribution: { usage: attributionUsage, exec: (argv: string[]) => attribution(argv) },
   "no-python": { usage: noPythonUsage, exec: (argv: string[]) => noPython(argv) },

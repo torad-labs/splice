@@ -13,6 +13,10 @@ on:
 
 env:
   SPLICE_CI_STAGED: ${{ inputs.staged }}
+  # Git gives up on a fetch that has moved under 1 kB/s for 30 s, and checkout then tries again. On Dec 27, 2026 one
+  # worker's fetch sat silent for 356 s before it went on, and the whole run waited for it.
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 30
 
 permissions:
   contents: read
@@ -26,7 +30,7 @@ concurrency:
 jobs:
   # The existing required context joins exact-candidate receipts, not advisory coverage or Docker.
   gate:
-    needs: [plan, workers, platforms, macos]
+    needs: [plan, workers, test-workers, platforms, macos]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -35,12 +39,19 @@ jobs:
         env:
           PLAN: ${{ needs.plan.result }}
           WORKERS: ${{ needs.workers.result }}
+          TESTS: ${{ needs.plan.outputs.tests }}
+          TEST_WORKERS: ${{ needs.test-workers.result }}
           PLATFORMS: ${{ needs.platforms.result }}
           LANES: ${{ needs.platforms.outputs.macos }}
           MACOS: ${{ needs.macos.result }}
         run: |
           test "$PLAN" = success
           test "$WORKERS" = success
+          if [ "$TESTS" = '{"include":[]}' ]; then
+            test "$TEST_WORKERS" = skipped
+          else
+            test "$TEST_WORKERS" = success
+          fi
           test "$PLATFORMS" = success
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$LANES" = '[]' ]; then
             test "$MACOS" = skipped
@@ -94,6 +105,7 @@ jobs:
       # A partial rerun keeps these outputs; rerunning plan starts a fresh artifact namespace.
       attempt: ${{ github.run_attempt }}
       matrix: ${{ steps.plan.outputs.matrix }}
+      tests: ${{ steps.plan.outputs.tests }}
       macos: ${{ steps.plan.outputs.macos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -124,15 +136,83 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  # The tested commit, compiled once while the plan is made. Every worker of the pull request takes these classes instead of
+  # compiling all 52 modules itself. It starts from this pull request's last compile, or main's, so it compiles what changed. It runs no
+  # check, so no worker can take another run's verdict. Main and release compile everything themselves.
+  classes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      attempt: ${{ github.run_attempt }}
+    steps: &compile
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ci-setup
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: last
+        with:
+          path: .ci/plugins
+          key: classes-${{ hashFiles('**/src/main/**', '**/src/testFixtures/**', '**/src/test/**', '**/*.gradle.kts', 'build-logic/src/**', 'gradle/**', 'gradle.properties') }}
+          restore-keys: classes-
+      - run: bun tools/gate ci "$GITHUB_JOB"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-${{ github.job }}-${{ github.run_attempt }}
+          path: .ci/plugins/
+          include-hidden-files: true
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      # GitHub gives a pull request's cache to that pull request alone; main never reads it.
+      - name: Keep the classes for the next push
+        if: github.job == 'test-classes' && steps.last.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci/plugins
+          key: ${{ steps.last.outputs.cache-primary-key }}
+
+  # The same with every module's tests, for the workers that run them. The others start on the job above, a minute or more
+  # sooner. Until Dec 27, 2026 each of the ten JVM workers compiled its share of the tests: 3,561 s in all, against 2,941 s
+  # spent running them.
+  test-classes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      attempt: ${{ github.run_attempt }}
+    steps: *compile
+
+  # Main's compile, kept for the pull requests above. Nothing waits for it. A merge that changes no compiled source keeps
+  # the entry that is there.
+  classes-for-pull-requests:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ci-setup
+      - run: bun tools/gate ci test-classes
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci/plugins
+          key: classes-${{ hashFiles('**/src/main/**', '**/src/testFixtures/**', '**/src/test/**', '**/*.gradle.kts', 'build-logic/src/**', 'gradle/**', 'gradle.properties') }}
+
   workers:
     name: verify (${{ matrix.worker }})
-    needs: plan
+    needs: [plan, classes]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.classes.result != 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      CLASSES: ${{ needs.classes.result == 'success' && format('ci-classes-{0}', needs.classes.outputs.attempt) || '' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    steps:
+    steps: &worker
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -153,6 +233,15 @@ jobs:
         with:
           name: ci-plan-${{ needs.plan.outputs.attempt }}
           path: .ci
+      # Without them the worker compiles for itself, so a failed download costs minutes, not the run. The rehearsal stages the
+      # release with Gradle as a person does, from Gradle's own cache folder.
+      - name: Take the commit's compiled classes
+        if: env.CLASSES != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ env.CLASSES }}
+          path: ${{ matrix.worker == 'rehearsal' && '~/.gradle/caches/build-cache-1' || '.ci/plugins' }}
       - name: Check the adapter against a real isolated Gradle fixture
         if: matrix.worker == 'tooling'
         env:
@@ -200,17 +289,34 @@ jobs:
           retention-days: 3
           if-no-files-found: ignore
 
+  # The workers that run Kotlin tests: the same steps, on the tests' classes.
+  test-workers:
+    name: verify (${{ matrix.worker }})
+    needs: [plan, test-classes]
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' && needs.test-classes.result != 'failure' &&
+      needs.plan.outputs.tests != '{"include":[]}' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CLASSES: ${{ needs.test-classes.result == 'success' && format('ci-test-classes-{0}', needs.test-classes.outputs.attempt) || '' }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.tests) }}
+    steps: *worker
+
   platforms:
     uses: ./.github/workflows/platforms.yml
 
   macos:
-    needs: [plan, platforms]
-    if: needs.platforms.outputs.macos != '[]'
+    needs: [plan, platforms, classes]
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' && needs.platforms.result == 'success' &&
+      needs.classes.result != 'failure' && needs.platforms.outputs.macos != '[]' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.macos) }}
     runs-on: macos-15
-    # A main run takes 19 to 26 minutes on a normal day.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -228,6 +334,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      # The same classes the Linux workers take, beside what setup-gradle restored from main.
+      - name: Take the commit's compiled classes
+        if: needs.classes.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ci-classes-${{ needs.classes.outputs.attempt }}
+          path: ~/.gradle/caches/build-cache-1
       - uses: ./.github/actions/zig-compiler
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

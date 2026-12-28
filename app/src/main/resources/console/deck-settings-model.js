@@ -292,9 +292,18 @@ window.SETTINGS_LIVE = (() => {
   };
   /** usage history's window; a shorter one sends the cutoff splice named with it, after the yes */
   S.shortenHistory = async (v, cutoff) => {
-    const res = await API.put('/api/history', cutoff == null ? { days: v } : { days: v, delete_before_epoch_ms: cutoff });
-    if (!res.ok) return { state: 'refused', why: why(res) };
-    if (cutoff != null) await S.read(); // refresh the inventory after deletion, before applying the confirmed window
+    let res = await API.put('/api/history', cutoff == null ? { days: v } : { days: v, delete_before_epoch_ms: cutoff });
+    // Only follow the original change. A repeated PUT could cut rows written after the confirmation.
+    const receipt = res.body?.deletion;
+    const other = res.status === 409 && receipt;
+    if (receipt && (res.status === 202 || other)) {
+      const path = '/api/history?deletion=' + encodeURIComponent(receipt);
+      do { res = await API.get(path); } while (res.status === 202 && res.body?.deletion === receipt);
+    }
+    if (cutoff != null || receipt) await S.read();
+    if (!res.ok || res.status === 202) return { state: 'refused', why: why(res) };
+    if (other) return { state: 'refused', why: 'Another change finished. Review the refreshed count and confirm your window.' };
+    if (res.body?.not_deleted) return { state: 'saved', word: 'Saved. Could not trim ' + res.body.not_deleted };
     confirm({ key: 'historyRetentionDays', to: v });
     S.knobs = Object.values(K);
     return { state: 'applied' };

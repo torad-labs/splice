@@ -170,10 +170,19 @@ internal class ModHandoverTestRig(
 
     suspend fun through(event: String, session: String? = null) = old.through(RECORDER, event, session)
 
-    suspend fun awaitMods(client: HttpClient, state: String, at: String = modsUrl) = old.runner.eventually {
+    suspend fun awaitMods(
+        client: HttpClient,
+        state: String,
+        at: String = modsUrl,
+        reason: String? = null,
+    ) = old.runner.eventually {
         val answer = client.get(at) { bearerAuth(key.get()) }
         val rows = Json.parseToJsonElement(answer.bodyAsText()).jsonObject
-        rows.takeIf { it.getValue("mods").jsonArray.single().jsonObject["state"]?.jsonPrimitive?.content == state }
+        val mod = rows.getValue("mods").jsonArray.single().jsonObject
+        rows.takeIf {
+            mod["state"]?.jsonPrimitive?.content == state &&
+                (reason == null || reason in mod["why"]?.jsonPrimitive?.content.orEmpty())
+        }
     }
 
     fun recorderProcess(): ProcessHandle = ProcessHandle.of(oldPid).orElseThrow()

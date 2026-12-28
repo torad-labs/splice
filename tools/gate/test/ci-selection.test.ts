@@ -64,6 +64,14 @@ test('a tracked file no script names selects the law suites, whose tree laws rea
   expect(scope.gradle,path).toContain('lawSuites');
   expect(scope.gradle.filter(task=>task.endsWith(':check')),path).toEqual([]);
  }
+ // Configuration files are tracked too. The architecture test reads detekt.yml
+ // through lawSuites; its presence in a build script is not a module check.
+ const detekt = ciSelection(root, ['quality/detekt/detekt.yml']);
+ expect(detekt.gradle).toEqual(['lawSuites', 'detekt', 'build-logic:detekt']);
+ expect(detekt.direct.map(row => row.task)).toContain('gateRules');
+ for (const file of ['.editorconfig', 'core/.editorconfig']) {
+  expect(ciSelection(root, [file]).gradle).toEqual(['lawSuites', 'ktlintCheck', 'build-logic:ktlintCheck']);
+ }
 });
 test('unread prose does not acquire JVM work',()=>{
  expect(ciSelection(root,['docs/notes/a-new-note.md']).gradle).toEqual([]);

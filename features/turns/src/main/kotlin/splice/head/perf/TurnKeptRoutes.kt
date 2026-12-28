@@ -23,14 +23,9 @@ import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 private const val TOTALS_SUFFIX = "-session-totals.json"
-
-// why: scanning and deleting years of perf rows may take longer than one head's drain budget;
-// the file lane still owns the task if this bounded HTTP wait expires.
-private const val TURN_DELETE_WAIT_MS = 120_000L
 
 /** A new successful perf append clears the durable post-delete state. */
 internal const val TURN_STATS_DELETED_MARKER = "turns.deleted"
@@ -76,9 +71,8 @@ public class TurnKeptRoutes(
             }
         }
         if (!queued) throw IOException("the file lane refused the turn-statistics deletion")
-        if (!ready.await(TURN_DELETE_WAIT_MS, TimeUnit.MILLISECONDS)) {
-            throw IOException("turn-statistics deletion is still running; read inventory before retrying")
-        }
+        // The control route bounds each HTTP wait. The original operation follows the lane to completion.
+        ready.await()
         return checkNotNull(result.get()).getOrThrow()
     }
 

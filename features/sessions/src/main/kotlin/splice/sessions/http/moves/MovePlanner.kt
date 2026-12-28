@@ -21,10 +21,9 @@ import java.nio.file.Path
 // why: Claude Code 2.1.310's word for a client idle at its prompt with background shells running, which its own session
 // list counts as working. Its /exit answers "Background work is running" with "Exit and stop tasks" focused.
 internal const val RUNNING_SHELLS = "shell"
-private const val RELAUNCH_WORKING = "it is working; relaunch it once its turn ends"
-private const val RELAUNCH_BACKGROUND = "it has background work running; relaunch it once that work ends"
-private const val MOVE_BACKGROUND =
-    "it has background work running, which its /exit would stop; move it once that work ends"
+private const val RELAUNCH_WORKING =
+    "the current turn is still running. Use splice sessions relaunch --when-idle to wait"
+private const val MOVE_BACKGROUND = "the client has background work that would end on exit"
 internal const val FEEDBACK_HELD = "it holds a feedback draft that has not been sent"
 private const val FEEDBACK_UNSENT =
     "$FEEDBACK_HELD, and its /exit would ask whether to send or discard it; do that in its terminal first"
@@ -61,7 +60,7 @@ internal class MovePlanner(
 
     /** What a press asks for: the session onto another command or model, or launched again as it runs. */
     internal sealed class Wanted {
-        class Onto(val head: String, val model: String?) : Wanted()
+        data class Onto(val head: String, val model: String?) : Wanted()
 
         data object Relaunch : Wanted()
     }
@@ -100,7 +99,7 @@ internal class MovePlanner(
             head == null -> refused(RELAUNCH_NO_HEAD, Refusal.HEAD_UNKNOWN)
             record.status.state in busy -> refused(RELAUNCH_WORKING, Refusal.WORKING)
             // its /exit would ask him whether to stop that work, and a relaunch stops nothing of his
-            record.status.state == RUNNING_SHELLS -> refused(RELAUNCH_BACKGROUND, Refusal.WORKING)
+            record.status.state == RUNNING_SHELLS -> refused(MOVE_BACKGROUND, Refusal.WORKING)
             else -> asItWas(session, record, head)
         }
     }
@@ -200,7 +199,8 @@ internal class MovePlanner(
      *  an answer it waits on or about the background shells it runs, whose focused answer stops them. */
     private fun notNow(record: SessionRecord): Outcome? = when {
         record.availability == SessionAvailability.GONE -> null
-        record.status.waitingFor != null -> refused("it is waiting on an answer; answer it before moving it")
+        record.status.waitingFor != null ->
+            refused("Answer the question in the session before moving.", Refusal.QUESTION)
         record.status.state == RUNNING_SHELLS -> refused(MOVE_BACKGROUND, Refusal.WORKING)
         else -> null
     }

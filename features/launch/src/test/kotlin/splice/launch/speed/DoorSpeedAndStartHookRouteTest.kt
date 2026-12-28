@@ -46,6 +46,13 @@ class DoorSpeedAndStartHookRouteTest {
         assertEquals("block", fastReply["decision"]?.jsonPrimitive?.content)
         assertEquals(Speed.FAST, sessions.speedOf("door-codex"))
 
+        val current = route.decide(
+            DOOR_HOOK_KEY,
+            """{"speed_after_no_reply":{"session_id":"door-codex","prompt":"/fast"}}""",
+        )
+        assertTrue(Speed.FAST.title in current.getValue("reason").jsonPrimitive.content)
+        assertEquals(Speed.FAST, sessions.speedOf("door-codex"), "reading back a lost answer cannot undo a toggle")
+
         val offReply = route.decide(DOOR_HOOK_KEY, """{"session_id":"door-codex","prompt":"/fast off"}""")
         assertEquals(Speed.STANDARD, sessions.speedOf("door-codex"))
         assertTrue("standard speed" in offReply["reason"]?.jsonPrimitive?.content.orEmpty())

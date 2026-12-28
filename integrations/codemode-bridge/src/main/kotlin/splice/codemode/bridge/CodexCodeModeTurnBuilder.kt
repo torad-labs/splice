@@ -54,9 +54,8 @@ internal class CodexCodeModeTurnBuilder(
         // API client calling the door with its own tools) takes its tools directly, as on
         // a head with code mode off. Requiring one here ended every such turn as a 529 "fault in splice".
         val session = sessionId?.takeIf(String::isNotBlank) ?: return built
-        val resolved = unscripted.without(
-            availability ?: ResponsesDynamicToolChanges.availability(body.typed, policy),
-        )
+        val available = availability ?: ResponsesDynamicToolChanges.availability(body.typed, policy)
+        val resolved = unscripted.without(available)
         if (!eligible(body, built, resolved) || !CodeModePreparedSurface.permitted(policy, resolved.currentCatalog)) {
             return built
         }
@@ -91,7 +90,12 @@ internal class CodexCodeModeTurnBuilder(
                 manager.mcpSearch.entries(definitions).toMap(),
             ),
         )
-        val scripts = if (scriptCalls.offered(body)) clientScripts(manager, body, turn, built.meta.compact) else null
+        val scripts = if (scriptCalls.offered(body)) {
+            val direct = available.currentNames.filter(unscripted::isDirect).toSet()
+            clientScripts(manager, body, turn, built.meta.compact, direct)
+        } else {
+            null
+        }
         return CodeModePreparedSurface.prepare(manager, body, built, turn, scripts)
     }
 
@@ -101,9 +105,10 @@ internal class CodexCodeModeTurnBuilder(
         body: AnthropicTurnBody,
         turn: CodexCodeModeBridge.Turn,
         compact: Boolean,
+        direct: Set<String>,
     ): RoundInterceptor {
         // A compaction must answer in text, and it drops the conversation the tools were found in.
-        val load = if (compact) null else manager.clientScripts.load(scriptCalls.unread(body), turn)
+        val load = if (compact) null else manager.clientScripts.load(scriptCalls.unread(body), turn, direct)
         return load ?: manager.clientInterceptor(turn, results)
     }
 

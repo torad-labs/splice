@@ -41,7 +41,7 @@ internal interface FleetMountPorts : AccountPorts, SetupPorts
 internal interface ServerMountPorts : SetupPorts, GatewayPorts
 internal interface ModeMountPorts : ModPorts, ServerMountPorts
 internal interface LaunchMountPorts : ModPorts, SessionPorts, ObservationPorts, GatewayPorts
-internal interface SessionMountPorts : ModPorts, SessionPorts, ObservationPorts, AccountPorts
+internal interface SessionMountPorts : ModPorts, SessionPorts, ObservationPorts, AccountPorts, GatewayPorts
 internal interface TurnMountPorts : SessionPorts, ObservationPorts, SetupPorts
 internal interface UsageMountPorts : UsagePorts, SessionPorts, ObservationPorts, AccountPorts
 

@@ -7,6 +7,16 @@ package splice.core.client
  *  a text of their own, and nothing in it tells them from the person's words. */
 public const val SKILL_TOOL: String = "Skill"
 
+/** Desktop opens these MCP Apps from the tool call itself. A script returns just the acknowledgement.
+ *  A drawing discovered through ToolSearch needs its own declaration alongside the scripts, too. */
+public val desktopAppTools: Set<String> = setOf(
+    "mcp__visual__show_widget",
+    "mcp__visualize__show_widget",
+    "mcp__visual__html_render",
+    "mcp__tableapp__render_table",
+    "mcp__templateapp__show_note",
+)
+
 public class ClientNotes {
     /** [text] without the notes Claude Code marks with its own tags: what the person typed, or nothing. */
     public fun without(text: String): String = TAGGED.replace(text, "").trim()

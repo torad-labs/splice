@@ -8,25 +8,35 @@ package splice.app.peer
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
+import io.ktor.client.request.delete
+import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
 import splice.core.auth.RefreshAttempt
+import splice.core.client.LAUNCH_OWNER_HEADER
+import splice.core.client.SESSION_HEADER
 import splice.core.config.UserHome
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
@@ -73,6 +83,17 @@ class PeerMcpSessionE2ETest {
     fun `the JVM bridge a session falls back to speaks the same`(@TempDir tmp: Path) =
         sessions(tmp, mapOf("SPLICE_PEER_MCP" to "jvm")) { alice ->
             assertTrue(alice.jvms().isNotEmpty(), "SPLICE_PEER_MCP=jvm did not run the JVM bridge")
+        }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `only a launched client can speak directly and it sends as its own live registration`(@TempDir tmp: Path) =
+        withDaemon(tmp) { mgmt, env ->
+            Harness(env, tmp.resolve("receiver")).use { receiver ->
+                register(mgmt, "receiver", receiver)
+                peerHost = startedPeerHost()
+                Direct(mgmt, tmp.resolve("home")).exercise()
+            }
         }
 
     private fun sessions(tmp: Path, extra: Map<String, String>, bridge: (Harness) -> Unit) =
@@ -225,6 +246,186 @@ class PeerMcpSessionE2ETest {
             "TEST_CP" to System.getProperty("java.class.path"),
             "SHIM" to shim,
         )
+    }
+
+    /** A real launch for this process and another for a separate HTTP client. Both receive the identical,
+     *  credential-free address. The connection, not the launch fields or MCP headers, picks the sender. */
+    private inner class Direct(private val mgmt: String, private val home: Path) {
+        private val base = "http://127.0.0.1:$controlPort"
+        private val pid = ProcessHandle.current().pid()
+        private val name = "cc-$pid"
+        private val list = rpc("list_peers", """{"from":"receiver","pid":$pid}""")
+
+        suspend fun exercise() {
+            val entry = launch(pid)
+            assertEquals(setOf("type", "url"), entry.keys)
+            assertEquals("http", entry.field("type"))
+            val url = entry.field("url")
+            assertEquals("$base/mcp/splice-peers/session", url)
+            discover(url)
+            assertEquals(name, content(post(url, list)).field("self"))
+            otherProcess(url, registered = false)
+            otherProcess(url, registered = true)
+            stdioOverride()
+            refused(url)
+            send(url)
+
+            val rotate = client.post("$base/api/peers/$name/rotate") {
+                header(HttpHeaders.Authorization, "Bearer $mgmt")
+            }
+            assertEquals(HttpStatusCode.OK, rotate.status, rotate.bodyAsText())
+            assertEquals(name, content(post(url, list)).field("self"))
+            restrictScope(url)
+            val revoke = client.delete("$base/api/peers/$name") { header(HttpHeaders.Authorization, "Bearer $mgmt") }
+            assertEquals(HttpStatusCode.OK, revoke.status, revoke.bodyAsText())
+            post(url, list, HttpStatusCode.Unauthorized)
+        }
+
+        private suspend fun launch(owner: Long): JsonObject {
+            val response = client.post("$base/launch/claude-splice") {
+                header(HttpHeaders.Authorization, "Bearer $mgmt")
+                header("Content-Type", "application/json")
+                setBody(buildJsonObject { put("cwd", home.toString()); put("launch", owner.toString()) }.toString())
+            }
+            val body = response.bodyAsText()
+            assertEquals(HttpStatusCode.OK, response.status, body)
+            val argv = json.parseToJsonElement(body).jsonObject.getValue("argv").jsonArray
+            val inline = argv.map { it.jsonPrimitive.content }
+                .single { it.startsWith("--mcp-config={") && "\"splice-peers\"" in it }
+            val servers = json.parseToJsonElement(inline.substringAfter('=')).jsonObject.getValue("mcpServers")
+            return servers.jsonObject.getValue("splice-peers").jsonObject
+        }
+
+        private suspend fun discover(url: String) {
+            val initialize =
+                """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"""
+            val init = json.parseToJsonElement(post(url, initialize)).jsonObject.result()
+            assertEquals("splice-peers", init.getValue("serverInfo").jsonObject.field("name"))
+            val initialized = """{"jsonrpc":"2.0","method":"notifications/initialized"}"""
+            assertEquals("", post(url, initialized, HttpStatusCode.Accepted))
+            val tools = post(url, """{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")
+            assertTrue("send_peer_message" in tools, tools)
+            assertEquals(HttpStatusCode.MethodNotAllowed, client.get(url).status)
+            assertEquals(HttpStatusCode.MethodNotAllowed, client.delete(url).status)
+        }
+
+        /** The native sender must publish its own reply address, even when delivering to a command harness. */
+        private suspend fun send(url: String) {
+            val owner = checkNotNull(PeerOwnerProcesses().capture(pid))
+            val sessions = Files.createDirectories(home.resolve(UserHome.CLAUDE_DIR).resolve("sessions"))
+            val record = buildJsonObject {
+                put("pid", pid)
+                put("procStart", owner.procStart)
+                put("pidDomain", owner.pidDomain)
+                put("sessionId", "direct-session")
+                put("messagingSocketPath", home.resolve("native.sock").toString())
+            }
+            Files.writeString(sessions.resolve("$pid.json"), record.toString())
+            val args = """{"to":"receiver","from":"receiver","text":"message over direct MCP"}"""
+            val sent = content(post(url, rpc("send_peer_message", args)))
+            assertEquals("delivered", sent.field("status"), sent.toString())
+            val delivered = Files.readString(delivery)
+            assertTrue("message over direct MCP" in delivered && "from-name=\"$name\"" in delivered, delivered)
+            val receipt = content(post(url, rpc("peer_status", """{"msgId":"${sent.field("msgId")}"}""")))
+            assertEquals("delivered", receipt.field("status"))
+        }
+
+        private suspend fun restrictScope(url: String) {
+            val limited = PeerRegistrationBody().buildOwned(
+                name = name,
+                values = mapOf("--cwd" to home.toString(), "--send-to" to "other"),
+                owner = checkNotNull(PeerOwnerProcesses().capture(pid)),
+                harness = "claude-code",
+            )
+            val updated = client.post("$base/api/peers") {
+                header(HttpHeaders.Authorization, "Bearer $mgmt")
+                header(HttpHeaders.ContentType, "application/json")
+                setBody(limited.toString())
+            }
+            assertEquals(HttpStatusCode.OK, updated.status, updated.bodyAsText())
+            val send = rpc("send_peer_message", """{"to":"receiver","text":"outside scope"}""")
+            assertEquals("the target is outside this peer's sendTo", content(post(url, send)).field("error"))
+            assertTrue("outside scope" !in Files.readString(delivery))
+        }
+
+        private suspend fun stdioOverride() {
+            val child = ProcessBuilder("sh", "-c", "read -r line")
+                .also { it.environment()["SPLICE_PEER_MCP"] = "jvm" }
+                .start()
+            try {
+                val entry = launch(child.pid())
+                assertEquals("stdio", entry.field("type"))
+                assertEquals(listOf("peer", "mcp"), entry.getValue("args").jsonArray.map { it.jsonPrimitive.content })
+            } finally {
+                child.destroyForcibly().waitFor()
+            }
+        }
+
+        private suspend fun refused(url: String) {
+            val headers = listOf(
+                "Origin" to "http://127.0.0.1",
+                "Forwarded" to "for=127.0.0.1",
+                "X-Forwarded-For" to "127.0.0.1",
+                "X-Forwarded-Host" to "localhost",
+                "Via" to "1.1 localhost",
+                "X-Real-IP" to "127.0.0.1",
+                "Authorization" to "Bearer $mgmt",
+            )
+            for (pair in headers) post(url, list, HttpStatusCode.Forbidden, pair)
+            post("$base/mcp/splice-peers", list, HttpStatusCode.Unauthorized)
+            post("$base/api/peers/mcp-relay", list, HttpStatusCode.Unauthorized)
+        }
+
+        /** A child of the registered process cannot use its parent's authority, even with its PID and headers.
+         *  Registering the child in its own right lets the same call identify the child, never its parent. */
+        private suspend fun otherProcess(url: String, registered: Boolean) {
+            val child = ProcessBuilder(
+                "curl", "-q", "--noproxy", "*", "-sS", "-w", "\n%{http_code}",
+                "-H", "Content-Type: application/json", "-H", "Mcp-Session-Id: $name",
+                "-H", "$SESSION_HEADER: $name", "-H", "$LAUNCH_OWNER_HEADER: $pid",
+                "--data-binary", "@-", url,
+            ).directory(home.toFile()).start()
+            try {
+                if (registered) assertEquals(url, launch(child.pid()).field("url"))
+                child.outputStream.use { it.write(list.encodeToByteArray()) }
+                val reply = child.inputStream.bufferedReader().use { it.readText() }
+                assertEquals(0, child.waitFor(), reply)
+                assertEquals(if (registered) "200" else "401", reply.substringAfterLast('\n'), reply)
+                if (registered) {
+                    val sender = content(reply.substringBeforeLast('\n')).field("self")
+                    assertEquals("cc-${child.pid()}", sender)
+                }
+            } finally {
+                child.destroyForcibly().waitFor()
+            }
+        }
+
+        private suspend fun post(
+            url: String,
+            body: String,
+            expected: HttpStatusCode = HttpStatusCode.OK,
+            extra: Pair<String, String>? = null,
+        ): String {
+            val response = client.post(url) {
+                header("Content-Type", "application/json")
+                header("Accept", "application/json, text/event-stream")
+                header("Mcp-Session-Id", "receiver")
+                extra?.let { header(it.first, it.second) }
+                setBody(body)
+            }
+            val text = response.bodyAsText()
+            assertEquals(expected, response.status, text)
+            return text
+        }
+
+        private fun rpc(tool: String, args: String): String =
+            """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"$tool","arguments":$args}}"""
+
+        private fun content(reply: String): JsonObject {
+            val result = json.parseToJsonElement(reply).jsonObject.result()
+            val text = result.getValue("content").jsonArray.single().jsonObject.field("text")
+            return json.parseToJsonElement(text).jsonObject
+        }
     }
 
     /** A stand-in harness: a shell that runs `splice peer mcp` as its child and stays its parent while it runs. */

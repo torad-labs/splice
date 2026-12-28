@@ -10,9 +10,19 @@ import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import java.security.MessageDigest
 
-/** The conversation a request carries: the opening prompt prefix (system/Project instructions + prior history), and
- *  [said], a digest of the system prompt and of each message in turn ([DoorDigests]). */
-internal data class DoorAgyTranscript(val openingPrefix: String?, val said: List<String>) {
+/** The conversation a request carries: the opening prompt prefix (system/Project instructions + prior history), its
+ *  system part alone ([systemOnlyPrefix]), and [said], a digest of the system prompt and of each message in turn
+ *  ([DoorDigests]). */
+internal data class DoorAgyTranscript(
+    val systemOnlyPrefix: String?,
+    val said: List<String>,
+    val history: String?,
+    val earlier: List<JsonObject> = emptyList(),
+) {
+    // The same history feeds sizing, direct prompts, resumed turns and the long-message bridge.
+    val openingPrefix: String? = listOfNotNull(systemOnlyPrefix, history)
+        .takeIf { it.isNotEmpty() }?.joinToString("\n\n")
+
     /** True when the last message is all of it that a session which has [heard] this much has not seen. */
     fun continues(heard: List<String>): Boolean = said.dropLast(1) == heard
 }
@@ -24,18 +34,37 @@ internal class DoorDigests {
         val content = message[ASK_CONTENT]
         val blocks = (content as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
             .filterNot { JsonScalars.str(it, ASK_TYPE) in thinkingBlocks }
-        val (texts, others) = blocks.partition { JsonScalars.str(it, ASK_TYPE) == ASK_TEXT }
-        val text = JsonScalars.str(content) ?: texts.joinToString("") { JsonScalars.str(it, ASK_TEXT).orEmpty() }
-        val rest = others.map { JsonWire.string(JsonObject(it - "cache_control")) }
-        return of(listOf(JsonScalars.str(message, ASK_ROLE).orEmpty(), spaced(text)) + rest)
+        val role = JsonScalars.str(message, ASK_ROLE).orEmpty()
+        val parts = mutableListOf(role)
+        val text = StringBuilder(JsonScalars.str(content).orEmpty())
+        fun flushText() {
+            if (text.isNotEmpty()) {
+                val value = text.toString()
+                parts += "text:" + if (role == ASK_ASSISTANT) spaced(value) else value
+                text.clear()
+            }
+        }
+        for (block in blocks) {
+            if (JsonScalars.str(block, ASK_TYPE) == ASK_TEXT) {
+                text.append(JsonScalars.str(block, ASK_TEXT).orEmpty())
+            } else {
+                flushText()
+                parts += JsonWire.string(JsonObject(block - "cache_control"))
+            }
+        }
+        flushText()
+        return of(parts)
     }
 
     /** The message in which the client sends agy's own answer [text] back. */
-    fun answer(text: String): String = of(listOf(ASK_ASSISTANT, spaced(text)))
+    fun answer(text: String): String =
+        of(listOfNotNull(ASK_ASSISTANT, text.takeIf { it.isNotEmpty() }?.let { "text:" + spaced(it) }))
 
-    fun of(parts: List<String>): String =
-        MessageDigest.getInstance("SHA-256").digest(parts.joinToString("|").toByteArray(Charsets.UTF_8))
+    fun of(parts: List<String>): String {
+        val framed = parts.joinToString("") { "${it.length}:$it" }
+        return MessageDigest.getInstance("SHA-256").digest(framed.toByteArray(Charsets.UTF_8))
             .take(KEY_HASH_BYTES).joinToString("") { "%02x".format(it) }
+    }
 
     /** [text] with every run of white space as one space: a client may trim or rejoin the text it was streamed. */
     private fun spaced(text: String): String = text.trim().replace(whiteSpace, " ")

@@ -183,6 +183,8 @@ mirror_reasoning = false     # operator-locked off; TOML, state, env, and runtim
 # not that number, carries a model whose window differs. Read when the daemon starts, so restart the
 # daemon and reopen Desktop after an edit.
 # [desktop]
+# code_launcher = "managed" # default for live switching and Gemini. "native" runs Claude Code directly through
+#                           the gateway. "auto" can choose native when no managed features are needed.
 # code_window = 200000       # a model picked as itself
 # code_window_1m = 1000000   # a model picked as its 1M variant; never below code_window
 # code_config_dir = "~/.claude-door"  # Claude Code's config folder for Code sessions on the door, in place of an
@@ -1089,6 +1091,8 @@ context_window = 1000000
 #                           Desktop's launcher reads these to recognize this splice's gateway or Mantle door.
 #   SystemRoot              Windows' own folder, where splice finds reg.exe to read Claude Code's registry policy;
 #                           a REG_EXPAND_SZ policy value's %NAME% references expand from the environment too.
+#   CLAUDE_CODE_PROCESS_WRAPPER
+#                           An existing wrapper takes precedence over a native Desktop launch request.
 #   CLAUDE_CODE_HOST_AUTH_ENV_VAR
 #                           The credential variable Desktop's gateway launcher names for Claude Code.
 #   CLAUDE_CONFIG_DIR, CLAUDE_CODE_ENTRYPOINT and CLAUDE_CODE_HOST_SESSION_ID
@@ -1142,6 +1146,8 @@ context_window = 1000000
 #   APPDATA                 Windows roaming config root read when locating Claude Desktop's MCP config file
 #   XDG_DATA_HOME           where `splice install --all` lays splice's systemd user units, in systemd/user
 #                           beneath it; unset is ~/.local/share
+#   SPLICE_ACP_PEER_TRANSFER  internal per-process ID set by the Desktop launcher for pending
+#                           peer messages during provider changes. Leave unset in your shell.
 #   SPLICE_PEER_KEY_FILE    the peer key file `splice peer send|inbox|status` presents, in place of
 #                           <settings dir>/peers/<--as>/peer.key; a path, never the key itself, so the
 #                           key stays out of argv and the environment's own dumps

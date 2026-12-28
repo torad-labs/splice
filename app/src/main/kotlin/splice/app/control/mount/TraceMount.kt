@@ -3,10 +3,10 @@
 // capture and the live turns.
 package splice.app.control.mount
 
+import io.ktor.http.encodeURLPathPart
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
-import kotlinx.coroutines.withContext
 import splice.app.control.ObservationPorts
 import splice.app.control.TurnsHeadAdapter
 import splice.app.control.api.HeadResolver
@@ -42,6 +42,7 @@ internal class TraceMount(
 ) {
     private val traces = TurnsHeadAdapter.traces(resolver, ports)
     private val fileIo = ProcessDispatchers().io()
+    private val changes = RetainedChanges(fileIo)
     private val traceRoute = TraceRoute(
         RetiredTurnsHeads(RetiredHeads(config.statePaths.stateDir), traces),
         TraceFiles(ports),
@@ -95,12 +96,16 @@ internal class TraceMount(
     private fun registerKeptTrace(route: Route) {
         route.get("/api/heads/{head}/trace/kept") {
             guard.guarded(call) {
-                withContext(fileIo) { traceDeleteRoutes.kept(call.parameters["head"].orEmpty()) }.send(call)
+                val head = call.parameters["head"].orEmpty()
+                changes.read(call, "/api/heads/${head.encodeURLPathPart()}/trace/kept") { traceDeleteRoutes.kept(head) }
             }
         }
         route.delete("/api/heads/{head}/trace/kept") {
             guard.guarded(call) {
-                withContext(fileIo) { traceDeleteRoutes.delete(call.parameters["head"].orEmpty()) }.send(call)
+                val head = call.parameters["head"].orEmpty()
+                changes.change(call, "/api/heads/${head.encodeURLPathPart()}/trace/kept") {
+                    traceDeleteRoutes.delete(head)
+                }
             }
         }
     }

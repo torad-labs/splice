@@ -3,6 +3,7 @@ package splice.sessions.peercontrol
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.harness.HarnessPeerProtocol
@@ -47,8 +48,7 @@ internal class LocalPeerDelivery(private val io: CoroutineDispatcher) : HarnessP
     override suspend fun deliver(message: HarnessPeerMessage): SendOutcome {
         val binding = message.local ?: return SendOutcome.Failed("the peer has no local delivery binding")
         val lock = locks[message.target.sessionId.hashCode().mod(locks.size)]
-        if (!lock.tryLock()) return SendOutcome.Failed("the local peer delivery is busy")
-        return try {
+        return lock.withLock {
             runInterruptible(io) {
                 if (processes.live(binding.owner)) {
                     handOff(message, binding)
@@ -56,8 +56,6 @@ internal class LocalPeerDelivery(private val io: CoroutineDispatcher) : HarnessP
                     SendOutcome.Failed("the peer owner has exited")
                 }
             }
-        } finally {
-            lock.unlock()
         }
     }
 

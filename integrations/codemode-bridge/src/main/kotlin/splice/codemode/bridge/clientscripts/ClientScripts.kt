@@ -50,8 +50,12 @@ public class ClientScripts internal constructor(
 
     /** What the client must load before the model reads what [scripts] answered: the tools they found that [turn]
      *  does not offer. */
-    internal fun load(scripts: List<String>, turn: CodexCodeModeBridge.Turn): ClientScriptLoader? {
-        val missing = scripts.flatMap { outputs.find(it)?.loaded.orEmpty() }.toSet() - turn.tools
+    internal fun load(
+        scripts: List<String>,
+        turn: CodexCodeModeBridge.Turn,
+        direct: Set<String>,
+    ): ClientScriptLoader? {
+        val missing = scripts.flatMap { outputs.find(it)?.loaded.orEmpty() }.toSet() - turn.tools - direct
         if (missing.isEmpty()) return null
         val step = reported(turn, CodeModeLocalOutcome.success(hasToolUse = true))
         return ClientScriptLoader(scripts.last(), missing, step)
@@ -64,7 +68,7 @@ public class ClientScripts internal constructor(
         return when {
             request.stop -> driver.stop(run)
             request.results.isNotEmpty() -> driver.submit(run, request.results)
-            else -> run.observing.withLock { driver.next(run, request.have) }
+            else -> run.observing.withLock { run.deliver(driver.next(run, request.have), request.delivery) }
         }
     }
 

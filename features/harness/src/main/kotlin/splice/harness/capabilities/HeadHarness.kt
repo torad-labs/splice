@@ -3,8 +3,10 @@
 // runs by.
 package splice.harness.capabilities
 
+import kotlinx.coroutines.CoroutineScope
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
+import splice.harness.agent.DirectModeTools
 import splice.harness.hook.HookRuns
 import splice.harness.threads.AgentAnswers
 import splice.harness.threads.AgentBeside
@@ -19,6 +21,7 @@ import splice.harness.workers.GathererRun
 import splice.harness.workers.HttpWorker
 import splice.harness.workers.McpWorker
 import splice.head.port.TurnHarness
+import splice.head.wire.direct.DirectModes
 import splice.http.HttpClients
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
@@ -30,12 +33,23 @@ public class HeadHarness(
     /** The daemon the head runs in, which a call it works is recorded by. */
     private val daemon: ProcessHandle = ProcessHandle.current(),
 ) {
+    private fun workerClient(): HttpClient = clients.jdk(
+        connectTimeout = Duration.ofSeconds(WORKER_CONNECT_S),
+        redirects = HttpClient.Redirect.NEVER,
+    )
+
+    /** Desktop's direct transport needs no head records, hold queue or HTTP round interceptor. */
+    public fun direct(head: String, inputs: HarnessInputs, scope: CoroutineScope, log: LogSink): DirectModes {
+        val client = workerClient()
+        val io = ProcessDispatchers().io()
+        val http = HttpWorker(client, io, inputs.keys)
+        val mcp = McpWorker(inputs.mcpServers, client, io)
+        return DirectModeTools(head, inputs.tools, HookRuns(head, inputs.hooks, http, mcp, scope, log))
+    }
+
     /** The harness of head [head] over [inputs], logging to [log] and timing its holds by [clock]. */
     public fun of(head: String, inputs: HarnessInputs, log: LogSink, clock: ElapsedClock): TurnHarness {
-        val client = clients.jdk(
-            connectTimeout = Duration.ofSeconds(WORKER_CONNECT_S),
-            redirects = HttpClient.Redirect.NEVER,
-        )
+        val client = workerClient()
         val io = ProcessDispatchers().io()
         val http = HttpWorker(client, io, inputs.keys)
         val mcp = McpWorker(inputs.mcpServers, client, io)

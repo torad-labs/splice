@@ -4,8 +4,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.mods.ModFolderCheck
 import splice.mods.ModNames
@@ -15,6 +18,7 @@ import splice.mods.sessions.InstalledModNames
 import splice.storage.config.StatePaths
 import splice.storage.io.SecureFile
 import java.io.IOException
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -29,25 +33,37 @@ public class InstalledMods(paths: StatePaths) : InstalledModNames {
 
     @Volatile
     public var runtime: ModRuntimeStatus = PendingMods
-    private val loaded = Cancellables.runCatchingBestEffort { read() }
-    public val unreadable: String? = loaded.exceptionOrNull()?.let {
-        "could not read the installed mod roster at $file: ${SafeFailureText.render(it)}"
-    }
 
     @Volatile
-    private var records = loaded.onFailure {
-        HandledFailures.record("mods.installed.load", it)
-    }.getOrNull().orEmpty()
+    public var unreadable: String? = null
+        private set
 
-    private val present = MutableStateFlow(records.isNotEmpty())
+    @Volatile
+    public var rosterWarning: String? = null
+        private set
+
+    @Volatile
+    private var records: Map<String, ModRecord> = emptyMap()
+
+    private val present = MutableStateFlow(false)
     public val presence: StateFlow<Boolean> = present.asStateFlow()
 
     // Never serialize a folder discovery or let a management mutation adopt its private snapshot.
     @Volatile private var folders = emptyMap<String, InstalledMod>()
 
-    public fun all(): List<InstalledMod> = names().mapNotNull(::find)
+    init {
+        reloadFromDisk()
+    }
 
-    public fun find(name: String): InstalledMod? = records[name]?.let { InstalledMod(it, installed) } ?: folders[name]
+    public fun all(): List<InstalledMod> {
+        refreshIfUnreadable()
+        return names().mapNotNull(::find)
+    }
+
+    public fun find(name: String): InstalledMod? {
+        refreshIfUnreadable()
+        return records[name]?.let { InstalledMod(it, installed) } ?: folders[name]
+    }
 
     override fun names(): Set<String> = records.keys + folders.keys
 
@@ -64,7 +80,8 @@ public class InstalledMods(paths: StatePaths) : InstalledModNames {
 
     @Synchronized
     public fun install(input: ModInstall): InstalledMod {
-        ready()
+        refreshIfUnreadable()
+        recoverCorruptRosterForInstall()
         val source = source(input)
         if (input.linked) {
             val record = ModRecord(
@@ -124,14 +141,50 @@ public class InstalledMods(paths: StatePaths) : InstalledModNames {
         return mod
     }
 
-    private fun ready() {
-        unreadable?.let { throw IOException(it) }
+    @Synchronized
+    private fun refreshIfUnreadable() {
+        if (unreadable != null) reloadFromDisk()
+    }
+
+    @Synchronized
+    private fun reloadFromDisk() {
+        val loaded = Cancellables.runCatchingBestEffort { read() }
+        loaded.onFailure { failure ->
+            HandledFailures.record("mods.installed.load", failure)
+            val msg = "could not read the installed mod roster at $file: ${SafeFailureText.render(failure)}"
+            unreadable = msg
+            rosterWarning = msg
+        }.onSuccess { result ->
+            unreadable = null
+            rosterWarning = result.warning
+            records = result.records
+            present.value = records.isNotEmpty() || folders.isNotEmpty()
+        }
+    }
+
+    private fun recoverCorruptRosterForInstall() {
+        val priorUnreadable = unreadable ?: return
+        if (!Files.exists(file, NOFOLLOW_LINKS)) {
+            unreadable = null
+            rosterWarning = null
+            return
+        }
+        // Only syntax/format damage is backed up and replaced; an OS permission error still surfaces cleanly.
+        val backup = directory.resolve("mods.json.bak")
+        try {
+            SecureFile.writeAtomic0600(backup, Files.readAllBytes(file))
+            unreadable = null
+            rosterWarning = "backed up corrupt mod roster to $backup ($priorUnreadable)"
+        } catch (denied: AccessDeniedException) {
+            throw IOException(priorUnreadable, denied)
+        }
     }
 
     private fun requireMod(name: String): InstalledMod {
-        ready()
-        return records[name]?.let { InstalledMod(it, installed) }
-            ?: throw ModRefusal("no installed mod named $name; see splice mod list", ModRefusal.Kind.MISSING)
+        refreshIfUnreadable()
+        records[name]?.let { return InstalledMod(it, installed) }
+        unreadable?.let { throw IOException(it) }
+        throw ModRefusal("no installed mod named $name; see splice mod list", ModRefusal.Kind.MISSING)
     }
 
     private fun source(input: ModInstall): Path {
@@ -166,18 +219,39 @@ public class InstalledMods(paths: StatePaths) : InstalledModNames {
         ModPrivateDir.create(directory)
         SecureFile.writeAtomic0600(file, Json.encodeToString(next.values.toList()))
         records = next
+        unreadable = null
         folders = folders - next.keys
         present.value = next.isNotEmpty() || folders.isNotEmpty()
     }
 
-    private fun read(): Map<String, ModRecord> {
-        if (!Files.exists(file)) return emptyMap()
+    private data class LoadedRoster(val records: Map<String, ModRecord>, val warning: String?)
+
+    /** The entry with its mod's name; null when it is not a mod record or its name is not one a mod can have. */
+    private fun named(element: JsonElement): Pair<String, ModRecord>? {
+        val record = Cancellables.runCatchingBestEffort {
+            Json.decodeFromJsonElement(ModRecord.serializer(), element)
+        }.onFailure { HandledFailures.record("mods.installed.decode_entry", it) }.getOrNull() ?: return null
+        val name = JsonScalars.str(record.manifest, "name")?.takeIf(ModNames::isModName) ?: return null
+        return name to record
+    }
+
+    private fun read(): LoadedRoster {
+        if (!Files.exists(file)) return LoadedRoster(emptyMap(), null)
         val text = Files.readString(file)
-        val stored = Json.decodeFromString<List<ModRecord>>(text)
-        val named = stored.associateBy { it.name }
-        if (named.size != stored.size || !named.keys.all(ModNames::isModName)) {
-            throw IOException("mod names are invalid or duplicated")
+        val array = Json.parseToJsonElement(text) as? JsonArray
+            ?: throw IOException("mods.json must be a JSON array")
+        val valid = LinkedHashMap<String, ModRecord>()
+        var skipped = 0
+        for (element in array) {
+            val named = named(element)
+            if (named == null || named.first in valid) skipped += 1 else valid[named.first] = named.second
         }
-        return named
+        val warning = if (skipped > 0) {
+            val noun = if (skipped == 1) "1 invalid mod entry" else "$skipped invalid mod entries"
+            "skipped $noun in $file while loading healthy mods"
+        } else {
+            null
+        }
+        return LoadedRoster(valid, warning)
     }
 }

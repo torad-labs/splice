@@ -160,7 +160,11 @@ internal class DesktopPeerConnection(
                 sendReceipt(frame, DeliveryStatus.DROPPED, "the ACP session no longer owns this inbox")
             frame.text.toByteArray(Charsets.UTF_8).size > PEER_MAX_TEXT_BYTES ->
                 sendReceipt(frame, DeliveryStatus.REFUSED, ACP_PEER_TOO_LARGE_DETAIL)
-            else -> context.queue.add(wrapEnvelope(frame)) { status, detail -> sendReceipt(frame, status, detail) }
+            else -> context.queue.add(
+                wrapEnvelope(frame),
+                AcpPeerReceipt { status, detail -> sendReceipt(frame, status, detail) },
+                frame,
+            )
         }
     }
 

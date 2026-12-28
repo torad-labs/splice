@@ -14,10 +14,12 @@
 //   splice claude check [--json]                     how Claude Code starts here, and what list each start gets
 package splice.setup.claude
 
+import splice.client.resume.LINK_REPAIR_OPTION
+import splice.client.resume.LinkRepair
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.launch.install.ClaudeOffSplice
-import splice.setup.DaemonUp
+import splice.setup.DaemonRecovery
 import splice.setup.desktop.DoorClient
 import splice.setup.desktop.DoorVerbs
 
@@ -26,9 +28,9 @@ public const val CLAUDE_USAGE: String = "[--json] | door [--model <selector>] | 
 
 internal class ClaudeCommand(
     env: EnvReader,
-    out: TerminalOutput,
+    private val out: TerminalOutput,
     err: TerminalOutput,
-    daemon: DaemonUp,
+    daemon: DaemonRecovery,
 ) {
     private val program = ClaudeOffSplice(env, out)
     private val client = DoorClient("claude", env, err, daemon)
@@ -50,6 +52,7 @@ internal class ClaudeCommand(
         "use", "unwrap" -> program.run(args.first(), args.drop(1))
         RETIRE, RESTORE -> retire.run(args.first(), args.drop(1))
         CHECK_VERB -> check.run(args.drop(1))
+        LINK_REPAIR_OPTION -> LinkRepair().apply(args.drop(1), out)
         else -> verbs.run(args)
     }
 }

@@ -1,0 +1,22 @@
+[
+  {
+    "message": "agent executor error: generating and executing: A response attempt was discarded due to a generation error\nOutput retries exhausted after 4 attempts",
+    "continue": true
+  },
+  {
+    "message": "A response attempt was discarded because it contained an improperly formatted function call\nOutput retries exhausted after 4 attempts",
+    "continue": true
+  },
+  {
+    "message": "agent executor error: generating and executing: A response attempt was blocked by content safety filters: The model output could not be generated.\nOutput retries exhausted after 4 attempts",
+    "continue": false
+  },
+  {
+    "message": "PERMISSION_DENIED: A response attempt was discarded\nOutput retries exhausted after 4 attempts",
+    "continue": false
+  },
+  {
+    "message": "A response attempt was discarded: quota exhausted\nOutput retries exhausted after 4 attempts",
+    "continue": false
+  }
+]

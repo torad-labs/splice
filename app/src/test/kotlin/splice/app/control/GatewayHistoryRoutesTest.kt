@@ -132,4 +132,25 @@ class GatewayHistoryRoutesTest {
             assertNull(totals.totalFor(RECENT), "the running daemon holds no total")
             assertFalse(Files.exists(file), "nothing the daemon still held was written back")
         }
+
+    @Test
+    fun `following a deletion receipt twice preserves sessions created after the deletion`() =
+        serving { client, base, key ->
+            val accepted = client.delete("$base/api/kept/turns") {
+                header("Authorization", "Bearer $key")
+                header("Prefer", "respond-async")
+            }
+            assertEquals(202, accepted.status.value)
+            val progress = Json.parseToJsonElement(accepted.bodyAsText()).jsonObject.getValue("progress")
+                .jsonPrimitive.content
+            val done = client.get("$base$progress") { header("Authorization", "Bearer $key") }
+            assertEquals(200, done.status.value)
+            assertNull(totals.totalFor(RECENT))
+            totals.add(RECENT, "gpt-5.6-sol", SPENT, System.currentTimeMillis())
+            totals.flushNow()
+            val followed = client.get("$base$progress") { header("Authorization", "Bearer $key") }
+            assertEquals(200, followed.status.value)
+            assertNotNull(totals.totalFor(RECENT), "following the old receipt must never clear new session totals")
+            assertTrue(Files.exists(paths.sessionTotalsFile(PROVIDER)))
+        }
 }

@@ -1,6 +1,7 @@
 package splice.sessions.peercontrol
 
 import io.ktor.http.ContentType
+import io.ktor.http.Headers
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receiveText
@@ -35,6 +36,11 @@ public class PeerMcpTools(
 
     /** The bearer is checked on every request; neither a holder generation nor an MCP header names a sender. */
     public suspend fun post(call: ApplicationCall, principal: PeerPrincipal) {
+        answer(call, principal, call.request.headers)
+    }
+
+    /** The direct transport supplies no launch headers: its policy belongs to the proven peer alone. */
+    internal suspend fun answer(call: ApplicationCall, principal: PeerPrincipal, policyHeaders: Headers) {
         val snap = parts.store.snapshot
         val caller = snap.resolve(principal)
         if (caller == null) {
@@ -49,7 +55,7 @@ public class PeerMcpTools(
             return
         }
         val surface = policies?.forRequest(
-            call.request.headers,
+            policyHeaders,
             caller.sessionId,
             PEER_MCP_SERVER,
         )

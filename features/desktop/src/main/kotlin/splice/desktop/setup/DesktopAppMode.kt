@@ -67,6 +67,8 @@ public class DesktopAppMode(
     public fun refusal(replaceDefault: Boolean = true): String? =
         (if (replaceDefault) library else library.isolated).refusal()
 
+    public val nativeCode: Boolean get() = library.launch?.native() == true
+
     /** The model list Desktop's configuration is given for [lineup], [first] listed first: the one projection every
      *  configuration splice writes reads, so `on` and each republish publish the same 1M variants. */
     public fun models(lineup: DesktopLineup, first: String?): JsonArray =
@@ -347,5 +349,5 @@ private const val OPEN_IN_APPLICATIONS = "Open Claude (Splice) in Applications (
 private const val OPEN_BY_COMMAND =
     "Open Claude (Splice) with `splice launch claude-desktop`; it is not in Applications"
 
-// What a managed configuration is called where its name is said: splice never opens it.
+// What a managed configuration is called where its name is said.
 private const val MANAGED_NAME = "a managed configuration"

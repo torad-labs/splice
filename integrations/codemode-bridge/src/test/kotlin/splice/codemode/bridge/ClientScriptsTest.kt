@@ -232,15 +232,17 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
             ),
         )
         val id = run(client.round(exec("c1", "x")).sink.tools.single().args.toString())
-        assertEquals(listOf("n1", "n2"), client.scripts.step(id, ClientScriptRequest())?.calls?.map { it.id })
+        val poll = ClientScriptRequest(delivery = "original")
+        assertEquals(listOf("n1", "n2"), client.scripts.step(id, poll)?.calls?.map { it.id })
         client.scripts.step(id, ClientScriptRequest(results = listOf(ClientScriptResult("n1", "a"))))
+        val reopened = checkNotNull(client.scripts.step(id, ClientScriptRequest(delivery = "new")))
+        assertTrue(reopened.calls.isEmpty())
+        assertTrue("Read (n2)" in reopened.done.orEmpty())
+        val waiting = poll.copy(have = listOf("n2"))
+        assertEquals(listOf("n3"), client.scripts.step(id, waiting)?.calls?.map { it.id })
         assertEquals(
             listOf("n3"),
-            client.scripts.step(id, ClientScriptRequest(have = listOf("n2")))?.calls?.map { it.id },
-        )
-        assertEquals(
-            listOf("n3"),
-            client.scripts.step(id, ClientScriptRequest(have = listOf("n2")))?.calls?.map { it.id },
+            client.scripts.step(id, waiting)?.calls?.map { it.id },
             "a step whose answer was lost is sent again",
         )
         val both =
@@ -446,7 +448,8 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
     }
 
     @Test
-    fun `a parked script takes the slot of a yielded one that a client ran itself`() = runTest {
+    fun `a yielded cell is reclaimed and a busy one lets a script wait or stop`() = runTest {
+        verifyWaitingAndStop()
         val engine = Engine(CodeModeStep.Yielded("stable", "first"), CodeModeStep.Calls(listOf(call("n1", "Read"))))
         engine.oneSlot = true
         val client = Client(engine)
@@ -456,6 +459,25 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
         assertEquals(listOf("Read"), parked.sink.tools.map { it.name })
         assertEquals(2, engine.started)
         assertTrue(engine.closed)
+    }
+
+    private suspend fun verifyWaitingAndStop() {
+        val engine = Engine(CodeModeStep.Completed("admitted"))
+        engine.oneSlot = true
+        engine.started = 1
+        val client = Client(engine)
+        val waiting = run(client.round(exec("c1", "42")).sink.tools.single().args.toString())
+        val cancelled = run(client.round(exec("c2", "43")).sink.tools.single().args.toString())
+        val poll = ClientScriptRequest()
+        assertEquals(null, checkNotNull(client.scripts.step(waiting, poll)).done)
+        assertEquals(null, checkNotNull(client.scripts.step(cancelled, poll)).done)
+        client.scripts.step(cancelled, ClientScriptRequest(stop = true))
+        engine.closed = true
+        assertEquals("", checkNotNull(client.scripts.step(cancelled, poll)).done)
+        val done = checkNotNull(client.scripts.step(waiting, poll))
+        assertTrue(done.done.orEmpty().endsWith("admitted"), done.done)
+        assertEquals(done, client.scripts.step(waiting, poll))
+        assertEquals(2, engine.started)
     }
 
     private inner class Client(

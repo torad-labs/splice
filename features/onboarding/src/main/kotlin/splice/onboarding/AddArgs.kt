@@ -33,6 +33,7 @@ internal data class AddArgs(
     val baseUrl: String? = null,
     val models: List<String> = emptyList(),
     val options: AddOptions = AddOptions(),
+    val undeclaredWindows: Set<String> = emptySet(),
 )
 
 /** How the add runs: [live] runs the one short turn, [yes] takes every default without asking. */

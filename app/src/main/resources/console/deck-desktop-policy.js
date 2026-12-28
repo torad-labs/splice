@@ -55,10 +55,10 @@ window.DESKTOP_POLICY = (() => {
 
   /** save [changes] ({ key: value | null }); the daemon's answer as a row reads it */
   P.save = async changes => {
-    const res = await API.patch('/api/desktop/policy', changes);
+    const res = await Deck.patchDesktopSetting('/api/desktop/policy', changes);
     if (!res.ok || !res.body || !Array.isArray(res.body.groups)) {
       const per = res.body && res.body.keys && typeof res.body.keys === 'object' ? res.body.keys : {};
-      const said = why(res);
+      const said = why(res) + (res.body?.backup ? ' Backup saved at ' + res.body.backup : '');
       Object.keys(changes).forEach(k => errors.set(k, per[k] || said));
       return { state: 'refused', why: Object.keys(changes).map(k => errors.get(k)).find(Boolean) || said };
     }
@@ -99,6 +99,7 @@ window.DESKTOP_POLICY = (() => {
     }
     body.append(h('p', 'dp-intro faint small', 'Policy is active with built-in defaults for every parameter. Changes made here override those defaults.'));
     if (P.data.restart_required) body.append(note('dp-need', 'var(--ormolu)', 'Quit Claude Desktop and open it again', 'Desktop reads its policy only when it starts'));
+    if (P.data.backup) body.append(note('dp-need', 'var(--verdigris)', 'Original backed up', P.data.backup));
     if (P.data.overrides_error) body.append(note('dp-bad', 'var(--vermilion)', 'Overrides not used', P.data.overrides_error));
     if ((P.data.ignored || []).length) body.append(note('dp-bad', 'var(--ink-faint)', 'Ignored in the overrides file', P.data.ignored.join(', ')));
     for (const g of P.data.groups) {

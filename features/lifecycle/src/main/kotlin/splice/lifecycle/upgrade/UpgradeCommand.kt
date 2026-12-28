@@ -122,7 +122,7 @@ internal class UpgradeCommand(
         val answer = if (parsed.rollback && parsed.to != null) {
             Upgraded.Refused("--rollback takes no --to: it repoints at the previous release only")
         } else {
-            lock.held { activate(parsed) }
+            lock.held(parsed.rollback) { activate(parsed) }
         }
         return report(answer)
     }

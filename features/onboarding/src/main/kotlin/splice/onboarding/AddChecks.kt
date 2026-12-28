@@ -22,6 +22,7 @@ import splice.core.topology.Topology
 import splice.core.topology.catalog.ModelListHeaders
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.wire.HttpStatus
 import splice.oauth.StoredCredential
 import splice.topology.TopologyLoader
@@ -47,6 +48,58 @@ internal class AddChecks(
     private val presence = CredentialPresence(output)
     private val credentialFile = AddCredentialFile(json)
     private val credentials = StoredCredential(json)
+
+    /** Replaces assumed [DEFAULT_WINDOW] values on undeclared `--model id` rows when the endpoint reports a smaller
+     *  served window, so omitting `:window` adopts what the server actually serves instead of refusing. */
+    fun adoptUndeclaredWindows(c: AddCandidate, profiles: AddProfiles, env: EnvReader): AddCandidate {
+        if (c.undeclaredWindowIds.isEmpty()) return c
+        val known = servedModels(c, env) as? ListedModels.Listed ?: return c
+        val models = c.resolved.models.map { adopted(it, known) }
+        if (models == c.resolved.models) return c
+        val resolved = c.resolved.copy(models = models)
+        val appended = if (c.extending) {
+            profiles.modelsToml(resolved, c.key)
+        } else {
+            profiles.toml(resolved, c.key, c.family)
+        }
+        val file = c.file.copy(appended = appended)
+        val topology = parses(file.text)
+            .onFailure { HandledFailures.record("add_checks.adopt_window_parse", it) }
+            .getOrNull() ?: return c
+        return c.copy(
+            file = file,
+            topology = topology,
+            provider = topology.providers.getValue(c.key),
+            resolved = resolved,
+        )
+    }
+
+    /** [model] at the window the endpoint serves, when nobody declared one and that is smaller. */
+    private fun adopted(model: AddModel, known: ListedModels.Listed): AddModel {
+        if (model.windowDeclared) return model
+        val served = known.ceiling(model.id) ?: known.window(model.id) ?: return model
+        return if (served in 1L until model.contextWindow) model.copy(contextWindow = served) else model
+    }
+
+    /** The models the endpoint lists, with the windows a local runtime reports for the rows [c] adds. */
+    private fun servedModels(c: AddCandidate, env: EnvReader): ListedModels {
+        val local = c.resolved.provider.authKind == API_KEY && !c.resolved.provider.requiresKey
+        val keyEnv = c.provider.auth.effectiveApiKeyEnv(c.key)
+        val checkEnv = if (local) {
+            EnvReader { name -> if (name == keyEnv) RUNTIME_KEY_PLACEHOLDER else env(name) }
+        } else {
+            env
+        }
+        val listed = listedModels(c.provider, c.key, checkEnv)
+        if (!local && !c.provider.isLocal) return listed
+        val undeclared = c.undeclaredWindowIds
+        val probeRows = c.rows.associate { row ->
+            val declared = c.provider.declaredWindowFor(row.id, c.provider.contextWindow)
+            row.id to declared.takeIf { row.id !in undeclared }
+        }
+        val runtime = localRows(c.provider, credentials.bearer(c.provider, c.key, checkEnv), probeRows)
+        return listed.withServed(runtime.windows)
+    }
 
     /** Every check an add runs before it writes, in the order they print; [live] adds the one turn.
      *  V4-220: one list for the CLI and the console, so neither can save past a check the other runs. */

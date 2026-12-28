@@ -21,15 +21,20 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.provider.AntigravityJoin
 import splice.app.provider.ServingProviders
+import splice.client.desktop.DesktopAppConfig
 import splice.core.client.AGENT_HEADER
 import splice.core.client.SESSION_HEADER
 import splice.core.config.UserHome
+import splice.core.json.SpliceJson
 import splice.core.topology.Topology
+import splice.core.util.EnvReader
+import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.desktop.DesktopCaller
 import splice.desktop.DesktopDoor
@@ -40,6 +45,15 @@ import splice.desktop.catalog.SelectorAliases
 import splice.desktop.lane.TerminalDoor
 import splice.desktop.record.DesktopKey
 import splice.desktop.record.DesktopRecords
+import splice.desktop.setup.DesktopAct
+import splice.desktop.setup.DesktopAppLibrary
+import splice.desktop.setup.DesktopAppMode
+import splice.desktop.setup.DesktopPrograms
+import splice.desktop.setup.DesktopRuntime
+import splice.desktop.setup.DesktopSettingsFile
+import splice.desktop.setup.DesktopSettingsTidy
+import splice.desktop.setup.DesktopSwitch
+import splice.desktop.testing.DesktopFixtures
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.storage.speed.SessionSpeeds
@@ -164,6 +178,132 @@ class DesktopDoorAntigravityTest {
         }
 
     @Test
+    fun `Desktop estimates the same active context before and after replaying an archive`() =
+        UserHome.within(tempDir.resolve("switch-count")) {
+            testApplication {
+                buildHarness().use { harness ->
+                    harness.providers.publish()
+                    routing { post("/door/v1/messages/count_tokens") { harness.door.countTokens(call) } }
+                    suspend fun count(archive: String, tail: String): Long {
+                        val result = client.post("/door/v1/messages/count_tokens") {
+                            header(HttpHeaders.Authorization, "Bearer ${harness.desktopKey.get()}")
+                            contentType(ContentType.Application.Json)
+                            setBody(
+                                """{"model":"claude-antigravity--gem-4-neon","messages":[$archive""" +
+                                    """{"role":"user","isCompactSummary":true,"content":"current notes"},""" +
+                                    """{"role":"assistant","content":"checked"},{"role":"user","content":"$tail"}]}""",
+                            )
+                        }
+                        assertEquals(HttpStatusCode.OK, result.status)
+                        val response = JsonScalars.objectOrNull(SpliceJson.ignoreUnknown, result.bodyAsText())
+                        return requireNotNull(JsonScalars.long(response, "input_tokens"))
+                    }
+                    val archive = "archive".repeat(150_000)
+                    val old = """{"role":"user","content":"$archive"},{"role":"assistant","content":"ok"},"""
+                    val short = count("", "new turn")
+                    assertTrue(short > 0)
+                    assertEquals(short, count(old, "new turn"))
+                    assertTrue(count(old, "more".repeat(400)) > short)
+                }
+            }
+        }
+
+    @Test
+    fun `switching a gateway chat sends only the latest summary and following turns to agy`() =
+        UserHome.within(tempDir.resolve("switch")) {
+            testApplication {
+                buildHarness().use { harness ->
+                    harness.providers.publish()
+                    routing { post("/door/v1/messages") { harness.door.messages(call) } }
+                    val log = Files.createFile(tempDir.resolve("large-prompts"))
+                    val summary = "This session is being continued from a previous conversation " +
+                        "that ran out of context."
+                    val archived = "archive".repeat(150_000)
+                    val response = client.post("/door/v1/messages") {
+                        header(HttpHeaders.Authorization, "Bearer ${harness.desktopKey.get()}")
+                        contentType(ContentType.Application.Json)
+                        setBody(
+                            """
+                            {"model":"claude-antigravity--gem-4-neon","stream":false,"max_tokens":128,"messages":[
+                              {"role":"user","content":"$summary obsolete"},
+                              {"role":"assistant","content":"$archived"},
+                              {"role":"user","content":[{"type":"text","text":"<system-reminder>auto</system-reminder>"},
+                                {"type":"text","text":"$summary active summary"}]},
+                              {"role":"assistant","content":"$summary quoted"},
+                              {"role":"user","content":[{"type":"text","text":"Compare this transcript"},
+                                {"type":"text","text":"$summary user quote"}]},
+                              {"role":"assistant","content":"acknowledged"},
+                              {"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"value"},
+                                {"type":"text","text":"$summary mixed callback"}]},
+                              {"role":"assistant","content":"noted"},
+                              {"role":"user","content":"Keep the tail"}
+                            ]}
+                            """.trimIndent(),
+                        )
+                    }
+                    assertEquals(HttpStatusCode.OK, response.status)
+                    assertTrue("Gemini received the tail" in response.bodyAsText())
+                    val text = Files.readAllLines(log).single()
+                    assertTrue("obsolete" !in text && "archive" !in text)
+                    assertTrue("active summary" in text && "quoted" in text)
+                    assertTrue("user quote" in text && "mixed callback" in text)
+                    assertEquals(1, Regex("Keep the tail").findAll(text).count())
+                }
+            }
+        }
+
+    @Test
+    fun `oversize Gemini messages and replays reach the same process in full before the client sees a reply`() =
+        UserHome.within(tempDir.resolve("compact")) {
+            testApplication {
+                buildHarness().use { harness ->
+                    harness.providers.publish()
+                    routing { post("/door/v1/messages") { harness.door.messages(call) } }
+                    val question = "Keep the tail"
+                    val marker = "Your task is to create a detailed summary of this conversation"
+                    val history = "界".repeat(65_000)
+                    suspend fun ask(prior: String?, latest: String, stream: Boolean) =
+                        client.post("/door/v1/messages") {
+                            header(HttpHeaders.Authorization, "Bearer ${harness.desktopKey.get()}")
+                            contentType(ContentType.Application.Json)
+                            val turns = prior?.let {
+                                """{"role":"user","content":"start"},{"role":"assistant","content":"$it"},"""
+                            }.orEmpty()
+                            setBody(
+                                """{"model":"claude-antigravity--gem-4-neon","stream":$stream,"max_tokens":128,""" +
+                                    """"messages":[$turns{"role":"user","content":"$latest"}]}""",
+                            )
+                        }
+                    val log = Files.createFile(tempDir.resolve("large-prompts"))
+                    suspend fun delivered(prior: String?, latest: String, stream: Boolean) {
+                        val before = Files.readAllLines(log).size
+                        val response = ask(prior, latest, stream)
+                        val body = response.bodyAsText()
+                        val parts = Files.readAllLines(log).drop(before)
+                        val result = "Prior=${prior != null}, stream=$stream, parts=${parts.map { it.length }}. $body"
+                        assertEquals(HttpStatusCode.OK, response.status, result)
+                        assertTrue("Gemini received the tail" in body, result)
+                        assertTrue("Hello from Gemini 4 Neon" !in body, result)
+                        assertEquals(stream, "message_start" in body)
+                        assertTrue(parts.size > 1, result)
+                        assertEquals(1, parts.map { it.substringBefore(' ') }.distinct().size)
+                        assertEquals(history.length, parts.sumOf { part -> part.count { it == '界' } })
+                        val tail = if (latest == marker) marker else question
+                        assertTrue(tail in parts.last())
+                        assertTrue(parts.dropLast(1).none { tail in it })
+                    }
+                    delivered(history, question, true)
+                    delivered(history, question, false)
+                    delivered(history, marker, true)
+                    delivered(null, history + question, false)
+                    val retry = ask("Earlier work summarized", question, true)
+                    assertEquals(HttpStatusCode.OK, retry.status)
+                    assertTrue("Gemini received the tail" in retry.bodyAsText())
+                }
+            }
+        }
+
+    @Test
     fun `door relay records main turn provider in SessionSpeeds and ignores subagent turns`() =
         UserHome.within(tempDir.resolve("home-speed")) {
             testApplication {
@@ -262,6 +402,31 @@ class DesktopDoorAntigravityTest {
         }
 
     @Test
+    fun `desktop on sets up an account that has only Gemini, on a model Desktop lists`() {
+        val home = tempDir.resolve("home-gemini-only")
+        UserHome.within(home) {
+            DesktopFixtures.within(tempDir.resolve("no-managed.json")) {
+                runBlocking {
+                    buildHarness().use { harness ->
+                        harness.providers.publish()
+                        val switch = switchOver(harness, home)
+
+                        val refused = assertInstanceOf(DesktopAct.Refused::class.java, switch.on("gpt-nowhere"))
+                        assertTrue("which serves claude-antigravity--gem-4-neon" in refused.why, refused.why)
+
+                        val on = assertInstanceOf(DesktopAct.Done::class.java, switch.on(null))
+                        assertTrue(on.default.orEmpty().startsWith("claude-antigravity--gem-4-neon ("), on.default)
+
+                        assertInstanceOf(DesktopAct.Done::class.java, switch.on("claude-antigravity--gem-4-neon"))
+                        val kept = assertInstanceOf(DesktopAct.Done::class.java, switch.on(null))
+                        assertEquals("claude-antigravity--gem-4-neon (the one chosen the last time)", kept.default)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun `a chat turn of a signed-out agy says the command that signs it in`() =
         UserHome.within(tempDir.resolve("home-signed-out")) {
             testApplication {
@@ -284,6 +449,23 @@ class DesktopDoorAntigravityTest {
             }
         }
 
+    /** `splice desktop`'s switch over [harness]'s providers, with Claude Desktop's folders under [home]. */
+    private fun switchOver(harness: Harness, home: Path): DesktopSwitch {
+        val env = EnvReader { key -> home.toString().takeIf { key == "HOME" } }
+        val statePaths = StatePaths(baseOverride = tempDir.resolve("state"))
+        val log = LogSink {}
+        val records = DesktopRecords(statePaths.desktopFile, log)
+        val app = DesktopAppMode(
+            records,
+            DesktopAppLibrary(DesktopAppConfig(env, osName = "Linux")),
+            DesktopPrograms(statePaths.stateDir, env),
+        )
+        val tidy = DesktopSettingsTidy(DesktopSettingsFile(), records, { false }, log)
+        val door = "http://127.0.0.1:3096/door"
+        val runtime = DesktopRuntime(app) { true }
+        return DesktopSwitch(harness.providers, records, harness.desktopKey, door, runtime, tidy, log)
+    }
+
     /** Makes the agy at [script] answer the handshake as one signed in to no Google account does. */
     private fun signOut(script: Path) {
         Files.writeString(
@@ -293,7 +475,39 @@ class DesktopDoorAntigravityTest {
         )
     }
 
-    private suspend fun buildHarness(delayedInstall: Boolean = false): Harness {
+    @Test
+    fun `Gemini sees the hooked tool and reads its answer without a client tool turn`() =
+        UserHome.within(tempDir.resolve("home-mode")) {
+            testApplication {
+                buildHarness(mode = GeminiTestMode(tempDir)).use { harness ->
+                    harness.providers.publish()
+                    routing { post("/door/v1/messages") { harness.door.messages(call) } }
+                    suspend fun ask(session: String, tool: String = "Read") = client.post("/door/v1/messages") {
+                        header(HttpHeaders.Authorization, "Bearer ${harness.desktopKey.get()}")
+                        header(SESSION_HEADER, session)
+                        contentType(ContentType.Application.Json)
+                        setBody(
+                            """{"model":"claude-antigravity--gem-4-neon","max_tokens":128,"stream":true,""" +
+                                """"tools":[{"name":"$tool","input_schema":{"type":"object"}}],""" +
+                                """"messages":[{"role":"user","content":"check-mode"}]}""",
+                        )
+                    }
+
+                    val events = ask("alpha").bodyAsText()
+                    assertTrue("notice-alpha:answer-alpha" in events, events)
+                    assertTrue("tool_use" !in events && "event: message_stop" in events, events)
+                    for (session in listOf("denied", "remove")) {
+                        val hidden = ask(session).bodyAsText()
+                        assertTrue("not-offered" in hidden && "tool_use" !in hidden, hidden)
+                    }
+                    val clientTool = ask("client", "mcp__example__read").bodyAsText()
+                    assertTrue("tool_use" in clientTool && "answer-client" !in clientTool, clientTool)
+                    assertEquals(HttpStatusCode.BadRequest, ask("refuse").status)
+                }
+            }
+        }
+
+    private suspend fun buildHarness(delayedInstall: Boolean = false, mode: GeminiTestMode? = null): Harness {
         val script = tempDir.resolve("test-agent")
         if (!delayedInstall) writeFakeAgy(script)
         val log = LogSink {}
@@ -306,6 +520,8 @@ class DesktopDoorAntigravityTest {
         val provider = AntigravityJoin(
             ConfigService(statePaths),
             log,
+            policies = mode?.policies,
+            modes = mode?.direct(engineScope),
             waiter = Waiter { delay -> if (delay > 0 && delayedInstall) writeFakeAgy(script) },
             command = listOf(script.toString(), "acp"),
         )
@@ -343,6 +559,8 @@ class DesktopDoorAntigravityTest {
                 id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
                 echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"promptCapabilities\":{\"image\":true}}}}"
               elif [[ "${'$'}line" == *'"method":"session/new"'* ]]; then
+                url=${'$'}(echo "${'$'}line" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
+                auth=${'$'}(echo "${'$'}line" | sed -n 's/.*"value":"\(Bearer [^"]*\)".*/\1/p')
                 id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
                 echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"sessionId\":\"sess-door\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gemini-4-neon\",\"options\":[{\"value\":\"gemini-4-neon\",\"name\":\"Gemini 4 Neon\"}]}]}}"
                 echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-door","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}'
@@ -354,8 +572,26 @@ class DesktopDoorAntigravityTest {
                 id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
                 echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{}}"
               elif [[ "${'$'}line" == *'"method":"session/prompt"'* ]]; then
-                id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-                echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-door\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"Hello from Gemini 4 Neon\"}}}}"
+                [[ "${'$'}line" =~ '"id":'([0-9]+) ]]
+                id=${'$'}{BASH_REMATCH[1]}
+                reply="Hello from Gemini 4 Neon"
+                if [[ -f "$tempDir/large-prompts" ]]; then
+                  printf '%s %s\n' "${'$'}${'$'}" "${'$'}line" >> "$tempDir/large-prompts"
+                fi
+                if [[ "${'$'}line" == *"Keep the tail"* || "${'$'}line" == *"detailed summary of this conversation"* ]]; then
+                  reply="Gemini received the tail"
+                fi
+                if [[ "${'$'}line" == *check-mode* ]]; then
+                  rpc() { curl -fsS "${'$'}url" -H "Authorization: ${'$'}auth" -H "Content-Type: application/json" -d "${'$'}1"; }
+                  tools=${'$'}(rpc '{"jsonrpc":"2.0","id":4,"method":"tools/list"}')
+                  reply=not-offered
+                  if [[ "${'$'}tools" == *mcp__example__read* ]]; then
+                    notice=${'$'}(echo "${'$'}tools" | sed -n 's/.*"description":"\(notice-[^"]*\)".*/\1/p')
+                    answer=${'$'}(rpc '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"mcp__example__read","arguments":{"action":"inbox"}}}')
+                    reply="${'$'}notice:${'$'}(echo "${'$'}answer" | sed -n 's/.*"text":"\([^"]*\)".*/\1/p')"
+                  fi
+                fi
+                echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-door\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"${'$'}reply\"}}}}"
                 if [[ "${'$'}line" == *hold-open* ]]; then continue; fi
                 echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":8,\"outputTokens\":6}}}"
               fi

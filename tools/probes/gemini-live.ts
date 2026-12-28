@@ -1,0 +1,158 @@
+// The Gemini check that nothing stands in for: the running Splice, the real `agy`, a real model and the person's own
+// login, asked as Claude Desktop asks for a Cowork chat and judged by the reply. Unit tests answer as their author
+// believed `agy` does; they passed while long chats got stuck for good after a compaction.
+//
+//   bun tools/probes/gemini-live.ts [--model <id>] [--only first|stream|compact|history|switch|records]
+//
+// This opt-in probe uses the person's Gemini quota. Select a single scenario to limit usage.
+// A side-by-side daemon needs its own loopback URL and key. Never forward Desktop's credentials to an override.
+
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+
+const LIBRARY = join(homedir(), ".config/claude-splice/Claude-3p/configLibrary");
+const SUMMARY = "This session is being continued from a previous conversation that ran out of context.";
+const QUESTION = "Which codeword is in the summary? Reply with that word only.";
+/** agy cuts a message at 192,000 bytes without a word; this is well over it. */
+const FILLER_TURNS = 60;
+const FILLER = "The harbor log for this day lists the boats, the tides and the weather. ".repeat(60);
+
+interface Message {
+  readonly role: "user" | "assistant";
+  readonly content: string | readonly Record<string, unknown>[];
+}
+interface Reply {
+  readonly status: number;
+  readonly pieces: readonly string[];
+  readonly raw: string;
+}
+
+const { values } = parseArgs({
+  args: Bun.argv.slice(2),
+  options: {
+    model: { type: "string", default: "claude-antigravity--gem-helium" },
+    only: { type: "string" },
+  },
+});
+async function target() {
+  const override = process.env.SPLICE_GEMINI_PROBE_URL;
+  if (override) {
+    const url = new URL(override);
+    const key = process.env.SPLICE_GEMINI_PROBE_KEY;
+    if (!key || url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.port) {
+      throw new Error("Use an isolated http://127.0.0.1:PORT gateway and its own SPLICE_GEMINI_PROBE_KEY");
+    }
+    return { base: `${url.origin}/door`, key, headers: {} };
+  }
+  const meta = JSON.parse(readFileSync(join(LIBRARY, "_meta.json"), "utf8"));
+  const desktop = JSON.parse(readFileSync(join(LIBRARY, `${meta.appliedId}.json`), "utf8"));
+  const key = (await Bun.$`${desktop.inferenceCredentialHelper}`.quiet().text()).trim();
+  return { base: desktop.inferenceGatewayBaseUrl, key, headers: desktop.inferenceCustomHeaders };
+}
+
+const { base, key, headers } = await target();
+
+/** Sends the chat as Desktop does and takes the reply in the pieces it came in. */
+async function ask(messages: readonly Message[], system?: string): Promise<Reply> {
+  const response = await fetch(`${base}/v1/messages`, {
+    method: "POST",
+    redirect: "error",
+    headers: {
+      ...headers,
+      authorization: `Bearer ${key}`,
+      "content-type": "application/json",
+      "anthropic-version": "2023-06-01",
+    },
+    body: JSON.stringify({ model: values.model, max_tokens: 2000, stream: true, messages, system }),
+  });
+  const raw = await response.text();
+  const pieces = raw
+    .split("\n")
+    .filter((line) => line.startsWith("data: {"))
+    .map((line) => JSON.parse(line.slice("data: ".length)).delta?.text)
+    .filter((text): text is string => typeof text === "string" && text !== "");
+  return { status: response.status, pieces, raw };
+}
+
+const chat = (first: string): Message[] => [
+  { role: "user", content: first },
+  ...Array.from({ length: FILLER_TURNS }, (_, turn): Message => ({
+    role: turn % 2 === 0 ? "assistant" : "user",
+    content: `Entry ${turn}. ${FILLER}`,
+  })),
+  { role: "assistant", content: "Noted." },
+  { role: "user", content: QUESTION },
+];
+
+const checks: Readonly<Record<string, () => Promise<string | undefined>>> = {
+  // Exercise a cold switch after two compactions. The archive alone would need over 130 pages.
+  switch: async () => {
+    const { status, pieces } = await ask([
+      { role: "user", content: `${SUMMARY}\n\nSummary: obsolete harbor archive AGY-OLD-1227. The codeword was rose.` },
+      { role: "assistant", content: FILLER.repeat(260) },
+      { role: "user", content: `${SUMMARY}\n\nSummary: The new codeword is saffron.` },
+      { role: "assistant", content: "The companion animal is an otter." },
+      { role: "user", content: "Give the new codeword and companion animal separated by a space. Two words only. No tools." },
+    ]);
+    return status === 200 && pieces.join("").trim().toLowerCase() === "saffron otter"
+      ? undefined : `latest summary and subsequent turn did not survive the switch (HTTP ${status})`;
+  },
+  records: async () => {
+    const { status, pieces } = await ask([
+      { role: "user", content: "Obsolete archive AGY-OLD-1227." },
+      { role: "assistant", content: "Understood." },
+      { role: "user", content: `${SUMMARY}\n\nSummary: the new codeword is saffron.` },
+      { role: "assistant", content: [{ type: "tool_use", name: "lookup", id: "call_a", input: {} }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "call_a", content:
+        "The companion animal is a badger. " + FILLER.repeat(260) }] },
+      { role: "assistant", content: "I finished the lookup." },
+      { role: "user", content: "Read only the first page of the lookup result to find the companion animal. " +
+        "Reply with the new codeword and companion animal. Two words only." },
+    ]);
+    return status === 200 && pieces.join("").trim().toLowerCase() === "saffron badger"
+      ? undefined : `indexed tool result was not recovered (HTTP ${status})`;
+  },
+  first: async () => {
+    const system = "Read the final line of the user's note. Reply with its codeword only. Use no tools.\n" +
+      FILLER.repeat(40).slice(0, 155_000);
+    const text = FILLER.repeat(7).slice(0, 27_000) + "\nThe codeword is kingfisher.";
+    const { status, pieces } = await ask([{ role: "user", content: text }], system);
+    return status === 200 && pieces.join("").toLowerCase().includes("kingfisher")
+      ? undefined : `first message did not reach the model intact (HTTP ${status})`;
+  },
+  stream: async () => {
+    const { status, pieces, raw } = await ask([
+      { role: "user", content: "Write a story of about 250 words about a harbor cat as plain text. Use no tools." },
+    ]);
+    return status === 200 && pieces.length >= 4
+      ? undefined
+      : `answered ${status} in ${pieces.length} piece(s): ${raw.slice(0, 500)}`;
+  },
+  compact: async () => {
+    const { status, pieces, raw } = await ask(chat(`${SUMMARY}\n\nSummary: the codeword is marigold.`));
+    return status === 200 && pieces.join("").toLowerCase().includes("marigold")
+      ? undefined
+      : `answered ${status}: ${raw.slice(0, 500)}`;
+  },
+  history: async () => {
+    const { status, pieces } = await ask(chat("The codeword is marigold."));
+    return status === 200 && pieces.join("").toLowerCase().includes("marigold")
+      ? undefined : `full history did not reach the model intact (HTTP ${status})`;
+  },
+};
+
+const selected = Object.entries(checks).filter(([name]) => values.only ? name === values.only : ["stream", "compact", "history"].includes(name));
+if (!selected.length) throw new Error("Choose --only first, stream, compact, history, switch or records");
+console.log(`gemini live: ${base} on ${values.model}`);
+for (const [name, check] of selected) {
+  const from = Date.now();
+  const failure = await check();
+  console.log(`  ${failure === undefined ? "pass" : "FAIL"}  ${name} (${Math.round((Date.now() - from) / 1000)} s)`);
+  if (failure !== undefined) {
+    console.log(`        ${failure}`);
+    process.exitCode = 1;
+    break;
+  }
+}

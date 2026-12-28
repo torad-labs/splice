@@ -71,7 +71,7 @@ internal data class DesktopCommandHooks(
                 1
             }
             1 -> {
-                val blockingPath = reason.removePrefix("splice desktop: ").substringBefore(" exists:")
+                val blockingPath = reason.removePrefix("splice desktop: ").substringBefore(": ")
                 out.line("Blocking managed configuration path: $blockingPath")
                 1
             }

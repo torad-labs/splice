@@ -48,10 +48,17 @@ public class UpgradeRunRoutes(private val runs: UpgradeRunsSource, private val l
         when (val started = upgrades.start(request)) {
             is UpgradeRunStart.Started -> {
                 val run = started.run
-                log("[control] upgrade: started ${LogSafe.str(run.id)} (${LogSafe.str(run.args.joinToString(" "))})\n")
-                reply(call, JsonObject(emptyMap()), HttpStatusCode.Accepted)
+                val verb = if (started.joined) "joined" else "started"
+                val args = run.args.joinToString(" ")
+                log("[control] upgrade: ${LogSafe.str(verb)} ${LogSafe.str(run.id)} (${LogSafe.str(args)})\n")
+                val body = if (started.joined) buildJsonObject { put("run", view(run)) } else JsonObject(emptyMap())
+                reply(call, body, HttpStatusCode.Accepted)
             }
-            is UpgradeRunStart.Busy -> refuse(call, "An upgrade is already running.", HttpStatusCode.Conflict)
+            is UpgradeRunStart.Busy -> refuse(
+                call,
+                "A different release change is underway. Follow it at /api/upgrade/run before changing its target.",
+                HttpStatusCode.Conflict,
+            )
             is UpgradeRunStart.Invalid -> refuse(call, started.reason, HttpStatusCode.BadRequest)
             is UpgradeRunStart.NotStarted -> refuse(
                 call,
@@ -103,6 +110,7 @@ public class UpgradeRunRoutes(private val runs: UpgradeRunsSource, private val l
     }
 
     private fun view(run: UpgradeRunView): JsonObject = buildJsonObject {
+        put("id", run.id)
         putJsonArray("args") { run.args.forEach { add(JsonPrimitive(it)) } }
         put("state", run.state.wire)
         put("started_at_epoch_millis", run.startedAt)

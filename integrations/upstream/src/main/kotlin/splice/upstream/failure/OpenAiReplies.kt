@@ -88,7 +88,7 @@ public object OpenAiReplies {
 
     /** A 400: an overflow by code or by its words, a missing model, a content-policy code, else a rejected request. */
     private fun badRequest(error: OpenAiError, said: ProviderWords?): FailureCause.Provider = when {
-        error.names(CONTEXT_LENGTH_EXCEEDED) || ReplyFacts.overflows("${error.code} ${error.message.orEmpty()}") ->
+        OVERFLOW_CODES.any(error::names) || ReplyFacts.overflows("${error.code} ${error.message.orEmpty()}") ->
             overflow(error.message.orEmpty(), said)
         error.names(MODEL_NOT_FOUND) -> missing(error, said)
         CONTENT_POLICY.any(error::names) -> FailureCause.Provider.Refused(RefusedBy.POLICY, said)
@@ -205,6 +205,12 @@ private const val LAST_ERROR_STATUS = 599
 
 private val ERROR_STATUSES = HttpStatus.BAD_REQUEST..LAST_ERROR_STATUS
 private val CLIENT_ERRORS = HttpStatus.BAD_REQUEST until HttpStatus.INTERNAL_SERVER_ERROR
+
+private val OVERFLOW_CODES = listOf(
+    CONTEXT_LENGTH_EXCEEDED,
+    "string_above_max_length",
+    "array_above_max_length",
+)
 
 /** The content-policy codes: OpenAI's own, and the Responses API's image refusal. */
 private val CONTENT_POLICY = listOf("content_policy_violation", "image_content_policy_violation")

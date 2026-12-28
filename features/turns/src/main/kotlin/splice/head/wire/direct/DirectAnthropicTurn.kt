@@ -6,28 +6,41 @@ package splice.head.wire.direct
 
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import splice.core.failure.ClientWire
+import splice.core.failure.CompactionFit
+import splice.core.failure.FailureCause
 import splice.core.failure.HeadVoice
+import splice.core.failure.Moment
+import splice.core.failure.Position
+import splice.core.failure.RequestFacts
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelTierSuffix
 import splice.core.model.UsageSizing
+import splice.core.parse.AnthropicParse
 import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
+import splice.core.wire.ErrorEnvelope
+import splice.core.wire.SHOULD_RETRY_HEADER
 import splice.head.ClientWindowWitness
 import splice.head.GatewayTurn
+import splice.head.GatewayTurns
+import splice.head.compact.CompactClassifier
 import splice.head.wire.CollectingTerminal
-import splice.head.wire.FrameWrite
+import splice.head.wire.NATIVE_CLIENT_PING_MS
 import splice.head.wire.SseEmitterFactory
 import splice.head.wire.TurnTerminal
 import splice.head.wire.TurnWiring
 import splice.head.wire.UsagePayloadBuilder
 import splice.http.ClientConnectionClose
 import splice.http.JsonReply
-import splice.http.SseFraming
 import splice.http.SseResponse
 import java.io.IOException
 import java.io.Writer
@@ -59,6 +72,35 @@ public class DirectAnthropicTurn(
         }
     }
 
+    /** True when [request] carries Claude Code's positive summarizer marker. */
+    public fun isCompaction(request: JsonObject): Boolean =
+        CompactClassifier().classifyCompact(AnthropicParse.fromRaw(request).typed).compact
+
+    /** Reactive compaction is an HTTP admission response, even for a streaming request.
+     *  A transport limit is not a new model window. Use the estimate only to size a summary retry.
+     *  When [singleMessageOverflow] is true, the latest user message overflows on its own so history compaction
+     *  cannot fit it; marking `firstExchange` emits the non-compacting refusal instead of destroying history. */
+    public suspend fun promptOverflow(
+        call: ApplicationCall,
+        request: JsonObject,
+        fit: CompactionFit,
+        singleMessageOverflow: Boolean = false,
+    ) {
+        val body = AnthropicParse.fromRaw(request).typed
+        val facts = RequestFacts(
+            compaction = CompactClassifier().classifyCompact(body).compact,
+            firstExchange = singleMessageOverflow || body.messages.none { it.role == "assistant" },
+            compactionFit = fit,
+        )
+        val cause = FailureCause.Provider.TooLong(limitTokens = null, whileAnswering = false)
+        val at = Position(Moment.ADMISSION, streamBegan = false)
+        val answer = ClientWire.answer(cause, at)
+        val line = voice.turn(facts).ending(cause, at, answer)
+        val envelope = ErrorEnvelope.of(answer.type.wireName, line.text)
+        call.response.header(SHOULD_RETRY_HEADER, false.toString())
+        JsonReply(HttpStatusCode.fromValue(checkNotNull(answer.status)), JsonWire.string(envelope)).send(call)
+    }
+
     /** A local count in the same input units as a Messages response. */
     public fun countInput(call: ApplicationCall, model: String, turn: GatewayTurn, estimate: Long): Long =
         sizing(call, model, turn).scale(estimate)
@@ -80,7 +122,7 @@ public class DirectAnthropicTurn(
                     this@coroutineScope.cancel("Desktop client disconnected")
                 }
                 try {
-                    writeStream(out, model, usagePayload, drive)
+                    writeStream(out, model, usagePayload, GatewayTurns.clientPingMs(call), drive)
                 } finally {
                     disconnect.cancel()
                 }
@@ -93,12 +135,10 @@ public class DirectAnthropicTurn(
         out: Writer,
         model: String,
         usagePayload: UsagePayloadBuilder,
+        pingMs: Long = NATIVE_CLIENT_PING_MS,
         drive: DirectTurnDrive,
     ) {
-        val write = FrameWrite { frame ->
-            out.write(frame)
-            out.flush()
-        }
+        val write = DirectClient(out, pingMs)
         val emitter = emitters.create(
             write = write,
             model = model,
@@ -106,10 +146,18 @@ public class DirectAnthropicTurn(
             voice = voice.anyTurn,
         )
         try {
-            // Flush the pending HTTP response before ACP startup or a slow first token can hit Netty’s
-            // write deadline. An SSE comment opens the transport without starting a model message.
-            write(SseFraming.PING_COMMENT)
-            finish(emitter, drive(emitter))
+            // Admission has completed. Start the message even if agy is still quietly waiting for quota.
+            write.open()
+            emitter.ensureStarted()
+            val outcome = coroutineScope {
+                val client = launch { write.keepAlive(emitter) }
+                try {
+                    drive(emitter)
+                } finally {
+                    client.cancelAndJoin()
+                }
+            }
+            finish(emitter, outcome)
         } catch (cancelled: CancellationException) {
             emitter.abandon()
             throw cancelled

@@ -50,4 +50,21 @@ public object LocalLaunchHeaders {
     public fun lifecycleHeader(name: String): Boolean = name.startsWith("x-splice-", ignoreCase = true) ||
         name.equals(SESSION_HEADER, true) || name.equals(AGENT_HEADER, true) ||
         name.equals(PARENT_AGENT_HEADER, true)
+
+    private val credentialHeaders: Set<String> = setOf(
+        "authorization",
+        "proxy-authorization",
+        "x-api-key",
+        "cookie",
+        "set-cookie",
+    )
+
+    /** Whether [name] may be surfaced to a mode's turn observer (default lifecycle headers plus any
+     *  non-credential header matching [extraPrefixes]). */
+    public fun observedHeader(name: String, extraPrefixes: Set<String> = emptySet()): Boolean {
+        val lower = name.lowercase()
+        if (lower in credentialHeaders) return false
+        if (lifecycleHeader(name)) return true
+        return extraPrefixes.any { prefix -> prefix.isNotEmpty() && lower.startsWith(prefix.lowercase()) }
+    }
 }

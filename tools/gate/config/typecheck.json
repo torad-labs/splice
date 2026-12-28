@@ -9,6 +9,7 @@
     "tools/release/tsconfig.json",
     "tools/e2e/tsconfig.json",
     "tools/desktop-sandbox/tsconfig.json",
+    "tools/cowork/tsconfig.json",
     ".github/scripts/tsconfig.json",
     "tools/probes/tsconfig.json",
     "tools/screen-review/tsconfig.json",

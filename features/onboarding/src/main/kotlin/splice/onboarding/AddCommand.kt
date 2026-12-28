@@ -60,13 +60,15 @@ internal class AddCommand(
 
     private suspend fun added(candidate: AddCandidate, env: EnvReader): Boolean {
         output.line("$BOLD${candidate.resolved.origin}$RESET$DIM: provider '${candidate.key}'$RESET")
-        val ok = authenticate(candidate, env) && verified(candidate, env) && save(candidate, env)
-        if (!ok) output.line("${YELLOW}nothing written$RESET: ${candidate.file.path} is unchanged")
+        val authed = authenticate(candidate, env)
+        val fitted = if (authed) checks.adoptUndeclaredWindows(candidate, AddProfiles(), env) else candidate
+        val ok = authed && verified(fitted, env) && save(fitted, env)
+        if (!ok) output.line("${YELLOW}nothing written$RESET: ${fitted.file.path} is unchanged")
         if (!ok) return false
-        val options = candidate.args.options
+        val options = fitted.args.options
         val live = options.live ||
-            (!options.yes && confirm("Run one short live turn on '${candidate.key}' through splice now?", false))
-        return finish(candidate, env, live)
+            (!options.yes && confirm("Run one short live turn on '${fitted.key}' through splice now?", false))
+        return finish(fitted, env, live)
     }
 
     private suspend fun authenticate(c: AddCandidate, env: EnvReader): Boolean {

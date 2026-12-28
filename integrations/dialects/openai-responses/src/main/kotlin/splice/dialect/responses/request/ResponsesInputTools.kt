@@ -10,6 +10,7 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.client.desktopAppTools
 import splice.core.turn.ToolChanges
 import splice.core.turn.ToolSurfaceRules
 import splice.core.util.JsonWire
@@ -170,10 +171,17 @@ internal class ResponsesInputTools(
 
     /** A tool search result's validated bare reference makes a known source-deferred schema callable. A head with a
      *  caller wrote the tool inside the result ([resultWords]) and adds no item here. */
-    internal fun appendLoadedTool(sink: JsonArrayBuilder, block: UnknownBlock) {
+    internal fun appendLoadedTool(sink: JsonArrayBuilder, block: UnknownBlock, lite: Boolean) {
         if (arrived != null) return
         val name = block.loadedTool ?: return
-        if (policy?.isToolAllowed(name) != false) knownTools[name]?.let { appendToolDefinition(sink, it) }
+        if (policy?.isToolAllowed(name) == false) return
+        val tool = knownTools[name] ?: return
+        if (!lite || firstAppLoad(tool)) appendToolDefinition(sink, tool)
+    }
+
+    private fun firstAppLoad(tool: ToolDefinition): Boolean {
+        if (!tool.deferLoading || tool.name !in desktopAppTools) return false
+        return declaredNames.add(tool.name)
     }
 
     private fun appendToolDefinition(sink: JsonArrayBuilder, tool: ToolDefinition) {

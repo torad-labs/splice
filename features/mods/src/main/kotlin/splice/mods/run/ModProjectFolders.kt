@@ -66,17 +66,27 @@ public class ModProjectFolders internal constructor(
 
     internal suspend fun join(): Unit = synchronized(folders) { folders.values.toList() }.forEach { it.job?.join() }
 
-    private fun watch(root: Path): ModFolderWatch? = synchronized(folders) {
-        val running = scope ?: return null
-        folders[root]?.let { return it }
-        if (folders.size >= MAX_PROJECT_FOLDERS) {
-            log("[mods] not serving ${root.fileName}: too many projects\n")
-            return null
+    private fun watch(root: Path): ModFolderWatch? {
+        var retired: List<ModSupervisor> = emptyList()
+        val opened = synchronized(folders) {
+            val running = scope ?: return null
+            folders[root]?.let { return it }
+            if (folders.size >= MAX_PROJECT_FOLDERS) {
+                val idleKeys = folders.keys.filter { !projects.served(it) }
+                retired = idleKeys.flatMap { key -> folders.remove(key)?.fence().orEmpty() }
+            }
+            if (folders.size >= MAX_PROJECT_FOLDERS) {
+                log("[mods] not serving ${root.fileName}: too many projects\n")
+                null
+            } else {
+                val source = ModFolderSource(paths, ProjectModFiles(root, paths, projects), ModProject(root, projects))
+                watches.open(source).also {
+                    folders[root] = it
+                    it.start(running)
+                }
+            }
         }
-        val source = ModFolderSource(paths, ProjectModFiles(root, paths, projects), ModProject(root, projects))
-        watches.open(source).also {
-            folders[root] = it
-            it.start(running)
-        }
+        retired.forEach { it.stop("idle") }
+        return opened
     }
 }

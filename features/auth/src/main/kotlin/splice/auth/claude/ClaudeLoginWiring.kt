@@ -36,7 +36,7 @@ public class ClaudeLoginWiring(
             paths.stateDir,
             profileRefresh = identities,
             changes = poolChanges,
-            held = NativeLoginHolders(places, profiles, log),
+            held = NativeLoginHolders(places, profiles, identities, log),
             log = log,
         )
         val signIn = ClaudeAccountSignIn(folders, native, scope, log)
@@ -57,17 +57,24 @@ public class ClaudeLoginWiring(
 public class NativeLoginHolders(
     private val places: List<ClaudeLoginLocation>,
     private val profiles: ClaudeCredentialProfiles,
+    identities: ClaudeIdentityRefresh,
     private val log: LogSink,
 ) : ClaudeHeldLogins {
-    public override fun label(head: String, account: String): String? = places.firstOrNull { place ->
+    private val facts = ClaudeLoginFactsReader(profiles, identities)
+
+    public override suspend fun label(head: String, account: String): String? = places.firstOrNull { place ->
         place.target.head.key == head && !ClaudeRemovedOwnLogins(place.storeDir, log).removedAccount(account) &&
             holds(place, account)
     }?.id?.wire
 
-    private fun holds(place: ClaudeLoginLocation, account: String): Boolean {
-        val auth = ClaudeNativeAuth(place.target.head.configDir, place.id, profiles, log)
+    private suspend fun holds(place: ClaudeLoginLocation, account: String): Boolean {
+        val directory = place.target.head.configDir
+        val auth = ClaudeNativeAuth(directory, place.id, profiles, log)
         val evidence = auth.credentialEvidence()
-        val sends = evidence.presence == CredentialPresence.PRESENT || evidence.renewable
-        return sends && auth.credentialAccount() == account
+        val present = evidence.presence == CredentialPresence.PRESENT
+        // An offline CLI sign-in may be the first time splice has seen this login. Verify its live token rather
+        // than trusting the account id in Claude Code's settings or filing a second copy before the probe finishes.
+        if (present && auth.credentialAccount() == null) facts.prove(directory)
+        return (present || evidence.renewable) && auth.credentialAccount() == account
     }
 }

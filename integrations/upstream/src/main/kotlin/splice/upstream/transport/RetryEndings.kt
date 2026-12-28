@@ -11,6 +11,8 @@ import splice.core.failure.Lift
 import splice.upstream.retry.HOLD_FLOOR_MS
 import splice.upstream.retry.LimitLeft
 
+private const val LOGIN_REFUSED = "upstream refused to grant a login"
+
 internal class RetryEndings {
     /** The post's ending as the loop reads it: the failure [last] left, or [cause] where the engine named one. */
     fun done(last: RetryOutcome.Failed?, cause: FailureCause?, state: RetryState, ctx: PostContext): LoopStep<Nothing> =
@@ -25,6 +27,15 @@ internal class RetryEndings {
         val outlasted = cause as? FailureCause.Splice.HoldOutlasted ?: return failed
         return UpstreamFailed(failed.cause, failed.evidence, failed.layers, failed.planLimit, outlasted = outlasted)
     }
+
+    /** The ending the engine chose: the reason the provider refused the login's renewal with, where it gave one. */
+    fun end(last: RetryOutcome.Failed?, cause: FailureCause?, state: RetryState, ctx: PostContext): LoopStep<Nothing> =
+        state.loginRefusal?.let { LoopStep.Done(UpstreamPost.Ended(refused(it, state))) }
+            ?: done(last, cause, state, ctx)
+
+    /** A login its provider granted nothing, for [cause]: the ending of a lookup and of a renewal alike. */
+    fun refused(cause: FailureCause.Provider, state: RetryState): UpstreamFailed =
+        UpstreamFailed(cause, FailureEvidence(LOGIN_REFUSED, said = cause.said?.text), state.ledger.attempts)
 
     /** The failure a post leaves with as the turn moves to another login. As [ended], but a bare limit leaves its
      *  login unmarked until another login's answer shows whose it was (RetryLedger.leftBare). */

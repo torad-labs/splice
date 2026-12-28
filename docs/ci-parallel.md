@@ -7,7 +7,7 @@ For contributors, CI should finish the required verification sooner by starting 
 ## Scope
 
 - Correct PR affected-project selection from declared production and test/fixture dependencies.
-- Independent source, tooling, browser, architecture, native and packaged checks.
+- Independent source, tooling, gate tests, browser, architecture, native and packaged checks.
 - Ten PR JVM workers and six main JVM workers, with explicit partition ownership and complete result reconciliation.
 - Independently sharded full instrumented coverage and report collection without test reruns.
 - Preserve macOS, CodeQL, Docker, required check names, fork trust, main artifacts and fresh release rehearsal.
@@ -15,7 +15,9 @@ For contributors, CI should finish the required verification sooner by starting 
 
 ## Execution and ownership
 
-`bun tools/gate ci plan [base]` asks Gradle for the selected task graph in dry-run mode. It assigns executable verification boundaries and any otherwise-unowned terminal action, retaining the transitive inputs of every selected action. The plan records the candidate SHA and a content digest. It is not a compile-all producer: workers build their own prerequisite closure.
+`bun tools/gate ci plan [base]` asks Gradle for the selected task graph in dry-run mode. It assigns executable verification boundaries and any otherwise-unowned terminal action, retaining the transitive inputs of every selected action. The plan records the candidate SHA and a content digest. It is not a compile-all producer.
+
+On a pull request two jobs compile the tested commit beside the plan: `classes` every module's main and fixture classes, `test-classes` those and the tests. Both start from the pull request's last compile, or main's (`classes-for-pull-requests`) on its first push. The workers and the macOS lanes take the output through Gradle's build cache and compile only what is missing. The JVM workers and `packaged` run Kotlin tests, so they wait for `test-classes`; the others start as soon as `classes` ends. Neither job runs a test or a check, so no verdict is shared. Main and release workers compile for themselves.
 
 `ci worker <id>` runs its owned tasks and excludes verification boundaries assigned to other workers—not compiler/resource prerequisites. The collector requires those other workers' successful receipts. Ten PR and six main JVM workers (`PR_JVM_SHARDS` and `JVM_SHARDS` in `tools/gate/src/ci/plan.ts`) receive duration-balanced whole test tasks; App, Turns and Server ordinary tests are also split by compiled top-level class. The worker and the collector take the shard count from the plan's own JVM workers. Each shard preserves the task's existing includes/excludes and emits its complete candidate-class set and owned subset. Specialized tasks (packaged, architecture, laws, native) retain their behavior. Seed timings come from the successful PR476 and main42019952179 profiles; unknown tasks/classes receive a deterministic fallback, never get dropped.
 

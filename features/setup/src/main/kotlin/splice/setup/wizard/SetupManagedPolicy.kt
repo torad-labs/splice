@@ -5,6 +5,7 @@ package splice.setup.wizard
 import splice.client.ManagedSettings
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.desktop.setup.DesktopCodeLaunch
 import splice.desktop.setup.DesktopPrograms
 import splice.setup.capability.AFTER_CHANGE
 import splice.setup.capability.WrapperSettings
@@ -34,6 +35,10 @@ internal class SetupManagedPolicy(
     private val managed: ManagedSettings = ManagedSettings(),
     private val installer: ManagedSettingsInstaller = ManagedSettingsInstaller(env, SudoRunner(out), managed = managed),
 ) {
+    private val selection get() = DesktopCodeLaunch(env, TopologyStatePaths(env).current().stateDir, managed)
+
+    fun native(): Boolean = selection.native()
+
     /** True when managed settings already hold both `processWrapper` for [launch] and merge policy. */
     public fun isCurrent(
         launch: Path = DesktopPrograms(TopologyStatePaths(env).current().stateDir).launch,
@@ -48,6 +53,7 @@ internal class SetupManagedPolicy(
         knownSettings: WrapperSettings? = null,
         replaceForeign: Boolean = false,
     ): ManagedPolicyOutcome {
+        if (skipWrapper()) return ManagedPolicyOutcome.SKIPPED
         val current = knownSettings ?: WrapperSettings(managed.reading(env), launch)
         if (current.right) return ManagedPolicyOutcome.ALREADY_SET
         return installNow(launch, allowSudo = allowSudo, replaceForeign = replaceForeign)
@@ -61,6 +67,7 @@ internal class SetupManagedPolicy(
     ): ManagedPolicyOutcome {
         val current = knownSettings ?: WrapperSettings(managed.reading(env), launch)
         if (current.right) return ManagedPolicyOutcome.ALREADY_SET
+        if (skipWrapper()) return ManagedPolicyOutcome.SKIPPED
         if (!gapSummary.isNullOrBlank()) out.line(gapSummary)
         val choice = recovery.choose(
             "Claude Desktop needs managed settings (${current.file}) for processWrapper and merge policy:",
@@ -76,6 +83,20 @@ internal class SetupManagedPolicy(
             1 -> showManual(launch)
             else -> skip()
         }
+    }
+
+    private fun skipWrapper(): Boolean {
+        val choice = selection
+        val reason = when {
+            choice.native() ->
+                "Using native Claude Code through the gateway. Set [desktop] code_launcher = " +
+                    "\"managed\" for seatd and live harness switching."
+            choice.requiresNative ->
+                "Desktop kept the managed launcher because machine policy takes precedence."
+            else -> return false
+        }
+        out.line(reason)
+        return true
     }
 
     private fun installNow(

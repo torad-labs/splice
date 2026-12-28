@@ -28,9 +28,11 @@ import splice.core.auth.INVALID_GRANT_REASON
 import splice.core.auth.RefreshAttempt
 import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
+import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
+import splice.core.util.LoopbackOverride
 import splice.core.util.WallClock
 import splice.core.wire.HttpStatus
 import splice.oauth.AuthHttpClientFactory
@@ -55,6 +57,7 @@ public class ClaudeOAuthRefresh(
     private val log: LogSink,
     private val clock: WallClock = WallClock(System::currentTimeMillis),
     private val client: AuthClient = AuthClient(AuthHttpClientFactory()::create),
+    private val env: EnvReader = EnvReader(System::getenv),
 ) {
     private val json = SpliceJson.ignoreUnknown
 
@@ -71,7 +74,7 @@ public class ClaudeOAuthRefresh(
     }
 
     private suspend fun post(refreshToken: String): RefreshAttempt<ClaudeRefreshedTokens> = client.open().use { http ->
-        val response = http.post(CLAUDE_TOKEN_URL) {
+        val response = http.post(LoopbackOverride.url(env, "CLAUDE_OAUTH_TOKEN_URL", CLAUDE_TOKEN_URL)) {
             contentType(ContentType.Application.Json)
             header("Accept", "application/json")
             setBody(body(refreshToken).toString())

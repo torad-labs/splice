@@ -1,5 +1,27 @@
 # Changelog
 
+## splice v0.9.0: Gemini continuity and Desktop switching - 2026-12-27
+
+### Changed
+- Switching a gateway chat to Gemini now starts from the latest compaction summary and carries subsequent messages and tool results forward. Splice excludes older turns from the handoff. When tool records would overflow the prompt, Gemini can read them by number while the conversation stays inline.
+- Desktop can switch between Claude Code and Gemini in a managed Code tab. The updated seatd launcher keeps one conversation owner, handles steering during background work and prevents duplicate replies.
+- Gemini Chat can resume across a Splice restart. The gateway keeps long messages available in the same conversation, resumes interrupted replies and waits out temporary provider limits.
+- Desktop can display inline widgets from connected tools. Quit and reopen Desktop to load the new integration.
+- The installer checks the bundled seatd launcher. Doctor identifies older independent copies. If the optional download is unavailable, an unattended install can finish and retry seatd later.
+- **`desktoppeers.jar` now carries the Linux Cowork command,** the program that puts signed Torad Code replies into
+  Claude Desktop chats. One file installs and updates both. Splice doesn't run it and gives chats no way to reach it.
+
+### Fixed
+- **What a person sends to a Cowork chat from Torad Code no longer waits for an idle computer.** It goes in while they
+  use it, in a pause between two keys, and keeps a draft of theirs. On GNOME Wayland the new Keyboard lender extension
+  lets it go in while another window is in use. `--now` works for answers and Stop too, and an answer pressed while
+  a turn runs is confirmed.
+- **`splice desktop on` works with an Antigravity-only account.** It refused with "no provider is in the door"
+  while `splice desktop` listed the Gemini models. It now takes a Gemini model as Desktop's starting model too.
+- **A managed Desktop file that only turns features on no longer blocks `splice desktop on`,** such as one holding
+  `claudeCodeProcessWrapperEnabled` alone. A file that names a provider, sets any other key that makes Claude
+  Desktop ignore local configurations, or can't be used is still refused, and the refusal says which.
+
 ## splice v0.8.1: peer messaging for Desktop Projects - 2026-12-26
 
 - **Desktop chats and Projects now get your MCP servers.** After upgrading Splice, quit and reopen Desktop.

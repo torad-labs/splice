@@ -8,9 +8,7 @@
 // A FAILED READ REPLACES THE SNAPSHOT WITH "not read", never keeps an older answer: a number that was true last week and
 // is shown beside today's date is a guess wearing a measurement's clothes.
 //
-// TAPS CANNOT OVERLAP OR REPEAT QUICKLY. One read at a time ([UpgradeCheckOutcome.Busy]), and a new one no sooner than
-// [MIN_GAP_MS] after the last began ([UpgradeCheckOutcome.TooSoon]), so a held-down button is not a request flood
-// aimed at a remote host.
+// Concurrent callers share a read. A recent answer is reused only for the requested release channel.
 package splice.lifecycle.upgrade
 
 import splice.core.terminal.TerminalOutput
@@ -20,9 +18,9 @@ import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlin.io.path.deleteRecursively
 
 /** Shortest time between the starts of two reads. */
@@ -46,10 +44,6 @@ public data class UpgradeSnapshot(
 
 public sealed class UpgradeCheckOutcome {
     public class Done(public val snapshot: UpgradeSnapshot) : UpgradeCheckOutcome()
-
-    public data object Busy : UpgradeCheckOutcome()
-
-    public class TooSoon(public val retryAfterSeconds: Long) : UpgradeCheckOutcome()
 }
 
 /** [settings] names the channel at each read: on beta the newest release comes from the releases list the daemon's
@@ -69,29 +63,25 @@ public class UpgradeChecks(
 ) {
 
     private val last = AtomicReference(UpgradeSnapshot(UpgradeReadState.NEVER, null, null, null))
-    private val running = AtomicBoolean(false)
-    private val lastStartedAt = AtomicReference<Long?>(null)
+    private val reading = ReentrantLock()
+    private data class Recent(val completed: Long, val snapshot: UpgradeSnapshot)
+    private val byChannel = mutableMapOf<Boolean, Recent>()
 
     /** What the last tap found; never fetches. */
     public fun snapshot(): UpgradeSnapshot = last.get()
 
-    /** One read, blocking; the caller keeps it off its request threads. */
-    public fun check(): UpgradeCheckOutcome {
-        if (!running.compareAndSet(false, true)) return UpgradeCheckOutcome.Busy
-        try {
-            val now = clock()
-            val wait = lastStartedAt.get()?.let { it + MIN_GAP_MS - now } ?: 0L
-            if (wait > 0) return UpgradeCheckOutcome.TooSoon(TimeUnit.MILLISECONDS.toSeconds(wait - 1) + 1)
-            lastStartedAt.set(now)
-            return UpgradeCheckOutcome.Done(read(now).also { last.set(it) })
-        } finally {
-            running.set(false)
-        }
+    /** Wait behind the fetch, including a slow one. Only the thread that fills the cache fetches. */
+    public fun check(): UpgradeCheckOutcome = reading.withLock {
+        val beta = settings.read()?.beta == true
+        val now = clock()
+        val recent = byChannel[beta]?.takeIf { now - it.completed in 0L until MIN_GAP_MS }
+        val result = recent?.snapshot ?: read(now, beta).also { byChannel[beta] = Recent(clock(), it) }
+        last.set(result)
+        UpgradeCheckOutcome.Done(result)
     }
 
-    private fun read(startedAt: Long): UpgradeSnapshot {
+    private fun read(startedAt: Long, beta: Boolean): UpgradeSnapshot {
         val staging = Files.createTempDirectory(CHECK_STAGING_PREFIX)
-        val beta = settings.read()?.beta == true
         val answer = Cancellables.runCatchingCancellable {
             if (beta) {
                 channel.newest(beta = true)

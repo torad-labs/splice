@@ -6,7 +6,7 @@
 // holds one `<id>.json` per configuration and `_meta.json`, which lists them (`entries`, each `{id, name}`) and names
 // the one Desktop applies (`appliedId`). Desktop reads it at launch and opens in 3P mode when the applied
 // configuration names a provider. A managed configuration ([DESKTOP_MANAGED_FILE] on Linux, MDM plists under
-// `/Library/Managed Preferences/` on macOS) decides the provider over any local one. splice writes one configuration
+// `/Library/Managed Preferences/` on macOS) can leave the local one unread ([DesktopManagedFile]). splice writes one configuration
 // of its own there, at the person's command, pointing Desktop at its door as a gateway; the credential is a helper
 // Desktop runs, so no key is ever in the library.
 package splice.client.desktop
@@ -42,8 +42,8 @@ public class DesktopAppConfig(
 
     /** The platform managed configuration files Desktop reads over any local configuration: on Linux,
      *  [DESKTOP_MANAGED_FILE]; on macOS, the machine- and user-scope MDM preference plists under
-     *  `/Library/Managed Preferences/` (`com.anthropic.claudefordesktop.plist`). Checking file existence without
-     *  opening or parsing macOS MDM plists is intentionally conservative per `docs/specs/desktop-full.md`. */
+     *  `/Library/Managed Preferences/` (`com.anthropic.claudefordesktop.plist`). [DesktopManagedFile] says what
+     *  each one that exists means for the local configuration. */
     public val managedFiles: List<Path>
         get() = System.getProperty(DESKTOP_MANAGED_PROPERTY)
             ?.takeIf(String::isNotBlank)
@@ -163,8 +163,7 @@ public class DesktopAppConfig(
 
 /** Where Claude Desktop's managed configuration lives on Linux: root's file, read by Desktop over any local
  *  configuration. On macOS Desktop reads MDM plists under `/Library/Managed Preferences/` instead (see
- *  [DesktopAppConfig.managedFiles]). Nothing in the environment moves it. splice only asks whether it exists, and
- *  never opens it. */
+ *  [DesktopAppConfig.managedFiles]). Nothing in the environment moves it. splice reads it and never writes it. */
 internal const val DESKTOP_MANAGED_FILE: String = "/etc/claude-desktop/managed-settings.json"
 private const val DESKTOP_MANAGED_PROPERTY: String = "splice.desktopManagedFile"
 

@@ -10,10 +10,10 @@ import splice.daemonclient.command.JSON_SWITCH
 import splice.daemonclient.command.VerbArgsParser
 
 internal class ServerBackupVerbs(private val ask: ControlAsk) {
-    /** `backup --now [--json]` */
+    /** `backup [--now] [--json]` */
     fun now(args: List<String>): Int? {
         val parsed = VerbArgsParser(emptySet(), setOf(BACKUP_NOW_FLAG, JSON_SWITCH)).parse(args)
-            ?.takeIf { it.words.isEmpty() && BACKUP_NOW_FLAG in it.switches } ?: return null
+            ?.takeIf { it.words.isEmpty() } ?: return null
         return ask.managed(ControlRequest("POST", BACKUP_API_PATH), JSON_SWITCH in parsed.switches) { render(it) }
     }
 

@@ -15,6 +15,7 @@
 // resume it by hand.
 package splice.sessions.command.relaunch
 
+import kotlinx.serialization.json.JsonObject
 import splice.client.mcp.McpKeyHolders
 import splice.core.config.UserHome
 import splice.core.json.SpliceJson
@@ -27,6 +28,7 @@ import splice.daemonclient.ControlReply
 import splice.daemonclient.LocalDaemon
 import splice.daemonclient.MgmtKeyRead
 import splice.daemonclient.PostReading
+import splice.sessions.http.moves.MoveIdentity
 import splice.sessions.list.LocalSessions
 import splice.sessions.registry.ProcessEnvironment
 import splice.sessions.registry.SessionAvailability
@@ -37,6 +39,9 @@ import splice.topology.TopologyStatePaths
 import java.net.URLEncoder
 
 private const val VERB = "splice sessions relaunch"
+
+// why: recheck the original clients on the same cadence as the session board, without holding any pane.
+private const val IDLE_POLL_MS = 5_000L
 
 // why: the daemon answers once the client has exited and come back on its command, or has gone back where it was when
 // it did not, two arrival waits of 45 s at most; past this it is not answering
@@ -59,8 +64,11 @@ internal class SessionsRelaunchCommand(
         generateSequence(ProcessHandle.current()) { it.parent().orElse(null) }.map { it.pid() }.toSet()
     },
 ) {
+    private val identity = MoveIdentity()
     private val json = SpliceJson.ignoreUnknown
     private val daemon = LocalDaemon(env, err)
+
+    private val waitingFor = mutableMapOf<String, String>()
 
     /** The pids of this process and every process above it. */
     fun interface Ancestors {
@@ -68,9 +76,9 @@ internal class SessionsRelaunchCommand(
     }
 
     /** How one ask ended: relaunched, left where it is, or a daemon that is asked nothing more. */
-    private enum class Asked { RELAUNCHED, LEFT, STOP }
+    private enum class Asked { RELAUNCHED, LEFT, STOP, DEFER }
 
-    public fun run(): Int {
+    public fun run(whenIdle: Boolean = false): Int {
         val listing = sessions.list()
         val unlisted = listing.error
         if (unlisted != null) {
@@ -79,12 +87,12 @@ internal class SessionsRelaunchCommand(
             return 1
         }
         val onHeads = listing.sessions.filter(::launchedBySplice)
-        return if (onHeads.isEmpty()) nothingToDo() else relaunchHolders(onHeads)
+        return if (onHeads.isEmpty()) nothingToDo() else relaunchHolders(onHeads, whenIdle)
     }
 
     /** Each session in [onHeads] that holds a key the rotation strands is relaunched, but the one this command runs in.
      *  A token is splice's only when it is one of its keys, so the management key is read before any token is. */
-    private fun relaunchHolders(onHeads: List<SessionRecord>): Int {
+    private fun relaunchHolders(onHeads: List<SessionRecord>, whenIdle: Boolean): Int {
         val key = managementKey() ?: return 1
         val state = TopologyStatePaths(env).current()
         val keys = SessionKeys(environment, key, RetiredKeys(state), McpKeyHolders(state.stateDir), UserHome.dir(env))
@@ -102,7 +110,7 @@ internal class SessionsRelaunchCommand(
         val own = ancestors.pids()
         val (mine, others) = planted.partition { pidOf(it) in own }
         mine.forEach(::ownSession)
-        val relaunched = relaunchAll(key, others)
+        val relaunched = relaunchAll(key, others, whenIdle)
         return summary(relaunched, left = planted.size - relaunched)
     }
 
@@ -118,7 +126,7 @@ internal class SessionsRelaunchCommand(
         val rest = if (left == 0) {
             "no running session holds one of splice's keys any more"
         } else {
-            "left $left where they are. Run it again once they can be relaunched"
+            "left $left unresolved. Use `$VERB --when-idle` to wait for active clients without stopping them"
         }
         out.line("$VERB: relaunched $relaunched; $rest.")
         return if (left == 0) 0 else 1
@@ -140,15 +148,23 @@ internal class SessionsRelaunchCommand(
     }
 
     /** Each relaunch asked in turn, and the count the daemon relaunched. */
-    private fun relaunchAll(key: String, records: List<SessionRecord>): Int {
+    private fun relaunchAll(key: String, records: List<SessionRecord>, whenIdle: Boolean): Int {
         val port = daemon.controlPort()
+        val waiting = records.toMutableList()
         var relaunched = 0
-        for (record in records) {
-            when (ask(port, key, record)) {
-                Asked.RELAUNCHED -> relaunched++
-                Asked.LEFT -> Unit
-                Asked.STOP -> break
+        while (waiting.isNotEmpty()) {
+            val each = waiting.iterator()
+            while (each.hasNext()) {
+                val record = each.next()
+                when (ask(port, key, record, whenIdle)) {
+                    Asked.RELAUNCHED -> relaunched++
+                    Asked.LEFT -> Unit
+                    Asked.STOP -> return relaunched
+                    Asked.DEFER -> continue
+                }
+                each.remove()
             }
+            if (waiting.isNotEmpty()) Thread.sleep(IDLE_POLL_MS)
         }
         return relaunched
     }
@@ -160,19 +176,46 @@ internal class SessionsRelaunchCommand(
     }
 
     /** The key goes only into the request's Authorization header. */
-    private fun ask(port: Int, key: String, record: SessionRecord): Asked {
+    private fun ask(port: Int, key: String, record: SessionRecord, whenIdle: Boolean): Asked {
         val id = URLEncoder.encode(checkNotNull(record.sessionId), Charsets.UTF_8).replace("+", "%20")
-        val url = "http://127.0.0.1:$port/api/sessions/$id/relaunch"
+        val owner = URLEncoder.encode(checkNotNull(identity.owner(record.process)), Charsets.UTF_8)
+        val url = "http://127.0.0.1:$port/api/sessions/$id/relaunch?owner=$owner"
         return when (val reading = ControlPlaneClient.post(url, key, "{}", RELAUNCH_MS)) {
-            is PostReading.Answered -> answered(record, reading.reply)
+            is PostReading.Answered -> answered(record, reading.reply, whenIdle)
             PostReading.NotConnected -> stop("the daemon didn't answer on port $port")
-            PostReading.CutAfterSending -> left(record, "the connection dropped before the daemon answered")
+            PostReading.CutAfterSending -> uncertain(record)
         }
     }
 
-    private fun answered(record: SessionRecord, reply: ControlReply): Asked {
-        val error = JsonScalars.str(JsonScalars.objectOrNull(json, reply.body), "error")
+    private fun waiting(record: SessionRecord, why: String): Asked {
+        if (waitingFor.put(checkNotNull(record.sessionId), why) != why) {
+            out.line("  waiting for ${shown(record)}: ${local.shown(why)}. Ctrl-C cancels the wait.")
+        }
+        return Asked.DEFER
+    }
+
+    private fun uncertain(record: SessionRecord): Asked {
+        val listing = sessions.list()
+        val running = listing.sessions.filter { it.sessionId == record.sessionId && launchedBySplice(it) }
+        val result = when {
+            listing.error != null -> "the registry could not be read"
+            running.any { it.process.sameAs(record.process) } -> "the original client is still listed"
+            running.isNotEmpty() -> "a different client is now listed"
+            else -> "the session is not yet listed"
+        }
+        out.line("  ${shown(record)} lost its reply. Relaunch unconfirmed, $result. Check `splice sessions`.")
+        return Asked.LEFT
+    }
+
+    private fun canWait(record: SessionRecord, body: JsonObject?, whenIdle: Boolean): Boolean =
+        whenIdle && JsonScalars.str(body, "when_idle") == "true" &&
+            JsonScalars.str(body, "owner") == identity.owner(record.process)
+
+    private fun answered(record: SessionRecord, reply: ControlReply, whenIdle: Boolean): Asked {
+        val body = JsonScalars.objectOrNull(json, reply.body)
+        val error = JsonScalars.str(body, "error")
         return when {
+            canWait(record, body, whenIdle) -> waiting(record, error.orEmpty())
             reply.status == HttpStatus.OK -> Asked.RELAUNCHED.also { out.line("  relaunched ${shown(record)}") }
             reply.status == HttpStatus.UNAUTHORIZED -> stop(MGMT_KEY_REFUSED)
             // a daemon without the route answers 404 with no error of its own
@@ -186,8 +229,8 @@ internal class SessionsRelaunchCommand(
     private fun left(record: SessionRecord, why: String): Asked {
         val id = local.shown(checkNotNull(record.sessionId))
         out.line(
-            "  left ${shown(record)} where it is: ${local.shown(why)}. Run this again once it can be relaunched, " +
-                "or exit it and ${local.resumed(record.route, id)}",
+            "  left ${shown(record)} unresolved: ${local.shown(why)}. " +
+                "To resume after exit, ${local.resumed(record.route, id)}",
         )
         return Asked.LEFT
     }

@@ -36,6 +36,8 @@ internal class TransientRetryAfterThroughHeadsTest : HoldRouteFixtures() {
 
                 repeat(5) { n ->
                     val due = (2 * (n + 1)).minutes
+                    // Parked first: a probe that parks after the clock has passed it waits for a tick that never comes.
+                    awaitParkedFor(due)
                     runClock(10.seconds, atMost = due, pacing = false) { false }
                     eventually { provider.requests.size >= n + 3 }
                     assertEquals(due, provider.requests[n + 2].at)

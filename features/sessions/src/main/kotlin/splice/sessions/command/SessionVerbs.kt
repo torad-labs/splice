@@ -41,5 +41,5 @@ public class SessionVerbs(
     ).run(args)
 
     /** `splice sessions relaunch`. */
-    public fun relaunch(): Int = SessionsRelaunchCommand(env, out, err).run()
+    public fun relaunch(whenIdle: Boolean = false): Int = SessionsRelaunchCommand(env, out, err).run(whenIdle)
 }

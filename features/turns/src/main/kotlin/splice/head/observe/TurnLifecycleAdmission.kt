@@ -7,6 +7,7 @@ import io.ktor.util.AttributeKey
 import splice.core.client.LAUNCH_OWNER_HEADER
 import splice.core.client.LocalLaunchHeaders
 import splice.core.turn.TERMINAL_DOOR
+import splice.core.turn.TurnLifecycleDecision
 import splice.core.turn.TurnLifecycleIdentity
 import splice.core.turn.TurnLifecycleKind
 import splice.core.turn.TurnLifecycleObserver
@@ -24,23 +25,24 @@ internal class TurnLifecycleAdmission {
         if (session != null) call.attributes.put(lifecycleBodySession, session)
     }
 
-    fun begin(
+    fun admit(
         call: ApplicationCall,
         source: TurnLifecycleSource,
         head: String,
         model: String?,
         sessionId: String?,
-    ): TurnLifecycleObserver? {
-        val gateway = GatewayTurns.of(call) ?: return null
+    ): TurnLifecycleDecision {
+        val gateway = GatewayTurns.of(call) ?: return TurnLifecycleDecision.NotApplicable
         val body = call.attributes.getOrNull(lifecycleBodySession)
         val eligible = gateway.door == TERMINAL_DOOR && gateway.listener.servedTurn == null &&
             local(call) && body != null && sessionId == body
-        if (!eligible) return null
+        if (!eligible) return TurnLifecycleDecision.NotApplicable
+        val prefixes = source.observedHeaderPrefixes()
         val raw = call.request.headers
-        val headers = raw.entries().filter { LocalLaunchHeaders.lifecycleHeader(it.key) }
+        val headers = raw.entries().filter { LocalLaunchHeaders.observedHeader(it.key, prefixes) }
             .associate { it.key to it.value }
         val owner = raw.getAll(LAUNCH_OWNER_HEADER)?.singleOrNull()
-        return source.begin(
+        return source.admit(
             TurnLifecycleStart(
                 identity = TurnLifecycleIdentity(
                     sessionId = sessionId,
@@ -53,6 +55,17 @@ internal class TurnLifecycleAdmission {
                 headers = headers,
             ),
         )
+    }
+
+    fun begin(
+        call: ApplicationCall,
+        source: TurnLifecycleSource,
+        head: String,
+        model: String?,
+        sessionId: String?,
+    ): TurnLifecycleObserver? {
+        val decision = admit(call, source, head, model, sessionId)
+        return (decision as? TurnLifecycleDecision.Admitted)?.observer
     }
 
     private fun local(call: ApplicationCall): Boolean {

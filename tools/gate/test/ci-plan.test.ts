@@ -52,9 +52,11 @@ test("only selected tasks incur cases, with both host inventories and separate r
   expect(mac.find(c => c.id === "macos.native")?.isolation).toBe("macos-disposable");
   expect(mac.find(c => c.id === "macos.linked-java")?.isolation).toBe("portable");
   expect(mac.some(c => c.isolation === "linux-systemd")).toBe(false);
-  for (const id of ["H4a", "H4b.reject", "H4b.auto", "H4b.manual", "H4b.auto.nonsocket", "H6a", "H6a.recut", "hub"]) {
+  for (const id of ["H4a", "H4a.gemini", "H4b.reject", "H4b.auto", "H4b.manual", "H4b.auto.nonsocket", "H6a", "H6a.recut", "hub"]) {
     expect(linux.find(c => c.id === id)?.isolation).toBe("linux-systemd");
   }
+  const e2eFull = readLadder(layout().repoRoot).find(l => l.task === "e2eFullMatrix");
+  expect(e2eFull?.inputs).toContain("integrations/providers/antigravity/src/main/**");
   for (const profile of readRegistryKinds(layout().repoRoot)) {
     for (const action of ["A1", "A7"]) expect(linux.map(c => c.id)).toContain(action + "." + profile);
   }
@@ -141,7 +143,7 @@ test('generated task graphs retain every terminal action and use acyclic prerequ
  }
 });
 
-test("PR shards cover the same cases and ladder files exactly once, except the split systemd, convention and install files", () => {
+test("split journeys cover the same cases and ladder files exactly once, except the split systemd, convention and install files", () => {
   const legs = ["envE2eMatrix", "e2eFullMatrix", "accountJourneys", "modClientJourney"];
   const plan = partitionGraph(legs.map(leg => t(":" + leg, [], "ladder")), [], 1);
   const allCases = () => plan.workers.flatMap(w => w.cases ?? []).map(c => JSON.stringify(c)).sort();
@@ -157,6 +159,9 @@ test("PR shards cover the same cases and ladder files exactly once, except the s
   const { include } = macMatrix(["portable", "packaged"], plan.workers);
   expect(include.filter(row => row.convention)).toHaveLength(0);
   expect(include.filter(row => row.lane !== "portable").map(row => row.worker).sort())
+    .toEqual(["macos-fresh", "macos-host", "macos-install", "macos-matrix"]);
+  // Main has one Mac lane: it takes the host journeys, and the others get a worker each.
+  expect(macMatrix(["all"], plan.workers).include.map(row => row.worker).sort())
     .toEqual(["macos-fresh", "macos-host", "macos-install", "macos-matrix"]);
   for (const mac of [false, true]) {
     for (const leg of readLadder(layout().repoRoot).filter(l => ["envE2eMatrix", "e2eFullMatrix"].includes(l.task))) {

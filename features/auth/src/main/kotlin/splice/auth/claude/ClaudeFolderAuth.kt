@@ -18,6 +18,7 @@
 // the folder already holds a newer token than the one the refused request sent.
 package splice.auth.claude
 
+import kotlinx.coroutines.CoroutineScope
 import splice.accounts.claude.CLAUDE_ACCOUNT_AUTH_KIND
 import splice.core.auth.ACCOUNT_REF_FIELD
 import splice.core.auth.AccountRef
@@ -47,6 +48,9 @@ import java.nio.file.Path
 // those come from a JWT exp claim and from xAI's expiry, and changing one must never move the others.
 private const val CLAUDE_REFRESH_WINDOW_MS = 300_000L
 
+// why: below this much life a turn could outlast the token on its way out, so the lookup waits for the rotation.
+private const val CLAUDE_STALE_FLOOR_MS = 30_000L
+
 /** One rotation's answer from Anthropic's token endpoint. */
 public data class ClaudeRefreshedTokens(
     public val accessToken: String,
@@ -71,10 +75,11 @@ public class ClaudeFolderAuth(
     private val log: LogSink = LogSink { },
     private val profiles: ClaudeCredentialProfiles? = null,
     private val identities: ClaudeIdentityRefresh? = null,
+    background: CoroutineScope? = null,
 ) : RefreshableAuthProvider, AccountCredentialIdentitySource {
-    // No background scope: inside the window a lookup waits for the rotation, and a token still alive is served
-    // whatever it said.
-    private val windows = RenewalWindows(CLAUDE_REFRESH_WINDOW_MS, CLAUDE_REFRESH_WINDOW_MS)
+    // Inside the window the token is served while [background] rotates it, so a token endpoint that hangs holds no
+    // chat; only in its last seconds does a lookup wait.
+    private val windows = RenewalWindows(CLAUDE_REFRESH_WINDOW_MS, CLAUDE_STALE_FLOOR_MS)
     private val renewal: TokenRenewal = TokenRenewal(
         folder.resolve(CREDENTIALS_JSON),
         // The folder is the account's label, so every line about this login says which one. On Dec 17, 2026 three
@@ -82,7 +87,7 @@ public class ClaudeFolderAuth(
         "$CLAUDE_ACCOUNT_AUTH_KIND ${folder.fileName ?: folder}",
         clock,
         log,
-        null,
+        background,
         RenewalStage { prior -> renew(prior) },
     )
     private val document = ClaudeFolderDocument(folder, renewal, log)

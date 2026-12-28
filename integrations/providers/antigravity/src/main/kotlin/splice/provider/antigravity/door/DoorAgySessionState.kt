@@ -26,7 +26,7 @@ private class PendingTeardown(
     private val connection: AcpConnection?,
     private val scratch: AgyScratch?,
 ) {
-    fun run(bridge: DoorToolBridge?, log: LogSink) {
+    fun run(bridge: DoorToolBridge?, log: LogSink): Boolean {
         if (bridge != null) {
             HandledFailures.recordResult(
                 Cancellables.runCatchingBestEffort { bridge.close() },
@@ -34,14 +34,14 @@ private class PendingTeardown(
                 log,
             )
         }
-        if (connection != null) {
-            HandledFailures.recordResult(
-                Cancellables.runCatchingBestEffort { connection.close() },
-                "antigravity.door_session.close_connection",
-                log,
-            )
+        val ended = connection?.let { owner ->
+            Cancellables.runCatchingBestEffort { owner.closeAndAwaitExit() }.also {
+                HandledFailures.recordResult(it, "antigravity.door_session.close_connection", log)
+            }
         }
-        scratch?.remove(log)
+        if (ended == null || ended.getOrNull() == true) scratch?.remove(log)
+        if (ended?.getOrNull() == false) log("[antigravity] child exit unconfirmed, skipping native resume\n")
+        return ended?.getOrNull() == true
     }
 }
 
@@ -74,6 +74,19 @@ internal class DoorAgySessionState(
         SessionSnapshot(closed, dead, session, mcpApplied, activePrompt, heard)
     }
 
+    fun retryOpen(): Boolean {
+        val teardown = synchronized(lock) { takeTeardownLocked(removeScratch = true) }
+        return teardown.run(bridge = null, log = log)
+    }
+
+    /** A timeout from an older mailbox must never retire a newer prompt. */
+    fun abandoned(mailbox: PromptMailbox): Boolean = synchronized(lock) {
+        if (activePrompt?.mailbox !== mailbox) return@synchronized false
+        activePrompt = null
+        unusable = true
+        true
+    }
+
     fun markDead() {
         synchronized(lock) { unusable = true }
     }
@@ -92,13 +105,13 @@ internal class DoorAgySessionState(
         teardown?.run(bridge, log)
     }
 
-    fun close() {
+    fun close(): Boolean {
         val teardown = synchronized(lock) {
             closed = true
             unusable = true
             takeTeardownLocked(removeScratch = !turnRunning)
         }
-        teardown.run(bridge, log)
+        return teardown.run(bridge, log)
     }
 
     fun publishScratch(made: AgyScratch): Boolean {
@@ -123,19 +136,24 @@ internal class DoorAgySessionState(
                 true
             }
         }
-        if (!accepted) PendingTeardown(created, null).run(bridge = null, log = log)
+        if (!accepted) {
+            val dir = synchronized(lock) { scratch.also { scratch = null } }
+            PendingTeardown(created, dir).run(bridge = null, log = log)
+        }
         return accepted
     }
 
-    fun publishSession(opened: AgySession, applied: Boolean): Boolean = synchronized(lock) {
-        if (closed) {
-            false
-        } else {
-            session = opened
-            mcpApplied = applied
-            true
+    fun publishSession(opened: AgySession, applied: Boolean, resumed: List<String> = emptyList()): Boolean =
+        synchronized(lock) {
+            if (closed) {
+                false
+            } else {
+                heard = resumed
+                session = opened
+                mcpApplied = applied
+                true
+            }
         }
-    }
 
     fun publishPrompt(prompt: ActivePrompt): Boolean = synchronized(lock) {
         if (closed) {
@@ -152,6 +170,16 @@ internal class DoorAgySessionState(
             if (markDead) unusable = true
         }
         if (mailbox != null) bridge.endPrompt(mailbox, reason)
+    }
+
+    /** Acknowledged cancellation retains only the prefix the next request can prove it shares. */
+    fun cancelled(ask: DoorAgyAsk, answer: String, prefix: List<String>? = null) {
+        synchronized(lock) {
+            activePrompt = null
+            val said = ask.transcript.said
+            val partial = said + digests.answer(answer)
+            heard = if (prefix == said || answer.isEmpty()) said else partial
+        }
     }
 
     /** Records how the turn [ask] on [prompt] came out, having said [answer]. */
@@ -180,9 +208,16 @@ internal class DoorAgySessionState(
             return DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
         }
         synchronized(lock) {
-            if (activePrompt === prompt) activePrompt = null
+            if (activePrompt?.mailbox === prompt.mailbox) activePrompt = null
             if (!closed) heard = ask.transcript.said + digests.answer(answer)
         }
+        // The direct Desktop response bypasses normal provider perf rows. Log only observed counts.
+        val input = outcome.inputTokens.takeIf { outcome.measuredInput }
+        val output = outcome.outputTokens.takeIf { outcome.measuredOutput }
+        log(
+            "[antigravity] door usage input=$input output=$output " +
+                "read=${outcome.cachedReadTokens} write=${outcome.cachedWriteTokens}\n",
+        )
         bridge.endPrompt(prompt.mailbox, "prompt completed")
         return outcome
     }
@@ -192,7 +227,7 @@ internal class DoorAgySessionState(
         mcpApplied = false
         session = null
         val conn = connection.also { connection = null }
-        val dir = if (removeScratch) scratch.also { scratch = null } else null
+        val dir = if (removeScratch || conn != null) scratch.also { scratch = null } else null
         return PendingTeardown(conn, dir)
     }
 }

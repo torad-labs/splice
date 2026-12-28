@@ -79,7 +79,7 @@ internal class UpgradePreflightTest : UpgradeRig() {
     }
 
     @Test
-    fun `a second upgrade while one holds the install lock is refused before it fetches anything`(
+    fun `a nested upgrade on the same JVM cannot wait on its own independent file lock`(
         @TempDir home: Path,
     ) {
         flatInstall(home)
@@ -88,7 +88,7 @@ internal class UpgradePreflightTest : UpgradeRig() {
             channel.lock().use {
                 val (ok, out) = captured { command(home, release(home)).upgrade(emptyList()) }
                 assertFalse(ok)
-                assertTrue(out.contains("another splice upgrade is running"), out)
+                assertTrue(out.contains("already owns the release lock"), out)
                 assertEquals(0, stagingDirs(home), "refused before fetching")
                 assertEquals("old-jar", read(home, "splice.jar"))
             }

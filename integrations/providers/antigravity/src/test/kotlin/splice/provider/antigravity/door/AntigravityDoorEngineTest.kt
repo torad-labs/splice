@@ -1,6 +1,8 @@
 package splice.provider.antigravity.door
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -54,7 +56,7 @@ class AntigravityDoorEngineTest {
     }
 
     @Test
-    fun `streams thinking and text and reuses session across multi-turn chat`() = runBlocking {
+    fun `streams thinking and text and reuses the same session across replies and an interruption`() = runBlocking {
         val script = writeFakeAgy(multiTurnAgyScript())
         AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
             val sink1 = RecordingSink()
@@ -69,7 +71,91 @@ class AntigravityDoorEngineTest {
             assertEquals(DoorAgyTurnResult.Completed(false, false, 10, 5), res2)
             assertEquals(listOf("thinking-2"), sink2.thinking)
             assertEquals(listOf("reply-2"), sink2.text)
+
+            val started = CompletableDeferred<Unit>()
+            val first = RecordingSink(started)
+            val history = turns + listOf("assistant" to "reply-2", "user" to "hold-until-interrupted")
+            val active = async { engine.serve(chatRequest(history), "gem-4-neon", first) }
+            started.await()
+            val next = RecordingSink()
+            val result = engine.serve(chatRequest(history + ("user" to "change course")), "gem-4-neon", next)
+            val stopped = active.await()
+            assertTrue(stopped is DoorAgyTurnResult.Completed && stopped.interrupted)
+            assertTrue(first.text.last().contains("Stopped"))
+            assertTrue(result is DoorAgyTurnResult.Completed, result.toString())
+            assertEquals(listOf("reply-4"), next.text)
         }
+    }
+
+    @Test
+    fun `a warm prompt fits even when replaying that conversation would overflow`() = runBlocking {
+        val script = writeFakeAgy(multiTurnAgyScript())
+        AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
+            val first = "界".repeat(63_650)
+            val history = listOf("user" to first)
+            val opened = engine.serve(chatRequest(history), "gem-4-neon", RecordingSink())
+            assertTrue(opened is DoorAgyTurnResult.Completed, opened.toString())
+            val next = chatRequest(history + listOf("assistant" to "reply-1", "user" to "keep this tail"))
+            val warm = RecordingSink()
+            engine.serve(next, "gem-4-neon", warm)
+            assertEquals(listOf("reply-2"), warm.text)
+            val split = RecordingSink()
+            val cold = engine.serve(next, "gem-4-neon", split, sessionHint = "different-chat")
+            assertTrue(cold is DoorAgyTurnResult.Completed, cold.toString())
+            assertEquals(listOf("reply-2"), split.text, "only the reply to the last part is visible")
+        }
+    }
+
+    @Test
+    fun `dispatch distinguishes compactions that can shrink history from oversized single messages`() {
+        val budget = splice.provider.antigravity.AgyPromptBudget()
+        val hugeSingle = DoorAgyRequestParser.parse(
+            chatRequest(
+                listOf(
+                    "user" to "hi",
+                    "assistant" to "ok",
+                    "user" to "界".repeat((budget.limitBytes / 3).toInt() + 10),
+                ),
+            ),
+            "gem-4-neon",
+        )
+        val singleOverflow = requireNotNull(DoorPromptSize().overflow(hugeSingle, fresh = false))
+        assertTrue(singleOverflow.singleMessage, "single message exceeding budget must set singleMessage=true")
+
+        val longHistory = DoorAgyRequestParser.parse(
+            chatRequest(
+                listOf(
+                    "user" to "界".repeat(63_650),
+                    "assistant" to "ok",
+                    "user" to "short follow-up",
+                ),
+            ),
+            "gem-4-neon",
+        )
+        val historyOverflow = requireNotNull(DoorPromptSize().overflow(longHistory, fresh = true))
+        org.junit.jupiter.api.Assertions.assertFalse(
+            historyOverflow.singleMessage,
+            "history replay overflow with short latest message must allow reactive compaction",
+        )
+    }
+
+    @Test
+    fun `a compacted chat pages all subsequent messages without reviving the archive`() {
+        val summary = "<system-reminder>rules</system-reminder>\n" +
+            "This session is being continued from a previous conversation that ran out of context. SUMMARY"
+        val kept = (1..100).map { (if (it % 2 == 1) "assistant" else "user") to "kept-$it " + "界".repeat(2_000) }
+        val archive = listOf("user" to summary.replace("SUMMARY", "OLDER"), "assistant" to "old".repeat(500_000))
+        val active = listOf("user" to summary) + kept + ("user" to "the question")
+        val request = chatRequest(archive + active)
+        val ask = DoorAgyRequestParser.parse(request, "gem-4-neon")
+        assertTrue(DoorPromptSize().overflow(ask, fresh = true) != null)
+        val clean = DoorAgyRequestParser.parse(chatRequest(active), "gem-4-neon")
+        assertEquals(clean.conversationKey, ask.conversationKey)
+        assertEquals(clean.transcript.said, ask.transcript.said)
+        assertEquals(clean.turnRoot, ask.turnRoot)
+        val prefix = requireNotNull(ask.transcript.openingPrefix)
+        assertTrue("SUMMARY" in prefix && "kept-100 " in prefix, prefix.take(400))
+        assertTrue("OLDER" !in prefix && "kept-1 " in prefix, prefix.take(400))
     }
 
     @Test
@@ -241,6 +327,44 @@ class AntigravityDoorEngineTest {
         }
     }
 
+    @Test
+    fun `generic ACP execution requires matching chat MCP arguments and an exact registered name`() {
+        val registered = setOf("mcp__example__read")
+        val gate = DoorToolPermission(mcpApplied = true)
+        fun request(
+            server: String = "chat",
+            tool: String = registered.single(),
+            name: String = "call_mcp_tool",
+            argsServer: String = server,
+            allow: String = "allow_once",
+        ): JsonObject = buildJsonObject {
+            fun arguments(target: String) = buildJsonObject {
+                put("ServerName", target)
+                put("ToolName", tool)
+                putJsonObject("Arguments") { put("action", "inbox") }
+            }
+            putJsonObject("toolCall") {
+                put("name", name)
+                put("kind", "execute")
+                put("title", "MCP Tool mcp__example__read")
+                put("rawInput", arguments(server))
+                put("args", arguments(argsServer))
+            }
+            putJsonArray("options") {
+                add(buildJsonObject { put("optionId", "yes"); put("kind", allow) })
+                add(buildJsonObject { put("optionId", "no"); put("kind", "reject_once") })
+            }
+        }
+
+        assertEquals("yes", gate.decide(request(), registered))
+        assertEquals("no", DoorToolPermission(mcpApplied = false).decide(request(), registered))
+        assertEquals("no", gate.decide(request(server = "other"), registered))
+        assertEquals("no", gate.decide(request(argsServer = "other"), registered))
+        assertEquals("no", gate.decide(request(tool = "read"), registered))
+        assertEquals("no", gate.decide(request(name = "run_command"), registered))
+        assertEquals("no", gate.decide(request(allow = "allow_always"), registered))
+    }
+
     private fun permissionParams(
         name: String,
         kind: String,
@@ -370,6 +494,12 @@ class AntigravityDoorEngineTest {
             prompt_count=${'$'}((prompt_count + 1))
             id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
             echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-1\",\"update\":{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\"thinking-${'$'}prompt_count\"}}}}"
+            if [[ "${'$'}line" == *"hold-until-interrupted"* && "${'$'}prompt_count" == 3 ]]; then
+              read -r command
+              [[ "${'$'}command" == *'"method":"session/cancel"'* ]] || exit 1
+              echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"cancelled\"}}"
+              continue
+            fi
             echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"reply-${'$'}prompt_count\"}}}}"
             echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":10,\"outputTokens\":5}}}"
           fi
@@ -425,13 +555,14 @@ class AntigravityDoorEngineTest {
         return file
     }
 
-    private class RecordingSink : DoorAgySink {
+    private class RecordingSink(private val started: CompletableDeferred<Unit>? = null) : DoorAgySink {
         val thinking = mutableListOf<String>()
         val text = mutableListOf<String>()
         val tools = mutableListOf<Triple<String, String, String>>()
 
         override suspend fun onThinking(text: String) {
             thinking += text
+            started?.complete(Unit)
         }
 
         override suspend fun onText(text: String) {

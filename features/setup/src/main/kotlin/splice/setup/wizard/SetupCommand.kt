@@ -120,7 +120,7 @@ internal class SetupCommand(
         val share = mcpShare.ask(path) ?: return WizardAnswer.Cancelled("cancelled")
         val hooksChoice = codexHooks.offer(facts)
         val agyBinary = facts.capabilities?.harness?.agy
-        val choice = seatd.answer()
+        val choice = if (enableDesktop && managedPolicy.native()) null else seatd.answer()
         if (choice == SeatdSetupAnswer.STOP) return WizardAnswer.Cancelled("setup stopped", failed = true)
         val extras = SetupExtras(
             share,

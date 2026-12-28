@@ -129,9 +129,10 @@ internal class DoorSessionRelaunchRouteTest : SessionRelaunchRig() {
 
             val hereLine = lines.firstOrNull { DOOR_HERE in it && "left" in it }.orEmpty()
             val boxLine = lines.firstOrNull { DOOR_BOX in it && "left" in it }.orEmpty()
-            assertTrue("$DOOR_HERE on door where" in hereLine, "this machine's door is named `door`: $lines")
+            assertTrue("--when-idle" in hereLine && "--when-idle" in boxLine, "both can wait: $lines")
+            assertTrue("$DOOR_HERE on door unresolved" in hereLine, "this machine's door is named `door`: $lines")
             assertTrue("resume it with `claude -r $DOOR_HERE`" in hereLine, "resumed by its command: $lines")
-            assertTrue("$DOOR_BOX on door on devbox.lan where" in boxLine, "another's is `door on <host>`: $lines")
+            assertTrue("$DOOR_BOX on door on devbox.lan unresolved" in boxLine, "another's is `door on <host>`: $lines")
             assertTrue("resume it with `$BOX_COMMAND -r $DOOR_BOX`" in boxLine, "resumed by its command: $lines")
             assertTrue(lines.none { "no running session" in it }, "door sessions are not passed over: $lines")
             assertEquals(1, exit, "a session left where it is fails the run, so it is run again: $lines")

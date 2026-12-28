@@ -133,9 +133,42 @@ class WireCommandTest {
         val unasked = RecordingHttp(ControlReply(200, "{}"))
         val (okUnknown, _, errUnknown) = capture { wireCommand(unasked).wire(listOf("nope"), env(tmp)) }
         assertFalse(okUnknown)
-        assertTrue(errUnknown.contains("no head named 'nope'"), errUnknown)
+        assertTrue(errUnknown.contains("no head or provider named 'nope'"), errUnknown)
         assertTrue(errUnknown.contains("openrouter"), "the configured heads are listed: $errUnknown")
         assertTrue(unasked.calls.isEmpty(), "nothing is asked for a head that is not configured")
+    }
+
+    @Test
+    fun `queries control plane wire route for a gateway provider when no legacy head is declared`(@TempDir tmp: Path) {
+        Files.writeString(
+            tmp.resolve("provider-only.toml"),
+            """
+            [daemon]
+            control_port = 3196
+            [providers.codex]
+            dialect = "openai-responses"
+            base_url = "https://chatgpt.com/backend-api/codex"
+            auth = { kind = "chatgpt-oauth" }
+            """.trimIndent() + "\n",
+        )
+        val providerEnv = EnvReader { name ->
+            when (name) {
+                "SPLICE_CONFIG" -> tmp.resolve("provider-only.toml").toString()
+                "CLAUDEX_STATE_DIR" -> tmp.resolve("state").toString()
+                else -> null
+            }
+        }
+        val keyFile = StatePaths(envReader = providerEnv).mgmtKeyFile
+        Files.createDirectories(keyFile.parent)
+        Files.writeString(keyFile, MGMT_KEY)
+        val payload = """{"key":"codex","keep":4,"records":[]}"""
+        val http = RecordingHttp(ControlReply(200, payload))
+
+        val (ok, out, _) = capture { wireCommand(http).wire(listOf("codex", "--last", "3", "--json"), providerEnv) }
+
+        assertTrue(ok)
+        assertEquals(payload, out.trim())
+        assertEquals(listOf(Triple("GET", "http://127.0.0.1:3196/api/heads/codex/wire?last=3", MGMT_KEY)), http.calls)
     }
 
     @Test

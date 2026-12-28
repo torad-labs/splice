@@ -5,6 +5,7 @@ import splice.core.client.LAUNCH_OWNER_HEADER
 import splice.core.client.LocalLaunchHeaders
 import splice.core.turn.NativePrincipal
 import splice.core.turn.ToolSurfacePolicyResolver
+import splice.core.turn.TurnLifecycleDecision
 import splice.core.turn.TurnLifecycleIdentity
 import splice.core.turn.TurnLifecycleKind
 import splice.core.turn.TurnLifecycleObserver
@@ -13,7 +14,7 @@ import splice.core.turn.TurnLifecycleStart
 import splice.server.chat.OpenAiToolSurfaceEdits
 import splice.server.routes.OpenAiRoute
 
-/** Set before opening the listener. Observation is optional and never changes policy or admission. */
+/** Set before opening the listener. Modes may observe or deny local native chat requests before dispatch. */
 public class NativeChatAccess {
     @Volatile
     public var policyResolver: ToolSurfacePolicyResolver? = null
@@ -32,16 +33,17 @@ public class NativeChatAccess {
             ?.let(::OpenAiToolSurfaceEdits)
     }
 
-    /** Begin observing a local, non-delegated native chat request whose principal admission verified. */
-    internal fun begin(
+    /** Pre-dispatch admission for a local, non-delegated native chat request whose principal admission verified. */
+    internal fun admit(
         call: ApplicationCall,
         asked: OpenAiRoute.Asked,
         model: String?,
         principal: NativePrincipal,
-    ): TurnLifecycleObserver? {
-        val source = lifecycleSource ?: return null
+    ): TurnLifecycleDecision {
+        val source = lifecycleSource ?: return TurnLifecycleDecision.NotApplicable
+        val prefixes = source.observedHeaderPrefixes()
         val raw = call.request.headers
-        val headers = raw.entries().filter { LocalLaunchHeaders.lifecycleHeader(it.key) }
+        val headers = raw.entries().filter { LocalLaunchHeaders.observedHeader(it.key, prefixes) }
             .associate { it.key to it.value }
         val start = TurnLifecycleStart(
             identity = TurnLifecycleIdentity(
@@ -55,6 +57,14 @@ public class NativeChatAccess {
             headers = headers,
             native = principal,
         )
-        return source.begin(start)
+        return source.admit(start)
     }
+
+    /** Begin observing a local, non-delegated native chat request whose principal admission verified. */
+    internal fun begin(
+        call: ApplicationCall,
+        asked: OpenAiRoute.Asked,
+        model: String?,
+        principal: NativePrincipal,
+    ): TurnLifecycleObserver? = (admit(call, asked, model, principal) as? TurnLifecycleDecision.Admitted)?.observer
 }

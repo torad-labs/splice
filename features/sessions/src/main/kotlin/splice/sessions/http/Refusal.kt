@@ -40,6 +40,11 @@ internal enum class Refusal(val key: String) {
      *  their say-so. */
     WORKING("working"),
 
+    QUESTION("question"),
+    MOVING("moving"),
+    EXITING("exiting"),
+    STOPPING("stopping"),
+
     /** The manager (ManagerSession): no head named, or none splice runs by that key. */
     HEAD_UNKNOWN("head_unknown"),
 

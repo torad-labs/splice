@@ -39,6 +39,7 @@ export function inventory(tasks: string[], platform: Platform): JourneyCase[] {
     } else {
       const managed = (id: string, outcome: string) => add(id, "linux-systemd", outcome);
       managed("H4a", "successor answers before stream completes");
+      managed("H4a.gemini", "Desktop Gemini stream completes across handover and resumes on successor");
       managed("H4a.stale", "foreign collision refused and compatible owner replaced");
       managed("H4a.queued", "queued turn served once");
       for (const suffix of ["", ".nonsocket"]) {

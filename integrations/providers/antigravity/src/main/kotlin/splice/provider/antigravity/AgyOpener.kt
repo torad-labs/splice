@@ -16,7 +16,7 @@ import splice.core.util.LogSink
 
 /** Capabilities learned from agy's `initialize` handshake: whether its prompts take [images], and whether a new
  *  session takes text to [append] to its system prompt (`_meta.antigravity.systemPrompt.append`). */
-internal data class AgyHello(val images: Boolean, val append: Boolean = false)
+internal data class AgyHello(val images: Boolean, val append: Boolean = false, val httpTools: Boolean = false)
 
 /** Result of opening an agy session with optional MCP servers. */
 internal data class OpenedSession(
@@ -60,7 +60,12 @@ internal class AgyOpener(
         val append = (antigravity?.get("systemPrompt") as? JsonObject)?.get("append") as? JsonPrimitive
         val images = JsonScalars.str(prompts, "image") == "true"
         // Only a JSON `true` offers it: a string, `false` or nothing leaves agy's system prompt alone.
-        return AgyHello(images, append?.takeUnless { it.isString }?.booleanOrNull == true) to null
+        val http = (capabilities?.get("mcpCapabilities") as? JsonObject)?.get("http") as? JsonPrimitive
+        return AgyHello(
+            images,
+            append?.takeUnless { it.isString }?.booleanOrNull == true,
+            http?.takeUnless { it.isString }?.booleanOrNull == true,
+        ) to null
     }
 
     /** Opens [resume] or a new session with [mcpServers]; if agy refuses the MCP servers, logs [serverNames] and

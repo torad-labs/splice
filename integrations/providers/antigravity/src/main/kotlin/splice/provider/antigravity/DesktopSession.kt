@@ -171,7 +171,7 @@ internal class DesktopSession(
         state.look = current
         if (res.modelRefusal != null) runsAnotherModel(res.modelRefusal)
         if (!lifecycle.open(built, resolvedId, fresh = claude.resume == null)) return built
-        if (claude.resume != null) state.pendingHandoff = LiveHandoff().of(built.transcript.file, res.resumed)
+        if (claude.resume != null) state.pendingHandoff = LiveHandoff().prepare(built.transcript.file, res.resumed)
         return built
     }
 
@@ -207,21 +207,11 @@ internal class DesktopSession(
     override fun cancelOrSwitch(switchOut: Boolean) {
         if (switchOut) {
             switchingOut = true
-            turnAwayWaiting()
+            state.parts?.peerInbox?.handOver()
         }
         if (state.prompts.isNotEmpty()) {
             state.session?.cancel()
             state.questions?.dropped(state.session)
-        }
-    }
-
-    /** Tells each peer message still waiting that it goes nowhere: the next model runs in another process, which this
-     *  one cannot hand a message to. */
-    private fun turnAwayWaiting() {
-        val waiting = state.parts?.peerInbox?.incoming ?: return
-        while (true) {
-            val message = waiting.tryReceive().getOrNull() ?: return
-            message.outcome.complete(lost(SWITCHED_MODEL))
         }
     }
 
@@ -238,10 +228,19 @@ internal class DesktopSession(
                 val p = ensureOpen(emptyList())
                 val uuid = UUID.randomUUID().toString()
                 val content = JsonPrimitive(message.content)
-                state.session != null && submitUser(p, message.userFrame(uuid, content), uuid, content, fromPeer = true)
+                if (state.session == null) {
+                    PeerSubmit.Failed(state.unusable ?: AGY_ENDED)
+                } else {
+                    submitUser(p, message.userFrame(uuid, content), uuid, content, fromPeer = true)
+                }
             }
             val outcome = delivered.fold(
-                onSuccess = { if (it) DesktopPeerOutcome.Delivered else lost(state.unusable ?: AGY_ENDED) },
+                onSuccess = {
+                    when (it) {
+                        PeerSubmit.Sent -> DesktopPeerOutcome.Delivered
+                        is PeerSubmit.Failed -> lost(it.reason)
+                    }
+                },
                 onFailure = { failure -> lost("delivery failed: ${SafeFailureText.render(failure)}") },
             )
             message.outcome.complete(outcome)
@@ -284,23 +283,37 @@ internal class DesktopSession(
         uuid: String,
         prompt: JsonElement,
         fromPeer: Boolean = false,
-    ): Boolean {
+    ): PeerSubmit {
         p.replayUser(line, uuid, prompt)
         if (state.prompts.isEmpty()) begin(p)
-        // Only the user's own turn may receive or consume the handoff.
-        val handoff = if (!fromPeer) state.pendingHandoff.also { state.pendingHandoff = null } else null
+        val budget = AgyPromptBudget(p.look.cwd, claude.addDirs)
+        val acceptsImages = state.session?.acceptsImages ?: true
+        val promptBytes = budget.measureTextBytes(prompt, prefixText = null, acceptsImages = acceptsImages)
+        if (promptBytes > budget.limitBytes) return tooLong(promptBytes, budget.limitBytes)
+        // Only the user's own turn may receive or consume the handoff, sized so handoff + prompt never clips.
+        val prepared = if (!fromPeer) state.pendingHandoff.also { state.pendingHandoff = null } else null
+        val handoffRoom = (budget.limitBytes - promptBytes - 1L).coerceAtLeast(0L)
+        val handoff = prepared?.render(handoffRoom)
         val sent = state.session?.prompt(prompt, handoff)
         return if (sent != null) {
             state.prompts += sent
-            true
+            PeerSubmit.Sent
         } else {
+            val reason = state.unusable ?: AGY_ENDED
             if (state.prompts.isEmpty()) {
-                val reason = state.unusable ?: AGY_ENDED
                 state.turn?.say(reason)
                 finish(reason)
             }
-            false
+            PeerSubmit.Failed(reason)
         }
+    }
+
+    private fun tooLong(promptBytes: Long, limitBytes: Long): PeerSubmit {
+        val reason = "This message is $promptBytes bytes, which exceeds Antigravity's $limitBytes-byte " +
+            "prompt limit. Shorten the message or write large content to a workspace file and reference its path."
+        state.turn?.say(reason)
+        if (state.prompts.isEmpty()) finish(reason)
+        return PeerSubmit.Failed(reason)
     }
 
     /** A turn begins with `system/init`, as each turn of Claude Code's stream-json does, except the first turn after
@@ -379,8 +392,12 @@ internal class DesktopSession(
     }
 }
 
+private sealed class PeerSubmit {
+    data object Sent : PeerSubmit()
+    data class Failed(val reason: String) : PeerSubmit()
+}
+
 private const val STOP_CANCELLED = "cancelled"
 private const val STOP_MAX_TURN_REQUESTS = "max_turn_requests"
 private const val AGY_ENDED = "agy has ended"
 private const val PEER_SESSION_ENDED = "the session ended while it took this message"
-private const val SWITCHED_MODEL = "the session moved to another model before it took this message; send it again"

@@ -109,9 +109,10 @@ internal class WaitingPeerMessagesTest {
     }
 
     @Test
-    fun `a switch to a Claude model tells the sender of a waiting message why it is lost`() {
+    fun `a switch transfers an unclaimed peer message only to the next owner`() {
         val rig = AgyRig(tmp)
-        val message = DesktopPeerMessage("peer one")
+        val nextOwner = mutableListOf<String>()
+        val message = DesktopPeerMessage("peer one") { nextOwner.add("peer one") }
         rig.run(stoppable(), peer = peer) {
             send(typed("typed", "u-1"))
             working()
@@ -119,8 +120,8 @@ internal class WaitingPeerMessagesTest {
             control("sm-1", """{"subtype":"set_model","model":"claude-opus-5-5"}""")
             assertEquals(0, withTimeoutOrNull(10_000L) { running.await() })
         }
-        val lost = whyLost(message)
-        assertTrue("moved to another model" in lost, lost)
+        assertEquals(DesktopPeerOutcome.Transferred, runBlocking { message.outcome.await() })
+        assertEquals(listOf("peer one"), nextOwner)
         assertEquals(listOf("typed"), prompts(rig))
     }
 

@@ -6,6 +6,7 @@
 // ONE place they flatten for the SPI — after each branch has logged its own story.
 package splice.core.auth
 
+import splice.core.failure.FailureCause
 import splice.core.util.DaemonLog
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -24,8 +25,14 @@ public sealed class RefreshOutcome {
     /** Credential file exists but carries no refresh token — re-login is the only path forward. */
     public data object NoRefreshToken : RefreshOutcome()
 
-    /** Text alone is never evidence of an invalid grant. Only a confirmed refusal of this token can latch it. */
-    public data class Rejected(val reason: String, val kind: Kind = Kind.DENIED) : RefreshOutcome() {
+    /** Text alone is never evidence of an invalid grant. Only a confirmed refusal of this token can latch it.
+     *  [refusal] is why the provider grants this login nothing where it said so (a plan that ended, a limit): the turn
+     *  ends with that reason, never as an expired login. */
+    public data class Rejected(
+        val reason: String,
+        val kind: Kind = Kind.DENIED,
+        val refusal: FailureCause.Provider? = null,
+    ) : RefreshOutcome() {
         public enum class Kind { DENIED, INVALID_GRANT, UNCONFIRMED }
     }
 

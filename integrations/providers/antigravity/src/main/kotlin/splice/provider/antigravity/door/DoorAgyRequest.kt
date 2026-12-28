@@ -13,7 +13,7 @@ import splice.core.util.JsonWire
 import java.util.UUID
 
 /** Parsed view of an Anthropic `/v1/messages` request handled by [AntigravityDoorEngine]. [trailingToolResults] are the
- *  last user message's, and only when it holds nothing else: those alone can go to the tool calls agy waits on. */
+ *  last user message's. Keep adjacent user blocks independent until the mailbox selects the actual deliveries. */
 internal data class DoorAgyAsk(
     val model: String,
     val effort: String?,
@@ -22,70 +22,109 @@ internal data class DoorAgyAsk(
     val conversationKey: String,
     val trailingToolResults: List<BridgedToolResult>,
     val latestUserContent: JsonElement?,
+    val turnRoot: String = "",
+    val besideResults: List<JsonObject> = emptyList(),
 ) {
-    val toolNames: List<String> get() = tools.map { it.name }
+    /** The last raw result may be a repeat. Attach the correction once to a result agy will actually get. */
+    fun pendingResults(ids: Set<String>): List<BridgedToolResult> {
+        val pending = trailingToolResults.distinctBy { it.toolUseId }.filter { it.toolUseId in ids }
+        val last = pending.lastOrNull() ?: return pending
+        if (besideResults.isEmpty()) return pending
+        val beside = listOf(DoorToolRpc.text(CAME_BESIDE)) + DoorToolResults().items(JsonArray(besideResults))
+        return pending.dropLast(1) + last.copy(content = last.content + beside)
+    }
 }
 
 internal object DoorAgyRequestParser {
+    private val attribution = Regex(
+        """^x-anthropic-billing-header: cc_version=[^;\s]+; cc_entrypoint=[^;\s]+;""" +
+            """(?: [a-z_]+=[^;\s]+;)*[ \t]*(?:\r?\n|$)""",
+    )
     private val digests = DoorDigests()
     private val toolResults = DoorToolResults()
+    private val handoff = DoorOpeningHandoff()
 
-    fun parse(request: JsonObject, upstreamModel: String, sessionHint: String? = null): DoorAgyAsk {
-        val messages = (request["messages"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+    fun parse(
+        request: JsonObject,
+        upstreamModel: String,
+        turn: DoorTurnScope = DoorTurnScope(),
+    ): DoorAgyAsk {
+        val messages = (handoff.active(request)["messages"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
         val systemPrompt = parseSystemPrompt(request["system"])
-        val tools = parseTools(request["tools"] as? JsonArray)
+        val tools = parseTools(request["tools"] as? JsonArray, turn.localTools)
         val effort = parseEffort(request)
         val last = messages.lastOrNull()
         val lastIsUser = JsonScalars.str(last, ASK_ROLE) == ASK_USER
-        val trailingToolResults = if (lastIsUser) extractToolResults(last?.get(ASK_CONTENT)) else emptyList()
+        val content = last?.get(ASK_CONTENT).takeIf { lastIsUser }
+        val trailingToolResults = extractToolResults(content)
         val latestUserContent = if (lastIsUser) freshPromptContent(last?.get(ASK_CONTENT), messages) else null
-        val conversationKey = deriveConversationKey(messages, sessionHint)
+        val conversationKey = deriveConversationKey(messages, turn.sessionHint)
+        val earlier = messages.dropLast(1)
         return DoorAgyAsk(
             model = upstreamModel,
             effort = effort,
             tools = tools,
             transcript = DoorAgyTranscript(
-                openingPrefix = buildOpeningPrefix(systemPrompt, messages),
+                systemOnlyPrefix = handoff.systemPrefix(systemPrompt),
+                history = handoff.history(earlier.mapNotNull { formatMessage(it) }),
+                earlier = earlier,
                 said = listOf(digests.of(listOf(systemPrompt.orEmpty()))) + messages.map(digests::message),
             ),
             conversationKey = conversationKey,
             trailingToolResults = trailingToolResults,
+            besideResults = if (trailingToolResults.isEmpty()) emptyList() else extractBeside(content),
             latestUserContent = latestUserContent,
+            turnRoot = turnRoot(messages, systemPrompt),
         )
     }
 
-    private fun buildOpeningPrefix(systemPrompt: String?, messages: List<JsonObject>): String? {
-        val parts = mutableListOf<String>()
-        systemPrompt?.takeIf { it.isNotBlank() }?.let { parts += SYSTEM_PREFIX + it }
-        if (messages.size > 1) {
-            val earlier = messages.dropLast(1).mapNotNull(::formatMessage)
-            if (earlier.isNotEmpty()) parts += HISTORY_PREFIX + earlier.joinToString("\n\n")
+    /** A client tool callback is still part of the preceding user turn. */
+    private fun turnRoot(messages: List<JsonObject>, system: String?): String {
+        val last = messages.indexOfLast {
+            JsonScalars.str(it, ASK_ROLE) == ASK_USER && extractToolResults(it[ASK_CONTENT]).isEmpty()
         }
-        return parts.takeIf { it.isNotEmpty() }?.joinToString("\n\n")
+        val prefix = if (last < 0) messages else messages.take(last + 1)
+        return digests.of(listOf(system.orEmpty()) + prefix.map(digests::message))
     }
 
+    // Exclude Claude Code's request attribution from both the instructions and their continuity digest.
+    private fun instructions(text: String): String = text.trim().replaceFirst(attribution, "").trim()
+
     private fun parseSystemPrompt(raw: JsonElement?): String? = when (raw) {
-        is JsonPrimitive -> JsonScalars.str(raw)?.trim()?.takeIf { it.isNotEmpty() }
+        is JsonPrimitive -> JsonScalars.str(raw)?.let(::instructions)?.takeIf { it.isNotEmpty() }
         is JsonArray -> raw.mapNotNull { item ->
             val obj = item as? JsonObject ?: return@mapNotNull null
-            if (JsonScalars.str(obj, ASK_TYPE) == ASK_TEXT) JsonScalars.str(obj, ASK_TEXT)?.trim() else null
+            if (JsonScalars.str(obj, ASK_TYPE) != ASK_TEXT) return@mapNotNull null
+            JsonScalars.str(obj, ASK_TEXT)?.let(::instructions)
         }.filter { it.isNotEmpty() }.joinToString("\n\n").takeIf { it.isNotEmpty() }
         null, is JsonObject -> null
     }
 
-    internal fun formatMessage(message: JsonObject): String? {
+    internal fun formatMessage(message: JsonObject, records: DoorHistoryRecords? = null): String? {
         val role = JsonScalars.str(message, ASK_ROLE) ?: return null
         val label = if (role == ASK_ASSISTANT) "Assistant" else "User"
-        val body = formatContent(message[ASK_CONTENT])
+        val body = formatContent(message[ASK_CONTENT], records)
         return body.takeIf { it.isNotEmpty() }?.let { "$label: $it" }
     }
 
-    private fun parseTools(raw: JsonArray?): List<AnthropicToolDef> = raw.orEmpty().mapNotNull { entry ->
+    private fun parseTools(
+        raw: JsonArray?,
+        localTools: Set<String>,
+    ): List<AnthropicToolDef> = raw.orEmpty().mapNotNull { entry ->
         val obj = entry as? JsonObject ?: return@mapNotNull null
         val name = JsonScalars.str(obj, ASK_NAME)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
         val schema = obj["input_schema"] as? JsonObject ?: return@mapNotNull null
         val description = JsonScalars.str(obj, "description").orEmpty()
-        AnthropicToolDef(name, description, schema)
+        AnthropicToolDef(name, description, orderedObject(schema), local = name in localTools)
+    }.sortedBy { it.name }
+
+    internal fun orderedObject(schema: JsonObject): JsonObject =
+        JsonObject(schema.toSortedMap().mapValues { ordered(it.value) })
+
+    private fun ordered(element: JsonElement): JsonElement = when (element) {
+        is JsonObject -> orderedObject(element)
+        is JsonArray -> JsonArray(element.map(::ordered))
+        is JsonPrimitive -> element
     }
 
     private fun parseEffort(request: JsonObject): String? {
@@ -107,15 +146,17 @@ internal object DoorAgyRequestParser {
     }
 
     private fun extractToolResults(content: JsonElement?): List<BridgedToolResult> {
-        val arr = content as? JsonArray ?: return emptyList()
-        val results = arr.mapNotNull { item ->
-            val obj = item as? JsonObject ?: return@mapNotNull null
-            if (JsonScalars.str(obj, ASK_TYPE) != BLOCK_TOOL_RESULT) return@mapNotNull null
-            val id = JsonScalars.str(obj, "tool_use_id") ?: return@mapNotNull null
-            val isError = JsonScalars.str(obj, "is_error") == "true"
-            BridgedToolResult(id, toolResults.items(obj[ASK_CONTENT]), isError)
+        return (content as? JsonArray).orEmpty().filterIsInstance<JsonObject>().mapNotNull { block ->
+            if (JsonScalars.str(block, ASK_TYPE) != BLOCK_TOOL_RESULT) return@mapNotNull null
+            val id = JsonScalars.str(block, "tool_use_id") ?: return@mapNotNull null
+            val isError = JsonScalars.str(block, "is_error") == "true"
+            BridgedToolResult(id, toolResults.items(block[ASK_CONTENT]), isError)
         }
-        return if (results.size == arr.size) results else emptyList()
+    }
+
+    private fun extractBeside(content: JsonElement?): List<JsonObject> {
+        return (content as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+            .filterNot { JsonScalars.str(it, ASK_TYPE) == BLOCK_TOOL_RESULT }
     }
 
     /** Prepares the latest user message's [content] for a fresh ACP prompt (initial turn or post-eviction/restart),
@@ -163,28 +204,52 @@ internal object DoorAgyRequestParser {
         return "[$label$target: ${text.ifEmpty { "(empty)" }}]"
     }
 
-    private fun formatContent(content: JsonElement?): String = when (content) {
+    private fun formatContent(content: JsonElement?, records: DoorHistoryRecords? = null): String = when (content) {
         null -> ""
         is JsonPrimitive -> JsonScalars.str(content)?.trim().orEmpty()
-        is JsonArray -> content.mapNotNull { formatBlock(it as? JsonObject) }.joinToString("\n")
+        is JsonArray -> content.mapNotNull { item ->
+            val block = item as? JsonObject ?: return@mapNotNull null
+            formatBlock(block, records)
+        }.joinToString("\n")
         is JsonObject -> ""
     }
 
-    private fun formatBlock(block: JsonObject?): String? {
-        if (block == null) return null
+    private fun formatBlock(block: JsonObject, records: DoorHistoryRecords?): String? {
         return when (JsonScalars.str(block, ASK_TYPE)) {
             ASK_TEXT -> JsonScalars.str(block, ASK_TEXT)?.trim()?.takeIf { it.isNotEmpty() }
-            BLOCK_TOOL_USE -> {
-                val name = JsonScalars.str(block, ASK_NAME).orEmpty()
-                val input = block["input"] as? JsonObject
-                if (name.isEmpty()) null else "[Tool $name: ${input?.let(JsonWire::string) ?: "{}"}]"
-            }
+            BLOCK_TOOL_USE -> historicalCall(block, records)
             BLOCK_TOOL_RESULT -> {
-                val text = toolResults.text(block[ASK_CONTENT])
-                text.takeIf { it.isNotEmpty() }?.let { "[Tool result: ${it.take(MAX_RESULT_CHARS)}]" }
+                val label = if (JsonScalars.str(block, "is_error") == "true") "Tool error" else "Tool result"
+                val text = toolResults.text(block[ASK_CONTENT]).ifEmpty { "(empty)" }
+                historicalTool(label, JsonScalars.str(block, "tool_use_id"), text, records)
             }
+            BLOCK_IMAGE -> "[image]"
+            BLOCK_DOCUMENT -> formatHistoricalDocument(block)
             else -> null
         }
+    }
+
+    private fun historicalCall(block: JsonObject, records: DoorHistoryRecords?): String? {
+        val name = JsonScalars.str(block, ASK_NAME)?.takeIf { it.isNotEmpty() } ?: return null
+        val input = (block["input"] as? JsonObject)?.let(JsonWire::string) ?: "{}"
+        return historicalTool("Tool $name", JsonScalars.str(block, "id"), input, records)
+    }
+
+    private fun historicalTool(label: String, id: String?, body: String, records: DoorHistoryRecords?): String {
+        val target = if (id.isNullOrEmpty()) label else "$label ($id)"
+        val text = "[$target: $body]"
+        return records?.reference(target, text) ?: text
+    }
+
+    private fun formatHistoricalDocument(block: JsonObject): String {
+        val source = block["source"] as? JsonObject
+        val title = JsonScalars.str(block, "title")?.takeIf(String::isNotBlank)
+        if (JsonScalars.str(source, ASK_TYPE) == ASK_TEXT) {
+            val data = JsonScalars.str(source, "data")?.trim().orEmpty()
+            val prefix = title?.let { "Document $it: " } ?: "Document: "
+            return if (data.isEmpty()) "[$prefix(empty)]" else "[$prefix$data]"
+        }
+        return title?.let { "[document: $it]" } ?: "[document]"
     }
 
     private fun deriveConversationKey(messages: List<JsonObject>, sessionHint: String?): String {
@@ -204,13 +269,11 @@ private const val ASK_NAME = "name"
 private const val ASK_USER = "user"
 internal const val ASK_ASSISTANT: String = "assistant"
 internal const val ASK_TEXT: String = "text"
+private const val CAME_BESIDE = "[Not from the tool. The person or their app sent the following with this result:]"
 private const val BLOCK_TOOL_USE = "tool_use"
 private const val BLOCK_TOOL_RESULT = "tool_result"
-private const val SYSTEM_PREFIX = "System instructions:\n"
-private const val HISTORY_PREFIX = "Conversation so far:\n\n"
-
-// why: caps replayed historical tool_result snippets when re-seeding a fresh agy session after eviction.
-private const val MAX_RESULT_CHARS = 2_000
+private const val BLOCK_IMAGE = "image"
+private const val BLOCK_DOCUMENT = "document"
 
 // why: Anthropic thinking budget_tokens thresholds mapping Desktop's thinking picker to agy effort levels.
 private const val LOW_BUDGET_MAX = 4_096L

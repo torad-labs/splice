@@ -29,6 +29,7 @@ import splice.core.failure.StoppedBy
 import splice.core.failure.WireAnswer
 import splice.core.perf.OutcomeTag
 import splice.core.perf.OutcomeTags
+import splice.core.turn.TurnLifecycleDecision
 import splice.core.wire.ErrorEnvelope
 import splice.core.wire.HttpStatus
 import splice.core.wire.SHOULD_RETRY_HEADER
@@ -171,6 +172,20 @@ internal class AdmissionResponses(private val voice: HeadVoice) {
     /** The mgmt-key front door's refusal (see [ClientAuth.authorize]). */
     suspend fun respondUnauthorized(call: ApplicationCall) {
         respondRefusal(call, FailureCause.Splice.Declined(Decline.BadLocalKey))
+    }
+
+    /** A turn observer mode denied the request before upstream dispatch (403 or 409). Never retried. */
+    suspend fun respondModeDenied(call: ApplicationCall, decision: TurnLifecycleDecision.Denied) {
+        val type = if (decision.status == HttpStatus.FORBIDDEN) "permission_error" else "invalid_request_error"
+        call.response.header(SHOULD_RETRY_HEADER, "false")
+        call.respond(
+            CollectedReply(
+                ErrorEnvelope.of(type, decision.reason).toString(),
+                statusLine(decision.status),
+                observations = RequestObservation.of(call),
+                outcome = OutcomeTag.REFUSED.wire,
+            ),
+        )
     }
 }
 

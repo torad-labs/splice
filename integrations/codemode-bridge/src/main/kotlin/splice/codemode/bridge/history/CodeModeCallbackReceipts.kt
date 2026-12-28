@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.codemode.bridge.CodeModeRunContext
-import splice.core.perf.InputDigest
+import splice.core.perf.InputItemDigests
 import splice.core.util.JsonScalars
 
 /** Proof retained independently of execution-record TTL. The full original callback remains in the client prefix. */
@@ -41,23 +41,29 @@ internal object CodeModeCallbackReceipts {
         val calls = items(covered, "function_call")
         val outputs = items(covered, "function_call_output")
         val results = context.turn.toolResults.groupBy { it.id }
-        return calls.mapNotNull { (id, values) ->
-            val call = values.singleOrNull()
-            val output = outputs[id]?.singleOrNull()
-            val result = results[id]?.singleOrNull()
-            val complete = call != null && output != null && result != null
-            if (!complete) return@mapNotNull null
+        val matched = calls.keys.filter { id ->
+            calls.getValue(id).size == 1 && outputs[id]?.size == 1 && results[id]?.size == 1
+        }
+        if (matched.isEmpty()) return emptyMap()
+        val rendering = context.turn.rendering
+        // A cleared prefix may borrow outputs from an earlier ledger entry. Keep those out of the request memo.
+        val digests = context.client?.digests?.takeIf {
+            rendering.clearedCallbacks.isEmpty() && rendering.verifiedCleared.isEmpty()
+        } ?: InputItemDigests()
+        val callDigests = digests.hexItems(matched.map { calls.getValue(it).single() })
+        val outputDigests = digests.hexItems(matched.map { outputs.getValue(it).single() })
+        return matched.mapIndexed { index, id ->
             val prior = inherited[id]
-            val media = if (id in context.turn.rendering.clearedCallbacks && prior != null) {
+            val media = if (id in rendering.clearedCallbacks && prior != null) {
                 prior.media
             } else {
-                context.turn.rendering.media[id].orEmpty()
+                rendering.media[id].orEmpty()
             }
             id to CodeModeCallbackReceipt(
-                InputDigest.hex(checkNotNull(call)),
-                InputDigest.hex(checkNotNull(output)),
+                callDigests[index],
+                outputDigests[index],
                 media,
-                checkNotNull(result).isError,
+                results.getValue(id).single().isError,
             )
         }.toMap()
     }

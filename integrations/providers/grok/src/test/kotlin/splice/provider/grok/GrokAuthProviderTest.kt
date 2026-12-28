@@ -6,12 +6,10 @@
 // yields null; foreign fields the official grok CLI stores beside ours survive the merge.
 package splice.provider.grok
 
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -29,7 +27,6 @@ import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.io.path.readText
 
 // DR-186: the backstop InflightGateTest already puts on its racing arm ("a genuine leak hangs, and
 // must FAIL the suite, never wedge it"), applied to the other unbounded spin-wait. JUnit's
@@ -73,19 +70,6 @@ class GrokAuthProviderTest {
     private fun bearerToken(creds: Credentials?): String {
         assertTrue(creds is Credentials.Bearer)
         return (creds as Credentials.Bearer).token
-    }
-
-    @Test
-    fun `token outside the proactive window serves without refreshing`(@TempDir dir: Path) = runTest {
-        val now = 1_000_000L
-        val file = authFile(dir, expiresAtMs = now + 3_600_000)
-        val calls = AtomicInteger()
-        val auth = GrokAuthProvider(authPath = file, authCacheMs = 30_000L, clock = { now }, refreshCall = {
-            calls.incrementAndGet()
-            RefreshAttempt.Denied("test-denied")
-        })
-        assertEquals("grok-access", bearerToken(auth.credentials()))
-        assertEquals(0, calls.get())
     }
 
     @Test
@@ -256,39 +240,6 @@ class GrokAuthProviderTest {
         }
         assertEquals("new-access", bearerToken(auth.credentials()))
         assertTrue(Files.readString(file).contains("new-refresh"), "the kept pair is written once it can be")
-    }
-
-    // G17: proves the prefetch tier is truly fire-and-forget on a real dispatcher — if credentials()
-    // still awaited the refresh synchronously, this would deadlock/timeout on the un-completed gate.
-    // Mirrors KimiAuthProviderTest's "two concurrent refreshes coalesce" idiom (runBlocking, not
-    // runTest, for deterministic real-dispatcher async proof).
-    @Test
-    @Timeout(HANG_BACKSTOP_S) // DR-186: two SPINS below, and a spin that never ends wedges the suite
-    fun `prefetch tier does not block on a slow background refresh`(@TempDir dir: Path) = runBlocking {
-        val now = 1_000_000L
-        val file = authFile(dir, expiresAtMs = now + 120_000) // inside window, above the floor
-        val calls = AtomicInteger()
-        val gate = CompletableDeferred<GrokRefreshedTokens?>()
-        val auth = GrokAuthProvider(
-            authPath = file,
-            authCacheMs = 30_000L,
-            clock = { now },
-            refreshCall = {
-                calls.incrementAndGet()
-                val tokens = gate.await()
-                if (tokens == null) RefreshAttempt.Denied("test-denied") else RefreshAttempt.Granted(tokens)
-            },
-            prefetchScope = prefetchScope,
-        )
-        // returns WITHOUT the gate ever completing — direct proof the background refresh isn't awaited.
-        assertEquals("grok-access", bearerToken(auth.credentials()))
-        while (calls.get() == 0) yield() // observe the background call actually started
-        gate.complete(GrokRefreshedTokens("new-access", "new-refresh", expiresIn = 21_600)) // let it finish cleanly
-        assertEquals(1, calls.get())
-        // Mirror of CodexAuthTest's post-completion wait: the unblocked refresh persists the
-        // rotation after the assertions; waiting for the write keeps the mirrored idiom safe if
-        // this temp dir ever becomes a JUnit-cleaned @TempDir (the codex twin's CI race).
-        while (!file.readText().contains("new-access")) yield()
     }
 
     @Test

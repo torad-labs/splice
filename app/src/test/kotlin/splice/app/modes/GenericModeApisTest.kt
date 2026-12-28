@@ -34,6 +34,7 @@ import splice.core.turn.ToolSurfaceEventTee
 import splice.core.turn.ToolSurfacePolicy
 import splice.core.turn.ToolSurfacePolicyCodec
 import splice.core.turn.ToolSurfaceTurnMetrics
+import splice.core.turn.TurnLifecycleDecision
 import splice.core.turn.TurnLifecycleIdentity
 import splice.core.turn.TurnLifecycleKind
 import splice.core.turn.TurnLifecycleOutcome
@@ -65,6 +66,7 @@ import splice.modes.api.ModeStream
 import splice.modes.api.ModeSurfaceRequest
 import splice.modes.api.ModeToolSurface
 import splice.modes.api.ModeToolSurfaceProvider
+import splice.modes.api.ModeTurnDecision
 import splice.modes.api.ModeTurnListener
 import splice.modes.api.ModeTurnObserver
 import splice.modes.api.ModeTurnRequest
@@ -372,6 +374,53 @@ class GenericModeApisTest {
         observer.completed(TurnLifecycleOutcome.OK, ObservedUsage(10, 4, 2, 1))
         assertObservedEvents(events)
         assertNull(source.begin(start.copy(identity = start.identity.copy(caller = "desktop"))))
+    }
+
+    @Test
+    fun `pre-dispatch admission enforces Denied 403 and 409 and aborts earlier listeners`() {
+        val events = mutableListOf<String>()
+        val first = ObservingMode { observationListener(events) }
+        val seenHeaders = mutableListOf<Set<String>>()
+        val gate = object : Mode, ModeTurnObserver {
+            override val observedHeaderPrefixes: Set<String> = setOf("x-qgre-", "auth")
+
+            override fun admit(request: ModeTurnRequest): ModeTurnDecision {
+                seenHeaders += request.headers.keys
+                val epoch = request.headers["x-qgre-policy-epoch"]?.singleOrNull()
+                return when (epoch) {
+                    "7" -> ModeTurnDecision.Admitted(observationListener(events))
+                    "stale" -> ModeTurnDecision.Denied(409, "policy epoch mismatch", "pin_mismatch")
+                    else -> ModeTurnDecision.Denied(403, "missing rollout pin", "pin_missing")
+                }
+            }
+        }
+        val held = modes(found("first", first), found("gate", gate))
+        val source = ModeLifecycleSource(ModesNow { held }, ModeLaunchLookup { null })
+        assertEquals(setOf("x-qgre-", "auth"), source.observedHeaderPrefixes())
+        val base = TurnLifecycleStart(
+            TurnLifecycleIdentity("session", "owner", "team", "door", "model"),
+            TurnLifecycleKind.MESSAGES,
+            mapOf(
+                "x-splice-gym-episode-id" to listOf("ep-1"),
+                "x-qgre-policy-epoch" to listOf("stale"),
+                "authorization" to listOf("Bearer secret"),
+                "x-api-key" to listOf("secret-key"),
+            ),
+        )
+        val denied409 = source.admit(base) as TurnLifecycleDecision.Denied
+        assertEquals(409, denied409.status)
+        assertEquals("policy epoch mismatch", denied409.reason)
+        assertEquals("pin_mismatch", denied409.code)
+        assertEquals(setOf("x-splice-gym-episode-id", "x-qgre-policy-epoch"), seenHeaders.single())
+        assertEquals(listOf("settle error null"), events)
+
+        val missingPin = base.copy(headers = base.headers - "x-qgre-policy-epoch")
+        val denied403 = source.admit(missingPin) as TurnLifecycleDecision.Denied
+        assertEquals(403, denied403.status)
+        assertEquals("pin_missing", denied403.code)
+
+        val admitted = source.admit(base.copy(headers = base.headers + ("x-qgre-policy-epoch" to listOf("7"))))
+        assertTrue(admitted is TurnLifecycleDecision.Admitted)
     }
 
     private fun assertObservedEvents(events: List<String>) {

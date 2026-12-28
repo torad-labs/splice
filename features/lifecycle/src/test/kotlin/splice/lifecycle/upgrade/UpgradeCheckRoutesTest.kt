@@ -5,7 +5,6 @@ package splice.lifecycle.upgrade
 import io.ktor.client.request.post
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
@@ -146,29 +145,31 @@ class UpgradeCheckRoutesTest {
     }
 
     @Test
-    fun `a second tap within ten seconds is refused with when to retry and does not fetch`() = testApplication {
+    fun `a second tap within ten seconds reuses the measured version`() = testApplication {
         mount()
         client.post("/api/upgrade/check")
         val fetches = asked.size
         now += 4_000
         val again = client.post("/api/upgrade/check")
-        assertEquals(HttpStatusCode.TooManyRequests, again.status)
-        assertEquals("6", again.headers[HttpHeaders.RetryAfter])
+        assertEquals(HttpStatusCode.OK, again.status)
+        assertEquals("0.4.1", again.state().getValue("latest").jsonPrimitive.content)
         assertEquals(fetches, asked.size)
         now += 6_000
         assertEquals(HttpStatusCode.OK, client.post("/api/upgrade/check").status)
     }
 
     @Test
-    fun `a tap while a read is running is refused and the running read still lands`() = testApplication {
+    fun `a tap while a read is running shares its answer`() = testApplication {
         mount()
         hold = CountDownLatch(1)
         coroutineScope {
             val first = async(Dispatchers.IO) { client.post("/api/upgrade/check") }
             assertTrue(entered.await(WAIT_S, TimeUnit.SECONDS), "the first read started")
-            val second = client.post("/api/upgrade/check")
-            assertEquals(HttpStatusCode.Conflict, second.status)
+            val second = async(Dispatchers.IO) { client.post("/api/upgrade/check") }
             hold?.countDown()
+            val joined = second.await()
+            assertEquals(HttpStatusCode.OK, joined.status)
+            assertEquals("0.4.1", joined.state().getValue("latest").jsonPrimitive.content)
             val done = first.await()
             assertEquals(HttpStatusCode.OK, done.status)
             assertEquals("0.4.1", done.state().getValue("latest").jsonPrimitive.content)

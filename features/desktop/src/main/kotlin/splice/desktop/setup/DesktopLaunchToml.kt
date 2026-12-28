@@ -43,7 +43,7 @@ public class DesktopLaunchToml(private val env: EnvReader = EnvReader(System::ge
         read()?.findings?.firstOrNull { it.path == SEAT_GROUP_PATH }?.let { "$SEAT_GROUP_PATH ${it.message}" }
 
     /** The `[desktop]` table as splice.toml writes it. */
-    private fun read(): DesktopRead? = text()?.let { DesktopToml.split(it).read }
+    internal fun read(): DesktopRead? = text()?.let { DesktopToml.split(it).read }
 
     private fun text(): String? {
         val file = TopologyLoader.configPath(env)

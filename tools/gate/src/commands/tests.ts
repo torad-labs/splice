@@ -1,0 +1,47 @@
+// `gate tests` — finds the tests that cannot catch a bug a person would meet (src/lib/test-worth.ts), and rejects new ones.
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { layout } from "../lib/repo.ts";
+import { baselineOf, readIn, TEST_WORTH_BASELINE, testSourcesOf, testWorthProblems, worthlessTests } from "../lib/test-worth.ts";
+
+export const usage =
+  "tests                                reject new tests that catch nothing a person would meet\n" +
+  "  tests --list [text]                  name every such test, or those whose file or fault holds the text\n" +
+  "  tests --shrink                       record that there are fewer; it never records more";
+
+export function tests(argv: readonly string[]): number {
+  const [option, text = ""] = argv;
+  if (option !== undefined && option !== "--list" && option !== "--shrink") {
+    console.error(`gate tests: unknown argument ${option}`);
+    return 2;
+  }
+  const { repoRoot } = layout();
+  const { findings, tests: total } = worthlessTests(testSourcesOf(repoRoot), readIn(repoRoot));
+  if (option === "--list") {
+    for (const { fault, file, line, name, why } of findings) {
+      const row = `${fault}\t${file}:${line}\t${name}\t${why}`;
+      if (row.includes(text)) console.log(row);
+    }
+    return 0;
+  }
+  const path = join(repoRoot, TEST_WORTH_BASELINE);
+  const problems = testWorthProblems(findings, readFileSync(path, "utf8"));
+  if (option === "--shrink") {
+    const added = problems.filter((problem) => !problem.includes("is down from"));
+    if (added.length === 0) {
+      writeFileSync(path, baselineOf(findings));
+      console.log(`test-worth: ${findings.length} of ${total} tests left`);
+      return 0;
+    }
+    return report(added);
+  }
+  if (problems.length > 0) return report(problems);
+  console.log(`test-worth: PASS (${findings.length} of ${total} older tests still to replace)`);
+  return 0;
+}
+
+function report(problems: readonly string[]): number {
+  for (const problem of problems) console.error(`  ✗ ${problem}`);
+  console.error("test-worth: FAIL");
+  return 1;
+}

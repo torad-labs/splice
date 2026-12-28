@@ -1,0 +1,31 @@
+# Antigravity (`agy acp`) silently clips its wrapped `<USER_REQUEST>` envelope at 192,000 UTF-8 bytes without
+# returning an ACP error. Every prompt sent to `agy` must therefore go through `AgySession.prompt`
+# (`SESSION_PROMPT_METHOD` in `AgyPromptBudget.kt`), whose callers (`DoorPromptSize` / `DoorAgySession` on `/door` and
+# `DesktopSession` on `splice desktop acp`) measure against `AgyPromptBudget` before dispatching.
+#
+# Exempts the single `const val` declaration by shape (`single-source-declaration`), which `gate rules` also checks
+# has at most one declaration across the repository.
+id: kt-agy-prompt-single-author
+language: kotlin
+severity: error
+message: "Send ACP prompts only through AgySession.prompt (SESSION_PROMPT_METHOD in AgyPromptBudget.kt), measured against AgyPromptBudget so agy never silently clips prompts at 192,000 bytes."
+files:
+  - "**/src/main/**/*.kt"
+  - "**/src/main/**/*.kts"
+rule:
+  any:
+    - all:
+        - kind: string_literal
+          regex: 'session/prompt'
+        - not:
+            inside:
+              matches: single-source-declaration
+              stopBy: end
+    - pattern: $PREFIX + $SUFFIX
+constraints:
+  PREFIX:
+    kind: string_literal
+    regex: '^"session/?"$'
+  SUFFIX:
+    kind: string_literal
+    regex: '^"/?prompt"$'

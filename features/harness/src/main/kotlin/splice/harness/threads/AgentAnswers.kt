@@ -7,9 +7,7 @@ package splice.harness.threads
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
 import splice.core.capability.Capability
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
@@ -25,7 +23,6 @@ import splice.harness.hook.HookRuns
 import splice.harness.workers.WorkerEnd
 import splice.harness.workers.WorkerPosted
 import splice.head.port.Held
-import splice.upstream.codemode.ProcessDispatchers
 
 /** What a held turn waits for. */
 internal fun interface HeldWork<T> {
@@ -148,10 +145,7 @@ internal class AgentAnswers(
     /** A port's tool answers in the daemon's own thread pool; its answer is the call's result. */
     private suspend fun ported(tool: AgentTool.OfPort, input: JsonElement, posted: WorkerPosted): Settled {
         posted.posted()
-        val answer = withContext(ProcessDispatchers().io()) {
-            val source = tool.offered.source ?: tool.port
-            source.answer(tool.offered.name, input as? JsonObject ?: JsonObject(emptyMap()), tool.session)
-        }
+        val answer = tool.answer(input)
         return if (answer.error) Settled.Error(answer.text) else Settled.Text(answer.text)
     }
 

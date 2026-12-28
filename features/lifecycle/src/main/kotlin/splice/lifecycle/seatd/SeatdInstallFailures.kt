@@ -57,6 +57,6 @@ internal class SeatdInstallFailures {
 
     fun inProgress(): Failed = Failed(
         Failure.INSTALL_IN_PROGRESS,
-        "Another seatd install is running. Wait for it to finish.",
+        "This process already owns the seatd installation lock.",
     )
 }

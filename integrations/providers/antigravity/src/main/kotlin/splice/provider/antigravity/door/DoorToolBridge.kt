@@ -10,6 +10,7 @@ import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -38,13 +39,14 @@ internal data class AnthropicToolDef(
     val name: String,
     val description: String,
     val inputSchema: JsonObject,
+    val local: Boolean = false,
 )
 
 /** One tool call agy invoked on our loopback MCP server, paused waiting for Desktop Chat's result. */
 internal data class BridgedToolCall(
     val id: String,
     val name: String,
-    val inputJson: String,
+    val input: JsonObject,
 )
 
 /** One tool result Desktop Chat returned in its follow-up `/v1/messages` request, its [content] as MCP items. */
@@ -61,6 +63,8 @@ internal class PromptMailbox {
     // Guarded by PromptRegistry.stateLock.
     var open: Boolean = true
     val answered = mutableSetOf<String>()
+    val desktop = mutableSetOf<String>()
+    val callbacks = mutableSetOf<String>()
 
     val calls: ReceiveChannel<BridgedToolCall> get() = channel
 
@@ -68,12 +72,20 @@ internal class PromptMailbox {
 
     fun closeChannel() {
         open = false
+        desktop.clear()
         channel.close()
     }
 }
 
+internal fun interface AbandonedPrompt {
+    fun retire(mailbox: PromptMailbox)
+}
+
 /** Virtual loopback HTTP MCP server for one pooled Desktop Chat `agy acp` session. */
-internal class DoorToolBridge : AutoCloseable {
+internal class DoorToolBridge(
+    private val waitMs: Long = TimeUnit.SECONDS.toMillis(TOOL_WAIT_SECONDS),
+    private val abandoned: AbandonedPrompt = AbandonedPrompt { },
+) : AutoCloseable {
     private val tokenHex: String = ByteArray(DOOR_BRIDGE_TOKEN_BYTES)
         .also { SecureRandom().nextBytes(it) }
         .joinToString("") { "%02x".format(it) }
@@ -110,11 +122,18 @@ internal class DoorToolBridge : AutoCloseable {
     /** Ends [mailbox] atomically, closing its channel and failing any pending calls owned by it. */
     fun endPrompt(mailbox: PromptMailbox, reason: String) = registry.endPrompt(mailbox, reason)
 
+    fun offerToDesktop(mailbox: PromptMailbox, id: String): Boolean = registry.offerToDesktop(mailbox, id)
+
+    fun outstanding(mailbox: PromptMailbox): List<String> = registry.outstanding(mailbox)
+
     fun matchesAll(mailbox: PromptMailbox, results: List<BridgedToolResult>): Boolean =
         registry.matchesAll(mailbox, results)
 
     fun isCallPending(mailbox: PromptMailbox, callId: String): Boolean =
         registry.isCallPending(mailbox, callId)
+
+    fun deliverResults(mailbox: PromptMailbox, ask: DoorAgyAsk, journal: DoorToolJournal) =
+        registry.deliverResults(mailbox, ask, journal)
 
     fun supplyResults(mailbox: PromptMailbox, results: List<BridgedToolResult>): Int =
         registry.supplyResults(mailbox, results)
@@ -181,7 +200,7 @@ internal class DoorToolBridge : AutoCloseable {
         val args = params["arguments"] as? JsonObject ?: JsonObject(emptyMap())
         val id = "toolu_${UUID.randomUUID().toString().replace("-", "").take(TOOL_ID_CHARS)}"
         val future = CompletableFuture<BridgedToolResult>()
-        if (!registry.registerCall(id, name, JsonWire.string(args), future)) {
+        if (!registry.registerCall(id, name, args, future)) {
             return refused(rpcId, "No active chat turn to execute tool '$name'")
         }
         val result = awaitResult(id, future)
@@ -192,23 +211,28 @@ internal class DoorToolBridge : AutoCloseable {
         DoorToolRpc.result(rpcId, DoorToolRpc.toolContent(listOf(DoorToolRpc.text(reason)), isError = true))
 
     private fun awaitResult(id: String, future: CompletableFuture<BridgedToolResult>): BridgedToolResult = try {
-        future.get(TOOL_WAIT_SECONDS, TimeUnit.SECONDS)
+        future.get(waitMs, TimeUnit.MILLISECONDS)
     } catch (failure: InterruptedException) {
         HandledFailures.record("antigravity.door_tool_bridge.await_interrupted", failure)
-        registry.removePending(id)
-        failed(id, "tool execution interrupted")
+        expire(id, future, "tool execution interrupted")
     } catch (failure: TimeoutException) {
         HandledFailures.record("antigravity.door_tool_bridge.await_timeout", failure)
-        registry.removePending(id)
-        failed(id, "timed out waiting for client tool result")
+        expire(id, future, "timed out waiting for client tool result")
     } catch (failure: ExecutionException) {
         HandledFailures.record("antigravity.door_tool_bridge.await_execution", failure)
-        registry.removePending(id)
-        failed(id, "tool execution failed")
+        expire(id, future, "tool execution failed")
     }
 
-    private fun failed(id: String, reason: String): BridgedToolResult =
-        BridgedToolResult(id, listOf(DoorToolRpc.text(reason)), isError = true)
+    private fun expire(
+        id: String,
+        future: CompletableFuture<BridgedToolResult>,
+        reason: String,
+    ): BridgedToolResult {
+        registry.expire(id)?.let(abandoned::retire)
+        // A callback that won the lock at the deadline already delivered its result.
+        val failure = BridgedToolResult(id, listOf(DoorToolRpc.text(reason)), isError = true)
+        return if (future.isCompletedExceptionally) failure else future.getNow(failure)
+    }
 }
 
 /** Coordinates atomic prompt-mailbox ownership and pending tool futures under one in-memory monitor. */
@@ -240,22 +264,31 @@ private class PromptRegistry {
     fun registerCall(
         id: String,
         name: String,
-        inputJson: String,
+        input: JsonObject,
         future: CompletableFuture<BridgedToolResult>,
     ): Boolean = synchronized(stateLock) {
         val prompt = activePrompt?.takeIf { it.open }
         if (closed || prompt == null) return@synchronized false
         pending[id] = PendingCall(prompt, future)
-        if (!prompt.tryEnqueue(BridgedToolCall(id, name, inputJson))) {
+        if (!prompt.tryEnqueue(BridgedToolCall(id, name, input))) {
             pending.remove(id)
             return@synchronized false
         }
         true
     }
 
+    fun offerToDesktop(mailbox: PromptMailbox, id: String): Boolean = synchronized(stateLock) {
+        pending[id]?.owner === mailbox && mailbox.desktop.add(id)
+    }
+
+    fun outstanding(mailbox: PromptMailbox): List<String> = synchronized(stateLock) {
+        mailbox.desktop.toList()
+    }
+
     fun matchesAll(mailbox: PromptMailbox, results: List<BridgedToolResult>): Boolean = synchronized(stateLock) {
         // A parallel follow-up can repeat earlier answers, but a foreign result needs a fresh prompt.
-        results.any { pending[it.toolUseId]?.owner === mailbox } &&
+        val relevant = mailbox.desktop.isNotEmpty() || results.any { pending[it.toolUseId]?.owner === mailbox }
+        relevant && results.isNotEmpty() &&
             results.all { it.toolUseId in mailbox.answered || pending[it.toolUseId]?.owner === mailbox }
     }
 
@@ -263,28 +296,45 @@ private class PromptRegistry {
         pending[callId]?.owner === mailbox
     }
 
-    fun supplyResults(mailbox: PromptMailbox, results: List<BridgedToolResult>): Int {
-        val completed = synchronized(stateLock) {
-            buildList {
-                for (result in results) {
-                    val entry = pending[result.toolUseId]
-                    if (entry != null && entry.owner === mailbox) {
-                        pending.remove(result.toolUseId)
-                        mailbox.answered.add(result.toolUseId)
-                        add(entry.future to result)
-                    }
-                }
+    /** Timeout must not remove an ID between choosing the correction's recipient, making the
+     * receipt durable and completing the call. Only this session's MCP handlers share the lock. */
+    fun deliverResults(mailbox: PromptMailbox, ask: DoorAgyAsk, journal: DoorToolJournal) {
+        synchronized(stateLock) {
+            val callback = DoorDigests().of(ask.transcript.said)
+            if (!mailbox.callbacks.add(callback)) return
+            val results = ask.pendingResults(mailbox.desktop)
+            if (results.isNotEmpty()) {
+                journal.finish(results)
+                val delivered = supplyResults(mailbox, journal.withMessages(results))
+                if (delivered == results.size) journal.markMessagesSupplied()
+            } else if (ask.besideResults.isNotEmpty()) {
+                journal.queue(ask.copy(latestUserContent = JsonArray(ask.besideResults)))
             }
         }
-        var matched = 0
-        for ((future, result) in completed) {
-            if (future.complete(result)) matched += 1
-        }
-        return matched
     }
 
-    fun removePending(id: String) {
-        synchronized(stateLock) { pending.remove(id) }
+    /** The futures are private to the blocking MCP handlers. Commit under the same lock as expiry. */
+    fun supplyResults(mailbox: PromptMailbox, results: List<BridgedToolResult>): Int = synchronized(stateLock) {
+        results.count { result ->
+            val entry = pending[result.toolUseId]
+            if (entry != null && entry.owner === mailbox) {
+                pending.remove(result.toolUseId)
+                mailbox.desktop.remove(result.toolUseId)
+                mailbox.answered.add(result.toolUseId)
+                entry.future.complete(result)
+            } else {
+                false
+            }
+        }
+    }
+
+    /** Only calls already exposed to Desktop can strand a paused HTTP turn. A local call, or a
+     * newly arrived call that the reader has not forwarded yet, is not an outstanding callback. */
+    fun expire(id: String): PromptMailbox? = synchronized(stateLock) {
+        val mailbox = pending.remove(id)?.owner ?: return@synchronized null
+        if (!mailbox.desktop.remove(id) || mailbox.desktop.isNotEmpty()) return@synchronized null
+        mailbox.closeChannel()
+        mailbox
     }
 
     fun close(): Boolean {

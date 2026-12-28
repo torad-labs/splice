@@ -31,6 +31,8 @@ internal class ModLines {
     }
 
     public fun list(body: JsonObject): String = buildString {
+        val rosterNote = value(body, "rosterError").takeIf(String::isNotBlank)
+        if (rosterNote != null) appendLine("Warning: $rosterNote")
         val mods = (body["mods"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
         if (mods.isEmpty()) {
             append("No mods installed. Use splice mod install <folder|tarball> to add one.")
@@ -101,7 +103,8 @@ internal class ModLines {
                     "then run splice mod enable ${name(row)}.\n" +
                     "Once running, it will hear turns, including in sessions already running. $SESSION_NOTICE"
             value(row, MOD_RUNTIME_STATE_FIELD) == "failed" -> "It is not running: $why"
-            value(row, MOD_RUNTIME_STATE_FIELD) == "starting" -> "Still loading. See splice mod list for its state."
+            value(row, MOD_RUNTIME_STATE_FIELD) == "starting" ->
+                why.ifBlank { "Still loading. See splice mod list for its state." }
             value(row, MOD_RUNTIME_STATE_FIELD) == "restarting" -> why
             (row["served"] as? JsonArray)?.singleOrNull()?.let(JsonScalars::str) ==
                 splice.mods.events.TAGGED_REQUEST ->

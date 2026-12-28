@@ -6,16 +6,19 @@ package splice.desktop.acp
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.future.asCompletableFuture
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.provider.antigravity.peer.DesktopPeerMessage
 import splice.provider.antigravity.peer.DesktopPeerOutcome
 import splice.sessions.peer.store.DeliveryStatus
+import splice.sessions.peer.store.InboundFrame
 import splice.upstream.LifecycleScope
 
 // why: one peer's largest send burst is 100 (`splice peer limit`), and 100 texts of 32 KiB stay near 3 MB.
@@ -28,8 +31,6 @@ private const val ACP_PEER_HELD_AFTER_MS = 250L
 private const val ACP_PEER_LAST_RECEIPTS_MS = 2_000L
 
 private const val ACP_PEER_HELD_DETAIL = "the session is busy and takes this message when its current answer ends"
-private const val ACP_PEER_FULL_DETAIL =
-    "$ACP_PEER_WAITING_MAX messages already wait for this session; send it again later"
 private const val ACP_PEER_CLOSED_DETAIL = "the session ended before it took this message"
 
 /** Tells one message's sender what became of it. */
@@ -38,23 +39,62 @@ internal fun interface AcpPeerReceipt {
 }
 
 /** The messages waiting for one session, their senders told on [io]. */
-internal class DesktopPeerQueue(io: CoroutineDispatcher, private val log: LogSink) {
+internal class DesktopPeerQueue(
+    io: CoroutineDispatcher,
+    private val log: LogSink,
+    private val transfer: TransferWriter? = null,
+) {
+    @Volatile private var switching = false
+
     /** Outlives the session's own scope, so that a session that ends or fails still tells every sender. */
     private val telling = LifecycleScope(io)
     private val waiting = Channel<DesktopPeerMessage>(ACP_PEER_WAITING_MAX) { message ->
-        message.outcome.complete(DesktopPeerOutcome.Dropped(ACP_PEER_CLOSED_DETAIL))
+        unclaimed(message)
     }
 
     public val incoming: ReceiveChannel<DesktopPeerMessage> get() = waiting
 
-    /** Puts [content] behind the messages already waiting, or tells [sender] at once why it can't. */
-    public suspend fun add(content: String, sender: AcpPeerReceipt) {
-        val message = DesktopPeerMessage(content)
+    /** A full queue backpressures the bounded set of socket readers. Never discard an admitted envelope. */
+    public suspend fun add(content: String, sender: AcpPeerReceipt, frame: InboundFrame.Message? = null) {
+        val message = DesktopPeerMessage(content) { frame != null && transfer?.append(frame) == true }
         val queued = waiting.trySend(message)
-        when {
-            queued.isSuccess -> telling.launch { follow(message, sender) }
-            queued.isClosed -> sender.tell(DeliveryStatus.DROPPED, ACP_PEER_CLOSED_DETAIL)
-            else -> sender.tell(DeliveryStatus.REFUSED, ACP_PEER_FULL_DETAIL)
+        if (queued.isClosed) {
+            if (switching) {
+                message.handOver()
+                follow(message, sender)
+            } else {
+                sender.tell(DeliveryStatus.DROPPED, ACP_PEER_CLOSED_DETAIL)
+            }
+            return
+        }
+        telling.launch { follow(message, sender) }
+        if (!queued.isSuccess) {
+            try {
+                waiting.send(message)
+            } catch (closed: ClosedSendChannelException) {
+                HandledFailures.record("desktop.peer.admission_ended", closed, log)
+                if (!message.outcome.isCompleted) unclaimed(message)
+            }
+        }
+    }
+
+    private fun unclaimed(message: DesktopPeerMessage) {
+        if (switching) {
+            message.handOver()
+        } else {
+            message.outcome.complete(
+                DesktopPeerOutcome.Dropped(ACP_PEER_CLOSED_DETAIL),
+            )
+        }
+    }
+
+    /** No more receives by agy. Drain buffered messages and suspended sends in their original order. */
+    fun handOver() {
+        switching = true
+        waiting.close()
+        while (true) {
+            val message = waiting.tryReceive().getOrNull() ?: break
+            message.handOver()
         }
     }
 
@@ -75,6 +115,9 @@ internal class DesktopPeerQueue(io: CoroutineDispatcher, private val log: LogSin
         val soon = withTimeoutOrNull(ACP_PEER_HELD_AFTER_MS) { message.outcome.await() }
         if (soon == null) sender.tell(DeliveryStatus.HELD, ACP_PEER_HELD_DETAIL)
         when (val outcome = message.outcome.await()) {
+            DesktopPeerOutcome.Transferred -> if (soon != null) {
+                sender.tell(DeliveryStatus.HELD, "the message is waiting for the new model's peer inbox")
+            }
             DesktopPeerOutcome.Delivered -> sender.tell(DeliveryStatus.DELIVERED, null)
             is DesktopPeerOutcome.Dropped -> sender.tell(DeliveryStatus.DROPPED, outcome.detail)
         }

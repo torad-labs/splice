@@ -4,8 +4,8 @@
 // entry as it was; what `_meta.json` held before is kept in splice's desktop record (DesktopAppRecord). Taking it out
 // removes both and applies again what splice replaced, unless the person applied another configuration meanwhile, in
 // which case their choice stays; a `_meta.json` that splice found is written back byte for byte where nothing else in
-// it changed, and one splice made is removed, with the folder when splice made it and it is empty. splice never opens
-// the managed file, the keyring or any of Desktop's encrypted stores.
+// it changed, and one splice made is removed, with the folder when splice made it and it is empty. splice never writes
+// the managed file, and never opens the keyring or any of Desktop's encrypted stores.
 //
 // desktop-policy (outcome 9): the configuration splice writes carries its policy for Desktop, the default the build
 // ships with what the person set up in Claude Code laid over it, and a daemon start gives the same to any applied
@@ -16,8 +16,10 @@ package splice.desktop.setup
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.client.ManagedSettings
 import splice.client.desktop.DesktopAppConfig
 import splice.client.desktop.DesktopConfigId
+import splice.client.desktop.DesktopManagedFile
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -39,24 +41,27 @@ public class DesktopAppLibrary(
     private val log: LogSink = LogSink {},
 ) {
     private val files = DesktopLibraryFiles()
+    internal val launch = overrides?.let {
+        DesktopCodeLaunch(config.env, it.file.parent, ManagedSettings(config.osName))
+    }
 
     /** splice's policy for this Desktop, layer by layer, the console's values among them. */
     public val layers: DesktopPolicyLayers = DesktopPolicyLayers(config, defaults, overrides)
 
-    /** The first existing managed configuration file for this platform (or the test fixture when redirected).
-     *  Checking file existence without opening or parsing macOS MDM plists is intentionally conservative per
-     *  `docs/specs/desktop-full.md`. */
-    private val managedFile: Path?
-        get() = (DesktopManagedPolicy.redirected?.let(::listOf) ?: managedPaths)
-            .firstOrNull { Files.exists(it, LinkOption.NOFOLLOW_LINKS) }
+    private val managedReader = DesktopManagedFile()
 
-    /** Why splice's configuration can't be put in now, or null when it can: a managed configuration exists (which
-     *  decides Desktop's provider over any local one; only its existence is asked), the library holds a file splice
-     *  can't read, or the library can't be written. */
+    /** The first managed configuration of this platform (or the test fixture when redirected) beside which Desktop
+     *  reads no local one, after its path and why (DesktopManagedFile); null when Desktop still reads the library. */
+    private fun shadowing(): String? = (DesktopManagedPolicy.redirected?.let(::listOf) ?: managedPaths)
+        .filter { Files.exists(it, LinkOption.NOFOLLOW_LINKS) }
+        .firstNotNullOfOrNull { file -> managedReader.shadows(file)?.let { "$file: $it" } }
+
+    /** Why splice's configuration can't be put in now, or null when it can: a managed configuration decides Desktop's
+     *  provider, the library holds a file splice can't read, or the library can't be written. */
     public fun refusal(): String? {
-        val activeManaged = managedFile
+        val shadowed = shadowing()
         return when {
-            activeManaged != null -> "$activeManaged $MANAGED_DECIDES"
+            shadowed != null -> "$shadowed, $MANAGED_DECIDES"
             !Files.isDirectory(config.library) -> files.unwritable(config.library)
             else -> unreadable(config.library) ?: files.unwritable(config.library)
         }
@@ -102,8 +107,8 @@ public class DesktopAppLibrary(
         return config.nameOf(meta, applied) ?: applied
     }
 
-    /** Whether a managed configuration exists, asked of its existence alone. */
-    public fun managed(): Boolean = managedFile != null
+    /** Whether a managed configuration leaves the library unread. */
+    public fun managed(): Boolean = shadowing() != null
 
     /** The MCP servers this Desktop's `claude_desktop_config.json` holds, splice's and the person's, by name. */
     public fun servers(): Set<String> = profileSync.serversIn(config.profiles.gateway).keys
@@ -128,7 +133,7 @@ public class DesktopAppLibrary(
     /** [models] written as the model list of the configuration this library applies, and splice's policy given to it
      *  where it says nothing (DesktopAppConfig.withPolicy), when that configuration points Desktop at [door]; whether
      *  anything was written. A library that applies none, or one that points elsewhere, is left as it is: this never
-     *  applies a configuration, changes a key one sets only to the value the console holds for it, and never opens the
+     *  applies a configuration, changes a key one sets only to the value the console holds for it, and never writes the
      *  managed file. Desktop reads it at its next launch. The console's policy values are given over what the
      *  configuration says, and each key of [reset], which the console no longer holds, goes back to splice's policy
      *  (DesktopPolicyLayers.forced). What is written carries [revision] among its headers ([CONFIG_REVISION_HEADER]),
@@ -142,7 +147,8 @@ public class DesktopAppLibrary(
         val (file, current) = onDoor(door) ?: return false
         syncProfileBestEffort()
         val withModels = if (models != null) config.withModels(current, models) else current
-        val updated = layers.forced(config.withPolicy(withModels, policy()), reset)
+        val published = layers.forced(config.withPolicy(withModels, layers.effective()), reset)
+        val updated = withLauncher(published)
         return if (updated == current) {
             false
         } else {
@@ -175,7 +181,10 @@ public class DesktopAppLibrary(
 
     /** splice's configuration [id] written for [door] and [helper] as [revision], with its policy for Desktop. */
     public fun rewrite(id: String, door: String, helper: Path, revision: String? = null): Unit =
-        files.write(config.file(id), stamped(config.config(door, helper.toString(), policy()), revision))
+        files.write(config.file(id), stamped(profile(door, helper), revision))
+
+    private fun profile(door: String, helper: Path): JsonObject =
+        withLauncher(config.config(door, helper.toString(), layers.effective()))
 
     /** [configuration] with [revision] among the headers each of Desktop's requests carries; as it is with none. */
     private fun stamped(configuration: JsonObject, revision: String?): JsonObject {
@@ -185,23 +194,18 @@ public class DesktopAppLibrary(
         return JsonObject(configuration + (REQUEST_HEADERS to marked))
     }
 
-    /** splice's policy for Desktop now: the build's default, with what the person set up in Claude Code over it,
-     *  and the values they set in the console over that. */
-    private fun policy(): JsonObject = layers.effective()
+    private fun withLauncher(profile: JsonObject): JsonObject = launch?.applyTo(profile) ?: profile
 
-    /** Why [library] can't be read: it can't be listed, a file in it can't be read, or its `_meta.json` holds no JSON
-     *  object. Null when it can. */
+    /** Why [library] can't be read: it can't be listed, or its `_meta.json` can't be read as a JSON object.
+     *  Unrelated files or dangling links in [library] that splice never reads do not block Desktop setup. */
     private fun unreadable(library: Path): String? {
-        val listed = Cancellables.runCatchingCancellable { Files.list(library).use { it.toList() } }
+        Cancellables.runCatchingCancellable { Files.list(library).close() }
             .getOrElse { return "$library can't be read (${SafeFailureText.render(it)})" }
-        val unread = listed.firstOrNull { !Files.isReadable(it) }
-        val meta = files.read(config.meta)
-        val metaExists = Files.exists(config.meta, LinkOption.NOFOLLOW_LINKS)
-        val metaRegular = !metaExists || Files.isRegularFile(config.meta, LinkOption.NOFOLLOW_LINKS)
         return when {
-            unread != null -> "$unread can't be read"
-            !metaRegular -> "${config.meta} is not a regular file"
-            metaExists && meta == null -> "${config.meta} can't be read as a JSON object"
+            !Files.exists(config.meta, LinkOption.NOFOLLOW_LINKS) -> null
+            !Files.isRegularFile(config.meta, LinkOption.NOFOLLOW_LINKS) -> "${config.meta} is not a regular file"
+            !Files.isReadable(config.meta) -> "${config.meta} can't be read"
+            files.read(config.meta) == null -> "${config.meta} can't be read as a JSON object"
             else -> null
         }
     }
@@ -216,6 +220,6 @@ internal object DesktopManagedPolicy {
 // Desktop's key for the headers every request of its carries.
 private const val REQUEST_HEADERS = "inferenceCustomHeaders"
 
-// Why a managed configuration refuses app mode, after its path.
-private const val MANAGED_DECIDES = "exists: a managed configuration decides Claude Desktop's provider over any " +
-    "local one, so splice's would not be used"
+// Why a managed configuration refuses app mode, after its path and what it holds.
+private const val MANAGED_DECIDES = "so a managed configuration decides Claude Desktop's provider over any local " +
+    "one and splice's would not be used"

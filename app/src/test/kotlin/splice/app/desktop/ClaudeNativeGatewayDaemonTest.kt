@@ -27,7 +27,9 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import splice.accounts.claude.ClaudeAccountIdentity
 import splice.app.Daemon
+import splice.app.DaemonStartup
 import splice.auth.claude.ClaudeCredentialProfiles
+import splice.auth.claude.ClaudeLoginLocations
 import splice.core.auth.CredentialKey
 import splice.core.auth.RefreshAttempt
 import splice.core.config.UserHome
@@ -123,7 +125,13 @@ private class NativeMessagesProvider {
     }
 }
 
-private class GatewayContext(val tmp: Path, val provider: NativeMessagesProvider, val port: Int, state: Path) {
+private class GatewayContext(
+    val tmp: Path,
+    val provider: NativeMessagesProvider,
+    val port: Int,
+    state: Path,
+    val key: String,
+) {
     val home: Path = Files.createDirectories(tmp.resolve("home"))
     val xdg: Path = Files.createDirectories(tmp.resolve("config"))
     val credentials: Path = home.resolve(".claude/.credentials.json")
@@ -139,11 +147,11 @@ private class GatewayContext(val tmp: Path, val provider: NativeMessagesProvider
     val toml: String = """
         [daemon]
         control_port = $port
-        [providers.claude]
+        [providers.$key]
         dialect = "anthropic-passthrough"
         base_url = "${provider.baseUrl}"
         auth = { kind = "client" }
-        [providers.claude.overrides]
+        [providers.$key.overrides]
         quotaPoll = "off"
     """.trimIndent() + "\n"
     val config: Path = home.resolve("splice.toml").also { Files.writeString(it, toml) }
@@ -180,21 +188,26 @@ class ClaudeNativeGatewayDaemonTest {
         verifyLayout(tmp, tmp.resolve("volume/splice/state"))
     }
 
-    private fun verifyLayout(tmp: Path, state: Path) {
+    @Test
+    @Timeout(value = 5, unit = TimeUnit.MINUTES)
+    fun `a provider named anthropic owns the native login for both discovery and turns`(@TempDir tmp: Path) {
+        verifyLayout(tmp, tmp.resolve("home/.splice/state"), "anthropic")
+    }
+
+    private fun verifyLayout(tmp: Path, state: Path, key: String = "claude") {
         val provider = NativeMessagesProvider()
         try {
-            verifyGateway(tmp, provider, state)
+            verifyGateway(GatewayContext(tmp, provider, controlPort, state, key))
         } finally {
             provider.stop()
             client.close()
         }
     }
 
-    private fun verifyGateway(tmp: Path, provider: NativeMessagesProvider, state: Path) {
-        val ctx = GatewayContext(tmp, provider, controlPort, state)
+    private fun verifyGateway(ctx: GatewayContext) {
         ctx.writeNativeLogin()
         UserHome.within(ctx.home) {
-            DesktopFixtures.within(tmp.resolve("etc/managed-settings.json")) {
+            DesktopFixtures.within(ctx.tmp.resolve("etc/managed-settings.json")) {
                 runBlocking { runGateway(ctx) }
             }
         }
@@ -211,12 +224,14 @@ class ClaudeNativeGatewayDaemonTest {
             log = { logged += it },
             refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
             topologyPath = ctx.config,
+            // Trust only this test server as Anthropic; normal installs must never trust arbitrary loopback URLs.
+            startup = DaemonStartup(claudeLogins = ClaudeLoginLocations(state, ctx.provider.baseUrl)),
         )
         daemon.start()
         try {
             awaitDaemon(logged)
             verifyModelsAndTurn(ctx, mgmt, terminal)
-            verifyAccounts(mgmt)
+            verifyAccounts(mgmt, ctx.key)
             verifyDesktop(ctx, mgmt)
         } finally {
             daemon.stop()
@@ -269,10 +284,12 @@ class ClaudeNativeGatewayDaemonTest {
     }
 
     /** Accounts lists the login the provider is serving on, once, though no head carries it. */
-    private suspend fun verifyAccounts(mgmt: String) {
+    private suspend fun verifyAccounts(mgmt: String, provider: String) {
         val body = get(mgmt, "/api/accounts")
         val row = json.parseToJsonElement(body).jsonObject.getValue("accounts").jsonArray.single().jsonObject
-        assertEquals("claude", row.str("provider"), body)
+        assertEquals(provider, row.str("provider"), body)
+        assertEquals(provider, row.getValue("heads").jsonArray.single().jsonPrimitive.content, body)
+        assertEquals("native:claude", row.str("selector_key"), body)
         assertEquals("claude", row.getValue("login_place").jsonObject.str("id"), body)
         assertEquals("true", row.str("available"), body)
         assertEquals(JsonNull, row["refusal"], body)

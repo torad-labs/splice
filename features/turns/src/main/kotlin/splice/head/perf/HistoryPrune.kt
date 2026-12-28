@@ -38,12 +38,7 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
-
-// why: rewriting hundreds of megabytes of records can outlast one head's drain budget; the file lane
-// still owns the task if this bounded HTTP wait expires, and the next read says what is there now.
-private const val PRUNE_WAIT_MS = 120_000L
 
 // why: a sibling of the file being rewritten, so the move is a rename within one directory and
 // therefore atomic. The suffix cannot parse as a record name, so a concurrent read never counts it.
@@ -66,9 +61,8 @@ internal class HistoryPrune(private val log: LogSink = LogSink(DaemonLog::write)
             }
         }
         if (!queued) stop("the file lane refused the history prune")
-        if (!ready.await(PRUNE_WAIT_MS, TimeUnit.MILLISECONDS)) {
-            stop("the history prune is still running; read the history again before retrying")
-        }
+        // The control route bounds each HTTP wait. The original operation follows the lane to completion.
+        ready.await()
         checkNotNull(result.get()).getOrThrow()
     }
 

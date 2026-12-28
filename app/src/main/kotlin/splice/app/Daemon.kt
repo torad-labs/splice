@@ -72,6 +72,9 @@ import splice.desktop.setup.DesktopPolicyOverrides
 import splice.desktop.setup.DesktopProfileSync
 import splice.desktop.setup.SpliceDesktopMcp
 import splice.diagnostics.probe.LocalWindowRefresh
+import splice.harness.capabilities.HarnessInputs
+import splice.harness.capabilities.HeadHarness
+import splice.harness.capabilities.WorkerKeys
 import splice.head.compact.CompactionTail
 import splice.lifecycle.restart.ShutdownDaemon
 import splice.modes.api.ModeCaller
@@ -95,6 +98,7 @@ import splice.topology.TopologyLoader
 import splice.topology.TopologySnapshot
 import splice.topology.TopologyStatePaths
 import splice.upstream.codemode.ProcessDispatchers
+import splice.upstream.credentials.ApiKeyAuthProvider
 import splice.usage.quota.ClientUserAgent
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentSkipListMap
@@ -108,6 +112,7 @@ internal data class DaemonStartup(
     val traceStores: splice.app.head.HeadTraceStores? = null,
     /** What splice.toml declares, which a later read of it is compared with, where the daemon runs less than that. */
     val declared: Topology? = null,
+    val claudeLogins: ClaudeLoginLocations? = null,
 )
 
 public class Daemon internal constructor(
@@ -220,7 +225,7 @@ public class Daemon internal constructor(
             launches = LaunchTopology(
                 topology.remote,
                 topology.harnessCatalog,
-                ClaudeLoginLocations(statePaths).read(topology),
+                (startup.claudeLogins ?: ClaudeLoginLocations(statePaths)).read(topology),
                 clientScripts = topology.daemon.clientScripts != false,
             ),
             sharePort = topology.share.port,
@@ -409,6 +414,16 @@ public class Daemon internal constructor(
         enabled = desktop.harnesses.boot(),
         declared = topology.declaresProvider(ANTIGRAVITY_KEY),
         policies = controlPlane.modePolicies.desktop(),
+        modes = controlPlane.modes?.let { modes ->
+            val inputs = HarnessInputs(
+                emptyList(),
+                null,
+                WorkerKeys { env -> ApiKeyAuthProvider(env).keyNow() },
+                tools = ModeTools(modes, ANTIGRAVITY_KEY),
+                hooks = ModeHooks(modes, ANTIGRAVITY_KEY),
+            )
+            HeadHarness().direct(ANTIGRAVITY_KEY, inputs, controlPlane.probeScope, log)
+        },
     )
     private val stopLock = Mutex()
     private var stopped = false
@@ -622,6 +637,7 @@ public class Daemon internal constructor(
         controlPlane.modLaunches.stop()
         controlPlane.modTracking.stop()
         controlPlane.modRunner.leave(controlPlane.modSessions.confirmations)
+        val chats = antigravity.retire()
         closeBackground(HANDOVER_RECORDS_MS)
         // #525 (2026-11-13): the lock is freed when this returns, and the next daemon boots from there. No line said
         // how long this daemon still held it: the stretch from the heads' hand-over to the next daemon's first line
@@ -630,19 +646,28 @@ public class Daemon internal constructor(
         val closedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - handedOver)
         log("[daemon] retire: background work closed ${closedMs}ms after the heads; the lock is freed next\n")
         retired = true
-        kept
+        kept + chats
     }
 
-    /** Finish retained replies (heads, providers and any adopted team server listener) before closing the old control
-     *  engine. No daemon lock is held while they end. */
+    /** Finish retained replies (heads, providers, Antigravity Door chats and any adopted team server listener) before
+     *  closing the old control engine. No daemon lock is held while they end. */
     public suspend fun finish(withinMs: Long) {
         val routes = heads.values.map { it.head } + providers.running()
-        supervisorScope {
-            val serverFinish = launch { server.finish(withinMs) }
-            headShutdown.finishHeads(routes, withinMs, log) { controlPlane.ownership.close() }
-            serverFinish.join()
+        val began = System.nanoTime()
+        try {
+            supervisorScope {
+                val serverFinish = launch { server.finish(withinMs) }
+                val antigravityFinish = launch { antigravity.finish(withinMs) }
+                headShutdown.finishHeads(routes, withinMs, log)
+                antigravityFinish.join()
+                serverFinish.join()
+            }
+        } finally {
+            controlPlane.ownership.close()
+            val closedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began)
+            log("[daemon] retire: control closed ${closedMs}ms after the lock was freed\n")
+            controlPlane.modRunner.stop("handover")
         }
-        controlPlane.modRunner.stop("handover")
     }
 
     public suspend fun stop(): Unit = stopLock.withLock {
@@ -680,6 +705,7 @@ public class Daemon internal constructor(
 
             // A daemon that handed over closed these then, before the next daemon opened its own.
             if (!retired) closeBackground(Long.MAX_VALUE)
+            antigravity.close()
             stopped = true
         }
     }
@@ -707,7 +733,6 @@ public class Daemon internal constructor(
         headProbes.stop()
         managedHeadFactory.closeEvidenceLoads()
         controlPlane.cancelProbes()
-        antigravity.close()
         performance.close(recordsMs)
         topologyWindows.close()
     }

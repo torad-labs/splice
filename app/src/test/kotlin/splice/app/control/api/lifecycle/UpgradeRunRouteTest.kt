@@ -48,7 +48,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 private const val TIMEOUT_MS = 10_000L
 private const val POLL_MS = 25L
-private const val BUSY = "An upgrade is already running."
+private const val BUSY =
+    "A different release change is underway. Follow it at /api/upgrade/run before changing its target."
 private const val BAD_VERSION = "The version must be a release number like v0.4.1."
 private const val BAD_TYPES = "The version must be a release number like v0.4.1, and rollback true or false. " +
     "with must be one of: set_aside, unchecked, leave_out_broken."
@@ -125,6 +126,9 @@ class UpgradeRunRouteTest {
             val line = "[control] upgrade: started ${dir.fileName} (upgrade --to v9.9.9)\n"
             assertEquals(listOf(line), logged.filter { it.startsWith("[control] upgrade") })
 
+            val duplicate = post("/api/upgrade", """{"to":"v9.9.9"}""")
+            assertEquals(HttpStatusCode.Accepted, duplicate.status)
+            assertEquals(run["id"], body(duplicate)["run"]!!.jsonObject["id"])
             assertEquals(HttpStatusCode.Conflict, post("/api/upgrade", "").status, "a second run started")
             assertEquals(BUSY, error(post("/api/upgrade", """{"rollback":true}""")))
             assertEquals(1, launched.size)

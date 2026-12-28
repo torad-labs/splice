@@ -121,7 +121,7 @@ internal sealed class ClaudeAccountRemoval {
  *  answers to, or null. Only a login that can still send for that account, or that its command renews on its next run,
  *  holds it; one that is signed out holds nothing a turn can use, so signing that account in adds it. */
 public fun interface ClaudeHeldLogins {
-    public fun label(head: String, account: String): String?
+    public suspend fun label(head: String, account: String): String?
 }
 
 /** What [ClaudeAccountFolders.land] did with a finished sign-in. */
@@ -266,6 +266,8 @@ public class ClaudeAccountFolders(
      *  blocked card's menu offers, so it never ends with the card still held (Nov 11, 2026: a person signed in again
      *  because the card said it was blocked). */
     private suspend fun file(pending: ClaudePendingAccount, identity: ClaudeAccountIdentity): ClaudeAccountLanding {
+        // The native proof can wait for Anthropic. Read the destination only once that wait is over.
+        val native = held.label(pending.head, identity.uuid)
         val added = accounts(pending.head)
         val same = added.firstOrNull { it.identity?.uuid == identity.uuid }
         val other = added.firstOrNull { it.label == pending.label }?.identity
@@ -273,7 +275,7 @@ public class ClaudeAccountFolders(
         val there = if (same != null) {
             same.label.takeIf { it != pending.label }
         } else {
-            held.label(pending.head, identity.uuid)?.let { "native:$it" }
+            native?.let { "native:$it" }
         }
         return when {
             there != null -> {

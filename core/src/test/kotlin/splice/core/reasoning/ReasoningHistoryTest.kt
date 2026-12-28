@@ -8,12 +8,20 @@ import org.junit.jupiter.api.Test
 
 class ReasoningHistoryTest {
     @Test
-    fun `installed block token vector preserves length prefixes beyond the encoding buffer`() {
-        val history = ReasoningHistory().apply { block("user", "content", JsonPrimitive("x".repeat(8193))) }
-        assertEquals(
-            "splice-reasoning-at:1:b79a2085c347fea24cfb74f6d8b1fd34385fa29248e8e9281898a5425613e56f",
-            history.key,
+    fun `installed block token vectors preserve escaped UTF16 across encoding buffers`() {
+        // Legacy JSON spelling and big-endian UTF-16 lengths. Include lone surrogates, every control
+        // escape, and escapes beginning on both sides of the 2048-code-unit scratch boundary.
+        val alphabet = CharArray(Char.MAX_VALUE.code + 1) { it.toChar() }.concatToString()
+        val edges = ("x".repeat(2046) + "\n\"\\\u0001🚀").repeat(4)
+        val vectors = listOf(
+            "x".repeat(8193) to "b79a2085c347fea24cfb74f6d8b1fd34385fa29248e8e9281898a5425613e56f",
+            alphabet to "1e9d376ed8b5867af4a78a9d51e1f100a5dfc8150a3c3b4c9d16b162d107a942",
+            edges to "a8514e4dd0c0317534922d45ac36af6d372fd3fb5bad5316e035f6d0a0f6b6b6",
         )
+        for ((content, expected) in vectors) {
+            val history = ReasoningHistory().apply { block("user", "content", JsonPrimitive(content)) }
+            assertEquals("splice-reasoning-at:1:$expected", history.key)
+        }
     }
 
     @Test

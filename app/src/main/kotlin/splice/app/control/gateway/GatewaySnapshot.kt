@@ -101,7 +101,11 @@ internal class GatewaySnapshot {
         val seatd = resolveSeatd(env)
         val launch = DesktopPrograms(daemon.statePaths.stateDir, env).launch
         val wrapper = WrapperSettings(managedSettings.reading(env), launch)
-        val (policyStatus, policyDetail) = managedPolicySummary(wrapper)
+        val (policyStatus, policyDetail) = if (opened.switch.app.nativeCode) {
+            POLICY_CURRENT to "Native Claude Code through the gateway; no Code-tab wrapper required"
+        } else {
+            managedPolicySummary(wrapper)
+        }
         return buildJsonObject {
             put("enabled", mode == DesktopMode.APP || mode == DesktopMode.STANDARD || mode == DesktopMode.SIDE_BY_SIDE)
             put("mode", mode.wire)

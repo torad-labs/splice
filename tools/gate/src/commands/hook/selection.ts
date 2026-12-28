@@ -77,11 +77,15 @@ export function testSelection(
   checked: readonly string[],
 ): TestImpact {
   try {
+    if (multipleBases(repoRoot, refs)) return { mode: "full", why: "the same tip is being pushed against different bases" };
     const listed = git(tree, ["ls-files", "-sz"]);
     if (listed.status !== 0) throw new Error(`git ls-files in the build tree failed: ${listed.stderr.toString().trim()}`);
     const paths: string[] = [];
     for (const entry of listed.stdout.toString("utf8").split("\0")) {
       const at = entry.indexOf("\t");
+      if (entry.startsWith("120000") && entry.endsWith(".kt") && changed.includes(entry.slice(at + 1))) {
+        return { mode: "full", why: `${entry.slice(at + 1)} is a symbolic link, not a Kotlin source blob` };
+      }
       // A gitlink is another repository's commit, not a text: its mode is 160000 and its path is a directory here.
       if (at > 0 && !entry.startsWith("160000")) paths.push(entry.slice(at + 1));
     }
@@ -99,6 +103,11 @@ export function testSelection(
   } catch (error) {
     return { mode: "full", why: `the selection could not read the build tree: ${errorText(error)}` };
   }
+}
+
+/** textBefore returns one version. It cannot certify an inert edit against two different bases. */
+export function multipleBases(root: string, refs: readonly PushedRef[]): boolean {
+  return refs.length > 1 && new Set(refs.map((ref) => judgedBase(root, ref).sha)).size > 1;
 }
 
 /** A path's text in the commit a pushed ref moves from, for a path the push deleted; undefined when no ref's base holds it. */

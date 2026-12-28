@@ -10,7 +10,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.app.control.ManagedHead
-import splice.app.control.SessionPorts
+import splice.app.control.SessionMountPorts
 import splice.app.head.SessionFallbackStore
 import splice.core.json.SpliceJson
 import splice.core.util.JsonScalars
@@ -37,7 +37,7 @@ private sealed class Target {
 internal class SessionFallbackRoute(
     private val registry: SessionSource,
     private val heads: Map<String, ManagedHead>,
-    private val ports: SessionPorts,
+    private val ports: SessionMountPorts,
 ) {
     private val json = SpliceJson.ignoreUnknown
 
@@ -58,15 +58,22 @@ internal class SessionFallbackRoute(
         }
     }
 
-    /** Keeps [model] as [found]'s fallback when the session's command has it, or every command when none is known. */
+    /** Keeps [model] as [found]'s fallback when the session's command or gateway door serves it. */
     private fun setOn(store: SessionFallbackStore, found: Target.Found, model: String): JsonReply {
         val command = found.record.head
         val onHead = command?.let { key -> heads[key]?.let(::listOf) } ?: heads.values.toList()
-        if (onHead.none { it.statusline.catalog?.contains(model) == true }) {
-            val where = command?.let { "the session's command, $it," } ?: "no command splice runs"
+        val headServes = onHead.any { it.statusline.catalog?.contains(model) == true }
+        val doorServes = command == null && gatewayServes(model)
+        if (!headServes && !doorServes) {
+            val where = command?.let { "the session's command, $it," } ?: "no command or provider splice runs"
             return refused(HttpStatusCode.BadRequest, "$where has no model $model")
         }
         return saved(store, found.id, model, "runs on $model while every login is held on the model it asks for")
+    }
+
+    private fun gatewayServes(model: String): Boolean {
+        val providers = ports.desktop?.servedProviders?.invoke().orEmpty()
+        return providers.any { it.catalog.contains(model) }
     }
 
     /** Takes [session]'s fallback away: it waits for the model it asks for again, as every session does by default. A

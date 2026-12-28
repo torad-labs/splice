@@ -93,11 +93,11 @@ public data class DesktopLineup(
     public fun pinnedOf(provider: DoorProvider): String {
         val current = provider.catalog.live()
         val pin = pinnedId(provider, current)
-        val exact = pin.takeIf(String::isNotEmpty)?.let(provider.catalog::wrap)?.takeIf { find(it) != null }
+        val exact = pin.takeIf(String::isNotEmpty)?.let(provider.catalog::wrap)?.takeIf { findInDesktop(it) != null }
         return exact ?: if (current.client.firstModel?.pin == true || current.client.publishedOnly) {
             ""
         } else {
-            models.firstOrNull { it.provider == provider.key }?.model.orEmpty()
+            (models + desktopModels).firstOrNull { it.provider == provider.key }?.model.orEmpty()
         }
     }
 
@@ -149,6 +149,10 @@ public data class DesktopLineup(
     /** Like [find], plus bare Claude ids (`claude-opus-5-5`), for defaults, switches, and canonical id lookup. */
     public fun findAny(selector: String): Pair<DoorProvider, DoorModel>? = resolver.findAny(selector)
 
+    /** Like [findAny], plus the providers only Claude Desktop runs: every model Desktop lists. */
+    public fun findInDesktop(selector: String): Pair<DoorProvider, DoorModel>? =
+        findAny(selector) ?: findDesktopOnly(selector)
+
     /** The one canonical id for any spelling [selector] (exact, `[1m]`, legacy prefix, readable name, or raw backend
      *  id); returns [selector] unchanged when no provider in the door or Desktop lineup serves it. */
     public fun canonicalId(selector: String): String = resolver.canonicalId(selector)
@@ -164,6 +168,14 @@ public data class DesktopLineup(
      *  provider is signed in or lists the model now; null when it names none of splice.toml's providers. */
     public fun offReason(selector: String?): String? =
         selector?.let(::named)?.let { aliases.off[it.provider]?.text() }
+
+    /** Why the provider [selector] names cannot answer now, in words that say what to do: it is signed out. Null for one
+     *  that can, that splice.toml does not declare, or that is not this caller's to use. */
+    public fun awayReason(selector: String): String? {
+        val provider = named(selector)?.provider ?: return null
+        val away = leftOut.firstOrNull { it.provider == provider && it.reason != NOT_OFFERED_HERE } ?: return null
+        return "$provider cannot answer: ${away.reason}"
+    }
 
     public fun named(selector: String): AliasedSelector? =
         aliases.of(selector) ?: discovery.selectorOf(selector)?.let(aliases::of)

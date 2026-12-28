@@ -55,7 +55,7 @@ internal class DesktopCommand(
         lastError = line
         host.err.line(line)
     }
-    private val client = DoorClient("desktop", env, trackingErr, host.daemon)
+    private val client = DoorClient("desktop", env, trackingErr, host.recovery)
     private val verbs = DoorVerbs(
         client,
         out,
@@ -91,7 +91,7 @@ internal class DesktopCommand(
         // desktop-remote-door: another machine's door is read and asked before anything here changes.
         val remote = if (at < 0) null else remoteDoor(args.getOrNull(at + 1), replaceDefault) ?: return 1
         val step = SetupSeatd(env, seatd, out, hooks.recovery, stdin.isTerminal())
-        if (!step.apply(step.answer())) return step.failureExit
+        if (!hooks.managedPolicy.native() && !step.apply(step.answer())) return step.failureExit
         return confirmAndEnable(open, "--yes" in args, replaceDefault, remote)
     }
 

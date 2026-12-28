@@ -7,7 +7,11 @@ package splice.app.control
 
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -29,6 +33,9 @@ private const val GONE_MS = ASK_MS + 10_000L
  *  calls it started to settle (pilot.js), so this sits well above both. */
 private const val ANSWER_MS = 25_000L
 
+// why: allow a page to reconnect after daemon handover within the CLI's thirty-second request budget.
+private const val RECONNECT_MS = 3_000L
+
 /** A tab names itself with a random word the page draws once; anything longer is not one of ours. */
 private const val MAX_TAB_NAME = 64
 
@@ -41,7 +48,7 @@ internal class ConsolePilot {
      * One order on its way to a page; [taken] once a tab's ask carried it away, after which it may have run. Its text
      * carries the order's own id, so two orders are never equal.
      */
-    private data class Order(val text: String) {
+    private data class Order(val id: String, val text: String) {
         @Volatile
         var taken = false
     }
@@ -62,9 +69,13 @@ internal class ConsolePilot {
         /** It let an order go unanswered: other tabs go first until it asks again. */
         @Volatile
         var owes = false
+
+        @Volatile
+        var hidden = false
     }
 
     private val tabs = ConcurrentHashMap<String, Tab>()
+    private val arrivals = MutableStateFlow(0L)
 
     /** An order's answer as the CLI waits on it, and the tab it went to. */
     private data class Awaited(val answer: CompletableDeferred<String>, val tab: Tab)
@@ -84,22 +95,21 @@ internal class ConsolePilot {
             }
             return refused(HttpStatusCode.BadRequest, why)
         }
-        val tab = pick() ?: return refused(
+        val tab = target(order) ?: return refused(
             HttpStatusCode.Conflict,
-            "no console tab has asked for orders in the last ${GONE_MS / MS_PER_SECOND} s, so nothing was done. The " +
-                "person may have none showing, or one is reconnecting after a restart: wait a few seconds and try " +
-                "again, or ask them to show the console.",
+            "No console tab is listening. Open the console with `splice console` and take a fresh snapshot.",
         )
         val id = UUID.randomUUID().toString()
         val answer = CompletableDeferred<String>()
         answers[id] = Awaited(answer, tab)
         try {
-            val sent = Order(JsonObject(order + ("id" to JsonPrimitive(id))).toString())
+            val sent = Order(id, JsonObject(order + ("id" to JsonPrimitive(id))).toString())
             deliver(tab, sent)
             val said = withTimeoutOrNull(ANSWER_MS) { answer.await() }
             return said?.let { JsonReply(HttpStatusCode.OK, it) } ?: unanswered(tab, sent)
         } finally {
             answers.remove(id)
+            synchronized(tab) { tab.queue.removeAll { it.id == id } }
         }
     }
 
@@ -114,10 +124,24 @@ internal class ConsolePilot {
             "the console took the order but did not answer in $wait s, so it may have run. Run " +
                 "`splice console snapshot` before you try again."
         } else {
-            "no console tab took the order in $wait s, so nothing was done. The tab may have closed or slept: " +
-                "ask the person to show the console, then try again."
+            "The selected tab did not collect the order within $wait s. It expired without acting. " +
+                "Show that tab and use `splice console snapshot` to see its current controls."
         }
         return refused(HttpStatusCode.GatewayTimeout, sentence)
+    }
+
+    /** Only a fresh, untargeted observation can follow another tab through a reconnect. A delayed
+     * click or fill must never land on a screen the caller hasn't seen. */
+    private suspend fun target(order: JsonObject): Tab? {
+        val selected = pick()
+        if (selected != null) return selected
+        val action = JsonScalars.str(order, "action")
+        if (action != "read" && action != "snapshot") return null
+        if (!(order["words"] as? JsonArray).isNullOrEmpty()) return null
+        return withTimeoutOrNull(RECONNECT_MS) {
+            arrivals.first { pick() != null }
+            pick()
+        }
     }
 
     /** The page's side: its ask for the next order, held open until one comes or [ASK_MS] passes (204). */
@@ -129,6 +153,7 @@ internal class ConsolePilot {
         val tab = tabs.computeIfAbsent(tabName) { Tab(now) }
         tab.askedAt = now
         tab.owes = false
+        tab.hidden = false
         if (focused) tab.focusedAt = now
         val wait = synchronized(tab) {
             tab.queue.removeFirstOrNull()?.let { return JsonReply(HttpStatusCode.OK, taking(it)) }
@@ -136,8 +161,15 @@ internal class ConsolePilot {
             tab.waiter?.complete(null)
             CompletableDeferred<Order?>().also { tab.waiter = it }
         }
-        val got = withTimeoutOrNull(ASK_MS) { wait.await() } ?: lateOrder(tab, wait)
+        arrivals.update { it + 1 }
+        val got = awaitOrder(tab, wait)
         return got?.let { JsonReply(HttpStatusCode.OK, it.text) } ?: JsonReply(HttpStatusCode.NoContent, "")
+    }
+
+    private suspend fun awaitOrder(tab: Tab, wait: CompletableDeferred<Order?>): Order? = try {
+        withTimeoutOrNull(ASK_MS) { wait.await() } ?: lateOrder(tab, wait)
+    } finally {
+        synchronized(tab) { if (tab.waiter === wait) tab.waiter = null }
     }
 
     /** The page's answer to the order it was handed, passed to the CLI that is waiting on it. */
@@ -159,7 +191,15 @@ internal class ConsolePilot {
 
     /** A tab that is closing or hidden takes no more orders. */
     fun leave(tabName: String?): JsonReply {
-        tabName?.let(tabs::remove)?.let { tab -> synchronized(tab) { tab.waiter?.complete(null) } }
+        // Keep an uncollected order tied to this page's random ID across a hide/show cycle.
+        // A new page starts with a different ID and cannot inherit the order.
+        tabName?.let(tabs::get)?.let { tab ->
+            synchronized(tab) {
+                tab.hidden = true
+                tab.waiter?.complete(null)
+                tab.waiter = null
+            }
+        }
         return JsonReply(HttpStatusCode.OK, "{}")
     }
 
@@ -194,7 +234,8 @@ internal class ConsolePilot {
     private fun pick(): Tab? {
         val now = System.currentTimeMillis()
         tabs.values.removeIf { now - it.askedAt > GONE_MS }
-        return tabs.values.maxWithOrNull(compareBy<Tab>({ !it.owes }, { it.focusedAt }, { it.askedAt }))
+        return tabs.values.filterNot { it.hidden }
+            .maxWithOrNull(compareBy<Tab>({ !it.owes }, { it.focusedAt }, { it.askedAt }))
     }
 
     private fun refused(status: HttpStatusCode, sentence: String): JsonReply =

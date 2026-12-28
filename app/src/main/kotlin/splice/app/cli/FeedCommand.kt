@@ -17,6 +17,7 @@ import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.ControlReply
 import splice.daemonclient.LocalDaemon
 import splice.daemonclient.PostReading
+import splice.setup.DaemonRecovery
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URLEncoder
@@ -49,7 +50,8 @@ private const val FEED_NO_KEY =
 private const val FEED_UNCONFIRMED =
     "the daemon did not confirm the write, so it is not known whether the value was kept"
 
-private const val FEED_OLDER = "the daemon is older than this splice and keeps no feeds, so nothing was written"
+private const val FEED_OLDER =
+    "The daemon has no feed endpoint. The value was not written. Check the serving build with `splice status`."
 
 private const val FEED_TOO_BIG =
     "is past 65 KiB, more than this command reads of one value (a feed holds 64 KiB of compact JSON), so nothing " +
@@ -61,6 +63,7 @@ internal class FeedCommand(
     private val output: TerminalOutput,
     private val errors: TerminalOutput,
     private val input: InputStream = System.`in`,
+    private val recovery: DaemonRecovery? = null,
 ) {
     /** What one write came to: the daemon's sentence when it kept the value, or why not, and whether it answered. */
     private data class Sent(val said: String?, val why: String?, val answered: Boolean)
@@ -180,14 +183,18 @@ internal class FeedCommand(
     /** Asks the daemon to keep [value], and says only what is known: kept, refused and why, never sent (so not
      *  written), or sent with its answer lost (so not known). */
     private fun send(target: Target, value: String): Sent {
-        val key = target.daemon.key()
-            ?: return Sent(null, FEED_NO_KEY, answered = true)
-        return when (val reading = ControlPlaneClient.withBody(target.url, "PUT", key, value, FEED_TIMEOUT_MS)) {
+        fun post(key: String) = ControlPlaneClient.withBody(target.url, "PUT", key, value, FEED_TIMEOUT_MS)
+        val reading = if (recovery == null) {
+            target.daemon.key()?.let(::post)
+        } else {
+            recovery.write(target.daemon, target.port, ::post)
+        } ?: return Sent(null, FEED_NO_KEY, answered = true)
+        return when (reading) {
             is PostReading.Answered -> answered(reading.reply)
             PostReading.CutAfterSending -> Sent(null, FEED_UNCONFIRMED, answered = false)
             PostReading.NotConnected -> Sent(
                 null,
-                "the daemon is not running (nothing answers on port ${target.port}), so nothing was written",
+                "No connection to the daemon on port ${target.port}. No feed value was sent. Check `splice status`.",
                 answered = false,
             )
         }

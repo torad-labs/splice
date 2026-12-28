@@ -8,6 +8,7 @@ package splice.setup.pipe
 import splice.core.mcp.McpHarness
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.desktop.acp.PeerTransfer
 import splice.desktop.pipe.ClaudeLine
 import splice.desktop.pipe.PipeLeg
 import splice.sessions.peerhost.PeerMcpLaunch
@@ -35,9 +36,11 @@ internal class PipeLegs(
         val command = argv(line, native)
         val builder = ProcessRunner().interactive(command).redirectInput(ProcessBuilder.Redirect.PIPE)
         environment.apply(builder.environment(), claudeCode = !line.antigravity)
+        val transfer = PeerTransfer(sessions)
+        transfer.configure(builder.environment(), line.antigravity)
         val child = builder.start()
         native?.registered(child)
-        return PipeLeg(child, sessions)
+        return PipeLeg(child, sessions, transfer)
     }
 
     private fun argv(line: ClaudeLine, native: NativePeerLeg?): List<String> {

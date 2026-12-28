@@ -890,3 +890,19 @@ body.locked .centre > :not(.head):not(.lock-glass), body.locked .rail, body.lock
 .config-off-row { padding-block: var(--sp-2); overflow-wrap: anywhere; }
 .config-off-row span { flex: 1 1 16rem; }
 .config-off-row b { color: var(--vermilion); }
+
+.desktop-repair {
+  margin: auto;
+  width: min(90vw, 32rem);
+  max-height: 90vh;
+  overflow: auto;
+  padding: var(--sp-4);
+  border: var(--hair) solid var(--rim);
+  border-radius: var(--r-inner);
+  background: var(--room-base);
+  color: var(--ink);
+  line-height: var(--lh);
+  overflow-wrap: anywhere;
+}
+.desktop-repair[open] { display: grid; gap: var(--sp-3); }
+.desktop-repair-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: var(--sp-2); }

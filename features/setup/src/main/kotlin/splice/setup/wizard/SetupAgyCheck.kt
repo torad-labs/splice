@@ -51,6 +51,10 @@ internal class SetupAgyCheck(
     /** Detects `agy` on PATH (or uses [knownAgy]) and verifies all four Desktop readiness items. */
     suspend fun check(knownAgy: Path? = findAgy()): AgyCheckReport {
         val agy = knownAgy ?: return AgyCheckReport(agyBinary = null)
+        if (SetupManagedPolicy(env, out, recovery, managed).native()) {
+            out.line("Native Code sessions do not run Antigravity. Use code_launcher = \"managed\" for Gemini.")
+            return AgyCheckReport(agyBinary = null)
+        }
         out.line("Checking agy readiness for Claude Desktop ($agy):")
         val seatdReady = checkSeatd()
         val policyReady = checkManagedPolicy()

@@ -68,6 +68,11 @@ for tag in handover1 dec12 symlink; do
 done
 `, { legacy: true });
 
+scenario("H4a.gemini", "CLI restart hands over a live Desktop Gemini stream and resumes the chat on the successor", String.raw`
+boot "$LATEST_URL" "$A" "$FP_A"
+"$SPLICE_BUN" "$GEMINI_DRIVER"
+`, { antigravity: true });
+
 const stale = String.raw`
 # Install the real launcher over a running, incompatible launcher. The installer must not restart it.
 boot "$B_URL" "$B" "$FP_B"

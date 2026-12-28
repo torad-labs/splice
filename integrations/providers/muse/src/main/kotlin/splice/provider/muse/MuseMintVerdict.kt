@@ -19,13 +19,14 @@ internal class MuseMintVerdict(
      *  verdict is known (MuseReplies.mintRefusal), so a turn that meets it ends with the mint own reason instead of
      *  telling a signed-in person to sign in. */
     fun hold(snapshot: MuseCredentialSnapshot, attempt: MuseMintAttempt): RefreshOutcome {
-        MuseReplies.mintRefusal(attempt, clock())?.let { holds.recordRefusal(snapshot, it) }
+        val refusal = MuseReplies.mintRefusal(attempt, clock())
+        refusal?.let { holds.recordRefusal(snapshot, it) }
         when (attempt) {
             is MuseMintAttempt.SubscriptionRequired -> {
                 val actionUrl = oauth.safeActionOrigin(attempt.actionUrl)
-                holds.recordInactive(snapshot, MAX_MINT_HOLD_MS, actionUrl)
+                holds.recordInactive(snapshot, INACTIVE_HOLD_MS, actionUrl)
                 val action = actionUrl?.let { ": $it" }.orEmpty()
-                log("[muse-auth] subscription inactive; retry held for 60 minutes$action")
+                log("[muse-auth] subscription inactive; the next message asks again$action")
             }
             is MuseMintAttempt.RateLimited -> {
                 val holdMs = (attempt.retryAfterMs ?: DEFAULT_RATE_HOLD_MS)
@@ -44,7 +45,7 @@ internal class MuseMintVerdict(
             is MuseMintAttempt.Granted, MuseMintAttempt.InvalidAccountToken -> Unit
         }
         store.clearCache()
-        return RefreshOutcome.Rejected("key mint refused")
+        return RefreshOutcome.Rejected("key mint refused", refusal = refusal)
     }
 
     /** [detail] with the credentials this provider holds masked. Every denial's text is splice's own

@@ -221,20 +221,26 @@ class ModHandoverTest {
     }
 
     @Test
-    fun `the successor reports a still running group and does not signal it`() = runBlocking {
+    fun `the successor waits without signalling the old group and starts when ownership is released`() = runBlocking {
         ModHandoverTestRig(root).use { rig ->
             rig.installRecorder(startRunner = false)
             rig.withOldGroup { old ->
                 rig.retire()
                 HttpClient(CIO).use { client ->
-                    val rows = rig.awaitMods(client, "failed")
+                    val rows = rig.awaitMods(client, "starting", reason = old.pid().toString())
                     val listed = ModVerbs().list(rows)
                     assertTrue(listed.contains("earlier copy"))
-                    assertTrue(listed.contains("still running"))
+                    assertTrue(listed.contains("Waiting to start automatically"))
+                    assertTrue(listed.contains("Disable this mod to cancel"))
                     assertTrue(listed.contains(old.pid().toString()))
                     assertTrue(old.isAlive)
                 }
             }
+            HttpClient(CIO).use { client ->
+                val rows = rig.awaitMods(client, "running")
+                assertFalse(ModVerbs().list(rows).contains("earlier copy"))
+            }
+            rig.finish()
         }
     }
 

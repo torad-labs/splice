@@ -13,7 +13,7 @@
 import { CONSOLE_BROWSER, CONSOLE_JVM, onlyConsoleAssets } from "./console-assets.ts";
 import type { CatalogImpact } from "./catalog-scope.ts";
 import { type ModuleGraph, select } from "./selector.ts";
-import { isMatchAll, lawRule, matchesAny, type ScopeRules, repoScope } from "./scope.ts";
+import { isMatchAll, lawRule, lintRule, matchesAny, type ScopeRules, repoScope } from "./scope.ts";
 
 /** A ladder row as pre-push reads it. `inputs` is required unless `on` is `push`: the path globs the leg reads. */
 export interface Leg {
@@ -179,7 +179,15 @@ export function prePushScope(input: ScopeInput): PrePushScope {
   const modules = docsOnly ? [] : selection.modules;
   const selected = new Set(modules);
   const touched = new Set<string>();
+  const lint = new Map<string, string>();
+  const modulePaths: string[] = [];
   for (const path of changed) {
+    const rule = lintRule(path, scope);
+    if (rule) {
+      lint.set(rule.task, `${path} ${rule.why}`);
+      continue;
+    }
+    modulePaths.push(path);
     const owner = input.moduleOf(path);
     if (owner !== undefined) touched.add(owner);
   }
@@ -189,7 +197,7 @@ export function prePushScope(input: ScopeInput): PrePushScope {
     if (docsOnly) return { kind: "module", name: module, selected: false, why: "every changed path is prose no law reads" };
     if (selection.full) return { kind: "module", name: module, selected: true, why: selection.why ?? "a changed path affects every module" };
     if (touched.has(module)) {
-      const files = changed.filter((path) => input.moduleOf(path) === module);
+      const files = modulePaths.filter((path) => input.moduleOf(path) === module);
       const read = selection.reasons?.get(module);
       const why = files.length === 0 ? (read ?? "a changed catalog entry selects it") : `the push changes ${listed(files)}${read === undefined ? "" : `, and ${read}`}`;
       return { kind: "module", name: module, selected: true, why };
@@ -206,8 +214,10 @@ export function prePushScope(input: ScopeInput): PrePushScope {
   const lawHit = changed.map((path) => ({ path, rule: lawRule(path, scope) })).find((hit) => hit.rule !== undefined);
   const lawWhy = lawHit?.rule === undefined ? input.readers?.law : `${lawHit.path} ${lawHit.rule.why}`;
   const laws = !docsOnly && lawWhy !== undefined;
-  const buildLogicChanged = changed.some((path) => path.startsWith("build-logic/"));
+  const buildLogicChanged = modulePaths.some((path) => path.startsWith("build-logic/"));
+  const lintTasks = [...lint.keys()].flatMap((task) => [task, `build-logic:${task}`]);
   const extra: Decision[] = [
+    ...[...lint].map(([task, why]): Decision => ({ kind: "check", name: `${task}, build-logic:${task}`, selected: true, why })),
     {
       kind: "check",
       name: LAW_SUITES_TASK,
@@ -229,18 +239,20 @@ export function prePushScope(input: ScopeInput): PrePushScope {
   else for (const module of modules) gradle.push(`${module}:check`);
   if (laws) gradle.push(LAW_SUITES_TASK);
   if (buildLogicChanged) gradle.push("build-logic:test", "build-logic:detekt", "build-logic:ktlintCheck");
+  for (const task of lintTasks) if (!gradle.includes(task)) gradle.push(task);
   for (const leg of gradleLegs) gradle.push(`:${leg.task}`);
 
   const legList = inScope.length === 0 ? "no legs" : `legs ${inScope.map((leg) => leg.task).join(", ")}`;
   const check = consoleOnly ? `console asset tests: ${CONSOLE_JVM.join(" ")}` : `check of ${modules.length === 0 ? "no module" : modules.join(", ")}`;
+  const linted = lintTasks.length === 0 ? "" : `, ${lintTasks.join(", ")}`;
   const publicSource = `${PUBLIC_SOURCE_TEST} in ${LAW_SUITES_TASK}`;
   const gradleClause = docsOnly
     ? "gradle: none (docs only)"
     : gradle.length === 0
       ? "gradle: none"
       : laws
-        ? `gradle: ${check}, ${LAW_SUITES_TASK}; ${publicSource}`
-        : `gradle: ${check}`;
+        ? `gradle: ${check}${linted}, ${LAW_SUITES_TASK}; ${publicSource}`
+        : `gradle: ${check}${linted}`;
   return {
     legs: inScope,
     gradle,

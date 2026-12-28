@@ -128,7 +128,7 @@ jobs:
     steps:
       - name: Mint the App token that arms the merge
         id: app
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ secrets.REVIEW_APP_ID }}
           private-key: ${{ secrets.REVIEW_APP_PRIVATE_KEY }}
@@ -316,7 +316,7 @@ jobs:
 
       - name: Mint the App token that arms the merge
         id: app
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ secrets.REVIEW_APP_ID }}
           private-key: ${{ secrets.REVIEW_APP_PRIVATE_KEY }}
@@ -348,7 +348,6 @@ jobs:
       # Dependabot's dependency code that context with nobody having read the
       # bump, so a rebased Dependabot PR waits for a person (fleet-prs:
       # required check missing on the head).
-
   # A PR's update-type is not fixed. When Dependabot rebases a stale PR it
   # re-resolves to whatever is latest NOW, so one armed as a patch can come
   # back a major: torad#196 opened as togetherai 2.0.53 -> 2.0.55 and was

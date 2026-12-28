@@ -5,6 +5,8 @@
 package splice.app.control
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import splice.app.DaemonBoundary
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
@@ -14,12 +16,16 @@ import splice.usage.perf.HeadAccountNames
 import splice.usage.perf.NoProjectTags
 import splice.usage.perf.ProjectTags
 
+// why: a remote send has a ten-second answer budget. Leave time to resolve and deliver after startup.
+private const val PEER_START_GRACE_MS = 3_000L
+
 internal class ControlOwnership(
     private val boundary: DaemonBoundary,
     private val log: LogSink,
     private val shutdownDaemon: ShutdownDaemon,
 ) {
     private val gate = Any()
+    private val ready = CompletableDeferred<Unit>()
     private var closed = false
     private var owned: ControlServer? = null
     private var handOn: ControlHandOn? = null
@@ -37,7 +43,12 @@ internal class ControlOwnership(
 
     fun accountNames(head: String): HeadAccountNames? = current()?.performanceNames?.forHead(head)
 
-    fun peers(): SharePeers? = current()?.takeIf { it.bound }?.sharePeers
+    /** Hold the original message only until binding. Dispatch and receipt handling remain outside
+     * this timeout, since cancelling a send after dispatch would make its delivery uncertain. */
+    suspend fun peers(): SharePeers? {
+        if (!ready.isCompleted) withTimeoutOrNull(PEER_START_GRACE_MS) { ready.await() }
+        return synchronized(gate) { owned?.takeIf { !closed && it.bound }?.sharePeers }
+    }
 
     /** Takes the control port: [server] is adopted first, then bound. A port another process holds is not a crash: the
      *  daemon says so and asks to exit, and the stop then closes what was adopted. True when the listener is up. */
@@ -58,6 +69,7 @@ internal class ControlOwnership(
                 shutdownDaemon()
             }
             .isSuccess
+        ready.complete(Unit)
         if (bound) log("[daemon] control plane bound :${LogSafe.str(server.listeningPort.toString())}\n")
         return bound
     }
@@ -82,6 +94,7 @@ internal class ControlOwnership(
      *  waits on anything, so a stop cut short by its deadline still keeps startup from opening the control port later. */
     fun fence() {
         synchronized(gate) { closed = true }
+        ready.complete(Unit)
     }
 
     /** #525: the first step of a hand-over. What rides on the adopted listener stops and the listener stays up

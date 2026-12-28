@@ -6,9 +6,51 @@ import type { Register } from 'claude-code'
 const STEPS = '@steps@'
 const AUTH_FILE = '@auth_file@'
 
-// The most a request may carry is 4 MiB; an answer whose images or documents would pass it goes without them, and says
-// so.
+// The most a request may carry is 4 MiB; an answer whose images, documents or text would pass it is trimmed to fit, and
+// says so.
 const LARGEST_BODY = 3_500_000
+const TRUNCATED_OUTPUT = '\n[output truncated: too large for a script to carry]'
+const encoder = new TextEncoder()
+const decoder = new TextDecoder('utf-8', { fatal: false })
+const utf8Bytes = (text: string): number => encoder.encode(text).byteLength
+
+class RejectedBody extends Error {
+  constructor(readonly status: number) {
+    super(`Splice answered ${status}`)
+  }
+}
+
+const fitResultBody = (result: Record<string, unknown>): string => {
+  let body = JSON.stringify({ results: [result] })
+  if (utf8Bytes(body) > LARGEST_BODY && result.images) {
+    const kinds = [...new Set((result.images as Media[]).map(block => `${block.type}s`))].join(' and ')
+    delete result.images
+    result.text = `${result.text}\n[${kinds} left out: too large for a script to carry]`
+    body = JSON.stringify({ results: [result] })
+  }
+  if (utf8Bytes(body) <= LARGEST_BODY) return body
+  const fullText = String(result.text ?? '')
+  result.text = TRUNCATED_OUTPUT
+  const shellBytes = utf8Bytes(JSON.stringify({ results: [result] }))
+  const budget = Math.max(0, LARGEST_BODY - shellBytes)
+  // JSON escaping can expand control chars up to 6x, so shrink until the serialized JSON envelope fits LARGEST_BODY.
+  let encoded = encoder.encode(fullText).subarray(0, budget)
+  for (;;) {
+    while (encoded.length > 0 && (encoded[encoded.length - 1]! & 0xc0) === 0x80) {
+      encoded = encoded.subarray(0, encoded.length - 1)
+    }
+    if (encoded.length > 0 && encoded[encoded.length - 1]! >= 0xc0) {
+      const lead = encoded[encoded.length - 1]!
+      const need = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : 2
+      if (need > 1) encoded = encoded.subarray(0, encoded.length - 1)
+    }
+    result.text = `${decoder.decode(encoded)}${TRUNCATED_OUTPUT}`
+    body = JSON.stringify({ results: [result] })
+    if (utf8Bytes(body) <= LARGEST_BODY || encoded.length === 0) return body
+    const over = utf8Bytes(body) - LARGEST_BODY
+    encoded = encoded.subarray(0, Math.max(0, encoded.length - Math.max(over, 1024)))
+  }
+}
 
 // A restarting Splice answers within a minute; a script that waits longer is told so instead of left hanging. Only the
 // pauses between tries count, since a request for the next step may itself last minutes before it is cut off.
@@ -45,7 +87,8 @@ const TOOL = 'mcp__splice-scripts__run'
 const NESTED_SCRIPTS = 16
 
 // What a terminal shows for a script: the calls it made, in order, and the diff of each file it edited.
-type Shown = { title: string; about: string; state: 'running' | 'done' | 'failed'; diff: string; more: number }
+type Shown = { title: string; about: string; state: 'running' | 'done' | 'failed' | 'retrying delivery'; diff: string; more: number }
+type Receipt = { body: string; seen: Shown; failed: boolean }
 type Hunk = { oldStart: number; newStart: number; lines: string[] }
 const MOST_LINES = 24
 const MOST_SCRIPTS = 200
@@ -109,15 +152,18 @@ export const register: Register = on => {
     if (typeof run !== 'string' || !/^[0-9a-f-]{36}$/.test(run)) {
       return { result: 'This tool is internal to Splice and ran nothing. Call the tool you need directly.' }
     }
-    const header = await $.fs.read(AUTH_FILE)
-    const headers = {
-      'content-type': 'application/json',
-      authorization: header.slice(header.indexOf(':') + 1).trim(),
-    }
     const url = `${STEPS}/${run}`
     const post = async (body: string): Promise<Step | null> => {
+      const header = await $.fs.read(AUTH_FILE)
+      const headers = {
+        'content-type': 'application/json',
+        authorization: header.slice(header.indexOf(':') + 1).trim(),
+      }
       const answer = await $.http.fetch(url, { method: 'POST', headers, body, timeoutMs: 600_000 })
       if (answer.status === 404) return null
+      if (answer.status === 400 || answer.status === 413 || answer.status === 422) {
+        throw new RejectedBody(answer.status)
+      }
       if (!answer.ok) throw new Error(`Splice answered ${answer.status}`)
       return JSON.parse(answer.text)
     }
@@ -128,7 +174,7 @@ export const register: Register = on => {
         try {
           return await post(body)
         } catch (failure) {
-          if (waited >= PATIENCE_MS || next.signal.aborted) throw failure
+          if (failure instanceof RejectedBody || waited >= PATIENCE_MS || next.signal.aborted) throw failure
           await $.clock.sleep(wait)
           waited += wait
         }
@@ -142,9 +188,13 @@ export const register: Register = on => {
       scripts.delete(old)
     }
 
+    // This tag distinguishes a retried poll from a different invocation after a client closed.
+    // It is not a credential. Every request is still authenticated above.
+    const delivery = `${row}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`
     const running = new Map<string, Promise<void>>()
+    const receipts = new Map<string, Receipt>()
     const context: string[] = []
-    const serve = async (call: Call): Promise<void> => {
+    const execute = async (call: Call): Promise<Receipt> => {
       const result: Record<string, unknown> = { id: call.id }
       const seen = show(call)
       shown.push(seen)
@@ -163,21 +213,43 @@ export const register: Register = on => {
         result.text = failure instanceof Error ? failure.message : String(failure)
         result.is_error = true
       }
-      seen.state = result.is_error ? 'failed' : 'done'
-      $.ui.invalidate('ui.render')
-      let body = JSON.stringify({ results: [result] })
-      if (body.length > LARGEST_BODY && result.images) {
-        const kinds = [...new Set((result.images as Media[]).map(block => `${block.type}s`))].join(' and ')
-        delete result.images
-        result.text = `${result.text}\n[${kinds} left out: too large for a script to carry]`
-        body = JSON.stringify({ results: [result] })
-      }
       try {
-        await send(body)
+        return { body: fitResultBody(result), seen, failed: !!result.is_error }
       } catch {
-        // The loop below asks Splice for the next step and reports the same failure once.
+        // A plugin can return a value that JSON cannot encode after the action has already run.
+        const text = 'The tool returned an unreadable result. Check the effect before repeating the action.'
+        return { body: JSON.stringify({ results: [{ id: call.id, is_error: true, text }] }), seen, failed: true }
+      }
+    }
+
+    const deliver = async (call: Call): Promise<void> => {
+      // Once an effect has happened, a repeated id can only request its saved output.
+      const receipt = receipts.get(call.id) ?? await execute(call)
+      receipts.set(call.id, receipt)
+      try {
+        try {
+          if (await send(receipt.body) === null) return
+        } catch (failure) {
+          if (!(failure instanceof RejectedBody)) throw failure
+          receipt.failed = true
+          receipt.body = JSON.stringify({
+            results: [{
+              id: call.id,
+              is_error: true,
+              text: `Tool output could not be delivered to Splice (HTTP ${failure.status}).`,
+            }],
+          })
+          if (await send(receipt.body) === null) return
+        }
+        receipts.delete(call.id)
+        receipt.seen.state = receipt.failed ? 'failed' : 'done'
+      } catch (failure) {
+        // A poll without this id asks Splice whether it still needs the answer. If Splice
+        // accepted it and only its acknowledgement was lost, it will not ask for it again.
+        receipt.seen.state = 'retrying delivery'
+        if (failure instanceof RejectedBody && !next.signal.aborted) await $.clock.sleep(2_000)
       } finally {
-        running.delete(call.id)
+        $.ui.invalidate('ui.render')
       }
     }
 
@@ -186,7 +258,7 @@ export const register: Register = on => {
     for (;;) {
       let step: Step | null
       try {
-        step = await send(JSON.stringify({ have: [...running.keys()] }))
+        step = await send(JSON.stringify({ delivery, have: [...running.keys()] }))
       } catch {
         return {
           result: next.signal.aborted
@@ -201,13 +273,18 @@ export const register: Register = on => {
           result: started
             ? 'Script failed\nSplice restarted while this script ran. Steps it had already taken stand, values saved ' +
               'with store() are lost, and the script was not run again.'
-            : 'Script failed\nSplice restarted before this script started, so none of it ran. Run it again.',
+            : 'Script failed\nSplice no longer has this run. Check for earlier effects before starting another script.',
         }
       }
       started = true
-      for (const call of step.calls ?? []) if (!running.has(call.id)) running.set(call.id, serve(call))
+      for (const call of step.calls ?? []) {
+        if (!running.has(call.id)) running.set(call.id, deliver(call).finally(() => running.delete(call.id)))
+      }
       if (typeof step.done === 'string') {
         await Promise.all(running.values())
+        // The run finished, so any missing acknowledgement came after Splice took its result.
+        for (const { seen, failed } of receipts.values()) seen.state = failed ? 'failed' : 'done'
+        $.ui.invalidate('ui.render')
         return context.length ? { result: step.done, context } : { result: step.done }
       }
     }

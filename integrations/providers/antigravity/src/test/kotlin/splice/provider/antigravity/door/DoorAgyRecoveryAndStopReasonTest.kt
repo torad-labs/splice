@@ -20,11 +20,22 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicLong
 
 class DoorAgyRecoveryAndStopReasonTest {
+    private fun checkReplyContract() {
+        val resource = checkNotNull(javaClass.getResourceAsStream("/acp-agy-reply-contract.json"))
+        val replies = resource.bufferedReader().use { Json.parseToJsonElement(it.readText()).jsonArray }
+        for (row in replies) {
+            val message = row.jsonObject.getValue("message").jsonPrimitive.content
+            val expected = row.jsonObject.getValue("continue").jsonPrimitive.content.toBooleanStrict()
+            assertEquals(expected, DoorPromptReply.isBroken(DoorAgyTurnResult.Failed(message)), message)
+        }
+    }
+
     @TempDir
     lateinit var tempDir: Path
 
@@ -70,7 +81,7 @@ class DoorAgyRecoveryAndStopReasonTest {
             val prompts = Files.readAllLines(promptLog).map { promptTexts(it) }
             assertEquals(2, prompts.size)
             assertTrue(
-                prompts[0][0].contains("Be concise.") && prompts[0][0].contains("[Tool lookup_price:"),
+                prompts[0][0].contains("Be concise.") && prompts[0][0].contains("[Tool lookup_price (toolu_1):"),
                 "${prompts[0]}",
             )
             assertEquals("[Tool result for lookup_price (toolu_1): $142.50]", prompts[0][1])
@@ -129,12 +140,22 @@ class DoorAgyRecoveryAndStopReasonTest {
         val script = writeFakeAgy(recordingAgyScript(promptLog, "end_turn"))
         AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
             suspend fun ask(vararg said: String): List<String> {
-                engine.serve(chat(said.toList()), "gem-4-neon", NoopSink)
+                val marker = "x-anthropic-billing-header: cc_version=2.1.284.${said.size}; cc_entrypoint=sdk-cli;"
+                val request = buildJsonObject {
+                    chat(said.toList()).forEach { (key, value) -> put(key, value) }
+                    putJsonArray("system") {
+                        add(buildJsonObject { put("type", "text"); put("text", marker) })
+                    }
+                }
+                engine.serve(request, "gem-4-neon", NoopSink)
                 return promptTexts(Files.readAllLines(promptLog).last())
             }
             // The scripted agy answers every prompt with "partial".
             assertEquals(listOf("hi"), ask("hi"))
             assertEquals(listOf("about ALPHA"), ask("hi", "partial", "about ALPHA"), "the same chat needs no replay")
+
+            val edited = ask("hi", "partial", "about  ALPHA", "partial", "keep going")
+            assertTrue("about  ALPHA" in edited.first(), "the spacing of user input changed")
 
             // Another chat opens with the same words, and the first is taken up again.
             assertEquals(listOf("hi"), ask("hi"))
@@ -151,10 +172,17 @@ class DoorAgyRecoveryAndStopReasonTest {
     @Test
     fun `a chat whose agy ended between turns goes on in a fresh one, history included`() = runBlocking {
         val promptLog = tempDir.resolve("ended.jsonl")
+        val paths = tempDir.resolve("workspaces")
         val script = writeFakeAgy(recordingAgyScript(promptLog, "end_turn", afterTurn = "exit 0"))
         val agyOutputs = Job()
         val scope = CoroutineScope(agyOutputs)
-        AntigravityDoorEngine(scope, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
+        AntigravityDoorEngine(
+            scope,
+            Dispatchers.IO,
+            LogSink {},
+            agy = listOf(script.toString()),
+            resumeDir = tempDir.resolve("resume"),
+        ).use { engine ->
             val answered = DoorAgyTurnResult.Completed(false, false, 10, 5)
             assertEquals(answered, engine.serve(chat(listOf("hi")), "gem-4-neon", NoopSink))
             // The one thing running in the scope reads agy's output, and it finishes once agy has ended.
@@ -163,6 +191,10 @@ class DoorAgyRecoveryAndStopReasonTest {
             val followUp = chat(listOf("hi", "partial", "and then?"))
             assertEquals(answered, engine.serve(followUp, "gem-4-neon", NoopSink))
         }
+        val folders = Files.readAllLines(paths)
+        assertEquals(2, folders.size)
+        assertEquals(folders.first(), folders.last())
+        assertTrue(Files.notExists(Path.of(folders.last())))
         val second = promptTexts(Files.readAllLines(promptLog).last())
         assertTrue("partial" in second.first() && second.last() == "and then?", "$second")
     }
@@ -199,6 +231,11 @@ class DoorAgyRecoveryAndStopReasonTest {
                 DoorAgyTurnResult.Completed(hasToolUse = false, incomplete = false, inputTokens = 10, outputTokens = 5),
                 runWithStopReason("end_turn"),
             )
+            checkReplyContract()
+            checkIntermediateTruncation()
+            checkBrokenStream()
+            val used = runWithStopReason("end_turn", cache = true)
+            assertEquals(DoorAgyTurnResult.Completed(false, false, 42, 5, 32, 0), used)
             assertEquals(
                 DoorAgyTurnResult.Completed(hasToolUse = false, incomplete = true, inputTokens = 10, outputTokens = 5),
                 runWithStopReason("max_tokens"),
@@ -240,9 +277,70 @@ class DoorAgyRecoveryAndStopReasonTest {
         }
     }
 
-    private suspend fun runWithStopReason(stopReason: String?): DoorAgyTurnResult {
+    private suspend fun checkIntermediateTruncation() = kotlinx.coroutines.coroutineScope {
+        val log = tempDir.resolve("multipart.jsonl")
+        val script = writeFakeAgy(recordingAgyScript(log, "max_tokens"))
+        val request = buildJsonObject {
+            putJsonArray("messages") {
+                add(
+                    buildJsonObject {
+                        put("role", "user")
+                        putJsonArray("content") {
+                            add(DoorToolRpc.text("界".repeat(70_000) + "last words"))
+                            add(
+                                buildJsonObject {
+                                    put("type", "image")
+                                    putJsonObject("source") {
+                                        put("type", "base64")
+                                        put("data", "SU1BR0U=")
+                                        put("media_type", "image/jpeg")
+                                    }
+                                },
+                            )
+                        }
+                    },
+                )
+            }
+        }
+        AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
+            val answer = engine.serve(request, "gem-4-neon", NoopSink)
+            assertTrue(answer is DoorAgyTurnResult.Completed && answer.incomplete)
+            val sent = Files.readAllLines(log)
+            assertEquals(2, sent.size)
+            assertTrue("last words" in sent.last() && "SU1BR0U=" in sent.last())
+            assertTrue("SU1BR0U=" !in sent.first())
+        }
+    }
+
+    private suspend fun checkBrokenStream() = kotlinx.coroutines.coroutineScope {
+        val log = tempDir.resolve("disconnected.jsonl")
+        val script = writeFakeAgy(recordingAgyScript(log, "end_turn"))
+        val disconnected = object : DoorAgySink by NoopSink {
+            override suspend fun onText(text: String) {
+                throw IOException("test stream closed")
+            }
+        }
+        AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
+            try {
+                engine.serve(chat(listOf("hello")), "gem-4-neon", disconnected)
+                error("expected the disconnected writer to throw")
+            } catch (failure: IOException) {
+                assertEquals("test stream closed", failure.message)
+            }
+            val next = chat(listOf("hello", "partial", "new question"))
+            assertEquals(DoorAgyTurnResult.Completed(false, false, 10, 5), engine.serve(next, "gem-4-neon", NoopSink))
+            assertTrue("new question" in Files.readAllLines(log).last())
+        }
+    }
+
+    private suspend fun runWithStopReason(stopReason: String?, cache: Boolean = false): DoorAgyTurnResult {
         val promptLog = tempDir.resolve("stop-${stopReason ?: "missing"}-${System.nanoTime()}.jsonl")
-        val script = writeFakeAgy(recordingAgyScript(promptLog, stopReason))
+        val plain = recordingAgyScript(promptLog, stopReason)
+        val withCache = plain.replace(
+            """\"inputTokens\":10""",
+            """\"inputTokens\":10,\"cachedReadTokens\":32,\"cachedWriteTokens\":0""",
+        )
+        val script = writeFakeAgy(if (cache) withCache else plain)
         return kotlinx.coroutines.coroutineScope {
             AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
                 val req = buildJsonObject {
@@ -312,6 +410,7 @@ class DoorAgyRecoveryAndStopReasonTest {
                 id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
                 echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{}}"
               elif [[ "${'$'}line" == *'"method":"session/prompt"'* ]]; then
+                pwd >> "$tempDir/workspaces"
                 echo "${'$'}line" >> "$promptLog"
                 id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
                 echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-rec\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"partial\"}}}}"

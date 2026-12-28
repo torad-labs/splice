@@ -21,7 +21,10 @@ import splice.auth.claude.NativeLoginTestProcess
 import splice.client.wrap.ClaudeToRun
 import splice.client.wrap.WrapStateRead
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.AuthConfig
 import splice.core.topology.DaemonConfig
+import splice.core.topology.Dialect
+import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.core.wire.HttpStatus
@@ -123,16 +126,15 @@ class ClaudeCliSignInTest {
             assertTrue(lines.any { "signed in as account-2" in it }, lines.toString())
         }
 
-    /** Nov 30, 2026: `splice login <claude-provider> --label <name>` names the account its sign-in adds, filed under
-     *  the provider's key, which the gateway's Claude provider reads its accounts by. */
     @Test
-    fun `a provider's sign-in with a label files the account under the provider by that name`(@TempDir tmp: Path) =
+    fun `offline provider sign-in skips the native account and files another by label`(@TempDir tmp: Path) =
         runBlocking {
             val state = tmp.resolve("state")
             val home = tmp.resolve("home")
-            Files.createDirectories(home)
+            val native = Files.createDirectories(home.resolve(".claude")).resolve(".credentials.json")
+            val original = """{"claudeAiOauth":{"accessToken":"own","expiresAt":$TEST_TOKEN_EXPIRES_AT}}"""
+            Files.writeString(native, original)
             val lines = mutableListOf<String>()
-            val child = NativeLoginTestProcess("https://claude.com/cai/oauth/authorize?fixture=1\n").apply { finish(0) }
             val local = LocalClaudeSignIn(
                 wrapOverride = WrapStateRead { ClaudeToRun.Wrapped("fixture-claude") },
                 start = NativeAuthStart { builder ->
@@ -147,9 +149,12 @@ class ClaudeCliSignInTest {
                         dir.resolve(".claude.json"),
                         """{"oauthAccount":{"accountUuid":"acct-uuid-1","emailAddress":"a@example.invalid"}}""",
                     )
-                    child
+                    NativeLoginTestProcess("https://claude.com/cai/oauth/authorize?fixture=1\n").apply { finish(0) }
                 },
-                profileCall = ClaudeProfileCall { ClaudeAccountIdentity("acct-uuid-1", "a@example.invalid") },
+                profileCall = ClaudeProfileCall { token ->
+                    val id = if (token == "other") "acct-uuid-2" else "acct-uuid-1"
+                    ClaudeAccountIdentity(id, "a@example.invalid")
+                },
             )
             val cli = ClaudeCliSignIn(
                 output = TerminalOutput { lines += it },
@@ -161,11 +166,25 @@ class ClaudeCliSignInTest {
                 installation = installation(home, state),
             )
 
-            val declared = Topology(daemon = DaemonConfig(stateDir = tmp.resolve("selected").toString()))
+            val provider = ProviderConfig(
+                Dialect.ANTHROPIC_PASSTHROUGH,
+                "https://api.anthropic.com",
+                AuthConfig("client"),
+            )
+            val declared = Topology(
+                daemon = DaemonConfig(stateDir = tmp.resolve("selected").toString()),
+                providers = mapOf("anthropic" to provider),
+            )
+            val selected = ClaudeAccountFolders(tmp.resolve("selected"))
+            assertFalse(cli.login("anthropic", declared, label = "work"))
+            assertTrue(lines.last().contains("already on this command as 'claude'"), lines.toString())
+            assertTrue(selected.accounts("anthropic").isEmpty())
+            assertEquals(original, Files.readString(native))
+
+            Files.writeString(native, original.replace("own", "other"))
             val ok = cli.login("anthropic", declared, label = "work")
 
             assertTrue(ok, lines.toString())
-            val selected = ClaudeAccountFolders(tmp.resolve("selected"))
             assertEquals(listOf("work"), selected.accounts("anthropic").map { it.label })
             assertEquals("tok-local", selected.token("anthropic", "work"))
             assertTrue(ClaudeAccountFolders(state).accounts("anthropic").isEmpty())

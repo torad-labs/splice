@@ -5,15 +5,18 @@ package splice.server.routes
 import io.ktor.http.HttpMethod
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.httpMethod
+import io.ktor.server.response.header
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import splice.core.pool.UpstreamPool
 import splice.core.server.HEAD_API_ROOT
 import splice.core.server.OutwardAsk
 import splice.core.server.OutwardHeaders
+import splice.core.turn.TurnLifecycleDecision
 import splice.core.util.LogSink
 import splice.core.wire.ANTHROPIC_VERSION_HEADER
 import splice.core.wire.HttpStatus
+import splice.core.wire.SHOULD_RETRY_HEADER
 import splice.http.CappedBodies
 import splice.http.RefusalShape
 import splice.http.RefusalVoice
@@ -161,9 +164,7 @@ internal class OpenAiRoute(
         override suspend fun relay(turn: LedgerTurn) {
             val policy = access.resolve(call, asked)
             val chat = parsed ?: readChat() ?: return
-            val principal = nativeKeys?.begin(call, asked)
-            val lifecycle = principal?.let { access.begin(call, asked, chat.model, it) }
-            val observed = if (lifecycle == null) chat else chat.copy(lifecycle = lifecycle)
+            val observed = admitLifecycle(chat) ?: return
             if (observed.lifecycle != null) turn.chat = observed
             val outgoing = if (policy == null) observed else policy.apply(call, voice, observed) ?: return
             // The ledger still reads the provider's meter and the client's original streaming preference.
@@ -179,6 +180,19 @@ internal class OpenAiRoute(
                 outgoing.lifecycle,
             )
             forward(turn, ask)
+        }
+
+        private suspend fun admitLifecycle(chat: ChatAsk): ChatAsk? {
+            val principal = nativeKeys?.begin(call, asked) ?: return chat
+            return when (val decision = access.admit(call, asked, chat.model, principal)) {
+                is TurnLifecycleDecision.Denied -> {
+                    call.response.header(SHOULD_RETRY_HEADER, "false")
+                    voice.refuse(call, decision.status, decision.reason)
+                    null
+                }
+                is TurnLifecycleDecision.Admitted -> chat.copy(lifecycle = decision.observer)
+                TurnLifecycleDecision.NotApplicable -> chat
+            }
         }
 
         private suspend fun forward(turn: LedgerTurn, ask: OutwardAsk) {

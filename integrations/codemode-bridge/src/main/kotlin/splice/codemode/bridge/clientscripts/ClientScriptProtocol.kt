@@ -11,6 +11,8 @@ public data class ClientScriptRequest(
     val have: List<String> = emptyList(),
     val results: List<ClientScriptResult> = emptyList(),
     val stop: Boolean = false,
+    /** Identifies the mod invocation that can resend a finished result. Older mods omit it. */
+    val delivery: String? = null,
 )
 
 /** A nested call's answer as Claude Code gave it. A refusal arrives as its text, which the script then reads. */

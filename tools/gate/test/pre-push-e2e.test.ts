@@ -5,12 +5,15 @@
 // The scratch repository names a runner (`splice.gradleRunnerPortable`), as a checkout that sends its runs elsewhere does. The
 // runner is a stand-in that records each command it is handed and runs it in place, so the proof covers where the legs run
 // without needing a build machine.
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { workingTreeFiles } from "../src/lib/sources.ts";
 import { layout } from "../src/lib/repo.ts";
+
+// The hooks here build and remove whole checkouts: on a busy runner one took bun's whole five seconds, three times in December.
+setDefaultTimeout(60_000);
 
 const { repoRoot } = layout();
 const PUSH_TIMEOUT_MS = 600_000;

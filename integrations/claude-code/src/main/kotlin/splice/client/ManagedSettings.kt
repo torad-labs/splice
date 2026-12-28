@@ -40,6 +40,8 @@ public class ManagedSettings(
     platformDir: Path? = null,
     private val policy: PlatformPolicy = PlatformPolicy(osName),
 ) {
+    // A failed registry query cannot establish that a Windows launcher policy is absent.
+    private val registryPolicy = osName.startsWith("Windows", ignoreCase = true)
     private val platform: Path = platformDir
         ?: System.getProperty(MANAGED_DIR_PROPERTY)?.takeIf(String::isNotBlank)?.let(Path::of)
         ?: Path.of(
@@ -55,7 +57,7 @@ public class ManagedSettings(
 
     /** Every managed settings file of the platform, in the order Claude Code merges them: [file], then each `*.json`
      *  of `managed-settings.d` in filename order. A folder that is absent or can't be listed adds no drop-in. */
-    public fun sources(): List<Path> = listOf(file) + dropIns()
+    public fun sources(): List<Path> = listOf(file) + jsonFiles(PathAbsence.listed(dropInFolder).orEmpty())
 
     /** What splice can say of the main file and each drop-in it reads, and the places Claude Code may take managed
      *  settings from that splice names without reading: the remote settings in the config folder [env] gives Claude
@@ -74,6 +76,17 @@ public class ManagedSettings(
             "for a session)"
         val unread = listOf(remote) + policy.stores() + unreadDropIns
         return ManagedReading(file, state, read, unread)
+    }
+
+    /** Whether the gateway may choose direct launch. Only an empty machine or our own two keys qualify;
+     *  a policy we cannot account for is never permission to ignore a launcher. */
+    public fun permitsNativeLaunch(env: EnvReader, launch: Path): Boolean {
+        val tree = env(CONFIG_TREE_ENV)?.takeIf(String::isNotBlank)?.let(Path::of) ?: UserHome.claudeDir(env)
+        if (!PathAbsence.known(tree.resolve(REMOTE_SETTINGS)) || policy.admin() != null) return false
+        if (registryPolicy || !env("CLAUDE_CODE_PROCESS_WRAPPER").isNullOrBlank()) return false
+        val local = reading(env)
+        val listed = PathAbsence.dropInListing(dropInFolder).first
+        return listed != null && local.onlyLauncher(launch, jsonFiles(listed))
     }
 
     /** Whether the managed settings that reach a session of the tree at [configDir] set telemetry: the switch or any
@@ -136,8 +149,6 @@ public class ManagedSettings(
     }
 
     private val dropInFolder: Path get() = platform.resolve(MANAGED_DROP_IN_DIR)
-
-    private fun dropIns(): List<Path> = jsonFiles(PathAbsence.listed(dropInFolder).orEmpty())
 
     /** The drop-ins among [listed], in filename order: each `*.json` that is not hidden. */
     private fun jsonFiles(listed: List<Path>): List<Path> =

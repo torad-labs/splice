@@ -46,7 +46,7 @@ function legArgv(command: readonly string[]): string[] {
 }
 
 /** Runs each direct leg from the repository root, all at once. A leg that exits nonzero, or cannot start, fails; its
- *  output tail is shown only then. [onRed] hears each failing leg the moment it ends, while the others still run. Returns
+ *  diagnostics are shown only then. [onRed] hears each failing leg the moment it ends, while the others still run. Returns
  *  the failed legs. */
 export async function runDirectLegs(root: string, legs: readonly Leg[], onRed?: (leg: Leg) => void): Promise<Leg[]> {
   const runs = await Promise.all(
@@ -79,7 +79,9 @@ export async function runDirectLegs(root: string, legs: readonly Leg[], onRed?: 
     }
     failed.push(run.leg);
     console.error(`  ✗ ${run.leg.task} (exit ${run.status})`);
-    console.error(tailOf(run.output));
+    // A Bun worker can report an error between tests, hundreds of passing cases before the summary.
+    const fullGateLog = run.leg.task === "gateTests" && process.env.GITHUB_ACTIONS === "true";
+    console.error(fullGateLog ? run.output : tailOf(run.output));
   }
   return failed;
 }

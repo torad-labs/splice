@@ -46,7 +46,7 @@ internal class SetupSeatd(
         return choose(saved, mode)
     }
 
-    private fun skipOffer(saved: SeatdChoice?) = !attended || saved != null
+    private fun skipOffer(saved: SeatdChoice?) = option == null && (!attended || saved != null)
 
     private fun choose(saved: SeatdChoice?, mode: SeatdStep): SeatdSetupAnswer? {
         return when (option) {
@@ -88,6 +88,12 @@ internal class SetupSeatd(
             }
             if (installer.onMachine() != null) {
                 out.line("The existing seatd is still installed. Run splice setup --update to try again.")
+                return true
+            }
+            val optional = !attended && option == null
+            if (optional && result.kind == SeatdInstaller.Failure.DOWNLOAD_FAILED) {
+                out.line("Continuing with Splice. The seatd download is still pending. ${SeatdAdvice.WITHOUT}")
+                out.line(SeatdAdvice.TO_ADD)
                 return true
             }
             if (!attended) {

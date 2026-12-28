@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.turn.NativePrincipal
 import splice.core.turn.ObservedUsage
+import splice.core.turn.TurnLifecycleDecision
 import splice.core.turn.TurnLifecycleObserver
 import splice.core.turn.TurnLifecycleOutcome
 import splice.core.turn.TurnLifecycleSource
@@ -170,6 +171,43 @@ internal class NativeKeysGuardTest {
         val secret = "misconfigured-public-label"
         rig.importKey(MEMBER, secret, digest(secret))
         assertEquals(NativeKeyVerdict.Refused("invalid_or_inactive_key"), guard.verifyKey(secret, COMMAND))
+    }
+
+    @Test
+    fun `pre-dispatch mode denial returns 403 or 409 with x-should-retry false and never reaches upstream`() {
+        val rig = serve()
+        val key = rig.keyFor(MEMBER)
+        val seenHeaders = mutableListOf<Map<String, List<String>>>()
+        rig.mode.nativeChat.lifecycleSource = object : TurnLifecycleSource {
+            override fun begin(start: TurnLifecycleStart): TurnLifecycleObserver? = null
+
+            override fun observedHeaderPrefixes(): Set<String> = setOf("x-qgre-")
+
+            override fun admit(start: TurnLifecycleStart): TurnLifecycleDecision {
+                seenHeaders += start.headers
+                return when (start.headers["x-qgre-policy-epoch"]?.singleOrNull()) {
+                    "7" -> TurnLifecycleDecision.Admitted(NoneObserver)
+                    "stale" -> TurnLifecycleDecision.Denied(409, "stale rollout epoch", "pin_mismatch")
+                    else -> TurnLifecycleDecision.Denied(403, "missing rollout epoch", "pin_missing")
+                }
+            }
+        }
+        val denied403 = rig.chat(key, CHAT)
+        assertEquals(403, denied403.statusCode())
+        assertEquals("false", denied403.headers().firstValue("x-should-retry").orElse(null))
+        assertTrue(denied403.body().contains("missing rollout epoch"))
+        assertTrue(box.asked.isEmpty(), "denied 403 call must never reach upstream serving")
+
+        val denied409 = rig.chat(key, CHAT, extra = listOf("x-qgre-policy-epoch" to "stale"))
+        assertEquals(409, denied409.statusCode())
+        assertEquals("false", denied409.headers().firstValue("x-should-retry").orElse(null))
+        assertTrue(denied409.body().contains("stale rollout epoch"))
+        assertTrue(box.asked.isEmpty(), "denied 409 call must never reach upstream serving")
+        assertFalse(seenHeaders.last().keys.any { it.equals("authorization", ignoreCase = true) })
+
+        val admitted = rig.chat(key, CHAT, extra = listOf("x-qgre-policy-epoch" to "7"))
+        assertEquals(200, admitted.statusCode())
+        assertEquals(1, box.asked.size)
     }
 
     private fun digest(secret: String): String =

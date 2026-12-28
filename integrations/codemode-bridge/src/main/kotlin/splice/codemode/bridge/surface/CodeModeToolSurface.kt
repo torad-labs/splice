@@ -56,6 +56,11 @@ internal class CodeModeToolSurface(private val log: LogSink) {
 
     private fun historicalDeclaration(item: JsonObject, policy: CodeModeToolPolicy): JsonObject {
         val tools = item[FIELD_TOOLS] as? JsonArray ?: return item
+        // Adding a direct tool does not replace the script manual or repeat the exec and wait declarations.
+        val members = namespace.members(tools)
+        if (members.isNotEmpty() && members.all { unscripted.isDirect(string(it as? JsonObject, "name")) }) {
+            return JsonObject(item + (FIELD_TOOLS to namespace.group(tools)))
+        }
         val names = CodeModeToolDefinitions.collect(tools).map { it.codeModeName }.toSet()
         return declaration(item, reachable(names), policy)
     }

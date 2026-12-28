@@ -42,6 +42,9 @@ private val SESSION_ROWS = setOf(
     "POST /hooks/foreground/{head}",
     "POST /hooks/speed/{head}",
     "POST /hooks/scripts/{run}",
+    "GET /hooks/steer/next",
+    "POST /hooks/steer/receipt",
+    "POST /hooks/steer/idle",
     "POST /hooks/desktop-mcp",
 )
 

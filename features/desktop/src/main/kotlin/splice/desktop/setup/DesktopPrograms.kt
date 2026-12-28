@@ -19,9 +19,12 @@ package splice.desktop.setup
 
 import splice.client.mcp.McpAccessKey
 import splice.core.config.Knob
+import splice.core.config.UserHome
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.desktop.catalog.DesktopCodeWindows
+import splice.desktop.steer.DesktopSteerMod
+import splice.desktop.steer.SignedSteerPaths
 import splice.sessions.peerhost.PeerMcpLaunch
 import splice.storage.config.InstallPaths
 import splice.storage.config.MgmtKey
@@ -65,6 +68,12 @@ public class DesktopPrograms(
         // Laid files stay when the switch goes off: a session that loaded them still runs, and no new one is told of them.
         val clientScripts = launchToml.clientScripts()
         if (clientScripts) scripts.lay(port)
+        val xdgConfig = env("XDG_CONFIG_HOME")
+            ?.trim()
+            ?.takeIf(String::isNotEmpty)
+            ?.let(Path::of)
+            ?: UserHome.dir().resolve(".config")
+        DesktopSteerMod(paths, SignedSteerPaths(paths.stateDir, xdgConfig)).lay(port)
         val merger = checkNotNull(javaClass.getResource("/desktop-code-launch.pl")).readText()
         SecureFile.writeAtomic(codeLaunch, merger, ownerOnlyExecutable)
         val machine = SeatdOnMachine(env)

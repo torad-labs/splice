@@ -1,0 +1,387 @@
+// End-to-end HTTP tests for Desktop mid-turn signed steering:
+// - Ed25519 `splice-cowork/v1` signature verification, one-time ID idempotency and conflict rejection.
+// - Delivery states (`handed`, `entered`, `missed`, `not_active`, `unknown`) via `/api/desktop/steer`,
+//   `/api/desktop/steer/{id}`, `/hooks/steer/next`, `/hooks/steer/receipt`, and `/hooks/steer/idle`.
+// - No pending queue when nobody is listening (grace wait catches brief poll gaps; otherwise `not_active`).
+// - No plaintext message text stored in `desktop-steer.json` (digests only).
+// - `DesktopSteerMod` gates on `torad-code.pub`, respects explicit `false`, and leaves unreadable JSON untouched.
+package splice.app.desktop
+
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.routing
+import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.yield
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import splice.app.control.ClaudeLink
+import splice.app.control.ControlAuth
+import splice.app.control.DaemonWrap
+import splice.app.control.DesktopRoutes
+import splice.app.control.FixturePorts
+import splice.app.models.PoolCatalogRosters
+import splice.app.provider.ModelRosters
+import splice.app.provider.ServedProvider
+import splice.app.provider.ServingProviders
+import splice.auth.EndpointModels
+import splice.client.desktop.DesktopAppConfig
+import splice.core.config.UserHome
+import splice.core.model.ModelCatalog
+import splice.core.model.ModelEntry
+import splice.core.topology.Topology
+import splice.core.usage.QuotaFull
+import splice.core.util.EnvReader
+import splice.core.util.LogSink
+import splice.desktop.ProviderLogin
+import splice.desktop.setup.DesktopAppLibrary
+import splice.desktop.steer.DesktopSteer
+import splice.desktop.steer.DesktopSteerMod
+import splice.desktop.steer.SignedSteerPaths
+import splice.head.GatewayTurn
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.config.TurnKey
+import splice.usage.quota.HeadUsageSource
+import splice.usage.quota.UsageView
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.util.Base64
+
+internal class DesktopSteerHttpTest {
+    @TempDir
+    lateinit var tempDir: Path
+
+    private val listSerializer = ListSerializer(String.serializer())
+
+    @Test
+    fun `signed steer hands to live mod, records entered receipt, and stores only digests on disk`() =
+        UserHome.within(tempDir.resolve("home-1")) {
+            testApplication {
+                val keys = generateEd25519()
+                val stateDir = tempDir.resolve("state-1")
+                val rig = steerRig(stateDir, keys)
+                routing { rig.routes.register(this) }
+
+                val target = "cli-session-alpha"
+                val id1 = "steer-001"
+                val text1 = "SECRET-STEER-BODY-NEVER-PERSISTED"
+                val sig1 = sign(keys, target, id1, text1)
+
+                val bad = client.post("/api/desktop/steer") {
+                    header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+                    contentType(ContentType.Application.Json)
+                    setBody(steerPayload(target, id1, text1, sign(keys, target, id1, "tampered")))
+                }
+                assertEquals(HttpStatusCode.Forbidden, bad.status)
+
+                coroutineScope {
+                    val heldPoll = async {
+                        client.get("/hooks/steer/next?session=$target&timeout_ms=5000") {
+                            header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+                        }
+                    }
+                    while (!rig.steer.isListening(target)) yield()
+
+                    val sent = client.post("/api/desktop/steer") {
+                        header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+                        contentType(ContentType.Application.Json)
+                        setBody(steerPayload(target, id1, text1, sig1))
+                    }
+                    assertEquals(HttpStatusCode.OK, sent.status, sent.bodyAsText())
+                    val sentJson = Json.parseToJsonElement(sent.bodyAsText()).jsonObject
+                    assertEquals("handed", sentJson["delivery"]?.jsonPrimitive?.content)
+
+                    val pollResp = heldPoll.await()
+                    assertEquals(HttpStatusCode.OK, pollResp.status, pollResp.bodyAsText())
+                    val pollJson = Json.parseToJsonElement(pollResp.bodyAsText()).jsonObject
+                    assertEquals(id1, pollJson["id"]?.jsonPrimitive?.content)
+                    assertEquals(text1, pollJson["text"]?.jsonPrimitive?.content)
+                }
+
+                // Mod reports `entered` receipt; GET /api/desktop/steer/{id} reflects `entered`.
+                val receipt = client.post("/hooks/steer/receipt") {
+                    header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"id":"$id1","status":"entered"}""")
+                }
+                assertEquals(HttpStatusCode.OK, receipt.status)
+
+                val statusResp = client.get("/api/desktop/steer/$id1") {
+                    header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+                }
+                assertEquals(HttpStatusCode.OK, statusResp.status)
+                assertEquals(
+                    "entered",
+                    Json.parseToJsonElement(statusResp.bodyAsText()).jsonObject["delivery"]?.jsonPrimitive?.content,
+                )
+
+                // Persisted state file never stores plaintext message text.
+                val onDisk = Files.readString(StatePaths(baseOverride = stateDir).desktopSteerFile)
+                assertFalse(text1 in onDisk)
+                assertTrue(id1 in onDisk)
+
+                // Re-submitting same ID returns duplicate (`entered`); different text returns 409.
+                val dup = client.post("/api/desktop/steer") {
+                    header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+                    contentType(ContentType.Application.Json)
+                    setBody(steerPayload(target, id1, text1, sig1))
+                }
+                assertEquals(HttpStatusCode.OK, dup.status)
+                assertEquals(
+                    "entered",
+                    Json.parseToJsonElement(dup.bodyAsText()).jsonObject["delivery"]?.jsonPrimitive?.content,
+                )
+
+                val conflict = client.post("/api/desktop/steer") {
+                    header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+                    contentType(ContentType.Application.Json)
+                    setBody(steerPayload(target, id1, "different", sign(keys, target, id1, "different")))
+                }
+                assertEquals(HttpStatusCode.Conflict, conflict.status)
+            }
+        }
+
+    @Test
+    fun `idle cancels waiter immediately and not_active leaves nothing pending for later polls`() =
+        UserHome.within(tempDir.resolve("home-idle")) {
+            testApplication {
+                val keys = generateEd25519()
+                val stateDir = tempDir.resolve("state-idle")
+                val rig = steerRig(stateDir, keys)
+                routing { rig.routes.register(this) }
+
+                val target = "cli-session-idle"
+
+                // Held waiter is immediately cancelled when mod posts /hooks/steer/idle on turn.complete.
+                coroutineScope {
+                    val held = async {
+                        client.get("/hooks/steer/next?session=$target&timeout_ms=5000") {
+                            header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+                        }
+                    }
+                    while (!rig.steer.isListening(target)) yield()
+                    val idleResp = client.post("/hooks/steer/idle?session=$target") {
+                        header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+                    }
+                    assertEquals(HttpStatusCode.NoContent, idleResp.status)
+                    assertEquals(HttpStatusCode.NoContent, held.await().status)
+                }
+
+                // Submitting while nobody listens returns `not_active` and keeps NO pending copy.
+                val id2 = "steer-not-active"
+                val text2 = "Fall back to window route."
+                val sent = client.post("/api/desktop/steer") {
+                    header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+                    contentType(ContentType.Application.Json)
+                    setBody(steerPayload(target, id2, text2, sign(keys, target, id2, text2)))
+                }
+                assertEquals(HttpStatusCode.OK, sent.status)
+                assertEquals(
+                    "not_active",
+                    Json.parseToJsonElement(sent.bodyAsText()).jsonObject["delivery"]?.jsonPrimitive?.content,
+                )
+
+                // A later poll on the next turn must NOT pick up the `not_active` message.
+                val laterPoll = client.get("/hooks/steer/next?session=$target&timeout_ms=100") {
+                    header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+                }
+                assertEquals(HttpStatusCode.NoContent, laterPoll.status)
+
+                // Because `not_active` is forgotten, the SAME ID can succeed once the chat starts working!
+                coroutineScope {
+                    val activePoll = async {
+                        client.get("/hooks/steer/next?session=$target&timeout_ms=5000") {
+                            header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+                        }
+                    }
+                    while (!rig.steer.isListening(target)) yield()
+                    val retry = client.post("/api/desktop/steer") {
+                        header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+                        contentType(ContentType.Application.Json)
+                        setBody(steerPayload(target, id2, text2, sign(keys, target, id2, text2)))
+                    }
+                    assertEquals(HttpStatusCode.OK, retry.status)
+                    assertEquals(
+                        "handed",
+                        Json.parseToJsonElement(retry.bodyAsText()).jsonObject["delivery"]?.jsonPrimitive?.content,
+                    )
+                    assertEquals(HttpStatusCode.OK, activePoll.await().status)
+                }
+            }
+        }
+
+    @Test
+    fun `DesktopSteerMod gates on torad-code pub, respects explicit false, and leaves broken JSON untouched`() =
+        UserHome.within(tempDir.resolve("home-mod")) {
+            testApplication {
+                val stateNoKey = tempDir.resolve("state-nokey")
+                val xdgNoKey = tempDir.resolve("xdg-nokey")
+                val orgNoKey = xdgNoKey.resolve("claude-splice/Claude-3p/local-agent-mode-sessions/acct1/org1")
+                Files.createDirectories(orgNoKey.resolve("cowork_plugins"))
+                val rigNoKey = steerRig(stateNoKey, keys = null, xdgConfigHome = xdgNoKey, controlPort = 3096)
+                routing { rigNoKey.routes.register(this) }
+                val noKeyResp = client.get("/api/desktop") {
+                    header(HttpHeaders.Authorization, "Bearer ${rigNoKey.mgmtToken}")
+                }
+                assertEquals(HttpStatusCode.OK, noKeyResp.status)
+                assertFalse(
+                    Files.exists(
+                        orgNoKey.resolve("cowork_plugins/uploads/local-desktop-app-uploads/splice-steer"),
+                    ),
+                )
+
+                // With torad-code.pub present: respects explicit false and leaves broken JSON untouched.
+                val stateDir = tempDir.resolve("state-mod")
+                val xdg = tempDir.resolve("xdg-mod")
+                val orgDisabled = xdg.resolve("claude-splice/Claude-3p/local-agent-mode-sessions/acct1/org-disabled")
+                val orgBroken = xdg.resolve("claude-splice/Claude-3p/local-agent-mode-sessions/acct1/org-broken")
+                Files.createDirectories(orgDisabled.resolve("cowork_plugins"))
+                Files.createDirectories(orgBroken.resolve("cowork_plugins"))
+                Files.writeString(
+                    orgDisabled.resolve("cowork_settings.json"),
+                    """{"enabledPlugins":{"splice-steer@local-desktop-app-uploads":false,"other@local":true}}""",
+                )
+                val brokenText = "{not valid json"
+                Files.writeString(orgBroken.resolve("cowork_settings.json"), brokenText)
+                Files.writeString(orgBroken.resolve("cowork_plugins/installed_plugins.json"), brokenText)
+
+                steerRig(stateDir, keys = generateEd25519(), xdgConfigHome = xdg, controlPort = 3096)
+
+                val disabledEnabled = Json.parseToJsonElement(
+                    Files.readString(orgDisabled.resolve("cowork_settings.json")),
+                ).jsonObject["enabledPlugins"]!!.jsonObject
+                assertFalse(disabledEnabled["splice-steer@local-desktop-app-uploads"]!!.jsonPrimitive.boolean)
+                assertTrue(disabledEnabled["other@local"]!!.jsonPrimitive.boolean)
+
+                assertEquals(brokenText, Files.readString(orgBroken.resolve("cowork_settings.json")))
+                assertEquals(brokenText, Files.readString(orgBroken.resolve("cowork_plugins/installed_plugins.json")))
+
+                // Idempotent lay leaves register.ts mtime untouched.
+                val registerTs = orgDisabled.resolve(
+                    "cowork_plugins/uploads/local-desktop-app-uploads/splice-steer/hooks/register.ts",
+                )
+                assertTrue(Files.isRegularFile(registerTs))
+                val beforeMtime = Files.getLastModifiedTime(registerTs)
+                DesktopSteerMod(StatePaths(baseOverride = stateDir), SignedSteerPaths(stateDir, xdg)).lay(3096)
+                assertEquals(beforeMtime, Files.getLastModifiedTime(registerTs))
+            }
+        }
+
+    private data class SteerRig(
+        val routes: DesktopRoutes,
+        val steer: DesktopSteer,
+        val mgmtToken: String,
+        val turnToken: String,
+    )
+
+    private suspend fun steerRig(
+        stateDir: Path,
+        keys: KeyPair?,
+        xdgConfigHome: Path? = null,
+        controlPort: Int = 0,
+    ): SteerRig {
+        Files.createDirectories(stateDir)
+        if (keys != null) {
+            val pubPem = "-----BEGIN PUBLIC KEY-----\n" +
+                Base64.getEncoder().encodeToString(keys.public.encoded) +
+                "\n-----END PUBLIC KEY-----\n"
+            Files.writeString(stateDir.resolve("torad-code.pub"), pubPem)
+        }
+
+        val env = EnvReader { name -> if (name == "XDG_CONFIG_HOME") xdgConfigHome?.toString() else null }
+        val statePaths = StatePaths(baseOverride = stateDir, envReader = env)
+        Files.writeString(statePaths.desktopFile, """{"on":true}""")
+        val log = LogSink {}
+        val mgmtKey = MgmtKey(statePaths)
+        val turnKey = TurnKey(mgmtKey)
+        val provider = object : ServedProvider {
+            override val key: String = "codex"
+            override val catalog: ModelCatalog = ModelCatalog(
+                discoveryPrefix = "claude-codex--",
+                pinnedModel = "gpt-6.2-sol",
+                models = listOf(ModelEntry("gpt-6.2-sol", "GPT-6.2 Sol", contextWindow = 272_000)),
+                defaultContextWindow = 272_000,
+            )
+            override val tiers: Map<String, String> = emptyMap()
+            override val pinnedModel: String = "gpt-6.2-sol"
+            override val dialect: String? = null
+            override val usage: HeadUsageSource = HeadUsageSource { UsageView(0, 0, null) }
+            override val usesLogin: Boolean = true
+            override val forwardsClientAuth: Boolean = false
+            override val maxRequestBytes: Int = 1_000_000
+            override val requestReadTimeoutMs: Long = 5_000L
+            override fun quotaFull(): QuotaFull? = null
+            override suspend fun login(): ProviderLogin = ProviderLogin.Ready
+            override suspend fun serve(call: ApplicationCall, turn: GatewayTurn) {
+                call.respondText("""{"id":"msg_1","type":"message","content":[]}""", ContentType.Application.Json)
+            }
+            override suspend fun countTokens(call: ApplicationCall, turn: GatewayTurn) {
+                call.respondText("""{"input_tokens":10}""", ContentType.Application.Json)
+            }
+        }
+        val appDir = DesktopAppConfig(statePaths.envReader)
+        val daemon = DaemonDesktop(
+            Topology(),
+            statePaths,
+            log = log,
+            library = DesktopAppLibrary(appDir, managedPaths = emptyList()),
+            turnKey = turnKey,
+        )
+        val rosters = ModelRosters(statePaths, log, EndpointModels(statePaths.envReader))
+        daemon.open(
+            providers = ServingProviders { listOf(provider) },
+            desktopOnly = ServingProviders { emptyList() },
+            controlPort = controlPort,
+            rosters = rosters,
+            poolRosters = PoolCatalogRosters(emptyMap()) { null },
+        )
+        val ports = FixturePorts().also { it.desktop = daemon }
+        val guard = ControlAuth(mgmtKey, log = {}).guard()
+        val routes = DesktopRoutes(ports, guard, ClaudeLink(DaemonWrap { null }))
+        return SteerRig(routes, requireNotNull(daemon.opened?.steer), mgmtKey.get(), turnKey.get())
+    }
+
+    private fun generateEd25519(): KeyPair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+
+    private fun sign(keys: KeyPair, target: String, id: String, text: String): String {
+        val payload = Json.encodeToString(listSerializer, listOf("splice-cowork/v1", target, id, text))
+            .toByteArray(Charsets.UTF_8)
+        val signer = Signature.getInstance("Ed25519")
+        signer.initSign(keys.private)
+        signer.update(payload)
+        return Base64.getEncoder().encodeToString(signer.sign())
+    }
+
+    private fun steerPayload(target: String, id: String, text: String, signature: String): String =
+        buildJsonObject {
+            put("target", target)
+            put("id", id)
+            put("text", text)
+            put("signature", signature)
+        }.toString()
+}

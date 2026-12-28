@@ -51,8 +51,7 @@ elif command -v brew >/dev/null 2>&1; then PKG="brew install"
 fi
 
 agent_env() {
-  [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}${ANTIGRAVITY_AGENT:-}${CODEX_CI:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${SEATD_SEAT:-}" ] ||
-    [ "${TERM:-}" = "dumb" ]
+  [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}${ANTIGRAVITY_AGENT:-}${CODEX_CI:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${SEATD_SEAT:-}" ]
 }
 
 if [ -z "${SPLICE_NONINTERACTIVE:-}" ] && agent_env; then

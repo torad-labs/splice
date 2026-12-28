@@ -10,6 +10,7 @@ import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
@@ -30,16 +31,16 @@ import splice.core.wire.ErrorEnvelope
 import splice.core.wire.SHOULD_RETRY_HEADER
 import splice.head.ClientWindowWitness
 import splice.head.GatewayTurn
+import splice.head.GatewayTurns
 import splice.head.compact.CompactClassifier
 import splice.head.wire.CollectingTerminal
-import splice.head.wire.FrameWrite
+import splice.head.wire.NATIVE_CLIENT_PING_MS
 import splice.head.wire.SseEmitterFactory
 import splice.head.wire.TurnTerminal
 import splice.head.wire.TurnWiring
 import splice.head.wire.UsagePayloadBuilder
 import splice.http.ClientConnectionClose
 import splice.http.JsonReply
-import splice.http.SseFraming
 import splice.http.SseResponse
 import java.io.IOException
 import java.io.Writer
@@ -121,7 +122,7 @@ public class DirectAnthropicTurn(
                     this@coroutineScope.cancel("Desktop client disconnected")
                 }
                 try {
-                    writeStream(out, model, usagePayload, drive)
+                    writeStream(out, model, usagePayload, GatewayTurns.clientPingMs(call), drive)
                 } finally {
                     disconnect.cancel()
                 }
@@ -134,12 +135,10 @@ public class DirectAnthropicTurn(
         out: Writer,
         model: String,
         usagePayload: UsagePayloadBuilder,
+        pingMs: Long = NATIVE_CLIENT_PING_MS,
         drive: DirectTurnDrive,
     ) {
-        val write = FrameWrite { frame ->
-            out.write(frame)
-            out.flush()
-        }
+        val write = DirectClient(out, pingMs)
         val emitter = emitters.create(
             write = write,
             model = model,
@@ -149,8 +148,16 @@ public class DirectAnthropicTurn(
         try {
             // Flush the pending HTTP response before ACP startup or a slow first token can hit Netty’s
             // write deadline. An SSE comment opens the transport without starting a model message.
-            write(SseFraming.PING_COMMENT)
-            finish(emitter, drive(emitter))
+            write.open()
+            val outcome = coroutineScope {
+                val client = launch { write.keepAlive() }
+                try {
+                    drive(emitter)
+                } finally {
+                    client.cancelAndJoin()
+                }
+            }
+            finish(emitter, outcome)
         } catch (cancelled: CancellationException) {
             emitter.abandon()
             throw cancelled

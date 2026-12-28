@@ -51,6 +51,7 @@ class DesktopSetupTest {
         DesktopAppMode(records, DesktopAppLibrary(DesktopAppConfig(env)), DesktopPrograms(tmp.resolve("state")))
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `on in a Desktop that never had a library makes one, and off leaves no trace of it`() = managedHere {
         app.putIn("http://127.0.0.1:3096/door")
@@ -88,6 +89,7 @@ class DesktopSetupTest {
         assertFalse(Files.exists(library.resolve("$ours.json")))
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `putIn clears hybridPointer while splice is on and takeOut restores meta byte-for-byte`() = managedHere {
         Files.createDirectories(library)
@@ -102,6 +104,7 @@ class DesktopSetupTest {
         assertEquals(original, Files.readString(meta), "off must restore original _meta.json byte-for-byte")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `malformed persisted app_id never deletes files outside or inside library and allocates a fresh UUID`() =
         managedHere {
@@ -137,6 +140,7 @@ class DesktopSetupTest {
             assertEquals(original, Files.readString(siblingMeta))
         }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `unwritable sibling repair during putIn never orphans primary restore record from desktop off`() =
         managedHere {
@@ -163,6 +167,7 @@ class DesktopSetupTest {
             }
         }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `publishing catalog models keeps discovery and only updates the applied gateway configuration`() = managedHere {
         val door = "http://127.0.0.1:3096/door"
@@ -226,6 +231,7 @@ class DesktopSetupTest {
         assertFalse("disabledBuiltinTools" in config, "and so do their permission rules")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a configuration the person made on the door is filled where it says nothing and kept where it speaks`() =
         managedHere {
@@ -269,6 +275,7 @@ class DesktopSetupTest {
             assertFalse(desktop.publish(door, models), "nothing is left to give")
         }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the default policy ships no address, credential, model list, managed server or sign-in organization`() {
         val shipped = DesktopPolicyDefaults().read()
@@ -286,6 +293,7 @@ class DesktopSetupTest {
         assertFalse("allowedOrganizationUuids" in shipped.getValue("claudeAiImport").jsonObject)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the default policy asks Desktop to offer the Claude Code sessions on this computer`() {
         val defaults = DesktopPolicyDefaults().read()
@@ -313,6 +321,7 @@ class DesktopSetupTest {
         assertFalse(Files.exists(library))
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `splice uninstall takes splice's configuration out of Desktop with no daemon`() = managedHere {
         app.putIn("http://127.0.0.1:3096/door")

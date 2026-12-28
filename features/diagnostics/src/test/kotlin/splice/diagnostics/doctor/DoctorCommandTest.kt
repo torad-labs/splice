@@ -261,6 +261,7 @@ class DoctorCommandTest {
 
     /** Nov 30, 2026: rewritten from a foreign file at a head's launcher (`claude-openrouter`), a command doctor no
      *  longer checks; the one command it links is `splice`, and a foreign file there still gets the fix. */
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a foreign non-symlink wrapper file gets a move-aside fix`(@TempDir tmp: Path) {
         val bin = Files.createDirectories(tmp.resolve("bin"))
@@ -333,6 +334,7 @@ class DoctorCommandTest {
 
     /** Nov 30, 2026: rewritten from "2 of 3 head(s) FAILED to start", a head row doctor no longer draws. What a
      *  failed start costs a person now is a provider the gateway cannot serve, said with the daemon's reason. */
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a provider the gateway could not start is a warning, never everything-checks-out`(@TempDir tmp: Path) {
         val bin = Files.createDirectories(tmp.resolve("bin"))

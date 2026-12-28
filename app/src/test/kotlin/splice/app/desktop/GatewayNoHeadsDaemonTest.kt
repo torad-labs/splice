@@ -224,9 +224,11 @@ class GatewayNoHeadsDaemonTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a headless provider's trace opt-out leaves only the other provider's turns on disk`() = traceOptOut("")
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a same-key listener cannot turn capture back on for the gateway`() = traceOptOut(
         """

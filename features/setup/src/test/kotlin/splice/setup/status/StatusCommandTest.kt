@@ -240,6 +240,7 @@ class StatusCommandTest {
 
     /** Nov 30, 2026: heads are not something a person sees. A splice.toml that still declares one prints its
      *  provider's row and nothing of the head: no row, port, launcher command, retire line or head login. */
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a head splice toml still declares is not shown`(@TempDir home: Path) {
         writeConfig(home, HEAD)

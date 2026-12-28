@@ -104,6 +104,7 @@ class PooledLimitRecoveryTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a bare 429 the next login does not repeat marks the login it came from`() = runTest {
         var now = 0L

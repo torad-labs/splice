@@ -7,6 +7,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class ProcTableTest {
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a server subtree includes the wrapper child but not an unreadable parent`(@TempDir proc: Path) {
         Files.writeString(Files.createDirectory(proc.resolve("11")).resolve("stat"), "11 (sh) S 1")
@@ -17,6 +18,7 @@ class ProcTableTest {
         assertEquals(setOf(11L, 12L), table.pids)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a child whose command name is not UTF-8 text stays in its server subtree`(@TempDir proc: Path) {
         Files.writeString(Files.createDirectory(proc.resolve("11")).resolve("stat"), "11 (sh) S 1")

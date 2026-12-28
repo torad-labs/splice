@@ -223,6 +223,7 @@ class TurnPathProbeLoopTest {
     // case where the head was healthy right up until the probe broke — so /health kept serving
     // ok:true with liveness no longer being measured at all. That is precisely the silent-green
     // wedge the probe was built to kill, resurrected one level up.
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a probe loop that dies abnormally marks the head stalled`() = runBlocking {
         val stalled = ConcurrentHashMap<String, Boolean>()

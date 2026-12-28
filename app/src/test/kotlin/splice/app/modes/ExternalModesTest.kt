@@ -161,6 +161,7 @@ class ExternalModesTest {
         assertEquals("three", serving())
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a pinned jar can serve alongside the shipped catalog with custom Desktop windows`(@TempDir root: Path) {
         val fixture = ModFixture(root)
@@ -190,6 +191,7 @@ class ExternalModesTest {
         assertEquals("from the pinned archive", answer.response?.text())
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a mod bundling JsonObject can answer a real tool call with daemon JSON`(@TempDir root: Path) = runTest {
         val fixture = ModFixture(root)
@@ -210,6 +212,7 @@ class ExternalModesTest {
         assertEquals("through the mode API", answer.text)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an invalid URL port a missing jar and a wrong pin are all reported`(@TempDir root: Path) {
         val fixture = ModFixture(root)
@@ -230,6 +233,7 @@ class ExternalModesTest {
         )
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `archives cannot write into the core or modes API namespace even in versioned entries`(@TempDir root: Path) {
         val fixture = ModFixture(root)
@@ -309,6 +313,7 @@ class ExternalModesTest {
         assertTrue(trusted.loaded.topology.off.isEmpty())
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `matching a pin is not enough for a truncated jar or a missing file`(@TempDir root: Path) {
         val fixture = ModFixture(root)
@@ -320,6 +325,7 @@ class ExternalModesTest {
         fixture.assertOff("mod broken is off", "not a valid JAR", "mod absent is off", "does not exist")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a world writable mods directory refuses a matching file`(@TempDir root: Path) {
         val fixture = ModFixture(root)
@@ -335,6 +341,7 @@ class ExternalModesTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a symlink cannot point the mod directory or jar outside its directory`(@TempDir root: Path) {
         val fixture = ModFixture(root)
@@ -350,6 +357,7 @@ class ExternalModesTest {
         fixture.assertOff("mods.dir is left out", "mod demo is off", "symbolic link")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `malformed and missing pins duplicate names and ambiguous sources are listed together`(@TempDir root: Path) {
         val fixture = ModFixture(root)
@@ -409,6 +417,7 @@ class ExternalModesTest {
         assertEquals("from the pinned archive", start.demo(), "the first pinned mod keeps the name")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a cold URL is checked without writes then boot caches only the pinned archive`(@TempDir root: Path) {
         val fixture = ModFixture(root)

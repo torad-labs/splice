@@ -130,6 +130,7 @@ class ControlServerAccessTest {
     // come from the router itself (ControlServer.routeTable), MCP routes included, and every one is
     // asked twice: with the turn key, and with no key. Only [SESSION_ROWS] may admit the first, only
     // [OPEN_ROWS] the second, and both lists must name rows the router actually serves.
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `across every route the router serves, the turn key opens only the session rows`() {
         val rows = control.routeTable().map { routeRow(it.toString()) }.distinct()

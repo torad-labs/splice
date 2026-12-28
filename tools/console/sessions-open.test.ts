@@ -175,6 +175,7 @@ test("a working open session displays an animated working line with spinner, ver
   }
 }, 30_000);
 
+// GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
 test("scrolling up during streaming reveals the New messages below pill and clicking it returns to the bottom", async () => {
   let release!: () => void;
   holdGrow = new Promise<void>((r) => { release = r; });
@@ -479,6 +480,7 @@ test("the composer offers only what it sends, and a refused message comes back t
   }
 }, 30_000);
 
+// GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
 test("a team message one member refuses says which, and is not put back to be sent twice to the others", async () => {
   const on = board(() => [row("s-one", "chart-writer"), row("s-two", "chart-checker")], {
     "/api/teams": { teams: [{ id: "t1", name: "crew", goal: "", repo: "/work/harbor", archived: false, slots: [

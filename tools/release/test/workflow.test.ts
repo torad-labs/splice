@@ -132,6 +132,7 @@ describe("release.yml, parsed", () => {
     expect(publishJobProblem(parsed(noTag))).toContain("must tag the released commit after publishing");
   });
 
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("transferring less than the whole accepted dist/ fails", () => {
     const partial = text.replace("          name: accepted-release\n          path: dist/\n", "          name: accepted-release\n          path: dist/splice.jar\n");
     expect(partial).not.toBe(text);

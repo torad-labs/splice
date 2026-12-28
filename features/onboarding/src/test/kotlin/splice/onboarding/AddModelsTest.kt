@@ -160,6 +160,7 @@ class AddModelsTest {
             }
         }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `console profile views ask for manual models only on local and custom endpoints`() {
         val views = AddViews()

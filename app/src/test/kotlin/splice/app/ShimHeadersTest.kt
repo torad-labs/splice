@@ -34,6 +34,7 @@ class ShimHeadersTest {
         return output
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an outer session's planted headers give way, in any case and indent, and a wrapper's identity stays`() {
         val ambient = listOf(

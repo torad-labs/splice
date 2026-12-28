@@ -71,6 +71,7 @@ class CodexCodeModeMediaTest : CodeModeBridgeTestSupport() {
         assertEquals(turn.rendering.media.getValue(id), result.getValue("media").jsonArray.toList())
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a PDF a parked script reads rides once after the custom output and stays on later requests`() = runTest {
         val runtime = ScriptedRuntime(ArrayDeque(listOf(calls("r1"), CodeModeStep.Completed("done"))))

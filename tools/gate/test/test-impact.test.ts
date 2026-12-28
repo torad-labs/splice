@@ -183,6 +183,7 @@ describe("the tests a change reaches", () => {
     });
   });
 
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("a top-level operator selects the files of its package and the files that import its package whole, which use it unnamed", () => {
     const math = main("core", "splice.core.math", "MoneyMath.kt");
     const base = {
@@ -405,6 +406,7 @@ describe("what the reference analysis cannot see runs its module whole, and the 
     expect(shape(impact)).toEqual({ ":core": ["splice.core.ClockTest", "splice.core.StampTest"], ":app": "none", ":features-turns": ["splice.turns.TurnClockTest"] });
   });
 
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("only a law task's direct doc inputs are exempt from build reach, not other uses of the same path", () => {
     const doc = "docs/wiki/modes-and-extensions.md";
     const law = 'tasks.named<Test>("lawTest") { inputs.files(rootProject.layout.projectDirectory.dir("docs/wiki").asFileTree.matching { include("*.md") }) }';
@@ -698,6 +700,7 @@ describe("the pre-push prints which mode ran and why", () => {
 });
 
 describe("the scan of one source", () => {
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("declarations: the top-level names other files can name, never a member or a file-private function", () => {
     const scan = scanSource(
       kt(
@@ -737,6 +740,7 @@ describe("the scan of one source", () => {
     expect(scan.wildcards).toEqual(["splice.other"]);
   });
 
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("tokens: names in code and in strings, through templates and raw strings, and none from comments", () => {
     const scan = scanSource(
       kt(
@@ -807,6 +811,7 @@ describe("the scan of one source", () => {
     });
   });
 
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("a test whose body is kotlinx's runTest returns nothing, so JUnit runs it; a runTest from elsewhere may return a value", () => {
     const sure = (importLine: string, body: string): boolean | undefined =>
       scanSource(
@@ -836,6 +841,7 @@ describe("the scan of one source", () => {
     }
   });
 
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("loading a class by a computed name, a service loader or a classpath scan is discovery; a literal class name is not", () => {
     const loads = (line: string): boolean => scanSource(kt("splice.core", "fun f(name: String) {", `    ${line}`, "}"), "core/src/main/kotlin/splice/core/L.kt").loadsByName;
     const charset = (...lines: string[]) => scanSource(kt("splice.core", ...lines, "val encoding = Charset.forName(name)"), "L.kt").loadsByName;
@@ -1155,6 +1161,7 @@ function kotlinSource(r: Rand, pkg: string, decls: readonly string[], refs: read
 }
 
 describe("the scan sees through generated sources", () => {
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("every declared name is declared, every referenced name is a token, and a name only a comment mentions is not", () => {
     for (let seed = 1; seed <= 600; seed++) {
       const r = rand(seed);
@@ -1602,6 +1609,7 @@ describe("the selection skips no test the change can affect", () => {
     expect(narrowed).toBeGreaterThan(100);
   });
 
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("a path the scope file marks full runs the full suite, and a module build file or a fixture does not widen past the scope", () => {
     const full: readonly ((m: GenModule) => string)[] = [
       () => "build.gradle.kts",

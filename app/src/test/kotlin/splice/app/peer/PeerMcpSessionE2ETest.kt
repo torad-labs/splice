@@ -72,6 +72,7 @@ class PeerMcpSessionE2ETest {
     private lateinit var state: Path
     private lateinit var peerHost: ProcessHandle
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `each session's splice-peers server speaks as the peer its own process owns, with no JVM of its own`(
         @TempDir tmp: Path,

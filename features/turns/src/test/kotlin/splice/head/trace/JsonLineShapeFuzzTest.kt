@@ -85,6 +85,7 @@ class JsonLineShapeFuzzTest {
         heap = splice.head.syntheticHeapBudget(),
     )
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a line the shape counts is a line kotlinx parses whole, with the same stamp`() {
         val lines = Random(SEED)

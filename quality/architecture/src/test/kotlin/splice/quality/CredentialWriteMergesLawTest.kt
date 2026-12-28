@@ -97,6 +97,7 @@ internal object CredentialWriteMerges {
 class CredentialWriteMergesLawTest {
     private val map = ProjectMap.fromSystemProperties()
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `every provider credential write merges onto the file on disk - SH-10`() {
         val sources = KotlinText.kotlinFiles(map).associate { file -> KotlinText.rel(map, file) to file.readText() }

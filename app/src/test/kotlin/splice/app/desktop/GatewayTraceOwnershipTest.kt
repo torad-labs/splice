@@ -201,6 +201,7 @@ internal abstract class GatewayTraceSupport {
 
 internal class GatewayTraceOwnershipTest : GatewayTraceSupport() {
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a gateway and same-key listener keep their own days and body caps and can still read each turn`() =
         runBlocking {
@@ -345,6 +346,7 @@ internal class GatewayTraceOwnershipTest : GatewayTraceSupport() {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `repeating a provider purge never switches to the detached listener`() = runBlocking {
         withProvider { upstream ->
@@ -368,6 +370,7 @@ internal class GatewayTraceOwnershipTest : GatewayTraceSupport() {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `activity finds a direct turn by the shared key`() = runBlocking {
         withProvider { upstream ->
@@ -382,6 +385,7 @@ internal class GatewayTraceOwnershipTest : GatewayTraceSupport() {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `activity reports a deleted gateway turn without losing the listener`() = runBlocking {
         withProvider { upstream ->
@@ -492,6 +496,7 @@ internal class GatewayTracePolicyTest : GatewayTraceSupport() {
         assertEquals(200, reply.status.value, reply.bodyAsText())
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `wire taps stay with their route even when trace stores are shared`() = runBlocking {
         withProvider { upstream ->

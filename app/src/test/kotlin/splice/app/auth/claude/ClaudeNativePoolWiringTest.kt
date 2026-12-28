@@ -68,6 +68,7 @@ class ClaudeNativePoolWiringTest {
         upstreamUrl: String = "https://synthetic.example",
     ): ClaudeNativePoolFixture.Rig = fixture.rig(probes, upstreamUrl)
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the native place becomes an active pool and is the one sent`() = runBlocking {
         seed("native")
@@ -93,6 +94,7 @@ class ClaudeNativePoolWiringTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a weekly limit preserves the credential and the true reset`() = runBlocking {
         seed("native")
@@ -131,6 +133,7 @@ class ClaudeNativePoolWiringTest {
         assertTrue(reset > System.currentTimeMillis() / 1_000L, "the per-window member retains the true reset")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `status counts the login out of a model its provider just refused there while its reading has room`() =
         runBlocking {
@@ -181,6 +184,7 @@ class ClaudeNativePoolWiringTest {
             )
         }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `native expiry is read on the next selection without waiting for the cached evidence TTL`() = runBlocking {
         seed("native")
@@ -195,6 +199,7 @@ class ClaudeNativePoolWiringTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `removing the native credential restores forwarding and readding one restores selection`() = runBlocking {
         seed("native")
@@ -211,6 +216,7 @@ class ClaudeNativePoolWiringTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a captured native refusal cannot hold a replacement credential at the same physical place`() = runBlocking {
         seed("native")
@@ -245,6 +251,7 @@ class ClaudeNativePoolWiringTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `native pollers use live access tokens and never change credentials`() = runBlocking {
         seed("native")
@@ -303,6 +310,7 @@ class ClaudeNativePoolWiringTest {
         )
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `usage reads the login that carried the request`() = runBlocking {
         val observed = System.currentTimeMillis()
@@ -345,6 +353,7 @@ class ClaudeNativePoolWiringTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an expired native place is read as expired and its credential is never refreshed or written`() = runBlocking {
         seed("native", expiresAt = 1L)

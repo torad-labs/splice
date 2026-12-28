@@ -46,6 +46,7 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
     }
     private val said = StringBuilder()
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `fresh setup only installs or records consent after the plan is confirmed`() = inHome {
         Files.createDirectories(share)
@@ -120,6 +121,7 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
         assertFalse(Files.exists(target))
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `only a consented existing installation is refreshed by the new release and auto is quiet`() = inHome {
         seedToml()

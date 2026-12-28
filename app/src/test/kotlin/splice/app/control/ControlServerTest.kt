@@ -560,6 +560,7 @@ class ControlServerPerHeadConfigTest {
     @AfterAll
     fun tearDown() = client.close()
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `config head param folds that head's override layer into effective - JW-06`(@TempDir tmp: Path) = runTest {
         // [heads.<key>.overrides] was a real precedence layer that /api/config could not show:

@@ -252,6 +252,7 @@ class DesktopDoorAntigravityTest {
             }
         }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `oversize Gemini messages and replays reach the same process in full before the client sees a reply`() =
         UserHome.within(tempDir.resolve("compact")) {
@@ -426,6 +427,7 @@ class DesktopDoorAntigravityTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a chat turn of a signed-out agy says the command that signs it in`() =
         UserHome.within(tempDir.resolve("home-signed-out")) {

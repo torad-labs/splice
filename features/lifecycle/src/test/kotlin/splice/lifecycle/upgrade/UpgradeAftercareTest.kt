@@ -31,6 +31,7 @@ internal class UpgradeAftercareTest : UpgradeRig() {
         assertTrue(calls.none { it.last().endsWith("-seatd") }, calls.toString())
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a release that passed runs its own aftercare, on the new jar`(@TempDir home: Path) {
         flatInstall(home)
@@ -41,6 +42,7 @@ internal class UpgradeAftercareTest : UpgradeRig() {
         assertEquals(listOf("java", "-jar", jar, "upgrade", AFTERCARE_FLAG), calls.single { AFTERCARE_FLAG in it })
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the daemon's auto upgrade asks its aftercare for maintenance only`(@TempDir home: Path) {
         flatInstall(home)

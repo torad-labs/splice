@@ -71,6 +71,7 @@ class ProviderLoginEditsDaemonTest {
         client.close()
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a sign-in, remove and rename leave a streaming turn to finish and change the running provider at once`() =
         runBlocking {

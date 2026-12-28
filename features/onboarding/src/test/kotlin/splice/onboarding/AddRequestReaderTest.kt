@@ -25,6 +25,7 @@ class AddRequestReaderTest {
         assertEquals(listOf(AddModel("llama3:8", "llama3:8", 128_000L, windowDeclared = false)), parsed)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a row with a window keeps a tagged id whole`() {
         val parsed = models("""{"profile":"api-key","models":[{"id":"qwen3:4b","context_window":32768}]}""")

@@ -25,6 +25,7 @@ import java.nio.file.Path
  * minute reached history and the accumulator refused 90% of what it was given.
  */
 class PerfExportHistoryTest {
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `with Prometheus on, a busy daemon keeps every minute in history and its scrape counts every request`(
         @TempDir root: Path,

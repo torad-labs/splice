@@ -32,6 +32,7 @@ class TeamWiringTest {
         assertTrue(Files.exists(paths.stateDir.resolve("teams.json")))
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a session's address comes from the client home even when state is on another volume`() {
         val paths = StatePaths(baseOverride = tmp.resolve("volume/splice/state"), homeDir = tmp.resolve("home"))

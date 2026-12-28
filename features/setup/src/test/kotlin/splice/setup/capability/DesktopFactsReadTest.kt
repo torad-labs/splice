@@ -27,6 +27,7 @@ class DesktopFactsReadTest(@param:TempDir private val tmp: Path) {
     private val file = folder.resolve("managed-settings.json")
     private val launch = DesktopPrograms(state).launch
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `splice's laid desktop-launch is the one program that is right, and nothing says what starts the Code tab`() {
         Files.createDirectories(state)

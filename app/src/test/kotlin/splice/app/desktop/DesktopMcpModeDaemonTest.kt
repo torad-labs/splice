@@ -216,6 +216,7 @@ class DesktopMcpModeDaemonTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `feed PUT and MCP agree on deep values and on Unicode in keys and values`(@TempDir tmp: Path) {
         daemon(tmp, FEEDS_MODE) { fixture ->

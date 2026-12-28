@@ -72,6 +72,7 @@ test('unread prose does not acquire JVM work',()=>{
  expect(ciSelection(root,['docs/notes/a-new-note.md']).gradle).toEqual([]);
 });
 
+// GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
 test('reply-view.js selects Chromium and its JVM resource consumers, not the unrelated app suite',()=>{
  const asset='app/src/main/resources/console/reply-view/reply-view.js';
  const scope=ciSelection(root,[asset]);

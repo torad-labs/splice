@@ -50,6 +50,7 @@ internal class UpgradeSlotsTest : UpgradeRig() {
         assertEquals(emptyList<String>(), aside(home))
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an upgrade that activates replaces the folder previous named and keeps no copy of it`(@TempDir home: Path) {
         install(home, previous = "9.9.9", content = "previous-jar")

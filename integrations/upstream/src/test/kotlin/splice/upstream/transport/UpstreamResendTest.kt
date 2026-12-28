@@ -81,6 +81,7 @@ class UpstreamResendTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a stream closed after its headers and before any byte is sent fresh`() {
         val stream = STREAM_HEAD + "f\r\ndata: {\"n\":1}\n\n\r\n0\r\n\r\n"
@@ -97,6 +98,7 @@ class UpstreamResendTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a stream that closes empty every time is sent fresh twice, then ends as the tear it is`() {
         AnsweringUpstream(listOf(Answer(STREAM_HEAD, After.CLOSE))).use { upstream ->
@@ -108,6 +110,7 @@ class UpstreamResendTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a refusal whose body breaks off is the refusal its status says, never sent again`() {
         val refusal = "HTTP/1.1 400 Bad Request\r\nContent-Length: 100\r\n\r\nmax_tokens must be a posi"

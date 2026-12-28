@@ -336,6 +336,7 @@ internal object ConstructorWidth {
 class ConstructorWidthLawTest {
     private val map = ProjectMap.fromSystemProperties()
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `every domain constructor's subsystem width is at or under its recorded ratchet - V4-93`() {
         val files = KotlinText.kotlinFiles(map)

@@ -39,6 +39,7 @@ test("a changed module map fails closed until coverage ownership is declared", (
   expect(() => coveragePlan('include(":core")')).toThrow("missing");
 });
 
+// GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
 test("each shard requests only its own instrumented binary reports without the build cache", () => {
   for (let shard = 0; shard < 4; shard++) {
     const args = gradleArgumentsForShard(shard, settings);

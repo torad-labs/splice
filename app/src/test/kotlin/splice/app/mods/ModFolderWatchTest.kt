@@ -42,6 +42,7 @@ class ModFolderWatchTest {
         Files.setPosixFilePermissions(home, directoryMode)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a new global folder serves without an install and disappears when moved away`() = testApplication {
         val rig = RunnerTestRig(home)
@@ -122,6 +123,7 @@ class ModFolderWatchTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `only direct real folders enter the catalog and a disabled install reserves its name`() = testApplication {
         val rig = RunnerTestRig(home)
@@ -152,6 +154,7 @@ class ModFolderWatchTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a writable package directory or hook stays out until its permissions are repaired`() = testApplication {
         val rig = RunnerTestRig(home)

@@ -82,6 +82,7 @@ describe("a push runs the packaged code-mode test only when it can change what t
     for (const path of Object.keys(KEEPS)) expect(reason([path]), path).toContain(path);
   });
 
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("each path that cannot change the worker skips the test", () => {
     for (const path of Object.keys(SKIPS)) expect(reason([path]), path).toBeUndefined();
   });

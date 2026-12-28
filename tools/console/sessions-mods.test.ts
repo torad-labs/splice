@@ -109,6 +109,7 @@ async function open(width = 1440, theme = "night") {
   return { page, state };
 }
 
+// GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
 test("Sessions keeps its teams, nests Mod work and offers only running Console surfaces", async () => {
   const { page } = await open();
   try {

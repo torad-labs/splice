@@ -774,6 +774,7 @@ test.skipIf(!ownsJourney("H3a"))("H3a. Live request limits, route override, rest
   journey("H3a", "packaged", () => liveOverrides(bundle)), 120_000);
 
 describe.skipIf(!ownsJourney("host.0"))("5-axis pairwise convention and drift matrix", () => {
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("executes all 2-way covering cells with bounded concurrency and zero cross-cell interference", async () => {
     console.log(
       `convention-matrix: running ${MATRIX_ROWS.length} pairwise cells ` +

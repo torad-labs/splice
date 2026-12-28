@@ -60,6 +60,7 @@ class AddModelsNullIdTest {
         )
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a models row whose id is JSON null is absent, not a model called null`(@TempDir home: Path) =
         withHome(home) {

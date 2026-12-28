@@ -25,6 +25,7 @@ internal class ServerPoolModelsDaemonTest {
     @TempDir
     lateinit var dir: Path
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `head free model list and lookup use ordered live rows including an authoritative empty roster`() = runTest {
         withContext(Dispatchers.Default) {

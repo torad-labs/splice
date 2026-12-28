@@ -122,6 +122,7 @@ internal class CodeModeRoundAllocationTest : CodeModeBridgeTestSupport() {
 
     /** No record, so canonicalize keeps the original body. The head hands code mode the tree it built;
      *  before the tree contract it rendered that tree to text first, and code mode parsed it four times. */
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a whole round whose history is unchanged`(reporter: TestReporter) = runTest {
         val idle = bridge(ScriptedRuntime(ArrayDeque()))

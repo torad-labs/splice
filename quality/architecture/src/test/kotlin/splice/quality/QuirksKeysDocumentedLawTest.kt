@@ -187,6 +187,7 @@ internal object QuirksKeysDocumented {
 class QuirksKeysDocumentedLawTest {
     private val map = ProjectMap.fromSystemProperties()
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `every quirk key in QuirksConfig has a disposition in the example config or the profile emitter - V4-44`() {
         val source = File(map.mainSources(":core"), QuirksKeysDocumented.SOURCE_IN_CORE)

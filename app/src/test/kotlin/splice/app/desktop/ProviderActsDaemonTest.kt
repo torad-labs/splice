@@ -243,6 +243,7 @@ class ProviderActsDaemonTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a provider's key is reached ahead of a head's command of the same name`() = runBlocking {
         val relay = """
@@ -265,6 +266,7 @@ class ProviderActsDaemonTest {
     // The console names Claude's card `claude` when it finds no Claude provider to name, and Sign out sends no target
     // for a login with no native place. On an install with no head, the first answered 404 and the second 409 "names
     // a native login place", which it never did.
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a Claude provider with no head answers to claude, and Sign out with no target removes its account`() =
         runBlocking {

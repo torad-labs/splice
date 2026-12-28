@@ -589,6 +589,7 @@ class RoleRegistryLawTest {
     private fun shipped(): RoleRegistry.Config =
         RoleRegistry.loadConfig(RoleRegistry.declarations(), RoleRegistry.DECLARATIONS)
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `every shared signature is accounted for in writing - V4-89`() {
         val census = live()
@@ -674,6 +675,7 @@ class RoleRegistryLawTest {
     /** The other half of the checker's proof: the SHIPPED tree and the SHIPPED dispositions,
      *  mutated. A fixture tree the law authored can drift away from the shape of the real files,
      *  and every arm above would stay green while the law stopped reading the tree. */
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the law can actually fail - against the shipped tree and dispositions - V4-89`(@TempDir root: File) {
         val config = RoleRegistry.declarations().orEmpty()

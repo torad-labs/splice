@@ -397,6 +397,7 @@ class ClaudeConsoleSignInAddsTest {
     // The console names Claude's card `claude` when its list carries no Claude provider, and its Sign out sends no
     // target for a login with no native place. On a provider with no head the sign-in answered 404 and Sign out 409,
     // saying the label named a native login place it never named.
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `on a provider with no head, Sign in on claude adds an account, and Sign out with no target removes it`() {
         rig.close()

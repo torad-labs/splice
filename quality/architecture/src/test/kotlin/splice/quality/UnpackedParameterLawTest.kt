@@ -128,6 +128,7 @@ internal class UnpackedParameterLawTest {
     private fun relativeOf(klass: KoClassDeclaration): String =
         File(klass.containingFile.path).relativeTo(map.root).invariantSeparatorsPath
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `no class copies two or more of its constructor parameters into fields of its own`() {
         val classes = map.modules.sorted().filter { map.mainSources(it).isDirectory }.flatMap {

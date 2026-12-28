@@ -96,6 +96,7 @@ class ModSessionHandoverTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `mods keep running while a hand-over waits for an MCP server that is slow to stop`() = isolated {
         val events = ModEventsTestRig(root)

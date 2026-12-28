@@ -139,6 +139,7 @@ class LaunchServiceWrapTest(@param:TempDir private val tmp: Path) {
      *  wrapped default head", and V4-445 goes further: nothing is written into ~/.claude or ~/.claude.json at
      *  all, and CLAUDE_CONFIG_DIR stays unset, because Claude Code reads its global .claude.json (mcpServers,
      *  projects, the account) from ~/.claude.json only then. The head's settings ride a --settings overlay. */
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a launch through the wrapped claude reads the operator's own state and writes none`() {
         val home = tmp.resolve("wrapped-home").createDirectories()

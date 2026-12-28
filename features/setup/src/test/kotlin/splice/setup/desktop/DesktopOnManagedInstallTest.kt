@@ -129,6 +129,7 @@ class DesktopOnManagedInstallTest(@param:TempDir private val home: Path) {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `SideBySideDesktop installs Code-tab wrapper automatically without a separate menu`() = inHome {
         val binDir = Files.createDirectories(home.resolve("bin"))

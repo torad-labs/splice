@@ -138,6 +138,7 @@ internal class ServerModRouteTest {
         assertFalse(key in seen || secret in seen, "a mode was handed the key:\n$seen")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `credentials in allowed headers and decoded query parameters stay at the server`() {
         serve()

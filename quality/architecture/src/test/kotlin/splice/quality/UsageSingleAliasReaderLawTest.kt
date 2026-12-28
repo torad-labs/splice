@@ -97,6 +97,7 @@ internal object UsageSingleAliasReader {
 class UsageSingleAliasReaderLawTest {
     private val map = ProjectMap.fromSystemProperties()
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `JsonScalars firstLong is the one multi-key usage alias reader - CX-18`() {
         val sources = KotlinText.kotlinFiles(map).associate { file ->

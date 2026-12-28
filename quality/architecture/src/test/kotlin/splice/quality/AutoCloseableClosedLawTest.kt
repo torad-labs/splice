@@ -377,6 +377,7 @@ class AutoCloseableClosedLawTest {
         fun build(heap: Budget) = Holder(heap = heap)
     """.trimIndent()
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `every concrete AutoCloseable in main sources is closed from a main source - V4-95`() {
         val main = AutoCloseableClosed.read(map, "src/main")

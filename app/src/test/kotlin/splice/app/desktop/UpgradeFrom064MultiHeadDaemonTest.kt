@@ -60,6 +60,7 @@ class UpgradeFrom064MultiHeadDaemonTest {
         )
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `every head serves its own port, both doors route every provider, and each command starts on its own pin`() {
         rig.live(fixture.toml()) { serves() }

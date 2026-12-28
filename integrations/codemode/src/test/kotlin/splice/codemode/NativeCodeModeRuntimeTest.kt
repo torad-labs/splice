@@ -235,6 +235,7 @@ class NativeCodeModeRuntimeTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a stale yield while a client tool runs is absorbed and preserves prefix output`() = nativeProcessTest {
         val yielded = InitialObservationSettled()
@@ -277,6 +278,7 @@ class NativeCodeModeRuntimeTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an explicit yield after the callback is not mistaken for an expired observation`() = nativeProcessTest {
         NativeCodeModeRuntime().use { runtime ->

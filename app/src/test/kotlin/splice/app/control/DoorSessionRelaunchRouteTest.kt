@@ -113,6 +113,7 @@ internal class DoorSessionRelaunchRouteTest : SessionRelaunchRig() {
 
     // `splice sessions relaunch` takes door sessions with the sessions on heads, and names each by the words
     // `splice sessions` uses for it. One it leaves is resumed by hand with the command its launch recorded.
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `splice sessions relaunch names a door session by its door and resumes it by its command`() {
         serve { daemon ->

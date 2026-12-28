@@ -27,6 +27,7 @@ internal class UpgradeCommandTest : UpgradeRig() {
         assertEquals(0, stagingDirs(home), "a refused --to never fetched anything")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a verified release lands in its own directory, the live jar repoints, a pristine wrapper is refreshed`(
         @TempDir home: Path,
@@ -94,6 +95,7 @@ internal class UpgradeCommandTest : UpgradeRig() {
     // Goal (Oct 31: the release download does not belong on GitHub, and Cloudflare makes more sense):
     // with no SPLICE_RELEASE_BASE_URL, `splice upgrade` downloads every file of a release from splice.torad.ai/download,
     // the pinned version from its own folder and the newest stable from /latest, and nothing from github.com.
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `with no override every download of an upgrade comes from splice torad ai`(@TempDir home: Path) {
         flatInstall(home)
@@ -112,6 +114,7 @@ internal class UpgradeCommandTest : UpgradeRig() {
         assertTrue(asked.isNotEmpty() && fromLatest, "latest: $asked")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a remote upgrade verifies sha256sums alone and never calls gh whether absent signed out or signed in`(
         @TempDir home: Path,
@@ -158,6 +161,7 @@ internal class UpgradeCommandTest : UpgradeRig() {
 
     /** A flat install has no pristine shim: the live one is recorded with its jar and refreshed, so
      *  launches keep working and a rollback has a shim to copy (review 2026-09-14). */
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a flat install's shim is recorded, refreshed, and restored by rollback - review 2026-09-14`(
         @TempDir home: Path,
@@ -184,6 +188,7 @@ internal class UpgradeCommandTest : UpgradeRig() {
     /** The restart is judged by what /health serves afterwards, never by an exit code: a unit whose
      *  file names the jar but is inactive does not own the daemon; a daemon still on the old version
      *  is named (review 2026-09-14). */
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an inactive unit takes the verb path, and a daemon still serving the old version is reported`(
         @TempDir home: Path,
@@ -250,6 +255,7 @@ internal class UpgradeCommandTest : UpgradeRig() {
 
     /** upgrade-compat: a person at a terminal is not left at a refusal: the candidate's own fix session runs there,
      *  and the upgrade goes on once the candidate's check accepts the file. */
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `at a terminal, a candidate that refuses the config runs its fix session and upgrades once it accepts`(
         @TempDir home: Path,
@@ -283,6 +289,7 @@ internal class UpgradeCommandTest : UpgradeRig() {
 
     /** The config can change after a release last booted on it, and the previous release reads it with its own
      *  findings: a rollback asks it first, and a refusal leaves the live release and the daemon exactly as they were. */
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a rollback to a release that refuses the config changes nothing and restarts nothing`(@TempDir home: Path) {
         flatInstall(home)
@@ -302,6 +309,7 @@ internal class UpgradeCommandTest : UpgradeRig() {
 
     /** A candidate older than 0.4.0 has no `doctor --json`; its text doctor is not run against the
      *  live install for nothing, and `--to` names the tag with or without its v (review 2026-09-14). */
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a pre-0-4-0 candidate skips the JSON doctor preflight, and --to accepts a bare version`(
         @TempDir home: Path,
@@ -325,6 +333,7 @@ internal class UpgradeCommandTest : UpgradeRig() {
         assertTrue(out.contains("--rollback takes no --to"), out)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `default upgrade activates at once with turns in flight`(@TempDir home: Path) {
         flatInstall(home)
@@ -335,6 +344,7 @@ internal class UpgradeCommandTest : UpgradeRig() {
         assertEquals(1, unitRestarts + verbRestarts)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `--now activates at once with turns in flight and never reads the count`(@TempDir home: Path) {
         flatInstall(home)

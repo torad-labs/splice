@@ -131,6 +131,7 @@ describe("the launch shim", () => {
     expect(code.some((line) => /\bcurl\b/.test(line))).toBe(true);
   });
 
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("the shell no longer owns supervisor mutations or service-wide replacement", () => {
     const code = readFileSync(shipped, "utf8").split("\n").filter((line) => !line.trimStart().startsWith("#"));
     expect(code.filter((line) => /\bsystemctl\s+--user\s+(?:start|restart|stop)\b|\/api\/daemon\/shutdown/.test(line))).toEqual([]);

@@ -35,6 +35,7 @@ class CodeModeEmptyOpeningTest : CodeModeBridgeTestSupport() {
         checkOpening("\"\"")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a forced schema is text only even when any would normally enable the runner`() {
         val provider = provider(bridge(ScriptedRuntime(ArrayDeque())))

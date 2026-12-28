@@ -102,6 +102,7 @@ class DrainingRestartTest {
         client.close()
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a supervised daemon takes the drain and answers 202 draining`() = runBlocking {
         awaitPort()
@@ -119,6 +120,7 @@ class DrainingRestartTest {
         assertEquals(1, drains.get(), "the drain was actually requested, not merely reported")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a daemon with no successor wired refuses and takes no drain`() = runBlocking {
         awaitPort()
@@ -141,6 +143,7 @@ class DrainingRestartTest {
         assertFalse(body.containsKey("status"), "and must not report a draining phase: ${response.bodyAsText()}")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an unwired supervision probe is refused by NAME, differently from no successor`() = runBlocking {
         awaitPort()

@@ -17,6 +17,7 @@ import java.nio.file.Path
 class OpenRouterProfileTest {
     private val profile = requireNotNull(AddProfiles().find("openrouter")) { "openrouter profile missing" }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the emitted topology actually loads`(@TempDir dir: Path) {
         val path = dir.resolve("splice.toml")
@@ -29,6 +30,7 @@ class OpenRouterProfileTest {
         assertTrue(catalog.models.isEmpty(), "no hardcoded models before live discovery runs")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `adding OpenRouter writes no hardcoded models and discovers models live from its API`() {
         val topology = TopologyLoader.parse(DAEMON_BLOCK + AddProfiles().toml(profile, "openrouter"))
@@ -47,6 +49,7 @@ class OpenRouterProfileTest {
         assertTrue(topology.heads.isEmpty(), "the provider stands alone with no head beside it")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `openrouter profile excludes batch and free noise without hardcoding models`(@TempDir dir: Path) {
         val path = dir.resolve("splice.toml")

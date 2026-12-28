@@ -13,6 +13,7 @@ import splice.core.util.EnvReader
 import java.nio.file.Path
 
 class AddModelWindowChecksTest {
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `every declared row is capped by the provider list, not just the pinned model`(@TempDir home: Path) {
         // Under every name discovery reads a window by (ListedWindows): Anthropic states it as max_input_tokens.

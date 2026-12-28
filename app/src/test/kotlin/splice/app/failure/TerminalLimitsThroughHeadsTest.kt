@@ -50,6 +50,7 @@ class TerminalLimitsThroughHeadsTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `monthly wording with a finite Retry-After refuses a held pooled credential without waiting`(
         @TempDir tmp: Path,

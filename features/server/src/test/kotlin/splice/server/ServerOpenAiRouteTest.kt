@@ -143,6 +143,7 @@ internal class ServerOpenAiRouteTest {
         assertFalse(asked.headers.values.any { key in it }, "the person's key stays on this machine")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an event the stream's reader leaves out never reaches the client, and DONE is not said twice`() {
         val rig = serve()

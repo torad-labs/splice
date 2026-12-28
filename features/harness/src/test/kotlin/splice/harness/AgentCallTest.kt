@@ -236,6 +236,7 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
         assertEquals("advisor found src/main.ts:10-42.", results.first().string("content"))
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a call answered alone goes back to a client that left the thinking out, unless two messages could be it`() =
         runBlocking {
@@ -258,6 +259,7 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
             assertFalse(CALL_ID in rig.provider.last(), rig.provider.last())
         }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a result already under way arrives on a request that is offered no tool`() = runBlocking {
         var offers = 1

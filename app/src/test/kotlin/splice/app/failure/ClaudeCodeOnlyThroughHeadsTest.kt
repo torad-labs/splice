@@ -85,6 +85,7 @@ class ClaudeCodeOnlyThroughHeadsTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a bare answer that carries a spent plan window is that limit, not a refused client`(
         @TempDir tmp: Path,

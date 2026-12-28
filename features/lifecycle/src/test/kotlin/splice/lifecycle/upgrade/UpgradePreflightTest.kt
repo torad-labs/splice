@@ -40,6 +40,7 @@ internal class UpgradePreflightTest : UpgradeRig() {
         assertEquals("old-jar", read(home, "splice.jar"))
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a failed wrapper refresh activates nothing and restores every pointer`(@TempDir home: Path) {
         val intact = flatInstall(home)

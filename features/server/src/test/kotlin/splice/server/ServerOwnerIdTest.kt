@@ -41,6 +41,7 @@ internal class ServerOwnerIdTest {
         rig.close()
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a plain imported owner uses their own budget and keeps usage through offboarding and restart`() {
         val config = rig.config.copy(
@@ -84,6 +85,7 @@ internal class ServerOwnerIdTest {
         assertEquals(JsonNull, row.getValue("team"))
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `only configured admins can map an imported owner to a configured person`() {
         val mode = rig.open(state, emptyList(), rig.config.copy(admins = listOf(ADMIN)))
@@ -105,6 +107,7 @@ internal class ServerOwnerIdTest {
         assertEquals(403, send("/server/api/keys", IMPORTED_KEY).statusCode())
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `plain admins require an explicit configured owner and the same address policy as email admins`() {
         val config = rig.config.copy(
@@ -125,6 +128,7 @@ internal class ServerOwnerIdTest {
         assertEquals(200, send("/", IMPORTED_KEY).statusCode())
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `import refuses unsafe plain owner IDs without admitting the key`() {
         rig.open(state, emptyList(), rig.config.copy(admins = listOf(ADMIN)))

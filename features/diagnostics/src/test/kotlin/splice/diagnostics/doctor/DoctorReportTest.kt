@@ -177,6 +177,7 @@ class DoctorReportTest {
 
     /** RED before V4-253: a check's fix rode inside its detail behind " U+2014 fix: ", so the JSON users paste
      *  into issues carried an em dash on every check with a remedy (23 of 90 on the installed 0.4.0). */
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the --json text carries no em dash, and a check's fix is a key of its own`() {
         val env = plant()

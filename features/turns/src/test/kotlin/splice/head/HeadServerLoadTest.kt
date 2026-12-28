@@ -322,6 +322,7 @@ class HeadServerLoadTest {
         assertEquals(n, clean, "every held turn must finish with message_stop and no error frame")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `client disconnects mid-stream free every gate slot and abort upstream`() = runBlocking {
         // The audit's top finding: Esc'd turns kept the upstream burning and the slot pinned

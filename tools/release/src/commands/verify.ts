@@ -169,10 +169,11 @@ async function stageAndAccept(repoRoot: string, version: string, workflow: Workf
   });
   if (!staged.ok) return fail(`release verify: :app:stageRelease failed\n${staged.output}`);
   process.stderr.write(staged.output);
-  // At the same time since Dec 28, 2026: both only read the staged bundle, and accept runs no Gradle of its own.
-  const [accepted, installed] = await Promise.all([
-    accept([distDir, "--version", version, "--with-seatd"], repoRoot, pin),
+  // At the same time since Dec 28, 2026: both only read the staged bundle, and accept runs no Gradle of its own. The
+  // companion goes first, because accept drives install.sh synchronously and nothing else starts until that is done.
+  const [installed, accepted] = await Promise.all([
     companionInstall(repoRoot, distDir),
+    accept([distDir, "--version", version, "--with-seatd"], repoRoot, pin),
   ]);
   if (accepted !== 0) return fail("release verify: the staged bundle was not accepted");
   if (!installed.ok) return fail(`release verify: companion installation tests failed\n${installed.output}`);

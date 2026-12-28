@@ -1282,6 +1282,7 @@ publish_release() {
         fi ;;
       1)
         [ "$HAD_SHIM" = 1 ] || roll_back "could not preserve the previous jar and launcher"
+        echo "splice: replacing a different build of ${JAR_VERSION}. Restore its jar and launcher with splice upgrade --rollback." >&2
         prefix="${JAR_VERSION}+rollback."
         [[ "$JAR_VERSION" != *+* ]] || prefix="${JAR_VERSION}.rollback."
         saved="$(mktemp -d "${REL}/${prefix}XXXXXXXX")" || roll_back "could not stage the rollback copy"

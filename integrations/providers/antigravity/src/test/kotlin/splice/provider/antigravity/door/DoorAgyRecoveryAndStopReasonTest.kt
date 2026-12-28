@@ -40,6 +40,36 @@ class DoorAgyRecoveryAndStopReasonTest {
     lateinit var tempDir: Path
 
     @Test
+    fun `model switch sends only the latest summary and subsequent turns on the ACP wire`() = runBlocking {
+        val promptLog = tempDir.resolve("switch.jsonl")
+        val script = writeFakeAgy(recordingAgyScript(promptLog, "end_turn"))
+        val opening = "This session is being continued from a previous conversation that ran out of context."
+        val request = buildJsonObject {
+            putJsonArray("messages") {
+                add(buildJsonObject { put("role", "user"); put("content", "$opening obsolete") })
+                add(buildJsonObject { put("role", "assistant"); put("content", "archive".repeat(200_000)) })
+                add(
+                    buildJsonObject {
+                        put("role", "user")
+                        putJsonArray("content") {
+                            add(buildJsonObject { put("type", "text"); put("text", "$opening active summary") })
+                        }
+                    },
+                )
+                add(buildJsonObject { put("role", "assistant"); put("content", "$opening quoted") })
+                add(buildJsonObject { put("role", "user"); put("content", "new question") })
+            }
+        }
+        AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
+            engine.serve(request, "gem-4-neon", NoopSink)
+        }
+        val text = promptTexts(Files.readAllLines(promptLog).single()).joinToString("\n")
+        assertTrue("obsolete" !in text && "archive" !in text)
+        assertTrue("active summary" in text && "quoted" in text)
+        assertEquals(1, Regex("new question").findAll(text).count())
+    }
+
+    @Test
     fun `fresh prompt after restart or eviction preserves trailing tool_results and interleaved text in order`() =
         runBlocking {
             val promptLog = tempDir.resolve("prompts.jsonl")

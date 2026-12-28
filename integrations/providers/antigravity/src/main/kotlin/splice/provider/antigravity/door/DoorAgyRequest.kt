@@ -10,7 +10,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
-import splice.provider.antigravity.AgyPromptBudget
 import java.util.UUID
 
 /** Parsed view of an Anthropic `/v1/messages` request handled by [AntigravityDoorEngine]. [trailingToolResults] are the
@@ -43,15 +42,14 @@ internal object DoorAgyRequestParser {
     )
     private val digests = DoorDigests()
     private val toolResults = DoorToolResults()
-    private val budget = AgyPromptBudget()
-    private val handoff = DoorOpeningHandoff(budget)
+    private val handoff = DoorOpeningHandoff
 
     fun parse(
         request: JsonObject,
         upstreamModel: String,
         turn: DoorTurnScope = DoorTurnScope(),
     ): DoorAgyAsk {
-        val messages = (request["messages"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+        val messages = handoff.active((request["messages"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>())
         val systemPrompt = parseSystemPrompt(request["system"])
         val tools = parseTools(request["tools"] as? JsonArray, turn.localTools)
         val effort = parseEffort(request)
@@ -67,15 +65,8 @@ internal object DoorAgyRequestParser {
             effort = effort,
             tools = tools,
             transcript = DoorAgyTranscript(
-                openingPrefix = handoff.build(
-                    systemPrompt,
-                    opener = messages.firstOrNull(),
-                    earlier = earlier,
-                    latest = latestUserContent,
-                    compaction = turn.compaction,
-                ),
                 systemOnlyPrefix = handoff.systemPrefix(systemPrompt),
-                fullHistory = handoff.history(earlier),
+                history = handoff.history(earlier),
                 said = listOf(digests.of(listOf(systemPrompt.orEmpty()))) + messages.map(digests::message),
             ),
             conversationKey = conversationKey,

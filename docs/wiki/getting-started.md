@@ -59,6 +59,14 @@ The release folder serves these files: `splice.jar` (one jar for every platform,
 
 A download is resumable: a try ends when the connection takes more than 30 seconds or no data arrives for `SPLICE_DOWNLOAD_STALL_S` seconds, and the installer resumes where it stopped. Three tries in a row that get no further end the install with how far it got. A server error (an HTTP 4xx or 5xx) ends it at once.
 
+### Upgrading the Desktop launcher
+
+Run `splice doctor` after installing or upgrading. If an unattended install could not download seatd, the gateway and terminal commands remain available. Run `SPLICE_SEATD=yes splice setup --update` to add it or override a previous opt-out. Use `SPLICE_SEATD=yes` during unattended installation to require the initial download. Verification failures never activate an unverified bundle.
+
+If doctor identifies a separate seatd, Splice uses it and leaves its files alone. Back up the seatd database before the first upgrade from a version before 0.3.0. Use `seatd upgrade --check` and `seatd upgrade` for that installation. Follow the daemon restart guidance in doctor. Existing sessions keep the launcher they started with. Rolling Splice back does not undo a seatd database migration.
+
+Use WSL2 for the Linux CLI on Windows. Native Windows and musl seatd binaries are unavailable. The Intel Mac gateway does not include the native Code Mode host. A successful installation by itself does not verify provider sign-in or Desktop integration.
+
 ### Installer environment variables
 
 | Variable | Effect |

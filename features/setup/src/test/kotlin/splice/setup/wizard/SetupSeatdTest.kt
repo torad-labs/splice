@@ -155,11 +155,23 @@ class SetupSeatdTest(@param:TempDir private val home: Path) {
         assertFalse(fixture.installer().ready())
     }
 
+    @Test
+    fun `a missing archive can be retried and explicit yes still requires the download`() {
+        assertEquals(0, offer(answer = null, installer = fixture.missingAsset()))
+        assertTrue("download is still pending" in said && "splice setup --update" in said)
+        assertFalse(Files.exists(state.resolve("seatd.json")))
+        assertEquals(4, offer(answer = null, installer = fixture.missingAsset(), option = "yes"))
+        assertEquals(0, offer(answer = null, option = "no"))
+        assertEquals(0, offer(answer = null, option = "yes", aftercare = true))
+        assertTrue(fixture.installer().ready())
+    }
+
     private fun offer(
         answer: Boolean?,
         version: String = "0.1.0",
         installer: SeatdCompanion = fixture.installer(version),
         option: String? = null,
+        aftercare: Boolean = false,
     ): Int {
         val answers = if (answer == true) ArrayDeque(listOf("1", "3")) else ArrayDeque(listOf("2"))
         val prompts = SetupPrompts(
@@ -170,7 +182,11 @@ class SetupSeatdTest(@param:TempDir private val home: Path) {
         )
         val reader = EnvReader { if (it == "SPLICE_SEATD") option else env(it) }
         val step = prompts.seatd(reader, installer)
-        val mode = if (answer == null) SeatdStep.INSTALLER else SeatdStep.SETUP
+        val mode = when {
+            aftercare -> SeatdStep.AFTERCARE
+            answer == null -> SeatdStep.INSTALLER
+            else -> SeatdStep.SETUP
+        }
         return if (step.apply(step.answer(mode))) 0 else step.failureExit
     }
 

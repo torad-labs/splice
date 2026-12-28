@@ -58,7 +58,8 @@ internal class DoorLongMessage(names: Set<String>) {
         pages = split(text)
         next = 0
         val prompt = if (direct) nextPart() else pageRequest()
-        return ask.copy(latestUserContent = prompt, transcript = ask.transcript.copy(openingPrefix = null))
+        val sent = ask.transcript.copy(systemOnlyPrefix = null, history = null)
+        return ask.copy(latestUserContent = prompt, transcript = sent)
     }
 
     private fun pageRequest() = buildJsonArray {

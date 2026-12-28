@@ -14,11 +14,14 @@ import java.security.MessageDigest
  *  system part alone ([systemOnlyPrefix]), and [said], a digest of the system prompt and of each message in turn
  *  ([DoorDigests]). */
 internal data class DoorAgyTranscript(
-    val openingPrefix: String?,
     val systemOnlyPrefix: String?,
     val said: List<String>,
-    val fullHistory: String? = null,
+    val history: String?,
 ) {
+    // The same history feeds sizing, direct prompts, resumed turns and the long-message bridge.
+    val openingPrefix: String? = listOfNotNull(systemOnlyPrefix, history)
+        .takeIf { it.isNotEmpty() }?.joinToString("\n\n")
+
     /** True when the last message is all of it that a session which has [heard] this much has not seen. */
     fun continues(heard: List<String>): Boolean = said.dropLast(1) == heard
 }

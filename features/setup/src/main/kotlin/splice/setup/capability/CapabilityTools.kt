@@ -9,6 +9,7 @@ import splice.desktop.seatd.SeatdChoice
 import splice.desktop.setup.DesktopMode
 import splice.diagnostics.doctor.ToolLevel
 import splice.diagnostics.doctor.ToolReading
+import splice.lifecycle.seatd.SeatdInstaller
 import splice.sessions.peercontrol.CodexHooksState
 import splice.storage.install.SeatdOnMachine
 
@@ -37,6 +38,7 @@ public class CapabilityTools(private val facts: Capabilities) {
             "installed outside splice, at ${found.seatd}".takeUnless { found.ours },
         ).joinToString(", ").ifEmpty { "at ${found.seatd}" }
         val lacking = said?.lacking().orEmpty()
+        val newer = if (found.ours) null else SeatdInstaller().newerPinThan(said?.version)
         return when {
             lacking.isNotEmpty() -> ToolReading(
                 SEATD_ROW,
@@ -49,6 +51,12 @@ public class CapabilityTools(private val facts: Capabilities) {
                 ToolLevel.WARN,
                 "installed ($what), but the seatd daemon still running is an older build",
                 SeatdAdvice.restart,
+            )
+            newer != null -> ToolReading(
+                SEATD_ROW,
+                ToolLevel.WARN,
+                "installed ($what). Splice ships $newer with Gemini continuity and duplicate reply fixes.",
+                "Back up seatd.db before the migration. Run seatd upgrade to update your installation.",
             )
             else -> ToolReading(SEATD_ROW, ToolLevel.OK, "installed ($what)")
         }

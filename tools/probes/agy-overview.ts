@@ -1,6 +1,6 @@
 import type { Generation } from "./agy-generation";
 
-type Receipt = Generation & { gap?: number; ownerBoundary?: string; executionBoundary?: string };
+type Receipt = Generation & { drop?: string; gap?: number; ownerBoundary?: string; executionBoundary?: string };
 
 function number(n?: number) {
   return n === undefined ? "—" : n.toLocaleString("en-US");
@@ -23,6 +23,7 @@ export function page(rows: Receipt[], spliceTurns: number, disconnects = { exa: 
   const cards = [
     ["Generations", rows.length], ["Fresh tokens", total], ["Zero reads", misses.length],
     ["Unknown reads", rows.length - observed.length],
+    ["Warm drops", rows.filter(row => row.drop).length],
   ];
   return `<!doctype html><html lang="en"><meta charset="utf-8"><title>Gemini cache · Local</title>
   <meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="20">
@@ -36,14 +37,15 @@ export function page(rows: Receipt[], spliceTurns: number, disconnects = { exa: 
   <p>New agy calls from Splice, seatd and other local sessions. The view refreshes every 20 seconds.</p></header>
   <section>${cards.map(([title, value]) => `<article>${title}<b>${number(Number(value))}</b></article>`).join("")}</section>
   <p>Unexpected MCP disconnects since tracking began &nbsp; Exa <strong>${number(disconnects.exa)}</strong> &nbsp; Eli Brain <strong>${number(disconnects.brain)}</strong></p>
-  <div><table><thead><tr>${["Local time","Route / origin","Gap","Fresh","Read","Event","Process log","Execution","Prompt changes"].map(x=>"<th>"+x+"</th>").join("")}</tr></thead>
+  <div><table><thead><tr>${["Local time","Route / origin","Gap","Fresh","Read","Output","Warm drop","Event","Process log","Execution","Prompt changes"].map(x=>"<th>"+x+"</th>").join("")}</tr></thead>
   <tbody>${rows.map(row => `<tr><td>${new Date(row.at*1000).toLocaleString("en-US",{hour12:false})}</td>
   <td>${escape(row.transport + " / " + (row.origin ?? "unknown"))}</td><td>${!row.snapshot?.inputOnly || row.gap == null ? "—" : number(row.gap)+"s"}</td>
   <td>${number(row.fresh)}</td><td class="${row.cached===0?"zero":""}">${number(row.cached)}</td>
+  <td>${number(row.output)}</td><td class="zero">${escape(row.drop ?? "—")}</td>
   <td>${escape(row.events?.join(" + ") || row.trigger)}</td><td>${escape(row.ownerBoundary ?? "unknown")}</td>
   <td>${escape(row.executionBoundary ?? "unknown")}</td><td>${escape(changes(row))}</td></tr>`).join("")}</tbody></table></div>
   ${rows.length ? "" : "<p>Waiting for the next normal generation. Existing snapshots establish a baseline.</p>"}
   <p>Separate Splice feed · ${number(spliceTurns)} performance records across all providers since collection began.</p>
-  <footer><small>Zero reads include first turns. A dash means no measurement. Prompt changes compare retained local records.
+  <footer><small>Warm drops follow a cache hit within four minutes on the same model. Partial means losing over half and over 50,000 cached tokens. Zero reads include first turns. A dash means no measurement. Prompt changes compare retained local records.
   Appended messages are allowed. A matching CLI log alone cannot prove process identity. &nbsp; <a href="/metrics">Prometheus metrics</a></small></footer></html>`;
 }

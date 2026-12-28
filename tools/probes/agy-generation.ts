@@ -122,19 +122,20 @@ export interface Last {
   at: number;
   model: number;
   input: number;
+  cached?: number;
   execution?: string;
   owner?: string;
   snapshot?: Snapshot;
 }
 
 export type Origin = "peer" | "rig" | "ci" | "subagent" | "sdk" | "explicit" | "unknown";
-export type Read = { fresh: number; cached?: number; origin: Origin };
+export type Read = { output?: number; fresh: number; cached?: number; origin: Origin };
 export interface Generation extends Last {
   origin?: Origin;
   events?: ("task" | "checkpoint" | "restart")[];
   transport: "acp" | "cli" | "unknown";
   fresh: number;
-  cached?: number;
+  output?: number;
   trigger: "task" | "restart" | "checkpoint" | "other";
   resultBytes: number;
   changes?: string[];
@@ -192,6 +193,7 @@ function observation(db: Database, row: GenRow, previous: Last | undefined, owne
   const adjacent = previous && previous.index + 1 === row.idx && previous.step < step;
   return {
     index: row.idx, step, at, fresh, cached, input: fresh + (cached ?? 0), model, trigger, events: [...flags], resultBytes,
+    output: transcript?.fresh === fresh ? transcript.output : undefined,
     origin: transcript?.fresh === fresh ? transcript.origin : "unknown",
     transport: owner?.transport ?? "unknown", owner: owner?.owner,
     execution: execution && fingerprint(execution),

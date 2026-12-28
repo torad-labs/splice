@@ -336,12 +336,8 @@ private class DoorSessionOpener(
 
     fun canPage(): Boolean = state.snapshot().mcpApplied
 
-    fun forWire(ask: DoorAgyAsk): DoorAgyAsk {
-        val transcript = ask.transcript
-        val system = transcript.systemOnlyPrefix.takeUnless { append }
-        val full = listOfNotNull(system, transcript.fullHistory).takeIf { it.isNotEmpty() }?.joinToString("\n\n")
-        return ask.copy(transcript = transcript.copy(openingPrefix = full, systemOnlyPrefix = system))
-    }
+    fun forWire(ask: DoorAgyAsk): DoorAgyAsk =
+        if (append) ask.copy(transcript = ask.transcript.copy(systemOnlyPrefix = null)) else ask
 
     suspend fun ensureOpen(ask: DoorAgyAsk): DoorStep<AgySession> {
         state.snapshot().session?.let { return DoorStep.Ready(it) }

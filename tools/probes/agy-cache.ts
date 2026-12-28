@@ -64,7 +64,8 @@ function readsOf(chat: string) {
       if (row.type === "PLANNER_RESPONSE") {
         const cached = Number.isSafeInteger(row.cache_read_tokens) && row.cache_read_tokens >= 0
           ? row.cache_read_tokens : undefined;
-        reads.set(row.step_index, { fresh: row.input_tokens, cached, origin });
+        const output = Number.isSafeInteger(row.output_tokens) && row.output_tokens >= 0 ? row.output_tokens : undefined;
+        reads.set(row.step_index, { fresh: row.input_tokens, cached, output, origin });
       }
     } catch (error) {
       // The bounded tail may cut off a line at either end.

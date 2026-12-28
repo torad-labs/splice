@@ -140,16 +140,22 @@ class AntigravityDoorEngineTest {
     }
 
     @Test
-    fun `a compacted chat whose kept messages still overflow keeps its summary, newest messages and question`() {
+    fun `a compacted chat pages all subsequent messages without reviving the archive`() {
         val summary = "<system-reminder>rules</system-reminder>\n" +
             "This session is being continued from a previous conversation that ran out of context. SUMMARY"
         val kept = (1..100).map { (if (it % 2 == 1) "assistant" else "user") to "kept-$it " + "界".repeat(2_000) }
-        val request = chatRequest(listOf("user" to summary) + kept + ("user" to "the question"))
+        val archive = listOf("user" to summary.replace("SUMMARY", "OLDER"), "assistant" to "old".repeat(500_000))
+        val active = listOf("user" to summary) + kept + ("user" to "the question")
+        val request = chatRequest(archive + active)
         val ask = DoorAgyRequestParser.parse(request, "gem-4-neon")
-        assertEquals(null, DoorPromptSize().overflow(ask, fresh = true))
+        assertTrue(DoorPromptSize().overflow(ask, fresh = true) != null)
+        val clean = DoorAgyRequestParser.parse(chatRequest(active), "gem-4-neon")
+        assertEquals(clean.conversationKey, ask.conversationKey)
+        assertEquals(clean.transcript.said, ask.transcript.said)
+        assertEquals(clean.turnRoot, ask.turnRoot)
         val prefix = requireNotNull(ask.transcript.openingPrefix)
         assertTrue("SUMMARY" in prefix && "kept-100 " in prefix, prefix.take(400))
-        assertTrue("were left out" in prefix && "kept-1 " !in prefix, prefix.take(400))
+        assertTrue("OLDER" !in prefix && "kept-1 " in prefix, prefix.take(400))
     }
 
     @Test

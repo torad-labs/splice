@@ -42,7 +42,7 @@ jobs:
           TESTS: ${{ needs.plan.outputs.tests }}
           TEST_WORKERS: ${{ needs.test-workers.result }}
           PLATFORMS: ${{ needs.platforms.result }}
-          LANES: ${{ needs.platforms.outputs.macos }}
+          MACOS_MATRIX: ${{ needs.plan.outputs.macos }}
           MACOS: ${{ needs.macos.result }}
         run: |
           test "$PLAN" = success
@@ -53,7 +53,7 @@ jobs:
             test "$TEST_WORKERS" = success
           fi
           test "$PLATFORMS" = success
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$LANES" = '[]' ]; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$MACOS_MATRIX" = '{"include":[]}' ]; then
             test "$MACOS" = skipped
           else
             test "$MACOS" = success
@@ -310,9 +310,10 @@ jobs:
 
   macos:
     needs: [plan, platforms, classes]
+    # The plan can assign Mac journeys even when the changed paths select no extra platform lanes.
     if: >-
       ${{ !cancelled() && needs.plan.result == 'success' && needs.platforms.result == 'success' &&
-      needs.classes.result != 'failure' && needs.platforms.outputs.macos != '[]' }}
+      needs.classes.result != 'failure' && needs.plan.outputs.macos != '{"include":[]}' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.macos) }}

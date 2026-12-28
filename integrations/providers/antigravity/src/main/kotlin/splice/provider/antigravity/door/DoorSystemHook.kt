@@ -18,9 +18,11 @@ internal class DoorSystemHook {
     // CREDENTIAL-WRITE-EXEMPT[2026-12-28]: ephemeral per-session .agents/hook-auth and .agents/hooks.json in /tmp/splice-agy-*, never a provider credential file
     fun install(folder: Path, port: Int, tokenHex: String) {
         val agents = Files.createDirectories(folder.resolve(DOOR_AGENTS_DIR))
+        val authFile = agents.resolve(DOOR_HOOK_AUTH_FILE).toAbsolutePath()
         val auth = "header = \"Authorization: Bearer $tokenHex\"\n"
-        SecureFile.writeAtomic0600(agents.resolve(DOOR_HOOK_AUTH_FILE), auth.toByteArray(Charsets.UTF_8))
-        val command = "curl -fsS -X POST -d @- -K $DOOR_AGENTS_DIR/$DOOR_HOOK_AUTH_FILE " +
+        SecureFile.writeAtomic0600(authFile, auth.toByteArray(Charsets.UTF_8))
+        val quotedAuth = "'" + authFile.toString().replace("'", "'\\''") + "'"
+        val command = "curl -fsS -X POST -d @- -K $quotedAuth " +
             "http://127.0.0.1:$port$MCP_WIRE_PREFIX$DOOR_HOOK_SERVER || printf '{}'"
         val hooks = buildJsonObject {
             putJsonObject(DOOR_HOOK_OWNER) {

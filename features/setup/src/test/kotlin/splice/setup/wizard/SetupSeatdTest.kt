@@ -131,11 +131,17 @@ class SetupSeatdTest(@param:TempDir private val home: Path) {
 
     @Test
     fun `a script gets the choice and the option when a first download fails`() {
+        assertEquals(0, offer(answer = null, installer = fixture.missingAsset()))
+        assertTrue("download is still pending" in said && "splice setup --update" in said)
+        assertFalse(Files.exists(state.resolve("seatd.json")))
+        assertEquals(4, offer(answer = null, installer = fixture.missingAsset(), option = "yes"))
         assertEquals(4, offer(answer = null, installer = fixture.mismatched()))
         assertTrue("SPLICE_SEATD=no" in said, said.toString())
         assertFalse(Files.exists(state.resolve("seatd.json")))
         assertEquals(0, offer(answer = null, installer = fixture.mismatched(), option = "no"))
         assertFalse(fixture.installer().ready())
+        assertEquals(0, offer(answer = null, option = "yes", aftercare = true))
+        assertTrue(fixture.installer().ready())
     }
 
     @Test
@@ -153,17 +159,6 @@ class SetupSeatdTest(@param:TempDir private val home: Path) {
         assertTrue("checksum" in said)
         assertTrue("declined" in Files.readString(state.resolve("seatd.json")))
         assertFalse(fixture.installer().ready())
-    }
-
-    @Test
-    fun `a missing archive can be retried and explicit yes still requires the download`() {
-        assertEquals(0, offer(answer = null, installer = fixture.missingAsset()))
-        assertTrue("download is still pending" in said && "splice setup --update" in said)
-        assertFalse(Files.exists(state.resolve("seatd.json")))
-        assertEquals(4, offer(answer = null, installer = fixture.missingAsset(), option = "yes"))
-        assertEquals(0, offer(answer = null, option = "no"))
-        assertEquals(0, offer(answer = null, option = "yes", aftercare = true))
-        assertTrue(fixture.installer().ready())
     }
 
     private fun offer(

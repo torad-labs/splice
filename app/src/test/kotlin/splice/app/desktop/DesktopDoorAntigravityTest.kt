@@ -176,6 +176,42 @@ class DesktopDoorAntigravityTest {
         }
 
     @Test
+    fun `switching a gateway chat sends only the latest summary and following turns to agy`() =
+        UserHome.within(tempDir.resolve("switch")) {
+            testApplication {
+                buildHarness().use { harness ->
+                    harness.providers.publish()
+                    routing { post("/door/v1/messages") { harness.door.messages(call) } }
+                    val log = Files.createFile(tempDir.resolve("large-prompts"))
+                    val summary = "This session is being continued from a previous conversation " +
+                        "that ran out of context."
+                    val archived = "archive".repeat(150_000)
+                    val response = client.post("/door/v1/messages") {
+                        header(HttpHeaders.Authorization, "Bearer ${harness.desktopKey.get()}")
+                        contentType(ContentType.Application.Json)
+                        setBody(
+                            """
+                            {"model":"claude-antigravity--gem-4-neon","stream":false,"max_tokens":128,"messages":[
+                              {"role":"user","content":"$summary obsolete"},
+                              {"role":"assistant","content":"$archived"},
+                              {"role":"user","content":[{"type":"text","text":"$summary active summary"}]},
+                              {"role":"assistant","content":"$summary quoted"},
+                              {"role":"user","content":"Keep the tail"}
+                            ]}
+                            """.trimIndent(),
+                        )
+                    }
+                    assertEquals(HttpStatusCode.OK, response.status)
+                    assertTrue("Gemini received the tail" in response.bodyAsText())
+                    val text = Files.readAllLines(log).single()
+                    assertTrue("obsolete" !in text && "archive" !in text)
+                    assertTrue("active summary" in text && "quoted" in text)
+                    assertEquals(1, Regex("Keep the tail").findAll(text).count())
+                }
+            }
+        }
+
+    @Test
     fun `oversize Gemini messages and replays reach the same process in full before the client sees a reply`() =
         UserHome.within(tempDir.resolve("compact")) {
             testApplication {

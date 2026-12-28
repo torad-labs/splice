@@ -13,15 +13,16 @@ import org.junit.jupiter.api.Test
 import splice.core.util.LogSink
 import splice.provider.antigravity.peer.DesktopPeerOutcome
 import splice.sessions.peer.store.DeliveryStatus
+import splice.sessions.peercontrol.DesktopPeerReceipt
 
 class DesktopPeerQueueTest {
     private val queue = DesktopPeerQueue(Dispatchers.IO, LogSink {})
 
     /** One sender, and what it was told, in order. */
-    private class Sender : AcpPeerReceipt {
+    private class Sender : DesktopPeerReceipt {
         private val told = Channel<Pair<DeliveryStatus, String?>>(Channel.UNLIMITED)
 
-        override suspend fun tell(status: DeliveryStatus, detail: String?) {
+        override suspend fun send(status: DeliveryStatus, detail: String?) {
             told.send(status to detail)
         }
 

@@ -19,6 +19,7 @@ import splice.provider.antigravity.peer.DesktopPeerMessage
 import splice.provider.antigravity.peer.DesktopPeerOutcome
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.InboundFrame
+import splice.sessions.peercontrol.DesktopPeerReceipt
 import splice.upstream.LifecycleScope
 
 // why: one peer's largest send burst is 100 (`splice peer limit`), and 100 texts of 32 KiB stay near 3 MB.
@@ -32,11 +33,6 @@ private const val ACP_PEER_LAST_RECEIPTS_MS = 2_000L
 
 private const val ACP_PEER_HELD_DETAIL = "the session is busy and takes this message when its current answer ends"
 private const val ACP_PEER_CLOSED_DETAIL = "the session ended before it took this message"
-
-/** Tells one message's sender what became of it. */
-internal fun interface AcpPeerReceipt {
-    public suspend fun tell(status: DeliveryStatus, detail: String?)
-}
 
 /** The messages waiting for one session, their senders told on [io]. */
 internal class DesktopPeerQueue(
@@ -55,7 +51,7 @@ internal class DesktopPeerQueue(
     public val incoming: ReceiveChannel<DesktopPeerMessage> get() = waiting
 
     /** A full queue backpressures the bounded set of socket readers. Never discard an admitted envelope. */
-    public suspend fun add(content: String, sender: AcpPeerReceipt, frame: InboundFrame.Message? = null) {
+    public suspend fun add(content: String, sender: DesktopPeerReceipt, frame: InboundFrame.Message? = null) {
         val message = DesktopPeerMessage(content) { frame != null && transfer?.append(frame) == true }
         val queued = waiting.trySend(message)
         if (queued.isClosed) {
@@ -63,7 +59,7 @@ internal class DesktopPeerQueue(
                 message.handOver()
                 follow(message, sender)
             } else {
-                sender.tell(DeliveryStatus.DROPPED, ACP_PEER_CLOSED_DETAIL)
+                sender.send(DeliveryStatus.DROPPED, ACP_PEER_CLOSED_DETAIL)
             }
             return
         }
@@ -111,15 +107,15 @@ internal class DesktopPeerQueue(
         if (told == null) log("[antigravity] the session ended before every waiting message's sender was told\n")
     }
 
-    private suspend fun follow(message: DesktopPeerMessage, sender: AcpPeerReceipt) {
+    private suspend fun follow(message: DesktopPeerMessage, sender: DesktopPeerReceipt) {
         val soon = withTimeoutOrNull(ACP_PEER_HELD_AFTER_MS) { message.outcome.await() }
-        if (soon == null) sender.tell(DeliveryStatus.HELD, ACP_PEER_HELD_DETAIL)
+        if (soon == null) sender.send(DeliveryStatus.HELD, ACP_PEER_HELD_DETAIL)
         when (val outcome = message.outcome.await()) {
             DesktopPeerOutcome.Transferred -> if (soon != null) {
-                sender.tell(DeliveryStatus.HELD, "the message is waiting for the new model's peer inbox")
+                sender.send(DeliveryStatus.HELD, "the message is waiting for the new model's peer inbox")
             }
-            DesktopPeerOutcome.Delivered -> sender.tell(DeliveryStatus.DELIVERED, null)
-            is DesktopPeerOutcome.Dropped -> sender.tell(DeliveryStatus.DROPPED, outcome.detail)
+            DesktopPeerOutcome.Delivered -> sender.send(DeliveryStatus.DELIVERED, null)
+            is DesktopPeerOutcome.Dropped -> sender.send(DeliveryStatus.DROPPED, outcome.detail)
         }
     }
 }

@@ -28,7 +28,7 @@ private const val SHORT_ID_LENGTH: Int = 8
  * `local_*.json` record and parent space in `spaces.json` exist and are unarchived. Transient I/O or JSON parse
  * errors are treated as live so mid-write races never spuriously revoke an active chat.
  */
-public class DesktopProjectChatLiveness {
+internal class DesktopProjectChatLiveness {
     public fun isLive(peerName: String, cwd: String?): Boolean {
         val location = desktopChatLocation(peerName, cwd) ?: return true
         return checkAccountDir(location.accountDir, location.shortId, peerName)

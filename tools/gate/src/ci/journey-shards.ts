@@ -4,6 +4,7 @@ import type { Plan, Worker } from "./plan.ts";
 // Run 51884872834: 759 s of private user managers. Each scenario starts a fresh
 // manager, but keep the two halves of each sign-in and the entire host matrix together.
 function supervisor(id: string): string {
+  if (id === "H4a.stale" || id === "H4a.queued") return "replacement";
   if (id.startsWith("H4a")) return "handover";
   if (id.startsWith("H4b.reject")) return "services";
   if (id.startsWith("H4b.manual")) return "manual";

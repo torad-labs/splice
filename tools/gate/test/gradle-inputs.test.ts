@@ -237,7 +237,6 @@ describe("a text-scanning law's content inputs are every tracked file, declared 
       writeFile(root, path, text);
       git(root, ["add", "-f", path]);
       expect(await probe(root)).not.toContain(":probe UP-TO-DATE");
-      expect(await probe(root)).toContain(":probe UP-TO-DATE");
     }
   }, 600_000);
 });

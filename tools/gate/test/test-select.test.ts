@@ -8,7 +8,7 @@ import type { Leg } from "../src/lib/prepush-scope.ts";
 import { layout } from "../src/lib/repo.ts";
 import { narrowBunTest } from "../src/lib/test-select.ts";
 
-const LEG: Leg = { task: "gateTests", command: ["bun", "test", "tools/gate"], inputs: ["tools/gate/**", "**/*.ts"] };
+const LEG: Leg = { task: "gateTests", command: ["bun", "test", "--parallel=4", "tools/gate"], inputs: ["tools/gate/**", "**/*.ts"] };
 
 function tree(): string {
   const root = mkdtempSync(join(tmpdir(), "splice-test-select-"));

@@ -88,7 +88,9 @@ afterAll(() => {
 
 describe("a push through the installed hook", () => {
   test("GREEN: a clean change is pushed", () => {
-    const { status, stderr } = push("feat/clean", "tools/lib/e2e-probe.ts", "export const probe = 1;\n");
+    // A workflow file sends the no-Python wall through the runner and leaves the ast-grep walls out: the RED case below runs those,
+    // and with them here any wall that was red elsewhere in the tree turned this test red too, on nine branches in December.
+    const { status, stderr } = push("feat/clean", ".github/e2e-probe.yml", "clean: true\n");
     expect(stderr).toContain("PRE-PUSH: SENT");
     expect(status).toBe(0);
     expect(git(["ls-remote", "origin", "refs/heads/feat/clean"])).not.toBe("");

@@ -466,6 +466,9 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "Files.move(" to 1,
         "Files.writeString(" to 1,
     ),
+    // Empty seatd mirror exclusion in each private, short-lived agy workspace.
+    "integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/AgyScratch.kt" to
+        mapOf("Files.createFile(" to 1),
     // The timeout marker and the native Desktop Chat session record documented in disk-and-privacy.
     "integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/AgyKeyring.kt" to
         mapOf("Files.move(" to 1),

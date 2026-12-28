@@ -1,7 +1,5 @@
-// NEW: desktop-antigravity (docs/specs/desktop-antigravity.md, decision 3). `splice desktop acp [claude args...]`: what
-// Claude Desktop's launcher runs in place of `claude` for a `claude-antigravity--` model, through the `claude` shim
-// install.sh lays in `~/.local/lib/splice/gemini/`. It runs the session in this folder on `agy acp` (DesktopAcp),
-// speaking Desktop's stream-json on this process's own standard input and output, so nothing else may write to
+// Explicit local ACP harnesses only. Code-tab Gemini runs through seatd-pipe --agy, not this command.
+// This bridge speaks Desktop's stream-json on its own standard input and output, so nothing else may write to
 // standard output; what goes wrong outside the conversation goes to standard error, which Desktop logs. It needs no
 // daemon.
 package splice.setup.acp
@@ -12,7 +10,6 @@ import kotlinx.serialization.json.buildJsonObject
 import splice.core.harness.HarnessCatalog
 import splice.core.harness.HarnessDefinition
 import splice.core.harness.HarnessPeerProtocol
-import splice.core.mcp.McpHarness
 import splice.core.mcp.PEER_MCP_SERVER
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
@@ -38,15 +35,21 @@ import java.nio.file.Path
 internal class DesktopAcpCommand(private val env: EnvReader, private val err: TerminalOutput) {
     /** Runs the session Desktop started with `claude` [args]; its exit code. */
     suspend fun run(args: List<String>): Int {
-        val launch = selection(args) ?: return 2
+        if (args.firstOrNull() != "--harness") {
+            err.line(
+                "splice desktop acp requires --harness <local-id>. For Gemini in Code use seatd-pipe --agy. " +
+                    "Run splice doctor or SPLICE_SEATD=yes splice setup --update to install it.",
+            )
+            return 2
+        }
+        val launch = localSelection(args) ?: return 2
         val log = LogSink { err.line(it.trimEnd()) }
         val cwd = Path.of("").toAbsolutePath()
         val io = ProcessDispatchers().io()
         val hookScope = LifecycleScope(io)
         return try {
             val hooks = DesktopAcpHooks(env, hookScope, log).build()
-            val session = launch.command?.let { DesktopAcp(launch.args, cwd, env, io, log, agy = it) }
-                ?: DesktopAcp(launch.args, cwd, env, io, log)
+            val session = DesktopAcp(launch.args, cwd, env, io, log, agy = launch.command)
             session.run(System.`in`, System.out, hooks, peerWiring(launch, cwd, io, log))
         } finally {
             hookScope.cancel()
@@ -56,13 +59,8 @@ internal class DesktopAcpCommand(private val env: EnvReader, private val err: Te
     private data class AcpLaunch(
         val args: List<String>,
         val harness: HarnessDefinition,
-        val command: List<String>? = null,
+        val command: List<String>,
     )
-
-    private fun selection(args: List<String>): AcpLaunch? {
-        if (args.firstOrNull() != "--harness") return AcpLaunch(args, McpHarness.AGY.definition)
-        return localSelection(args)
-    }
 
     private fun localSelection(args: List<String>): AcpLaunch? {
         val id = args.getOrNull(1)
@@ -112,7 +110,7 @@ internal class DesktopAcpCommand(private val env: EnvReader, private val err: Te
         }
         val inbox = peer?.driver?.takeIf { it == HarnessPeerProtocol.ACP }
             ?.let { inboxFactory(childEnv[PEER_NAME_ENV], io, log) }
-        return DesktopPeerWiring(inbox, childEnv, mcp, forwardLaunchOptions = launch.command == null)
+        return DesktopPeerWiring(inbox, childEnv, mcp, forwardLaunchOptions = false)
     }
 
     private fun inboxFactory(peerName: String?, io: CoroutineDispatcher, log: LogSink): DesktopPeerSocketFactory {

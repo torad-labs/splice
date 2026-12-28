@@ -80,6 +80,7 @@ mirror_reasoning = false     # operator-locked off; TOML, state, env, and runtim
 # not through the console. Use an absolute executable path and separate arguments; keep
 # credentials out of argv. The Desktop map carries only the name and description.
 # Launch it with splice desktop acp --harness local-agent. The shipped ids are reserved.
+# Gemini Code uses seatd-pipe --agy, not a local ACP profile. Chat, Cowork and Projects use gateway ACP.
 # [harnesses.local-agent]
 # name = "Local ACP agent"
 # description = "Optional description for launchers"
@@ -1098,10 +1099,9 @@ context_window = 1000000
 #   CLAUDE_CODE_HOST_AUTH_ENV_VAR
 #                           The credential variable Desktop's gateway launcher names for Claude Code.
 #   CLAUDE_CONFIG_DIR, CLAUDE_CODE_ENTRYPOINT and CLAUDE_CODE_HOST_SESSION_ID
-#                           set by Claude Desktop, never by an operator, on the `claude` it starts: `splice desktop
-#                           acp`, which runs a session on agy in place of `claude`, reads them as Claude Code does,
-#                           for the folder its transcript and session record go in (~/.claude when unset), what
-#                           started it, and Desktop's id for the session. `splice desktop wrapper` and the doctor name
+#                           set by Claude Desktop on the `claude` it starts. They identify the session folder
+#                           (~/.claude when unset), launch surface and Desktop session id. The `local-agent`
+#                           project host stays on the gateway even when the selected model is Gemini. `splice desktop wrapper` and the doctor name
 #                           the remote settings Claude Code keeps in CLAUDE_CONFIG_DIR (~/.claude when unset) as a
 #                           place they do not read.
 #   SPLICE_DESKTOP_ESCAPED  set by `splice desktop launch` itself, never by an operator: marks the launch it reruns as a
@@ -1154,7 +1154,7 @@ context_window = 1000000
 #                           <settings dir>/peers/<--as>/peer.key; a path, never the key itself, so the
 #                           key stays out of argv and the environment's own dumps
 #   SPLICE_PEER_NAME        the peer name `splice peer send|inbox|status` defaults to when `--as` and
-#                           SPLICE_PEER_KEY_FILE are unset; exported by `splice desktop acp` and `splice peer attach --env`
+#                           SPLICE_PEER_KEY_FILE are unset; exported by `splice desktop acp --harness <id>` and `splice peer attach --env`
 #   CLAUDE_ENV_FILE         session export file supplied by the harness at SessionStart; peer attach --hook
 #                           appends the registered peer's name and key file path, never the key itself
 #   SPLICE_CURRENT_WORK      1 in a seat-bound peer MCP process opts into read-only Fleet current_work.

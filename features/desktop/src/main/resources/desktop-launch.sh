@@ -17,15 +17,11 @@ on_relay() {
 if [ "${CLAUDE_SPLICE_DESKTOP:-}" = 1 ]; then
   unset XDG_CONFIG_HOME CHROME_DESKTOP CLAUDE_SPLICE_DESKTOP CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS
 fi
-# Resolve seatd-pipe dynamically if an external install was removed or added after this script was laid.
-active_pipe=""
-if [ -n "${pipe:-}" ] && [ -f "$pipe" ] && [ -x "$pipe" ]; then
-  active_pipe="$pipe"
-elif [ -n "${fallback_pipe:-}" ] && [ -f "$fallback_pipe" ] && [ -x "$fallback_pipe" ]; then
-  active_pipe="$fallback_pipe"
-elif [ -n "${seatd_bin_dir:-}" ] && [ -f "$seatd_bin_dir/seatd" ] && [ -x "$seatd_bin_dir/seatd" ] &&
-  [ -f "$seatd_bin_dir/seatd-pipe" ] && [ -x "$seatd_bin_dir/seatd-pipe" ]; then
-  active_pipe="$seatd_bin_dir/seatd-pipe"
+# gemini-route.sh selected the companion or a direct gateway launch before any key is read.
+if [ -n "$gemini_env_model" ]; then
+  program=$1
+  shift
+  set -- "$program" "--model=$gemini_env_model" "$@"
 fi
 # Hooks need one owner for the session, not a new one for each callback.
 if [ -n "$active_pipe" ]; then

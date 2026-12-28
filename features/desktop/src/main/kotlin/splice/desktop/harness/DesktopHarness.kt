@@ -1,7 +1,7 @@
 // NEW: desktop-harnesses. The programs a Claude Desktop Code-tab session can run on, and the model families whose
 // sessions have a choice of program. A session on a GPT model runs on Claude Code through Splice, on the GPT model,
-// unless the person opted that family into Codex CLI; a session on an Antigravity model runs on agy (`agy acp`, through
-// `splice desktop acp`) while Antigravity is on; every other model runs on Claude Code through Splice. The choices and
+// unless the person opted that family into Codex CLI. Gemini Code sessions run on seatd-pipe --agy, never ACP.
+// The HTTP gateway uses agy ACP for Chat, Cowork and Projects. The choices and
 // the map they resolve to are DesktopHarnesses'.
 package splice.desktop.harness
 

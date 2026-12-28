@@ -125,7 +125,7 @@ class DesktopLaunchFilesTest {
 
     @Test
     fun `door launch falls back cleanly when perl or JSON PP is unavailable`() = UserHome.within(home) {
-        val f = DesktopFileRig(home)
+        val f = DesktopFileRig(home, "ink")
         f.putIn(4567)
         val caps = """{"modelSettings":{"ink":{"autoCompactWindow":409600}}}"""
         Files.writeString(f.state.resolve("desktop-code-windows.json"), caps)
@@ -173,7 +173,7 @@ class DesktopLaunchFilesTest {
     @Test
     fun `without seatd the gateway still passes its key and arguments directly to Claude`() =
         UserHome.within(home) {
-            val f = DesktopFileRig(home)
+            val f = DesktopFileRig(home, "claude-opus-5-5")
             f.putIn(5678)
             Files.delete(f.pipe)
             val profile = mapOf(
@@ -191,6 +191,79 @@ class DesktopLaunchFilesTest {
             assertEquals("fixture", f.env("ANTHROPIC_AUTH_TOKEN"))
             assertEquals(f.doorWords.drop(1), f.args())
             assertEquals("", f.env("SPLICE_FOREGROUND_OWNER"))
+        }
+
+    @Test
+    fun `a laid launcher never falls through to Claude for Gemini Code but keeps the project host`() =
+        UserHome.within(home) {
+            val f = DesktopFileRig(home)
+            f.putIn(5678)
+            val base = mapOf("ANTHROPIC_BASE_URL" to "http://localhost:5678/door")
+            val host = base + ("CLAUDE_CODE_ENTRYPOINT" to "local-agent")
+            f.run(host)
+            assertEquals(f.doorWords.drop(1), f.args())
+            Files.delete(home.resolve("argv"))
+            Files.delete(f.pipe)
+            for (selection in listOf(f.words.drop(1), listOf("--model=claude-antigravity--test"), emptyList())) {
+                val process = ProcessBuilder(listOf(f.launch.toString(), f.words.first()) + selection)
+                    .directory(home.toFile()).redirectErrorStream(true).apply {
+                        environment().clear()
+                        environment().putAll(base + ("CLAUDE_CODE_ENTRYPOINT" to "claude-desktop-3p"))
+                        if (selection.isEmpty()) environment()["ANTHROPIC_MODEL"] = "claude-antigravity--test"
+                    }.start()
+                val diagnostic = process.inputStream.bufferedReader().readText()
+                assertEquals(1, process.waitFor(), diagnostic)
+                assertTrue("seatd-pipe" in diagnostic && "splice doctor" in diagnostic, diagnostic)
+                assertFalse(Files.exists(home.resolve("argv")), "must not launch Claude on the ACP door")
+            }
+            f.run(host)
+            assertEquals(f.doorWords.drop(1), f.args())
+        }
+
+    @Test
+    fun `seatd receives an environment-only Gemini selection on argv but never over an explicit choice`() =
+        UserHome.within(home) {
+            val f = DesktopFileRig(home)
+            f.putIn(5678)
+            val inherited = "claude-antigravity--neon"
+            val env = mapOf("ANTHROPIC_MODEL" to inherited)
+            f.run(env)
+            assertEquals(f.words, f.args().takeLast(f.words.size))
+            assertFalse("--model=$inherited" in f.args())
+
+            val command = listOf(f.launch.toString(), f.words.first(), "--", "a prompt")
+            val child = ProcessBuilder(command).directory(home.toFile()).apply {
+                environment().clear()
+                environment().putAll(env)
+            }.start()
+            assertEquals(0, child.waitFor())
+            assertEquals(listOf(f.words.first(), "--model=$inherited", "--", "a prompt"), f.args().takeLast(4))
+        }
+
+    @Test
+    fun `a moved companion is rediscovered before reading the key and still receives the Desktop map`() =
+        UserHome.within(home) {
+            val f = DesktopFileRig(home)
+            f.putIn(5678)
+            val moved = Files.move(f.pipe, home.resolve("moved pipe"))
+            val bin = Files.createDirectories(home.resolve(".local/bin"))
+            val resolver = Files.writeString(
+                bin.resolve("splice"),
+                "#!/bin/sh\n[ \"\$*\" = 'desktop code-pipe' ] && [ -z \"\$ANTHROPIC_AUTH_TOKEN\" ] || exit 12\n" +
+                    "printf '%s\\n' '$moved'\n",
+            )
+            assertTrue(resolver.toFile().setExecutable(true))
+            f.run(
+                mapOf(
+                    "ANTHROPIC_BASE_URL" to "http://localhost:5678/door",
+                    "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST" to "1",
+                ),
+            )
+            assertEquals(
+                listOf("--program", "desktop", "--harness-map", "${f.state}/desktop-harnesses.json"),
+                f.args().take(4),
+            )
+            assertEquals(f.doorWords, f.args().takeLast(f.doorWords.size))
         }
 
     @Test
@@ -318,7 +391,8 @@ class DesktopLaunchFilesTest {
             assertEquals(listOf("#!/bin/sh", "set +x"), lines.take(2))
             val header = lines.drop(2).take(LAUNCH_VARIABLES.size)
             assertEquals(LAUNCH_VARIABLES, header.map { it.substringBefore('=') })
-            val template = checkNotNull(javaClass.getResource("/desktop-launch.sh")).readText()
+            val template = checkNotNull(javaClass.getResource("/gemini-route.sh")).readText() +
+                checkNotNull(javaClass.getResource("/desktop-launch.sh")).readText()
             assertEquals(template, lines.drop(2 + LAUNCH_VARIABLES.size).joinToString("\n"))
         }
 
@@ -409,4 +483,8 @@ private val LAUNCH_VARIABLES = listOf(
     "mcp_url",
     "auth_file",
     "SPLICE_STATE_DIR",
+    "splice_bin",
+    "splice_share",
+    "gemini_prefix",
+    "gemini_help",
 )

@@ -12,8 +12,15 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.desktop.DaemonDesktop
+import splice.core.mcp.McpHarness
 import splice.core.topology.TopologyWriteResult
+import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.desktop.harness.DesktopHarnessFile
+import splice.desktop.harness.DesktopHarnesses
+import splice.desktop.harness.HarnessChoice
+import splice.desktop.harness.HarnessFamily
+import splice.desktop.setup.DesktopPrograms
 import splice.provider.antigravity.AgyModels
 import splice.provider.antigravity.AgyRead
 import splice.storage.config.StatePaths
@@ -57,6 +64,34 @@ class HarnessCatalogContractTest {
         val expected = checkNotNull(javaClass.getResource("/contracts/desktop-harnesses-v1.json")).readText()
         val published = Files.readString(paths.desktopHarnessesFile)
         assertEquals(Json.parseToJsonElement(expected), Json.parseToJsonElement(published))
+    }
+
+    /** The enabled map consumed by seatd's pipe tests. Both repositories keep these exact bytes. */
+    @Test
+    fun `the seatd fixture is the map published for a Code session with Gemini enabled`() {
+        val state = paths().stateDir
+        Files.createDirectories(state)
+        val file = DesktopHarnessFile(paths().desktopHarnessesFile)
+        val providers = linkedMapOf("codex" to "openai", "xai" to "xai")
+        val harnesses = DesktopHarnesses(file, providers, antigravity = null) {}
+        harnesses.save(mapOf(HarnessFamily.OPENAI to HarnessChoice(McpHarness.CODEX.definition, enabled = true)))
+        val pipe = Files.writeString(
+            tmp.resolve("seatd-pipe"),
+            "#!/bin/sh\n[ \"\$1 \$2 \$3\" = '--program desktop --harness-map' ] || exit 9\ncat \"\$4\"\n",
+        )
+        assertTrue(pipe.toFile().setExecutable(true))
+        val env = mapOf("HOME" to tmp.toString(), "XDG_CONFIG_HOME" to tmp.resolve("config").toString())
+        val programs = DesktopPrograms(state, EnvReader { env[it] }, pipe)
+        programs.lay()
+        val child = ProcessBuilder(programs.launch.toString(), "claude", "--model=claude-antigravity--neon")
+            .directory(tmp.toFile()).apply {
+                environment().clear()
+                environment()["PATH"] = "/usr/bin:/bin"
+            }.start()
+        val received = child.inputStream.bufferedReader().readText()
+        assertEquals(0, child.waitFor(), child.errorStream.bufferedReader().readText())
+        val expected = checkNotNull(javaClass.getResource("/contracts/desktop-harnesses.v1.json")).readText()
+        assertEquals(expected, received)
     }
 
     @Test

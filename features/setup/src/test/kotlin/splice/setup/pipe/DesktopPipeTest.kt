@@ -36,20 +36,21 @@ class DesktopPipeTest(@param:TempDir private val tmp: Path) {
             "printf 'claude ended\\n' >> \"\$LOG\"; rm -f \"\$SESSIONS/\$\$.json\"; exit 3\n",
     )
 
-    /** A stand-in for `splice desktop acp`: writes each line it reads, ends on a set_model away from Antigravity. */
-    private val acp = script(
-        "acp",
-        "printf 'acp started %s\\n' \"\$*\" >> \"\$LOG\"\n" +
-            "while IFS= read -r line; do printf 'acp read %s\\n' \"\$line\" >> \"\$LOG\"\n" +
+    /** The seatd translator writes each line it reads and ends on a switch away from Gemini. */
+    private val translator = script(
+        "seatd-pipe",
+        "printf 'agy started %s\\n' \"\$*\" >> \"\$LOG\"\n" +
+            "while IFS= read -r line; do printf 'agy read %s\\n' \"\$line\" >> \"\$LOG\"\n" +
             "  case \"\$line\" in *set_model*claude-antigravity--*) ;; *set_model*) exit 0 ;; esac\n" +
             "done\n",
     )
 
-    private fun script(name: String, body: String): Path = Files.writeString(tmp.resolve(name), "#!/bin/sh\n$body")
+    private fun script(name: String, body: String): Path =
+        Files.writeString(tmp.resolve(name), "#!/bin/sh\n$body").also { check(it.toFile().setExecutable(true)) }
 
     private fun pipe() = DesktopPipe(
         PipeLegs(
-            listOf("sh", acp.toString()),
+            GeminiTranslator { translator },
             LegEnvironment { vars, _ -> vars["LOG"] = log.toString(); vars["SESSIONS"] = sessions.toString() },
             sessions,
         ),
@@ -75,7 +76,7 @@ class DesktopPipeTest(@param:TempDir private val tmp: Path) {
         awaitLog("claude read $INITIALIZE")
         say(setModel("r1", "claude-antigravity--neon"))
         say(USER)
-        awaitLog("acp read $USER")
+        awaitLog("agy read $USER")
         say(setModel("r2", "claude-opus-5-5"))
         awaitLog("claude started", times = 2)
         say(USER)
@@ -88,12 +89,12 @@ class DesktopPipeTest(@param:TempDir private val tmp: Path) {
             "claude started --input-format stream-json --model claude-opus-5-5 --resume parent --fork-session",
             "claude read $INITIALIZE",
             "claude ended",
-            "acp started --stands-in-for=$claude --input-format stream-json --model claude-antigravity--neon " +
+            "agy started --agy --stands-in-for=$claude --input-format stream-json --model claude-antigravity--neon " +
                 "--resume $SESSION",
-            "acp read $INITIALIZE",
-            "acp read ${setModel("r1", "claude-antigravity--neon")}",
-            "acp read $USER",
-            "acp read ${setModel("r2", "claude-opus-5-5")}",
+            "agy read $INITIALIZE",
+            "agy read ${setModel("r1", "claude-antigravity--neon")}",
+            "agy read $USER",
+            "agy read ${setModel("r2", "claude-opus-5-5")}",
             "claude started --input-format stream-json --model claude-opus-5-5 --resume $SESSION",
             "claude read $INITIALIZE",
             "claude read ${setModel("r2", "claude-opus-5-5")}",
@@ -110,8 +111,8 @@ class DesktopPipeTest(@param:TempDir private val tmp: Path) {
         assertEquals(0, pipe().run(line("claude-antigravity--neon"), input))
         assertEquals(
             listOf(
-                "acp started --stands-in-for=$claude --input-format stream-json --model claude-antigravity--neon",
-                "acp read $USER",
+                "agy started --agy --stands-in-for=$claude --input-format stream-json --model claude-antigravity--neon",
+                "agy read $USER",
             ),
             Files.readAllLines(log),
         )
@@ -129,8 +130,8 @@ class DesktopPipeTest(@param:TempDir private val tmp: Path) {
         val child = tmp.resolve("child.pid")
         // Ignores the end of its input and keeps a child of its own running, as Claude Code with an MCP server might.
         val script = "sleep 600 & echo \$! > '$child'; trap '' TERM; while :; do sleep 1; done"
-        val legs = PipeLegs(emptyList(), LegEnvironment { _, _ -> }, sessions)
-        val leg = legs.start(ClaudeLineReader().of(listOf("sh", "-c", script)))
+        val legs = PipeLegs(GeminiTranslator { translator }, LegEnvironment { _, _ -> }, sessions)
+        val leg = checkNotNull(legs.prepare(ClaudeLineReader().of(listOf("sh", "-c", script)))).start()
         awaitFile(child)
         val pid = Files.readString(child).trim().toLong()
         leg.stop(STOP_GRACE_MS)

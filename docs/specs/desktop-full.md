@@ -90,7 +90,7 @@ From Nov 29 to Dec 26, 2026 they were left out, because Claude Code, Codex and a
 projects had none. `[desktop] mcp_exclude` in splice.toml keeps one out, and an entry the person wrote is never touched.
 No session has a server twice: Claude Code keeps one server of a name and one tool of a name (read from 2.1.358, with the
 name in `~/.claude.json`, the hub's `--mcp-config` and Desktop's hand-over at once); agy 1.6.4 keeps both, the second as
-`<name>_<hash>`, so `seatd` and `splice desktop acp` hand over none that agy's own `mcp_config.json` names, and the
+`<name>_<hash>`, so `seatd-pipe --agy` hands over none that agy's own `mcp_config.json` names, and the
 door runs a chat's agy on a folder without that file (AgyChatFolder). Desktop asks the door for its models once as it
 starts, and the names in the file then are kept in `<state>/desktop.json` (`mcp_read`): while the file holds others,
 `splice desktop` and `splice doctor` say to reopen it.

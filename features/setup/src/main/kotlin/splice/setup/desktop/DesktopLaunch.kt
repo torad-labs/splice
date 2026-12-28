@@ -9,7 +9,7 @@
 // `<state dir>/desktop-launch` (DesktopPrograms) names that folder with `--state-dir`.
 //
 // desktop-antigravity (docs/specs/desktop-antigravity.md, decisions 3 and 5): a session Desktop starts on a
-// `claude-antigravity--` model runs on `splice desktop acp` in place of Claude Code, and a stream-json session runs in
+// `claude-antigravity--` model runs on `seatd-pipe --agy` in place of Claude Code, and a stream-json session runs in
 // the pipe (DesktopPipe), so a live switch between Antigravity and any other model changes the program under it. A
 // launch that carries the no-new-privileges bit on Linux runs itself again outside it first (PrivilegeEscape).
 package splice.setup.desktop
@@ -20,6 +20,8 @@ import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
 import splice.desktop.pipe.ClaudeLineReader
 import splice.desktop.setup.SpliceSelf
+import splice.lifecycle.seatd.SeatdCompanion
+import splice.lifecycle.seatd.SeatdInstaller
 import splice.setup.pipe.DesktopPipe
 import splice.setup.pipe.LegEnvironment
 import splice.setup.pipe.NOT_STARTED_EXIT
@@ -32,14 +34,14 @@ import java.io.InputStream
 import java.util.concurrent.Executors
 
 /** The launch under [env], what goes wrong said to [err]. [inheritedEnv] is laid over the environment programs start
- *  with, [escape] decides whether it runs again outside the no-new-privileges bit, [acp] is the command that runs
- *  `splice desktop acp`, [input] is Desktop's standard input and [io] waits on programs. */
+ *  with, [escape] decides whether it runs again outside the no-new-privileges bit, [seatd] supplies
+ *  the Code translator, [input] is Desktop's standard input and [io] waits on programs. */
 internal class DesktopLaunch(
     private val env: EnvReader,
     private val err: TerminalOutput,
     private val inheritedEnv: Map<String, String> = emptyMap(),
     private val escape: PrivilegeEscape = PrivilegeEscape(env),
-    private val acp: List<String> = SpliceSelf().command() + listOf("desktop", "acp"),
+    private val seatd: SeatdCompanion = SeatdInstaller(env),
     private val input: InputStream = System.`in`,
     private val io: CoroutineDispatcher = ProcessDispatchers().io(),
 ) {
@@ -55,12 +57,17 @@ internal class DesktopLaunch(
     }
 
     /** [command] run in this process's place; its exit code. A stream-json session runs in the pipe, so a live switch
-     *  can change its program, and one on an Antigravity model runs on `splice desktop acp` from the start. */
+     *  can change its program. A project host loop, even on Gemini, stays on the HTTP gateway. */
     private suspend fun here(command: List<String>, session: DesktopLaunchEnv): Int {
-        val line = ClaudeLineReader().of(command)
+        val line = ClaudeLineReader().of(command, session.here("ANTHROPIC_MODEL"))
         val peers = session.nativePeerLeg()
-        if (!line.streamJson && !line.antigravity) return direct(command, session.programs, peers)
-        return DesktopPipe(PipeLegs(acp, session.programs, session.sessions(), peers), io, err).run(line, input)
+        val needsPipe = line.streamJson || line.antigravity
+        if (env("CLAUDE_CODE_ENTRYPOINT") == "local-agent" || !needsPipe) {
+            return direct(command, session.programs, peers)
+        }
+        val gemini = DesktopGeminiPipe(session.here, err, seatd)
+        val legs = PipeLegs(gemini::resolve, session.programs, session.sessions(), peers)
+        return DesktopPipe(legs, io, err).run(line, input)
     }
 
     /** [command] run with Desktop's own streams, as it came; its exit code. */

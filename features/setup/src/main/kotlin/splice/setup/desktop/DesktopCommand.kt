@@ -1,7 +1,7 @@
 // NEW: desktop-door (docs/specs/desktop-door.md, decision 4); desktop-full (docs/specs/desktop-full.md). `splice
 // desktop`: put Claude Desktop on splice, or take it back off, and say what is so. The daemon holds the door, the key and
-// the heads, so every verb but `credential`, `launch`, `acp`, and `wrapper` asks the running daemon (DoorClient) and
-// prints its answer: what changed, which model Desktop starts on and why, or what made it refuse.
+// the heads. Every verb but `credential`, `launch`, `code-pipe`, `acp` and `wrapper` asks the running daemon
+// (DoorClient) and prints its answer: what changed, which model Desktop starts on and why, or what made it refuse.
 // desktop-remote-door (docs/specs/door-network.md, decision 6): `on --door <address>` puts Claude (Splice) on another
 // machine's door, read as `splice remote add` reads an address and asked before anything here changes.
 package splice.setup.desktop
@@ -30,7 +30,8 @@ import splice.topology.TopologyStatePaths
 
 public const val DESKTOP_USAGE: String =
     "[--json] | on [--model <id>] [--replace-default | --door <address>] [--yes] | off | rotate-key | credential | " +
-        "launch <command> [args...] | acp [claude args...] | wrapper [--print | --check | --install | --uninstall]"
+        "launch <command> [args...] | acp --harness <local-id> [claude args...] | " +
+        "wrapper [--print | --check | --install | --uninstall]"
 
 /** Whether the person said yes to a question asked on the terminal. */
 internal fun interface DesktopConfirm {
@@ -66,6 +67,7 @@ internal class DesktopCommand(
     )
 
     suspend fun run(args: List<String>): Int = when {
+        args == listOf("code-pipe") -> codePipe()
         args.firstOrNull() == "acp" -> DesktopAcpCommand(env, host.err).run(args.drop(1))
         args == listOf("credential") ->
             DesktopCredential(out, host.err).run(TopologyStatePaths(env).current().desktopKeyFile)
@@ -74,6 +76,13 @@ internal class DesktopCommand(
         args.firstOrNull() == "on" -> on(args)
         args == listOf("off") -> off(args)
         else -> verbs.run(args)
+    }
+
+    /** The laid launcher's slow path. Only the executable path goes to stdout. */
+    private fun codePipe(): Int {
+        val path = DesktopGeminiPipe(env, host.err, seatd).resolve() ?: return 1
+        out.line(path.toString())
+        return 0
     }
 
     private fun off(args: List<String>): Int {

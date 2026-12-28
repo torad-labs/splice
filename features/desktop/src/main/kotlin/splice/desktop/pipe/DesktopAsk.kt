@@ -5,6 +5,9 @@ package splice.desktop.pipe
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import splice.core.util.JsonScalars
 
 /** What one of Desktop's lines asks of the pipe. */
@@ -13,7 +16,17 @@ public sealed class DesktopAsk {
     public data object Initialize : DesktopAsk()
 
     /** A request to run the session on [model] from now on. */
-    public data class SetModel(public val model: String) : DesktopAsk()
+    public data class SetModel(public val model: String, public val requestId: String = "") : DesktopAsk() {
+        /** Reply to a switch the pipe could not forward, leaving the original program running. */
+        public fun failed(reason: String): JsonObject = buildJsonObject {
+            put("type", "control_response")
+            putJsonObject("response") {
+                put("request_id", requestId)
+                put("subtype", "error")
+                put("error", reason)
+            }
+        }
+    }
 
     /** Anything else, the program's alone. */
     public data object Other : DesktopAsk()
@@ -27,8 +40,9 @@ public class DesktopAskReader {
         val request = message["request"] as? JsonObject
         return when (JsonScalars.str(request, "subtype")) {
             "initialize" -> DesktopAsk.Initialize
-            "set_model" -> JsonScalars.str(request, "model")?.takeIf(String::isNotBlank)?.let(DesktopAsk::SetModel)
-                ?: DesktopAsk.Other
+            "set_model" -> JsonScalars.str(request, "model")?.takeIf(String::isNotBlank)?.let {
+                DesktopAsk.SetModel(it, JsonScalars.str(message, "request_id").orEmpty())
+            } ?: DesktopAsk.Other
             else -> DesktopAsk.Other
         }
     }

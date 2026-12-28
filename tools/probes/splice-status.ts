@@ -1,9 +1,10 @@
 // Read existing records. --post uses the peer's authenticated, passive progress journal.
 // Explicit Rig/CI wake subscriptions, human input and actionable peer messages stay independent.
 import { parseArgs } from "node:util";
-import { createInterface } from "node:readline";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
+import { Database } from "bun:sqlite";
+import { watch } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
 
 const { positionals: words, values } = parseArgs({
   args: process.argv.slice(2), allowPositionals: true,
@@ -38,38 +39,68 @@ function record(task: string, revision: number, status: Record<string, unknown>)
   }
 }
 
-function rigSnapshot(id: string) {
-  const data = run(["rig", "work", "status", id, "--json"]);
-  if (data.workId !== id || !data.state) throw new Error("Unrecognized Rig status");
-  record("rig/" + id, data.lastSeq, { state: data.state, exitCode: data.exitCode, updatedAt: data.updatedAt });
-  return data;
+type RigJob = {
+  workId: string; lastSeq: number; state: string; updatedAt: number; exitCode?: number; endedAt?: number;
+  progress?: { phase?: string; completed?: number; total?: number };
+};
+
+function rigFields(job: RigJob) {
+  const { phase, completed, total } = job.progress ?? {};
+  return { state: job.state, exitCode: job.exitCode,
+    phase: typeof phase === "string" && /^[\w.-]{1,80}$/.test(phase) ? phase : undefined,
+    completed: Number.isFinite(completed) ? completed : undefined, total: Number.isFinite(total) ? total : undefined };
 }
 
-async function followRig(id: string, after: number) {
-  const child = spawn("rig", ["work", "watch", id, "--after", String(after), "--types", "progress,done", "--ndjson"],
-    { stdio: ["ignore", "pipe", "inherit"] });
-  const exit = once(child, "close");
-  let done = false;
+// Rig's CLI watch can register a seat notification automatically. Observe the local database instead.
+// Subscribe before re-reading so a job finishing between the status call and the watch is still seen.
+async function followRig(initial: RigJob) {
+  const { RIG_DAEMON_DIR: daemon, XDG_STATE_HOME: state } = process.env;
+  const dir = daemon && isAbsolute(daemon) ? daemon :
+    join(state && isAbsolute(state) ? state : join(homedir(), ".local/state"), "rig");
+  const db = new Database(join(dir, "rigd.sqlite"), { readonly: true });
+  const id = initial.workId;
+  let previous = JSON.stringify(rigFields(initial));
+  let revision = initial.lastSeq;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let watcher: ReturnType<typeof watch> | undefined;
   try {
-    for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
-      const event = JSON.parse(line);
-      if (event.workId !== id) continue;
-      if (event.type === "done") {
-        done = true;
-        break;
+    db.exec("PRAGMA query_only=ON; PRAGMA busy_timeout=500");
+    // Rig advances sequence and timestamp columns independently of the serialized job.
+    const read = db.query<{ record_json: string; last_seq: number; updated_at: number }, [string]>(
+      "SELECT record_json,last_seq,updated_at FROM jobs WHERE work_id=?",
+    );
+    await new Promise<void>((resolve, reject) => {
+      function refresh() {
+        timer = undefined;
+        try {
+          const row = read.get(id);
+          if (!row) throw new Error("No local job record. Use splice-status rig " + id + " to read the daemon.");
+          const job: RigJob = { ...JSON.parse(row.record_json), lastSeq: row.last_seq, updatedAt: row.updated_at };
+          if (job.workId !== id || !job.state) throw new Error("Unrecognized local job record");
+          const fields = rigFields(job);
+          const current = JSON.stringify(fields);
+          if (job.lastSeq > revision && (current !== previous || job.endedAt)) {
+            record("rig/" + id, job.lastSeq, { ...fields, updatedAt: job.updatedAt });
+            previous = current;
+            revision = job.lastSeq;
+          }
+          if (job.endedAt) resolve();
+        } catch (error) {
+          reject(error);
+        }
       }
-      if (event.type === "progress") {
-        const phase = event.data?.phase;
-        record("rig/" + id, event.seq, { state: "running", updatedAt: event.at,
-          phase: typeof phase === "string" && /^[\w.-]{1,80}$/.test(phase) ? phase : undefined });
-      }
-    }
+      watcher = watch(dir, (_, file) => {
+        if (file && file !== "rigd.sqlite" && file !== "rigd.sqlite-wal") return;
+        timer ??= setTimeout(refresh, 250);
+      });
+      watcher.on("error", reject);
+      refresh();
+    });
   } finally {
-    if (child.exitCode === null) child.kill();
-    await exit;
+    watcher?.close();
+    clearTimeout(timer);
+    db.close();
   }
-  const latest = rigSnapshot(id);
-  if (!done && !latest.endedAt) throw new Error("Rig watch disconnected. Resume with --follow.");
 }
 
 function ciSnapshot(repo: string, id: string) {
@@ -92,8 +123,10 @@ if (kind === "seat" && words.length === 2 && !values.follow && !values.post) {
   console.log(JSON.stringify({ seat: name, state: activity?.state, lastOutputAt: activity?.lastOutputAt,
     observedAt: activity?.observedAt, exited: owner?.hasExited, exitCode: owner?.exitCode }));
 } else if (kind === "rig" && words.length === 2 && /^w_[a-z0-9]+$/.test(name)) {
-  const data = rigSnapshot(name);
-  if (values.follow && !data.endedAt) await followRig(name, data.lastSeq);
+  const data: RigJob = run(["rig", "work", "status", name, "--json"]);
+  if (data.workId !== name || !data.state) throw new Error("Unrecognized Rig status");
+  record("rig/" + name, data.lastSeq, { ...rigFields(data), updatedAt: data.updatedAt });
+  if (values.follow && !data.endedAt) await followRig(data);
 } else if (kind === "ci" && words.length === 3 && /^[\w.-]+\/[\w.-]+$/.test(name) && id && /^\d+$/.test(id)) {
   if (ciSnapshot(name, id) !== "completed" && values.follow) {
     run(["gh", "run", "watch", id, "--repo", name], true);

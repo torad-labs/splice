@@ -90,3 +90,29 @@ echo '${reply}'
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a Rig job finishing during subscription is observed without registering a notification", () => {
+  const dir = mkdtempSync(join(tmpdir(), "passive-"));
+  try {
+    const db = new Database(join(dir, "rigd.sqlite"), { create: true });
+    db.exec("CREATE TABLE jobs(work_id TEXT PRIMARY KEY,record_json TEXT,last_seq INTEGER,updated_at INTEGER)");
+    db.query("INSERT INTO jobs VALUES(?,?,14,400)").run("w_7", JSON.stringify({
+      workId: "w_7", lastSeq: 11, state: "succeeded", endedAt: 400, progress: { completed: 4, total: 4, message: "private" },
+    }));
+    db.close();
+    writeFileSync(join(dir, "rig"), `#!/bin/sh
+[ "$*" = "work status w_7 --json" ] || exit 1
+echo '{"workId":"w_7","state":"running","lastSeq":12}'
+`, { mode: 0o700 });
+    const result = Bun.spawnSync([process.execPath, join(import.meta.dir, "splice-status.ts"), "rig", "w_7", "--follow"],
+      { env: { ...process.env, PATH: dir, RIG_DAEMON_DIR: dir } });
+    expect(result.exitCode).toBe(0);
+    const events = result.stdout.toString().trim().split("\n").map(line => JSON.parse(line));
+    expect(events).toEqual([
+      { task: "rig/w_7", revision: 12, state: "running" },
+      { task: "rig/w_7", revision: 14, state: "succeeded", updatedAt: 400, completed: 4, total: 4 },
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

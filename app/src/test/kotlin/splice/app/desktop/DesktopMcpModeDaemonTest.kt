@@ -302,6 +302,7 @@ class DesktopMcpModeDaemonTest {
                 awaitHarbor(fixture, present = false)
                 grant(true)
                 bridge.dock()
+                awaitHarbor(fixture, present = true)
                 Files.move(mod, tmp.resolve("removed"))
                 awaitHarbor(fixture, present = false)
                 bridge.refused()

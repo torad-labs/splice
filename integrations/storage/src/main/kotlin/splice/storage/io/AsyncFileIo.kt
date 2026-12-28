@@ -137,8 +137,9 @@ public object AsyncFileIo {
     private class OwnedSlots {
         val byPlace = HashMap<Path, Int>()
 
-        /** The owned tasks still waiting out their delay, by the timer that will run each. */
-        val timers = HashMap<Future<*>, Pair<Path, Runnable>>()
+        /** The owned tasks still waiting out their delay, each with its owner and its timer. Whoever takes a task out
+         *  of here runs it, so its timer and [expediteUnder] never both do: a timer can be cancelled mid-run. */
+        val waiting = HashMap<Runnable, Pair<Path, Future<*>>>()
 
         fun take(place: Path) {
             val _ = byPlace.merge(place, 1, Int::plus)
@@ -222,21 +223,28 @@ public object AsyncFileIo {
         }
     }
 
-    private fun scheduleOwned(delayMs: Long, owner: Path?, task: Runnable) = synchronized(pathLock) {
-        owned.timers.keys.removeIf { it.isDone }
-        val timer = executor.schedule(task, delayMs, TimeUnit.MILLISECONDS)
-        if (owner != null) owned.timers[timer] = owner to task
+    private fun scheduleOwned(delayMs: Long, owner: Path?, task: Runnable): Unit = synchronized(pathLock) {
+        if (owner == null) {
+            val _ = executor.schedule(task, delayMs, TimeUnit.MILLISECONDS)
+            return
+        }
+        val timer = executor.schedule(
+            { if (synchronized(pathLock) { owned.waiting.remove(task) } != null) task.run() },
+            delayMs,
+            TimeUnit.MILLISECONDS,
+        )
+        owned.waiting[task] = owner to timer
     }
 
     /** Runs the delayed tasks that own a place below [root] now instead of when their delay ends, for a caller
      *  that is about to delete the folder and would only wait the delay out. */
     public fun expediteUnder(root: Path): Unit = synchronized(pathLock) {
         val normalized = root.toAbsolutePath().normalize()
-        owned.timers.entries.removeIf { (timer, write) ->
-            val (owner, task) = write
-            val taken = owner.startsWith(normalized) && timer.cancel(false)
-            if (taken) executor.execute(task)
-            taken
+        val early = owned.waiting.filterValues { (owner, _) -> owner.startsWith(normalized) }
+        early.forEach { (task, held) ->
+            owned.waiting.remove(task)
+            held.second.cancel(false)
+            executor.execute(task)
         }
     }
 

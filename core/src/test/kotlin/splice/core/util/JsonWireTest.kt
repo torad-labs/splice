@@ -7,6 +7,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonUnquotedLiteral
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -90,10 +91,17 @@ class JsonWireTest {
     @Test
     fun `wide request strings avoid per-scalar serialization scratch`(reporter: TestReporter) {
         val source = (0 until 10_000).joinToString(",", prefix = "{", postfix = "}") { "\"key_$it\":$it" }
-        val tree = Json.parseToJsonElement(source)
+        val tree = Json.parseToJsonElement(source).jsonObject
+
+        // kotlinx 1.13 can render the whole tree without allocating a string per field. Exercise the
+        // regression explicitly by materializing each key/value pair before joining the document.
+        fun perField(): String = tree.entries.joinToString(",", prefix = "{", postfix = "}") { (key, value) ->
+            "${JsonPrimitive(key)}:$value"
+        }
         var wire = ""
-        val referenceBytes = allocated { wire = tree.toString() }
-        val referenceCpu = threadCpu { wire = tree.toString() }
+        val referenceBytes = allocated { wire = perField() }
+        val referenceCpu = threadCpu { wire = perField() }
+        assertEquals(source, wire)
         val bytes = allocated { wire = JsonWire.string(tree) }
         val cpu = threadCpu { wire = JsonWire.string(tree) }
         reporter.publishEntry("wide_reference_allocated_bytes", referenceBytes.toString())

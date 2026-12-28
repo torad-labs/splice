@@ -209,7 +209,7 @@ internal class DesktopChatAuditCheck(
 private class DesktopAuditLines(private val file: Path?, recovering: Boolean) {
     private var offset = if (recovering) 0L else size()
 
-    fun interface Visit {
+    fun interface DesktopAuditLine {
         operator fun invoke(line: String)
     }
 
@@ -220,7 +220,7 @@ private class DesktopAuditLines(private val file: Path?, recovering: Boolean) {
         0L
     }
 
-    fun read(visit: Visit) {
+    fun read(visit: DesktopAuditLine) {
         val end = size()
         if (offset > end) offset = 0L
         if (file == null || end == offset) return
@@ -239,7 +239,7 @@ private class DesktopAuditLines(private val file: Path?, recovering: Boolean) {
         }
     }
 
-    private fun consume(buffer: ByteBuffer, line: ByteArrayOutputStream, visit: Visit) {
+    private fun consume(buffer: ByteBuffer, line: ByteArrayOutputStream, visit: DesktopAuditLine) {
         val bytes = buffer.array()
         var start = 0
         for (i in 0 until buffer.position()) {

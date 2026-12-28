@@ -118,6 +118,25 @@ internal class GatewayContinuationRouteTest : SessionRelaunchRig() {
     }
 
     @Test
+    fun `resuming an ended session opens a new terminal only while it stays ended`() {
+        serve(wrapped = false) { daemon ->
+            existing()
+            val selected = selector(daemon, "work")
+            val resume = """{"head":"door","model":"$selected","owner":"ended"}"""
+            alive.clear()
+            terminal.running.clear()
+            val reply = daemon.move(SESSION, resume)
+            assertEquals(HttpStatusCode.OK, reply.first, reply.second)
+            assertEquals(listOf("-r", SESSION, "--model", SELECTOR), terminal.opened.single().takeLast(4))
+
+            val stale = daemon.move(SESSION, resume)
+            assertEquals(HttpStatusCode.Conflict, stale.first, stale.second)
+            assertEquals("pane_taken", said(stale.second, "reason"))
+            assertTrue(terminal.sent.isEmpty() && terminal.restarted.isEmpty())
+        }
+    }
+
+    @Test
     fun `a local session outside the console returns the same choice for its own terminal`() {
         serve(wrapped = false) { daemon ->
             existing()

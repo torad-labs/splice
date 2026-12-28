@@ -180,8 +180,15 @@
     syncTeams();
     await readScreens();
     for (const request of pendingMoves.values()) {
+      if (!request.waiting || request.sending) continue;
       const session = S.get(request.id);
-      if (request.waiting && !request.sending && session?.state === 'idle' && !session.ask && !session.ended) {
+      if (!here.has(request.id)) {
+        // Waiting for a running client is not permission to start another one.
+        request.waiting = false;
+        request.detail = { owner: 'ended' };
+        request.message = 'The session is no longer running here. Resume it on the selected model in a new terminal?';
+        paintMoves();
+      } else if (session.state === 'idle' && !session.ask) {
         sendMove(request, { owner: request.detail.owner });
       }
     }
@@ -1705,8 +1712,9 @@
           owner: detail.owner, clear: true, draft: detail.draft
         }));
         button('Choose another model', () => pickModel(card, (p, m) => setModelOf(id, p, m), S.get(id)));
-        button(detail.reason === 'pane_taken' ? 'Move current session' : 'Retry move', () => sendMove(request,
-          detail.owner ? { owner: detail.owner } : {}));
+        const retry = detail.owner === 'ended' ? 'Resume in new terminal'
+          : detail.reason === 'pane_taken' ? 'Move current session' : 'Retry move';
+        button(retry, () => sendMove(request, detail.owner ? { owner: detail.owner } : {}));
       }
       if (!sending) button('Cancel move', () => { pendingMoves.delete(id); paintMoves(); });
       card.append(actions);
@@ -1745,7 +1753,7 @@
     const request = { id, model: m[0], name: S.get(id)?.name || id, target: SPLICE.target(m),
       waiting: false, sending: false, detail: {} };
     pendingMoves.set(id, request);
-    return sendMove(request);
+    return sendMove(request, previous?.detail.owner === 'ended' ? { owner: 'ended' } : {});
   }
   async function setAccountOf(id, label) {
     const s = S.get(id); if (!s) return;

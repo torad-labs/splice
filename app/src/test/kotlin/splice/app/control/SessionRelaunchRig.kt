@@ -92,7 +92,7 @@ internal abstract class SessionRelaunchRig {
     protected val realClaude by lazy { home.resolve("claude-real").also { Files.writeString(it, "#!/bin/sh\n") } }
 
     /** The pids that run, as the registry and the terminal see them. */
-    private val alive = ConcurrentHashMap.newKeySet<Long>()
+    protected val alive = ConcurrentHashMap.newKeySet<Long>()
 
     /** The pids whose sessions talk to their provider directly, on no splice command; every other runs on [HEAD]. */
     protected val direct = ConcurrentHashMap.newKeySet<Long>()

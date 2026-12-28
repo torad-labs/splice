@@ -205,7 +205,8 @@ no prompt. The last input count includes cached tokens once; compare it with the
 A smaller window may need compaction, and switching can make the provider read the conversation again at your
 plan's expense. Selecting the current model leaves it running. A different selection resumes the session on
 that model without sending your original prompt as a new message. For a busy turn, wait until idle, explicitly
-stop it and move, or cancel. A pending wait stays in this tab. If Splice cannot drive the local gateway
+stop it and move, or cancel. A pending wait stays in this tab. If the client exits, the tab keeps the choice
+and offers **Resume in new terminal**. It won't move a replacement client. If Splice cannot drive the local gateway
 session's terminal, **Copy model command** gives you the exact `/model` choice to use inside that session.
 
 Writing to a session, answering it and stopping its prompt work only for a session splice opened in a terminal it

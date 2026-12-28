@@ -576,6 +576,47 @@ test("gateway-only Continue on uses the exact selector and never replays the cur
   }
 }, 30_000);
 
+for (const ended of [false, true]) {
+  test(ended ? "a wait that outlives its session asks before opening a terminal" : "waiting moves only the original idle client without stopping its turn", async () => {
+    const path = "/api/sessions/s-talk/continue";
+    const target = { head: "door", model: "claude-two--next" };
+    const session = row("s-talk", "writer", { head: "door", model: "claude-one--now", route: "door", status: "working" });
+    const local = stub({
+      ...served(provider("one", "First plan", "openai", [["now", "Current"]]), provider("two", "Other plan", "openai", [["next", "Second"]])),
+      "/api/sessions": { reading: true, sessions: [session] },
+      "/api/sessions/s-talk/transcript": LOG,
+      ["POST " + path]: () => Response.json({
+        reason: "working", error: "Busy", owner: "42:10:5", stop_turn: "turn-1", when_idle: true,
+      }, { status: 409 }),
+    });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const moves = () => local.calls.filter(c => c.method === "POST" && c.path === path).map(c => c.body);
+    try {
+      await page.goto(local.url + "/sessions.html#s-talk");
+      const picker = page.locator(".lens:visible");
+      await page.locator("#stModel").click();
+      await picker.getByText("Other plan").click();
+      await picker.getByText("Second", { exact: true }).click();
+      const pending = page.locator(".pending-moves");
+      await pending.getByRole("button", { name: "Wait until idle" }).click();
+      await expect(pending).toContainText("Waiting for this session");
+      local.answers["POST " + path] = { ok: true };
+      local.answers["/api/sessions"] = { reading: true, sessions: [{ ...session, status: "idle", availability: ended ? "gone" : "live" }] };
+      await page.evaluate(() => window.dispatchEvent(new Event("splice:signed-in")));
+      if (ended) {
+        await expect(pending).toContainText("no longer running here");
+        bunExpect(moves()).toEqual([target]);
+        await pending.getByRole("button", { name: "Resume in new terminal" }).click();
+      }
+      await expect(pending).toBeHidden();
+      bunExpect(moves()).toEqual([target, { ...target, owner: ended ? "ended" : "42:10:5" }]);
+    } finally {
+      await page.close();
+      local.stop();
+    }
+  }, 30_000);
+}
+
 test("a link to one session opens it, however slow the first read of the list is", async () => {
   slow = 2_500;
   const page = await at("#s-talk", 3840);

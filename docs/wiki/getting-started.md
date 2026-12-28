@@ -228,9 +228,9 @@ See [Door and launchers](door-and-launchers.md) for `splice launch` and [Peers a
 | `splice install` | Links commands without installing seatd. |
 | `splice setup` and `splice desktop on` | Follow the saved answer. With none, ask in a terminal or install by default in a script. |
 | `splice setup --update` | Asks again after a no on a terminal. For scripts: `SPLICE_SEATD=yes splice setup --update`. |
-| `splice upgrade` and rollback | No seatd prerequisite. After activation, refresh an existing opted-in copy. Interactive upgrade offers seatd if you never answered. |
+| `splice upgrade` and rollback | No seatd prerequisite. After activation, refresh an existing opted-in copy. Interactive upgrade offers seatd if you never answered. Set `SPLICE_SEATD=yes` to add it during manual upgrade aftercare. |
 
-A failed download never installs an unchecked archive. An older usable copy stays in place. With no copy, choose **Try again**, **Go on without seatd** or **Stop**. A script exits 4 and names `SPLICE_SEATD=no`. A misspelled option exits 1.
+A failed download never installs an unchecked archive. An older usable copy stays in place. With no copy, choose **Try again**, **Go on without seatd** or **Stop**. An unattended install defers a missing download and prints the retry command. With no usable copy, an explicit `SPLICE_SEATD=yes` or a failed integrity check exits 4 and names `SPLICE_SEATD=no`. A misspelled option exits 1.
 
 If the candidate cannot start on `splice.toml`, the installer offers the downloaded build's repair command and checks again before replacing anything. A piped install prints the terminal command and exits 4 instead. A setting that only switches off one part is reported even on a successful install.
 

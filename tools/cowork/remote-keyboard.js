@@ -235,12 +235,14 @@ try {
     System.exit(1);
   }
 
-  print("lent");
+  // Let Mutter's IdleMonitor settle past our own Alt+Tab key-up so callers only treat later input as the person's.
+  GLib.usleep(40_000);
+  print("lent " + Date.now());
   const stdin = new Gio.DataInputStream({ base_stream: new GioUnix.InputStream({ fd: 0, close_fd: false }) });
   stdin.read_line_async(GLib.PRIORITY_DEFAULT, null, (_src, res) => {
     try { stdin.read_line_finish_utf8(res); } catch (err) { if (!(err instanceof GLib.Error)) throw err; }
     cleanup();
-    print("returned");
+    print("returned " + Date.now());
     loop.quit();
   });
   // Hard safety ceiling so focus is always returned even if the caller hangs.

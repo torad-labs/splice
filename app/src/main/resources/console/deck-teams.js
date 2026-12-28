@@ -15,6 +15,7 @@
   'use strict';
   const { $, $$, h, px, why } = Deck, SP = window.SPLICE;
   const tm = $('#tm'), ins = Deck.inspector(tm);
+  ins.el.id = 'tmEditor';
   const enc = encodeURIComponent;
   const READ_MS = 5000, DAY = 86400000, WEEK_MS = 7 * DAY, CO_ACTIVE_MS = 30 * 60000;
   const DISMISSED_KEY = 'splice.teams.dismissed-suggestions';
@@ -48,12 +49,36 @@
     return modelLabel(p, name, row ? row[1] : t.model);
   }
   const kfmt = n => n == null ? '—' : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(Math.round(n));
-  const usd = n => n == null ? '—' : `$${Math.round(n).toLocaleString('en-US')}`;
+  const usd = n => n == null ? '—' : n > 0 && n < 0.01 ? '<$0.01' : '$' + n.toLocaleString('en-US', { maximumFractionDigits: 2 });
   // past two days an age reads in days (the shell's ago), so a team ended last week says 9 d, not 216 h
   const ago = ms => (ms < 60000 ? 'now' : Deck.ago(ms));
   const ROLES = ['Lead', 'Builder', 'Reviewer', 'Cases', 'Coordinator'];
   const LAMP = { working: 'working', needs: 'needs', idle: 'idle', stalled: 'stalled', stopped: 'ended', starting: 'next' };
-  const GO = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19L19 5M6 5h13v13"/></svg>';
+  // The same sockets and role marks follow a seat from the board to its editor.
+  const SYMBOL = {
+    Lead: 'M9 3h6v6H9zM3 15h6v6H3zM15 15h6v6h-6zM12 9v3M6 15v-3h12v3',
+    Builder: 'M13 5a6 6 0 0 1 7-2l-4 4 2 2 4-4a6 6 0 0 1-8 7L6 20a2 2 0 0 1-3-3l8-8a6 6 0 0 1 2-4Z',
+    Reviewer: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15 15l6 6M7 10l2 2 4-4',
+    Cases: 'M9 5h12M9 12h12M9 19h12M3 5l1 1 2-3M3 12l1 1 2-3M3 19l1 1 2-3',
+    Coordinator: 'M3 7h17l-4-4M21 17H4l4 4M11 4v6M13 14v6',
+    session: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM7 9l3 3-3 3M13 15h4',
+    repo: 'M3 7V5h6l2 2h10v12H3V7ZM3 10h18',
+    start: 'M6 4l13 8-13 8z',
+    stop: 'M5 5h14v14H5z',
+    remove: 'M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 10h6',
+    add: 'M12 5v14M5 12h14',
+    archive: 'M3 4h18v4H3zM5 8v12h14V8M10 12h4',
+    empty: 'M3 14l3-9h12l3 9v5H3zM3 14h5l2 2h4l2-2h5',
+    open: 'M5 12h14M13 6l6 6-6 6',
+    close: 'M6 6l12 12M18 6L6 18',
+    next: 'M9 6l6 6-6 6',
+  };
+  function glyph(key) {
+    const icon = h('span', 'tm-icon');
+    icon.setAttribute('aria-hidden', 'true');
+    icon.innerHTML = `<svg class="ico" viewBox="0 0 24 24"><path d="${SYMBOL[key]}"/></svg>`;
+    return icon;
+  }
   const MSG = '<svg class="ico" viewBox="0 0 24 24"><path d="M5 8h14M15 3.5L19.5 8 15 12.5M19 16H5M9 11.5L4.5 16 9 20.5"/></svg>';
   function memberLamp(m) {
     const lamp = Deck.lamp(m.startError ? 'stalled' : LAMP[m.state]);
@@ -64,21 +89,62 @@
   const total = (members, key) => members.length && members.every(m => m.week[key] == null) ? null : members.reduce((n, m) => n + (m.week[key] || 0), 0);
   // Keep the reported figures, but don't draw a share against an incomplete week.
   const whole = (members, key) => members.some(m => m.week[key] == null) ? null : total(members, key);
-  function share(value, of, scope, color = 'var(--prussian)') {
+  function share(value, of, scope, color = 'var(--ink-quiet)') {
     const meter = Deck.meter(of ? value / of : 0, color);
     meter.setAttribute('aria-hidden', 'true');
     meter.classList.toggle('unread', of == null);
-    meter.hidden = of === 0;
     meter.title = of == null ? 'Incomplete data' : of ? Deck.pct(value / of) + ' of ' + scope : 'No activity';
     return meter;
   }
-  function figure(value, label, mark) {
-    const f = h('div', 'tc-fig');
-    f.append(h('b', '', String(value)), h('span', 'fig-label', label), mark);
-    return f;
+
+  // A slot's week is one total, not seven samples. Only a complete, empty
+  // window gets the seven empty intervals. Missing reads get a broken rail.
+  const metrics = [['requests', 'Requests', kfmt], ['outputTokens', 'Output tokens', kfmt], ['apiValue', 'API value', usd]];
+  function usage(members, totals, scope) {
+    const w = h('div', 'tm-week'), head = h('div', 'week-head');
+    head.append(h('span', '', 'Last 7 days'));
+    w.append(head);
+    const empty = members.every(m => metrics.every(([key]) => m.week[key] === 0));
+    const absent = members.every(m => metrics.every(([key]) => m.week[key] == null));
+    if (empty || absent) {
+      head.append(h('strong', '', empty ? 'No requests' : 'Usage unavailable'));
+      const rail = h('span', empty ? 'week-empty' : 'week-unread');
+      rail.setAttribute('aria-hidden', 'true');
+      if (empty) for (let day = 0; day < WEEK_MS / DAY; day++) rail.append(h('i'));
+      w.append(rail);
+    } else {
+      head.append(h('span', '', 'Share of ' + scope));
+      const figs = h('div', 'tc-figs');
+      for (const [key, label, format] of metrics) {
+        const value = total(members, key), partial = value != null && whole(members, key) == null;
+        const f = h('div', 'tc-fig');
+        f.append(h('span', 'fig-label', partial ? label + ' (partial)' : label),
+          share(value, totals[key], label.toLowerCase() + ' across ' + scope),
+          h('b', '', value == null ? 'Not reported' : format(value)));
+        figs.append(f);
+      }
+      w.append(figs);
+    }
+    return w;
   }
   const loginUsers = lg => T.teams.reduce((n, t) => n + t.members.filter(m => m.login?.row === lg.row && m.state !== 'stopped').length, 0);
-  const goMark = () => { const g = h('span', 'pt-go'); g.innerHTML = GO; return g; };
+  function opener(kind, cls = 'pt') {
+    const button = h('button', cls + ' press');
+    button.type = 'button';
+    button.dataset.open = kind;
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.setAttribute('aria-controls', ins.el.id);
+    button.setAttribute('aria-expanded', 'false');
+    return button;
+  }
+  function goMark(action) {
+    const g = h('span', 'pt-go'), open = glyph('open'), close = glyph('close');
+    g.setAttribute('aria-hidden', 'true');
+    open.classList.add('go-open'); close.classList.add('go-close');
+    if (action) g.append(h('span', 'go-action', action));
+    g.append(open, close);
+    return g;
+  }
   const clockNow = () => Deck.clock();
 
   /* ---------- the live read, in the page's shape ---------- */
@@ -207,10 +273,10 @@
     const members = T.teams.reduce((n, t) => n + t.members.length, 0);
     const say = (el, v) => { if (el.textContent !== v) el.textContent = v; };
     say($('#tmEyebrow'), readOk === false && !readAt ? 'splice is not answering' : `${Deck.count(T.teams.length, 'team')} · ${Deck.count(members, 'member')}`);
-    const st = $('#tmStatus'), state = readOk === false ? 'stalled' : working ? 'working' : 'idle';
-    // the lamp is made again only when its state changes: made on every read, it was always just coming alive
-    if (st._state !== state) { st._state = state; st.replaceChildren(Deck.lamp(state), h('span'), h('span', 'faint', '·'), h('span')); }
-    say(st.children[1], readOk === false ? 'Not answering' : `${working} working`);
+    const stopped = members && T.teams.every(t => t.members.every(m => m.state === 'stopped' && !m.startError));
+    const st = $('#tmStatus'), state = readOk === false ? 'stalled' : working ? 'working' : stopped ? 'stopped' : 'idle';
+    if (st._state !== state) { st._state = state; st.replaceChildren(memberLamp({ state }), h('span'), h('span', 'faint', '·'), h('span')); }
+    say(st.children[1], readOk === false ? 'Not answering' : working ? `${working} working` : stopped ? 'All stopped' : 'None working');
     say(st.lastElementChild, clockNow());
   }
   function draw() {
@@ -222,7 +288,7 @@
     // again each time, every lamp in them was always just coming alive. The wires are drawn again when the bands
     // changed, or what they draw did: who is working, and how many messages passed between whom.
     const members = order.flatMap(t => t.members);
-    const week = { requests: whole(members, 'requests'), apiValue: whole(members, 'apiValue') };
+    const week = weekTotals(members);
     const placed = Deck.put($('#bands'), order.length ? order.map(t => band(t, week)) : [h('p', 'faint', readOk === false ? 'splice is not answering' : 'No teams')]);
     const sugChanged = drawSuggestions();
     const under = more();
@@ -236,39 +302,39 @@
   let drawnWires = '', drawnAsks = '';
   const rank = t => t.members.some(m => m.state === 'needs') * 100 + t.members.filter(m => m.state === 'working').length;
 
+  const weekTotals = members => Object.fromEntries(metrics.map(([key]) => [key, whole(members, key)]));
+  const seatNumber = n => String(n).padStart(2, '0');
   function band(t, week) {
     const b = h('div', 'band'); b.dataset.team = t.id;
     if (fresh.has(t.id)) { b.classList.add('is-new'); fresh.delete(t.id); }
-    b.append(teamCard(t, week), map(t));
+    const lead = leadOf(t), rest = t.members.filter(m => m !== lead);
+    b.append(teamCard(t, week, lead ? [lead, ...rest] : []), map(t, lead, rest));
     return b;
   }
   const fresh = new Set();
-  function teamCard(t, week) {
-    const c = h('button', 'pt tc press'); c.type = 'button'; c.dataset.open = 'team'; c.dataset.team = t.id;
+  function teamCard(t, week, roster) {
+    const c = opener('team', 'pt tc'); c.dataset.team = t.id;
     const accent = projAccent(t.repo || t.name);
     if (accent) { c.classList.add('has-proj'); c.style.setProperty('--proj-accent', accent); }
-    const needs = t.members.some(m => m.state === 'needs'), working = t.members.filter(m => m.state === 'working').length;
-    const name = h('span', 'pt-name'); name.append(Deck.lamp(needs ? 'needs' : working ? 'working' : 'idle'), 'Team');
-    const figs = h('div', 'tc-figs'), seats = h('span', 'tm-seats');
-    for (const m of t.members) {
-      const seat = memberLamp(m);
-      seat.title = m.name + ' · ' + m.word;
-      seats.append(seat);
-    }
-    const requests = total(t.members, 'requests'), apiValue = total(t.members, 'apiValue');
-    figs.append(
-      figure(t.members.length, 'Members', seats),
-      figure(working, 'Working', share(working, t.members.length, 'members', 'var(--verdigris)')),
-      figure(kfmt(requests), 'Requests · 7 d', share(requests, week.requests, 'team requests across the board')),
-      figure(usd(apiValue), 'API value · 7 d', share(apiValue, week.apiValue, 'team API value across the board')),
-    );
     const heading = h('div', 'tc-heading');
-    heading.append(h('span', 'tc-title', t.name), name);
-    c.append(goMark(), heading, h('span', 'tc-goal', t.goal), figs);
-    const lead = leadOf(t), lg = lead && lead.login;
+    heading.append(h('span', 'tc-title', t.name), goMark('Edit team'));
+    const seats = h('span', 'tm-seats');
+    roster.forEach((m, i) => {
+      const seat = h('span', 'tm-socket', seatNumber(i + 1));
+      seat.title = m.name + ' · ' + (m.startError ? 'Start failed' : m.word);
+      seat.setAttribute('aria-hidden', 'true');
+      seat.append(memberLamp(m));
+      seats.append(seat);
+    });
+    const working = roster.filter(m => m.state === 'working').length;
+    seats.append(h('span', 'tc-count', roster.length ? Deck.count(roster.length, 'member') : 'No members'));
+    if (working) seats.append(h('span', 'tc-working', working + ' working'));
+    c.append(heading, h('span', 'tc-goal', t.goal), seats);
+    if (roster.length) c.append(usage(roster, week, 'all teams'));
+    const lg = roster[0]?.login;
     if (lg) {
       const row = h('div', 'tc-login');
-      const bar = share(lg.weekPct, lg.weekPct == null ? null : 100, 'week', lg.weekPct >= 90 ? 'var(--vermilion)' : 'var(--prussian)');
+      const bar = share(lg.weekPct, lg.weekPct == null ? null : 100, 'week', lg.weekPct >= 90 ? 'var(--vermilion)' : 'var(--ink-quiet)');
       const value = lg.weekPct == null ? h('span', '', 'Week not read') : h('b', '', `${lg.weekPct}% of week`);
       row.append(h('span', '', `Login ${lg.name}`), value, bar); c.append(row);
     }
@@ -288,42 +354,44 @@
     if (provider) { const dot = h('i'); dot.style.setProperty('--pc', provider.color); mark.prepend(dot); }
     return mark;
   }
-  function memberCard(t, m, lead, requests) {
-    const b = h('button', 'pt mb press' + (lead ? ' lead' : '') + (m.state === 'needs' ? ' is-needs' : '')); b.type = 'button';
-    b.dataset.open = 'member'; b.dataset.team = t.id; b.dataset.member = m.id;
+  function memberCard(t, m, seat, requests) {
+    const b = opener('member', 'pt mb' + (seat === 1 ? ' lead' : '') + (m.state === 'needs' || m.startError ? ' is-needs' : ''));
+    b.dataset.team = t.id; b.dataset.member = m.id;
     const top = h('span', 'mb-top'), role = h('span', 'mb-role', m.role);
     role.hidden = m.name.toLowerCase() === m.role.toLowerCase();
-    top.append(h('span', 'mb-name', m.name), role);
+    const index = h('span', 'mb-index', seatNumber(seat));
+    index.setAttribute('aria-hidden', 'true');
+    top.append(index, h('span', 'mb-name', m.name), role, goMark(t.members.length === 1 ? 'Edit member' : ''));
+    const status = h('span', 'mb-status'), socket = h('span', 'mb-signal');
+    socket.append(memberLamp(m));
+    const detail = m.startError || (m.state === 'needs' ? m.ask?.question || m.waiting : m.state !== 'stopped' && m.last);
+    status.append(socket, h('span', 'mb-state', m.startError ? 'Start failed' : m.word));
+    b.append(top, status);
+    if (detail && detail !== m.word) {
+      const line = h('span', 'mb-last', detail);
+      line.title = detail;
+      b.append(line);
+    }
     const meta = h('span', 'mb-meta');
-    meta.append(modelMark(m), h('b', '', `${kfmt(m.week.requests)} req`));
-    const last = m.state === 'needs' ? `Needs you · ${m.ask ? m.ask.question : m.waiting}` : m.state === 'stopped' ? m.word : m.last || m.word;
-    const line = h('span', 'mb-last', m.startError ? 'Start failed · ' + m.startError : last);
-    if (m.startError) { line.title = line.textContent; b.classList.add('is-needs'); }
-    const status = h('span', 'mb-status'); status.title = m.word;
-    status.append(memberLamp(m), line);
-    b.append(goMark(), top, status, meta);
-    if (lead && t.members.length === 1) {
-      meta.prepend(h('span', 'fig-label', 'Model'));
-      const usage = h('div', 'mb-usage');
-      for (const [v, label] of [[m.week.requests, 'Requests · 7 d'], [m.week.outputTokens, 'Output tokens · 7 d']]) {
-        const quantity = h('div', 'tc-fig');
-        quantity.append(h('b', '', kfmt(v)), h('span', 'fig-label', label));
-        usage.append(quantity);
-      }
-      b.append(usage);
-    } else b.append(share(m.week.requests, requests, 'team requests over 7 days', pc(m)));
+    if (t.members.length === 1) {
+      // The team already holds this seat's entire week.
+      meta.append(h('span', 'fig-label', m.state === 'stopped' ? 'Model for next start' : 'Current model'), modelMark(m));
+    } else {
+      meta.append(modelMark(m), h('b', '', m.week.requests == null ? 'Not reported' : m.week.requests === 0 ? 'No requests' : `${kfmt(m.week.requests)} req · 7 d`));
+    }
+    b.append(meta);
+    if (t.members.length > 1 && requests !== 0) b.append(share(m.week.requests, requests, 'team requests over 7 days'));
     return b;
   }
   /** the map: lead in the first column, the other members in the third, wires drawn after layout */
-  function map(t) {
+  function map(t, lead, rest) {
     const mp = h('div', 'map'); mp.dataset.team = t.id;
-    const lead = leadOf(t), rest = t.members.filter(m => m !== lead);
     mp.style.setProperty('--rows', Math.max(1, rest.length));
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('class', 'wires'); svg.setAttribute('aria-hidden', 'true');
     mp.append(svg);
     const requests = whole(t.members, 'requests');
-    if (lead) mp.append(memberCard(t, lead, true, requests));
-    rest.forEach((m, i) => { const c = memberCard(t, m, false, requests); c.style.gridRow = String(i + 1); mp.append(c); });
+    if (lead) mp.append(memberCard(t, lead, 1, requests));
+    rest.forEach((m, i) => { const c = memberCard(t, m, i + 2, requests); c.style.gridRow = String(i + 1); mp.append(c); });
     return mp;
   }
   /** today's messages between two members, either way */
@@ -339,7 +407,7 @@
       // Docking the inspector changes the wire length, not the button that opened it.
       let btn = mp.querySelector(`.msg[data-a="${CSS.escape(a.id)}"][data-b="${CSS.escape(b.id)}"]`);
       if (!btn) {
-        btn = h('button', 'msg press'); btn.type = 'button'; btn.dataset.open = 'messages'; btn.dataset.team = t.id; btn.dataset.a = a.id; btn.dataset.b = b.id;
+        btn = opener('messages', 'msg'); btn.dataset.team = t.id; btn.dataset.a = a.id; btn.dataset.b = b.id;
         const ic = h('span'); ic.innerHTML = MSG; btn.append(ic, String(n)); mp.append(btn);
       } else { oldLabels.delete(btn); btn.lastChild.textContent = String(n); }
       btn.style.setProperty('--x', `${x}px`); btn.style.setProperty('--y', `${y}px`);
@@ -348,7 +416,7 @@
     };
     rest.forEach(m => {
       const R = card(m.id), a = { x: L.right - box.left, y: L.top - box.top + L.height / 2 }, b = { x: R.left - box.left, y: R.top - box.top + R.height / 2 };
-      const mx = (a.x + b.x) / 2, live = m.state === 'working' || lead.state === 'working';
+      const mx = (a.x + b.x) / 2, live = m.state === 'working' && lead.state === 'working';
       d += `<path class="${live ? 'live' : ''}" d="M${a.x} ${a.y} C${mx} ${a.y} ${mx} ${b.y} ${b.x} ${b.y}"/><circle cx="${b.x}" cy="${b.y}"/>`;
       const n = between(t, lead, m).length; if (n) label(mx, (a.y + b.y) / 2, lead, m, n);
     });
@@ -646,18 +714,20 @@
   /* ---------- under the teams ---------- */
   const DEFAULT_BUILDERS = 2;
   function lineup(builders) {
-    const map = h('span', 'draft-map'), seats = h('span', 'draft-builders');
-    map.setAttribute('aria-hidden', 'true');
-    map.append(h('span', 'draft-lead', 'Lead'), seats);
-    for (let n = 1; n <= builders; n++) seats.append(h('span', '', 'Builder ' + n));
+    const map = h('div', 'draft-map'), seats = h('div', 'draft-builders');
+    const lead = h('span', 'draft-seat');
+    lead.append(glyph('Lead'), 'Lead');
+    map.append(lead, seats);
+    for (let n = 1; n <= builders; n++) {
+      const branch = h('span', 'draft-branch'), seat = h('span', 'draft-seat');
+      seat.append(glyph('Builder'), 'Builder ' + n);
+      branch.append(seat);
+      seats.append(branch);
+    }
     return map;
   }
-  function previewLineup(builders) {
-    const preview = $('#more .draft-map');
-    if (preview.lastElementChild.childElementCount !== builders) preview.replaceWith(lineup(builders));
-  }
   function more() {
-    const loose = h('button', 'pt press'); loose.type = 'button'; loose.dataset.open = 'loose';
+    const loose = opener('loose');
     const chips = h('div', 'chips');
     if (T.loose.length) {
       const keys = h('span', 'tm-directory-head');
@@ -670,27 +740,37 @@
       status.prepend(Deck.lamp(LAMP[state]));
       entry.title = s.name + ' · ' + model.title;
       entry.style.setProperty('--pc', pc(s));
-      entry.append(h('span', 'chip-nm', s.name), model, status);
+      const name = h('span', 'chip-nm', s.name);
+      name.prepend(glyph('session'));
+      entry.append(name, model, status);
       chips.append(entry);
     }
     if (T.loose.length > 8) chips.append(h('span', '', `+${T.loose.length - 8}`));
-    const f1 = h('span', 'pt-fig', String(T.loose.length)); f1.append(' ', h('small', '', T.loose.length === 1 ? 'session' : 'sessions'));
-    loose.append(goMark(), h('span', 'pt-name', 'Running, not on a team'), f1, chips);
-    const nw = h('button', 'pt press'); nw.type = 'button'; nw.dataset.open = 'new';
-    const plus = h('span', 'tm-plus');
-    plus.innerHTML = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
-    nw.append(goMark(), h('span', 'pt-name', 'New team'), plus, h('span', 'pt-cap', 'Name, repo, lead and builders'), lineup(DEFAULT_BUILDERS));
-    const en = h('button', 'pt press'); en.type = 'button'; en.dataset.open = 'ended';
-    const archive = h('span', 'tm-archive');
-    archive.innerHTML = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v4H3zM5 8v12h14V8M10 12h4"/></svg>';
-    const now = Date.now(), week = T.ended.filter(e => now - e.endedMs < WEEK_MS).length;
-    const f3 = h('span', 'pt-fig', String(week)); f3.append(' ', h('small', '', 'this week'));
-    en.append(goMark(), h('span', 'pt-name', 'Ended teams'), archive, f3);
-    const last = T.ended[0];
+    const f1 = h('span', 'pt-fig', T.loose.length ? Deck.count(T.loose.length, 'session') : 'No sessions');
+    loose.append(goMark(T.loose.length ? 'Make a team' : ''), h('span', 'pt-name', 'Running, not on a team'), f1, chips);
+    const nw = opener('new');
+    const plus = glyph('add');
+    plus.classList.add('tm-plus');
+    nw.append(goMark('Set up'), h('span', 'pt-name', 'New team'), plus, h('span', 'pt-cap', 'Start a lead and builders in new sessions'));
+    const en = opener('ended');
+    const last = T.ended[0], archive = glyph(last ? 'archive' : 'empty');
+    archive.classList.add('tm-archive');
+    en.append(goMark(last ? 'View archive' : ''), h('span', 'pt-name', 'Ended teams'), archive);
     if (last) {
       const day = last.endedMs && new Date(last.endedMs).toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', year: 'numeric' });
-      en.append(h('span', 'pt-cap', day ? `${last.name} · ${day}` : last.name));
-    }
+      const now = Date.now(), week = T.ended.filter(e => now - e.endedMs < WEEK_MS);
+      const f = h('span', 'pt-fig', week.length ? `${week.length} this week` : 'None this week');
+      const stack = h('span', 'tm-stack');
+      stack.setAttribute('aria-hidden', 'true');
+      for (const team of week.slice(0, 8)) {
+        const mark = h('i');
+        mark.title = team.name;
+        stack.append(mark);
+      }
+      if (week.length > 8) stack.append('+' + (week.length - 8));
+      f.prepend(stack);
+      en.append(h('span', 'pt-cap', day ? `${last.name} · ${day}` : last.name), f);
+    } else en.append(h('span', 'pt-cap', 'Archive empty'));
     return Deck.put($('#more'), [loose, nw, en]);
   }
 
@@ -701,7 +781,7 @@
     if (anchor) show(anchor, { kind: m ? 'member' : 'team', t, m });
   }
   function show(anchor, what) {
-    $$('[aria-expanded="true"]').forEach(x => x.setAttribute('aria-expanded', 'false'));
+    if (openAnchor) openAnchor.setAttribute('aria-expanded', 'false');
     anchor.setAttribute('aria-expanded', 'true'); openAnchor = anchor; openKey = what;
     ins.openBeside(anchor, el => {
       el.dataset.panel = what.kind;
@@ -721,8 +801,7 @@
   function closeLens() { openKey = null; if (openAnchor) openAnchor.setAttribute('aria-expanded', 'false'); openAnchor = null; unanswered = null; ins.close(); }
   new MutationObserver(() => {
     if (ins.el.hidden && openAnchor) { openAnchor.setAttribute('aria-expanded', 'false'); openAnchor = null; openKey = null; unanswered = null; }
-    if (ins.el.hidden || ins.el.dataset.panel !== 'new') previewLineup(DEFAULT_BUILDERS);
-  }).observe(ins.el, { attributes: true, attributeFilter: ['hidden', 'data-panel'] });
+  }).observe(ins.el, { attributes: true, attributeFilter: ['hidden'] });
   /** after a read that redraws the field, the same lens again on the new element, its figures from the read; one he is
    *  typing in, or whose save is on its way, is left as it is */
   function reopen() {
@@ -826,15 +905,23 @@
       body.append(r);
     }
     if (failed) { const r = h('div', 'lr'); r.append(h('div', 'lr-why', failed.said)); if (failed.words) r.append(h('div', 'last', 'Your words are kept under Message below.')); body.append(r); }
-    { const r = h('div', 'lr'), f = h('div', 'figs span-all'), status = h('div', 'tm-state');
-      const word = h('strong', '', m.word); word.prepend(memberLamp(m));
-      status.append(word, h('span', 'fig-label', m.state !== 'stopped' && m.sinceMs ? `Status · ${ago(m.sinceMs)}` : 'Status'));
-      f.append(status);
-      for (const [key, label, format] of [['requests', 'Requests', kfmt], ['outputTokens', 'Output tokens', kfmt], ['apiValue', 'API value', usd]]) {
-        const value = m.week[key];
-        f.append(figure(format(value), label + ' · 7 d', share(value, whole(t.members, key), t.name + ' · ' + label, pc(m))));
+    if (m.state !== 'stopped' || t.members.length > 1) {
+      const r = h('div', 'lr'), f = h('div', 'figs span-all');
+      if (m.state !== 'stopped') {
+        const status = h('div', 'tm-state'), word = h('strong', '', m.word);
+        word.prepend(memberLamp(m));
+        status.append(word);
+        if (m.sinceMs > 0) {
+          const hour = 60 * 60000;
+          const span = m.sinceMs <= hour ? hour : m.sinceMs <= DAY ? DAY : Math.ceil(m.sinceMs / WEEK_MS) * WEEK_MS;
+          const scale = span === hour ? '1 h' : span === DAY ? '24 h' : Deck.count(span / DAY, 'day');
+          status.append(h('span', 'fig-label', `Status · ${ago(m.sinceMs)}`), share(m.sinceMs, span, scale), h('span', 'fig-label', scale));
+        }
+        f.append(status);
       }
-      r.append(f); body.append(r); }
+      if (t.members.length > 1) f.append(usage([m], weekTotals(t.members), 'this team'));
+      r.append(f); body.append(r);
+    }
     if (m.last) { const r = h('div', 'lr'); r.append(h('div', 'lr-nm', 'Last message'), h('span'), h('div', 'last', m.last)); body.append(r); }
     { const { r, sv, ctl } = row('Role', m.lead ? 'Messages reach the team through the lead' : '');
       const roles = ROLES.includes(m.role) ? ROLES : [...ROLES, m.role];
@@ -844,6 +931,7 @@
         if (v === 'Lead') t.members.filter(x => x.lead && x !== m).forEach(x => { slots[x.id] = { lead: false, role: x.role === 'Lead' ? 'Builder' : x.role }; });
         return putTeam(t, { slots });
       }), { label: 'Role', alignStart: true }));
+      $$('.seg-o', ctl).forEach((option, i) => option.prepend(glyph(roles[i])));
       body.append(r); }
     // A future start can change without changing the band. Refresh this glass from the saved slot
     // before another edit or a Start can use the old provider or pin.
@@ -876,6 +964,7 @@
     }
     { const { r, sv, ctl } = row('Instructions', 'Sent with every request it starts');
       const ta = h('textarea', 'lr-in'); ta.value = m.instructions || ''; ta.rows = 3; ta.setAttribute('aria-label', 'Instructions');
+      ta.placeholder = 'How should this member work?';
       ta.addEventListener('keydown', e => e.stopPropagation());
       const save = btn('btn tm-save', 'Save', () => { if (ta.value === m.instructions) return; commit(sv, () => API.put(slotPath(t, m, 'instructions'), { instructions: ta.value.trim() || null }), 'Saved'); });
       ctl.append(ta, save); body.append(r); }
@@ -902,6 +991,8 @@
         if (res.ok) closeLens();
         return res;
       }));
+      ss.prepend(glyph(stopped ? 'start' : 'stop'));
+      rm.prepend(glyph('remove'));
       acts.append(ss, rm); r.append(acts, sv); body.append(r); }
   }
 
@@ -928,7 +1019,12 @@
     const current = slot && options.find(({ v }) => v.head === slot.head && v.model === slot.model)?.v;
     const missing = slot?.head === 'door' && slot.model && !current;
     const label = slot?.model ? targetName(slot) + (missing ? ' · not served' : '') : 'Choose a model';
-    if (options.length) return slotChoice(options, current, onPick, label);
+    if (options.length) {
+      const pick = slotChoice(options, current, onPick, label);
+      pick.classList.add('tm-model');
+      pick.querySelector('.pickbtn-chev').append(glyph('next'));
+      return pick;
+    }
     if (!slot?.model) return connectProvider();
     const empty = h('div', 'lr-cons');
     empty.append(h('span', '', label), connectProvider());
@@ -949,6 +1045,7 @@
     for (const o of options) if (options.some(x => x !== o && x.label === o.label)) o.sub = parentDir(o.v);
     const pick = Deck.choice(options, path || null, v => { pick.title = v; onPick(v); }, { max: 0, alignStart: true });
     pick.title = path;
+    if (options.length) pick.prepend(glyph('repo'));
     return pick;
   }
 
@@ -1026,6 +1123,13 @@
     return res;
   }
   function looseLens(body) {
+    if (!T.loose.length) {
+      const r = h('div', 'lr'), link = h('a', 'btn quiet press', 'Open Sessions');
+      link.href = 'sessions.html';
+      r.append(h('div', 'lr-nm', 'No running sessions to add'), link);
+      body.append(r);
+      return;
+    }
     const picked = new Set();
     const { r, sv, ctl } = row('Make a team', 'Pick the sessions; the first one leads');
     const list = h('div', 'pick-list');
@@ -1073,12 +1177,13 @@
     showLogins();
     body.append(model.r, login.r);
     const cnt = row('Builders'); cnt.sv.remove();
-    previewLineup(draft.builders);
+    const roster = h('div', 'draft-roster');
+    roster.setAttribute('aria-live', 'polite');
+    roster.append(lineup(draft.builders));
     cnt.ctl.append(Deck.choice([1, 2, 3, 4].map(v => ({ v, label: String(v) })), draft.builders, v => {
       draft.builders = v;
-      previewLineup(v);
-      cnt.ctl.querySelector('.draft-map').replaceWith(lineup(v));
-    }, { label: 'Builders' }), lineup(draft.builders));
+      roster.replaceChildren(lineup(v));
+    }, { label: 'Builders' }), roster);
     body.append(cnt.r);
     const go = row(''); go.r.querySelector('.lr-nm').remove();
     const start = btn('btn primary', 'Create and start', () => commit(go.sv, async () => {
@@ -1095,7 +1200,7 @@
       return result;
     }, 'Starting'));
     const whyDisabled = h('span', 'tm-reason', SP.launchable().length ? 'Required to start' : 'Connect a provider to start');
-    whyDisabled.prepend(Deck.lamp('next'));
+    start.prepend(glyph('start'));
     model.r.insertBefore(whyDisabled, model.ctl);
     whyDisabled.id = 'tmStartReason';
     start.disabled = !draft.target;
@@ -1105,7 +1210,13 @@
   }
 
   function endedLens(body) {
-    if (!T.ended.length) { const r = h('div', 'lr'); r.append(h('div', 'lr-nm faint', 'None')); body.append(r); return; }
+    if (!T.ended.length) {
+      const r = h('div', 'lr'), empty = h('div', 'tm-empty span-all', 'No teams to restore');
+      empty.prepend(glyph('empty'));
+      r.append(empty);
+      body.append(r);
+      return;
+    }
     T.ended.forEach(e => {
       const { r, sv, ctl } = row(e.name, `${Deck.count(e.members, 'member')}${e.endedMs ? ` · ended ${ago(Date.now() - e.endedMs)} ago` : ''}`);
       if (e.repo) { const f = h('div', 'rows'), d = h('div'), repo = h('b', '', repoName(e.repo)); repo.title = e.repo; d.append(h('span', '', 'Repo'), repo); f.append(d); ctl.append(f); }

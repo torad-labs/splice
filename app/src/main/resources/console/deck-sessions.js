@@ -182,6 +182,11 @@
       if (row.availability === 'gone') { GONE.set(row.session_id, row); continue; }
       here.add(row.session_id);
       const before = S.get(row.session_id), was = before && before.state;
+      // A kept transcript is read-only until a live client actually returns with this ID.
+      if (before?.ended) {
+        if (openId === row.session_id) closeOpen();
+        else S.delete(row.session_id);
+      }
       const s = sessionOf(row, lives, waits);
       if (!S.has(s.id)) S.set(s.id, s);
       if (was && was !== s.state) {
@@ -192,7 +197,11 @@
     for (const [id, session] of S) {
       if (here.has(id) || session.ended) continue;
       const pending = pendingMoves.get(id);
-      if (pending?.waiting) pending.exchange = lastExchange(session, GONE.get(id));
+      if (pending?.waiting) {
+        pending.exchange = lastExchange(session, GONE.get(id));
+        pending.last = ticksOf(id).at(-1) || pending.last;
+        pending.disconnected = Date.now();
+      }
       S.delete(id);
       rowEl.get(id)?.remove();
       rowEl.delete(id);
@@ -200,6 +209,7 @@
     }
     for (const pending of pendingMoves.values()) {
       if (pending.exchange && here.has(pending.id)) { pending.exchange = null; paintMoves(); }
+      else if (pending.openButton) setHidden(pending.openButton, !GONE.has(pending.id));
     }
     syncTeams();
     await readScreens();
@@ -249,7 +259,9 @@
       for (const hd of (r.body && r.body.heads) || []) for (const row of hd.rows || []) {
         const sid = String(row.session || row.session_id || '').slice(0, 8); if (!sid) continue;
         if (!next.has(sid)) next.set(sid, []);
-        next.get(sid).push({ t: epoch(row.ts) || 0, kind: 'tool', ok: row.outcome === 'ok', tokens: row.in_tokens ?? null });
+        next.get(sid).push({
+          t: epoch(row.ts) || 0, tokens: row.in_tokens, output: row.out_tokens, cached: row.cached_tokens,
+        });
       }
     });
     for (const list of next.values()) list.sort((a, b) => a.t - b.t);
@@ -976,6 +988,9 @@
     }
     setHidden(qWrap, !!(openId || openEnded));
     setHidden(backBtn, !(openId || openEnded));
+    const reviewing = !!S.get(openId)?.ended && pendingMoves.has(openId);
+    setTxt(backBtn, reviewing ? 'Back to model change' : 'Back to teams');
+    setHidden(moveCards, !pendingMoves.size || reviewing && pendingMoves.size === 1);
     if (foldGroupsBtn) {
       const hasCols = colMetaList().length > 0;
       setHidden(foldGroupsBtn, !!(openId || openEnded) || !hasCols);
@@ -1037,6 +1052,7 @@
   function buildFleet() {
     const R = $('#railR'); R.replaceChildren();
     index.replaceChildren($('#cvSessions'));
+    $('#comparison').replaceChildren();
     convEl.prepend(peersEl);
     fleet = { provRows: new Map(), accRows: new Map(), sinceV: {} };
     const sec1 = h('section', 'sec');
@@ -1069,12 +1085,20 @@
       sec6.append(kv.el);
     });
     const sec7 = h('section', 'sec');
-    fleet.endH = h('h2', 'eyebrow');
+    const ended = h('h2', 'eyebrow');
+    fleet.endH = h('span');
+    ended.append(fleet.endH);
     fleet.endList = h('div', 'rl-ended');
-    sec7.append(fleet.endH, fleet.endList);
+    sec7.append(ended, fleet.endList);
     fleet.current = [sec1, sec2, sec3, sec4];
     fleet.idle = h('section', 'sec rl-idle');
     fleet.idle.append(h('h2', '', 'Fleet'), h('p', 'rl-empty', 'No live sessions'));
+    for (const [section, path] of [
+      [fleet.idle, 'M3 4h18v13H3zM8 21h8m-4-4v4M7 10h10'],
+      [sec5, 'M3 17a9 9 0 1 1 18 0M12 15l5-6M5 21h14'],
+      [sec6, 'M4 5v5h5M4 10a8 8 0 1 1 1 7M12 8v5l3 2'],
+      [sec7, 'M3 4h18v4H3zm2 4v12h14V8M10 12h4'],
+    ]) section.querySelector('h2').prepend(glyph(path));
     R.append(fleet.idle, ...fleet.current, sec5, sec6, sec7);
     fleet.stripDone = false; fleet.endKey = null;
   }
@@ -1283,7 +1307,7 @@
           pill._color = p?.color;
           pill.querySelector('.cv-peer-model').replaceChildren(providerDot(p), h('span', '', label));
         }
-        setTxt(pill.querySelector('.cv-peer-state'), status);
+        setTxt(pill.querySelector('.cv-peer-state'), cur && !x.ended && !x.stall ? stateWord(x.state, x.stale) : status);
       }
       const tip = x.name + ' · ' + status;
       if (pill.title !== tip) pill.title = tip;
@@ -1510,9 +1534,29 @@
     row.el.firstChild.insertAdjacentHTML('afterbegin', '<svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="' + path + '"/></svg>');
     return row;
   }
+  // With less than a five-minute bucket, show the request instants rather than a flat sparkline.
+  function requestRail(ticks, start, now) {
+    const rail = h('div', 'request-rail');
+    const line = h('div', 'request-line');
+    const duration = now - start;
+    for (let step = 0; step <= 4; step++) {
+      const mark = h('span');
+      mark.title = Deck.clock(start + duration * step / 4, true);
+      line.append(mark);
+    }
+    for (const tick of ticks) {
+      const pin = h('i');
+      pin.title = Deck.clock(tick.t, true);
+      pin.style.setProperty('--x', String(duration ? (tick.t - start) / duration : 1));
+      line.append(pin);
+    }
+    rail.append(line, h('span', '', Deck.clock(start, true)), h('span', '', 'Now'));
+    return rail;
+  }
   function buildFacts() {
     const R = $('#railR'); R.replaceChildren(); F = {};
     index.replaceChildren($('#cvSessions'));
+    $('#comparison').replaceChildren();
     const s = S.get(openId);
     const sec1 = h('section', 'sec rl-identity');
     F.lede = h('div', 'lede'); F.ledeLamp = h('span', 'lede-lamp'); F.ledeT = h('span');
@@ -1532,9 +1576,11 @@
     const sec4 = h('section', 'sec');
     F.callsSpark = Deck.spark(new Array(12).fill(0)); F.callsV = h('span', 'inst-v mono');
     F.callsCap = h('p', 'inst-cap');
+    F.callsRail = h('div', 'rl-short');
     sec4.append(inst('Activity', F.callsV, F.callsSpark.el, F.callsCap));
+    F.callsSpark.el.after(F.callsRail);
     const sec5 = h('section', 'sec');
-    F.ctx = Deck.meter(0, 'var(--prussian)'); F.ctxV = h('span', 'inst-v mono');
+    F.ctx = Deck.meter(0, 'var(--ink)'); F.ctxV = h('span', 'inst-v mono');
     F.ctxCap = h('p', 'inst-cap');
     sec5.append(inst('Context', F.ctxV, F.ctx, F.ctxCap));
     const sec6 = h('section', 'sec rl-facts');
@@ -1554,6 +1600,11 @@
       F.endBtn,
     );
     else acts.append(h('p', 'faint small', 'Ended. Its conversation is kept.'));
+    if (!s.ended) {
+      const icons = ['M14 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M3 20a7 6 0 0 1 14 0M19 7v6m-3-3h6',
+        'M8 8h12v13H8zM4 16V4h11', 'M12 2v9M7 5a9 9 0 1 0 10 0'];
+      Array.from(acts.children).forEach((action, i) => action.prepend(glyph(icons[i])));
+    }
     sec7.append(acts);
     const sec8 = h('section', 'sec');
     sec8.append(h('h2', 'eyebrow', 'Name'));
@@ -1665,13 +1716,13 @@
     setTxt(F.account.v, loginNameOf(s) || 'Not reported');
     F.account.v.classList.toggle('rl-unknown', !s.account);
     const since = Math.max(s.since, s.startedAt || 0);
-    setTxt(F.stateV, ago(Date.now() - since));
+    setTxt(F.stateV, Date.now() - since < 1000 ? 'Just now' : ago(Date.now() - since));
     if (!F.stripDone || tickN % 5 === 0) {
       F.stripDone = true;
       const history = historySegments(histOf(s));
       Deck.stripInto(F.stateSlot, history);
       setHidden(F.stateSlot, history.length < 2);
-      setTxt(F.stateCap, 'Since ' + Deck.clock(since) + (history.length < 2 ? '' : ' · minute marks · gaps unreported'));
+      setTxt(F.stateCap, 'Since ' + Deck.clock(since, true) + (history.length < 2 ? '' : ' · minute marks · gaps unreported'));
     }
     setHidden(F.request, !s.request);
     if (s.request) {
@@ -1689,10 +1740,19 @@
     const trace = blocks.length > 1 && ticks.length > 0;
     F.callsSpark.el.classList.toggle('is-flat', !trace);
     if (trace) F.callsSpark.update(blocks);
+    const short = !trace && !!ticks.length;
+    setHidden(F.callsRail, !short);
+    if (short && wide.matches) {
+      const key = [Math.floor(t / 5000), s.startedAt, ...ticks.map(k => k.t)].join(':');
+      if (key !== F.railKey) {
+        F.railKey = key;
+        F.callsRail.replaceChildren(requestRail(ticks, t - span, t));
+      }
+    }
     setTxt(F.callsV, ticks.length ? Deck.count(ticks.length, 'request') : '');
     F.callsCap.classList.toggle('rl-empty', !ticks.length);
-    F.callsCap.classList.toggle('rl-recent', !trace && !!ticks.length);
-    setTxt(F.callsCap, trace ? 'Requests per 5 min · ' + ago(span) : ticks.length ? 'Latest at ' + Deck.clock(ticks.at(-1).t) : 'No recent requests');
+    F.callsCap.classList.toggle('rl-recent', short);
+    setTxt(F.callsCap, trace ? 'Requests per 5 min · ' + ago(span) : ticks.length ? 'Latest at ' + Deck.clock(ticks.at(-1).t, true) : 'No recent requests');
     // the room its last request took in its window: what splice was sent, against the window its client reported
     const last = ticksOf(s.id).at(-1), win = s.window || windowOf(s);
     const measured = last?.tokens != null && win;
@@ -1712,6 +1772,7 @@
     setTxt(F.started.v, s.startedAt ? agoText(Date.now() - s.startedAt) : 'Not reported');
     const t2 = teamOf(s.id);
     setTxt(F.team.v, t2 ? t2.name : 'Not in a team');
+    F.team.el.classList.toggle('is-solo', !t2);
     setHidden(F.worktree.el, !s.worktree);
     setTxt(F.worktree.v, s.worktree || '');
     setHidden(F.place.el, !s.place);
@@ -1755,7 +1816,7 @@
   let pickerVersion = 0;
   function openPicker(anchor, fill) {
     pickerVersion++;
-    ins.openBeside(anchor, fill, document.body, { quiet: ins.open === anchor });
+    ins.openBeside(anchor, fill, document.body, { quiet: ins.open === anchor, keep: $('#comparison') });
     ins.el.querySelector('.pk-row')?.focus({ preventScroll: true });
   }
   function pickRow(label, sub, onClick, checked) {
@@ -1768,6 +1829,50 @@
     b.addEventListener('click', onClick);
     return b;
   }
+  function glyph(path) {
+    const icon = h('span', 'cv-glyph');
+    icon.setAttribute('aria-hidden', 'true');
+    icon.innerHTML = '<svg class="ico" viewBox="0 0 24 24"><path d="' + path + '"/></svg>';
+    return icon;
+  }
+
+  // Compare tokens on one scale. Cache reads are part of input, not a third charge.
+  // Only draw the last observation; nothing here estimates the next model's cache.
+  function requestReading(last) {
+    const detail = h('details', 'request-reading');
+    detail.open = true;
+    const title = h('summary');
+    title.append(h('strong', '', 'Last request'), h('span', 'mono', Deck.clock(last.t, true)));
+    title.insertAdjacentHTML('beforeend', ICON.chev);
+    const figures = h('div', 'request-figures');
+    const scale = Math.max(last.tokens || 0, last.output || 0);
+    for (const [label, value] of [['Input', last.tokens], ['Output', last.output]]) {
+      const line = h('div', 'request-volume');
+      const track = Deck.meter(value && scale ? value / scale : 0, 'var(--ink)');
+      track.classList.toggle('is-missing', value == null);
+      track.title = value == null ? 'Not reported' : Deck.count(value, 'token');
+      line.append(h('span', '', label), track, h('span', 'mono', value == null ? 'Not reported' : Deck.count(value, 'token')));
+      figures.append(line);
+    }
+    const cache = h('div', 'request-cache');
+    const measured = last.cached != null && last.tokens > 0 && last.cached <= last.tokens;
+    const dial = h('span', 'request-dial');
+    dial.setAttribute('aria-hidden', 'true');
+    if (measured) {
+      const share = last.cached / last.tokens;
+      dial.innerHTML = '<svg viewBox="0 0 48 48"><circle cx="24" cy="24"/><circle cx="24" cy="24" pathLength="100"/></svg>';
+      dial.style.setProperty('--read-share', String(share * 100));
+      dial.append(h('span', 'mono', windowShare(share)));
+    } else {
+      dial.append(glyph('M5 5l14 14M4 10a8 8 0 0 0 10 10m6-6A8 8 0 0 0 10 4'));
+    }
+    cache.append(dial, h('strong', '', 'Read from cache'),
+      h('span', 'mono', last.cached == null ? 'Not reported' : Deck.count(last.cached, 'token')));
+    figures.append(cache);
+    detail.append(title, figures);
+    return detail;
+  }
+
   function windowShare(ratio) {
     return ratio > 0 && ratio < 0.01 ? '<1%' : Deck.pct(ratio);
   }
@@ -1775,17 +1880,20 @@
     return 'Last input: ' + Deck.count(tokens, 'token');
   }
   // The track is the destination's full window; a hairline at the actual position keeps tiny inputs visible.
-  function showWindow(slot, tokens, capacity, color) {
+  function showWindow(slot, tokens, capacity) {
     const ratio = tokens != null && capacity ? tokens / capacity : null;
     const text = capacity ? Deck.fmt(capacity) + ' context tokens' : 'Context unknown';
     const fit = ratio == null ? '' : ratio >= 1 ? ' · May need compaction' : ' · ' + windowShare(ratio) + ' of window';
     slot.append(h('span', 'sub', text + fit));
     if (ratio != null) {
-      const track = Deck.meter(ratio, color);
+      const track = Deck.meter(ratio, 'var(--ink)');
       track.classList.toggle('has-input', ratio > 0);
       track.classList.toggle('is-full', ratio >= 1);
       track.title = inputLabel(tokens) + ' · ' + text;
-      slot.append(track);
+      const ruler = h('span', 'window-ruler');
+      ruler.setAttribute('aria-hidden', 'true');
+      for (const mark of ['0', '25%', '50%', '75%', '100%']) ruler.append(h('span', '', mark));
+      slot.append(track, ruler);
     }
     return text + fit;
   }
@@ -1829,14 +1937,16 @@
       back.type = 'button';
       back.addEventListener('click', showProviders);
       modelHeading(el, p, back);
-      const tokens = cur && ticksOf(cur.id).at(-1)?.tokens;
+      const last = cur && ticksOf(cur.id).at(-1);
+      const tokens = last?.tokens;
+      const single = cur?.model && p.models.length === 1 && !onModel(cur, p, p.models[0]);
       const warning = h('p', 'model-warning', 'Switching may reread this chat and use more of your plan.');
       warning.insertAdjacentHTML('afterbegin', '<svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3L2 21h20L12 3zm0 7v4m0 3v.1"/></svg>');
       el.append(warning);
       if (cur?.model || tokens != null) {
         const from = h('div', 'model-source');
         if (cur?.model) {
-          const name = h('span');
+          const name = h('span', single ? 'route-source' : '');
           name.append(providerDot(providerOf(cur)), 'From ' + modelLabel(cur));
           from.append(name);
         }
@@ -1854,11 +1964,17 @@
           item.lastChild.append(h('span', '', 'Choose'));
           item.lastChild.insertAdjacentHTML('beforeend', '<svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></svg>');
         }
-        const fit = showWindow(item.firstChild, tokens, m[4], p.color);
+        if (single) {
+          const route = modelRoute({ model: modelLabel(cur), provider: providerOf(cur) }, name, p);
+          route.lastChild.querySelector('.move-model').classList.add('nm');
+          item.firstChild.replaceChildren(route);
+        }
+        const fit = showWindow(item.firstChild, tokens, m[4]);
         item.title = m[1] + ' · ' + fit;
         list.append(item);
       }
       el.append(list);
+      $('#comparison').replaceChildren(...(last ? [requestReading(last)] : []));
     });
     showProviders();
   }
@@ -1962,45 +2078,77 @@
     }
     if (changed) paintMoves();
   }
-  function exchangeView({ user, assistant, excerpt }) {
+  function exchangeView(request) {
+    const { user, assistant, excerpt } = request.exchange;
     const box = h('section', 'move-exchange');
-    box.append(h('h2', '', user && assistant ? 'Last exchange' : 'Last message'));
+    const head = h('div', 'cv-index-head');
+    head.append(h('h2', '', user && assistant ? 'Last exchange' : 'Last message'));
+    if (GONE.has(request.id)) {
+      const read = request.openButton = h('button', 'btn quiet press', 'Open conversation');
+      read.type = 'button';
+      read.insertAdjacentHTML('beforeend', ICON.open);
+      read.addEventListener('click', () => openGone(GONE.get(request.id)));
+      head.append(read);
+    }
+    box.append(head);
     if (excerpt) box.append(h('blockquote', '', excerpt));
     for (const [label, text] of [['You', user], ['Reply', assistant]]) {
       if (!text) continue;
       const row = h('div', 'move-quote');
-      row.append(h('span', 'quiet', label), h('blockquote', '', text));
+      const speaker = h('span', 'quiet', label);
+      speaker.prepend(glyph(label === 'You' ? 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21a8 7 0 0 1 16 0' : 'M10 6 4 12l6 6M4 12h10q6 0 6 7'));
+      row.append(speaker, h('blockquote', '', text));
       box.append(row);
     }
+    if (request.last) box.append(requestReading(request.last));
     return box;
   }
   function moveEndpoint(model, provider, target) {
-    const end = h('div', 'move-end');
+    const end = h('span', 'move-end');
     const who = h('span', 'move-provider');
     who.append(providerDot(provider), provider ? SPLICE.label(provider) : 'Direct');
-    end.append(h('span', 'move-direction', target ? 'To' : 'From'), h('span', 'move-model', model), who);
+    const direction = h('span', 'move-direction', target ? 'To' : 'From');
+    const name = h('span', 'move-model', model);
+    // The same model name can be served by both providers. Only the destination is a choice.
+    if (target) end.append(direction, name, who);
+    else {
+      name.prepend(direction, ' ');
+      end.append(name, who);
+    }
     return end;
+  }
+  function modelRoute(from, model, provider) {
+    const route = h('span', 'move-route');
+    if (from) route.append(moveEndpoint(from.model, from.provider, false), glyph('M3 12h18m-7-7 7 7-7 7'));
+    route.append(moveEndpoint(model, provider, true));
+    return route;
   }
   function paintMoves() {
     moveCards.replaceChildren();
     for (const request of pendingMoves.values()) {
       const { id, model, name, detail, waiting, sending } = request;
+      request.openButton = null;
       const card = h('article', 'rl-task move');
       const title = h('h2', 'rl-task-title', name);
       title.prepend(Deck.lamp(sending ? 'working' : waiting ? 'next' : 'needs'));
       const status = waiting ? 'Waiting for this session to become idle. Keep this tab open.' : request.message;
-      card.append(title, h('p', 'rl-task-tldr', sending ? 'Moving the session…' : status));
-      const route = h('div', 'move-route');
-      if (request.from) {
-        route.append(moveEndpoint(request.from.model, request.from.provider, false));
-        route.insertAdjacentHTML('beforeend', '<svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h18m-7-7 7 7-7 7"/></svg>');
-      }
-      route.append(moveEndpoint(model, request.provider, true));
-      card.append(route);
-      if (request.tokens != null) {
+      card.append(title);
+      if (request.disconnected && detail.owner === 'ended' && !sending) {
+        const steps = h('ol', 'move-steps');
+        const point = (path, label, at) => {
+          const step = h('li');
+          step.append(glyph(path), h('span', '', label), h('span', 'mono', Deck.clock(at, true)));
+          return step;
+        };
+        steps.append(point('M8 5v14M16 5v14', 'Wait until idle', request.waitedAt),
+          point('M4 4l16 16M12 5h8v8M5 10v9h10', status, request.disconnected));
+        card.append(steps);
+      } else card.append(h('p', 'rl-task-tldr', sending ? 'Moving the session…' : status));
+      card.append(modelRoute(request.from, model, request.provider));
+      if (request.last?.tokens != null) {
         const context = h('div', 'move-window');
-        context.append(h('span', 'mono', inputLabel(request.tokens)));
-        showWindow(context, request.tokens, request.capacity, request.provider.color);
+        context.append(h('span', 'mono', inputLabel(request.last.tokens)));
+        showWindow(context, request.last.tokens, request.capacity);
         card.append(context);
       }
       if (!sending && !waiting && detail.draft) card.append(h('pre', 'rl-task-tldr move-draft', detail.draft));
@@ -2008,6 +2156,7 @@
       const button = (label, act, emphasis = 'quiet') => {
         const b = h('button', 'btn press ' + emphasis, label);
         b.type = 'button';
+        if (label === 'Resume in new terminal') b.prepend(glyph('M3 5h18v14H3zM7 9l3 3-3 3m6 0h4'));
         b.addEventListener('click', () => { if (pendingMoves.get(id) === request && !request.sending) act(b); });
         actions.append(b);
       };
@@ -2017,7 +2166,7 @@
           button('Copy model command', () => copyText(detail.model_command), 'primary');
         }
         if (detail.when_idle && detail.owner) {
-          button('Wait until idle', () => { request.waiting = true; paintMoves(); }, detail.model_command ? '' : 'primary');
+          button('Wait until idle', () => { request.waiting = true; request.waitedAt = Date.now(); paintMoves(); }, detail.model_command ? '' : 'primary');
         }
         if (detail.stop_turn) button('Stop this turn and move', () => sendMove(request, {
           owner: detail.owner, stop_turn: detail.stop_turn
@@ -2034,10 +2183,9 @@
       card.append(actions);
       const handoff = h('div', 'move-item');
       handoff.append(card);
-      if (reading && detail.owner === 'ended' && request.exchange) handoff.append(exchangeView(request.exchange));
+      if (reading && detail.owner === 'ended' && request.exchange) handoff.append(exchangeView(request));
       moveCards.append(handoff);
     }
-    moveCards.hidden = pendingMoves.size === 0;
     paintHead(counts());
   }
   async function sendMove(request, choices = {}) {
@@ -2073,7 +2221,7 @@
     const request = { id, model: m[0], name: source?.name || previous?.name || id, target: SPLICE.target(m),
       exchange: !source && reading ? previous?.exchange : null,
       from: source ? { model: modelLabel(source) || 'Not through Splice', provider: providerOf(source) } : previous?.from,
-      provider: p, capacity: m[4], tokens: ticksOf(id).at(-1)?.tokens ?? previous?.tokens,
+      provider: p, capacity: m[4], last: ticksOf(id).at(-1) || previous?.last,
       waiting: false, sending: false, detail: {} };
     pendingMoves.set(id, request);
     return sendMove(request, previous?.detail.owner === 'ended' ? { owner: 'ended' } : {});

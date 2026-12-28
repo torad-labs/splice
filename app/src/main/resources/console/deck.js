@@ -73,8 +73,10 @@ window.Deck = (() => {
   /** a count with its noun, singular for one: count(1, 'request') is '1 request', count(3, 'request') '3 requests' */
   const count = (n, one, many = one + 's') => fmt(n) + ' ' + (Math.round(n) === 1 ? one : many);
   /** the time of day in the viewer's own zone, with the zone named as the approved pages write it ('2:01 PM CT') */
-  const clock = (ts = Date.now()) => {
-    const at = new Date(ts), time = at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const clock = (ts = Date.now(), seconds = false) => {
+    const at = new Date(ts), time = at.toLocaleTimeString('en-US', {
+      hour: 'numeric', minute: '2-digit', second: seconds ? '2-digit' : undefined,
+    });
     const zone = o => (new Intl.DateTimeFormat('en-US', { timeZoneName: o }).formatToParts(at).find(p => p.type === 'timeZoneName') || {}).value || '';
     const z = zone('shortGeneric');
     return time + ' ' + (z && !z.includes(' ') ? z : zone('short'));
@@ -171,10 +173,22 @@ window.Deck = (() => {
       menu.removeAttribute('aria-describedby');
     }
     // A list of identical, full bars suggests a limit has been hit. Give a shared window once.
-    if (largest) {
+    const models = items.filter(it => it.color);
+    if (models.length) {
       const key = h('div', 'menu-key');
-      const capacity = common ? fmt(largest) + ' context tokens' + (items.length > 1 ? ' each' : '') : 'Context window';
-      key.append(h('strong', '', count(items.length, 'model')), h('span', '', capacity));
+      const countLabel = count(models.length, 'model');
+      key.append(h('strong', '', recovery ? 'Send with' : countLabel));
+      if (largest) {
+        const capacity = common ? fmt(largest) + ' context tokens' + (models.length > 1 ? ' each' : '') : 'Context window';
+        key.append(h('span', '', capacity));
+        if (common) {
+          const scale = h('span', 'menu-window');
+          scale.setAttribute('aria-hidden', 'true');
+          scale.innerHTML = '<svg viewBox="0 0 80 8" preserveAspectRatio="none"><path vector-effect="non-scaling-stroke" d="M0 8V1H80V8M10 1v4M20 1v6M30 1v4M40 1v7M50 1v4M60 1v6M70 1v4"/></svg>';
+          scale.append(h('span', '', '0'), h('span', '', fmt(largest / 2)), h('span', '', fmt(largest)));
+          key.append(scale);
+        }
+      } else if (recovery) key.append(h('span', '', countLabel));
       list.append(key);
     }
     for (const it of items) {
@@ -182,11 +196,15 @@ window.Deck = (() => {
       const b = h('button', 'press' + (it.danger ? ' danger' : '')); b.type = 'button'; b.setAttribute('role', 'menuitem');
       const ic = h('span'); if (it.checked) ic.innerHTML = ICON.check;
       const label = h('span', 'menu-label', it.label);
-      if (it.color) label.prepend(lamp(null, it.color));
+      if (it.color) {
+        label.prepend(lamp(null, it.color));
+        if (recovery) b.setAttribute('aria-label', ['Send with ' + it.label, it.sub].filter(Boolean).join(' · '));
+        else ic.classList.add('menu-choice');
+      }
       const sub = h('span', 'sub', it.sub || '');
       if (it.capacity && !common) {
         sub.append(h('span', 'menu-capacity', fmt(it.capacity) + ' tokens'));
-        const scale = meter(it.capacity / largest, it.color);
+        const scale = meter(it.capacity / largest, 'var(--ink)');
         scale.setAttribute('aria-hidden', 'true');
         sub.append(scale);
         sub.title = fmt(it.capacity) + ' context tokens, compared with ' + fmt(largest) + ' maximum in this list';
@@ -223,6 +241,7 @@ window.Deck = (() => {
     menu.setAttribute('aria-labelledby', title.id);
     const keep = h('button', 'btn press', 'Keep editing');
     keep.type = 'button'; keep.setAttribute('role', 'menuitem');
+    keep.insertAdjacentHTML('afterbegin', '<svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="m4 16 12-12q2-2 4 0t0 4L8 20l-5 1zM14 6l4 4"/></svg>');
     keep.addEventListener('click', () => { closeMenu(false); edit(); });
     const detail = h('span', '', reason);
     detail.id = 'draftReason';
@@ -294,7 +313,7 @@ window.Deck = (() => {
         if (y + lh > bottom) y = Math.max(navB, bottom - lh);
         el.style.left = (x - f.left) + 'px'; el.style.top = (y - f.top) + 'px';
         if (!quiet) show(el, [m.left + m.width / 2 - x, m.top + m.height / 2 - y]);
-        if (!sameAnchor) off = layer(el, () => this.close(), [anchor]);
+        if (!sameAnchor) off = layer(el, () => this.close(), [anchor, opts?.keep]);
       },
       close() { if (!forEl) return; const a = forEl; forEl = null; off && off(); off = null; hide(el).then(() => a.focus && a.focus({ preventScroll: true })); },
     };

@@ -234,7 +234,7 @@ window.SPLICE = (() => {
             failure.choices = launchable().flatMap(p => p.models.map(model => {
               const { name, provider } = choiceLabel(p, model[0], model[1]);
               return {
-                label: 'Send with ' + name, sub: provider, color: p.color, capacity: model[4],
+                label: name, sub: provider, color: p.color, capacity: model[4],
                 retry: () => manager.say(text, target(model)),
               };
             }));

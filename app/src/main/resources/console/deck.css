@@ -907,6 +907,7 @@ body.no-comp .scroll-edge.bottom { --bottom-edge-solid: var(--nocomp-edge-solid)
   border-bottom: var(--hair) solid var(--hairline);
   color: var(--ink-quiet); font-size: var(--fs-small);
 }
+.menu-window { display: none; }
 .menu-key strong { color: var(--ink); font-size: var(--fs-body); font-weight: var(--w-med); }
 .menu.model-menu button:focus-visible, .menu.for-composer button:focus-visible {
   outline: var(--focus-w) solid var(--focus-ring); outline-offset: calc(-1 * var(--focus-w));
@@ -938,16 +939,38 @@ body.no-comp .scroll-edge.bottom { --bottom-edge-solid: var(--nocomp-edge-solid)
 @media (min-width: 160rem) {
   .menu.model-menu .press:not(.btn) { gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); }
   .menu.model-menu { --meter-w: 8rem; }
-  .menu-key { padding: var(--sp-4); font-size: var(--fs-body); }
-  .menu-key strong { font-size: var(--fs-name); }
-  .menu.model-menu .menu-label { font-size: var(--fs-name); }
+  .menu-key { padding: var(--sp-4); font-size: var(--fs-body); row-gap: var(--sp-4); }
+  .menu-key strong { font-size: var(--fs-figure); }
+  .menu-window {
+    width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+    font: var(--fs-small) / var(--lh) var(--font-data); color: var(--ink-quiet);
+  }
+  .menu-window svg {
+    grid-column: 1 / -1; width: 100%; height: var(--sp-3); margin-bottom: var(--sp-1);
+    fill: none; stroke: currentColor; stroke-width: var(--ico-stroke);
+  }
+  .menu-window > :nth-child(3) { text-align: center; }
+  .menu-window > :last-child { text-align: right; }
+  .menu.model-menu .menu-label { font-size: var(--fs-name); gap: var(--sp-3); }
+  .menu.model-menu :is(.menu-label, .menu-key) { min-width: 0; }
+  .menu.model-menu .lamp, .deck-workspace .rl-pdot { border-radius: var(--focus-w); }
+  .menu-choice {
+    display: grid; place-items: center; width: var(--ico); height: var(--ico);
+    border: var(--focus-w) solid var(--track); border-radius: 50%;
+  }
+  button[aria-current] .menu-choice { background: var(--ink); color: var(--ground); border-color: transparent; }
+  .menu-choice .ico { width: var(--fs-small); height: var(--fs-small); }
+  .menu.model-menu > button:is(:hover, :focus-visible) .menu-choice { border-color: var(--ink-quiet); }
   .menu.model-menu .sub { font-size: var(--fs-small); }
   .menu.model-menu button[role="menuitem"]:not(.btn) { min-height: calc(var(--sp-7) + var(--sp-4)); }
   .menu.model-menu > button { --check-w: var(--fs-name); }
-  .menu.for-composer { padding: var(--sp-4); gap: var(--sp-4); }
-  .menu-reason { gap: var(--sp-4); padding: var(--sp-4); font-size: var(--fs-name); }
+  .menu.for-composer { padding: var(--sp-4); gap: var(--sp-4); border-radius: var(--r-lens); }
+  .menu-reason { gap: var(--sp-5); padding: var(--sp-4); font-size: var(--fs-name); line-height: var(--lh); }
   .menu-reason strong { font-size: var(--fs-figure); gap: var(--sp-3); }
-  .menu-reason strong .ico, .menu-send { width: var(--fs-title); height: var(--fs-title); }
+  .menu-reason strong .ico { width: var(--sp-6); height: var(--sp-6); }
+  .menu-reason #draftReason { text-wrap: pretty; }
+  .menu-send { width: var(--fs-title); }
+  .menu-reason .btn { min-height: var(--sp-6); border-radius: var(--r-btn); gap: var(--sp-2); }
   .menu-actions { padding-left: var(--sp-4); }
   .menu-actions .sub .meter { width: 100%; }
 }

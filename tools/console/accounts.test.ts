@@ -253,6 +253,56 @@ test("a session on the door counts on the login that serves it, listed under its
   }
 }, 30_000);
 
+test("a single available login shows its provider’s real hours, distinguishing idle, unpriced and unread providers", async () => {
+  const morning = new Date("2026-12-28T10:00:00-06:00").getTime();
+  const on = stub({
+    ...served(
+      provider("harbor", "Harbor", null, [["h", "Harbor chat"]]),
+      provider("pier", "Pier", null, [["p", "Pier chat"]]),
+      provider("bay", "Bay", null, [["b", "Bay chat"]]),
+      provider("dock", "Dock", null, [["d", "Dock chat"]]),
+    ),
+    "/api/accounts": { accounts: [{
+      provider: "harbor", heads: [], display_name: "Main login", selector_key: "main", selected: true,
+      credential_present: true, available: true,
+    }] },
+    "/api/economics": { heads: [
+      { key: "harbor", buckets: [{ hour: morning, turns: 1, cost_usd: 0.003 }] },
+      { key: "pier", buckets: [] },
+      { key: "bay", buckets: [{ hour: morning, turns: 2, cost_usd: null }] },
+    ] },
+    "/api/desktop/harnesses": { families: [], switches: [], default_harness: "sail", harnesses: [{ id: "sail", name: "Sail" }] },
+  });
+  const page = await browser.newPage({ viewport: { width: 3840, height: 2050 }, timezoneId: "America/Chicago" });
+  try {
+    await page.clock.setFixedTime(new Date(morning + 24 * 60_000));
+    await page.goto(on.url + "/accounts.html");
+    await expect(page.getByRole("heading", { name: "Requests today on Harbor" })).toBeVisible();
+    await expect(page.locator("#today .big")).toHaveText("1");
+    await expect(page.locator("#today")).toContainText("<$0.01 spent");
+    const hours = page.getByRole("slider", { name: "Read requests by hour" });
+    await hours.focus();
+    await expect(hours).toHaveAttribute("aria-valuetext", "10 AM – now, 1 request");
+    await hours.press("ArrowLeft");
+    await expect(hours).toHaveAttribute("aria-valuetext", "9 AM – 10 AM, 0 requests");
+    const row = (name: string) => page.locator(".prov").filter({ has: page.getByRole("link", { name: "Open " + name + " in Providers" }) });
+    await expect(row("Pier")).toContainText("Logins not reported");
+    await expect(row("Pier")).toContainText("$0.00");
+    await expect(row("Bay")).toContainText("Not priced");
+    await expect(row("Dock")).toContainText("Usage not reported");
+    await expect(row("Dock")).not.toContainText("$0.00");
+    await expect(page.getByText("Sail", { exact: true }).filter({ visible: true })).toHaveCount(1);
+    await lane(page, "Main login").getByRole("button", { name: /Inspect limits/ }).click();
+    await expect(page.locator(".lens:visible")).toContainText("Limits not reported");
+    await page.keyboard.press("Escape");
+    await row("Pier").getByRole("link").click();
+    await expect(page).toHaveURL(on.url + "/providers.html?provider=pier");
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 30_000);
+
 // Nov 21, 2026: the page's words for a day splice read only in part are "Part of today's history could not be read";
 // this test still looked for "Not read", which the page stopped saying before the lane was merged. Dec 24, 2026: today is
 // the daemon's hourly totals (/api/economics, which has kept them per provider since Nov 30). The page counted the rows of

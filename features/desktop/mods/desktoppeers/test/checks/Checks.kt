@@ -121,7 +121,8 @@ object Checks {
             when {
                 path.startsWith("/self/inbox?") -> json(
                     """{"items":[
-                    {"seq":1,"auth":"token","from":{"check":"registered","name":"test"},"id":"a","text":"content"},
+                    {"seq":1,"auth":"token","from":{"check":"registered","name":"Worker #1","claimedName":"node-1"},
+                     "id":"a","text":"content"},
                     {"seq":2,"auth":"none","from":{"name":"test"},"text":"forged"}]}""",
                 )
                 path == "/self/inbox/ack" -> json("""{"read":2}""")
@@ -140,6 +141,8 @@ object Checks {
         }
         val mail = invoke(mode, a.session, store, inbox)
         check(mail is ModeAnswer.Text && "content" in mail.text && "forged" !in mail.text)
+        check("node-1" in mail.text)
+        check("Worker #1" in mail.text)
         val ack = """{"action":"ack","through":2}"""
         val partial = invoke(mode, a.session, store, """{"action":"ack","through":1}""")
         check(partial is ModeAnswer.Text)
@@ -150,21 +153,31 @@ object Checks {
         verifyRegistry(projects, a)
     }
 
-    private fun verifyNames(projects: Projects, a: Fixture) {
-        val route = MailRoute { _, path, body ->
+    private fun nameRoute(unlisted: String): MailRoute {
+        return MailRoute { _, path, body ->
             when (path) {
                 "" -> json(
                     """{"peers":[
                         {"pid":1,"alive":true,"peerId":"alpha","displayName":"Same"},
                         {"pid":2,"alive":true,"peerId":"beta","displayName":"Same"},
-                        {"pid":3,"alive":true,"peerId":"gamma","displayName":"Unique"}
+                        {"pid":3,"alive":true,"peerId":"gamma","displayName":"Unique"},
+                        {"pid":4,"alive":true,"peerId":"wrong","displayName":"$unlisted"}
                     ]}""",
                 )
-                "/self/send" -> checkNotNull(body)
+                "/self/send" -> checkNotNull(body).also {
+                    if (it["to"].toString() == "\"$unlisted\"") check("pid" !in it)
+                }
+                "/self/sent/wait" -> json(
+                    """{"msgId":"wait","status":"queued","reason":"screen locked","receipt":{"status":"held"}}""",
+                )
                 else -> error("Unexpected route")
             }
         }
-        val mode = DesktopPeers(projects, Mailbox(route))
+    }
+
+    private fun verifyNames(projects: Projects, a: Fixture) {
+        val unlisted = "dp-" + "a".repeat(28)
+        val mode = DesktopPeers(projects, Mailbox(nameRoute(unlisted)))
         fun send(to: String) = invoke(
             mode,
             a.session,
@@ -178,6 +191,12 @@ object Checks {
         val choose = send("Same")
         check(choose is ModeAnswer.Error && "alpha, beta" in choose.text && "gamma" !in choose.text)
         check(send("beta") is ModeAnswer.Text)
+        check(unlisted in send(unlisted).text)
+        check(send(unlisted.dropLast(1)) is ModeAnswer.Error)
+        val status = invoke(mode, a.session, Store(), """{"action":"status","id":"wait"}""")
+        check(status is ModeAnswer.Text)
+        check("screen locked" in status.text)
+        check("held" in status.text)
         check("beta@machine" in send("beta@machine").text)
     }
 

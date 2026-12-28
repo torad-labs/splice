@@ -48,6 +48,7 @@ public class HarnessPeerDrivers(
     private val parts: PeerParts,
     private val desktopDiscovery: DesktopProjectChatDiscovery? = null,
 ) {
+    private val projectId = Regex("dp-[0-9a-f]{28}")
     private val targets = PeerTargets(parts.registry)
     private val processes = PeerOwnerProcesses()
     private val native = NativeSocketPeerDriver(parts.outbox)
@@ -58,12 +59,14 @@ public class HarnessPeerDrivers(
     /** Resolves by peer name, session ID, readable seat/display name, or `cc-<pid>` to a Splice socket target. */
     internal suspend fun resolve(query: String): HarnessPeerResolution {
         var snap = parts.routingSnapshot()
-        var peer = PeerSeatTargets.findPeer(snap, query)
-        if (peer == null && registerDesktopChatOnDemand(query)) {
+        // A full Project ID names that exact chat, even if another peer advertises it as a label.
+        if (projectId.matches(query) && query !in snap.peers) {
+            if (!registerDesktopChatOnDemand(query)) {
+                return HarnessPeerResolution(PeerTarget.None("no active Desktop Project chat has that ID"))
+            }
             snap = parts.routingSnapshot()
-            peer = PeerSeatTargets.findPeer(snap, query)
         }
-        if (peer == null) return resolveUnregistered(query)
+        val peer = PeerSeatTargets.findPeer(snap, query) ?: return resolveUnregistered(query)
         val owner = if (peer.name.startsWith("dp-")) null else snap.nativeOwners[peer.name]
         if (owner != null && !processes.live(owner)) {
             return HarnessPeerResolution(PeerTarget.NotRunning("the peer owner has exited"))
@@ -75,7 +78,6 @@ public class HarnessPeerDrivers(
     }
 
     private suspend fun registerDesktopChatOnDemand(query: String): Boolean {
-        if (!query.startsWith("dp-")) return false
         val registered = desktopDiscovery?.registerIfPresent(parts.store, query) == true
         if (registered) parts.helpers?.start(query)
         return registered

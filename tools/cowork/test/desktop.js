@@ -38,8 +38,10 @@ function enter() {
   else screen.submitted = screen.draft;
   save();
 }
+const wake = ARGV[5] === "wake";
+const paragraphs = wake ? screen.draft.split("\n").map(line => node("paragraph", line)) : [];
 const entry = {
-  ...node("entry", "", [], { class: "ProseMirror" }),
+  ...node("entry", "", paragraphs, { class: "ProseMirror" }),
   get_editable_text_iface: () => !screen.editable ? null : {
     insert_text(offset, text, bytes) {
       if (offset !== 0 || bytes !== Buffer.byteLength(text)) throw Error("invalid insertion");
@@ -78,12 +80,13 @@ const choices = ["A", "B"].map(label => ({
     return true;
   },
 }));
-const page = node("document web", "", [entry, send, node("PANEL", "Which? Choose one of 2 options.", choices)]);
+const question = node("PANEL", "Which? Choose one of 2 options.", choices);
+const page = node("document web", "", wake ? [entry, send] : [entry, send, question]);
 const app = { ...node("application", "", [page]), get_process_id: () => Number(ARGV[0]) };
 const flags = new Proxy({}, { get: (_, property) => property });
 const A = {
   init() {}, get_desktop: () => node("desktop", "", [app]), StateType: flags, Role: flags,
-  Text: class { get_text() { return this === entry ? screen.draft : ""; } },
+  Text: class { get_text() { return this === entry ? screen.draft : paragraphs.includes(this) ? this.get_name() : ""; } },
   EventListener: { new: () => ({ register() {}, deregister() {} }) },
 };
 
@@ -103,7 +106,8 @@ const GLib = {
     }
   },
   timeout_add: (_, ms, run) => schedule(ms, run), idle_add: (_, run) => schedule(0, run),
-  source_remove: id => tasks.delete(id), getenv: key => process.env[key], spawn_sync: () => unsafe("seat idle"),
+  source_remove: id => tasks.delete(id), getenv: key => process.env[key], SpawnFlags: {},
+  spawn_sync: () => wake ? [true, Buffer.from("360000"), null, 0] : unsafe("seat idle"),
 };
 const Gio = {
   File: { new_for_path: () => ({ read: () => ({ data: readFileSync(log.path), seek(n) { this.data = this.data.subarray(n); } }) }) },

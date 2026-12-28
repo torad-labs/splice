@@ -11,9 +11,11 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import splice.core.harness.HarnessCatalog
+import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.http.JsonReply
 import splice.sessions.note.PeerTarget
+import splice.sessions.note.PeerWire
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.PeerConfig
 import splice.sessions.peer.store.PeerOutbox
@@ -25,6 +27,7 @@ import splice.sessions.peer.store.SendOutcome
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionSource
 import splice.share.client.RemotePeer
+import splice.upstream.codemode.ProcessWaiter
 
 internal const val PEER_GUIDE = "Optional local FYIs: post_peer_update (to=peerId, task, increasing revision, text) " +
     "or splice peer update TO TASK REV TEXT. Check read_peer_updates or splice peer updates at checkpoints. " +
@@ -41,6 +44,7 @@ internal const val UNAVAILABLE_STATUS: String = "unavailable"
 // why: spec 1.1 and 3.4, the text cap after defusing; a route refuses a longer raw text with 413 before it is built.
 // The same for a send from here and one from another machine.
 private const val SEND_TEXT_MAX_BYTES: Int = 32_768
+private const val HELPER_WAIT_MS = 1_000L
 
 /** Reports final delivery of a Desktop project chat message back to the sender's receipt socket. */
 public fun interface DesktopPeerReceipt {
@@ -56,6 +60,9 @@ public fun interface DesktopProjectDelivery {
         text: String,
         receipt: DesktopPeerReceipt?,
     )
+
+    /** A verified start that outlived the sender's return socket. Never sends or acknowledges mail. */
+    public fun confirmedAt(peer: String, id: String, sender: String): Long? = null
 }
 
 /** Shared view of the peer store and the optional local services. */
@@ -93,15 +100,45 @@ public data class PeerParts(
     ) {
         val submitted = outcome as? SendOutcome.Submitted ?: return
         val peer = target.name?.takeIf { it.startsWith("dp-") } ?: return
-        val targetSocket = target.process.messagingSocketPath
-        val receipt = outbox?.let { box ->
-            targetSocket?.let { socket ->
-                DesktopPeerReceipt { status, detail ->
-                    box.receipt(sender.address, submitted.msgId, status, detail, PeerSender(socket, peer))
-                }
+        val receipt = if (sender.inbox) {
+            desktopReceipt(peer, submitted.msgId, sender.name, sender.address)
+        } else {
+            null
+        }
+        // Match the envelope body the helper journals, including defused nested message tags.
+        desktopDelivery?.deliver(peer, submitted.msgId, sender.name, PeerWire.defuse(text), receipt)
+    }
+
+    /** Resolve both helper sockets when the receipt is due, not when the send was queued. */
+    public fun desktopReceipt(peer: String, id: String, sender: String, address: String): DesktopPeerReceipt? {
+        val box = outbox ?: return null
+        val supervisor = helpers ?: return null
+        return DesktopPeerReceipt { status, detail ->
+            // A frame alone cannot redirect receipts. A native sender may have an unlisted return helper;
+            // rebind it only if the sender's own outbox links this ID to this Project.
+            val local = store.get(sender) != null && store.inboxRouting.runsHelper(sender)
+            val to = if (local && mail?.prior(sender, id)?.name == peer) {
+                receiptHelper(supervisor, sender)?.address
+            } else {
+                address
+            }
+            val source = receiptHelper(supervisor, peer)
+            val sent = if (source != null && to != null) box.receipt(to, id, status, detail, source) else false
+            if (!sent) {
+                log("[desktop-peer] could not return a receipt for ${LogSafe.str(id)}\n")
             }
         }
-        desktopDelivery?.deliver(peer, submitted.msgId, sender.name, text, receipt)
+    }
+
+    private suspend fun receiptHelper(supervisor: PeerHelpers, name: String): PeerSender? {
+        var running = supervisor.running(name)
+        if (running == null) log("[desktop-peer] waiting for the receipt helper of ${LogSafe.str(name)}\n")
+        val waiter = ProcessWaiter()
+        while (running == null && store.get(name) != null) {
+            waiter.wait(HELPER_WAIT_MS)
+            running = supervisor.running(name)
+        }
+        return running?.let { PeerSender(it.socket, name) }
     }
 }
 

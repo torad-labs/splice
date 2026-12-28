@@ -27,8 +27,9 @@ If your tool list predates quiet progress, run `splice peer update TO TASK REV T
 
 Follow this channel hierarchy in order so messages always carry truthful provenance:
 
-1. **Work, questions, blockers, handoffs and anything needing attention go straight to the session.** It arrives in the middle of the session's turn, within seconds (an Antigravity session takes it when its current answer ends):
+1. **Work, questions, blockers, handoffs and anything needing attention go straight to the session.** A busy session can take mail during its turn; Antigravity queues it until its current answer ends:
    - **Claude Code to Claude Code (Claude Desktop's Code sessions included):** `SendMessage` to the session's **name** from `ListAgents`.
+   - **Desktop Project chat:** send once to its full `dp-` ID, even when unlisted. Splice delivers into the running turn or wakes the original chat when Desktop is free. Do not also send a Desktop message or run a manual wake. Check the original send ID with `peer_status`; `reason` explains a hold.
    - **Anything else, or when you want a receipt:** the Splice peer tools below, which take a name, a seat or any id.
    - **MCP (`splice-peers`):** `list_peers`, `post_peer_update`, `read_peer_updates`, `send_peer_message`, `peer_status`
    - **CLI:** `splice peer list`, `splice peer send`, `splice peer inbox`, `splice peer status`
@@ -106,8 +107,8 @@ Native-inbox harnesses (Claude Code and Antigravity) receive replies on their ow
 
 | Status | Meaning |
 | --- | --- |
-| `delivered` | Target peer's UDS socket acknowledged receipt |
-| `queued` / `accepted` | Frame written to the socket, or waiting there. A `held` receipt means the target is answering and takes the message when that answer ends, however long it lasts: do not send it again |
+| `delivered` | Target acknowledged receipt. For a Desktop Project, the command started or entered a turn, not necessarily answered. |
+| `queued` / `accepted` | Frame written to the socket, or waiting there. A `held` receipt means delivery is still pending; read `reason` and do not send it again |
 | `unconfirmed` | Target accepted the frame but could not confirm delivery; inspect before resending |
 | `unavailable` | Lost: refused, dropped, expired, or target offline. `reason` says why |
 

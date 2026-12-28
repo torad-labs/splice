@@ -18,17 +18,13 @@ ln -s "$PWD/tools/cowork/main.ts" ~/.local/bin/splice-cowork
 Or take the files from an installed [Project mod](../../features/desktop/mods/desktoppeers/README.md), which carries
 them: `unzip ~/.splice/mods/desktoppeers.jar 'cowork/*' -d <private folder>`, then `bun <private folder>/cowork/main.ts`.
 
-Use the full Desktop local_ ID, CLI session UUID or registered Project dp- peer ID.
-For agent mail, send through Splice peers first, then notify the chat:
-
-```bash
-splice-cowork wake "$session" --id=mail-42
-```
-
-Use the original peer send ID. Wake verifies the sender against the Project's
-authenticated inbox and submits the message itself, under that session's name.
-The [Project mod](../../features/desktop/mods/desktoppeers/README.md) must
-be serving that chat for it to answer.
+Use the full Desktop local_ ID, CLI session UUID or Project dp- peer ID.
+For agent mail, send **once** through Splice peers. The daemon runs
+`splice-cowork wake <peer> --id=<original-send-id> --managed` if the chat needs
+waking. Do not follow a peer send with a manual wake. The helper verifies the
+Project inbox entry and includes its sender and ID. In managed mode the daemon
+returns the final receipt before advancing the inbox cursor. Check the original
+ID with `splice peer status` for the waiting reason or final result.
 
 ## Phone replies and options
 

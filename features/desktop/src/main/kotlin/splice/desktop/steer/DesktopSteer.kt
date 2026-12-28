@@ -184,17 +184,49 @@ public class DesktopSteer(
         }
     }
 
-    /** Records a terminal delivery receipt (`entered`, `missed`, or `unknown`) reported by the session mod. */
+    /** Match a pre-upgrade handoff against its original payload, never just its ID or the current chat title. */
+    internal fun acceptedPeer(mail: DesktopProjectMail): ProjectSteerHandoff? = synchronized(lock) {
+        val entry = state.accepted[mail.steerId]?.takeIf { it.target == mail.peer } ?: return null
+        val text = mail.formats.firstOrNull { payloadDigest(mail.peer, it.trim()) == entry.digest } ?: return null
+        // Untagged legacy prompts were indistinguishable by content. One UUID can satisfy only one handoff.
+        val earlier = if (text == mail.formatted) {
+            0
+        } else {
+            state.accepted.values.takeWhile { it.id != entry.id }.count {
+                // An UNKNOWN handoff may have produced no plugin command and fallen back to wake.
+                it.digest == entry.digest && it.delivery == SteerDelivery.ENTERED.wire
+            }
+        }
+        val enteredAt = entry.updatedAtMs.takeIf { entry.delivery == SteerDelivery.ENTERED.wire }
+        ProjectSteerHandoff(text, earlier, enteredAt)
+    }
+
+    /** Inbox acknowledgement stops delivery retries, but it is not a receipt for an outstanding handoff. */
+    internal fun followEntry(id: String, listener: SteerReceiptListener) {
+        val entered = synchronized(lock) {
+            val current = state.accepted[id] ?: return
+            if (current.delivery == SteerDelivery.ENTERED.wire) {
+                true
+            } else {
+                receiptCallbacks[id] = listener
+                false
+            }
+        }
+        if (entered) listener(SteerDelivery.ENTERED)
+    }
+
+    /** A later positive receipt settles an uncertain handoff. Nothing can undo a confirmed start. */
     public fun recordReceipt(id: String, delivery: SteerDelivery): Boolean {
         if (id.isBlank() || !isTerminalReceipt(delivery)) return false
         val now = clock()
         var callback: SteerReceiptListener? = null
         val ok = synchronized(lock) {
             val existing = state.accepted[id] ?: return false
-            if (existing.delivery != SteerDelivery.HANDED.wire) return true
+            val lateEntry = delivery == SteerDelivery.ENTERED && existing.delivery == SteerDelivery.UNKNOWN.wire
+            if (existing.delivery != SteerDelivery.HANDED.wire && !lateEntry) return true
             val updated = existing.copy(delivery = delivery.wire, updatedAtMs = now)
             state = pruneAndSaveLocked(state.accepted + (id to updated), now)
-            callback = receiptCallbacks.remove(id)
+            callback = if (delivery == SteerDelivery.UNKNOWN) receiptCallbacks[id] else receiptCallbacks.remove(id)
             true
         }
         callback?.invoke(delivery)
@@ -335,6 +367,7 @@ public class DesktopSteer(
     private fun pruneAndSaveLocked(entries: Map<String, AcceptedSteer>, nowMs: Long): SteerStateFile {
         val cutoff = nowMs - STEER_RETENTION_MS
         val kept = entries.filterValues { it.updatedAtMs >= cutoff }
+        receiptCallbacks.keys.retainAll(kept.keys)
         val next = SteerStateFile(version = STEER_STATE_VERSION, accepted = kept)
         save(next)
         return next

@@ -223,20 +223,28 @@ function perform(app, editor) {
     return true;
   }
   if (action === "ready") return true;
-  if (action === "paste-piece") {
-    if (pieceStep === "menu") {
+  const replacing = !own && action === "wake-resume";
+  if (action === "paste-piece" || replacing) {
+    if (replacing && (!draft || lines(entry).join("\n") !== draft || hasFile(app))) { outcome = EDITED; return true; }
+    if (pieceStep === "menu" || pieceStep === "selected") {
       if (!draft && !isEmpty(entry)) { outcome = EDITED; return true; }
       if (!holds(entry, draft ?? "")) { outcome = EDITED; return true; }
       if (input()) { outcome = INTERRUPTED; return true; }
-      contextMenu(entry, true);
-      pieceStep = "paste";
+      contextMenu(entry, pieceStep === "menu");
+      pieceStep = replacing && pieceStep === "menu" ? "select" : "paste";
       later(60);
       return false;
     }
-    const choices = menuItem(app, "Paste");
+    const choices = menuItem(app, pieceStep === "select" ? "Select" : "Paste");
     if (choices.length !== 1) return false;
     if (input()) { blurEntry(entry); outcome = INTERRUPTED; return true; }
-    caretAtEnd(entry);
+    if (pieceStep === "select") {
+      click(choices[0]);
+      pieceStep = "selected";
+      later(60);
+      return false;
+    }
+    if (!replacing) caretAtEnd(entry);
     click(choices[0]);
     pasted = true;
     later(80);
@@ -507,6 +515,8 @@ function check() {
   if (editor && action === "ready" && (!isEmpty(editor.entry) || (editor.send && enabled(editor.send)))) {
     // A file can't be taken out and put back, and it would go with the words.
     if (hasFile(app)) return hold("This chat has a draft with a file");
+    // Only a stale record for this wake supplies an expected draft. Never accept a suffix or a person's edits.
+    if (!own && draft && lines(editor.entry).join("\n") === draft) { outcome = HERE; return true; }
     return hold("This chat has a draft");
   }
   return editor ? perform(app, editor) : false;
@@ -531,12 +541,12 @@ function later(ms) {
 /** Gives it another while to show: something it did moved the page on. */
 function extend() {
   if (expiry) GLib.source_remove(expiry);
-  const lent = GLib.getenv("WAYLAND_DISPLAY") && ["paste-piece", "clear"].includes(action);
+  const lent = GLib.getenv("WAYLAND_DISPLAY") && ["paste-piece", "wake-resume", "clear"].includes(action);
   expiry = GLib.timeout_add(GLib.PRIORITY_DEFAULT, lent ? 1500 : 8000, () => {
     expiry = 0;
     if (own) outcome = inserted || pressedAny ? PENDING : NOT_SHOWN;
     else if (lent) outcome = INTERRUPTED;
-    else failure = Error(["submit", "paste-piece", "clear"].includes(action) ? "Check the draft in Desktop; it did not match the requested text." :
+    else failure = Error(["submit", "paste-piece", "wake-resume", "clear"].includes(action) ? "Check the draft in Desktop; it did not match the requested text." :
       "No matching reply box. Open Claude (Splice) with --force-renderer-accessibility and try again.");
     loop.quit();
     return GLib.SOURCE_REMOVE;

@@ -17,8 +17,11 @@ import java.util.UUID
 internal class Mailbox(private val route: MailRoute) {
     private val messageId = Regex("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
     private val local = Regex("[A-Za-z0-9_-]{1,128}")
-    private val directoryFields = setOf(PEER_ID, "displayName", "transport")
-    private val receiptFields = setOf("msgId", "status", "outcome", "at", "to")
+    private val projectId = Regex("dp-[0-9a-f]{28}")
+    private val senderId = Regex("[A-Za-z0-9_.@-]+")
+    private val displayName = "displayName"
+    private val directoryFields = setOf(PEER_ID, displayName, "transport")
+    private val receiptFields = setOf("msgId", "status", "outcome", "at", "to", "reason", "receipt")
 
     fun pending(project: Project, store: ModeStore): Boolean =
         messages(project, store, 1).isNotEmpty()
@@ -78,14 +81,16 @@ internal class Mailbox(private val route: MailRoute) {
     private fun failedSend(id: String, reason: String, failure: java.io.IOException) =
         MailFailure("Send ID $id: $reason. Check status before resending.", failure)
 
-    private fun recipient(project: Project, requested: String): JsonObject {
+    private fun recipient(project: Project, requested: String): JsonObject? {
         if (requested.isEmpty()) throw MailFailure("Choose a recipient with list")
         val peers = directory(project)
         val ids = peers.filter { Fields.text(it, PEER_ID) == requested }
-        val exact = ids.ifEmpty { peers.filter { Fields.text(it, "displayName") == requested } }
+        // The daemon discovers an unlisted Project by its full ID. Never substitute a lookalike display name.
+        if (ids.isEmpty() && projectId.matches(requested)) return null
+        val exact = ids.ifEmpty { peers.filter { Fields.text(it, displayName) == requested } }
         val matches = exact
             .ifEmpty { peers.filter { Fields.text(it, PEER_ID).equals(requested, ignoreCase = true) } }
-            .ifEmpty { peers.filter { Fields.text(it, "displayName").equals(requested, ignoreCase = true) } }
+            .ifEmpty { peers.filter { Fields.text(it, displayName).equals(requested, ignoreCase = true) } }
         val choices = matches.ifEmpty { peers }.mapNotNull { Fields.text(it, PEER_ID) }.sorted()
         return matches.singleOrNull() ?: throw MailFailure(
             when {
@@ -106,21 +111,24 @@ internal class Mailbox(private val route: MailRoute) {
         val items = page.getValue("items").jsonArray
             .map { it.jsonObject }
             .filter { (it["seq"]?.jsonPrimitive?.longOrNull ?: 0L) > floor }
-        return JsonArray(
-            items.map { item ->
-                val sender = item.getValue("from").jsonObject
-                val verified = Fields.text(item, "auth") == "token" && Fields.text(sender, "check") == "registered"
-                buildJsonObject {
-                    put("seq", item.getValue("seq"))
-                    put("verified", verified)
-                    if (verified) {
-                        put("from", sender.getValue("name"))
-                        put("text", item.getValue("text"))
-                        put("id", item.getValue("id"))
-                    }
-                }
-            },
-        )
+        return JsonArray(items.map(::message))
+    }
+
+    private fun message(item: JsonObject): JsonObject {
+        val sender = item.getValue("from").jsonObject
+        val verified = Fields.text(item, "auth") == "token" && Fields.text(sender, "check") == "registered"
+        return buildJsonObject {
+            put("seq", item.getValue("seq"))
+            put("verified", verified)
+            if (verified) {
+                val name = Fields.text(sender, "name")
+                val peer = Fields.text(sender, "claimedName")?.takeIf(senderId::matches)
+                put("from", peer ?: name ?: Fields.text(sender, "sessionId"))
+                if (peer != null && peer != name) name?.let { put(displayName, it) }
+                put("text", item.getValue("text"))
+                put("id", item.getValue("id"))
+            }
+        }
     }
 
     private fun read(project: Project, store: ModeStore): JsonObject {

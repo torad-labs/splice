@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Act, over, rowsOf, runningTurn, took } from "./log.js";
@@ -214,7 +214,7 @@ test("wake puts in the message itself under its sender's name, and none from an 
     writeFileSync(journal, JSON.stringify(mail) + "\n");
     expect(() => mailed("dp-test", "42")).toThrow("authenticated");
     writeFileSync(journal, "{corrupt-line\n" + JSON.stringify({ ...mail, auth: "token" }) + "\n");
-    expect(mailed("dp-test", "42")).toBe("Message from the session test-session:\n\nIs #42 merged?\nPlease answer.");
+    expect(mailed("dp-test", "42")).toBe("Message from the session test-session (mail 42):\n\nIs #42 merged?\nPlease answer.");
     writeFileSync(
       journal,
       JSON.stringify({ ...mail, seq: 3, auth: "token" }) + "\n" +
@@ -229,6 +229,56 @@ test("wake puts in the message itself under its sender's name, and none from an 
     else process.env.SPLICE_STATE_DIR = old;
   }
 });
+
+test("managed Project wake recovers the original ID and sender without advancing the cursor", () => {
+  const { root, id } = fixture();
+  const config = join(root, "config");
+  const profile = join(config, "claude-splice", "Claude-3p");
+  const dir = join(profile, "local-agent-mode-sessions", "account", "org");
+  const state = join(profile, "splice-wake");
+  const file = join(dir, id + ".json");
+  const audit = join(dir, "12345678", "audit.jsonl");
+  mkdirSync(join(dir, "12345678"), { recursive: true });
+  mkdirSync(state);
+  writeFileSync(file, JSON.stringify({ sessionId: id, cliSessionId: "cli", spaceId: "space" }));
+  const peer = desktopPeerId(file, "space")!;
+  const inbox = join(root, "peers", peer);
+  mkdirSync(inbox, { recursive: true });
+  const from = { check: "registered", name: "Test worker #5", claimedName: "node-5" };
+  const mail = { seq: 1, id: "worker:" + "x".repeat(121), kind: "message", text: "Same words", auth: "token", from };
+  const again = { ...mail, seq: 2, id: "next" };
+  const journal = join(inbox, "journal.jsonl");
+  const digest = (x: string) => createHash("sha256").update(x).digest("hex");
+  const path = (key: string) => join(state, digest(id + ":" + key));
+  const run = (key: string) => spawnSync(process.execPath,
+    [join(import.meta.dir, "main.ts"), "wake", peer, "--managed", "--id=" + key], {
+      encoding: "utf8", env: { ...process.env, XDG_CONFIG_HOME: config, SPLICE_STATE_DIR: root },
+    });
+  writeFileSync(journal, line({ ...mail, from: { ...from, check: "unregistered" } }));
+  expect(run(mail.id).stderr).toContain("authenticated");
+  writeFileSync(journal, line(mail, again));
+  const legacy = "Message from the session Test worker #5:\n\nSame words";
+  writeFileSync(path(mail.id), JSON.stringify({ hash: digest(legacy), start: 0, status: "submitted", uuid: "one" }));
+  writeFileSync(audit, line({ type: "user", uuid: "one", message: { content: legacy } }, cycle("started", "one")));
+  expect(JSON.parse(run(mail.id).stdout)).toMatchObject({ status: "delivered", uuid: "one", id: mail.id });
+  expect(JSON.parse(readFileSync(path(mail.id), "utf8")).status).toBe("delivered");
+  expect(existsSync(join(inbox, "read.cursor"))).toBe(false);
+
+  const second = "Message from the session node-5 (mail next):\n\nSame words";
+  writeFileSync(path(again.id), JSON.stringify({ hash: digest(second), start: 0 }));
+  utimesSync(path(again.id), 1, 1);
+  // An old pre-Send claim with no proof must get as far as the actual Desktop, not confirm the other ID.
+  expect(run(again.id).stderr).toContain("not active");
+  // Preserve the claim and its audit boundary until the composer is free.
+  expect(JSON.parse(readFileSync(path(again.id), "utf8"))).toEqual({ hash: digest(second), start: 0 });
+  const steer = "peer-" + digest(peer + "\0" + again.id).slice(0, 32);
+  const prompt = "Message from the session node-5:\n\nSame words";
+  writeFileSync(join(root, "desktop-steer.json"), JSON.stringify({ accepted: {
+    [steer]: { target: peer, delivery: "entered", digest: digest(peer + "\0" + prompt) },
+  } }));
+  expect(JSON.parse(run(again.id).stdout)).toMatchObject({ status: "delivered", id: again.id });
+  expect(existsSync(join(inbox, "read.cursor"))).toBe(false);
+}, 20_000);
 
 test("the command itself: --now is for the person's own signed message, and an ID already sent is never sent again", async () => {
   const { root, id } = fixture();
@@ -299,6 +349,62 @@ function linkRig(start: string) {
 }
 const connects = (dir: string) => `exec '${process.execPath}' -e 'require("node:net").connect("${dir}/SingletonSocket"); setTimeout(() => {}, 60000)'`;
 const linux = test.skipIf(process.platform !== "linux");
+
+linux("the wake command resumes only its own unchanged pre-Send draft", () => {
+  const { root, id } = fixture();
+  const profile = join(root, "claude-splice", "Claude-3p");
+  const dir = join(profile, "local-agent-mode-sessions", "account", "org");
+  const file = join(dir, id + ".json");
+  const peer = desktopPeerId(file, "space")!;
+  const inbox = join(root, "peers", peer);
+  const state = join(profile, "splice-wake");
+  const audit = join(dir, "12345678", "audit.jsonl");
+  mkdirSync(join(dir, "12345678"), { recursive: true });
+  mkdirSync(state);
+  mkdirSync(inbox, { recursive: true });
+  writeFileSync(file, JSON.stringify({ sessionId: id, cliSessionId: "cli", spaceId: "space" }));
+  writeFileSync(audit, "");
+  const from = { check: "registered", name: "Title #1", claimedName: "node-1" };
+  const text = "Message from the session node-1 (mail request-5):\n\nA request";
+  writeFileSync(join(inbox, "journal.jsonl"), line({
+    kind: "message", seq: 1, auth: "token", id: "request-5", from, text: "A request",
+  }));
+  const digest = (words: string) => createHash("sha256").update(words).digest("hex");
+  const record = join(state, digest(id + ":request-5"));
+  writeFileSync(record, JSON.stringify({ hash: digest(text), start: 0 }));
+  utimesSync(record, 1, 1);
+
+  // All UI calls run against the private accessibility tree. No real Desktop, session bus or input device.
+  const screen = join(root, "screen.json");
+  const view = (draft: string) => writeFileSync(screen, JSON.stringify({ page: "target", draft }));
+  const fake = join(import.meta.dir, "test", "desktop.js");
+  const env = { HOME: root, XDG_CONFIG_HOME: root, SPLICE_STATE_DIR: root, PATH: root, BUN: process.execPath, FAKE: fake };
+  view(text + " edited");
+  const ready = spawnSync(process.execPath,
+    [fake, "-m", join(import.meta.dir, "composer.js"), "123", id, "ready", "request-5", "1", "wake"],
+    { env, encoding: "utf8", input: JSON.stringify({ at: "app://localhost/cowork/" + id, text, over: text }) });
+  expect(ready.status).toBe(15);
+  expect(JSON.parse(ready.stdout).reason).toContain("draft");
+  expect(JSON.parse(readFileSync(screen, "utf8")).draft).toBe(text + " edited");
+
+  view(text);
+  for (const tool of ["sh", "cat", "flock"]) symlinkSync(Bun.which(tool)!, join(root, tool));
+  writeFileSync(join(root, "gjs"), '#!/bin/sh\nexec "$BUN" "$FAKE" "$@"\n', { mode: 0o700 });
+  symlinkSync("fixture-" + process.pid, join(profile, "SingletonLock"));
+  const preload = join(root, "identity.ts");
+  writeFileSync(preload, `import fs from "node:fs";
+    import { mock } from "bun:test";
+    const real = fs.realpathSync;
+    mock.module("node:fs", () => ({ ...fs, realpathSync: path =>
+      path === "/usr/lib/claude-desktop/claude-desktop" ? real(process.execPath) : real(path) }));`);
+  const sent = spawnSync(process.execPath, ["--preload", preload, join(import.meta.dir, "main.ts"),
+    "wake", peer, "--managed", "--id=request-5"], { env, encoding: "utf8" });
+  expect(sent.stderr).toBe("");
+  expect(JSON.parse(sent.stdout)).toMatchObject({ id: "request-5", status: "delivered", ownerVerified: false });
+  expect(JSON.parse(readFileSync(screen, "utf8")).submitted).toBe(text);
+  expect(rowsOf(readFileSync(audit, "utf8")).map(row => row.type)).toEqual(["user", "command_lifecycle"]);
+  expect(existsSync(join(inbox, "read.cursor"))).toBe(false);
+});
 
 linux("links to a Desktop that doesn't answer end before the 20 s at which they would end it, and only one waits there", async () => {
   const rig = linkRig('. "$(dirname "$0")/connect"');

@@ -135,14 +135,15 @@ internal class DesktopSteerHttpTest {
                     assertEquals(true, pollJson["asUser"]?.jsonPrimitive?.boolean)
                 }
 
-                // Mod reports `entered` receipt; GET /api/desktop/steer/{id} reflects `entered`.
-                val receipt = client.post("/hooks/steer/receipt") {
-                    header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
-                    contentType(ContentType.Application.Json)
-                    setBody("""{"id":"$id1","status":"entered"}""")
+                // A late entered receipt settles an uncertain handoff; a duplicate unknown cannot undo it.
+                for (status in listOf("unknown", "entered", "unknown")) {
+                    val receipt = client.post("/hooks/steer/receipt") {
+                        header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"id":"$id1","status":"$status"}""")
+                    }
+                    assertEquals(HttpStatusCode.OK, receipt.status)
                 }
-                assertEquals(HttpStatusCode.OK, receipt.status)
-
                 val statusResp = client.get("/api/desktop/steer/$id1") {
                     header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
                 }
@@ -343,7 +344,7 @@ internal class DesktopSteerHttpTest {
                         val pollJson = Json.parseToJsonElement(pollResp.bodyAsText()).jsonObject
                         assertEquals(false, pollJson["asUser"]?.jsonPrimitive?.boolean)
                         assertEquals(
-                            "Message from the session eli:\n\nPlease review PR #42",
+                            "Message from the session eli (mail msg-busy):\n\nPlease review PR #42",
                             pollJson["text"]?.jsonPrimitive?.content,
                         )
                         requireNotNull(pollJson["id"]?.jsonPrimitive?.content)

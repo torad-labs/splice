@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.sessions.peer.store.DeliveryStatus
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -112,7 +113,9 @@ public class PeerJournal(
         loadOnce()
         val mark = MessageMarks.of(entry)
         MessageMarks.admission(marks[entry.id], mark) ?: run {
-            val seq = commit(RecordLine { n, now -> JournalRecords.message(n, now, entry) })
+            // Desktop's inbox is a queue; the command start, not this append, delivers the mail.
+            val receipt = if (name.startsWith("dp-")) DeliveryStatus.HELD else DeliveryStatus.DELIVERED
+            val seq = commit(RecordLine { n, now -> JournalRecords.message(n, now, entry, receipt) })
             marks[entry.id] = mark
             wake.trySend(Unit)
             codexWake.trySend(Unit)

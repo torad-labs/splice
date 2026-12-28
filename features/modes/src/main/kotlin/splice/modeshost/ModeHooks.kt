@@ -53,15 +53,20 @@ public class ModeHooks(private val modes: DaemonModes, private val head: String)
 
     private fun inProcess(mode: FoundMode, call: HookCall, store: String): HookAnswer {
         val handler = mode.handler as? ModeHooksAnswer ?: return HookAnswer.Pass
-        val answer = handler.hook(
-            ModeHookCall(
-                modeMoment(call.moment),
-                ModeSessions.from(call.session),
-                call.body,
-                modes.store(store),
-            ),
-        )
-        return answer(answer)
+        val run = ModeFailure.hook {
+            handler.hook(
+                ModeHookCall(
+                    modeMoment(call.moment),
+                    ModeSessions.from(call.session),
+                    call.body,
+                    modes.store(store),
+                ),
+            )
+        }
+        return when (run) {
+            is ModeRun.Done -> answer(run.value)
+            is ModeRun.Threw -> HookAnswer.Failed(run.said)
+        }
     }
 
     private fun hookMoment(moment: ModeHookMoment): HookMoment = HookMoment.entries.first { it.wire == moment.wire }

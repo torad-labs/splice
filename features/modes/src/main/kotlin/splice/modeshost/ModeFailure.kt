@@ -8,6 +8,7 @@
 package splice.modeshost
 
 import splice.core.util.Cancellables
+import splice.core.util.SafeFailureText
 
 /** What a mode's handler came to: its value, or the sentence said of the exception it threw. */
 internal sealed class ModeRun<out T> {
@@ -42,6 +43,16 @@ internal object ModeFailure {
     } catch (unwritten: NotImplementedError) {
         threw(mode, unwritten)
     }
+
+    public fun <T> hook(work: ModeWork<T>): ModeRun<T> = try {
+        Cancellables.runCatchingBestEffort { work.run() }.fold({ ModeRun.Done(it) }, { ModeRun.Threw(located(it)) })
+    } catch (unlinked: LinkageError) {
+        ModeRun.Threw(located(unlinked))
+    } catch (unwritten: NotImplementedError) {
+        ModeRun.Threw(located(unwritten))
+    }
+
+    private fun located(failure: Throwable): String = "${named(failure)}${SafeFailureText.anySite(failure)}"
 
     private fun threw(mode: String, failure: Throwable) = ModeRun.Threw("mode $mode failed: ${named(failure)}")
 

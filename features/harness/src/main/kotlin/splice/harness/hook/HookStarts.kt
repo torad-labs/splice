@@ -42,7 +42,7 @@ internal class HookStarts(private val hooks: HookRuns?, private val records: Thr
                 is HookAnswer.AddContext -> HookState("mode:${spec.mode}", HOOK_CONTEXT, answer.text)
                 is HookAnswer.ChooseModel -> HookState("mode:${spec.mode}", HOOK_MODEL, answer.model)
                 HookAnswer.Pass, is HookAnswer.Refuse, is HookAnswer.Rewrite, is HookAnswer.Replace,
-                is HookAnswer.Continue,
+                is HookAnswer.Continue, is HookAnswer.Failed,
                 -> null
             }
         }

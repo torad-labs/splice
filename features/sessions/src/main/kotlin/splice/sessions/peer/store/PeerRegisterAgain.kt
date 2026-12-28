@@ -20,8 +20,7 @@ internal class PeerRegisterAgain(private val processes: PeerOwnerProcesses = Pee
     fun decide(existing: PeerFile, request: PeerRequest): RegisterAgain {
         val asked = request.owner?.let { PeerFileOwner(it.pid, it.procStart, it.pidDomain) }
         val held = existing.owner
-        val passes = asked != null && ended(held)
-        if (held != asked && !passes) {
+        if (held != asked && !canTransfer(existing, request, asked)) {
             val whose = if (held == null) "it has no owner" else "a running process holds it"
             val why = "a peer named '${request.name}' already exists and $whose"
             return RegisterAgain.Refused(PeerRegistration.Refused(PeerRefusal.TAKEN, why))
@@ -37,6 +36,11 @@ internal class PeerRegisterAgain(private val processes: PeerOwnerProcesses = Pee
         return RegisterAgain.Keep(updated, if (updated == existing) RegisterOutcome.SAME else RegisterOutcome.UPDATED)
     }
 
-    private fun ended(held: PeerFileOwner?): Boolean =
-        held != null && !processes.live(NativeProcess(held.pid, held.procStart, held.pidDomain))
+    private fun canTransfer(existing: PeerFile, request: PeerRequest, asked: PeerFileOwner?): Boolean {
+        val held = existing.owner ?: return false
+        if (asked != null) return !processes.live(NativeProcess(held.pid, held.procStart, held.pidDomain))
+        return DESKTOP_PROJECT_PEER.matches(existing.name) && existing.cwd == request.cwd
+    }
 }
+
+private val DESKTOP_PROJECT_PEER = Regex("^dp-[a-f0-9]{28}$")

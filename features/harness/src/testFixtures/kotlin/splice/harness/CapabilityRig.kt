@@ -112,6 +112,9 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
     /** Each post the worker got, in the order it got them. */
     public val asked: MutableList<Asked> = CopyOnWriteArrayList()
 
+    /** Each log line the harness wrote. */
+    public val logs: MutableList<String> = CopyOnWriteArrayList()
+
     /** How the worker answers a post, by the capability it is for. */
     @Volatile public var reply: (String) -> WorkerReply = { name -> result("$name found src/main.ts:10-42.") }
 
@@ -181,7 +184,10 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
             tools = workers.tools,
             hooks = workers.hooks,
         ).takeIf { capabilities.isNotEmpty() || workers.hooks !== NoModeHooks || workers.tools !== NoAgentTools }
-            ?.let { HeadHarness(daemon = workers.daemon).of(HEAD, it, LogSink { }, ElapsedClock(MonoClock::nowMs)) }
+            ?.let {
+                HeadHarness(daemon = workers.daemon)
+                    .of(HEAD, it, LogSink { logs += it }, ElapsedClock(MonoClock::nowMs))
+            }
         val server = HeadServer(
             provider = dialect(tuning()),
             listenPort = 0,

@@ -648,6 +648,14 @@ async function main() {
   const interruptedBy = () => says(action === "wake" ? "Desktop activity or a prompt interrupted submission" : "Something in Desktop interrupted it, and it goes in again");
 
   const canHoldKeys = Boolean(process.env.WAYLAND_DISPLAY) && keyHoldAvailable();
+  let borrowTimeouts = 0;
+  let holdBackoffPending = false;
+  const noteHoldTimeout = () => {
+    if (!holdBackoffPending) {
+      holdBackoffPending = true;
+      borrowTimeouts++;
+    }
+  };
 
   /**
    * Runs steps that Desktop takes only while its window has the keyboard: its Cut, Paste and Undo do nothing without it.
@@ -682,6 +690,7 @@ async function main() {
       }
       let hold: Extract<KeyHold, { grabbed: true }> | undefined;
       let ac: AbortController | undefined;
+      let holdExpired = false;
       if (canHoldKeys) {
         const grabbed = await startKeyHold();
         if (!grabbed.grabbed) {
@@ -689,7 +698,7 @@ async function main() {
         } else {
           hold = grabbed;
           ac = new AbortController();
-          hold.onExpiring(() => ac!.abort());
+          hold.onExpiring(() => { holdExpired = true; ac!.abort(); });
         }
       }
       try {
@@ -709,7 +718,9 @@ async function main() {
           if (returnedAt > idleSince) idleSince = returnedAt;
         }
       } finally {
-        await hold?.release();
+        const outcome = await hold?.release();
+        if (holdExpired || outcome === "timeout") noteHoldTimeout();
+        else if (hold) borrowTimeouts = 0;
       }
     }
   };
@@ -773,6 +784,13 @@ async function main() {
   let switched = false;
   for (;;) {
     if (ending) throw Error("Ended before Send.");
+    if (holdBackoffPending) {
+      holdBackoffPending = false;
+      const waitMs = [5000, 15000, 60000][Math.min(Math.max(borrowTimeouts - 1, 0), 2)]!;
+      says(`Desktop was slow to take the message; retrying in ${Math.round(waitMs / 1000)} s`);
+      for (let waited = 0; waited < waitMs && !ending; waited += 500) await Bun.sleep(500);
+      if (ending) throw Error("Ended before Send.");
+    }
     // Waits with the window free: an answer to what holds this one up may have to go in first.
     ui("before");
     const release = await lock(join(state, "composer.lock"));

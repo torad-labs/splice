@@ -16,6 +16,7 @@ import splice.core.index.WireBlockIndex
 import splice.core.json.SpliceJson
 import splice.core.model.ModelCatalog
 import splice.core.turn.CacheWrite
+import splice.core.turn.SpliceNotice
 import splice.core.turn.ToolSurfacePolicyResolver
 import splice.core.turn.Usage
 import splice.core.turn.UsageField
@@ -71,7 +72,7 @@ public class AntigravityDoorAdapter(
         val compact = directTurn.isCompaction(offer.request)
         engine.holdResponse {
             surface.serve(directTurn, upstreamModel, stream) { wire ->
-                val sink = DoorWireSink(wire, offer.tools)
+                val sink = DoorWireSink(wire, offer.tools, stream)
                 val outcome = engine.serve(
                     offer.request,
                     upstreamModel,
@@ -139,7 +140,11 @@ public class AntigravityDoorAdapter(
         JsonReply(HttpStatusCode.OK, JsonWire.string(payload)).send(call)
     }
 
-    private class DoorWireSink(private val wire: WireSink, tools: Map<String, DirectTool>) : DoorAgySink {
+    private class DoorWireSink(
+        private val wire: WireSink,
+        tools: Map<String, DirectTool>,
+        private val stream: Boolean,
+    ) : DoorAgySink {
         override val localTools = tools.mapValues { (_, tool) ->
             DoorToolHandler { input ->
                 val answer = tool.answer(input)
@@ -148,6 +153,16 @@ public class AntigravityDoorAdapter(
         }
         private var thinkingBlock: WireBlockIndex? = null
         private var textBlock: WireBlockIndex? = null
+
+        override suspend fun onNotice(text: String) {
+            if (!stream) return
+            closeThinking()
+            closeText()
+            val idx = wire.openThinking()
+            wire.thinkingDelta(idx, text)
+            wire.signatureDelta(idx, SpliceNotice.SIGNATURE)
+            wire.closeBlock(idx)
+        }
 
         override suspend fun onThinking(text: String) {
             closeText()

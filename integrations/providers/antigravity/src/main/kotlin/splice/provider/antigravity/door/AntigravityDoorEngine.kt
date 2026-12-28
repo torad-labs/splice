@@ -35,6 +35,9 @@ public interface DoorAgySink {
 
     public suspend fun onThinking(text: String)
 
+    /** Gateway progress, separate from model output and conversation history. */
+    public suspend fun onNotice(text: String) {}
+
     public suspend fun onText(text: String)
 
     public suspend fun onToolUse(id: String, name: String, inputJson: String)

@@ -23,10 +23,10 @@ function readRecord(file: string) {
   }
 }
 
-// Deterministic `dp-` peer ID matching desktoppeers' `UUID.nameUUIDFromBytes("$file:$spaceId")`.
-function desktopPeerId(file: string, spaceId: unknown): string | undefined {
+// Deterministic `dp-` peer ID matching desktoppeers' RFC 4122 UUIDv3 (`UUID.nameUUIDFromBytes("$file:$spaceId")`).
+export function desktopPeerId(file: string, spaceId: unknown): string | undefined {
   if (typeof spaceId !== "string" || !spaceId) return;
-  const bytes = createHash("md5").update(file + ":" + JSON.stringify(spaceId), "utf8").digest();
+  const bytes = Buffer.from(new Bun.CryptoHasher("md5").update(file + ":" + JSON.stringify(spaceId)).digest());
   bytes[6] = (bytes[6]! & 0x0f) | 0x30;
   bytes[8] = (bytes[8]! & 0x3f) | 0x80;
   return "dp-" + bytes.toString("hex").slice(0, 28);

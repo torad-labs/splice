@@ -523,6 +523,23 @@ test("Stop, Continue on and Back each do their one move", async () => {
   }
 }, 30_000);
 
+test("opening a different session from the keyboard retires the old conversation’s model choice", async () => {
+  const page = await at("#s-talk", 3840);
+  try {
+    await page.locator("#stModel").click();
+    const choices = page.getByRole("dialog", { name: /Continue on/ });
+    await choices.getByText("ChatGPT", { exact: true }).click();
+    await expect(choices).toContainText("Globex 2");
+    // No pointerdown outside the picker: switching conversations must dismiss it on its own.
+    await page.getByRole("button", { name: /map-drawer/ }).press("Enter");
+    await expect(page.locator("#title")).toHaveText("map-drawer");
+    await expect(choices).toBeHidden();
+    await expect(page.locator("#thread")).toContainText("Fix the harbor map.");
+  } finally {
+    await page.close();
+  }
+}, 30_000);
+
 test("gateway-only Continue on uses the exact selector and never replays the current model", async () => {
   const first = provider("one", "First plan", "openai", [["shared", "Current"]]);
   const next = provider("two", "Other plan", "openai", [["shared", "Second"]]);
@@ -555,8 +572,13 @@ test("gateway-only Continue on uses the exact selector and never replays the cur
     await picker.getByText("First plan").click();
     await picker.getByText("Current model · No change").click();
     await expect(picker).toBeHidden();
+    await page.setViewportSize({ width: 3840, height: 2050 });
     await page.locator("#stModel").click();
     await picker.getByText("Other plan").click();
+    await expect(picker).toBeInViewport({ ratio: 1 });
+    // At the desk the last input, destination and transcript stay readable together.
+    const choice = await picker.boundingBox(), thread = await page.locator("#thread").boundingBox();
+    bunExpect(choice!.x + choice!.width).toBeLessThanOrEqual(thread!.x);
     await expect(picker).toContainText("Last input: 24,000 tokens");
     await expect(picker).toContainText("32,000 context tokens · 75% of window");
     await expect(picker).not.toContainText("May need compaction");
@@ -613,8 +635,14 @@ for (const scenario of ["hidden provider", "streaming on another provider", "rem
   }, 30_000);
 }
 
-for (const ended of [false, true]) {
-  test(ended ? "a wait that outlives its session asks before opening a terminal" : "waiting moves only the original idle client without stopping its turn", async () => {
+for (const [scenario, title] of [
+  ["idle", "waiting moves only the original idle client without stopping its turn"],
+  ["ended", "a wait that outlives its session asks before opening a terminal"],
+  ["board", "a wait on the board shows the last message without inventing a speaker"],
+  ["off", "a wait keeps the resume choice but omits the conversation when reading is off"],
+] as const) {
+  test(title, async () => {
+    const ended = scenario !== "idle";
     const path = "/api/sessions/s-talk/continue";
     const target = { head: "door", model: "claude-two--next" };
     const session = row("s-talk", "writer", { head: "door", model: "claude-one--now", route: "door", status: "working" });
@@ -637,12 +665,28 @@ for (const ended of [false, true]) {
       const pending = page.locator(".pending-moves");
       await pending.getByRole("button", { name: "Wait until idle" }).click();
       await expect(pending).toContainText("Waiting for this session");
+      if (scenario === "board") await page.locator("#back").click();
+      else if (ended) await expect(page.locator("#thread")).toContainText("The parser reads the new column now.");
       local.answers["POST " + path] = { ok: true };
-      local.answers["/api/sessions"] = { reading: true, sessions: [{ ...session, status: "idle", availability: ended ? "gone" : "live" }] };
+      const last = { text: "Harbor plan reviewed." };
+      const rows = [{ ...session, status: "idle", availability: ended ? "gone" : "live", last }];
+      local.answers["/api/sessions"] = { reading: scenario !== "off", sessions: rows };
       await page.evaluate(() => window.dispatchEvent(new Event("splice:signed-in")));
       if (ended) {
         await expect(pending).toContainText("no longer running here");
         await expect(page.locator("#title")).toHaveText("1 model change needs you");
+        if (scenario === "board") {
+          await expect(pending.getByRole("blockquote")).toHaveText("Harbor plan reviewed.");
+          await expect(pending.getByText("Reply", { exact: true })).toHaveCount(0);
+        } else if (scenario === "ended") {
+          await expect(pending).toContainText("The parser reads the new column now.");
+          local.answers["/api/sessions"] = { reading: false, sessions: rows };
+          await page.evaluate(() => window.dispatchEvent(new Event("splice:signed-in")));
+          await expect(pending.getByRole("blockquote")).toHaveCount(0);
+        } else {
+          await expect(pending.getByRole("blockquote")).toHaveCount(0);
+          await expect(pending).not.toContainText("Harbor plan reviewed.");
+        }
         bunExpect(moves()).toEqual([target]);
         await pending.getByRole("button", { name: "Resume in new terminal" }).click();
       }

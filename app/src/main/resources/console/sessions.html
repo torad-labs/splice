@@ -12,17 +12,27 @@
 <link rel="stylesheet" href="deck-sessions.css">
 <link rel="stylesheet" href="deck-mods.css">
 </head>
-<body class="no-rail-l">
+<body class="no-rail-l deck-workspace">
+<aside class="cv-side" id="sessionSide" aria-label="Session navigation and choices">
+  <div class="glass cv-index" id="cvIndex" data-lens>
+    <section class="sec" id="cvSessions">
+      <div class="cv-index-head">
+        <h2>Sessions</h2>
+        <span class="mono" id="cvCount"></span>
+      </div>
+    </section>
+  </div>
+</aside>
 <main class="field" id="field">
   <section class="centre" id="centre" aria-label="Sessions">
     <header class="head">
       <div class="head-l">
-        <div class="eyebrow" id="kick">Sessions · Teams</div>
         <h1 id="title">Teams</h1>
+        <div id="kick" class="quiet" hidden></div>
         <p class="sub" id="sub"></p>
       </div>
       <div class="head-r">
-        <div class="qwrap" id="qwrap"><input type="search" id="q" placeholder="Search names, projects, what they are on" aria-label="Search sessions"></div>
+        <div class="qwrap" id="qwrap"><input type="search" id="q" placeholder="Search sessions and projects" aria-label="Search sessions"></div>
         <button class="btn quiet press" id="foldGroups" type="button" aria-pressed="false">Collapse groups</button>
         <button class="btn quiet press" id="expandAll" type="button" aria-pressed="false">Expand all</button>
         <button class="btn quiet press" id="back" type="button" hidden>Back to teams</button>
@@ -60,7 +70,7 @@
       <div class="cv-steer" id="steer">
         <button class="btn quiet press" id="stMsg" type="button">Message</button>
         <button class="btn quiet press" id="stRedir" type="button" aria-expanded="false">Redirect</button>
-        <button class="btn quiet press" id="stModel" type="button">Continue on…</button>
+        <button class="btn quiet press" id="stModel" type="button" aria-haspopup="dialog">Continue on…</button>
         <button class="btn quiet press" id="stAcct" type="button">Switch account…</button>
         <button class="btn quiet press" id="stStop" type="button">Stop</button>
       </div>

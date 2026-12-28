@@ -8,7 +8,7 @@
 // made-up rows.
 import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
-import { launch, servedFamilies, stub, type Stub } from "./deck-stub.ts";
+import { launch, provider, served, servedFamilies, stub, type Stub } from "./deck-stub.ts";
 
 const MIN = 60_000;
 const NOW = Date.now();
@@ -51,8 +51,8 @@ afterAll(async () => {
   s?.stop();
 });
 
-async function open(path: string, width: number): Promise<Page> {
-  const page = await browser.newPage({ viewport: { width, height: Math.round(width * 0.5625) } });
+async function open(path: string, width: number, height = Math.round(width * 0.5625)): Promise<Page> {
+  const page = await browser.newPage({ viewport: { width, height } });
   await page.goto(`${s.url}/${path}`);
   await expect(page.locator("nav.nav")).toBeVisible({ timeout: 15_000 });
   return page;
@@ -153,3 +153,100 @@ test("a 3840 px window sets two teams side by side, six providers in a row, and 
   bunExpect(await seen(1920)).toEqual({ teams: 1, providers: 3, requestsBeside: false, partsBeside: false });
   bunExpect(await seen(3840)).toEqual({ teams: 2, providers: 6, requestsBeside: true, partsBeside: true });
 }, 90_000);
+
+test("a phone keeps Appearance off the team and shows both member names in full", async () => {
+  const page = await open("teams.html", 390, 844);
+  try {
+    const team = page.locator('.band[data-team="t-lighthouse"]');
+    await expect(team).toContainText("lighthouse-mate");
+    const [appearance, first] = await Promise.all([page.getByRole("radiogroup", { name: "Appearance" }).boundingBox(), page.locator(".band").first().boundingBox()]);
+    bunExpect(appearance!.y + appearance!.height).toBeLessThanOrEqual(first!.y);
+    const names = await team.locator(".mb-name").evaluateAll(nodes => nodes.filter(n => n.scrollWidth <= n.clientWidth).map(n => n.textContent));
+    bunExpect(names).toEqual(["lighthouse-lead", "lighthouse-mate"]);
+  } finally {
+    await page.close();
+  }
+}, 30_000);
+
+test("a model list fits beside the team form at the desk, without covering a field or losing keyboard focus", async () => {
+  const page = await open("teams.html", 3840);
+  try {
+    await page.locator("[data-open=new]").first().click();
+    const form = page.locator(".lens:visible");
+    const picker = form.getByRole("button", { name: "Choose a model" });
+    await picker.click();
+    const list = page.getByRole("menu");
+    await expect(list.getByRole("menuitem")).toHaveCount(MAKERS.length);
+    await expect(list.getByRole("menuitem").first()).toBeFocused();
+    await list.getByRole("menuitem").first().hover();
+    await expect(list).toBeInViewport({ ratio: 1 });
+    const [panel, menu] = await Promise.all([form.boundingBox(), list.boundingBox()]);
+    bunExpect(menu!.x >= panel!.x + panel!.width || menu!.x + menu!.width <= panel!.x).toBe(true);
+    await page.keyboard.press("End");
+    await expect(list.getByRole("menuitem").last()).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(picker).toBeFocused();
+    await expect(picker).toHaveText("Choose a model");
+  } finally {
+    await page.close();
+  }
+}, 30_000);
+
+test("the model list labels a shared window once and compares only reported windows", async () => {
+  const page = await browser.newPage({ viewport: { width: 3840, height: 2050 } });
+  const plans = served(provider("harbor", "Harbor", null, [["one", "Swift"], ["two", "Sail"], ["three", "Wind"]]));
+  try {
+    for (const shared of [true, false]) {
+      const providers = plans["/api/gateway"].providers.map(p => ({
+        ...p, models: p.models.map((m, i) => ({ ...m, context_window: shared || i === 0 ? 32000 : i === 1 ? 64000 : null })),
+      }));
+      await page.route("**/api/gateway", route => route.fulfill({ json: { providers } }));
+      await page.goto(s.url + "/teams.html");
+      await page.locator("[data-open=new]").first().click();
+      await page.getByRole("button", { name: "Choose a model" }).click();
+      const menu = page.getByRole("menu");
+      if (shared) {
+        await expect(menu).toContainText("32,000 context tokens each");
+        await expect(menu.getByRole("menuitem").filter({ hasText: "32,000" })).toHaveCount(0);
+      } else {
+        await expect(menu.getByRole("menuitem", { name: /Swift/ })).toContainText("32,000 tokens");
+        await expect(menu.getByRole("menuitem", { name: /Sail/ })).toContainText("64,000 tokens");
+        await expect(menu.getByRole("menuitem", { name: /Wind/ })).toContainText("Context unknown");
+        await expect(menu).not.toContainText("tokens each");
+      }
+      await page.unroute("**/api/gateway");
+    }
+  } finally {
+    await page.close();
+  }
+}, 30_000);
+
+test("a Manager start failure stays above the draft and Keep editing leaves its text intact", async () => {
+  for (const [width, height] of [[3840, 2050], [1440, 900], [390, 844]] as const) {
+    const page = await open("accounts.html", width, height);
+    try {
+      await page.route("**/api/manager/start", rt => rt.fulfill({ status: 409, json: {
+        reason: "refused", error: "The saved model is not available.",
+      } }));
+      const draft = page.locator("#compWrap textarea");
+      await draft.fill("Check the tide tables");
+      await draft.press("Enter");
+      const recovery = page.getByRole("menu", { name: "Message not sent" });
+      await expect(recovery).toContainText("The saved model is not available.");
+      await recovery.getByRole("menuitem", { name: "Keep editing" }).hover();
+      // Hover targets a child. Measure the whole panel once its scale from the send button has settled.
+      await recovery.evaluate(async panel => { await Promise.all(panel.getAnimations().map(a => a.finished)); });
+      await expect(recovery).toBeInViewport({ ratio: 1 });
+      const [comp, menu] = await Promise.all([page.locator("#compWrap .comp").boundingBox(), recovery.boundingBox()]);
+      bunExpect(menu!.y + menu!.height).toBeLessThanOrEqual(comp!.y);
+      bunExpect(Math.abs(menu!.x - comp!.x)).toBeLessThan(1);
+      bunExpect(Math.abs(menu!.width - comp!.width)).toBeLessThan(1);
+      await recovery.getByRole("menuitem", { name: "Keep editing" }).click();
+      await expect(recovery).toBeHidden();
+      await expect(draft).toBeFocused();
+      await expect(draft).toHaveValue("Check the tide tables");
+    } finally {
+      await page.close();
+    }
+  }
+}, 30_000);

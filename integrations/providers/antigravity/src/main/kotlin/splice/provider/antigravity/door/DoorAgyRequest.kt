@@ -49,7 +49,7 @@ internal object DoorAgyRequestParser {
         upstreamModel: String,
         turn: DoorTurnScope = DoorTurnScope(),
     ): DoorAgyAsk {
-        val messages = handoff.active((request["messages"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>())
+        val messages = (handoff.active(request)["messages"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
         val systemPrompt = parseSystemPrompt(request["system"])
         val tools = parseTools(request["tools"] as? JsonArray, turn.localTools)
         val effort = parseEffort(request)

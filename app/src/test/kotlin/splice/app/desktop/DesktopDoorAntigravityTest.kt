@@ -31,8 +31,10 @@ import splice.client.desktop.DesktopAppConfig
 import splice.core.client.AGENT_HEADER
 import splice.core.client.SESSION_HEADER
 import splice.core.config.UserHome
+import splice.core.json.SpliceJson
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
+import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.desktop.DesktopCaller
 import splice.desktop.DesktopDoor
@@ -171,6 +173,37 @@ class DesktopDoorAntigravityTest {
                     assertTrue(termRes.bodyAsText().contains("no model is in the door"))
                 } finally {
                     harness.close()
+                }
+            }
+        }
+
+    @Test
+    fun `Desktop estimates the same active context before and after replaying an archive`() =
+        UserHome.within(tempDir.resolve("switch-count")) {
+            testApplication {
+                buildHarness().use { harness ->
+                    harness.providers.publish()
+                    routing { post("/door/v1/messages/count_tokens") { harness.door.countTokens(call) } }
+                    suspend fun count(archive: String, tail: String): Long {
+                        val result = client.post("/door/v1/messages/count_tokens") {
+                            header(HttpHeaders.Authorization, "Bearer ${harness.desktopKey.get()}")
+                            contentType(ContentType.Application.Json)
+                            setBody(
+                                """{"model":"claude-antigravity--gem-4-neon","messages":[$archive""" +
+                                    """{"role":"user","isCompactSummary":true,"content":"current notes"},""" +
+                                    """{"role":"assistant","content":"checked"},{"role":"user","content":"$tail"}]}""",
+                            )
+                        }
+                        assertEquals(HttpStatusCode.OK, result.status)
+                        val response = JsonScalars.objectOrNull(SpliceJson.ignoreUnknown, result.bodyAsText())
+                        return requireNotNull(JsonScalars.long(response, "input_tokens"))
+                    }
+                    val archive = "archive".repeat(150_000)
+                    val old = """{"role":"user","content":"$archive"},{"role":"assistant","content":"ok"},"""
+                    val short = count("", "new turn")
+                    assertTrue(short > 0)
+                    assertEquals(short, count(old, "new turn"))
+                    assertTrue(count(old, "more".repeat(400)) > short)
                 }
             }
         }

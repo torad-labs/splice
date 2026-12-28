@@ -6,12 +6,14 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.util.JsonScalars
 
-internal class DoorOpeningHandoff {
+public class DoorOpeningHandoff {
     /** A client can resend its archive on a model switch. Only a summary replaces earlier turns.
      * A bare boundary, an assistant quoting the marker and a tool returning a transcript do not. */
-    fun active(messages: List<JsonObject>): List<JsonObject> {
-        val start = messages.indexOfLast(::isSummary)
-        return if (start <= 0) messages else messages.drop(start)
+    public fun active(request: JsonObject): JsonObject {
+        val messages = request["messages"] as? JsonArray ?: return request
+        val start = messages.indexOfLast { it is JsonObject && isSummary(it) }
+        if (start <= 0) return request
+        return JsonObject(request + ("messages" to JsonArray(messages.drop(start))))
     }
 
     private fun isSummary(message: JsonObject): Boolean {
@@ -43,10 +45,10 @@ internal class DoorOpeningHandoff {
         return rest
     }
 
-    fun systemPrefix(system: String?): String? =
+    internal fun systemPrefix(system: String?): String? =
         system?.takeIf { it.isNotBlank() }?.let { "System instructions:\n$it" }
 
-    fun history(earlier: List<String>): String? =
+    internal fun history(earlier: List<String>): String? =
         earlier.takeIf { it.isNotEmpty() }?.joinToString("\n\n", prefix = "Conversation so far:\n\n")
 }
 

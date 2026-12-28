@@ -46,8 +46,10 @@ import splice.http.listen.RESPONSE_WRITE_TIMEOUT_S
 import splice.upstream.codemode.ProcessDispatchers
 import java.util.concurrent.atomic.AtomicBoolean
 
-// Grace/timeout for Netty engine.stop after HeadServer's drain window.
-private const val STOP_GRACE_MS = 500L
+// Grace/timeout for Netty engine.stop after HeadServer's drain window. The drain already waited for the turns, and an
+// event loop that shuts down closes its connections at once: the grace only idles, so it is as short as the control
+// plane's. At 500 ms every head stop, in a restart or a test, spent that half second on nothing.
+private const val STOP_GRACE_MS = 100L
 private const val STOP_TIMEOUT_MS = 2_000L
 
 // why: bound for any call still inside a route handler to unwind while Netty's event loop is alive (#525).

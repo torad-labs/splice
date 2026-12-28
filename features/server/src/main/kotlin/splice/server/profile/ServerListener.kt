@@ -58,7 +58,7 @@ internal class ServerListener(
             // An inherited socket brings its own channel and parent handler (AdoptedBootstrap): the engine serves on
             // the listener the socket manager holds instead of binding the connector above.
             adopted?.let { inherited -> configureBootstrap = { inherited.applyTo(this) } }
-            shutdownGracePeriod = SERVER_STOP_GRACE_MS
+            shutdownGracePeriod = SERVER_ENGINE_GRACE_MS
             channelPipelineConfig = { pipeline -> load.answers.watch(pipeline) }
         }
         server.start(wait = false)
@@ -89,7 +89,7 @@ internal class ServerListener(
             val turns = load.inflight()
             log("[server] stop: $left answer(s) still unwritten after the drain, $turns of them turns; they are cut\n")
         }
-        engine.stop(SERVER_STOP_GRACE_MS, SERVER_STOP_TIMEOUT_MS)
+        engine.stop(SERVER_ENGINE_GRACE_MS, SERVER_STOP_TIMEOUT_MS)
         load.retryReleasedPlaces()
         this.engine = null
     }
@@ -100,6 +100,9 @@ internal class ServerListener(
 // itself (AnswersInFlight): the engine's own grace keeps no connection open, since an event loop that shuts down closes
 // its connections before it runs the writes queued on it.
 private const val SERVER_STOP_GRACE_MS = 1_000L
+
+// why: that engine grace only idles once the answers are written, so it is as short as the control plane's.
+private const val SERVER_ENGINE_GRACE_MS = 100L
 
 // why: the most a daemon stop waits on this listener in all, so a relay stuck on a head cannot hold up a restart.
 private const val SERVER_STOP_TIMEOUT_MS = 5_000L

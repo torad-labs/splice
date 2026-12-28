@@ -1080,9 +1080,12 @@
     const accountsLink = h('a', 'btn press', 'View accounts');
     accountsLink.href = 'accounts.html';
     accountsLink.insertAdjacentHTML('beforeend', ICON.open);
-    fleet.weekLabel = h('span');
-    fleet.accNone.append(unavailable, fleet.weekLabel, accountsLink);
-    sec5.append(h('h2', 'eyebrow', 'Account headroom'), fleet.accBox, fleet.accNone);
+    fleet.weekLabel = h('span', 'rl-week-label');
+    const weekTrack = h('span', 'rl-week-unknown');
+    weekTrack.setAttribute('aria-hidden', 'true');
+    weekTrack.append(glyph('M7 19 13 5m-2 14 6-14'));
+    fleet.accNone.append(unavailable, fleet.weekLabel, accountsLink, weekTrack);
+    sec5.append(h('h2', 'eyebrow', 'Weekly limits'), fleet.accBox, fleet.accNone);
     const sec6 = fleet.changes = h('section', 'sec');
     fleet.sinceCap = h('p', 'inst-cap');
     sec6.append(h('h2', 'eyebrow', 'Since you last looked'), fleet.sinceCap);
@@ -1104,7 +1107,7 @@
     fleet.idle = h('section', 'sec rl-idle');
     const idle = h('p', 'rl-empty', 'No live sessions');
     idle.prepend(glyph('M3 4h18v14H3zM8 21h8M12 18v3M7 9l3 2-3 2m6 0h4'));
-    fleet.idle.append(h('h2', '', 'Fleet'), idle);
+    fleet.idle.append(h('h2', '', 'Sessions'), idle);
     for (const [section, path] of [
       [sec5, 'M3 17a9 9 0 1 1 18 0M12 15l5-6M5 21h14'],
       [sec6, 'M4 5v5h5M4 10a8 8 0 1 1 1 7M12 8v5l3 2'],
@@ -1162,7 +1165,7 @@
     const weekly = accounts.filter(a => a.seven_day_used_percent != null);
     setHidden(fleet.accNone, weekly.length > 0);
     const accountName = accounts.length === 1 && (accounts[0].display_name || accounts[0].label);
-    setTxt(fleet.weekLabel, (accountName ? accountName + ' · ' : '') + 'Weekly usage not reported');
+    setTxt(fleet.weekLabel, (accountName ? accountName + ' · ' : '') + 'Usage not reported');
     for (const a of weekly) {
       const key = (a.heads || []).join('+') + '/' + (a.selector_key || a.label);
       let x = fleet.accRows.get(key);
@@ -2162,6 +2165,7 @@
   function exchangeView(request) {
     const { user, assistant, excerpt } = request.exchange;
     const box = h('section', 'move-exchange');
+    const messages = h('div', 'move-messages');
     const head = h('div', 'cv-index-head');
     head.append(h('h2', '', user && assistant ? 'Last exchange' : 'Last message'));
     if (GONE.has(request.id)) {
@@ -2171,16 +2175,17 @@
       read.addEventListener('click', () => openGone(GONE.get(request.id)));
       head.append(read);
     }
-    box.append(head);
-    if (excerpt) box.append(h('blockquote', '', excerpt));
+    messages.append(head);
+    if (excerpt) messages.append(h('blockquote', '', excerpt));
     for (const [label, text] of [['You', user], ['Reply', assistant]]) {
       if (!text) continue;
       const row = h('div', 'move-quote');
       const speaker = h('span', 'quiet', label);
       speaker.prepend(glyph(label === 'You' ? 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21a8 7 0 0 1 16 0' : 'M10 6 4 12l6 6M4 12h10q6 0 6 7'));
       row.append(speaker, h('blockquote', '', text));
-      box.append(row);
+      messages.append(row);
     }
+    box.append(messages);
     if (request.last) box.append(requestReading(request.last));
     return box;
   }
@@ -2214,8 +2219,12 @@
       const title = h('h2', 'rl-task-title', name);
       title.prepend(Deck.lamp(sending ? 'working' : waiting ? 'next' : 'needs'));
       const status = waiting ? 'Waiting for this session to become idle. Keep this tab open.' : request.message;
-      card.append(title);
-      if (request.disconnected && detail.owner === 'ended' && !sending) {
+      const interrupted = request.disconnected && detail.owner === 'ended' && !sending;
+      const decision = interrupted ? h('div', 'move-decision') : card;
+      const plan = interrupted ? h('div', 'move-plan') : card;
+      if (interrupted) card.append(decision, plan);
+      decision.append(title);
+      if (interrupted) {
         const steps = h('ol', 'move-steps');
         const point = (path, label, value) => {
           const step = h('li');
@@ -2228,19 +2237,18 @@
         const scale = duration < 1000 ? 1000 : duration < 10000 ? 10000 : Math.ceil(duration / MIN) * MIN;
         const age = Deck.meter(duration / scale, 'var(--ink)');
         age.title = 'Waited ' + elapsedLabel(duration) + ' · 0 to ' + elapsedLabel(scale);
-        elapsed.append(h('span', '', 'Waited ' + elapsedLabel(duration)), age, h('span', 'mono', elapsedLabel(scale)));
+        elapsed.append(h('span', '', 'Waited ' + elapsedLabel(duration)), age, h('span', 'mono', '0–' + elapsedLabel(scale)));
         steps.append(start, elapsed, point('M4 4l16 16M12 5h8v8M5 10v9h10', status, Deck.clock(request.disconnected, true)));
-        card.append(steps);
+        decision.append(steps, switchWarning());
+        plan.append(h('h3', 'move-change', 'Pending model change'));
       } else card.append(h('p', 'rl-task-tldr', sending ? 'Moving the session…' : status));
-      if (request.disconnected && detail.owner === 'ended') card.append(h('h3', 'move-change', 'Pending model change'));
-      card.append(modelRoute(request.from, model, request.provider));
+      plan.append(modelRoute(request.from, model, request.provider));
       if (request.last?.tokens != null) {
         const context = h('div', 'move-window');
         context.append(h('span', 'mono', inputLabel(request.last.tokens)));
         showWindow(context, request.last.tokens, request.capacity);
-        card.append(context);
+        plan.append(context);
       }
-      if (request.disconnected && detail.owner === 'ended' && !sending) card.append(switchWarning());
       if (!sending && !waiting && detail.draft) card.append(h('pre', 'rl-task-tldr move-draft', detail.draft));
       const actions = h('div', 'rl-task-acts');
       const button = (label, act, emphasis = 'quiet') => {
@@ -2270,7 +2278,7 @@
         button('Choose another model', b => pickModel(b, (p, m) => setModelOf(id, p, m), S.get(id)), '');
       }
       if (!sending) button('Cancel move', () => { pendingMoves.delete(id); paintMoves(); });
-      card.append(actions);
+      decision.append(actions);
       const handoff = h('div', 'move-item');
       handoff.append(card);
       if (reading && detail.owner === 'ended' && request.exchange) handoff.append(exchangeView(request));

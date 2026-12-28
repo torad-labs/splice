@@ -165,7 +165,7 @@ Mod items and model changes that need a decision. **Nothing needs you** means al
   sessions from history that do, under **Ended · matching <text>**.
 
 **The right rail with nothing open** shows the fleet: **Model calls a minute**, **Working now**, **Fleet state** (share of
-recorded session minutes over the last hour), **Providers** (sessions by provider), **Account headroom** (the week each login that reports one has
+recorded session minutes over the last hour), **Providers** (sessions by provider), **Weekly limits** (the week each login that reports one has
 left, and when it resets), **Since you last looked** (finished, started, asked you, got stuck since you last left the board) and
 **Ended · N**, ended sessions by project; press one to list them. An ended session opens read-only from its kept
 conversation.
@@ -871,7 +871,7 @@ the interval (every 1, 2, 5, 10 or 15 minutes):
 Heads using an API key do not poll, and a login forwarded from Claude Code gets no usage reading. Set
 `CLAUDEX_QUOTA_POLL=off` in the daemon's environment to disable polling, then restart the daemon after pending work
 finishes; usage can still arrive in each turn's rate-limit headers. `splice usage --json` prints providers, logins and
-plan windows as one JSON document. The same readings feed the lanes on Accounts and the **Account headroom** rail on
+plan windows as one JSON document. The same readings feed the lanes on Accounts and the **Weekly limits** rail on
 Sessions. More on the figures is in
 [interpretability-and-observability.md](interpretability-and-observability.md#plan-usage-and-soft-warnings).
 

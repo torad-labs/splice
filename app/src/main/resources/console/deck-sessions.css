@@ -34,7 +34,9 @@
   --cv-frost: inset 0 var(--vol-top-y) var(--vol-blur) var(--vol-spread) var(--vol-top),
     inset 0 calc(-1 * var(--vol-bot-y)) var(--vol-blur) var(--vol-spread) var(--vol-bot);
   --cv-excerpt: 56ch;
-  --cv-scale: color-mix(in srgb, var(--ink) 24%, transparent);
+  --cv-scale: color-mix(in srgb, var(--ink) 30%, transparent);
+  --wait-well: color-mix(in srgb, var(--ground) 36%, var(--raised-glass));
+  --wait-rim: color-mix(in srgb, var(--ink) 48%, transparent);
   --cv-dark-room: rgb(10 11 13);
   --cv-dot: 0.88rem;
   --cv-next-angle: 45deg;
@@ -426,6 +428,9 @@ body.is-conv .comp-wrap .comp {
 .rl-no-limit { flex-wrap: wrap; }
 .rl-no-limit .btn { font-size: var(--fs-small); }
 .cv-glyph { display: inline-grid; place-items: center; flex: none; }
+.move-messages, .move-plan, .move-decision { display: contents; }
+.move-decision :is(.model-warning, .rl-task-acts) { order: 1; }
+.rl-week-unknown { display: none; }
 .move-steps { display: grid; gap: var(--sp-2); margin: 0; padding: 0; list-style: none; font-size: var(--fs-small); }
 .move-steps li { display: flex; align-items: center; gap: var(--sp-2); overflow-wrap: anywhere; }
 .move-steps .mono { flex: none; margin-left: auto; font-size: var(--fs-micro); color: var(--ink-quiet); }
@@ -949,10 +954,15 @@ body.is-conv .comp-wrap .comp {
   body.deck-workspace.is-handoff {
     grid-template-columns: minmax(0, 1fr) var(--wait-fleet);
     grid-template-areas: "heading heading" "decision evidence" "decision teams" "manager manager";
-    grid-template-rows: auto 1fr auto auto;
+    grid-template-rows: auto auto auto auto;
+    align-content: start;
     row-gap: var(--gap);
+    --wait-section: var(--sp-7);
     padding-block: var(--top-clear) var(--edge);
     min-height: var(--viewport-h);
+  }
+  @media (max-height: 120rem) {
+    body.deck-workspace.is-handoff { --wait-section: var(--sp-5); }
   }
   .is-handoff .field, .is-handoff .centre { display: contents; }
   .is-handoff .head { grid-area: heading; align-items: center; padding: 0; min-height: var(--sp-7); }
@@ -961,9 +971,25 @@ body.is-conv .comp-wrap .comp {
   .is-handoff .rail-r {
     padding: var(--sp-6); align-self: stretch; position: relative; top: auto;
     margin: 0; --glass-bg: var(--pt-rest);
+    box-shadow: 0 0 0 var(--hair) var(--raised-rim), var(--cv-frost), var(--face-depth);
   }
   .is-handoff .pending-moves { grid-area: decision; margin: 0; align-self: stretch; align-items: stretch; }
   .is-handoff .pending-moves .move-item { align-items: stretch; }
+  /* A shared first row keeps the action by the interruption. The measured request
+     and the proposed destination start on the same line directly below it. */
+  .is-handoff .move-item:has(.move-decision) { grid-template-rows: auto auto; }
+  .is-handoff .pending-moves .move-item:has(.move-decision) > :is(.move, .move-exchange) {
+    grid-row: 1 / -1; grid-template-rows: subgrid; row-gap: var(--wait-section);
+    align-content: start; align-items: start;
+  }
+  .is-handoff :is(.move-decision, .move-plan, .move-messages) {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--wait-section); min-width: 0;
+  }
+  .is-handoff .move-decision :is(.model-warning, .rl-task-acts) { order: initial; }
+  .is-handoff .move-plan, .is-handoff .move-item:has(.move-decision) .request-reading {
+    padding-top: var(--wait-section); border-top: var(--hair) solid var(--raised-rim);
+  }
+  .is-handoff .move-messages:only-child { grid-row: 1 / -1; }
   .is-handoff .move-item:only-child:has(.move-exchange) { grid-template-columns: var(--wait-decision) minmax(0, 1fr); gap: var(--gap); }
   .is-handoff .pending-moves .move, .is-handoff .move-exchange, .is-handoff .board {
     border: var(--hair) solid var(--raised-rim); border-radius: var(--r-rail);
@@ -971,7 +997,7 @@ body.is-conv .comp-wrap .comp {
     box-shadow: var(--cv-frost), var(--face-depth);
   }
   .is-handoff .pending-moves .move {
-    background: var(--raised-glass); align-content: space-between;
+    background: var(--raised-glass); align-content: start;
     box-shadow: var(--cv-frost), var(--face-edge), 0 var(--glass-shadow-y) var(--glass-shadow-blur) var(--glass-shadow);
   }
   .is-handoff .move .rl-task-title, .is-handoff .move-exchange h2, .is-handoff .rail-body .rl-idle h2 {
@@ -979,18 +1005,22 @@ body.is-conv .comp-wrap .comp {
   }
   .is-handoff .move .rl-task-title .lamp { width: var(--fs-figure); height: var(--fs-figure); }
   .is-handoff .move-change {
-    display: block; font-size: var(--fs-figure); margin: 0; font-weight: var(--w-med);
-    border-top: var(--hair) solid var(--raised-rim); padding-top: var(--sp-6);
+    display: flex; align-items: center; font-size: var(--fs-figure); margin: 0; font-weight: var(--w-med);
+    min-height: var(--sp-6);
   }
   .is-handoff .move .rl-task-acts { gap: var(--sp-3); }
   .is-handoff .move .rl-task-acts .btn:not(.primary) { border: var(--hair) solid var(--raised-rim); }
   .is-handoff .move .btn { min-height: var(--sp-7); padding-inline: var(--sp-4); border-radius: var(--r-bar); font-size: var(--fs-name); }
   .is-handoff .move .model-warning { align-items: center; font-size: var(--fs-name); padding: var(--sp-4); gap: var(--sp-3); }
-  .is-handoff .move-steps { gap: var(--sp-4); position: relative; font-size: var(--fs-name); }
+  .is-handoff .move-steps {
+    gap: var(--sp-5); position: relative; font-size: var(--fs-name);
+    padding: var(--sp-5); background: var(--wait-well); border-radius: var(--r-menu);
+    box-shadow: inset 0 0 0 var(--hair) var(--raised-rim), var(--cv-frost);
+  }
   .is-handoff .move-steps li { gap: var(--sp-3); }
   .is-handoff .move-steps::before {
-    content: ""; position: absolute; left: var(--sp-5); top: var(--sp-7);
-    bottom: var(--sp-7); border-left: var(--focus-w) dashed var(--cv-standby);
+    content: ""; position: absolute; left: calc(var(--sp-5) + var(--sp-5)); top: calc(var(--sp-7) + var(--sp-5));
+    bottom: calc(var(--sp-7) + var(--sp-5)); border-left: var(--focus-w) dashed var(--cv-standby);
   }
   .is-handoff .move-steps .cv-glyph {
     width: var(--sp-7); height: var(--sp-7); background: var(--fill); border-radius: 50%;
@@ -1006,22 +1036,32 @@ body.is-conv .comp-wrap .comp {
     gap: var(--sp-3); padding: var(--sp-5); border: var(--hair) solid var(--raised-rim);
     border-radius: var(--r-menu); align-content: start;
   }
-  .is-handoff .move-end:first-child:not(:only-child) { border-style: dashed; }
+  .is-handoff .move-end:first-child:not(:only-child) { border: var(--focus-w) dashed var(--wait-rim); }
   .is-handoff .move-end:last-child { background: var(--fill); }
   .is-handoff .move-end .move-direction { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-body); }
   .is-handoff .move-direction .cv-glyph { display: grid; }
   .is-handoff .move-model { font-size: var(--fs-figure); }
   .is-handoff .move-provider { font-size: var(--fs-name); }
   .move-end .rl-pdot { width: var(--dot-s); height: var(--dot-s); }
-  .is-handoff .move-window { row-gap: var(--sp-3); font-size: var(--fs-body); align-items: center; }
+  .is-handoff .move-window { gap: var(--sp-3) var(--sp-5); font-size: var(--fs-body); align-items: center; }
+  .is-handoff .move-window:has(.window-share) { justify-content: start; }
   .is-handoff .move-window > .mono { font: var(--w-med) var(--fs-name) / var(--lh) var(--font-text); }
-  .is-handoff .move-window .window-share { flex-direction: row-reverse; text-align: right; }
-  .is-handoff .move-exchange { align-content: space-between; }
-  .is-handoff .move-exchange .request-figures { padding-block: var(--sp-5) var(--sp-6); gap: var(--sp-4) var(--sp-5); }
-  .is-handoff .move-exchange .request-duration { padding-top: var(--sp-5); }
+  .is-handoff .move-window .window-share { padding-left: var(--sp-5); border-left: var(--hair) solid var(--raised-rim); }
+  .is-handoff .move-exchange { align-content: start; }
+  .is-handoff .move-exchange .request-marks > span:not(.used) { visibility: hidden; }
+  .is-handoff .move-exchange .request-duration > span:first-child::before {
+    content: ""; display: inline-block; align-self: center; width: var(--sp-5); height: var(--cv-stripe);
+    background: var(--ink); border-radius: var(--r-inner);
+  }
+  .is-handoff .move-exchange .request-figures { padding-block: var(--wait-section); gap: var(--sp-5); }
+  .is-handoff .move-exchange .request-duration { padding-top: var(--sp-5); gap: var(--sp-4); }
   .is-handoff .move-exchange .cv-index-head { align-self: start; }
   .is-handoff .move-exchange .request-reading { padding-top: var(--sp-5); }
   .is-handoff .move-quote { gap: var(--sp-3); }
+  .is-handoff .move-messages { align-self: stretch; align-content: start; }
+  .is-handoff .move-messages .move-quote:last-child {
+    border-top: var(--hair) solid var(--hairline); padding-top: var(--wait-section);
+  }
   .is-handoff .move-quote .quiet { font-size: var(--fs-name); gap: var(--sp-2); color: var(--ink-quiet); }
   .is-handoff .move-exchange blockquote { max-width: min(100%, var(--cv-excerpt)); font-size: var(--fs-figure); }
   .is-handoff .move-quote:has(+ .move-quote) blockquote { padding: var(--sp-4) var(--sp-5); }
@@ -1034,23 +1074,23 @@ body.is-conv .comp-wrap .comp {
   .is-handoff .team.new { grid-area: 1 / var(--cv-pair); }
   .is-handoff .board .team:not(.new) { grid-column: 1 / -1; border-top: var(--hair) solid var(--hairline); padding-top: var(--sp-5); }
   .is-handoff .team .team-name { font-size: var(--fs-name); }
-  .is-handoff .board .team.is-empty:not(.loose) .team-id::after { content: "No connected sessions"; color: var(--ink-quiet); font-size: var(--fs-body); }
+  .is-handoff .board .team.is-empty:not(.loose) .team-id::after { content: "Connected sessions"; color: var(--ink-quiet); font-size: var(--fs-body); }
   .is-handoff .board .team-top { gap: var(--sp-4); }
   .is-handoff .team.new .newteam { padding-inline: var(--sp-4); gap: var(--sp-2); }
   .is-handoff .team.is-empty .team-hd { padding: 0; min-height: var(--sp-7); border-bottom: 0; }
   .is-handoff .team-lamp { width: var(--sp-7); height: var(--sp-7); }
   .is-handoff .team-zero { font-size: var(--fs-name); }
   .is-handoff .newteam { margin: 0; }
-  .is-handoff .rail-body { flex: 1; align-content: space-between; gap: var(--sp-5); }
+  .is-handoff .rail-body { flex: 1; align-content: start; gap: var(--wait-section); }
   .is-handoff .rail-body .sec { gap: var(--sp-5); }
-  .is-handoff .rail-body .sec + .sec { padding-top: var(--sp-6); }
+  .is-handoff .rail-body .sec + .sec { padding-top: var(--wait-section); }
   .is-handoff .rail-body .sec h2 { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-figure); }
   .is-handoff .rail-body h2 .cv-glyph { display: inline-grid; width: var(--sp-5); }
   .is-handoff .rail-body h2 .ico { width: var(--fs-figure); height: var(--fs-figure); }
   .is-handoff .rail-body .rl-empty { font-size: var(--fs-name); gap: var(--sp-4); overflow-wrap: anywhere; }
   .is-handoff .rail-body .rl-empty::before, .is-handoff .rl-prov-list:empty, .is-handoff .rail-body .sec.is-repeated { display: none; }
   .is-handoff .rl-idle .rl-empty, .is-handoff .rl-no-limit {
-    padding: var(--sp-5); border-radius: var(--r-menu); border: var(--hair) dashed var(--cv-standby);
+    padding: var(--sp-5); border-radius: var(--r-menu); border: var(--hair) dashed var(--wait-rim);
   }
   .is-handoff .rl-idle .rl-empty .cv-glyph, .is-handoff .rl-single .cv-glyph, .is-handoff .rl-unread-track {
     display: grid; flex: none; place-items: center; width: var(--sp-7); height: var(--sp-7); border-radius: var(--r-menu);
@@ -1058,6 +1098,10 @@ body.is-conv .comp-wrap .comp {
   }
   .is-handoff .rl-idle .cv-glyph .ico, .is-handoff .rl-unread-track .ico { width: var(--fs-title); height: var(--fs-title); }
   .is-handoff .rl-no-limit .btn { margin-left: auto; font-size: var(--fs-body); }
+  .is-handoff .rl-week-unknown { display: flex; align-items: center; gap: var(--sp-2); flex-basis: 100%; }
+  .is-handoff .rl-week-unknown::before, .is-handoff .rl-week-unknown::after {
+    content: ""; flex: 1; height: var(--cv-stripe); border: var(--focus-w) dashed var(--wait-rim); border-radius: var(--r-inner);
+  }
   .is-handoff .rail-body .rl-event { font-size: var(--fs-body); gap: var(--sp-4); grid-template-columns: auto minmax(0, 1fr) auto; }
   .is-handoff .rail-body .rl-ended .rl-single { padding: var(--sp-5); font-size: var(--fs-name); border-radius: var(--r-menu); }
   .is-handoff .rail-body .rl-ended .rl-single > span:first-child { gap: var(--sp-3); }
@@ -1081,7 +1125,7 @@ body.is-conv .comp-wrap .comp {
   }
   .is-handoff .comp-context { grid-column: var(--cv-pair); display: grid; gap: var(--sp-2); }
   .is-handoff .comp-context .where { font-size: var(--fs-name); color: var(--ink); }
-  .is-handoff .comp-context .keys { font-size: var(--fs-small); }
+  .is-handoff .comp-context .keys { font-size: var(--fs-body); }
   .centre > :is(.head, #modBoard, .config-off, .lock-glass) { grid-column: 1 / -1; }
   .board { padding-top: 0; }
   .team-hd { gap: var(--sp-3); }

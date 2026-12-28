@@ -11,8 +11,8 @@ base="$HOME/.local/share/splice-agy-observer"
 state="$HOME/.local/state/splice-agy-observer"
 units="$HOME/.config/systemd/user"
 mkdir -p "$base" "$state" "$units"
-ln -sfn "$(command -v bun)" "$base/bun"
-install -m 600 ../agy-{cache,generation,measures,overview}.ts "$base/"
+./install-commands.sh
+install -m 600 ../agy-{cache,measures,overview}.ts "$base/"
 services=(splice-agy-observer.service)
 if [[ ${1:-} == --prometheus ]]; then
   promtool check config prometheus.yml

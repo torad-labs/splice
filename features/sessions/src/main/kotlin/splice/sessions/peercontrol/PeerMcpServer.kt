@@ -30,7 +30,14 @@ internal class PeerMcpServer(
         when (tool) {
             "list_peers" -> result(list(), false)
             "send_peer_message" -> result(sends.sendAnswer(principal, arguments))
+            "post_peer_update" -> result(self.progress.post(principal, arguments))
+            "read_peer_updates" -> result(self.progress.read(principal, JsonScalars.str(arguments, "task")))
             "peer_status" -> result(self.status(principal, JsonScalars.str(arguments, "msgId").orEmpty()))
+            else -> sessionCall(tool, arguments)
+        }
+
+    private suspend fun sessionCall(tool: String, arguments: JsonObject): JsonObject =
+        when (tool) {
             "read_peer_session" -> result(sessions.read(principal, arguments))
             "stop_peer_session" -> result(sessions.stop(principal, arguments))
             "resume_peer_session" -> result(sessions.resume(principal, arguments))

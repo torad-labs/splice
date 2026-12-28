@@ -1,0 +1,3 @@
+#!/bin/sh
+base="$HOME/.local/share/splice-agy-observer"
+exec "$base/bun" "$base/splice-status.ts" "$@"

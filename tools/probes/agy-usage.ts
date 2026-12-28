@@ -1,44 +1,34 @@
-// Local report only. Workspace names never enter HTTP responses or Prometheus labels.
+// Only this local command joins names to measured receipts. Never add gateway and planner counts.
 import { Database } from "bun:sqlite";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { fingerprint, type Generation } from "./agy-generation";
+import { join } from "node:path";
+import { conversations, initiators, type Observation } from "./agy-initiators";
 
-const hours = Number(process.argv[2] ?? "5");
-if (!(hours > 0 && Number.isFinite(hours))) throw new Error("Usage: bun tools/probes/agy-usage.ts [positive hours]");
+const args = process.argv.slice(2);
+const hours = Number(args.find(arg => !["--table", "--json"].includes(arg)) ?? "5");
+if (!(hours > 0 && Number.isFinite(hours))) throw new Error("Usage: agy-usage [positive hours] [--table|--json]");
 const home = homedir();
-const meta = new Database(join(home, ".gemini/antigravity-cli/conversation_summaries.db"), { readonly: true });
-const workspaces = new Map<string, string>();
-type Workspace = { conversation_id: string; workspace_uris: string };
-for (const item of meta.query<Workspace, []>("SELECT conversation_id,workspace_uris FROM conversation_summaries").all()) {
-  const uri = item.workspace_uris && JSON.parse(item.workspace_uris)?.[0];
-  if (typeof uri !== "string") continue;
-  const path = uri.startsWith("file:") ? fileURLToPath(uri) : uri;
-  const screens = path.includes("/torad-screens/") || basename(path).startsWith("torad-review-");
-  const workspace = screens ? "torad-screens" : basename(path);
-  workspaces.set(fingerprint(item.conversation_id), workspace.startsWith("splice-agy") ? "splice-agy" : workspace);
-}
-meta.close();
+const root = join(home, ".gemini/antigravity-cli");
+const chats = conversations(root);
 const db = new Database(join(home, ".local/state/splice-agy-observer/measures.sqlite"), { readonly: true });
-const totals = new Map<string, ReturnType<typeof group>>();
-function group(workspace: string, origin: string) {
-  return { workspace, origin, calls: 0, fresh: 0, cached: 0, missingReads: 0, output: 0, missingOutput: 0, zeroDrops: 0, partialDrops: 0 };
+const now = Date.now() / 1000;
+const since = now - hours * 3600;
+const records = db.query<{ summary: string }, [number, number]>(
+  "SELECT summary FROM observations WHERE json_extract(summary, '$.at') BETWEEN ? AND ? ORDER BY id",
+).all(since, now);
+db.close();
+const unique = new Map<string, Observation>();
+for (const { summary } of records) {
+  const row = JSON.parse(summary) as Observation;
+  unique.set(JSON.stringify([row.chat, row.step, row.at, row.model, row.fresh]), row);
 }
-const since = Date.now() / 1000 - hours * 3600;
-const rows = db.query<{ summary: string }, [number]>(
-  "SELECT summary FROM observations WHERE json_extract(summary, '$.at') >= ? ORDER BY id",
-);
-const seen = new Set<string>();
-for (const { summary } of rows.all(since)) {
-  const row = JSON.parse(summary) as Generation & { chat: string; drop?: string };
-  const key = JSON.stringify([row.chat, row.step, row.at, row.model, row.fresh]);
-  if (seen.has(key)) continue;
-  seen.add(key);
-  const workspace = workspaces.get(row.chat) || "unknown";
-  const origin = row.origin ?? "unknown";
-  const id = JSON.stringify([workspace, origin]);
-  const bucket = totals.get(id) ?? group(workspace, origin);
+const rows = [...unique.values()];
+const senders = await initiators(root, chats, rows);
+
+function counters() {
+  return { calls: 0, fresh: 0, cached: 0, missingReads: 0, output: 0, missingOutput: 0, zeroDrops: 0, partialDrops: 0 };
+}
+function add(bucket: ReturnType<typeof counters>, row: Observation) {
   bucket.calls++;
   bucket.fresh += row.fresh;
   if (row.cached === undefined) bucket.missingReads++;
@@ -47,7 +37,38 @@ for (const { summary } of rows.all(since)) {
   else bucket.output += row.output;
   if (row.drop === "zero") bucket.zeroDrops++;
   if (row.drop === "partial") bucket.partialDrops++;
-  totals.set(id, bucket);
 }
-db.close();
-console.log(JSON.stringify({ hours, retainedCalls: seen.size, groups: [...totals.values()].sort((a, b) => b.fresh - a.fresh) }, null, 2));
+const total = counters();
+const groups = new Map<string, ReturnType<typeof counters> & { workspace: string; origin: string }>();
+const sources = new Map<string, ReturnType<typeof counters> & { name: string; kind: string; session: string }>();
+for (const row of rows) {
+  const workspace = chats.get(row.chat)?.workspace || "unknown";
+  const origin = row.origin ?? "unknown";
+  const groupId = JSON.stringify([workspace, origin]);
+  const group = groups.get(groupId) ?? { workspace, origin, ...counters() };
+  const sender = senders.get(row) ?? { kind: origin, name: "unattributed", session: "unknown" };
+  const sourceId = JSON.stringify([sender.kind, sender.session, sender.session === "unknown" ? sender.name : null,
+    sender.kind === "rig" ? sender.name : null]);
+  const name = ["explicit", "sdk"].includes(sender.kind) && sender.session !== "unknown" ? workspace : sender.name;
+  const source = sources.get(sourceId) ?? { ...sender, name, ...counters() };
+  add(total, row);
+  add(group, row);
+  add(source, row);
+  groups.set(groupId, group);
+  sources.set(sourceId, source);
+}
+const byFresh = (a: { fresh: number }, b: { fresh: number }) => b.fresh - a.fresh;
+const byInitiator = [...sources.values()].sort(byFresh).map(source => ({
+  ...source, session: source.session.slice(0, 12),
+  freshPercent: total.fresh ? Math.round(1000 * source.fresh / total.fresh) / 10 : 0,
+}));
+if (args.includes("--table") && !args.includes("--json")) {
+  console.log(`Last ${hours}h · ${total.calls} observed calls · ${total.fresh.toLocaleString("en-US")} fresh tokens`);
+  console.log("Shares use observed fresh input across local accounts. Gemini quota charges are unavailable.");
+  console.table(byInitiator.map(({ name, kind, session, calls, fresh, freshPercent, cached, output }) =>
+    ({ name, kind, session, calls, fresh, "fresh %": freshPercent, cached, output })));
+  console.log(`Missing measurements: ${total.missingReads} cache, ${total.missingOutput} output.`);
+} else {
+  console.log(JSON.stringify({ hours, retainedCalls: rows.length, total, byInitiator,
+    groups: [...groups.values()].sort(byFresh) }, null, 2));
+}

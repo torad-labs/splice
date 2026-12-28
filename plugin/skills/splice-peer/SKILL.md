@@ -12,6 +12,15 @@ For general gateway operations, config, or daemon troubleshooting, use the `spli
 
 ---
 
+## Choosing whether to wake another session
+
+- Send user input, steering and cancellations through the existing human controls immediately. Send assignments, questions, blockers, decisions, requests for action and required completions immediately with the normal peer tools. Keep requested Rig and CI wake subscriptions. If in doubt, send.
+- For status checks, use `list_peers` or `read_peer_session` with `statusOnly: true`. With the local tools installed, use `splice-status rig WORK_ID` or `splice-status ci OWNER/REPO RUN_ID`. These read records without asking another agent.
+- For progress that needs no response, use `post_peer_update` with a local peer ID in `to`, a stable `task`, an increasing decimal `revision` and short `text`. Read grouped progress with `read_peer_updates` when checking on work. A quiet receipt only records state. Always send the actual handoff separately when a worker needs to continue.
+- In automation, `splice-status rig WORK_ID --follow --post PEER` records progress and completion in the peer's journal. CI supports the same options. No wake-up happens on failure either, so keep active subscriptions for fixes. For an immediate request, including across machines or with older versions, use `splice peer send`.
+
+---
+
 ## 1. Strict Channel Order
 
 Follow this channel hierarchy in order so messages always carry truthful provenance:

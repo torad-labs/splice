@@ -166,6 +166,8 @@ class PeerNativeInboxRouteTest {
             setOf(
                 "list_peers",
                 "send_peer_message",
+                "post_peer_update",
+                "read_peer_updates",
                 "peer_status",
                 "read_peer_session",
                 "stop_peer_session",
@@ -179,6 +181,10 @@ class PeerNativeInboxRouteTest {
         val forbidden = """{"to":"${fixture.codexName}","text":"no"}"""
         val refused = tool(client, sender, "send_peer_message", forbidden)
         assertEquals("the target is outside this peer's sendTo", JsonScalars.str(refused, "error"))
+        val update = """{"to":"command-peer","task":"tests","revision":"1","text":"still running"}"""
+        val quiet = tool(client, sender, "post_peer_update", update)
+        assertEquals("recorded", JsonScalars.str(quiet, "status"))
+        assertFalse(Files.exists(output), "progress must never invoke the recipient command")
         val sent = tool(
             client,
             sender,

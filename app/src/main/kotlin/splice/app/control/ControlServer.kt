@@ -336,6 +336,8 @@ internal class ControlServer(
      *  through the engine's suspend resolvedConnectors(). */
     public suspend fun start() {
         guard.mintKey() // mint eagerly BEFORE the port opens — a dashboard load must not race it
+        // Queue unread Desktop project chat messages before accepting new sends so new arrivals never skip ahead.
+        desktopPeerDelivery?.startRecovery()
         val engine = engineShell.open()
         refuseWhenStopped()
         engine.start(wait = false)
@@ -348,7 +350,6 @@ internal class ControlServer(
         synchronized(this) {
             if (stopRequested) throw CancellationException("the control server was stopped before its resources ran")
             resources.forEach { it.start() }
-            desktopPeerDelivery?.startRecovery()
         }
     }
 

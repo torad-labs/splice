@@ -25,6 +25,7 @@ import splice.provider.antigravity.MCP_WIRE_PREFIX
 import splice.provider.antigravity.McpBridgeWire
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
+import java.nio.file.Path
 import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
@@ -89,8 +90,13 @@ internal class DoorToolBridge(
     private val tokenHex: String = ByteArray(DOOR_BRIDGE_TOKEN_BYTES)
         .also { SecureRandom().nextBytes(it) }
         .joinToString("") { "%02x".format(it) }
-    private val wire = McpBridgeWire("Bearer $tokenHex".toByteArray(StandardCharsets.UTF_8), setOf(CHAT_MCP_SERVER))
+    private val wire = McpBridgeWire(
+        "Bearer $tokenHex".toByteArray(StandardCharsets.UTF_8),
+        setOf(CHAT_MCP_SERVER, DOOR_HOOK_SERVER),
+    )
     private val toolsRef = AtomicReference<List<AnthropicToolDef>>(emptyList())
+    private val systemSteps = AtomicReference<String?>(null)
+    private val systemHook = DoorSystemHook()
     private val registry = PromptRegistry()
     private val executor = Executors.newCachedThreadPool { task ->
         Executors.defaultThreadFactory().newThread(task).apply {
@@ -108,6 +114,14 @@ internal class DoorToolBridge(
 
     fun setTools(tools: List<AnthropicToolDef>) {
         toolsRef.set(tools)
+    }
+
+    fun installHook(folder: Path) {
+        systemHook.install(folder, port, tokenHex)
+    }
+
+    fun armSystemInstructions(system: String?) {
+        systemSteps.set(system?.takeIf { it.isNotBlank() }?.let(systemHook::payload))
     }
 
     /** Exact tool names currently registered on this virtual loopback bridge for the active session. */
@@ -161,8 +175,12 @@ internal class DoorToolBridge(
 
     private fun handle(exchange: HttpExchange) {
         try {
-            if (wire.validate(exchange) == null) return
+            val serverName = wire.validate(exchange) ?: return
             val rawBody = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+            if (serverName == DOOR_HOOK_SERVER) {
+                wire.send(exchange, HttpStatus.OK, systemSteps.getAndSet(null) ?: "{}")
+                return
+            }
             val msg = JsonScalars.objectOrNull(Json, rawBody)
             if (msg == null) {
                 wire.send(exchange, HttpStatus.BAD_REQUEST, "")

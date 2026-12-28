@@ -1,5 +1,7 @@
 package splice.provider.antigravity.door
 
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
@@ -21,11 +23,12 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
- * agy sometimes returns a generic generation failure over ACP after eight HTTP 429s. Only its
- * terminal executor diagnostic counts, never an intermediate retry, another process or an older
- * prompt. The private log goes away with the session. No log text is sent to the client.
+ * agy can retry HTTP 429s for minutes before returning a generic failure over ACP. A live retry
+ * only warrants a progress notice. Only the terminal diagnostic or ACP reply can schedule a new
+ * prompt. Read the private log for this prompt alone and never forward its contents.
  */
-internal class DoorThrottle(private val log: LogSink) {
+internal class DoorThrottle(private val log: LogSink, private val io: CoroutineDispatcher) {
+    private var notified = false
     private var file: Path? = null
     private var offset = 0L
     private var delay = FIRST_WAIT
@@ -46,30 +49,47 @@ internal class DoorThrottle(private val log: LogSink) {
         offset = file?.toFile()?.length() ?: 0L
     }
 
+    /** Check during a quiet prompt only. Never race a second prompt against agy's own retry. */
+    val probeAfter: Duration? get() = if (waiting || notified) null else file?.let { PROBE_INTERVAL }
+
+    suspend fun reportRetry(sink: DoorAgySink) {
+        val retrying = withContext(io) {
+            diagnostic().lineSequence().any { RETRY.containsMatchIn(it) && LIMIT.containsMatchIn(it) }
+        }
+        if (retrying) {
+            notified = true
+            log("[antigravity] door upstream rate limit, agy is retrying the current prompt\n")
+            sink.onNotice("[Splice] Gemini is limiting requests. Retrying in this chat. You can still steer or stop.")
+        }
+    }
+
     fun limited(reply: JsonObject): Boolean {
         val error = reply["error"] as? JsonObject
         if (JsonScalars.int(error, "code") == HttpStatus.TOO_MANY_REQUESTS) return true
         if (error != null && LIMIT.containsMatchIn(JsonWire.string(error))) return true
-        val path = file ?: return false
-        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return false
+        val terminal = diagnostic().lineSequence().lastOrNull { "agent executor error:" in it }
+        return terminal != null && LIMIT.containsMatchIn(terminal)
+    }
+
+    private fun diagnostic(): String {
+        val path = file ?: return ""
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return ""
         return try {
-            FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use(::limitedInTail)
+            FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use(::promptTail)
         } catch (error: IOException) {
             log("[antigravity] missing rate limit diagnostic (${SafeFailureText.render(error)}), using ACP reply\n")
-            false
+            ""
         }
     }
 
-    private fun limitedInTail(channel: FileChannel): Boolean {
+    private fun promptTail(channel: FileChannel): String {
         val size = channel.size()
-        if (size <= offset) return false
+        if (size <= offset) return ""
         channel.position(maxOf(offset, size - AGY_DIAGNOSTIC_TAIL_BYTES))
         val bytes = ByteBuffer.allocate(AGY_DIAGNOSTIC_TAIL_BYTES)
         channel.read(bytes)
         val text = String(bytes.array(), 0, bytes.position(), Charsets.UTF_8)
-        val terminal = text.substringAfterLast("ACP Request received: $SESSION_PROMPT_METHOD")
-            .lineSequence().lastOrNull { "agent executor error:" in it }
-        return terminal != null && LIMIT.containsMatchIn(terminal)
+        return text.substringAfterLast("ACP Request received: $SESSION_PROMPT_METHOD")
     }
 
     fun pause(): Duration {
@@ -81,6 +101,7 @@ internal class DoorThrottle(private val log: LogSink) {
     }
 
     fun recovered() {
+        notified = false
         delay = FIRST_WAIT
     }
 }
@@ -91,6 +112,12 @@ private val LIMIT = Regex(
     """\b(RESOURCE_?EXHAUSTED|HTTP ${HttpStatus.TOO_MANY_REQUESTS}|Individual quota reached)\b""",
     RegexOption.IGNORE_CASE,
 )
+
+// Match agy's generation diagnostic, not a quoted error in a title or an unrelated tool failure.
+private val RETRY = Regex("""^I\d{4} [\d:.]+ +\d+ machine_generate\.go:\d+] Run: attempt \d+ failed .+, retrying in """)
+
+// why: report a quiet 429 before agy's first four-second retry without reading the log per token.
+private val PROBE_INTERVAL = 1.seconds
 
 // why: agy already did its own retries. Space out further attempts while the client stays connected.
 private val FIRST_WAIT = 30.seconds

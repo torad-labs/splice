@@ -17,6 +17,12 @@ Desktop's own paths. Pick one in Claude Desktop Chat and the turn runs through S
 Without seatd, Code starts Claude Code directly. Authenticated Desktop requests can still reach agy through
 the gateway, but a model change does not replace the running client with the native translator.
 
+In Desktop Chat, if Google rate limits a generation, Splice shows one signed progress notice while agy
+retries. A retry in progress never starts another prompt. Only after agy reports a terminal rate limit
+does Splice schedule a continuation in the same chat and show the delay. Steering and Stop remain
+available throughout. The notices stay out of the answer and the model's history. Splice suppresses agy's
+standalone quota warning only when a matching terminal rate limit confirms it was a diagnostic.
+
 ## Desktop identity and native agent boundaries
 
 Two distinct paths run unmodified `agy`, and both uphold the same core boundary:
@@ -33,9 +39,13 @@ Two distinct paths run unmodified `agy`, and both uphold the same core boundary:
   - **Code-tab ACP translator (`splice desktop acp`):** Desktop's Code-tab system prompt is **never** sent. The only
     text splice appends to `agy`'s system prompt (via ACP `_meta.antigravity.systemPrompt.append` on `session/new` only,
     never `session/resume`) is the bounded local skill index (see "Local skills").
-  - **Desktop Chat HTTP Door (`AntigravityDoorEngine` / `DoorAgyRequest.kt`):** uses the advertised system prompt
-    append capability only on `session/new`. History and user text stay outside that field, and a resumed session
-    receives no second copy. Older agy versions get the original opening prefix. All built-in `agy`
+  - **Desktop Chat HTTP Door (`AntigravityDoorEngine` / `DoorAgyRequest.kt`):** delivers Desktop's and the project's
+    `system` instructions once on a fresh session as conversation `<SYSTEM_MESSAGE>` steps through a private
+    `.agents/hooks.json` `PreInvocation` hook served in-memory over the session's authenticated loopback bridge
+    (`DoorSystemHook`), matching `seatd-pipe --agy` and never placing client instructions into
+    `_meta.antigravity.systemPrompt.append`. History and user text stay outside `systemPrompt.append`, and a resumed
+    session receives no second copy. Older agy versions without `_meta.antigravity` capabilities get the original
+    opening prefix. All built-in `agy`
     shell/filesystem permissions are denied by `DoorToolPermission`; only one-time (`allow_once`) calls to registered
     Desktop Chat tools (`mcp_chat_<tool>`) on the session's virtual loopback MCP bridge are allowed.
 - **The translator names itself** in `clientInfo` as `splice` (or `seatd` in the `seatd` bridge), never as `zed`.
@@ -183,7 +193,8 @@ to `/door/v1/messages` and `/door/v1/messages/count_tokens` over HTTP using Desk
   complete historical text results and tool arguments. No system instructions are appended on resume.
 - **Prompt size and compaction**. agy clips a wrapped user request at 192,000 UTF-8 bytes.
   Before opening SSE, measure text blocks and separators with the session reserved. With the current ACP
-  capabilities, instructions go through `systemPrompt.append` on a fresh session. Oversized text is available
+  capabilities, instructions go once on a fresh session as 40 KB-bounded `PreInvocation` `systemMessage` steps
+  over the authenticated loopback bridge rather than `systemPrompt.append`. Oversized text is available
   in order through a message-scoped, read-only tool on the authenticated bridge. No files or shell access
   are granted. When the required capabilities are unavailable, preserve the client's compaction signals.
   With MCP paging the entire history is available even without system append. Without either capability,

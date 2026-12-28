@@ -30,6 +30,7 @@ import splice.app.provider.AntigravityJoin
 import splice.app.provider.ServingProviders
 import splice.core.client.SESSION_HEADER
 import splice.core.config.UserHome
+import splice.core.turn.SpliceNotice
 import splice.core.util.LogSink
 import splice.desktop.DesktopCaller
 import splice.desktop.DesktopDoor
@@ -115,13 +116,31 @@ class DesktopGeminiTransportTest {
         }
 
     @Test
+    fun `a live 429 is visible before agy replies and its own retry can still finish once`() = chat { desktop, agy ->
+        val reply = desktop.send(listOf("Check the build"))
+        agy.retrying()
+        val notice = reply.notice()
+        assertTrue("limiting requests" in notice && "private" !in notice, notice)
+        agy.says(0, 0, "Done.")
+        agy.ends(0, 1)
+        assertEquals("Done.", reply.rest())
+        val next = desktop.send(listOf("Check the build", "Done.", "Version?"))
+        assertEquals(listOf("Version?"), agy.given(1))
+        agy.says(1, 0, "7")
+        agy.ends(1, 1)
+        assertEquals("7", next.rest())
+    }
+
+    @Test
     fun `a rate limit inside a generation failure keeps the turn open and steering goes straight through`() {
         for (diagnostic in listOf(false, true)) {
             chat(tempDir.resolve("limit-$diagnostic")) { desktop, agy ->
                 val first = desktop.send(listOf("Check the build"))
                 agy.says(0, 0, "Checking.")
+                assertEquals("Checking.", first.until("Checking.".length))
+                agy.says(0, 1, BANNER)
                 if (diagnostic) agy.exhausted()
-                agy.givesUp(0, 1, BROKEN, limited = !diagnostic)
+                agy.givesUp(0, 2, BROKEN, limited = !diagnostic)
                 assertTrue(first.notice().contains("limiting requests"))
                 val steer = desktop.send(listOf("Check the build", "Checking.", "Just give me the version"))
                 assertEquals(listOf("Just give me the version"), agy.given(1))
@@ -149,13 +168,62 @@ class DesktopGeminiTransportTest {
     }
 
     @Test
-    fun `instructions go once and a restarted gateway resumes the matching chat`() {
+    fun `a quoted quota warning is ordinary text without a terminal rate limit`() = chat { desktop, agy ->
+        val reply = desktop.send(listOf("Quote the warning twice."))
+        agy.says(0, 0, BANNER)
+        agy.says(0, 1, "Again")
+        agy.says(0, 2, BANNER)
+        agy.ends(0, 3)
+        assertEquals(BANNER + "Again" + BANNER, reply.rest())
+    }
+
+    @Test
+    fun `project chat delivers Claude SDK and CLI system blocks via PreInvocation without systemPrompt append`() =
+        chat { desktop, agy ->
+            val sdk = "You are a Claude agent, built on Anthropic's Claude Agent SDK."
+            val cli = "You are Claude Code, Anthropic's official CLI for Claude."
+            val security = "IMPORTANT: Assist with authorized security testing, defensive security, CTF challenges."
+            val harness = "# Harness\n - Text you output outside of tool use is displayed as markdown."
+            val project = "Always ask before publishing.\n$sdk"
+            val billing = "x-anthropic-billing-header: cc_version=2.1.358; cc_entrypoint=sdk-cli;"
+            val system = listOf(billing, sdk, cli, security, harness, project)
+            val reply = desktop.send(listOf(sdk), blocks = system)
+            assertEquals(listOf(sdk), agy.given(0))
+            assertTrue("append" !in agy.opening().toString(), agy.opening().toString())
+            val injected = Json.parseToJsonElement(agy.hook(0)).jsonObject.getValue("injectSteps").jsonArray
+                .single().jsonObject.getValue("systemMessage").jsonObject
+                .getValue("systemMessage").jsonPrimitive.content
+            assertTrue("x-anthropic-billing-header:" !in injected, injected)
+            for (part in listOf(sdk, cli, security, harness, "Always ask before publishing.")) {
+                assertTrue(part in injected, "missing '$part' in PreInvocation payload: $injected")
+            }
+            agy.says(0, 0, "Received.")
+            agy.ends(0, 1)
+            assertEquals("Received.", reply.rest())
+            val full = listOf(sdk, cli, security, harness, project).joinToString("\n\n")
+            val next = desktop.send(listOf(sdk, "Received.", "Continue"), full)
+            assertEquals(listOf("Continue"), agy.given(1))
+            assertEquals("{}", agy.hook(1))
+            agy.says(1, 0, "Done.")
+            agy.ends(1, 1)
+            assertEquals("Done.", next.rest())
+        }
+
+    @Test
+    fun `instructions go once in bounded PreInvocation parts and a restarted gateway resumes the matching chat`() {
         val system = "project-rule".repeat(13_000)
         val first = "four".repeat(10_000)
         chat { desktop, agy ->
             val reply = desktop.send(listOf(first), system)
             assertEquals(listOf(first), agy.given(0))
-            assertTrue(system in agy.opening().toString())
+            assertTrue("append" !in agy.opening().toString(), agy.opening().toString())
+            val hookSteps = Json.parseToJsonElement(agy.hook(0)).jsonObject.getValue("injectSteps").jsonArray
+            assertEquals(4, hookSteps.size)
+            val reconstructed = hookSteps.joinToString("") { step ->
+                step.jsonObject.getValue("systemMessage").jsonObject
+                    .getValue("systemMessage").jsonPrimitive.content.substringAfter('\n')
+            }
+            assertEquals(system, reconstructed)
             agy.says(0, 0, "First reply")
             agy.ends(0, 1)
             assertEquals("First reply", reply.rest())
@@ -167,6 +235,7 @@ class DesktopGeminiTransportTest {
             assertEquals("session/resume", opening.getValue("method").jsonPrimitive.content)
             assertEquals("chat", opening.getValue("params").jsonObject.getValue("sessionId").jsonPrimitive.content)
             assertTrue(system !in opening.toString())
+            assertEquals("{}", agy.hook(0))
             agy.says(0, 0, "Second reply")
             agy.ends(0, 1)
             assertEquals("Second reply", reply.rest())
@@ -222,9 +291,19 @@ class DesktopGeminiTransportTest {
     /** Desktop's end of the wire. */
     private class Desktop(private val port: Int, private val key: String) {
         /** Sends the chat so far: what the person said and what was answered, in turn. */
-        fun send(said: List<String>, system: String? = null): Reply {
+        fun send(said: List<String>, system: String? = null, blocks: List<String>? = null): Reply {
             val body = buildJsonObject {
                 if (system != null) put("system", system)
+                if (blocks != null) {
+                    putJsonArray("system") {
+                        blocks.forEach { text ->
+                            addJsonObject {
+                                put("type", "text")
+                                put("text", text)
+                            }
+                        }
+                    }
+                }
                 put("model", MODEL)
                 put("max_tokens", 1024)
                 put("stream", true)
@@ -275,10 +354,16 @@ class DesktopGeminiTransportTest {
         }
 
         fun notice(): String {
+            var notice = ""
+            var signed = false
             while (lines.hasNext()) {
                 val event = lines.next().removePrefix("data: ").takeIf { it.startsWith("{") } ?: continue
-                val delta = Json.parseToJsonElement(event).jsonObject["delta"] as? JsonObject
-                delta?.get("thinking")?.let { return it.jsonPrimitive.content }
+                val frame = Json.parseToJsonElement(event).jsonObject
+                val delta = frame["delta"] as? JsonObject
+                assertTrue(delta?.get("text") == null, "Unexpected answer before the progress notice")
+                delta?.get("thinking")?.let { notice = it.jsonPrimitive.content }
+                if (delta?.get("signature")?.jsonPrimitive?.content == SpliceNotice.SIGNATURE) signed = true
+                if (signed && frame["type"]?.jsonPrimitive?.content == "content_block_stop") return notice
             }
             return ""
         }
@@ -333,6 +418,12 @@ class DesktopGeminiTransportTest {
         fun given(turn: Int): List<String> = prompt(turn).getValue("params").jsonObject.getValue("prompt").jsonArray
             .map { it.jsonObject.getValue("text").jsonPrimitive.content }
 
+        /** The JSON payload returned by the session's PreInvocation hook on [turn]. */
+        fun hook(turn: Int): String {
+            prompt(turn)
+            return Files.readString(dir.resolve("hook.$turn")).trim()
+        }
+
         fun says(turn: Int, line: Int, text: String) = write(turn, line) {
             put("method", "session/update")
             putJsonObject("params") {
@@ -353,6 +444,14 @@ class DesktopGeminiTransportTest {
                 put("id", asked)
                 putJsonObject("result") { put("stopReason", "end_turn") }
             }
+        }
+
+        fun retrying() {
+            prompt(0)
+            val log = Path.of(Files.readString(dir.resolve("log-path")))
+            val diagnostic = "I1228 09:37:43.360734     673 machine_generate.go:599] Run: attempt 1 failed " +
+                "(transport error (ResourceExhausted, HTTP 429): private detail), retrying in 4s\n"
+            Files.writeString(log, diagnostic)
         }
 
         fun exhausted() {
@@ -387,6 +486,7 @@ class DesktopGeminiTransportTest {
     private companion object {
         const val MODEL = "claude-antigravity--gem-4-neon"
         const val WAIT_MS = 20_000
+        const val BANNER = "\n⚠ RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).\n"
         const val BROKEN = "A response attempt was discarded due to a generation error"
         const val BLOCKED = "A response attempt was blocked by content safety filters"
 
@@ -421,6 +521,10 @@ class DesktopGeminiTransportTest {
                   answer '{"sessionId":"chat","configOptions":[{"id":"model","currentValue":"gemini-4-neon","options":[{"value":"gemini-4-neon","name":"Gemini 4 Neon"}]}]}'
                   echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"chat","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}' ;;
                 *'"method":"session/prompt"'*)
+                  if [[ -f ".agents/hooks.json" ]]; then
+                    cmd=${'$'}(sed -n 's/.*"command":"\([^"]*\)".*/\1/p' .agents/hooks.json)
+                    printf '{}' | sh -c "${'$'}cmd" > "@DIR@/hook.${'$'}turn"
+                  fi
                   printf '%s\n' "${'$'}line" > "@DIR@/reading" && mv "@DIR@/reading" "@DIR@/prompt.${'$'}turn"
                   for ((at = 0; ; at++)); do
                     until [[ -e "@DIR@/line.${'$'}turn.${'$'}at" ]]; do sleep 0.01; done

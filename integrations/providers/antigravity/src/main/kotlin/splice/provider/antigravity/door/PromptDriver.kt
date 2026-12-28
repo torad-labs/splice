@@ -223,7 +223,9 @@ internal class PromptDriver(
         val signedOut = result is DoorAgyTurnResult.Failed && result.signedOut
         if (!signedOut && tools.throttle.limited(incoming.message)) {
             pendingBanner = false
-            val wait = tools.throttle.pause()
+            // A collected reply cannot say it is waiting, so only a live one waits.
+            val wait = if (sink.live) tools.throttle.pause() else null
+            if (wait == null) return DoorAgyTurnResult.Failed(STILL_LIMITED_MSG, limited = true)
             sink.onNotice("[Splice] Gemini is limiting requests. Continuing in $wait. You can still steer or stop.")
             return null
         }
@@ -330,11 +332,13 @@ private const val LIMIT_BANNER = "\n⚠ RESOURCE_EXHAUSTED (code 429): Resource 
 // why: short coalescing window to collect parallel MCP tool calls emitted together by agy into one tool_use turn.
 private const val PARALLEL_TOOL_BATCH_MS = 40L
 
-// why: bound generation repair separately from rate limits. agy already retries each prompt internally.
+// why: bound generation repair separately from rate limits, which DoorThrottle bounds. agy already retries each
+// prompt internally.
 private const val MAX_CONTINUATIONS = 3
 private const val GO_ON = "Continue the interrupted turn from the last completed step. Use the existing conversation " +
     "and tool results. Do not repeat completed actions."
 internal const val PROMPT_REJECTED_MSG = "agy ended before accepting prompt"
+private const val STILL_LIMITED_MSG = "Gemini is still limiting requests"
 
 // why: give a cancelled ACP prompt two seconds to yield its terminal record before retiring an unresponsive owner.
 private const val CANCEL_ACK_MS = 2_000L

@@ -27,6 +27,7 @@ import splice.provider.antigravity.AgyStartFailure
 import splice.provider.antigravity.OpenedSession
 import java.io.IOException
 import java.nio.file.Path
+import kotlin.time.Duration
 
 /** One pooled `agy acp` session serving HTTP turns for one Desktop Chat conversation. */
 internal class DoorAgySession(
@@ -40,6 +41,7 @@ internal class DoorAgySession(
     keyring: AgyKeyring? = null,
     receipts: DoorReceiptRecovery = DoorReceiptRecovery(resumeDir),
     started: AgentStarted = AgentStarted {},
+    limitWaits: List<Duration> = doorLimitWaits,
 ) : AutoCloseable {
     private val mutex = Mutex()
     private val journal = DoorToolJournal(resumeDir, receipts)
@@ -72,7 +74,7 @@ internal class DoorAgySession(
     private val owner = DoorOwner(resumeDir, io)
     private val resume = DoorResume(resumeDir, log, initialTools)
     private val opener = DoorSessionOpener(
-        DoorChild(agyCommand, scope, io, owner, started),
+        DoorChild(agyCommand, scope, io, owner, started, DoorThrottle(log, io, limitWaits)),
         log,
         initialTools,
         bridge,
@@ -317,6 +319,8 @@ private data class DoorChild(
     val io: CoroutineDispatcher,
     val owner: DoorOwner,
     val started: AgentStarted,
+    /** Reads the child's private log, so it also names that log on the child's command line. */
+    val throttle: DoorThrottle,
 )
 
 /** Opens and configures the underlying `agy acp` process for a [DoorAgySession]. */
@@ -329,7 +333,7 @@ private class DoorSessionOpener(
     private val resume: DoorResume,
     private val keyring: AgyKeyring?,
 ) {
-    val throttle = DoorThrottle(log, child.io)
+    val throttle = child.throttle
     val pages = DoorLongMessage(initialTools.mapTo(HashSet()) { it.name })
     private var append = false
 

@@ -20,7 +20,7 @@
 // PATH. A JDK a machine has is found; only a machine with none is told to install one.
 import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { isErrno } from "./handled-error.ts";
 
 export type Jdk = { readonly javaHome: string; readonly source: string } | { readonly error: string };
@@ -215,6 +215,18 @@ export function resolveJdk21(env: Record<string, string | undefined> = Bun.env, 
       "    or download from https://adoptium.net/temurin/releases/?version=21\n" +
       "  or name its folder for Gradle and the gate alike, in ~/.gradle/gradle.properties:\n" +
       "    org.gradle.java.installations.paths=/path/to/jdk-21",
+  };
+}
+
+/** Keep the Gradle JVM, plain java subprocesses and Splice launchers on the same resolved JDK. */
+export function jdkEnvironment(javaHome: string, inherited: Record<string, string | undefined>): Record<string, string> {
+  const bin = join(javaHome, "bin");
+  const path = inherited.PATH ?? "";
+  return {
+    ...stringEnv(inherited),
+    JAVA_HOME: javaHome,
+    SPLICE_JAVA: join(bin, "java"),
+    PATH: path.length === 0 ? bin : [bin, ...path.split(delimiter).filter((part) => part !== bin)].join(delimiter),
   };
 }
 

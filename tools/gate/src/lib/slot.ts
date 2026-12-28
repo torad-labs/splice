@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { gradleElsewhere } from "./elsewhere.ts";
 import { takeExclusive } from "./flock.ts";
 import { isErrno, recordHandledError } from "./handled-error.ts";
+import { jdkEnvironment } from "./jdk.ts";
 import { utf8Env } from "./locale.ts";
 import type { Layout } from "./repo.ts";
 import { exitForSignal, exitStatusOf } from "./status.ts";
@@ -245,7 +246,9 @@ async function groupDrained(pid: number, graceMs: number): Promise<void> {
 
 /** Run gradle under the slot. Returns the exit code to propagate — it never calls process.exit. */
 export async function runUnderSlot(options: SlotOptions): Promise<number> {
-  const env: Record<string, string | undefined> = { ...Bun.env, ...(options.env ?? {}), ...utf8Env() };
+  const inherited = { ...Bun.env, ...(options.env ?? {}), ...utf8Env() };
+  const selected = options.env?.JAVA_HOME;
+  const env: Record<string, string | undefined> = selected ? jdkEnvironment(selected, inherited) : inherited;
   const { label, args } = options;
 
   if (args.length === 0) {

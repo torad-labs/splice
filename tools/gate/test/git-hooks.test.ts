@@ -1701,13 +1701,13 @@ describe("the push lane judges only the newest queued push of a branch", () => {
     }
   });
 
-  test.skipIf(process.platform !== "linux")("RED: a queued push waits while the git process of a newer one runs, and is judged once it ends without landing", async () => {
+  test.skipIf(process.platform !== "linux" && process.platform !== "darwin")("a queued push waits while the git process of a newer one runs, and is judged once it ends without landing", async () => {
     const { root, base, chain } = laneRepo();
     const [c1, c2] = chain;
     const newerGit = Bun.spawn(["sleep", "60"]);
     const newer = ownerOf(newerGit.pid);
     const self = ownerOf(process.pid);
-    if (newer === undefined || self === undefined) throw new Error("no /proc to read the processes from");
+    if (newer === undefined || self === undefined) throw new Error("the OS did not report the start times of both live processes");
     const judged: string[] = [];
     const held = preparePrePushTree(root, base);
     try {

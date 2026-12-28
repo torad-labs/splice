@@ -29,7 +29,7 @@
 // printed home, and asserts javaMajor reports 21 for its `bin/java`.
 import { join } from "node:path";
 import { ciChanges, ciSelection } from "../lib/ci-selection.ts";
-import { resolveJdk21 } from "../lib/jdk.ts";
+import { jdkEnvironment, resolveJdk21 } from "../lib/jdk.ts";
 import { utf8Env } from "../lib/locale.ts";
 import { GATE_TREE, type PrePushTree, preparePrePushTree } from "../lib/prepush-tree.ts";
 import { type Layout, layout } from "../lib/repo.ts";
@@ -178,7 +178,7 @@ export async function run(argv: readonly string[]): Promise<number> {
       console.error(`── ${leg.label} ──`);
       const proc = Bun.spawnSync([...leg.command], {
         cwd: where.repoRoot,
-        env: { ...Bun.env, ...utf8Env(), JAVA_HOME: jdk.javaHome, ...lockEnv },
+        env: jdkEnvironment(jdk.javaHome, { ...Bun.env, ...utf8Env(), ...lockEnv }),
         stdio: ["inherit", "inherit", "inherit"],
       });
       verdicts.push([leg.label, exitStatusOf(proc)]);

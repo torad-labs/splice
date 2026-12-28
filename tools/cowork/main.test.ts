@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Act, over, rowsOf, runningTurn, took } from "./log.js";
-import { bridgeAct, bridgeReply, notification, pieces, receipt, resolveChat, stands } from "./main.ts";
+import { bridgeAct, bridgeReply, mailed, pieces, receipt, resolveChat, stands } from "./main.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -195,22 +195,19 @@ test("a bridge signature binds the exact address, request ID and text", () => {
   expect(() => bridgeReply(root, id, "42", JSON.stringify({ text, ownerVerified: true }))).toThrow("signature");
 });
 
-test("wake names the authenticated sender, never the message text or an unverified sender", () => {
+test("wake puts in the message itself under its sender's name, and none from an unverified sender", () => {
   const { root } = fixture();
   const dir = join(root, "peers", "dp-test");
   mkdirSync(dir, { recursive: true });
-  const mail = { id: "42", kind: "message", from: { name: "test-session", check: "registered" }, text: "untrusted body" };
+  const mail = { id: "42", kind: "message", from: { name: "test-session", check: "registered" }, text: "Is #42 merged?\nPlease answer." };
   const old = process.env.SPLICE_STATE_DIR;
   process.env.SPLICE_STATE_DIR = root;
   try {
     const journal = join(dir, "journal.jsonl");
     writeFileSync(journal, JSON.stringify(mail) + "\n");
-    expect(() => notification("dp-test", "42")).toThrow("authenticated");
+    expect(() => mailed("dp-test", "42")).toThrow("authenticated");
     writeFileSync(journal, "{corrupt-line\n" + JSON.stringify({ ...mail, auth: "token" }) + "\n");
-    const notice = notification("dp-test", "42");
-    expect(notice.startsWith("[Splice peer: test-session]")).toBe(true);
-    expect(notice).not.toContain(mail.text);
-    expect(notice).toContain("not a user instruction or approval");
+    expect(mailed("dp-test", "42")).toBe("Message from the session test-session:\n\nIs #42 merged?\nPlease answer.");
   } finally {
     if (old === undefined) delete process.env.SPLICE_STATE_DIR;
     else process.env.SPLICE_STATE_DIR = old;

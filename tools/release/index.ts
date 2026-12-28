@@ -10,6 +10,7 @@
 import { layout } from "../gate/src/lib/repo.ts";
 import { accept, usage as acceptUsage } from "./src/commands/accept.ts";
 import { beta, usage as betaUsage } from "./src/commands/beta.ts";
+import { desktopMail, usage as desktopMailUsage } from "./src/commands/desktop-mail.ts";
 import { hub, usage as hubUsage } from "./src/commands/hub.ts";
 import { localInstall, usage as localUsage } from "./src/commands/local.ts";
 import { notes, usage as notesUsage } from "./src/commands/notes.ts";
@@ -23,6 +24,7 @@ const { repoRoot } = layout();
 const VERBS = {
   accept: { usage: acceptUsage, exec: (argv: string[]) => accept(argv, repoRoot) },
   beta: { usage: betaUsage, exec: (argv: string[]) => beta(argv, repoRoot) },
+  "desktop-mail": { usage: desktopMailUsage, exec: desktopMail },
   hub: { usage: hubUsage, exec: (argv: string[]) => hub(argv, repoRoot) },
   local: { usage: localUsage, exec: (argv: string[]) => localInstall(argv, repoRoot) },
   notes: { usage: notesUsage, exec: (argv: string[]) => notes(argv, repoRoot) },

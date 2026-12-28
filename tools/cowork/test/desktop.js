@@ -14,6 +14,21 @@ function unsafe(action) {
   save();
   throw Error(action);
 }
+if (modulePath === "link.sh") {
+  const uri = ARGV.at(-1).replace("claude://claude.ai/", "app://localhost/");
+  // A cold project link opens the list, not the requested thread.
+  screen.uri = uri.split("?")[0];
+  screen.thread = uri;
+  screen.draft = "";
+  save();
+  process.exit(0);
+}
+if (modulePath === "clipboard.js") {
+  if (ARGV.includes("TARGETS")) console.log("UTF8_STRING");
+  else if (ARGV.includes("-out")) process.stdout.write(screen.clipboard ?? "");
+  else { screen.clipboard = await Bun.stdin.text(); save(); }
+  process.exit(0);
+}
 if (basename(modulePath) === "remote-keyboard.js" && screen.restore === "failed") {
   // A loan on this desktop would leave the wrong window active and the next Enter would submit there.
   screen.focus = "Desktop";
@@ -23,7 +38,8 @@ if (basename(modulePath) === "remote-keyboard.js" && screen.restore === "failed"
 if (basename(modulePath) !== "composer.js") unsafe(basename(modulePath));
 const input = await Bun.stdin.text();
 const { at, log, act } = JSON.parse(input);
-const uri = screen.page === "target" ? at : "app://localhost/cowork/other";
+const window = ["own", "now"].includes(ARGV[5]);
+let uri = screen.uri ?? (screen.page === "target" ? (window ? "app://localhost/cowork/" + ARGV[1] : at) : "app://localhost/cowork/other");
 const answer = () => appendFileSync(log.path, JSON.stringify({ type: "system", subtype: "permission_response", uuid: "q" }) + "\n");
 const node = (role, name, children = [], attributes = {}) => ({
   get_name: () => name, get_role_name: () => role, get_role: () => role,
@@ -38,10 +54,28 @@ function enter() {
   else screen.submitted = screen.draft;
   save();
 }
-const wake = ARGV[5] === "wake";
-const paragraphs = wake ? screen.draft.split("\n").map(line => node("paragraph", line)) : [];
+const wake = ARGV[5] === "wake" || ARGV[5] === "guarded";
+const paragraphs = wake || window ? screen.draft.split("\n").map(line => node("paragraph", line)) : [];
+const context = {
+  get_n_actions: () => 1, get_action_name: () => "showContextMenu",
+  do_action() { page.children.push(paste); return true; },
+};
+const document = { get_parent: () => context, get_role_name: () => "document web", grab_focus: () => true };
+const paste = {
+  ...node("MENU_ITEM", "Paste"),
+  do_action() {
+    screen.draft += screen.clipboard;
+    paragraphs.splice(0, paragraphs.length, node("paragraph", screen.draft));
+    save();
+    if (screen.interrupt === "enter") send.do_action();
+    return true;
+  },
+};
 const entry = {
   ...node("entry", "", paragraphs, { class: "ProseMirror" }),
+  get_parent: () => document,
+  grab_focus: () => window || unsafe("grab_focus"),
+  get_state_set: () => ({ contains: flag => flag === "SHOWING" || (flag === "FOCUSED" && screen.focused) }),
   get_editable_text_iface: () => !screen.editable ? null : {
     insert_text(offset, text, bytes) {
       if (offset !== 0 || bytes !== Buffer.byteLength(text)) throw Error("invalid insertion");
@@ -60,9 +94,11 @@ const send = {
   get_state_set: () => ({ contains: flag => flag === "SHOWING" || (flag === "ENABLED" && !!screen.draft) }),
   do_action() {
     screen.submitted = screen.draft;
+    (screen.messages ??= []).push(screen.submitted);
     screen.draft = "";
+    paragraphs.length = 0;
     save();
-    if (act) answer();
+    if (act?.request) answer();
     else {
       const sent = { type: "user", message: { content: screen.submitted }, uuid: "reply" };
       const started = { type: "command_lifecycle", state: "started", command_uuid: sent.uuid };
@@ -75,19 +111,32 @@ const choices = ["A", "B"].map(label => ({
   ...node("toggle button", label, [], { class: "cds-question-row" }),
   do_action() {
     screen.choice = label;
+    (screen.messages ??= []).push(label);
     enter();
-    answer();
+    if (act.kind === "card") {
+      const chosen = { type: "user", message: { content: 'Chose "' + label + '"' } };
+      appendFileSync(log.path, JSON.stringify(chosen) + "\n");
+    } else answer();
     return true;
   },
 }));
 const question = node("PANEL", "Which? Choose one of 2 options.", choices);
-const page = node("document web", "", wake ? [entry, send] : [entry, send, question]);
+const thread = {
+  ...node("link", "Private thread"),
+  get_hyperlink: () => ({ get_uri: () => screen.thread }),
+  do_action() { screen.uri = uri = screen.thread; save(); changed({ source: app }); return true; },
+};
+const card = node("PANEL", "Choose", choices, { id: "decision-cmsg_1234" });
+const children = wake ? [entry, send] : act?.kind === "card" ? [thread, card] : [entry, send, question];
+const page = { ...node("document web", "", children), children };
 const app = { ...node("application", "", [page]), get_process_id: () => Number(ARGV[0]) };
 const flags = new Proxy({}, { get: (_, property) => property });
+let changed;
 const A = {
   init() {}, get_desktop: () => node("desktop", "", [app]), StateType: flags, Role: flags,
   Text: class { get_text() { return this === entry ? screen.draft : paragraphs.includes(this) ? this.get_name() : ""; } },
-  EventListener: { new: () => ({ register() {}, deregister() {} }) },
+  ScrollType: flags,
+  EventListener: { new: listener => ({ register() { changed = listener; }, deregister() {} }) },
 };
 
 let now = 1, timer = 0;
@@ -107,7 +156,7 @@ const GLib = {
   },
   timeout_add: (_, ms, run) => schedule(ms, run), idle_add: (_, run) => schedule(0, run),
   source_remove: id => tasks.delete(id), getenv: key => process.env[key], SpawnFlags: {},
-  spawn_sync: () => wake ? [true, Buffer.from("360000"), null, 0] : unsafe("seat idle"),
+  spawn_sync: () => wake || window ? [true, Buffer.from(String(screen.idle ?? 360000)), null, 0] : unsafe("seat idle"),
 };
 const Gio = {
   File: { new_for_path: () => ({ read: () => ({ data: readFileSync(log.path), seek(n) { this.data = this.data.subarray(n); } }) }) },

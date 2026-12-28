@@ -11,12 +11,14 @@ const [pid, session, action, id, since, pause] = ARGV;
 // `log`: the file and offset its later rows are read from. `at`: the address, where it isn't the chat's own.
 const given = readInput();
 const { text = "", over: draft, act, log, at = "app://localhost/cowork/" + session } = given;
-/** Signed phone actions never open a window, focus an entry or use the clipboard. */
-const own = pause !== "wake";
+/** A working turn takes only background actions. At rest signed answers can open their own chat. */
+const background = pause === "background";
+const own = pause !== "wake" && pause !== "guarded";
 /** The person said to send it whatever stands there. */
 const atOnce = pause === "now";
 const INTERRUPTED = 75, HERE = 10, EDITED = 11, OVER = 13, NOT_SHOWN = 14, WAITS = 15, PENDING = 17;
 const STEADY_MS = 700;
+const TYPING_GAP_MS = 500;
 let outcome = 0;
 A.init();
 const desktop = A.get_desktop(0);
@@ -163,6 +165,8 @@ function idleMillis() {
 }
 
 function threshold(app) {
+  if (own) return atOnce ? 0 : TYPING_GAP_MS;
+  if (pause === "guarded") return TYPING_GAP_MS;
   // Mutter exposes the seat idle time, not a reliable foreground window.
   if (GLib.getenv("WAYLAND_DISPLAY")) return 60000;
   const active = node => children(node).some(n => n.get_role() === A.Role.FRAME && state(n, A.StateType.ACTIVE));
@@ -211,6 +215,7 @@ function perform(app, editor) {
   const { entry, send } = editor;
   if (action === "submit") {
     if (!holds(entry, text)) {
+      if (own) { outcome = PENDING; return true; }
       if (input()) { blurEntry(entry); outcome = EDITED; return true; }
       return false;
     }
@@ -314,10 +319,31 @@ function earlier(app) {
   return undefined;
 }
 
+// After a cold start a thread link can land on the project index. Follow only the
+// exact thread URL there, never a similarly named chat or card on another page.
+let followed = false;
+function openThread(app) {
+  const project = at.split("?")[0];
+  if (background || followed || project === at) return;
+  const links = [];
+  function collect(node) {
+    if (node.get_role_name() === "link" && showing(node) && documentUri(node) === project &&
+        node.get_hyperlink()?.get_uri(0) === at) links.push(node);
+    children(node).forEach(collect);
+  }
+  collect(app);
+  if (!links.length) return;
+  followed = true;
+  click(links[0]);
+  extend();
+}
+
 let steady = { key: "", from: 0 };
 function press(app) {
+  if (isOver()) { outcome = pressedAny ? 0 : OVER; return true; }
+  if (!background && dialogs(app)) { outcome = pressedAny ? PENDING : INTERRUPTED; return true; }
   const node = nextPress(app);
-  if (node === undefined) return false;
+  if (node === undefined) { openThread(app); return false; }
   if (node === null) return true;
   const key = nameOf(node) + picked.size;
   if (steady.key !== key) { steady = { key, from: Date.now() }; later(STEADY_MS); return false; }
@@ -453,12 +479,12 @@ function blocked(reason) {
 }
 
 function check() {
-  if (own) return phone(children(desktop).find(node => node.get_process_id() === Number(pid)));
+  if (background) return phone(children(desktop).find(node => node.get_process_id() === Number(pid)));
   if (action === "gap" || action === "gap-after" || action === "gap-press" || action === "rest") {
     if (atOnce && action !== "rest") return true;
     const idle = idleMillis();
     if (action === "gap-after" && Number(since) > 0 && idle > Date.now() - Number(since)) return true;
-    const needed = action === "gap-press" ? 500 : action === "rest" ? 2000 : 10000;
+    const needed = action === "gap-press" ? TYPING_GAP_MS : action === "rest" ? 2000 : 10000;
     if (idle >= needed) return true;
     later(100);
     return hold(action === "gap" || action === "gap-after" ? "Waiting for a pause in desktop activity" : "Desktop is in use");
@@ -466,6 +492,7 @@ function check() {
   const app = children(desktop).find(node => node.get_process_id() === Number(pid));
   if (!app) return false;
   if (action === "back") { back(app); return true; }
+  if (action === "press") return press(app);
   if (action === "withdraw") return withdraw(app);
   if (action === "clear") {
     const editor = composer(app);
@@ -478,6 +505,7 @@ function check() {
       blurEntry(editor.entry);
       return true;
     }
+    if (own && input()) { outcome = PENDING; return true; }
     if (input() && !holds(editor.entry, draft ?? "")) {
       blurEntry(editor.entry);
       outcome = EDITED;
@@ -508,6 +536,7 @@ function check() {
     else if (!atOnce && halfAnswered(pages[0])) return hold("Desktop is asking a question");
     return true;
   }
+  if (action === "ready" && isOver()) { outcome = OVER; return true; }
   const reason = inTheWay(app);
   if (reason && action === "ready") return hold(reason);
   if (reason || activity()) { outcome = INTERRUPTED; return true; }
@@ -544,7 +573,8 @@ function extend() {
   const lent = GLib.getenv("WAYLAND_DISPLAY") && ["paste-piece", "wake-resume", "clear"].includes(action);
   expiry = GLib.timeout_add(GLib.PRIORITY_DEFAULT, lent ? 1500 : 8000, () => {
     expiry = 0;
-    if (own) outcome = inserted || pressedAny ? PENDING : NOT_SHOWN;
+    if (background || action === "press") outcome = inserted || pressedAny ? PENDING : NOT_SHOWN;
+    else if (own && (pasted || action === "submit")) outcome = PENDING;
     else if (lent) outcome = INTERRUPTED;
     else failure = Error(["submit", "paste-piece", "wake-resume", "clear"].includes(action) ? "Check the draft in Desktop; it did not match the requested text." :
       "No matching reply box. Open Claude (Splice) with --force-renderer-accessibility and try again.");

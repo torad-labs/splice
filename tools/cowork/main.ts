@@ -319,7 +319,7 @@ async function lock(path: string): Promise<() => void> {
   return () => void holder.stdin.end();
 }
 
-const FEATURES = ["act", "links", "long", "clipboard", "mid-turn", "bridge-now", "link", "act-now", "phone-background"];
+const FEATURES = ["act", "links", "long", "clipboard", "mid-turn", "bridge-now", "link", "act-now", "phone-at-rest"];
 
 /** Only an ordinary bridge signature authorizes steer. Never turn a card or prompt answer into a new prompt. */
 type Bridge = { target: string; id: string; text: string; signature: string };
@@ -662,8 +662,11 @@ async function main() {
     from = statSync(chat.audit).size;
   }
   const shared = { at, act, log: { path: chat.audit, from } };
-  // Both signed modes are background-only, even with --now. Only a wake can use the idle window.
-  const pause = options.includes("--now") ? "now" : action === "wake" ? "wake" : "own";
+  // Never probe input devices for a working phone turn. A guarded peer wake can use
+  // the same short pause as a guarded link instead of waiting for a minute of seat idle.
+  let canHoldKeys = phone || !process.env.WAYLAND_DISPLAY ? undefined : keyHoldAvailable();
+  const windowMode = options.includes("--now") ? "now" : phone ? "own" : canHoldKeys ? "guarded" : "wake";
+  let pause = windowMode;
   let idleSince = 0;
   /** Runs one step in the window, and says how it ended. */
   const ui = (step: string, over?: string) => {
@@ -716,8 +719,7 @@ async function main() {
   };
   const interruptedBy = () => says("Desktop activity or a prompt interrupted submission");
 
-  // Opening a claude:// link can steal focus before the first accessibility action.
-  // Never enter the link, clipboard, keyboard or draft-recovery paths for a signed request.
+  // Recheck under the composer lock. A working turn may finish while a signed answer is waiting.
   let missed = false;
   let nextSteer = 0;
   // Long waits mustn't reparse a large chat on every accessibility recheck.
@@ -725,16 +727,14 @@ async function main() {
   let open: boolean | "behind" = true;
   let running = false;
   let prompt = false;
-  const phoneRoute = (): "steer" | "visible" | "waits" | "gone" => {
+  const phoneRoute = (): "steer" | "visible" | "window" | "waits" | "gone" => {
     const size = statSync(chat.audit).size;
     if (checkedThrough !== size) {
       checkedThrough = size;
+      const log = rowsOf(readFileSync(chat.audit, "utf8"));
+      running = Boolean(runningTurn(log));
       if (act) open = stands(act, chat.audit);
-      else {
-        const log = rowsOf(readFileSync(chat.audit, "utf8"));
-        running = Boolean(runningTurn(log));
-        prompt = openRequests(log).length > 0;
-      }
+      else prompt = openRequests(log).length > 0;
     }
     if (!open) return "gone";
     if (open === "behind") {
@@ -754,8 +754,11 @@ async function main() {
       says("Waiting for Desktop to run; the request stays queued without opening a window");
       return "waits";
     }
+    pause = running ? "background" : windowMode;
+    if (!running) return "window";
     const ready = ui("ready");
     if (ready === "gone") return "gone";
+    if (ready === "not shown") says("Waiting for the matching control in the open chat");
     return ready === "done" ? "visible" : "waits";
   };
 
@@ -796,7 +799,6 @@ async function main() {
     throw Error("Action unconfirmed. Keep the original signed request and ID.");
   };
 
-  const canHoldKeys = !phone && Boolean(process.env.WAYLAND_DISPLAY) && keyHoldAvailable();
   let borrowTimeouts = 0;
   let holdBackoffPending = false;
   const noteHoldTimeout = () => {
@@ -844,6 +846,7 @@ async function main() {
         const grabbed = await startKeyHold();
         if (!grabbed.grabbed) {
           if (grabbed.reason === "held") { await Bun.sleep(50); continue; }
+          ui("gap");
         } else {
           hold = grabbed;
           ac = new AbortController();
@@ -952,15 +955,22 @@ async function main() {
       const resume = existsSync(record) ? interrupted() : undefined;
       if (existsSync(record) && !resume) break;
       if (mail?.entered()) return delivered({ status: "delivered" });
-      const route = phone ? phoneRoute() : "wake";
+      const route = phone ? phoneRoute() : "window";
       if (route === "gone") return report({ status: "gone" });
       if (route === "waits") {
         release();
         await Bun.sleep(1000);
         continue;
       }
-      const place = route === "wake" ? ui("look") : "here";
-      if (place === "waits") continue;
+      const press = act && act.kind !== "reply";
+      const place = route === "window" ? ui("look") : "here";
+      if (place === "waits") {
+        if (phone) says("Waiting for a pause or a clear window in Desktop");
+        release();
+        await Bun.sleep(1000);
+        continue;
+      }
+      if (route === "window" && process.env.WAYLAND_DISPLAY) canHoldKeys ??= keyHoldAvailable();
       if (process.env.WAYLAND_DISPLAY && place !== "here") {
         const extElsewhere = lender("Elsewhere", pid);
         if (extElsewhere === true) {
@@ -984,7 +994,7 @@ async function main() {
             }
             const origPid = typeof prior === "number" && prior !== pid ? prior : 0;
             focusRestore = { mode: "remote", origPid };
-            if (!canHoldKeys) ui("gap");
+            if (!canHoldKeys) ui(press ? "gap-press" : "gap");
           }
         }
       }
@@ -996,6 +1006,7 @@ async function main() {
           const grabbed = await startKeyHold();
           if (grabbed.grabbed) linkHold = grabbed;
           else if (grabbed.reason === "held") { await Bun.sleep(50); continue; }
+          else ui(press ? "gap-press" : "gap");
         }
         try {
           if (focusRestore?.mode === "remote") {
@@ -1024,31 +1035,43 @@ async function main() {
           await linkHold?.release();
         }
       }
-      const press = act && act.kind !== "reply";
-      if (route === "wake") {
+      if (route === "window" && !press) {
         const ready = ui("ready", resume);
+        if (ready === "gone") return report({ status: "gone" });
         if (ready === "interrupted") { interruptedBy(); continue; }
         if (ready === "waits") {
           if (switched) ui("back");
           switched = false;
           await restoreFocus();
           release();
-          await untilWorthALook();
+          if (phone) await Bun.sleep(1000);
+          else await untilWorthALook();
           continue;
         }
         await stopFocusGuard();
         const inPlace = ready === "here" && resume === text;
         if (!inPlace) clipboard = process.env.WAYLAND_DISPLAY ? borrowClipboard() : borrowXClipboard(options.includes("--replace-clipboard"));
+        // Enter can take the paste before our Send. Claim the ID and audit offset before
+        // the first paste, just as we do before a background insertion or button press.
+        if (phone) {
+          start = statSync(chat.audit).size;
+          writeFileSync(record, JSON.stringify({ hash, start }), { mode: 0o600, flag: "wx" });
+        }
         writeFileSync(typing, "", { mode: 0o600 });
         const typed = inPlace ? "done" : await type(clipboard!, ready === "here" ? resume : undefined).catch(async error => {
-          // Nothing was sent: what went in is taken out again.
-          if (await withdraw() === "edited") await clearBox();
+          // After an uncertain phone paste, keep the original claim. Never clear a concurrent edit.
+          if (!phone && await withdraw() === "edited") await clearBox();
           if (existsSync(typing)) unlinkSync(typing);
           throw error;
         });
+        if (typed === "pending") {
+          unlinkSync(typing);
+          break;
+        }
         if (typed !== "done") {
           interruptedBy();
-          if (await withdraw() === "edited") await clearBox();
+          if (phone) unlinkSync(record);
+          else if (await withdraw() === "edited") await clearBox();
           if (existsSync(typing)) unlinkSync(typing);
           continue;
         }
@@ -1060,22 +1083,28 @@ async function main() {
         if (entered) return delivered({ status: "delivered" });
         break;
       }
-      start = statSync(chat.audit).size;
-      writeFileSync(record, JSON.stringify({ hash, start }), { mode: 0o600, flag: resume ? "w" : "wx" });
+      if (start === undefined) {
+        start = statSync(chat.audit).size;
+        writeFileSync(record, JSON.stringify({ hash, start }), { mode: 0o600, flag: resume ? "w" : "wx" });
+      }
       if (route === "steer") {
         release();
         if (await awaitPhone(start, bridge)) break;
         unlinkSync(record);
         continue;
       }
-      if (route === "wake") unlinkSync(typing);
+      if (route === "window" && !press) unlinkSync(typing);
       const ended = ui(press ? "press" : "submit");
-      if (route === "visible" && ended === "pending") {
+      if (ended === "pending") {
+        // Return the window and clipboard before awaiting evidence of a possible Enter.
+        if (route === "window") break;
         release();
         await awaitPhone(start);
         break;
       }
-      if (route === "visible" && ended !== "done") {
+      if (phone && ended !== "done") {
+        // Never send twice or cut a draft after a possible submission.
+        if (!press && route === "window") break;
         // No action was taken. If the target moved, keep waiting without changing the new page.
         unlinkSync(record);
         if (ended === "gone") return report({ status: "gone" });

@@ -128,7 +128,8 @@ private val RETRY = Regex("""^I\d{4} [\d:.]+ +\d+ machine_generate\.go:\d+] Run:
 // why: report a quiet 429 before agy's first four-second retry without reading the log per token.
 private val PROBE_INTERVAL = 1.seconds
 
-// why: agy already did its own retries before each of these. Every wait stays well under Desktop's
-// 900 second stream idle limit, where Claude Code gives up on the reply and sends the turn again. After
-// the last one the turn ends, so a spent quota cannot keep a chat prompting for hours.
-internal val doorLimitWaits = listOf(30.seconds, 2.minutes, 8.minutes)
+/** How long a rate-limited turn waits before each time agy is asked to go on. agy already did its own retries
+ *  before each of these. Every wait stays well under Desktop's 900 second stream idle limit, where Claude Code
+ *  gives up on the reply and sends the turn again. After the last one the turn ends, so a spent quota cannot keep
+ *  a chat prompting for hours. */
+public val doorLimitWaits: List<Duration> = listOf(30.seconds, 2.minutes, 8.minutes)

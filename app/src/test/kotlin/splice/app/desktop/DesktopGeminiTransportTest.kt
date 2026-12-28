@@ -40,6 +40,7 @@ import splice.desktop.catalog.PublishedCatalog
 import splice.desktop.catalog.SelectorAliases
 import splice.desktop.record.DesktopKey
 import splice.desktop.record.DesktopRecords
+import splice.provider.antigravity.door.doorLimitWaits
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.storage.speed.SessionSpeeds
@@ -50,6 +51,8 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardWatchEventKinds.ENTRY_CREATE
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * What a person writes in a Desktop chat reaches `agy` as they wrote it, and what `agy` writes reaches Desktop as it
@@ -166,6 +169,21 @@ class DesktopGeminiTransportTest {
             }
         }
     }
+
+    @Test
+    fun `a reply Google keeps limiting goes on after each wait, then ends as one Claude Code does not send again`() =
+        chat(tempDir, waits = listOf(20.milliseconds, 40.milliseconds)) { desktop, agy ->
+            val reply = desktop.send(listOf("Check the build"))
+            agy.givesUp(0, 0, BROKEN, limited = true)
+            for (turn in 1..2) {
+                assertTrue("limiting requests" in reply.notice())
+                assertTrue(agy.given(turn).single().startsWith("Continue the interrupted turn"))
+                agy.givesUp(turn, 0, BROKEN, limited = true)
+            }
+            assertEquals("", reply.rest())
+            assertEquals("invalid_request_error", reply.kind)
+            assertTrue("limit" in reply.failure, reply.failure)
+        }
 
     @Test
     fun `a reply asked for whole ends at once when Google limits it, as one Claude Code does not send again`() =
@@ -287,7 +305,11 @@ class DesktopGeminiTransportTest {
 
     private fun chat(talk: (Desktop, Agy) -> Unit) = chat(tempDir, talk)
 
-    private fun chat(dir: Path, talk: (Desktop, Agy) -> Unit) = UserHome.within(dir.resolve("home")) {
+    private fun chat(
+        dir: Path,
+        waits: List<Duration> = doorLimitWaits,
+        talk: (Desktop, Agy) -> Unit,
+    ) = UserHome.within(dir.resolve("home")) {
         runBlocking {
             val log = LogSink {}
             val state = StatePaths(baseOverride = dir.resolve("state"))
@@ -295,7 +317,8 @@ class DesktopGeminiTransportTest {
             val records = DesktopRecords(state.desktopFile, log).also { kept -> kept.update { it.copy(on = true) } }
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             val agy = Agy(Files.createDirectories(dir.resolve("agent-${launch++}")))
-            val gemini = AntigravityJoin(ConfigService(state), log, command = listOf(agy.program.toString(), "acp"))
+            val command = listOf(agy.program.toString(), "acp")
+            val gemini = AntigravityJoin(ConfigService(state), log, command = command, limitWaits = waits)
             val published = PublishedCatalog(CatalogFile(state.modelCatalogFile, log), Dispatchers.IO)
             val none = ServingProviders { emptyList() }
             val providers = DesktopProviders(none, gemini, SelectorAliases(emptyList()), published)

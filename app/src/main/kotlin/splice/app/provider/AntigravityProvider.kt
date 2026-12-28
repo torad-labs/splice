@@ -33,6 +33,7 @@ import splice.provider.antigravity.AgyRoster
 import splice.provider.antigravity.agyCommand
 import splice.provider.antigravity.door.AgyChatFolder
 import splice.provider.antigravity.door.AntigravityDoorEngine
+import splice.provider.antigravity.door.doorLimitWaits
 import splice.storage.config.ConfigService
 import splice.storage.io.FileStateRecords
 import splice.storage.process.AgentScope
@@ -43,6 +44,7 @@ import splice.upstream.codemode.ProcessWaiter
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
 import java.io.IOException
+import kotlin.time.Duration
 
 /** Called when Antigravity's periodic agy refresh discovers a changed model list. */
 internal fun interface AntigravityChanged {
@@ -61,6 +63,7 @@ internal class AntigravityJoin(
     private val command: List<String> = agyCommand,
     private val declared: Boolean = false,
     private val modes: DirectModes? = null,
+    private val limitWaits: List<Duration> = doorLimitWaits,
 ) : ServingProviders {
     private val stateLock = Any()
     private var readers: LifecycleScope? = null
@@ -183,6 +186,7 @@ internal class AntigravityJoin(
                 resumeDir = config.statePaths.stateDir.resolve("agy-chat-resume"),
                 home = home,
                 started = AgentStarted { agent -> AgentScope(log).adopt(agent) },
+                limitWaits = limitWaits,
             )
                 .also { doorEngine = it }
             joined = AntigravityProvider(catalog, config, engine, policies, modes)

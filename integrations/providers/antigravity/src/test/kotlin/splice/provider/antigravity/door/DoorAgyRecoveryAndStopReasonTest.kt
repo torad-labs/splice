@@ -24,7 +24,6 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.time.Duration.Companion.milliseconds
 
 class DoorAgyRecoveryAndStopReasonTest {
     private fun checkReplyContract() {
@@ -198,34 +197,6 @@ class DoorAgyRecoveryAndStopReasonTest {
         assertTrue(Files.notExists(Path.of(folders.last())))
         val second = promptTexts(Files.readAllLines(promptLog).last())
         assertTrue("partial" in second.first() && second.last() == "and then?", "$second")
-    }
-
-    @Test
-    fun `a reply Google keeps limiting is asked for again after each wait, then ends as limited`() = runBlocking {
-        val promptLog = tempDir.resolve("limited.jsonl")
-        val script = writeFakeAgy(limitedAgyScript(promptLog))
-        val notices = mutableListOf<String>()
-        val reader = object : DoorAgySink by NoopSink {
-            override suspend fun onNotice(text: String) {
-                notices += text
-            }
-        }
-        val waits = listOf(20.milliseconds, 40.milliseconds)
-        val engine = AntigravityDoorEngine(
-            this,
-            Dispatchers.IO,
-            LogSink {},
-            agy = listOf(script.toString()),
-            limitWaits = waits,
-        )
-        val ended = engine.use { it.serve(chat(listOf("hi")), "gem-4-neon", reader) }
-        assertEquals(DoorAgyTurnResult.Failed("Gemini is still limiting requests", limited = true), ended)
-        val told = waits.map { "[Splice] Gemini is limiting requests. Continuing in $it. You can still steer or stop." }
-        assertEquals(told, notices)
-        val prompts = Files.readAllLines(promptLog).map(::promptTexts)
-        assertEquals(listOf("hi"), prompts.first())
-        val goOn = "Continue the interrupted turn"
-        assertEquals(waits.map { goOn }, prompts.drop(1).map { it.single().take(goOn.length) })
     }
 
     /** A chat of [said], the person and the assistant by turns, the last message carrying a cache mark. */
@@ -449,25 +420,6 @@ class DoorAgyRecoveryAndStopReasonTest {
             done
         """.trimIndent()
     }
-
-    /** An agy that logs each prompt and fails it as Google's rate limit does, after its own retries. */
-    private fun limitedAgyScript(promptLog: Path): String = """
-        #!/usr/bin/env bash
-        set -euo pipefail
-        while IFS= read -r line; do
-          id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-          if [[ "${'$'}line" == *'"method":"initialize"'* ]]; then
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{}}}"
-          elif [[ "${'$'}line" == *'"method":"session/new"'* ]]; then
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"sessionId\":\"sess-rec\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gem-4-neon\",\"options\":[{\"value\":\"gem-4-neon\",\"name\":\"Gemini 4 Neon\"}]}]}}"
-          elif [[ "${'$'}line" == *'"method":"session/set_config_option"'* ]]; then
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{}}"
-          elif [[ "${'$'}line" == *'"method":"session/prompt"'* ]]; then
-            echo "${'$'}line" >> "$promptLog"
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"error\":{\"code\":-32603,\"message\":\"A response attempt was discarded due to a generation error\",\"data\":{\"status\":\"RESOURCE_EXHAUSTED\"}}}"
-          fi
-        done
-    """.trimIndent()
 
     private fun failThenSucceedAgyScript(countFile: Path): String = """
         #!/usr/bin/env bash

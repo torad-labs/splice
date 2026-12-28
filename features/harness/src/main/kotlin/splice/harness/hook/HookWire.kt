@@ -52,7 +52,7 @@ internal class HookWire {
 
     /** The moments each answer is taken at (modes/README.md, "Hooks"): a hook may answer for its own moment only. */
     private fun moments(answer: HookAnswer): Set<HookMoment> = when (answer) {
-        HookAnswer.Pass, is HookAnswer.Refuse -> HookMoment.entries.toSet()
+        HookAnswer.Pass, is HookAnswer.Refuse, is HookAnswer.Failed -> HookMoment.entries.toSet()
         is HookAnswer.AddContext, is HookAnswer.ChooseModel -> setOf(HookMoment.SESSION_START)
         is HookAnswer.Rewrite -> setOf(HookMoment.BEFORE_TOOL_CALL, HookMoment.REQUEST, HookMoment.RESPONSE)
         is HookAnswer.Replace -> setOf(HookMoment.AFTER_TOOL_CALL, HookMoment.ON_STOP)

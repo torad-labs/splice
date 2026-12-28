@@ -74,7 +74,17 @@ public object SafeFailureText {
         val file = frame.fileName?.takeIf(KOTLIN_SOURCE::matches) ?: return ""
         return " at $file:${frame.lineNumber}"
     }
+
+    /** Where [failure] was thrown, as ` at File.kt:LINE` for the first frame with a plain Kotlin or Java source name
+     *  (including external mode JARs outside `splice.`). Never quotes exception text or file bytes. */
+    public fun anySite(failure: Throwable): String {
+        val frame = failure.stackTrace.firstOrNull {
+            it.fileName?.let(SOURCE_FILE::matches) == true && it.lineNumber > 0
+        } ?: return ""
+        return " at ${frame.fileName}:${frame.lineNumber}"
+    }
 }
 
 private const val SPLICE_PACKAGE = "splice."
 private val KOTLIN_SOURCE = Regex("[A-Za-z0-9_]+\\.kt")
+private val SOURCE_FILE = Regex("[A-Za-z0-9_]+\\.(?:kt|java)")

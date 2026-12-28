@@ -180,13 +180,30 @@ class ModeHooksTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
-    fun `a hook that throws fails open, and the turn goes on`() = runBlocking {
-        val hooks = port(HookMoment.SESSION_START) { error("the hook broke") }
-        val head = rig.head(emptyList(), workers = RigWorkers(hooks = hooks))
+    fun `a hook that throws fails open, and the turn goes on`() {
+        runBlocking {
+            val hooks = port(HookMoment.SESSION_START) { error("the hook broke") }
+            val head = rig.head(emptyList(), workers = RigWorkers(hooks = hooks))
 
-        rig.send(head, Turn("s1", opening("Fix the bug")))
+            rig.send(head, Turn("s1", opening("Fix the bug")))
 
-        assertEquals(1, rig.provider.size, "the turn reached the provider")
+            assertEquals(1, rig.provider.size, "the turn reached the provider")
+            assertTrue(rig.logs.any { " at ModeHooksTest.kt:" in it && "the hook broke" !in it }, rig.logs.toString())
+        }
+    }
+
+    @Test
+    fun `a mode hook failure reports exception type and line without file bytes`() {
+        runBlocking {
+            val hooks = port(HookMoment.REQUEST) { HookAnswer.Failed("MailFailure at PeerClient.kt:100") }
+            val head = rig.head(emptyList(), workers = RigWorkers(hooks = hooks))
+
+            rig.send(head, Turn("s1", opening("Fix the bug")))
+
+            assertEquals(1, rig.provider.size, "the turn reached the provider")
+            val expected = "mode demo's request hook failed: MailFailure at PeerClient.kt:100; the turn goes on"
+            assertTrue(rig.logs.any { expected in it }, rig.logs.toString())
+        }
     }
 
     @Test

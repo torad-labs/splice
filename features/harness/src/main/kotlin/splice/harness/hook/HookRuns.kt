@@ -82,13 +82,20 @@ internal class HookRuns(
             withTimeoutOrNull(spec.timeoutMs) { work(spec, moment, session, body, call) }
         }
         val outcome = attempt.getOrElse { failure ->
-            return couldNot(spec, moment, "failed: ${SafeFailureText.render(failure)}")
+            val detail = "${SafeFailureText.render(failure)}${SafeFailureText.anySite(failure)}"
+            return couldNot(spec, moment, "failed: $detail")
         }
         return when (outcome) {
             null -> couldNot(spec, moment, "timed out after ${spec.timeoutMs} ms")
             is HookWireAnswer.Invalid -> couldNot(spec, moment, outcome.why)
-            is HookWireAnswer.Parsed -> wire.valid(outcome.answer, moment)
-                ?: couldNot(spec, moment, "answered for another moment")
+            is HookWireAnswer.Parsed -> {
+                val ans = outcome.answer
+                if (ans is HookAnswer.Failed) {
+                    couldNot(spec, moment, "failed: ${ans.why}")
+                } else {
+                    wire.valid(ans, moment) ?: couldNot(spec, moment, "answered for another moment")
+                }
+            }
         }
     }
 

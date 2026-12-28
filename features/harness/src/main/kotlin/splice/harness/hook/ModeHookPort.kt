@@ -33,6 +33,8 @@ public sealed class HookAnswer {
     public data class Replace(val text: String) : HookAnswer()
 
     public data class Continue(val text: String) : HookAnswer()
+
+    public data class Failed(val why: String) : HookAnswer()
 }
 
 /** What runs one hook: the mode's handler in-process, or a worker out of process. */

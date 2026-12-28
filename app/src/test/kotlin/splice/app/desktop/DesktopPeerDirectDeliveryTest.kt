@@ -42,6 +42,7 @@ import splice.head.admission.AdmissionErrorBody
 import splice.http.ingress.HeapIngress
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.PeerOutbox
+import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerRegistration
 import splice.sessions.peer.store.PeerRequest
 import splice.sessions.peer.store.PeerSender
@@ -637,6 +638,29 @@ class DesktopPeerDirectDeliveryTest {
             log,
         )
         return PeersMount(parts, guard, desktopDiscovery = discovery)
+    }
+
+    @Test
+    fun `legacy owned dp peer migrates to ownerless on same cwd and refuses different cwd`() = testApplication {
+        val root = tempDir.resolve("fx-dp-migrate")
+        val cwd = Files.createDirectories(root.resolve("host-cwd")).toString()
+        val otherCwd = Files.createDirectories(root.resolve("other-cwd")).toString()
+        val store = PeerStore(root.resolve("settings"))
+        val processes = PeerOwnerProcesses()
+        val me = checkNotNull(processes.capture(ProcessHandle.current().pid()))
+        val dp = "dp-203e2e15a50a311eab3d37f41735"
+
+        val first = store.register(PeerRequest(dp, cwd, listOf("*"), me), emptySet())
+        assertTrue(first is PeerRegistration.Registered, "initial owned registration succeeds: $first")
+        val key = Files.readString((first as PeerRegistration.Registered).keyFile)
+
+        val wrongCwd = store.register(PeerRequest(dp, otherCwd, listOf("*")), emptySet())
+        assertTrue(wrongCwd is PeerRegistration.Refused, "different cwd must stay refused: $wrongCwd")
+
+        val migrated = store.register(PeerRequest(dp, cwd, listOf("*")), emptySet())
+        assertTrue(migrated is PeerRegistration.Registered, "same cwd migrates to ownerless: $migrated")
+        assertEquals(key, Files.readString((migrated as PeerRegistration.Registered).keyFile))
+        assertEquals(null, store.nativeOwners[dp])
     }
 
     private fun desktopSteer(fx: PeerFixture, nowMs: AtomicLong): DesktopSteer {

@@ -27,6 +27,7 @@ internal class HookPhaseTwo(private val runs: HookRuns) {
                 is HookAnswer.ChooseModel,
                 is HookAnswer.Replace,
                 is HookAnswer.Continue,
+                is HookAnswer.Failed,
                 -> Unit
             }
         }
@@ -62,6 +63,7 @@ internal class HookPhaseTwo(private val runs: HookRuns) {
                 is HookAnswer.ChooseModel,
                 is HookAnswer.Rewrite,
                 is HookAnswer.Continue,
+                is HookAnswer.Failed,
                 -> Unit
             }
         }
@@ -85,6 +87,7 @@ internal class HookPhaseTwo(private val runs: HookRuns) {
                 is HookAnswer.ChooseModel,
                 is HookAnswer.Replace,
                 is HookAnswer.Continue,
+                is HookAnswer.Failed,
                 -> Unit
             }
         }
@@ -107,6 +110,7 @@ internal class HookPhaseTwo(private val runs: HookRuns) {
                 is HookAnswer.AddContext,
                 is HookAnswer.ChooseModel,
                 is HookAnswer.Rewrite,
+                is HookAnswer.Failed,
                 -> Unit
             }
         }

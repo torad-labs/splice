@@ -25,6 +25,7 @@ import splice.desktop.record.DesktopRecords
 import splice.desktop.setup.DesktopFeatures
 import splice.desktop.setup.DesktopMode
 import splice.desktop.setup.DesktopSwitch
+import splice.desktop.steer.DesktopSteer
 import splice.models.catalog.ProviderCatalog
 
 /** The door, its switch, the terminal's lane, and what `splice desktop` and `splice claude` say, for the routes. */
@@ -36,6 +37,7 @@ public class DesktopService(
     public val remote: RemoteDoorRelay,
     private val providers: DesktopProviders,
     private val records: DesktopRecords,
+    public val steer: DesktopSteer? = null,
 ) {
     private val lineupJson = LineupJson()
 

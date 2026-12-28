@@ -69,6 +69,10 @@ import splice.desktop.setup.DesktopRuntime
 import splice.desktop.setup.DesktopSettingsFile
 import splice.desktop.setup.DesktopSettingsTidy
 import splice.desktop.setup.DesktopSwitch
+import splice.desktop.steer.DesktopSteer
+import splice.desktop.steer.DesktopSteerMod
+import splice.desktop.steer.SignedSteerPaths
+import splice.desktop.steer.SignedSteerVerifier
 import splice.head.HeadModels
 import splice.http.RefusalVoice
 import splice.http.relay.RelaySpeaker
@@ -83,6 +87,7 @@ import splice.storage.speed.SessionSpeeds
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessWaiter
 import java.nio.file.FileSystemException
+import java.nio.file.Path
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -224,7 +229,26 @@ internal class DaemonDesktop(
         headLane.open(lineups)
         val desktopCaller = DesktopCaller(key, records, log, servers = { app.servers()?.names })
         val callers = listOf(desktopCaller, terminal)
-        val doorway = DesktopDoor(callers, lineups, sessionSpeeds = sessionSpeeds, desktop = topology.desktop)
+        val xdgConfig = statePaths.envReader("XDG_CONFIG_HOME")
+            ?.trim()
+            ?.takeIf(String::isNotEmpty)
+            ?.let(Path::of)
+            ?: splice.core.config.UserHome.dir().resolve(".config")
+        val steerPaths = SignedSteerPaths(statePaths.stateDir, xdgConfig)
+        val steer = DesktopSteer(
+            statePaths.desktopSteerFile,
+            SignedSteerVerifier(steerPaths.keyPaths()),
+            steerPaths,
+        )
+        if (controlPort > 0) {
+            withContext(io) { DesktopSteerMod(statePaths, steerPaths, log).lay(controlPort) }
+        }
+        val doorway = DesktopDoor(
+            callers,
+            lineups,
+            sessionSpeeds = sessionSpeeds,
+            desktop = topology.desktop,
+        )
         team.open(lineups, topology)
         network.open(doorway, NetworkCaller(lane, machine), lane, PickerRows(claude::rows), machine)
         // desktop-remote-door: Claude (Splice) on another machine's door, through a relay that sends no key there.
@@ -233,7 +257,7 @@ internal class DaemonDesktop(
             turnKey ?: TurnKey(MgmtKey(statePaths)),
         ).open(machine, log, speaker, ProcessWaiter())
         val remote = RemoteDoorRelay(desktopCaller, records, relay)
-        opened = DesktopService(doorway, switch, lane, remote, lineups, records)
+        opened = DesktopService(doorway, switch, lane, remote, lineups, records, steer)
     }
 
     suspend fun checkLogins() {

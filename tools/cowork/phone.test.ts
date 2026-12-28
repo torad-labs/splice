@@ -19,7 +19,7 @@ const answer = { type: "system", subtype: "permission_response", uuid: "q" };
 const start = (command_uuid: string) => ({ type: "command_lifecycle", state: "started", command_uuid });
 const message = { type: "user", message: { content: words }, uuid: "reply" };
 
-function phone() {
+function phone(window = false) {
   const root = mkdtempSync(join(tmpdir(), "phone-test-"));
   clean.push(() => rmSync(root, { recursive: true }));
   const profile = join(root, "claude-splice", "Claude-3p");
@@ -34,13 +34,17 @@ function phone() {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   writeFileSync(join(state, "torad-code.pub"), publicKey.export({ type: "spki", format: "pem" }));
   const access = join(root, "unsafe");
-  // No session bus, display, input devices, Desktop or live chat. The former restore and timeout
-  // paths are traps: even probing a real keyboard or launching a link is a test failure.
+  // No session bus, display, devices or live chats. Running turns must never touch a
+  // keyboard, clipboard or link. Resting cases get a private link handler and clipboard.
   for (const tool of ["sh", "cat", "flock"]) symlinkSync(Bun.which(tool)!, join(root, tool));
-  for (const tool of ["busctl", "key-hold", "systemd-run", "xclip", "xprintidle"]) {
+  for (const tool of ["busctl", "key-hold", ...(window ? [] : ["systemd-run", "xclip", "xprintidle"])]) {
     writeFileSync(join(root, tool), '#!/bin/sh\necho "$0 $*" >> "$HOME/unsafe"\nexit 1\n', { mode: 0o700 });
   }
   writeFileSync(join(root, "gjs"), '#!/bin/sh\nexec "$BUN" "$FAKE" "$@"\n', { mode: 0o700 });
+  if (window) {
+    writeFileSync(join(root, "systemd-run"), '#!/bin/sh\nexec "$BUN" "$FAKE" -m link.sh "$@"\n', { mode: 0o700 });
+    writeFileSync(join(root, "xclip"), '#!/bin/sh\nexec "$BUN" "$FAKE" -m clipboard.js "$@"\n', { mode: 0o700 });
+  }
   // Only the executable identity is virtual. The actual command still checks the profile lock.
   symlinkSync("fixture-" + process.pid, join(profile, "SingletonLock"));
   const preload = join(root, "identity.ts");
@@ -54,12 +58,13 @@ function phone() {
   const shown = () => JSON.parse(readFileSync(screen, "utf8"));
   view({ page: "other" });
   const run = (act?: object, port?: number) => {
+    const urgency = window ? [] : ["--now"];
     const raw = act ? JSON.stringify(act) : words;
     const version = act ? "splice-cowork/act/v1" : "splice-cowork/v1";
     const signature = sign(null, Buffer.from(JSON.stringify([version, target, id, raw])), privateKey).toString("base64");
-    const args = ["--preload", preload, join(import.meta.dir, "main.ts"), act ? "act" : "bridge", target, "--id=" + id, "--now"];
+    const args = ["--preload", preload, join(import.meta.dir, "main.ts"), act ? "act" : "bridge", target, "--id=" + id, ...urgency];
     const child = spawn(process.execPath, args, { env: {
-      HOME: root, PATH: root, XDG_CONFIG_HOME: root, SPLICE_STATE_DIR: root, WAYLAND_DISPLAY: "private",
+      HOME: root, PATH: root, XDG_CONFIG_HOME: root, SPLICE_STATE_DIR: root, WAYLAND_DISPLAY: window ? undefined : "private",
       SPLICE_CONTROL_PORT: String(port ?? 0), SPLICE_KEY_HOLD_CMD: join(root, "key-hold"),
       BUN: process.execPath, FAKE: join(import.meta.dir, "test", "desktop.js"),
     } });
@@ -82,6 +87,71 @@ function phone() {
   };
   return { root, view, shown, log, run, untouched, publicKey };
 }
+
+const card = { kind: "card", card: "cmsg_1234", options: ["A", "B"], option: 1 };
+const decision = { type: "assistant", message: { content: "Decision " + card.card } };
+const finished = { type: "result" };
+
+for (const page of ["other", "target"]) {
+  for (const option of [true, false]) {
+    linux(`resting project: ${page} chat shown, ${option ? "option" : "own words"} reaches the thread once`, async () => {
+      const rig = phone(true);
+      rig.view({ page, focused: true, clipboard: "keep", draft: page === "other" ? "other draft" : "" });
+      rig.log(start("asking"), decision, finished);
+      const act = option ? card : { kind: "reply", card: card.card, text: words };
+      const result = await rig.run(act)();
+      expect(result).toMatchObject({ status: "delivered", ownerVerified: true });
+      expect(await rig.run(act)()).toEqual(result);
+      expect(rig.shown().messages).toEqual([option ? "B" : words]);
+      expect(rig.shown().clipboard).toBe("keep");
+      expect(rig.shown().draft).toBe("");
+      rig.untouched();
+    });
+  }
+}
+
+linux("a running chat can finish while hidden; the original signed request wakes it without another send", async () => {
+  const rig = phone(true);
+  rig.log(start("busy"), decision);
+  const next = rig.run(card);
+  expect(await next()).toMatchObject({ status: "waiting", reason: expect.stringContaining("open in Desktop") });
+  rig.log(finished);
+  expect(await next()).toMatchObject({ status: "delivered" });
+  expect(rig.shown().messages).toEqual(["B"]);
+  rig.untouched();
+});
+
+linux("a resting phone reply preserves a draft and reconciles Enter during the paste", async () => {
+  const rig = phone(true);
+  rig.view({ page: "target", draft: "private draft", focused: true });
+  const next = rig.run();
+  expect(await next()).toMatchObject({ status: "waiting", reason: expect.stringContaining("draft") });
+  expect(rig.shown().draft).toBe("private draft");
+  rig.view({ page: "target", focused: true, interrupt: "enter" });
+  expect(await next()).toMatchObject({ status: "delivered", uuid: "reply" });
+  expect(rig.shown().messages).toEqual([words]);
+  rig.untouched();
+});
+
+linux("guarded wake waits out a typing burst but not a minute; an unguarded wake still waits", () => {
+  const rig = phone();
+  const look = (pause: string, idle: number) => {
+    rig.view({ page: "target", idle });
+    const command = Bun.spawnSync([process.execPath, join(import.meta.dir, "test/desktop.js"), "-m",
+      join(import.meta.dir, "composer.js"), "123", target, "look", id, "0", pause], {
+      env: { HOME: rig.root, WAYLAND_DISPLAY: "private" },
+      stdin: Buffer.from(JSON.stringify({ at: "app://localhost/cowork/" + target })),
+    });
+    expect(command.stderr.toString()).toBe("");
+    return command.exitCode;
+  };
+  // GJS reports 15 (wait) or 10 (the requested page is here) to the launcher.
+  expect(look("guarded", 150)).toBe(15);
+  expect(look("guarded", 500)).toBe(10);
+  expect(look("wake", 500)).toBe(15);
+  expect(look("wake", 60000)).toBe(10);
+  rig.untouched();
+});
 
 linux("the signed service can take a reply behind another window; only the chat audit confirms delivery", async () => {
   const rig = phone();
@@ -153,7 +223,7 @@ linux("an uncertain handoff never falls through to an otherwise available compos
 
 linux("a request closed while waiting is gone without pressing its replacement", async () => {
   const rig = phone();
-  rig.log(question);
+  rig.log(start("working"), question);
   const next = rig.run({ kind: "question", request: "q", answers: [{ question: "Which?", options: ["A", "B"], chosen: [0], many: false }] });
   expect(await next()).toMatchObject({ status: "waiting" });
   rig.log(answer, { ...question, uuid: "other" });
@@ -165,7 +235,7 @@ linux("a request closed while waiting is gone without pressing its replacement",
 
 linux("failed restore: wait off-page, then press only the visible requested option; Enter stays in the editor", async () => {
   const rig = phone();
-  rig.log(question);
+  rig.log(start("working"), question);
   rig.view({ page: "other", restore: "failed", draft: "draft in another chat" });
   const next = rig.run({ kind: "question", request: "q", answers: [{ question: "Which?", options: ["A", "B"], chosen: [1], many: false }] });
   expect(await next()).toMatchObject({ status: "waiting", reason: expect.stringContaining("open in Desktop") });
@@ -178,7 +248,7 @@ linux("failed restore: wait off-page, then press only the visible requested opti
 
 linux("a signed answer never overwrites a draft, even --now; the same answer runs once the box is free", async () => {
   const rig = phone();
-  rig.log(question);
+  rig.log(start("working"), question);
   rig.view({ page: "target", draft: "not mine" });
   const next = rig.run({ kind: "reply", request: "q", text: words });
   expect(await next()).toMatchObject({ status: "waiting", reason: expect.stringContaining("draft") });
@@ -193,7 +263,7 @@ linux("a signed answer never overwrites a draft, even --now; the same answer run
 
 linux("hard timeout after insertion never clears a concurrent edit or resends on a delayed audit", async () => {
   const rig = phone();
-  rig.log(question);
+  rig.log(start("working"), question);
   rig.view({ page: "target", editable: true, interrupt: "timeout" });
   const next = rig.run({ kind: "reply", request: "q", text: words });
   expect(await next()).toMatchObject({ status: "waiting", reason: expect.stringContaining("log") });
@@ -206,6 +276,7 @@ linux("hard timeout after insertion never clears a concurrent edit or resends on
 
 linux("Enter clearing the box before Send reconciles the original reply, not a second paste", async () => {
   const rig = phone();
+  rig.log(start("working"));
   rig.view({ page: "target", editable: true, interrupt: "enter" });
   const next = rig.run();
   expect(await next()).toMatchObject({ status: "waiting", reason: expect.stringContaining("log") });

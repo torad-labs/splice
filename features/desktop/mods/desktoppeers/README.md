@@ -40,6 +40,24 @@ the manifest against the installed catalog and exercises isolated fixtures.
 your running daemon. It does not send to real chats. Test journals remain
 subject to Splice's retention policy.
 
+## Check the archive before installing
+
+The Linux Desktop tests unpack the Gradle archive and run the signed phone
+command against a private accessibility fixture. For a maintainer install also
+run the real Projects phone gate on the exact JAR **before** replacing any file:
+
+```bash
+bun tools/release desktop-mail /path/to/desktoppeers.jar /path/to/private/gate.sh
+```
+
+Use the Projects test rig with a private Desktop, bridge and editor, never a
+personal chat. The gate takes the JAR as its argument, freezes it as `peers.jar`
+beside the script, and checks one arrival, phone confirmation and editor focus
+for each case. Test options and own words with a different chat showing, the
+resting chat showing, its program ended, and a working turn. A zero exit alone
+does not pass: the command checks the case results and the frozen JAR digest.
+Set `SPLICE_PHONE_GATE` to the private script for lead installs.
+
 ## Install once
 
 Installing the JAR automatically connects current and future Projects. No account or Project list is needed.

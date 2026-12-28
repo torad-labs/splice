@@ -1,7 +1,7 @@
 # Reach a Cowork chat on Linux
 
 Run from the same graphical login as Claude (Splice). Install Bun, GJS with
-AT-SPI and GioUnix, and flock. Agent mail (`wake`) also uses ss, awk, a systemd
+AT-SPI and GioUnix, and flock. Resting chats also use ss, awk, a systemd
 user manager, and either GNOME Mutter with busctl (Wayland) or xprintidle and
 xclip (X11).
 Use Desktop's English interface. On GNOME, Desktop shows its page to
@@ -28,9 +28,9 @@ ID with `splice peer status` for the waiting reason or final result.
 
 ## Phone replies and options
 
-Signed `bridge` and `act` requests never switch windows, open links, borrow a
-keyboard or clipboard, or replace a draft. This includes `--now`. An idle seat
-is not proof of where the next key will go.
+The chat's command log determines whether it is working, not which window
+has focus. The command rechecks this while waiting. A project can have an
+open decision card even after its turn has ended.
 
 * For ordinary signed words in a running turn, `bridge` first uses Splice's
   loopback `POST /api/desktop/steer` with the original signature and ID. It
@@ -40,20 +40,18 @@ is not proof of where the next key will go.
   ordinary words. Neither a handoff nor the service's `entered` state is a
   Desktop delivery receipt. An uncertain handoff waits for the original chat
   audit instead of trying a second route.
-* For presses, the requested document must already be showing in Desktop. It
-  can be behind another application. The command uses the matching accessibility
-  button, not a keystroke. If the chat or thread isn't open, the command waits
-  for it rather than bringing Desktop forward.
-* An answer tied to a card or question has a different signature and cannot
-  become an ordinary prompt. For these answers, or when no service took a
-  reply, the only window route is direct AT-SPI text insertion into an empty,
-  unfocused reply box, followed by Send after the text is checked. Desktop
-  builds without EditableText cannot take text this way. Ordinary replies can
-  then go through the service on a later running turn. For a tied answer on
-  such a build, answer in Desktop or choose an offered option; once the request
-  closes the queued action reports `gone`.
-* If the box changes after insertion (including Enter), the command never
-  clears it or inserts the answer again. It waits for evidence in the chat log.
+* During a running turn, a signed action can use an already visible matching
+  control or an empty, unfocused AT-SPI EditableText box without taking the
+  keyboard. It can also wait for the turn to end. An answer tied to a card or
+  question has a different signature and cannot become an ordinary prompt.
+* At rest, including when the chat's program ended, Desktop can open the
+  requested chat itself. For an option it opens the project's card view and
+  follows the exact thread link if Desktop landed on the thread list. For own
+  words it can borrow the keyboard and clipboard to paste into an empty box,
+  even if Desktop automatically focused it. It never replaces a draft.
+* The original ID and audit offset are recorded before inserting or pressing.
+  If a press or Enter may already have sent the message, the log settles that
+  request. Retrying the ID does not submit a second copy.
 
 Read newline-delimited JSON on stdout. While something holds a request back, as
 a question in the chat, a draft with a file, a dialog in front of a press or, for
@@ -70,12 +68,16 @@ and any unsent draft before using a new ID.
 ## Agent mail only
 
 A `wake` may open the chat, record a user turn and incur model usage. When
-Desktop is in front or the foreground is unknown (including GNOME Wayland),
-it waits for one minute without seat activity. On X11 with another application
-visibly active it waits five seconds. It leaves existing drafts alone and uses
+a GNOME Wayland keyboard guard is available, mail waits for a half-second gap
+since the last input before opening a chat. Without a guard, mail waits one
+minute on Wayland or with Desktop in front, five seconds on X11 with a different
+application active. If a guard cannot be acquired, the ordinary typing pause
+still applies. Mail leaves drafts alone and uses
 Desktop's Back action if it switched chats. A prompt holds mail until answered.
 
-A wake pastes long messages in pieces because Desktop can turn a longer paste
+## Pasting at rest
+
+The helper pastes long messages in pieces because Desktop can turn a longer paste
 into an attachment. While words are in the box unsent, `<receipt>.typing`
 stands beside the receipts. On GNOME the clipboard comes back in every format
 unless you copied something meanwhile. X11 puts back plain text only: save rich
@@ -114,9 +116,9 @@ answered in 10 seconds. The link stays queued and Desktop takes it once it
 answers. Anything that hands Desktop a link should run this script (feature
 `link`) with the same gate, `eli-desktop-link-<uid>` in the temporary folder.
 
-## GNOME Wayland: the Keyboard lender (agent mail only)
+## GNOME Wayland: the Keyboard lender
 
-Neither phone command uses the extension, RemoteDesktop or key-hold.
+Working phone turns do not use the extension, RemoteDesktop or key-hold.
 Desktop's Paste does nothing unless its window has the keyboard, and on Wayland no program can take that. When the
 GNOME Shell extension in this folder is loaded, it lends Desktop the keyboard for the paste (about half a second)
 without raising or moving anything, and returns it afterwards or at the person's first key.
@@ -140,9 +142,9 @@ any program of the same user can call, and it lends the keyboard to a Claude win
 ## Send now
 
 `--now` on `bridge` (feature `bridge-now`) or `act` (feature `act-now`) goes in at
-once when a background route is available. It does not override the matching
-chat, prompt, dialog, focus or draft checks. `phone-background` in
-`splice-cowork features` identifies this behavior.
+once when a route is available. It does not authorize replacing a draft or
+answering a different chat or request. `phone-at-rest` in `splice-cowork features`
+identifies the split between working and resting delivery.
 
 ## Signed Torad Code replies
 

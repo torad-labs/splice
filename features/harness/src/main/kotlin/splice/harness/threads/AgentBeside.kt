@@ -55,8 +55,10 @@ internal class AgentBeside(
 ) {
     private val wire = AgentWire()
 
-    /** The work of each kept call made beside the client's, by the call's key, while it runs. */
-    private val working = ConcurrentHashMap<String, Working>()
+    /** The key covers the client's visible message, which two sessions can have in common. The work is not shared. */
+    private data class WorkKey(val session: String, val message: String)
+
+    private val working = ConcurrentHashMap<WorkKey, Working>()
 
     /** Keeps [call] for [session] and starts the work of [asked], the calls it made beside the client's. It returns
      *  once every worker has been asked, or its work has ended without asking it: the client gets its own calls only
@@ -74,49 +76,50 @@ internal class AgentBeside(
             answers.answered(asked, settled).also { if (it is Answered.Results) keep(session, owned, it.blocks) }
         }
         work.invokeOnCompletion { sent.complete(Unit) }
-        working[call.key] = Working(asked, work, voices)
+        working[WorkKey(session, call.key)] = Working(asked, work, voices)
         work.start()
         sent.await()
     }
 
     /** Waits, at most [withinMs], until the work of every call here has ended, its results kept for the next daemon. */
-    suspend fun finish(withinMs: Long) {
-        withTimeoutOrNull(withinMs) { working.values.map { it.answered }.joinAll() }
-    }
+    suspend fun finish(withinMs: Long): Boolean =
+        withTimeoutOrNull(withinMs) { working.values.map { it.answered }.joinAll() } != null
 
     /** [matches] with every result made beside the client's that has not come yet, waited for while [on]'s turn is
-     *  held, also from the daemon before this one while it still works the call. A call whose work is gone failed, or
-     *  is left out, its message going as the client holds it, when its capability is no longer declared either. */
+     *  held, also from the daemon before this one while it still works the call. A missing result is not proof
+     *  the tool did nothing, even if the next daemon no longer offers that tool. */
     suspend fun paid(session: String, matches: List<Match>, on: CallFor): Owed {
-        val paid = matches.mapNotNull { match ->
+        val paid = matches.map { match ->
             when (val answered = due(session, match.call, on)) {
                 is Answered.Results -> Match(match.at, delivered(session, match.call, answered.blocks))
                 is Answered.Refused -> {
                     records.put(session, match.call.copy(leftOut = true))
                     return Owed.Refused(answered.why)
                 }
-                null -> null.also { records.put(session, match.call.copy(leftOut = true)) }
             }
         }
         return Owed.Paid(paid)
     }
 
-    /** What [call] made beside the client's calls came to; null when it is left out. */
-    private suspend fun due(session: String, call: KeptCall, on: CallFor): Answered? {
-        val work = working[call.key]
+    /** What [call] made beside the client's calls came to. */
+    private suspend fun due(session: String, call: KeptCall, on: CallFor): Answered {
+        val key = WorkKey(session, call.key)
+        val work = working[key]
         // work under way here is owed whatever this request is offered: only a lost one looks its tool up again
         if (work != null) {
             return try {
                 answers.held(work.asked, on, work.voices) { work.answered.await() }
             } finally {
                 // work that ended, failed work too, is not waited for again; work this request left under way is
-                if (work.answered.isCompleted) working.remove(call.key, work)
+                if (work.answered.isCompleted) working.remove(key, work)
             }
         }
         val handedOn = handedOn(session, call, on)
         if (handedOn != null) return Answered.Results(handedOn.beside.mapNotNull { it.block })
-        val asked = asked(call, on) ?: return null
         val why = if (call.worker == owners.self) ENDED_UNANSWERED else LOST
+        val asked = asked(call, on) ?: return Answered.Results(
+            call.beside.map { wire.result(it.id, "${it.capability}: $why.", error = true) },
+        )
         return answers.answered(asked, asked.map { Settled.Failed(why) })
     }
 
@@ -193,7 +196,8 @@ private data class Working(
 private const val HANDED_ON_POLL_MS = 100L
 
 /** why: what the model is told of a call whose worker's run did not outlive a restart of the daemon. */
-private const val LOST = "its work was lost when splice restarted"
+private const val LOST =
+    "its result was lost when splice restarted. The call may have taken effect. Check its status before repeating it"
 
 /** why: and of one this daemon was working that ended with no answer. */
 private const val ENDED_UNANSWERED = "its work ended without an answer"

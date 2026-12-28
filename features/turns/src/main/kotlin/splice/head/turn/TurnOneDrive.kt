@@ -55,8 +55,8 @@ internal class TurnOneDrive(
 
     /** #523: the cut a retiring head makes, and how many turns it kept. A turn whose upstream has begun answering is
      *  kept to its end, because Claude Code does not send again a turn cut after its answer began: the session stops
-     *  until someone types into it. A turn held on a capability is kept too: its wait ends and it goes upstream as
-     *  today, or goes on where the tool still answers. Every other turn is cut as [stopActive] cuts it: its client has
+     *  until someone types into it. A held turn is kept too: pre-turn waits end, and admitted model calls finish.
+     *  Every other turn is cut as [stopActive] cuts it: its client has
      *  read nothing but pings, so it sends the turn again and the next daemon answers. */
     fun retireActive(): Int {
         val held = harness.retire()
@@ -71,9 +71,16 @@ internal class TurnOneDrive(
         return kept.size
     }
 
-    /** The turns this head kept have ended: waits, at most [withinMs], for the calls they left at work, whose results
-     *  the next daemon puts into their sessions' next requests. */
-    suspend fun finishCalls(withinMs: Long): Unit = harness.finish(withinMs)
+    /** At the deadline, cut even held turns before stopping their tools. A normal stop releases a hold into another
+     *  model round, which there is no time for here. Otherwise the remaining budget belongs to calls beside the
+     *  client's, whose results the next daemon will read. */
+    suspend fun finishCalls(withinMs: Long) {
+        if (withinMs <= 0) {
+            val expired = synchronized(lifecycle) { activeJobs.keys.toList() }
+            expired.forEach { it.cancel(HeadRestart.Deadline()) }
+        }
+        harness.finish(withinMs)
+    }
 
     /** The same driver is used after a head restart; new turns may run again. */
     fun headStarted() {

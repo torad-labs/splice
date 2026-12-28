@@ -24,8 +24,10 @@ import splice.head.HeadHealthCounters
 import splice.upstream.Provider
 import java.io.IOException
 
-/** A head-owned cut, issued before the server closes client sockets so the seal can still write a retry. */
-internal class HeadRestart : CancellationException("splice restarted while this request was running")
+/** A head-owned cut, issued before the server closes client sockets so the seal can still write the ending. */
+internal open class HeadRestart : CancellationException("splice restarted while this request was running") {
+    class Deadline : HeadRestart()
+}
 
 internal class CancellationSeal(
     private val provider: Provider,
@@ -35,8 +37,10 @@ internal class CancellationSeal(
     private val usageStamp: TurnUsageStamp,
 ) {
     /** Coroutine recovery may wrap the explicit head-owned cancellation. */
-    fun isRestart(cause: Throwable): Boolean =
-        generateSequence(cause) { it.cause }.take(CAUSE_DEPTH).any { it is HeadRestart }
+    fun isRestart(cause: Throwable): Boolean = restart(cause) != null
+
+    private fun restart(cause: Throwable): HeadRestart? =
+        generateSequence(cause) { it.cause }.take(CAUSE_DEPTH).filterIsInstance<HeadRestart>().firstOrNull()
 
     private fun retainCleanup(original: CancellationException, cleanup: Throwable) {
         if (cleanup !== original) original.addSuppressed(cleanup)
@@ -135,6 +139,7 @@ internal class CancellationSeal(
 
     private fun endingOf(drive: TurnDrive, cause: Throwable): Ending {
         val fired = drive.watchdog.fired
+        val restart = restart(cause)
         return when {
             // The operator's stop is permanent and never advertises a retry.
             generateSequence(cause) { it.cause }.take(CAUSE_DEPTH).any { it is OperatorStop } -> Ending(
@@ -144,13 +149,7 @@ internal class CancellationSeal(
                 outcome = OutcomeTags.error("stopped"),
                 local = false,
             )
-            isRestart(cause) -> Ending(
-                cause = FailureCause.Splice.Stopped(StoppedBy.RESTART),
-                kind = "restarted",
-                detail = ": the head ended this request before closing its engine",
-                outcome = OutcomeTag.RESTARTED.wire,
-                local = true,
-            )
+            restart != null -> restarted(drive, restart)
             // The no-progress limit is its OWN ending, not a cancellation: nobody cancelled this turn, splice
             // gave up on it because the model sent nothing for the limit. Recorded apart so Requests can list the
             // turns splice gave up on, and so a quiet model does not read as an overloaded provider (console
@@ -169,6 +168,21 @@ internal class CancellationSeal(
             fired != null -> cancelled(fired.cause)
             else -> cancelled(FailureCause.Splice.Internal())
         }
+    }
+
+    private fun restarted(drive: TurnDrive, restart: HeadRestart): Ending {
+        val by = when {
+            !drive.signals.agentTool.started -> StoppedBy.RESTART
+            restart is HeadRestart.Deadline -> StoppedBy.TOOL_HANDOVER
+            else -> StoppedBy.TOOL_STOP
+        }
+        return Ending(
+            cause = FailureCause.Splice.Stopped(by),
+            kind = "restarted",
+            detail = ": the head ended this request before closing its engine ($by)",
+            outcome = OutcomeTag.RESTARTED.wire,
+            local = true,
+        )
     }
 
     private fun cancelled(why: FailureCause): Ending = Ending(

@@ -6,7 +6,6 @@ import splice.core.failure.FailureCause
 import splice.core.failure.LoginOwner
 import splice.core.failure.Outlast
 import splice.core.failure.ProtocolFault
-import splice.core.failure.StoppedBy
 
 /** Classifies whether the held cause can heal on retry; ClientWire alone chooses its HTTP/error representation. */
 internal object FailureFamilies {
@@ -41,7 +40,7 @@ internal object FailureFamilies {
         is FailureCause.Splice.NoLogin -> ClientWire.Family.HELD_LOGIN
         is FailureCause.Splice.Declined -> declined(cause.why)
         is FailureCause.Splice.HoldOutlasted -> outlasted(cause)
-        is FailureCause.Splice.Stopped -> again(cause.by != StoppedBy.CONSOLE)
+        is FailureCause.Splice.Stopped -> again(cause.by.resendable)
         is FailureCause.Splice.Protocol -> again(cause.fault == ProtocolFault.CODE_MODE_START)
         // A failure inside splice that the same request earns again is P, not R: an unparseable base_url throws
         // identically on every send (V4-81), and R's promise is that a re-send can heal it. Section 11 lists

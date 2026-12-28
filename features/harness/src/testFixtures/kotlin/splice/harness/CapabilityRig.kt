@@ -13,6 +13,7 @@ import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -86,6 +87,7 @@ public data class Turn(
     val tools: Boolean = true,
     val model: String = "claude-astra--astra-large",
     val system: String? = null,
+    val stream: Boolean = true,
 )
 
 /** How the worker answers: with [status] and, from a 200, [lines]; [held] answers only once the rig lets go. */
@@ -191,7 +193,11 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
         val server = HeadServer(
             provider = dialect(tuning()),
             listenPort = 0,
-            deps = headDeps(tmp = dir, seams = HeadDeps.HeadSeams(session = sessions(folder, harness, workers))),
+            deps = headDeps(
+                tmp = dir,
+                log = LogSink { logs += it },
+                seams = HeadDeps.HeadSeams(session = sessions(folder, harness, workers)),
+            ),
         )
         server.start()
         heads[server] = dir
@@ -215,6 +221,13 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
     /** Sends [turn] to [head], with [headers] of the caller's own beside Claude Code's, and answers what the client's
      *  stream carried. */
     public suspend fun send(head: HeadServer, turn: Turn, headers: Map<String, String> = emptyMap()): String =
+        response(head, turn, headers).bodyAsText()
+
+    public suspend fun response(
+        head: HeadServer,
+        turn: Turn,
+        headers: Map<String, String> = emptyMap(),
+    ): HttpResponse =
         client.post("http://127.0.0.1:${head.port}/v1/messages") {
             header("Content-Type", "application/json")
             header("User-Agent", turn.userAgent)
@@ -222,7 +235,7 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
             turn.agent?.let { header("x-claude-code-agent-id", it) }
             headers.forEach { (name, value) -> header(name, value) }
             setBody(body(turn))
-        }.bodyAsText()
+        }
 
     /** Polls [done] with a deadline, never a sleep for a duration (kt-tests-no-wall-clock). */
     public fun awaitUntil(what: String, done: () -> Boolean) {
@@ -244,7 +257,8 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
     private fun body(turn: Turn): String {
         val tools = if (turn.tools) """"tools":[{"name":"Read","input_schema":{"type":"object"}}],""" else ""
         val system = turn.system?.let { """"system":${Json.encodeToString(it)},""" }.orEmpty()
-        return """{"model":"${turn.model}","stream":true,"max_tokens":64,$tools$system"messages":${turn.messages}}"""
+        return """{"model":"${turn.model}","stream":${turn.stream},"max_tokens":64,$tools$system""" +
+            """"messages":${turn.messages}}"""
     }
 
     private fun tuning() = ProviderTuning(

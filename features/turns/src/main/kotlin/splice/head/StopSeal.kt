@@ -3,6 +3,7 @@ package splice.head
 
 import splice.upstream.Waiter
 import splice.upstream.retry.InflightGate
+import java.util.concurrent.TimeUnit
 
 /** How often the wait looks again. */
 private const val SEAL_POLL_MS = 50L
@@ -16,8 +17,10 @@ internal class StopSeal(
 ) {
     /** Waits, polling through the injected waiter, until the head is idle or [deadlineNs] (a nanoTime reading) passes. */
     suspend fun settle(deadlineNs: Long) {
-        while (gate.snapshot().inflight + calls() > 0 && System.nanoTime() < deadlineNs) {
-            waiter.wait(SEAL_POLL_MS)
+        while (gate.snapshot().inflight + calls() > 0) {
+            val left = deadlineNs - System.nanoTime()
+            if (left <= 0) return
+            waiter.wait(TimeUnit.NANOSECONDS.toMillis(left).coerceIn(1L, SEAL_POLL_MS))
         }
     }
 }

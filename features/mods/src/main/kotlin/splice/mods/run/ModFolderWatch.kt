@@ -38,14 +38,17 @@ internal class ModFolderWatch(
     private val pending = mutableMapOf<Path, ModSupervisor>()
     private val retiring = mutableSetOf<ModSupervisor>()
     private var stopped = false
+
+    // Whether the last look left a package for the next one, because its previous process is still stopping.
+    private var postponed = false
     var job: Job? = null
         private set
 
     /** Completes after the first look at the folder, with every package it found starting. */
     val scanned = CompletableDeferred<Unit>()
 
-    // Whether the last look found the folder served. An idle or untrusted project's packages are withdrawn, and only a
-    // look begun after it is served again finds them.
+    // Whether the last look found the folder served and postponed no package in it. An idle or untrusted project's
+    // packages are withdrawn, and only a look begun after it is served again finds them.
     private val found = MutableStateFlow(false)
 
     fun start(scope: CoroutineScope) {
@@ -65,7 +68,7 @@ internal class ModFolderWatch(
         val served = source.project?.served() != false
         if (!served) found.value = false
         scan()
-        if (served) found.value = true
+        found.value = served && !postponed
     }
 
     /** Waits for a look at the folder begun while it was served, the first look included. */
@@ -84,6 +87,7 @@ internal class ModFolderWatch(
         val children = source.children().toSet()
         synchronized(runner) {
             if (stopped) return
+            postponed = false
             seen.keys.removeAll(changed)
             changed.clear()
             retiring.removeAll { it.job.isCompleted }
@@ -135,7 +139,9 @@ internal class ModFolderWatch(
             return false
         }
         discard(path)
-        return retiring.none { it.mod.source == path.toString() }
+        val stopping = retiring.any { it.mod.source == path.toString() }
+        if (stopping) postponed = true
+        return !stopping
     }
 
     private fun launch(path: Path, mod: InstalledMod): Boolean {

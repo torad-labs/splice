@@ -197,7 +197,7 @@
     for (const [id, session] of S) {
       if (here.has(id) || session.ended) continue;
       const pending = pendingMoves.get(id);
-      events.push({ t: Date.now(), kind: 'left' });
+      events.push({ t: Date.now(), kind: 'left', id });
       if (pending?.waiting) {
         pending.exchange = lastExchange(session, GONE.get(id));
         pending.last = ticksOf(id).at(-1) || pending.last;
@@ -262,6 +262,7 @@
         if (!next.has(sid)) next.set(sid, []);
         next.get(sid).push({
           t: epoch(row.ts) || 0, tokens: row.in_tokens, output: row.out_tokens, cached: row.cached_tokens,
+          firstByte: row.first_byte, total: row.total,
         });
       }
     });
@@ -1075,19 +1076,20 @@
     fleet.accNone = h('div', 'rl-empty rl-no-limit');
     const unavailable = h('span', 'rl-unread-track');
     unavailable.setAttribute('aria-hidden', 'true');
-    unavailable.append(glyph('M7 19 13 5m-2 14 6-14'));
+    unavailable.append(glyph('M4 4l16 16M8 4h12v12M4 8v12h12M4 13h8'));
     const accountsLink = h('a', 'btn press', 'View accounts');
     accountsLink.href = 'accounts.html';
     accountsLink.insertAdjacentHTML('beforeend', ICON.open);
-    fleet.accNone.append(unavailable, h('span', '', 'Weekly usage not reported'), accountsLink);
+    fleet.weekLabel = h('span');
+    fleet.accNone.append(unavailable, fleet.weekLabel, accountsLink);
     sec5.append(h('h2', 'eyebrow', 'Account headroom'), fleet.accBox, fleet.accNone);
-    const sec6 = h('section', 'sec');
+    const sec6 = fleet.changes = h('section', 'sec');
     fleet.sinceCap = h('p', 'inst-cap');
     sec6.append(h('h2', 'eyebrow', 'Since you last looked'), fleet.sinceCap);
     [['finished', 'Finished'], ['started', 'Started'], ['asked', 'Asked you'], ['stuck', 'Got stuck'], ['left', 'Disconnected']].forEach(([k, label]) => {
       const kv = kvRow(label);
       kv.el.classList.add('rl-event');
-      kv.track = Deck.meter(0, k === 'stuck' || k === 'asked' ? 'var(--vermilion)' : 'var(--prussian)');
+      kv.track = Deck.meter(0, ['stuck', 'asked', 'left'].includes(k) ? 'var(--vermilion)' : 'var(--prussian)');
       kv.v.before(kv.track);
       fleet.sinceV[k] = kv;
       sec6.append(kv.el);
@@ -1159,6 +1161,8 @@
     // each plan login's week, as Accounts reads it: what is left of it, and when it resets
     const weekly = accounts.filter(a => a.seven_day_used_percent != null);
     setHidden(fleet.accNone, weekly.length > 0);
+    const accountName = accounts.length === 1 && (accounts[0].display_name || accounts[0].label);
+    setTxt(fleet.weekLabel, (accountName ? accountName + ' · ' : '') + 'Weekly usage not reported');
     for (const a of weekly) {
       const key = (a.heads || []).join('+') + '/' + (a.selector_key || a.label);
       let x = fleet.accRows.get(key);
@@ -1178,6 +1182,8 @@
     // a caption counts no seconds: in its first minute it says so in words, and the page writes nothing for it
     const looked = Date.now() - lookAt;
     const recent = events.filter(e => e.t >= lookAt);
+    // A lone departure already has both a decision and an archive link on the handoff board.
+    fleet.changes.classList.toggle('is-repeated', recent.length === 1 && recent[0].kind === 'left' && pendingMoves.has(recent[0].id));
     const span = looked < MIN ? 'Under a minute' : ago(looked);
     setTxt(fleet.sinceCap, recent.length ? span : 'No changes · ' + span);
     fleet.sinceCap.classList.toggle('rl-empty', !recent.length);
@@ -1882,32 +1888,56 @@
     title.insertAdjacentHTML('beforeend', ICON.chev);
     const figures = h('div', 'request-figures');
     const scale = Math.max(last.tokens || 0, last.output || 0);
-    if (scale) figures.append(h('div', 'request-axis', 'Token count · 0 to ' + Deck.fmt(scale)));
+    const countable = scale > 0 && scale <= 16;
+    if (scale) figures.append(h('div', 'request-axis', countable ? 'One mark per token' : 'Tokens · 0 to ' + Deck.fmt(scale)));
     for (const [label, value] of [['Input', last.tokens], ['Output', last.output]]) {
       const line = h('div', 'request-volume');
       const track = Deck.meter(value && scale ? value / scale : 0, 'var(--ink)');
       track.classList.toggle('is-missing', value == null);
       track.title = value == null ? 'Not reported' : Deck.count(value, 'token');
+      if (countable && value != null) {
+        track.classList.add('request-marks');
+        track.replaceChildren(...Array.from({ length: scale }, (_, i) => h('span', i < value ? 'used' : '')));
+      }
       line.append(h('span', '', label), track, h('span', 'mono', value == null ? 'Not reported' : Deck.count(value, 'token')));
       figures.append(line);
     }
     const cache = h('div', 'request-cache');
     const measured = last.cached != null && last.tokens > 0 && last.cached <= last.tokens;
-    const dial = h('span', 'request-dial');
-    dial.setAttribute('aria-hidden', 'true');
-    if (measured) {
-      const share = last.cached / last.tokens;
-      dial.innerHTML = '<svg viewBox="0 0 48 48"><circle cx="24" cy="24"/><circle cx="24" cy="24" pathLength="100"/></svg>';
-      dial.style.setProperty('--read-share', String(share * 100));
-      dial.append(h('span', 'mono', windowShare(share)));
-    } else {
+    const dial = shareDial(measured ? last.cached / last.tokens : null);
+    if (!measured) {
       dial.append(glyph('M5 5l14 14M4 10a8 8 0 0 0 10 10m6-6A8 8 0 0 0 10 4'));
     }
     cache.append(dial, h('strong', '', 'Read from cache'));
     if (!measured || last.cached) cache.append(h('span', 'mono', last.cached == null ? 'Not reported' : Deck.count(last.cached, 'token')));
     figures.append(cache);
     detail.append(title, figures);
+    if (last.total > 0 && last.firstByte != null && last.firstByte >= 0 && last.firstByte <= last.total) {
+      const duration = h('div', 'request-duration');
+      const track = Deck.meter(last.firstByte / last.total, 'var(--ink)');
+      track.title = 'First byte at ' + elapsedLabel(last.firstByte) + ' of ' + elapsedLabel(last.total);
+      for (const [label, ms] of [['First byte', last.firstByte], ['Total time', last.total]]) {
+        const point = h('span', '', label);
+        point.append(h('strong', 'mono', elapsedLabel(ms)));
+        duration.append(point);
+      }
+      duration.append(track);
+      detail.append(duration);
+    }
     return detail;
+  }
+
+  function elapsedLabel(ms) {
+    return ms < 1000 ? ms + ' ms' : ms < MIN ? (ms / 1000).toFixed(1) + ' s' : ago(ms);
+  }
+  function shareDial(share) {
+    const dial = h('span', 'request-dial');
+    if (share != null) {
+      dial.innerHTML = '<svg aria-hidden="true" viewBox="0 0 48 48"><circle cx="24" cy="24"/><circle cx="24" cy="24" pathLength="100"/></svg>';
+      dial.style.setProperty('--read-share', String(share * 100));
+      dial.append(h('span', 'mono', windowShare(share)));
+    }
+    return dial;
   }
 
   function windowShare(ratio) {
@@ -1916,13 +1946,23 @@
   function inputLabel(tokens) {
     return 'Last input: ' + Deck.count(tokens, 'token');
   }
-  // The track is the destination's full window; a hairline at the actual position keeps tiny inputs visible.
+  // Keep a sub-percent input legible without inflating it to a visible fraction of the window.
   function showWindow(slot, tokens, capacity) {
     const ratio = tokens != null && capacity ? tokens / capacity : null;
     const text = capacity ? 'Capacity: ' + Deck.fmt(capacity) + ' context tokens' : 'Context unknown';
     const fit = ratio == null ? '' : ratio >= 1 ? ' · May need compaction' : ' · ' + windowShare(ratio) + ' of window';
     slot.append(h('span', 'sub', text + fit));
     if (ratio != null) {
+      if (ratio < 0.01) {
+        // A ring shares the true ratio; its label carries amounts smaller than a pixel.
+        const comparison = h('span', 'window-share');
+        const label = h('span', '', 'Destination window');
+        label.append(h('strong', 'mono', Deck.count(capacity, 'token')));
+        comparison.setAttribute('aria-label', text + fit);
+        comparison.append(shareDial(ratio), label);
+        comparison.title = inputLabel(tokens) + ' · ' + text;
+        slot.append(comparison);
+      }
       const track = Deck.meter(ratio, 'var(--ink)');
       track.classList.toggle('has-input', ratio > 0);
       track.classList.toggle('is-full', ratio >= 1);
@@ -1933,6 +1973,11 @@
       slot.append(track, ruler);
     }
     return text + fit;
+  }
+  function switchWarning() {
+    const warning = h('p', 'model-warning', 'Switching may reread this chat and use more of your plan.');
+    warning.prepend(glyph('M12 3L2 21h20L12 3zm0 7v4m0 3v.1'));
+    return warning;
   }
   function modelHeading(el, provider, back) {
     const heading = h('div', 'model-heading');
@@ -1977,9 +2022,7 @@
       const last = cur && ticksOf(cur.id).at(-1);
       const tokens = last?.tokens;
       const single = cur?.model && p.models.length === 1 && !onModel(cur, p, p.models[0]);
-      const warning = h('p', 'model-warning', 'Switching may reread this chat and use more of your plan.');
-      warning.insertAdjacentHTML('afterbegin', '<svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3L2 21h20L12 3zm0 7v4m0 3v.1"/></svg>');
-      el.append(warning);
+      el.append(switchWarning());
       if (cur?.model || tokens != null) {
         const from = h('div', 'model-source');
         if (cur?.model) {
@@ -1987,7 +2030,7 @@
           name.append(providerDot(providerOf(cur)), 'From ' + modelLabel(cur));
           from.append(name);
         }
-        if (tokens != null) from.append(h('span', 'model-input mono', inputLabel(tokens)));
+        if (!single && tokens != null) from.append(h('span', 'model-input mono', inputLabel(tokens)));
         el.append(from);
       }
       const list = h('div', 'pick-list model-choices');
@@ -2005,6 +2048,7 @@
           const route = modelRoute({ model: modelLabel(cur), provider: providerOf(cur) }, name, p);
           route.lastChild.querySelector('.move-model').classList.add('nm');
           item.firstChild.replaceChildren(route);
+          if (tokens != null) item.firstChild.append(h('span', 'model-input mono', inputLabel(tokens)));
         }
         const fit = showWindow(item.firstChild, tokens, m[4]);
         item.title = m[1] + ' · ' + fit;
@@ -2145,6 +2189,7 @@
     const who = h('span', 'move-provider');
     who.append(providerDot(provider), provider ? SPLICE.label(provider) : 'Direct');
     const direction = h('span', 'move-direction', target ? 'To' : 'From');
+    direction.prepend(glyph(target ? 'M4 7l8-4 8 4v10l-8 4-8-4zM4 7l8 4 8-4M12 11v10' : 'M3 4h18v5H3zm2 5v11h14V9M10 13h4'));
     const name = h('span', 'move-model', model);
     // The same model name can be served by both providers. Only the destination is a choice.
     if (target) end.append(direction, name, who);
@@ -2178,8 +2223,13 @@
           return step;
         };
         const duration = request.disconnected - request.waitedAt;
-        steps.append(point('M8 5v14M16 5v14', 'Wait until idle', 'Waited ' + (duration < 1000 ? '<1 s' : ago(duration))),
-          point('M4 4l16 16M12 5h8v8M5 10v9h10', status, Deck.clock(request.disconnected, true)));
+        const start = point('M8 5v14M16 5v14', 'Wait until idle', Deck.clock(request.waitedAt, true));
+        const elapsed = h('li', 'move-delay');
+        const scale = duration < 1000 ? 1000 : duration < 10000 ? 10000 : Math.ceil(duration / MIN) * MIN;
+        const age = Deck.meter(duration / scale, 'var(--ink)');
+        age.title = 'Waited ' + elapsedLabel(duration) + ' · 0 to ' + elapsedLabel(scale);
+        elapsed.append(h('span', '', 'Waited ' + elapsedLabel(duration)), age, h('span', 'mono', elapsedLabel(scale)));
+        steps.append(start, elapsed, point('M4 4l16 16M12 5h8v8M5 10v9h10', status, Deck.clock(request.disconnected, true)));
         card.append(steps);
       } else card.append(h('p', 'rl-task-tldr', sending ? 'Moving the session…' : status));
       if (request.disconnected && detail.owner === 'ended') card.append(h('h3', 'move-change', 'Pending model change'));
@@ -2190,6 +2240,7 @@
         showWindow(context, request.last.tokens, request.capacity);
         card.append(context);
       }
+      if (request.disconnected && detail.owner === 'ended' && !sending) card.append(switchWarning());
       if (!sending && !waiting && detail.draft) card.append(h('pre', 'rl-task-tldr move-draft', detail.draft));
       const actions = h('div', 'rl-task-acts');
       const button = (label, act, emphasis = 'quiet') => {

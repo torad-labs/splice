@@ -30,12 +30,16 @@
   --read-radius: 20px;
   --read-full: 100;
   --cv-pair: 2;
-  --cv-station: min(112rem, calc(var(--viewport-h) - var(--top-clear) - var(--edge)));
-  --cv-instruments: min(85rem, calc(var(--viewport-h) - var(--top-clear) - var(--wait-head) - var(--comp-clear)));
+  --cv-station: calc(var(--viewport-h) - var(--top-clear) - var(--edge));
+  --cv-frost: inset 0 var(--vol-top-y) var(--vol-blur) var(--vol-spread) var(--vol-top),
+    inset 0 calc(-1 * var(--vol-bot-y)) var(--vol-blur) var(--vol-spread) var(--vol-bot);
+  --cv-excerpt: 56ch;
+  --cv-scale: color-mix(in srgb, var(--ink) 24%, transparent);
+  --cv-dark-room: rgb(10 11 13);
+  --cv-dot: 0.88rem;
   --cv-next-angle: 45deg;
   --cv-bead: 0.6rem;
   --read-angle: -90deg;
-  --wait-head: calc(var(--sp-7) + var(--fs-title) * var(--lh-tight) + var(--sp-2) + var(--fs-small) * var(--lh));
   --wait-exchange: minmax(0, 1fr) minmax(0, 1fr);
   --cv-warning-bg: var(--fill);
   --cv-warning-rim: var(--raised-rim);
@@ -530,8 +534,12 @@ body.is-conv .comp-wrap .comp {
 .model-choices .pk-row:hover .model-choose { text-decoration: underline; text-underline-offset: var(--underline-off); }
 .model-warning .ico { flex: none; margin-top: var(--focus-w); color: var(--ink); }
 .lens .pk-row .meter, .move-window .meter { display: block; width: 100%; margin-top: var(--sp-2); height: var(--req-h); }
-.meter.has-input { overflow: visible; }
-.meter.has-input i::after { content: ""; position: absolute; inset-block: calc(-1 * var(--focus-w)); right: 0; width: var(--focus-w); background: inherit; }
+.meter.has-input i { min-width: var(--focus-w); }
+.window-share, .move-direction .cv-glyph { display: none; }
+.pk-row .model-input { display: block; margin-block: var(--sp-1); color: var(--ink-quiet); }
+.move-steps .move-delay { padding-left: calc(var(--ico) + var(--sp-2)); font-size: var(--fs-micro); }
+.move-delay .meter { flex: 1; }
+.move .model-warning { font-size: var(--fs-small); }
 .meter.is-full i { background: var(--ormolu); }
 
 /* The pending handoff leads with the session and the reason it stopped. The two named endpoints remain
@@ -589,6 +597,7 @@ body.is-conv .comp-wrap .comp {
     --conv-bar-h: var(--sp-5);
     --conv-jump-bottom: calc(var(--comp-stack-h) + var(--sp-7) + var(--sp-5));
   }
+  :root:not([data-theme="day"]):has(body:is(.is-handoff, .is-conv)) { background: var(--cv-dark-room); }
   body.deck-workspace {
     display: grid;
     grid-template-columns: minmax(0, 1fr) var(--fleet-pane);
@@ -637,6 +646,7 @@ body.is-conv .comp-wrap .comp {
   .rail-body .rl-ended .rl-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(var(--event-value), auto); }
   .rail-body .rl-acts { gap: var(--sp-1); }
   .rl-acts .rl-row {
+    position: relative;
     grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--sp-1) var(--sp-3);
     padding: var(--sp-3) var(--sp-4); background: var(--fill);
   }
@@ -672,7 +682,14 @@ body.is-conv .comp-wrap .comp {
   .rl-acts .rl-r-sub { font-family: var(--font-text); font-size: var(--fs-small); }
   .rail-body .rl-identity { grid-template-columns: var(--cv-facts); }
   .rl-identity .lede { grid-column: 1 / -1; font-size: var(--fs-figure); }
-  .rl-identity .rl-kv { flex-direction: column; align-items: stretch; gap: var(--sp-1); min-width: 0; }
+  .rl-identity .rl-kv {
+    flex-direction: column; align-items: stretch; gap: var(--sp-2); min-width: 0;
+    padding: var(--sp-4); background: var(--fill); border-radius: var(--r-inner);
+  }
+  .rl-identity .rl-kv:has(.rl-unknown) { background: transparent; outline: var(--hair) dashed var(--cv-standby); }
+  .rl-identity .rl-kv .rl-unknown::before { display: none; }
+  .rl-identity .rl-kv > span { overflow-wrap: anywhere; }
+  .rl-identity .lede { min-height: var(--sp-6); }
   .rl-identity .rl-kv > span:first-child { font-size: var(--fs-small); }
   .rl-identity .rl-kv > span:last-child { text-align: left; font-size: var(--fs-name); }
 
@@ -687,6 +704,14 @@ body.is-conv .comp-wrap .comp {
   .is-conv .model-heading .btn { font-size: var(--fs-body); }
   .is-conv .model-choices .nm { font-size: var(--fs-name); }
   .is-conv .model-input { font: var(--w-med) var(--fs-body) / var(--lh) var(--font-text); }
+  .window-share { display: flex; align-items: center; gap: var(--sp-4); }
+  .window-share > :last-child { display: grid; gap: var(--sp-1); font: var(--fs-body) / var(--lh) var(--font-text); }
+  .window-share strong { font-size: var(--fs-name); font-weight: var(--w-med); }
+  .window-share .request-dial { font-size: var(--fs-body); }
+  .is-conv .model-choices .window-share { margin-top: var(--sp-3); }
+  .is-conv .model-choices .sub:has(+ .window-share),
+  .is-conv .model-choices .window-share ~ :is(.meter, .window-ruler),
+  .move-window .sub:has(+ .window-share), .move-window .window-share ~ :is(.meter, .window-ruler) { display: none; }
   .is-conv .model-choices .sub { font-size: var(--fs-small); }
   .is-conv .model-choices .pk-row { padding: var(--sp-4); gap: var(--sp-4); border: var(--hair) solid var(--raised-rim); }
   .is-conv .model-warning { padding: var(--sp-3); font-size: var(--fs-body); align-items: center; }
@@ -761,11 +786,12 @@ body.is-conv .comp-wrap .comp {
     min-height: calc(var(--viewport-h) - var(--top-clear) - var(--cv-footprint, var(--comp-clear)));
     border-radius: var(--r-rail) var(--r-rail) 0 0;
     background: var(--pt-rest);
-    box-shadow: 0 0 0 var(--hair) var(--raised-rim);
+    box-shadow: 0 0 0 var(--hair) var(--raised-rim), var(--cv-frost), var(--face-depth);
   }
-  .is-conv .head { padding: var(--sp-5); }
+  .is-conv .head { padding: var(--sp-6) var(--sp-6) var(--sp-5); }
+  .is-conv .head h1, .is-handoff .head h1 { font-weight: var(--w-med); margin-top: 0; }
   body.is-conv:not(.locked) .conv { display: flex; flex-direction: column; flex: 1; }
-  .is-conv :is(.cv-steer, .cv-redir, .cv-thread, .cv-end) { margin: 0; max-width: 100%; padding-inline: var(--sp-5); }
+  .is-conv :is(.cv-steer, .cv-redir, .cv-thread, .cv-end) { margin: 0; max-width: 100%; padding-inline: var(--sp-6); }
   .is-conv .cv-end { padding-block: 0 var(--sp-6); }
   .is-conv .cv-end:has(.cv-dock:empty) { display: none; }
   .cv-steer { gap: var(--sp-2); padding-block: var(--sp-3); border-top: var(--hair) solid var(--hairline); }
@@ -781,7 +807,7 @@ body.is-conv .comp-wrap .comp {
   }
   .is-conv:has(.session-picker:not([hidden]) .model-heading) #stModel::before {
     content: ""; position: absolute; top: 50%; right: 100%;
-    width: calc(var(--sp-5) + var(--gap)); border-top: var(--focus-w) solid var(--ink);
+    width: calc(var(--sp-6) + var(--gap)); border-top: var(--focus-w) solid var(--ink);
   }
   .is-conv:has(.session-picker:not([hidden]) .model-heading) .cv-index .cv-peer.is-cur .cv-peer-state,
   .is-conv:has(.session-picker:not([hidden]) .model-heading) :is(.cv-comp-lamp, #sub .head-state) { display: none; }
@@ -789,12 +815,13 @@ body.is-conv .comp-wrap .comp {
   .is-conv .cv-index .cv-peer { padding-block: var(--sp-4); }
   .is-conv .rl-facts .rl-kv {
     grid-template-columns: auto minmax(0, 1fr); align-content: center;
-    padding-block: var(--sp-4); column-gap: var(--sp-3);
+    padding-block: var(--sp-5); column-gap: var(--sp-3);
   }
   .is-conv .rl-facts .rl-kv > :first-child { grid-column: 1 / -1; font-size: var(--fs-body); }
   .is-conv .rl-facts .rl-kv > :last-child { grid-row: var(--cv-pair); }
   .is-conv .rl-turns { display: flex; grid-column: var(--cv-pair); grid-row: var(--cv-pair); gap: var(--focus-w); align-self: center; }
   .is-conv .rl-turns i { width: var(--cv-bead); height: calc(var(--share) * var(--sp-4)); align-self: end; background: var(--ink); border-radius: var(--focus-w); }
+  .is-conv .rl-turns i:only-child { width: var(--cv-dot); height: var(--cv-dot); border-radius: 50%; }
   .is-conv .cv-index .is-solo .ico { display: none; }
   .is-conv .cv-index .is-solo > span:first-child::before { content: ""; box-sizing: border-box; height: var(--ico); width: var(--ico); border: var(--focus-w) dashed var(--ink-faint); border-radius: 50%; }
   .is-conv .rl-rename { gap: var(--sp-3); }
@@ -812,7 +839,7 @@ body.is-conv .comp-wrap .comp {
   .cv-reader .rv .rv-user { padding: var(--sp-3) var(--sp-4); }
   .cv-reader .rv .rv-row-user + .rv-row { margin-top: var(--sp-6); }
   .is-conv:has(.session-picker:not([hidden]) .model-choices) #comparison:not(:empty) {
-    display: block; padding: 0 var(--sp-5) var(--sp-5);
+    display: block; padding: 0 var(--sp-6) var(--sp-5);
   }
   .is-conv:has(.session-picker:not([hidden])) .cv-thread { padding-block: var(--sp-6); }
   .request-reading {
@@ -835,6 +862,18 @@ body.is-conv .comp-wrap .comp {
   .request-volume > :first-child { min-width: var(--event-label); }
   .request-volume .mono { min-width: var(--cv-choice-title); text-align: right; font-size: var(--fs-small); }
   .request-volume .meter { width: 100%; height: var(--cv-stripe); }
+  .request-volume .request-marks { display: flex; gap: var(--sp-1); background: none; border-radius: 0; height: var(--sp-4); }
+  .request-marks > span { flex: 1; border-radius: var(--focus-w); background: var(--track); }
+  .request-marks > .used { background: var(--ink); }
+  .request-duration {
+    display: grid; grid-template-columns: var(--wait-exchange); gap: var(--sp-3);
+    border-top: var(--hair) solid var(--hairline); padding-top: var(--sp-4);
+  }
+  .request-duration > span:not(.meter) { display: flex; gap: var(--sp-3); flex-wrap: wrap; align-items: baseline; }
+  .request-duration > span:nth-child(even) { justify-content: end; }
+  .request-duration strong { font-weight: var(--w-med); font-size: var(--fs-name); }
+  .request-duration .meter { display: block; grid-column: 1 / -1; width: 100%; height: var(--cv-stripe); }
+  .request-duration .meter::after { content: ""; position: absolute; inset: 0; border: var(--hair) solid var(--cv-standby); border-radius: inherit; }
   .request-volume .meter.is-missing { background: none; border: var(--hair) dashed var(--ink-quiet); }
   .request-axis { grid-column: 1; font-size: var(--fs-small); color: var(--ink-quiet); }
   .request-volume { grid-column: 1; }
@@ -855,7 +894,7 @@ body.is-conv .comp-wrap .comp {
   .request-dial .ico { width: var(--fs-title); height: var(--fs-title); color: var(--ink-quiet); }
   .cv-comp-name { white-space: normal; overflow-wrap: anywhere; }
   .cv-comp-bar { gap: var(--sp-3); }
-  body.is-conv .comp-wrap { gap: var(--sp-2); padding-inline: var(--sp-5); background: var(--opaque-glass); box-shadow: 0 0 0 var(--hair) var(--raised-rim); }
+  body.is-conv .comp-wrap { gap: var(--sp-2); padding-inline: var(--sp-6); background: var(--opaque-glass); box-shadow: 0 0 0 var(--hair) var(--raised-rim); }
 
   /* While comparing models, put the two messages and their reply box next to the choices.
      Sticky still follows the viewport edge when the conversation is longer than the desk. */
@@ -875,7 +914,8 @@ body.is-conv .comp-wrap .comp {
   .is-conv .rail-r .rail-body { flex: 1; align-content: space-between; gap: var(--sp-5); }
   .is-conv .rail-r .sec + .sec { padding-top: var(--sp-5); }
   .is-conv .rail-r .inst { gap: var(--sp-4); }
-  .is-conv .rl-acts .rl-row { gap: var(--sp-1) var(--sp-4); padding: var(--sp-4); }
+  .is-conv .rl-elapsed i { min-width: var(--focus-w); }
+  .is-conv .rl-acts .rl-row { gap: var(--sp-1) var(--sp-4); padding: var(--sp-4); border: var(--hair) solid var(--pt-rim); }
   .is-conv .rl-acts .rl-r-nm { font-size: var(--fs-name); }
   .is-conv .rl-acts .rl-row:not(.danger)::before {
     content: ""; position: absolute; right: var(--sp-5); top: 50%;
@@ -902,113 +942,129 @@ body.is-conv .comp-wrap .comp {
     border-radius: 0 0 var(--r-rail) var(--r-rail);
   }
 
-  /* An interrupted wait has one decision at the top. The empty team lanes share
-     the row below rather than forcing the last exchange into a fourth column. */
+  /* A single stopped client leaves a decision, the saved exchange and a narrow
+     fleet column. Keep the small team directory in that column, not across the desk. */
   body.deck-workspace:not(.is-conv):has(#board > .team:nth-child(n+7)) { grid-template-columns: minmax(0, 1fr) var(--rail-w); }
   body:not(.is-conv) .comp-wrap { left: var(--edge); transform: none; width: var(--comp-w); }
   body.deck-workspace.is-handoff {
     grid-template-columns: minmax(0, 1fr) var(--wait-fleet);
-    grid-template-areas: "work evidence" "manager manager";
-    grid-template-rows: auto 1fr;
+    grid-template-areas: "heading heading" "decision evidence" "decision teams" "manager manager";
+    grid-template-rows: auto 1fr auto auto;
+    row-gap: var(--gap);
+    padding-block: var(--top-clear) var(--edge);
     min-height: var(--viewport-h);
   }
-  .is-handoff .field { min-height: auto; padding-bottom: 0; }
-  .is-handoff .centre {
-    display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr auto;
-    min-height: calc(var(--wait-head) + var(--cv-instruments));
-  }
-  .is-handoff .head { min-height: var(--wait-head); align-items: center; }
+  .is-handoff .field, .is-handoff .centre { display: contents; }
+  .is-handoff .head { grid-area: heading; align-items: center; padding: 0; min-height: var(--sp-7); }
   .is-handoff .head #sub:empty, .is-handoff #modBoard:has(#mods[hidden]) { display: none; }
   .is-handoff .head #q { border: var(--hair) solid var(--raised-rim); background: var(--opaque-glass); min-height: var(--sp-6); }
   .is-handoff .rail-r {
     padding: var(--sp-6); align-self: stretch; position: relative; top: auto;
-    margin-block: calc(var(--top-clear) + var(--wait-head)) 0;
+    margin: 0; --glass-bg: var(--pt-rest);
   }
-  .is-handoff .pending-moves { margin: 0; align-items: stretch; }
+  .is-handoff .pending-moves { grid-area: decision; margin: 0; align-self: stretch; align-items: stretch; }
   .is-handoff .pending-moves .move-item { align-items: stretch; }
   .is-handoff .move-item:only-child:has(.move-exchange) { grid-template-columns: var(--wait-decision) minmax(0, 1fr); gap: var(--gap); }
-  .is-handoff .pending-moves .move {
-    background: var(--raised-glass); padding: var(--sp-6); gap: var(--sp-5);
-    box-shadow: inset 0 var(--hair) 0 var(--glass-edge), 0 var(--glass-shadow-y) var(--glass-shadow-blur) var(--glass-shadow);
+  .is-handoff .pending-moves .move, .is-handoff .move-exchange, .is-handoff .board {
+    border: var(--hair) solid var(--raised-rim); border-radius: var(--r-rail);
+    padding: var(--sp-6); gap: var(--sp-5); background: var(--pt-rest);
+    box-shadow: var(--cv-frost), var(--face-depth);
   }
-  .is-handoff .move .rl-task-title { font-size: var(--fs-figure); }
-  .is-handoff .move-change { display: block; font-size: var(--fs-name); margin: 0; font-weight: var(--w-med); align-self: end; }
-  .is-handoff .move .rl-task-acts { align-self: end; gap: var(--sp-3); }
+  .is-handoff .pending-moves .move {
+    background: var(--raised-glass); align-content: space-between;
+    box-shadow: var(--cv-frost), var(--face-edge), 0 var(--glass-shadow-y) var(--glass-shadow-blur) var(--glass-shadow);
+  }
+  .is-handoff .move .rl-task-title, .is-handoff .move-exchange h2, .is-handoff .rail-body .rl-idle h2 {
+    display: flex; align-items: center; min-height: var(--sp-6); font-size: var(--fs-title); font-weight: var(--w-med);
+  }
+  .is-handoff .move .rl-task-title .lamp { width: var(--fs-figure); height: var(--fs-figure); }
+  .is-handoff .move-change {
+    display: block; font-size: var(--fs-figure); margin: 0; font-weight: var(--w-med);
+    border-top: var(--hair) solid var(--raised-rim); padding-top: var(--sp-6);
+  }
+  .is-handoff .move .rl-task-acts { gap: var(--sp-3); }
   .is-handoff .move .rl-task-acts .btn:not(.primary) { border: var(--hair) solid var(--raised-rim); }
   .is-handoff .move .btn { min-height: var(--sp-7); padding-inline: var(--sp-4); border-radius: var(--r-bar); font-size: var(--fs-name); }
+  .is-handoff .move .model-warning { align-items: center; font-size: var(--fs-name); padding: var(--sp-4); gap: var(--sp-3); }
   .is-handoff .move-steps { gap: var(--sp-4); position: relative; font-size: var(--fs-name); }
   .is-handoff .move-steps li { gap: var(--sp-3); }
-  .is-handoff .move-steps li + li::before {
-    content: ""; position: absolute; left: var(--sp-4); top: var(--sp-6);
-    bottom: var(--sp-6); border-left: var(--focus-w) dashed var(--cv-standby);
+  .is-handoff .move-steps::before {
+    content: ""; position: absolute; left: var(--sp-5); top: var(--sp-7);
+    bottom: var(--sp-7); border-left: var(--focus-w) dashed var(--cv-standby);
   }
   .is-handoff .move-steps .cv-glyph {
-    width: var(--sp-6); height: var(--sp-6); background: var(--fill); border-radius: 50%;
+    width: var(--sp-7); height: var(--sp-7); background: var(--fill); border-radius: 50%;
   }
+  .is-handoff .move-steps .ico { width: var(--fs-figure); height: var(--fs-figure); }
   .is-handoff .move-steps li:last-child .cv-glyph { background: var(--tint-out); }
   .is-handoff .move-steps .mono { font-size: var(--fs-body); }
-  .is-handoff .move-route { gap: var(--sp-5); padding-block: var(--sp-5); }
-  .is-handoff .move-end { gap: var(--sp-3); }
+  .is-handoff .move-delay { padding-left: calc(var(--sp-7) + var(--sp-3)); font-size: var(--fs-body); }
+  .is-handoff .move-delay .meter { height: var(--cv-stripe); background: var(--cv-scale); }
+  .is-handoff .request-dial svg:not(.ico) { stroke: var(--cv-scale); }
+  .is-handoff .move-route { gap: var(--sp-4); padding: 0; border: 0; align-items: stretch; }
+  .is-handoff .move-end {
+    gap: var(--sp-3); padding: var(--sp-5); border: var(--hair) solid var(--raised-rim);
+    border-radius: var(--r-menu); align-content: start;
+  }
+  .is-handoff .move-end:first-child:not(:only-child) { border-style: dashed; }
+  .is-handoff .move-end:last-child { background: var(--fill); }
+  .is-handoff .move-end .move-direction { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-body); }
+  .is-handoff .move-direction .cv-glyph { display: grid; }
   .is-handoff .move-model { font-size: var(--fs-figure); }
   .is-handoff .move-provider { font-size: var(--fs-name); }
   .move-end .rl-pdot { width: var(--dot-s); height: var(--dot-s); }
-  .is-handoff .move-window { row-gap: var(--sp-3); font-size: var(--fs-body); }
-  .is-handoff .move-window .mono { font: var(--w-med) var(--fs-body) / var(--lh) var(--font-text); }
-  .is-handoff .board, .move-exchange { padding: var(--sp-5); border-radius: var(--r-rail); }
-  .is-handoff .move-exchange { padding: var(--sp-6); align-content: normal; grid-template-rows: auto; box-shadow: var(--face-depth); }
-  .is-handoff .move-exchange .request-figures { padding-block: var(--sp-5) var(--sp-3); gap: var(--sp-4) var(--sp-5); }
+  .is-handoff .move-window { row-gap: var(--sp-3); font-size: var(--fs-body); align-items: center; }
+  .is-handoff .move-window > .mono { font: var(--w-med) var(--fs-name) / var(--lh) var(--font-text); }
+  .is-handoff .move-window .window-share { flex-direction: row-reverse; text-align: right; }
+  .is-handoff .move-exchange { align-content: space-between; }
+  .is-handoff .move-exchange .request-figures { padding-block: var(--sp-5) var(--sp-6); gap: var(--sp-4) var(--sp-5); }
+  .is-handoff .move-exchange .request-duration { padding-top: var(--sp-5); }
   .is-handoff .move-exchange .cv-index-head { align-self: start; }
-  .is-handoff .move-exchange .request-reading { align-self: end; }
-  .is-handoff .move-quote { align-content: center; gap: var(--sp-3); }
-  .is-handoff .move-quote .quiet { font-size: var(--fs-body); gap: var(--sp-2); }
+  .is-handoff .move-exchange .request-reading { padding-top: var(--sp-5); }
+  .is-handoff .move-quote { gap: var(--sp-3); }
+  .is-handoff .move-quote .quiet { font-size: var(--fs-name); gap: var(--sp-2); color: var(--ink-quiet); }
+  .is-handoff .move-exchange blockquote { max-width: min(100%, var(--cv-excerpt)); font-size: var(--fs-figure); }
+  .is-handoff .move-quote:has(+ .move-quote) blockquote { padding: var(--sp-4) var(--sp-5); }
   .is-handoff .board {
-    padding: var(--sp-6); margin-top: var(--gap);
-    grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); align-items: center;
-    gap: var(--sp-4) var(--sp-6); border: var(--hair) solid var(--raised-rim); background: var(--pt-rest);
-    box-shadow: var(--face-depth);
+    grid-area: teams; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+    align-self: stretch; gap: var(--sp-5);
   }
-  .is-handoff .board-heading { display: block; grid-column: 1 / -1; }
-  .is-handoff .board:has(.team:not(.loose, .new)) { grid-template-columns: repeat(calc(var(--cols) - var(--cv-pair)), minmax(0, 1fr)) auto; }
+  .is-handoff .board-heading { display: block; grid-column: 1; font-size: var(--fs-figure); }
   .is-handoff .board:has(.team:not(.loose, .new)) .loose.is-empty { display: none; }
-  .is-handoff .team.new { justify-self: start; }
+  .is-handoff .team.new { grid-area: 1 / var(--cv-pair); }
+  .is-handoff .board .team:not(.new) { grid-column: 1 / -1; border-top: var(--hair) solid var(--hairline); padding-top: var(--sp-5); }
   .is-handoff .team .team-name { font-size: var(--fs-name); }
   .is-handoff .board .team.is-empty:not(.loose) .team-id::after { content: "No connected sessions"; color: var(--ink-quiet); font-size: var(--fs-body); }
-  .is-handoff .board .team-top { grid-template-columns: auto minmax(0, auto) auto; justify-content: start; gap: var(--sp-4); }
-  .is-handoff .team.new .newteam { padding-inline: var(--sp-5); gap: var(--sp-3); }
-  .is-handoff .team.is-empty .team-hd { padding-inline: 0; min-height: var(--sp-7); border-bottom: 0; }
-  .is-handoff .team:not(:last-child) { border-right: var(--hair) solid var(--hairline); padding-right: var(--sp-5); }
-  .is-handoff .team-lamp { width: var(--sp-6); height: var(--sp-6); }
+  .is-handoff .board .team-top { gap: var(--sp-4); }
+  .is-handoff .team.new .newteam { padding-inline: var(--sp-4); gap: var(--sp-2); }
+  .is-handoff .team.is-empty .team-hd { padding: 0; min-height: var(--sp-7); border-bottom: 0; }
+  .is-handoff .team-lamp { width: var(--sp-7); height: var(--sp-7); }
   .is-handoff .team-zero { font-size: var(--fs-name); }
-  .is-handoff .newteam { justify-self: stretch; min-height: var(--sp-7); margin: 0; }
+  .is-handoff .newteam { margin: 0; }
   .is-handoff .rail-body { flex: 1; align-content: space-between; gap: var(--sp-5); }
-  .is-handoff .rail-body .sec { gap: var(--sp-4); }
+  .is-handoff .rail-body .sec { gap: var(--sp-5); }
   .is-handoff .rail-body .sec + .sec { padding-top: var(--sp-6); }
   .is-handoff .rail-body .sec h2 { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-figure); }
   .is-handoff .rail-body h2 .cv-glyph { display: inline-grid; width: var(--sp-5); }
   .is-handoff .rail-body h2 .ico { width: var(--fs-figure); height: var(--fs-figure); }
-  .is-handoff .rail-body .rl-empty { font-size: var(--fs-body); gap: var(--sp-4); }
-  .is-handoff .rail-body .rl-empty::before, .is-handoff .rl-prov-list:empty { display: none; }
-  .is-handoff .rl-idle .rl-empty .cv-glyph, .is-handoff .rl-single .cv-glyph {
-    display: grid; width: var(--sp-7); height: var(--sp-7); border-radius: var(--r-menu);
-    border: var(--hair) solid var(--raised-rim); background: var(--fill);
+  .is-handoff .rail-body .rl-empty { font-size: var(--fs-name); gap: var(--sp-4); overflow-wrap: anywhere; }
+  .is-handoff .rail-body .rl-empty::before, .is-handoff .rl-prov-list:empty, .is-handoff .rail-body .sec.is-repeated { display: none; }
+  .is-handoff .rl-idle .rl-empty, .is-handoff .rl-no-limit {
+    padding: var(--sp-5); border-radius: var(--r-menu); border: var(--hair) dashed var(--cv-standby);
   }
-  .is-handoff .rl-idle .cv-glyph .ico { width: var(--fs-title); height: var(--fs-title); }
-  .is-handoff .rl-no-limit { justify-content: space-between; }
-  .is-handoff .rl-no-limit .btn { font-size: var(--fs-body); }
-  .is-handoff .rl-unread-track {
-    display: flex; align-items: center; gap: var(--sp-3); flex-basis: 100%; padding-block: var(--sp-2);
+  .is-handoff .rl-idle .rl-empty .cv-glyph, .is-handoff .rl-single .cv-glyph, .is-handoff .rl-unread-track {
+    display: grid; flex: none; place-items: center; width: var(--sp-7); height: var(--sp-7); border-radius: var(--r-menu);
+    background: var(--fill); border: var(--hair) solid var(--raised-rim);
   }
-  .is-handoff .rl-unread-track::before, .is-handoff .rl-unread-track::after {
-    content: ""; flex: 1; height: var(--cv-stripe); border-radius: var(--r-inner);
-    background: var(--fill); border: var(--hair) dashed var(--cv-standby);
-  }
-  .is-handoff .rl-unread-track .ico { width: var(--fs-figure); height: var(--fs-figure); }
+  .is-handoff .rl-idle .cv-glyph .ico, .is-handoff .rl-unread-track .ico { width: var(--fs-title); height: var(--fs-title); }
+  .is-handoff .rl-no-limit .btn { margin-left: auto; font-size: var(--fs-body); }
   .is-handoff .rail-body .rl-event { font-size: var(--fs-body); gap: var(--sp-4); grid-template-columns: auto minmax(0, 1fr) auto; }
-  .is-handoff .rail-body .rl-single { padding: var(--sp-4); font-size: var(--fs-name); }
-  .is-handoff .rail-body .rl-single > :first-child { gap: var(--sp-3); }
-  .is-handoff .rail-body .rl-single .mono { font-size: var(--fs-small); }
+  .is-handoff .rail-body .rl-ended .rl-single { padding: var(--sp-5); font-size: var(--fs-name); border-radius: var(--r-menu); }
+  .is-handoff .rail-body .rl-ended .rl-single > span:first-child { gap: var(--sp-3); }
+  .is-handoff .rl-single .rl-last { flex-basis: auto; }
+  .is-handoff .rail-body .rl-single .mono { font-size: var(--fs-body); color: var(--ink-quiet); }
   .is-handoff .rail-body .rl-single:hover { background: var(--fill-hover); }
-  .is-handoff .board-heading, .move-exchange h2 { font-size: var(--fs-figure); }
+  .move-exchange h2 { font-size: var(--fs-figure); }
   .move-exchange { gap: var(--sp-5); }
   .move-exchange blockquote { font-size: var(--fs-name); }
   .move-quote { gap: var(--sp-2); }
@@ -1018,10 +1074,9 @@ body.is-conv .comp-wrap .comp {
     grid-area: manager;
     width: 100%;
     left: auto;
-    margin-block: var(--gap) var(--edge);
     padding: var(--sp-5) var(--sp-6); border-radius: var(--r-rail); background: var(--opaque-glass);
-    border: var(--hair) solid var(--raised-rim); box-shadow: var(--face-depth);
-    grid-template-columns: minmax(0, 1fr) var(--wait-fleet);
+    border: var(--hair) solid var(--raised-rim); box-shadow: var(--cv-frost), var(--face-depth);
+    grid-template-columns: minmax(0, 1fr) auto;
     column-gap: var(--gap); align-items: center;
   }
   .is-handoff .comp-context { grid-column: var(--cv-pair); display: grid; gap: var(--sp-2); }

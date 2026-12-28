@@ -206,13 +206,15 @@ conversation. **Rename** only changes the name in this browser.
 
 **Continue on…** uses the terminal gateway list. No per-provider launcher is needed. Opening the picker sends
 no prompt. The last input count includes cached tokens once; compare it with the destination's context window.
-On a wide screen, **Last request** shows input and output on the same scale. **Read from cache** is the part
-of that input the last request reused, not an estimate for the new model. Select **Last request** to collapse it.
+On a wide screen, **Last request** compares input and output on one scale, with one mark per token for small
+requests. The timing bar shows when the first byte arrived within the total request time, when both are known.
+**Read from cache** is the part of that input the last request reused, not an estimate for the new model.
+Select **Last request** to collapse it.
 A smaller window may need compaction, and switching can make the provider read the conversation again at your
 plan's expense. Selecting the current model leaves it running. A different selection resumes the session on
 that model without sending your original prompt as a new message. For a busy turn, wait until idle, explicitly
-stop it and move, or cancel. A pending wait stays in this tab. If the client exits, the tab keeps the choice
-and offers **Resume in new terminal**. If conversation reading is on, the decision can include an excerpt
+stop it and move, or cancel. A pending wait stays in this tab. If the client exits, the tab keeps the choice,
+shows how long it waited and offers **Resume in new terminal**. If conversation reading is on, the decision can include an excerpt
 of the last exchange already in the tab. **Open conversation** reads the kept conversation without resuming it.
 Turning reading off removes the excerpt. The wait won't move a replacement client. If Splice cannot drive the local gateway
 session's terminal, **Copy model command** gives you the exact `/model` choice to use inside that session.

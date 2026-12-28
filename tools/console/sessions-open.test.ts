@@ -558,7 +558,7 @@ test("gateway-only Continue on uses the exact selector and never replays the cur
       reason: "not_ours", error: "Switch inside the open Claude Code session.", model_command: "/model claude-work--shared",
     }, { status: 409 }),
     "/api/perf/turns": { heads: [{ rows: [
-      { session: "s-talk", ts: Date.now(), in_tokens: 24000, cached_tokens: 20000, cache_write_tokens: 1000 },
+      { session: "s-talk", ts: Date.now(), in_tokens: 24000, cached_tokens: 20000, cache_write_tokens: 1000, first_byte: 240, total: 1800 },
     ] }] },
   });
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -586,6 +586,8 @@ test("gateway-only Continue on uses the exact selector and never replays the cur
     await expect(reading.getByText("20,000 tokens", { exact: true })).toBeVisible();
     await expect(reading.getByText("83%", { exact: true })).toBeVisible();
     await expect(reading.getByText("Not reported", { exact: true })).toBeVisible();
+    await expect(reading.getByText("240 ms", { exact: true })).toBeVisible();
+    await expect(reading.getByText("1.8 s", { exact: true })).toBeVisible();
     await reading.getByText("Last request").click();
     await expect(reading.getByText("Read from cache")).toBeHidden();
     await expect(picker).toBeVisible();
@@ -694,6 +696,13 @@ for (const [scenario, title] of [
         } else if (scenario === "ended") {
           await expect(pending).toContainText("The parser reads the new column now.");
           await expect(pending.getByText("Wait until idle", { exact: true })).toBeVisible();
+          await expect(pending.getByText(/^Waited /)).toBeVisible();
+          // The wide decision keeps the cost warning and all exits beside the read-only preview.
+          await page.setViewportSize({ width: 3840, height: 2050 });
+          await expect(pending.getByText(/Switching may reread/)).toBeInViewport({ ratio: 1 });
+          for (const name of ["Resume in new terminal", "Choose another model", "Cancel move"]) {
+            await expect(pending.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
+          }
           await pending.getByRole("button", { name: "Open conversation" }).click();
           await expect(page.locator("#thread")).toContainText("The parser reads the new column now.");
           await expect(page.locator("#stModel")).toBeHidden();

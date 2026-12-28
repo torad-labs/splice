@@ -13,7 +13,7 @@ declare module 'claude-code' {
   type AgentEvent = { agentId?: string }
   type Engine = {
     session: { info(): Promise<SessionInfo> }
-    prompt: { submit(options: { text: string; asUser: true; wait: false }): Promise<unknown> }
+    prompt: { submit(options: { text: string; asUser: boolean; wait: false }): Promise<unknown> }
     tool: {
       register(spec: {
         name: string

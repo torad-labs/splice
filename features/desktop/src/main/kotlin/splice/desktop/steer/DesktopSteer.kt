@@ -43,10 +43,16 @@ internal data class SteerStateFile(
     val accepted: Map<String, AcceptedSteer> = emptyMap(),
 )
 
+/** Notified when the session mod reports a terminal receipt (`entered`, `missed`, or `unknown`). */
+public fun interface SteerReceiptListener {
+    public operator fun invoke(delivery: SteerDelivery)
+}
+
 /** A verified steering message claimed by a live session mod for delivery via `$.prompt.submit`. */
 public data class DeliveredSteer(
     public val id: String,
     public val text: String,
+    public val asUser: Boolean = true,
 )
 
 /** Current persisted state of a steering ID, returned by `GET /api/desktop/steer/{id}`. */
@@ -106,10 +112,12 @@ public class DesktopSteer(
     private val waiters = mutableMapOf<String, CompletableDeferred<DeliveredSteer?>>()
     private val lastPollSeenMs = mutableMapOf<String, Long>()
     private val arrivalSignals = mutableListOf<Pair<Set<String>, CompletableDeferred<Unit>>>()
+    private val receiptCallbacks = mutableMapOf<String, SteerReceiptListener>()
 
     private var state: SteerStateFile = load()
 
-    /** Verifies [signature] for `(target, id, text)` and hands to a live mod waiter, or returns `NotActive`. */
+    /** Verifies [signature] for `(target, id, text)` and hands to a live mod waiter with `asUser = true`, or returns
+     *  `NotActive`. Strictly for Torad Code Ed25519-signed user messages. */
     public suspend fun submit(
         target: String,
         id: String,
@@ -118,6 +126,34 @@ public class DesktopSteer(
     ): SteerSubmission {
         val rejected = validateSubmission(target, id, text, signature)
         if (rejected != null) return rejected
+        return handToWaiter(target, id, text, asUser = true, onReceipt = null)
+    }
+
+    /** Hands an authenticated peer message to a live mod waiter with `asUser = false`, or returns `NotActive`.
+     *  Never sets `asUser = true`; invokes [onReceipt] when the mod posts a terminal receipt. */
+    public suspend fun submitPeer(
+        target: String,
+        id: String,
+        text: String,
+        onReceipt: SteerReceiptListener? = null,
+    ): SteerSubmission {
+        val rejected = when {
+            target.isBlank() -> SteerSubmission.InvalidInput("target is required")
+            !verifier.isValidId(id) -> SteerSubmission.InvalidInput("id must match $STEER_ID_PATTERN")
+            text.trim().isEmpty() -> SteerSubmission.InvalidInput("text is required")
+            else -> null
+        }
+        if (rejected != null) return rejected
+        return handToWaiter(target, id, text, asUser = false, onReceipt = onReceipt)
+    }
+
+    private suspend fun handToWaiter(
+        target: String,
+        id: String,
+        text: String,
+        asUser: Boolean,
+        onReceipt: SteerReceiptListener?,
+    ): SteerSubmission {
         val normalizedText = text.trim()
         val digest = payloadDigest(target, normalizedText)
         val aliases = paths?.resolveAliases(target) ?: setOf(target)
@@ -127,7 +163,10 @@ public class DesktopSteer(
         val waiter = takeWaiterOrWait(aliases) ?: return SteerSubmission.NotActive(id, target)
         val recorded = recordHanded(id, target, digest, aliases)
         if (recorded is SteerSubmission.Handed) {
-            waiter.complete(DeliveredSteer(id, normalizedText))
+            if (onReceipt != null) {
+                synchronized(lock) { receiptCallbacks[id] = onReceipt }
+            }
+            waiter.complete(DeliveredSteer(id, normalizedText, asUser = asUser))
         } else {
             waiter.complete(null)
         }
@@ -149,13 +188,17 @@ public class DesktopSteer(
     public fun recordReceipt(id: String, delivery: SteerDelivery): Boolean {
         if (id.isBlank() || !isTerminalReceipt(delivery)) return false
         val now = clock()
-        synchronized(lock) {
+        var callback: SteerReceiptListener? = null
+        val ok = synchronized(lock) {
             val existing = state.accepted[id] ?: return false
             if (existing.delivery != SteerDelivery.HANDED.wire) return true
             val updated = existing.copy(delivery = delivery.wire, updatedAtMs = now)
             state = pruneAndSaveLocked(state.accepted + (id to updated), now)
-            return true
+            callback = receiptCallbacks.remove(id)
+            true
         }
+        callback?.invoke(delivery)
+        return ok
     }
 
     private fun isTerminalReceipt(delivery: SteerDelivery): Boolean =

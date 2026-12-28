@@ -64,6 +64,8 @@ import splice.app.retire.HeadRetirementAssembly
 import splice.app.retire.RetirementMount
 import splice.core.util.LogSink
 import splice.core.version.ClientVersionTracker
+import splice.desktop.steer.DesktopPeerDirectDelivery
+import splice.desktop.steer.ProcessCoworkWakeRunner
 import splice.diagnostics.doctor.accounts.AccountRoster
 import splice.diagnostics.logs.LogFileSource
 import splice.harness.workers.GathererHead
@@ -193,6 +195,17 @@ internal class ControlServer(
     // sign-in, a single-use code traded for the console key, so no address carries a key.
     private val console = ConsoleMount(guard)
 
+    private val desktopPeerDelivery: DesktopPeerDirectDelivery? = sessions?.let {
+        guard.peers?.let {
+            DesktopPeerDirectDelivery(
+                steer = { ports.desktop?.opened?.steer },
+                mail = { peerServices.mail },
+                wake = ProcessCoworkWakeRunner(config.statePaths.envReader, log),
+                log = log,
+            )
+        }
+    }
+
     // Oct 19, 2026: named peers (docs/specs/peer-messaging.md 3), over the store the guard admits peer keys from.
     private val peers: PeersMount? = sessions?.let { source ->
         guard.peers?.let { store ->
@@ -201,7 +214,7 @@ internal class ControlServer(
             PeersWiring(
                 config.statePaths.envReader,
                 ports.modePolicies,
-            ).mount(store, source, guard, log) { peerServices }
+            ).mount(store, source, guard, log, desktopPeerDelivery) { peerServices }
         }
     }
 
@@ -369,6 +382,7 @@ internal class ControlServer(
         if (resourcesStopped) return
         resourcesStopped = true
         resources.forEach { it.stop() }
+        desktopPeerDelivery?.close()
         ownedWebhooks?.close()
     }
 }

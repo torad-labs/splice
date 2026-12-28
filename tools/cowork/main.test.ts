@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Act, over, rowsOf, runningTurn, took } from "./log.js";
-import { bridgeAct, bridgeReply, mailed, pieces, receipt, resolveChat, stands } from "./main.ts";
+import { bridgeAct, bridgeReply, mailed, markRead, pieces, receipt, resolveChat, stands } from "./main.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -208,6 +208,15 @@ test("wake puts in the message itself under its sender's name, and none from an 
     expect(() => mailed("dp-test", "42")).toThrow("authenticated");
     writeFileSync(journal, "{corrupt-line\n" + JSON.stringify({ ...mail, auth: "token" }) + "\n");
     expect(mailed("dp-test", "42")).toBe("Message from the session test-session:\n\nIs #42 merged?\nPlease answer.");
+    writeFileSync(
+      journal,
+      JSON.stringify({ ...mail, seq: 3, auth: "token" }) + "\n" +
+        JSON.stringify({ ...mail, id: "41", seq: 1, auth: "token" }) + "\n",
+    );
+    markRead("dp-test", "42");
+    expect(readFileSync(join(dir, "read.cursor"), "utf8")).toBe("3");
+    markRead("dp-test", "41");
+    expect(readFileSync(join(dir, "read.cursor"), "utf8")).toBe("3");
   } finally {
     if (old === undefined) delete process.env.SPLICE_STATE_DIR;
     else process.env.SPLICE_STATE_DIR = old;

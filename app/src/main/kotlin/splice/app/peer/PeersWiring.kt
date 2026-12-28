@@ -21,6 +21,7 @@ import splice.sessions.note.PeerNoteSocket
 import splice.sessions.peer.helper.HelperLog
 import splice.sessions.peer.helper.PeerSockets
 import splice.sessions.peer.store.PeerStore
+import splice.sessions.peercontrol.DesktopProjectDelivery
 import splice.sessions.peercontrol.PeerParts
 import splice.sessions.peercontrol.PeerServiceSource
 import splice.sessions.peercontrol.PeerServices
@@ -62,12 +63,14 @@ internal class PeersWiring(
         sessions: SessionSource,
         guard: ControlGuard,
         log: LogSink,
+        desktopDelivery: DesktopProjectDelivery? = null,
         services: PeerServiceSource,
     ): PeersMount {
         val outbox = PeerNoteSocket(ProcessDispatchers().io(), registryDirs = registryDirs())
         // The seats come from the subscription the services hold once the daemon starts them, else from `seatd list`.
         val seatd = SeatdPeerBridge(ProcessSeatdCommandRunner(env)) { services.services().seats }
-        return PeersMount(PeerParts(store, sessions, outbox, services, log, seatd = seatd), guard, policies)
+        val parts = PeerParts(store, sessions, outbox, services, log, seatd = seatd, desktopDelivery = desktopDelivery)
+        return PeersMount(parts, guard, policies)
             .also { it.startStandIns() }
     }
 

@@ -78,6 +78,15 @@ public class PeerJournal(
 
     public fun unread(): Long = counts().unread
 
+    /** The last seq acknowledged by the reader, or 0. */
+    public fun readCursor(): Long = cursors.read()
+
+    /** The seq of the message with [id], or null when not journaled. */
+    public fun seqOfMessage(id: String): Long? = scan.seqOfMessage(id)
+
+    /** Advances the read cursor through the seq of [id], or returns null when [id] is not in the journal. */
+    public fun ackMessage(id: String): Long? = scan.seqOfMessage(id)?.let(::ackThrough)
+
     /** Moves the read cursor to [through], at most the newest seq and never backwards; the cursor as it then stands. */
     public fun ackThrough(through: Long): Long {
         val held = cursors.read()

@@ -272,6 +272,7 @@ internal class DesktopRoutes(
             buildJsonObject {
                 put("id", delivered.id)
                 put("text", delivered.text)
+                put("asUser", delivered.asUser)
             }.toString(),
         ).send(call)
     }

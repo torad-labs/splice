@@ -100,8 +100,12 @@ internal class Mailbox(private val route: MailRoute) {
 
     private fun messages(project: Project, store: ModeStore, limit: Int): JsonArray {
         val after = store.read(project.name)?.toLong() ?: 0L
-        val page = route.call(project, "/self/inbox?kinds=message&after=$after&limit=$limit", null)
-        val items = page.getValue("items").jsonArray.map { it.jsonObject }
+        val page = route.call(project, "/self/inbox?kinds=message&after=$after&limit=$limit&unread=true", null)
+        val readCursor = page["read"]?.jsonPrimitive?.longOrNull ?: 0L
+        val floor = maxOf(after, readCursor)
+        val items = page.getValue("items").jsonArray
+            .map { it.jsonObject }
+            .filter { (it["seq"]?.jsonPrimitive?.longOrNull ?: 0L) > floor }
         return JsonArray(
             items.map { item ->
                 val sender = item.getValue("from").jsonObject

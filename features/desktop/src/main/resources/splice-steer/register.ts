@@ -1,7 +1,7 @@
 // Laid by splice for Claude Desktop project chats; a change made here is overwritten.
 // Holds one long-poll request to Splice's signed steering mailbox while the main turn is running,
 // buffers verified messages until a main-chat tool is running (`tool.call` without `agentId`) so
-// a subsequent model request is guaranteed, submits via `$.prompt.submit({ text, asUser: true, wait: false })`,
+// a subsequent model request is guaranteed, submits via `$.prompt.submit({ text, asUser, wait: false })`,
 // and reports `entered`, `missed`, or `unknown` to Splice.
 import type { Register } from 'claude-code'
 
@@ -21,8 +21,8 @@ type FetchFn = (
 ) => Promise<{ status: number; ok: boolean; text: string }>
 type ReadAuthFn = () => Promise<string>
 type SleepFn = (ms: number) => Promise<unknown>
-type SubmitFn = (opts: { text: string; asUser: true; wait: false }) => Promise<unknown>
-type HeldItem = { id: string; text: string; turnId: string }
+type SubmitFn = (opts: { text: string; asUser: boolean; wait: false }) => Promise<unknown>
+type HeldItem = { id: string; text: string; asUser: boolean; turnId: string }
 
 export const register: Register = on => {
   let activeTurnId: string | null = null
@@ -100,7 +100,7 @@ export const register: Register = on => {
     }
     submittedInTurn.set(item.id, item.turnId)
     try {
-      await submitFn({ text: item.text, asUser: true, wait: false })
+      await submitFn({ text: item.text, asUser: item.asUser, wait: false })
       const stillTracked = submittedInTurn.delete(item.id)
       if (!stillTracked) return
       if (activeTurnId === item.turnId) {
@@ -157,14 +157,14 @@ export const register: Register = on => {
         })
         if (resp.status === 200) {
           backoffMs = 250
-          const payload = JSON.parse(resp.text) as { id?: string; text?: string }
+          const payload = JSON.parse(resp.text) as { id?: string; text?: string; asUser?: boolean }
           if (typeof payload.id === 'string' && typeof payload.text === 'string' && payload.text.length > 0) {
             const turnId = activeTurnId
             if (turnId === null || generation !== myGen) {
               await sendReceipt(fetchFn, readAuth, payload.id, 'missed')
               return
             }
-            heldQueue.push({ id: payload.id, text: payload.text, turnId })
+            heldQueue.push({ id: payload.id, text: payload.text, asUser: payload.asUser === true, turnId })
             if (mainToolDepth > 0) notifyDrain()
           }
           continue

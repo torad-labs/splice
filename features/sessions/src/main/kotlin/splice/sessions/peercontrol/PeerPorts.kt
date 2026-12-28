@@ -37,7 +37,12 @@ public interface PeerHelpers {
 }
 
 /** One page of a peer's journal (spec 3.3): the records as journaled, the seq to read after next, and the unread. */
-public data class InboxPage(public val items: List<JsonObject>, public val next: Long, public val unread: Long)
+public data class InboxPage(
+    public val items: List<JsonObject>,
+    public val next: Long,
+    public val unread: Long,
+    public val read: Long = 0L,
+)
 
 /** How much a peer's journal holds: every message, and those past its read cursor. */
 public data class InboxCounts(public val total: Long, public val unread: Long)
@@ -74,6 +79,15 @@ public interface PeerMail {
 
     /** Moves the read cursor to [through]; the cursor as it then stands. */
     public fun ack(name: String, through: Long): Long
+
+    /** The last seq acknowledged for [name], or 0. */
+    public fun readCursor(name: String): Long = 0L
+
+    /** The seq of [msgId] in [name]'s journal, or null when not journaled yet. */
+    public fun seqOfMessage(name: String, msgId: String): Long? = null
+
+    /** Advances [name]'s read cursor through the seq of [msgId], or null when [msgId] is not journaled yet. */
+    public fun ackMessage(name: String, msgId: String): Long? = null
 
     /** The `sent/{msgId}` answer: `{msgId, to, at, outcome, receipt}`, or null when this peer sent no such id. */
     public fun sent(name: String, msgId: String): JsonObject?

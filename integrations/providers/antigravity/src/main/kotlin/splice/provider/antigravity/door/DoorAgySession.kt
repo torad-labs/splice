@@ -392,6 +392,7 @@ private class DoorSessionOpener(
         val folder = made.path ?: return unusable(made.reason)
         if (!state.publishScratch(made)) return closed()
         val connection = try {
+            bridge.installHook(folder)
             child.owner.start {
                 AcpConnection(
                     throttle.command(child.command, folder),
@@ -419,7 +420,7 @@ private class DoorSessionOpener(
         append = hello.append
         offer(initialTools)
         val system = ask.transcript.systemOnlyPrefix?.substringAfter('\n')?.takeIf { append }
-        val opener = AgyOpener(connection, cwd, OPEN_TIMEOUT_MS, system)
+        val opener = AgyOpener(connection, cwd, OPEN_TIMEOUT_MS)
         val bridged = initialTools.isNotEmpty() || append || hello.httpTools
         val previous = resume.claim(ask)
         val opened = opener.openSession(
@@ -429,6 +430,7 @@ private class DoorSessionOpener(
             serverNames = if (bridged) listOf(CHAT_MCP_SERVER) else emptyList(),
             log = log,
         )
+        bridge.armSystemInstructions(system?.takeUnless { opened.resumed })
         return published(opened, ask, previous)
     }
 

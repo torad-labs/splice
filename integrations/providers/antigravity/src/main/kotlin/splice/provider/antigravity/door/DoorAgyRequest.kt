@@ -35,12 +35,6 @@ internal data class DoorAgyAsk(
     }
 }
 
-private val DESKTOP_IDENTITIES = setOf(
-    "You are a Claude agent, built on Anthropic's Claude Agent SDK.",
-    "You are Claude Code, Anthropic's official CLI for Claude, running within the Claude Agent SDK.",
-    "You are Claude Code, Anthropic's official CLI for Claude.",
-)
-
 internal object DoorAgyRequestParser {
     private val attribution = Regex(
         """^x-anthropic-billing-header: cc_version=[^;\s]+; cc_entrypoint=[^;\s]+;""" +
@@ -56,7 +50,7 @@ internal object DoorAgyRequestParser {
         turn: DoorTurnScope = DoorTurnScope(),
     ): DoorAgyAsk {
         val messages = (handoff.active(request)["messages"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
-        val systemPrompt = parseSystemPrompt(request["system"])?.let(::desktopIdentity)
+        val systemPrompt = parseSystemPrompt(request["system"])
         val tools = parseTools(request["tools"] as? JsonArray, turn.localTools)
         val effort = parseEffort(request)
         val last = messages.lastOrNull()
@@ -95,14 +89,6 @@ internal object DoorAgyRequestParser {
 
     // Exclude Claude Code's request attribution from both the instructions and their continuity digest.
     private fun instructions(text: String): String = text.trim().replaceFirst(attribution, "").trim()
-
-    // Desktop can describe its host as the model. Only correct the exact opening SDK identity, before
-    // computing continuity and resume keys. The same words in a project rule, example or message are data.
-    private fun desktopIdentity(system: String): String {
-        val first = system.substringBefore('\n').removeSuffix("\r")
-        if (first !in DESKTOP_IDENTITIES) return system
-        return "You are Gemini, running through Splice in Claude Desktop." + system.substring(first.length)
-    }
 
     private fun parseSystemPrompt(raw: JsonElement?): String? = when (raw) {
         is JsonPrimitive -> JsonScalars.str(raw)?.let(::instructions)?.takeIf { it.isNotEmpty() }

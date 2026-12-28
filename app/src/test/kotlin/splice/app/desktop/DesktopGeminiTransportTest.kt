@@ -178,34 +178,52 @@ class DesktopGeminiTransportTest {
     }
 
     @Test
-    fun `project chat identifies Gemini and preserves the project rules and quoted SDK text`() = chat { desktop, agy ->
-        val sdk = "You are a Claude agent, built on Anthropic's Claude Agent SDK."
-        val project = "Always ask before publishing.\n$sdk"
-        val system = listOf("x-anthropic-billing-header: cc_version=2.1.358; cc_entrypoint=sdk-cli;", sdk, project)
-        val reply = desktop.send(listOf(sdk), blocks = system)
-        assertEquals(listOf(sdk), agy.given(0))
-        val meta = agy.opening().getValue("params").jsonObject.getValue("_meta").jsonObject
-        val prompt = meta.getValue("antigravity").jsonObject.getValue("systemPrompt").jsonObject
-        val identity = "You are Gemini, running through Splice in Claude Desktop."
-        assertEquals("$identity\n\n$project", prompt.getValue("append").jsonPrimitive.content)
-        agy.says(0, 0, "Received.")
-        agy.ends(0, 1)
-        assertEquals("Received.", reply.rest())
-        val next = desktop.send(listOf(sdk, "Received.", "Continue"), "$sdk\n\n$project")
-        assertEquals(listOf("Continue"), agy.given(1))
-        agy.says(1, 0, "Done.")
-        agy.ends(1, 1)
-        assertEquals("Done.", next.rest())
-    }
+    fun `project chat delivers Claude SDK and CLI system blocks via PreInvocation without systemPrompt append`() =
+        chat { desktop, agy ->
+            val sdk = "You are a Claude agent, built on Anthropic's Claude Agent SDK."
+            val cli = "You are Claude Code, Anthropic's official CLI for Claude."
+            val security = "IMPORTANT: Assist with authorized security testing, defensive security, CTF challenges."
+            val harness = "# Harness\n - Text you output outside of tool use is displayed as markdown."
+            val project = "Always ask before publishing.\n$sdk"
+            val billing = "x-anthropic-billing-header: cc_version=2.1.358; cc_entrypoint=sdk-cli;"
+            val system = listOf(billing, sdk, cli, security, harness, project)
+            val reply = desktop.send(listOf(sdk), blocks = system)
+            assertEquals(listOf(sdk), agy.given(0))
+            assertTrue("append" !in agy.opening().toString(), agy.opening().toString())
+            val injected = Json.parseToJsonElement(agy.hook(0)).jsonObject.getValue("injectSteps").jsonArray
+                .single().jsonObject.getValue("systemMessage").jsonObject
+                .getValue("systemMessage").jsonPrimitive.content
+            assertTrue("x-anthropic-billing-header:" !in injected, injected)
+            for (part in listOf(sdk, cli, security, harness, "Always ask before publishing.")) {
+                assertTrue(part in injected, "missing '$part' in PreInvocation payload: $injected")
+            }
+            agy.says(0, 0, "Received.")
+            agy.ends(0, 1)
+            assertEquals("Received.", reply.rest())
+            val full = listOf(sdk, cli, security, harness, project).joinToString("\n\n")
+            val next = desktop.send(listOf(sdk, "Received.", "Continue"), full)
+            assertEquals(listOf("Continue"), agy.given(1))
+            assertEquals("{}", agy.hook(1))
+            agy.says(1, 0, "Done.")
+            agy.ends(1, 1)
+            assertEquals("Done.", next.rest())
+        }
 
     @Test
-    fun `instructions go once and a restarted gateway resumes the matching chat`() {
+    fun `instructions go once in bounded PreInvocation parts and a restarted gateway resumes the matching chat`() {
         val system = "project-rule".repeat(13_000)
         val first = "four".repeat(10_000)
         chat { desktop, agy ->
             val reply = desktop.send(listOf(first), system)
             assertEquals(listOf(first), agy.given(0))
-            assertTrue(system in agy.opening().toString())
+            assertTrue("append" !in agy.opening().toString(), agy.opening().toString())
+            val hookSteps = Json.parseToJsonElement(agy.hook(0)).jsonObject.getValue("injectSteps").jsonArray
+            assertEquals(4, hookSteps.size)
+            val reconstructed = hookSteps.joinToString("") { step ->
+                step.jsonObject.getValue("systemMessage").jsonObject
+                    .getValue("systemMessage").jsonPrimitive.content.substringAfter('\n')
+            }
+            assertEquals(system, reconstructed)
             agy.says(0, 0, "First reply")
             agy.ends(0, 1)
             assertEquals("First reply", reply.rest())
@@ -217,6 +235,7 @@ class DesktopGeminiTransportTest {
             assertEquals("session/resume", opening.getValue("method").jsonPrimitive.content)
             assertEquals("chat", opening.getValue("params").jsonObject.getValue("sessionId").jsonPrimitive.content)
             assertTrue(system !in opening.toString())
+            assertEquals("{}", agy.hook(0))
             agy.says(0, 0, "Second reply")
             agy.ends(0, 1)
             assertEquals("Second reply", reply.rest())
@@ -399,6 +418,12 @@ class DesktopGeminiTransportTest {
         fun given(turn: Int): List<String> = prompt(turn).getValue("params").jsonObject.getValue("prompt").jsonArray
             .map { it.jsonObject.getValue("text").jsonPrimitive.content }
 
+        /** The JSON payload returned by the session's PreInvocation hook on [turn]. */
+        fun hook(turn: Int): String {
+            prompt(turn)
+            return Files.readString(dir.resolve("hook.$turn")).trim()
+        }
+
         fun says(turn: Int, line: Int, text: String) = write(turn, line) {
             put("method", "session/update")
             putJsonObject("params") {
@@ -496,6 +521,10 @@ class DesktopGeminiTransportTest {
                   answer '{"sessionId":"chat","configOptions":[{"id":"model","currentValue":"gemini-4-neon","options":[{"value":"gemini-4-neon","name":"Gemini 4 Neon"}]}]}'
                   echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"chat","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}' ;;
                 *'"method":"session/prompt"'*)
+                  if [[ -f ".agents/hooks.json" ]]; then
+                    cmd=${'$'}(sed -n 's/.*"command":"\([^"]*\)".*/\1/p' .agents/hooks.json)
+                    printf '{}' | sh -c "${'$'}cmd" > "@DIR@/hook.${'$'}turn"
+                  fi
                   printf '%s\n' "${'$'}line" > "@DIR@/reading" && mv "@DIR@/reading" "@DIR@/prompt.${'$'}turn"
                   for ((at = 0; ; at++)); do
                     until [[ -e "@DIR@/line.${'$'}turn.${'$'}at" ]]; do sleep 0.01; done

@@ -30,6 +30,8 @@ import splice.sessions.command.hook.StreamTerminal
 import splice.share.client.PeerDestination
 import java.nio.file.Path
 
+// why: recipient, task, revision and text, all positional.
+private const val UPDATE_WORDS = 4
 private const val PURGE_SWITCH = "--purge"
 
 // The flag that points `splice peer list` at another machine of the tailnet by its Tailscale name.
@@ -54,7 +56,7 @@ internal class PeerCommand(
         val rest = args.drop(1)
         val code = when (verb) {
             "register", "attach", "list", "prune", "revoke", "rotate", "webhook" -> manage(verb, rest)
-            "send", "inbox", "status" -> asPeer(verb, rest)
+            "send", "inbox", "status", "update", "updates" -> asPeer(verb, rest)
             "mcp" -> PeerMcpStdio(env, err).run(rest, out)
             "codex" -> PeerCodexCommand(call, out, env, hooks).run(rest)
             "limit" -> PeerLimitCommand(call, out).run(rest)
@@ -79,7 +81,36 @@ internal class PeerCommand(
     private suspend fun asPeer(verb: String, rest: List<String>): Int? = when (verb) {
         "send" -> send(rest)
         "inbox" -> reader.inbox(rest)
+        "update", "updates" -> progress(verb, rest)
         else -> reader.status(rest)
+    }
+
+    private fun progress(verb: String, args: List<String>): Int? {
+        val parsed = VerbArgsParser(setOf("--as"), setOf(JSON_SWITCH)).parse(args) ?: return null
+        val words = parsed.words
+        val path = "/api/peers/self/updates"
+        val request = when {
+            verb == "updates" && words.size <= 1 -> {
+                val query = words.singleOrNull()?.let { "?task=${ask.segment(it)}" }.orEmpty()
+                ControlRequest("GET", path + query)
+            }
+            verb == "update" && words.size == UPDATE_WORDS -> progressPost(path, words)
+            else -> return null
+        }
+        val key = call.peerKey(parsed.values["--as"]) ?: return VerbExit.REFUSED
+        return ask.finish(call.call(request, key), JSON_SWITCH in parsed.switches) { it.toString() }
+    }
+
+    private fun progressPost(path: String, words: List<String>): ControlRequest {
+        val (to, task, revision) = words
+        val text = words.last()
+        val body = buildJsonObject {
+            put("to", to)
+            put("task", task)
+            put("revision", revision)
+            put("text", if (text == "-") stdin.read() else text)
+        }
+        return ControlRequest("POST", path, body)
     }
 
     private suspend fun list(args: List<String>): Int? {

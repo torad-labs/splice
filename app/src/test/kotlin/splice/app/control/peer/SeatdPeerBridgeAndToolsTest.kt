@@ -194,11 +194,74 @@ class SeatdPeerBridgeAndToolsTest {
     }
 
     @Test
+    fun `working peer gets one progress digest without waking and ordinary requests still reach the socket`(
+        @TempDir dir: Path,
+    ) = testApplication {
+        val fixture = seedScopedFixture(dir)
+        application { routing { fixture.mount.register(this) } }
+        val key = fixture.callerKey
+        val receiver = Files.readString(fixture.store.keyFile("cc-9001")).trim()
+        val path = "/api/peers/self/updates"
+        val start = """{"to":"worker-seat","task":"build","revision":"1","text":"started","from":"spoof"}"""
+        val end = """{"to":"cc-9001","task":"build","revision":"3","text":"green"}"""
+        val first = mcpTool(client, key, "post_peer_update", start)
+        assertEquals("recorded", JsonScalars.str(first, "status"))
+        assertEquals(false, first["woke"]?.jsonPrimitive?.booleanOrNull)
+        assertEquals("recorded", JsonScalars.str(postJson(client, path, key, end).second, "status"))
+        assertEquals("duplicate", JsonScalars.str(postJson(client, path, key, end).second, "status"))
+        assertEquals("superseded", JsonScalars.str(postJson(client, path, key, start).second, "status"))
+        val digest = client.get(path) { header(HttpHeaders.Authorization, "Bearer $receiver") }
+        val updates = Json.parseToJsonElement(digest.bodyAsText()).jsonObject.getValue("updates").jsonArray
+        val entry = updates.single().jsonObject
+        assertEquals("green", JsonScalars.str(entry, "text"))
+        assertEquals("cc-worker", JsonScalars.str(entry, "from"))
+        assertEquals(2L, JsonScalars.long(entry, "updates"))
+        assertTrue(mcpTool(client, key, "read_peer_updates").getValue("updates").jsonArray.isEmpty())
+        assertTrue(fixture.outbox.sent.isEmpty())
+        assertTrue(fixture.runner.commands.none { it.first() in setOf("inbox", "send-message") })
+
+        val action = """{"to":"repo-claude-pipe","text":"started","id":"next-action"}"""
+        assertEquals("accepted", JsonScalars.str(mcpTool(client, key, "send_peer_message", action), "status"))
+        val address = fixture.outbox.sent.single().first.process.messagingSocketPath
+        assertEquals("/run/user/1000/cc-socks/7788.sock", address)
+    }
+
+    @Test
+    fun `progress honors reachability and a replacement never inherits the previous session's records`(
+        @TempDir dir: Path,
+    ) = testApplication {
+        val fixture = seedScopedFixture(dir)
+        application { routing { fixture.mount.register(this) } }
+        val store = fixture.store
+        val path = "/api/peers/self/updates"
+        val body = """{"to":"cc-9001","task":"build","revision":1,"text":"started"}"""
+        val outside = body.replace("cc-9001", "cc-worker")
+        assertEquals(HttpStatusCode.Forbidden, postJson(client, path, fixture.callerKey, outside).first)
+        assertEquals(HttpStatusCode.OK, postJson(client, path, fixture.callerKey, body).first)
+        store.revoke("cc-9001")
+        store.register(PeerRequest("cc-9001", dir.toString(), listOf("*")), emptySet())
+        val key = Files.readString(store.keyFile("cc-9001")).trim()
+        val reply = client.get(path) { header(HttpHeaders.Authorization, "Bearer $key") }
+        assertTrue(Json.parseToJsonElement(reply.bodyAsText()).jsonObject.getValue("updates").jsonArray.isEmpty())
+    }
+
+    @Test
     fun `MCP read, stop, and resume session tools control seats and enforce sendTo scope`(
         @TempDir dir: Path,
     ) = testApplication {
         val fixture = seedScopedFixture(dir)
         application { routing { fixture.mount.register(this) } }
+
+        val status = mcpTool(
+            client,
+            fixture.callerKey,
+            "read_peer_session",
+            """{"to":"repo-claude-pipe","statusOnly":true,"capture":true}""",
+        )
+        val activity = status.getValue("status").jsonObject.getValue("activity").jsonObject
+        assertEquals("idle", JsonScalars.str(activity, "state"))
+        assertFalse(status.containsKey("screen") || status.containsKey("capture"))
+        assertTrue(fixture.runner.commands.none { it.first() in setOf("read-screen", "capture") })
 
         val readScreen = mcpTool(
             client,

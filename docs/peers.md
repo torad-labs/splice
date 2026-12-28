@@ -102,6 +102,22 @@ arrived. The peer keeps one record of it, and answers the repeat with `delivered
 message under an id the journal already holds, from another sender or with other text, is answered `refused` and not
 kept. Every id the journal's two files hold counts.
 
+## Quiet progress and status lookups
+
+Use `list_peers` for activity or `read_peer_session` with `statusOnly: true` for process and activity details. These lookups use seatd records. They have no effect on the running session.
+
+A registered peer can leave an informational update for a local registered peer. The receiver can read it while working or later. For example, from a bound worker and then from its coordinator, run
+
+```sh
+splice peer update lead build-47 1 "Tests running"
+splice peer update lead build-47 2 "Tests passed"
+splice peer updates build-47
+```
+
+The MCP equivalents are `post_peer_update` and `read_peer_updates`. Use the local peer ID, a task ID of up to 128 letters, digits or `._:/-` starting with a letter or digit, a nonnegative decimal revision, and up to 1024 UTF-8 bytes of peer data. The reader returns the latest revision and count per sender session and task. Repeated revisions with identical content are idempotent and older revisions are superseded within retained history. A different result for the same revision requires a higher revision. Only the recipient session can read its records through this API. The private journal keeps two generations of about 256 KiB each and follows mailbox purge.
+
+A progress receipt says `woke: false`. It never starts a turn or invokes a webhook. For questions, failures requiring action, work assignments, decisions, final handoffs and any uncertainty, use `send_peer_message` or `splice peer send` immediately. Explicit wake subscriptions and human sends remain independent of progress. See the [optional local job readers](../tools/probes/agy-observer/README.md).
+
 ## Send as the peer
 
 ```

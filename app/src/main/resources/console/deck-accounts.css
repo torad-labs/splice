@@ -156,8 +156,13 @@
 .lens .rs .lr-ask { flex-wrap: wrap; justify-content: flex-end; }
 .lens .rs .lr-ask span { flex: 1 1 100%; }
 .lens .rs-said { font-size: var(--fs-small); color: var(--verdigris-text); }
-/* the glass never runs under the composer: a tall one scrolls inside itself */
-.lens[data-id] { max-height: var(--lens-room); overflow-y: auto; overscroll-behavior: contain; }
+/* Let long session names wrap inside the glass rather than sizing every row
+   to the longest name. A tall list still scrolls above the composer. */
+.lens[data-id] { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; max-height: var(--lens-room); overflow-y: auto; overscroll-behavior: contain; }
+.lens[data-id] .two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.lens[data-id] ul { grid-template-columns: minmax(0, 1fr); }
+.lens[data-id] ul li span:first-child { white-space: normal; }
+.lens[data-id] ul li span + span { flex: none; }
 
 /* a provider's Desktop harness (deck-desktop-harnesses.js): which program its Claude Desktop sessions run on, the one
    press that changes it, and the way to Settings */

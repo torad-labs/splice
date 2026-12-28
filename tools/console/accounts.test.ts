@@ -168,6 +168,49 @@ test("Sign out signs the login out on its one press", async () => {
   }
 }, 30_000);
 
+test("long session names and moves leave both limits and every account action inside the glass", async () => {
+  const saved = login("work", "Work", "work@made-up.invalid", {
+    heads: [], account_labels: {}, gateway_labels: { anthropic: "work" }, kind: "claude-account", selected: true,
+    five_hour_used_percent: null, seven_day_used_percent: 98,
+    seven_day_models: [{ model: "Harbor chat", used_percent: 18, resets_at: sec(NOW + HOUR) }],
+  });
+  const sessions = Array.from({ length: 6 }, (_, i) => ({
+    session_id: "s-" + i, head: "door", account_provider: "anthropic", account: "work", availability: "live",
+    name: i ? "Review the harbor chart and the changes to the ferry timetable " + i : "harbor-".repeat(14),
+    account_switch: { from: "other", to: "work", at_epoch_millis: NOW },
+  }));
+  const on = stub({
+    ...served(provider("anthropic", "Claude", "anthropic", [], { auth_kind: "client" })),
+    "/api/accounts": { accounts: [saved] }, "/api/sessions": { sessions },
+  });
+  try {
+    for (const [width, height] of [[3840, 2050], [1440, 900], [390, 844]] as const) {
+      const page = await browser.newPage({ viewport: { width, height } });
+      try {
+        await page.clock.setFixedTime(new Date(NOW));
+        await page.goto(on.url + "/accounts.html");
+        await lane(page, "Work").locator(".mark .nm").click();
+        const glass = page.getByRole("dialog", { name: "Account" });
+        await expect(glass).toContainText("Sessions on it · 6");
+        await expect(glass).toContainText("Moved onto it today");
+        await expect(glass.getByText("98%", { exact: true })).toBeVisible();
+        await expect(glass.getByText("18%", { exact: true })).toBeVisible();
+        await expect(glass.getByRole("button", { name: "Remove from Splice" })).toBeVisible();
+        await page.evaluate(async () => { await document.fonts.ready; });
+        const overflow = await glass.evaluate(el => [el, ...el.querySelectorAll("li span, .fig2, button")]
+          .filter(n => n.scrollWidth > n.clientWidth + 1).map(n => n.textContent));
+        bunExpect(overflow).toEqual([]);
+        await glass.getByRole("button", { name: "Close", exact: true }).click();
+        await expect(glass).toBeHidden();
+      } finally {
+        await page.close();
+      }
+    }
+  } finally {
+    on.stop();
+  }
+}, 30_000);
+
 test("remove a saved Claude login without a head by its provider and stable label, or cancel", async () => {
   const saved = login("work", "Work", "work@made-up.invalid", {
     heads: [], account_labels: {}, gateway_labels: { anthropic: "work" }, kind: "claude-account",

@@ -25,6 +25,15 @@ private data class InboxQuery(val after: Long, val limit: Int, val kinds: Set<St
 /** The peer-key read routes (spec 3.3). The principal decides whose journal; no route takes a peer name. */
 public class PeerSelfRoutes(private val parts: PeerParts) {
     private val jsonBody = JsonBody()
+    internal val progress = PeerProgressRoutes(parts)
+
+    public suspend fun update(call: ApplicationCall, principal: PeerPrincipal) {
+        progress.post(principal, jsonBody.parse(call)).send(call)
+    }
+
+    public suspend fun updates(call: ApplicationCall, principal: PeerPrincipal) {
+        progress.read(principal, call.request.queryParameters["task"]).send(call)
+    }
 
     /** GET /api/peers/self/inbox?after&limit&kinds. */
     public suspend fun inbox(call: ApplicationCall, principal: PeerPrincipal) {

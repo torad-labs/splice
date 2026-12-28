@@ -57,8 +57,16 @@ public data class SentRecord(
     public val asked: String? = null,
 )
 
+/** Separate local storage for progress with no inbox delivery. */
+public interface PeerProgress {
+    public fun record(name: String, entry: JsonObject)
+    public fun records(name: String): List<JsonObject>
+}
+
 /** C's journal, outbox log and webhook client, per peer, as the routes use them. */
 public interface PeerMail {
+    public val progress: PeerProgress? get() = null
+
     /** The journal records after [after], at most [limit], of [kinds] (message, receipt, webhook), in seq order. */
     public fun inbox(name: String, after: Long, limit: Int, kinds: Set<String>): InboxPage
 

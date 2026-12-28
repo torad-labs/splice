@@ -53,7 +53,7 @@ public class HarnessPeerDrivers(private val parts: PeerParts) {
 
     /** Resolves by peer name, session ID, readable seat/display name, or `cc-<pid>` to a Splice socket target. */
     internal suspend fun resolve(query: String): HarnessPeerResolution {
-        val snap = parts.store.snapshot
+        val snap = parts.routingSnapshot()
         val peer = PeerSeatTargets.findPeer(snap, query) ?: return resolveUnregistered(query)
         val owner = snap.nativeOwners[peer.name]
         if (owner != null && !processes.live(owner)) {
@@ -120,7 +120,7 @@ public class HarnessPeerDrivers(private val parts: PeerParts) {
         message.local?.let { deliverLocal(message, it) } ?: deliverSocket(message)
 
     private suspend fun deliverSocket(message: HarnessPeerMessage): SendOutcome {
-        val snap = parts.store.snapshot
+        val snap = parts.routingSnapshot()
         val peer = message.target.name?.let(snap.peers::get) ?: return native.deliver(message)
         val owner = snap.nativeOwners[peer.name]
         if (owner != null && !processes.live(owner)) return SendOutcome.Failed("the peer owner has exited")

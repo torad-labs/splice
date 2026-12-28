@@ -95,7 +95,7 @@ internal class PeerJournalFiles(private val dir: Path) {
         }
     }
 
-    private fun rejectSymlinkFile(path: Path) {
+    fun rejectSymlinkFile(path: Path) {
         if (Files.isSymbolicLink(path)) throw IOException("a peer's journal file is a symbolic link: $path")
         if (Files.exists(path, LinkOption.NOFOLLOW_LINKS) && !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
             throw IOException("a peer's journal path is not a regular file: $path")

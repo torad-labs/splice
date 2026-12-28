@@ -18,12 +18,12 @@ import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.core.model.ModelCatalog
-import splice.core.model.TokenCost
+import splice.core.model.TokenBuckets
 import splice.core.model.TurnBill
+import splice.core.model.TurnPrice
 import splice.core.perf.PerfKeys
 import splice.core.perf.SESSION_TAG_CHARS
-import splice.sessions.projects.SessionAccountPlans
+import splice.core.topology.DOOR_SEGMENT
 import splice.sessions.projects.SessionHead
 import splice.sessions.projects.SessionPerfRow
 import splice.sessions.teams.Team
@@ -51,8 +51,7 @@ private class PlanUse {
     }
 }
 
-/** Lifetime economics for one team over the perf files of every head its slots name, and each slot's plan windows
- *  ending at [now]. */
+/** Lifetime economics across the team's named heads and gateway providers, and plan windows ending at [now]. */
 internal class TeamEconomics(
     private val team: Team,
     private val heads: Map<String, SessionHead>,
@@ -60,21 +59,32 @@ internal class TeamEconomics(
 ) {
     /** Every member, and every one that left: what a member cost stays on the team after it leaves (spec §14). */
     private val members = team.slots + team.left.map { it.slot }
-    private val heldBy = members
-        .flatMap { slot -> held(slot).map { Held(it.take(SESSION_TAG_CHARS), slot, joined(slot, it)) } }
-        .distinctBy { it.tag }
-        .associateBy { it.tag }
+    private val heldBy = buildMap<String, Held> {
+        for (slot in members) {
+            for (id in held(slot)) {
+                val owner = Held(slot, joined(slot, id))
+                putIfAbsent(id, owner)
+                putIfAbsent(id.take(SESSION_TAG_CHARS), owner)
+            }
+        }
+    }
     private val bySlot = members.associate { it.id to PerfTally() }
     private val weekBySlot = members.associate { it.id to PerfTally() }
     private val planUse = LinkedHashMap<PlanUseKey, PlanUse>()
     private var oldest: Long? = null
 
-    /** A session a member held, by its perf tag, and when it joined that member: its turns count from then. */
-    private data class Held(val tag: String, val slot: TeamSlot, val joined: Long)
+    /** A session's member and when it joined that member: its turns count from then. */
+    private data class Held(val slot: TeamSlot, val joined: Long)
 
-    fun json(): JsonObject {
-        val read = members.map { it.head }.distinct().filter { it in heads }
-        read.forEach { tally(it, heads.getValue(it)) }
+    fun json(gateway: TeamGatewayBooks? = null): JsonObject {
+        // A door slot's selector is only its starting model. A provider and a head with the same key share one file.
+        val providers = if (heldBy.values.any { it.slot.head == DOOR_SEGMENT }) {
+            gateway?.invoke(heldBy.keys).orEmpty()
+        } else {
+            emptyMap()
+        }
+        val keys = members.mapTo(linkedSetOf()) { it.head } + providers.keys
+        keys.forEach { key -> (providers[key] ?: heads[key])?.let { tally(key, it) } }
         return buildJsonObject {
             put("oldest_turn_epoch_millis", oldest)
             put(
@@ -105,6 +115,12 @@ internal class TeamEconomics(
      *  team's creation, as before. */
     private fun joined(slot: TeamSlot, session: String): Long = slot.joinedAt[session] ?: team.createdAt
 
+    /** A legacy command and the gateway can write to the same file but use different rate cards. */
+    private class Billing(head: SessionHead) {
+        val price = TurnPrice(head.catalog)
+        val plans = head.plans
+    }
+
     /** The team's lifetime starts at its creation: a turn before it is no team's turn, even one a
      *  later-bound session made. The cutoff is also what keeps this read bounded now that the perf
      *  history reaches back through the archive (PerfRowsFileSource skips generations older than it);
@@ -114,21 +130,33 @@ internal class TeamEconomics(
         val from = minOf(team.createdAt, now - PlanWindow.SEVEN_DAYS.millis)
         val window = head.perfRows?.window(from) ?: return
         oldest = listOfNotNull(oldest, window.oldestHeldTs ?: window.rows.minOfOrNull { it.ts }).minOrNull()
-        window.rows.asSequence()
-            .filter { it.fields[PerfKeys.LOCAL_STEP] != 1L } // No upstream turn to attribute to this team.
-            .forEach { row -> row.session?.let(heldBy::get)?.let { held -> count(key, head, held, row) } }
+        val billing = Billing(head)
+        val named = heads[key]?.takeUnless { it === head }?.let(::Billing) ?: billing
+        for (row in window.rows) {
+            val held = row.session?.let(heldBy::get) ?: continue
+            if (row.fields[PerfKeys.LOCAL_STEP] != 1L) {
+                count(key, if (held.slot.head == key) named else billing, held, row)
+            }
+        }
     }
 
-    private fun count(key: String, head: SessionHead, held: Held, row: SessionPerfRow) {
-        val slot = held.slot
-        if (row.ts >= held.joined) bySlot.getValue(slot.id).add(row, head.catalog, head.plans)
-        // priced as if no plan held it: the week's API value, whoever paid
-        val weekFrom = maxOf(held.joined, now - PlanWindow.SEVEN_DAYS.millis)
-        if (row.ts >= weekFrom) weekBySlot.getValue(slot.id).add(row, head.catalog)
-        if (!head.plans(row.account)) return
-        val moved = TurnBill.total(row.fields).let { it.input + it.cacheRead + it.cacheWrite + it.output }
-        PlanWindow.entries.filter { row.ts >= now - it.millis }.forEach { window ->
-            planUse.getOrPut(PlanUseKey(slot.id, window, key, row.account)) { PlanUse() }.add(moved)
+    private fun count(key: String, billing: Billing, held: Held, row: SessionPerfRow) {
+        val slot = held.slot.id
+        val onPlan = billing.plans(row.account)
+        if (row.ts < held.joined && !onPlan) return
+        val buckets = TurnBill.total(row.fields)
+        if (row.ts >= held.joined) {
+            val amount = billing.price.usd(row.model, row.fields, row.ts)
+            bySlot.getValue(slot).add(buckets, amount, onPlan)
+            // The week shows the same request's API value, whoever paid.
+            if (row.ts >= now - PlanWindow.SEVEN_DAYS.millis) weekBySlot.getValue(slot).add(buckets, amount)
+        }
+        if (!onPlan) return
+        val moved = buckets.requestInput + buckets.output
+        for (window in PlanWindow.entries) {
+            if (row.ts >= now - window.millis) {
+                planUse.getOrPut(PlanUseKey(slot, window, key, row.account)) { PlanUse() }.add(moved)
+            }
         }
     }
 
@@ -156,7 +184,7 @@ internal fun interface TallyLabel {
 /** Turns, token buckets and dollars over perf rows, each row priced against its own head's catalog
  *  with the SessionCost arithmetic. A turn whose model has no rate card adds no dollars and is counted
  *  in [unpricedTurns] instead: V4-221's rule, the console's costOf. */
-internal class PerfTally(private val cost: TokenCost = TokenCost()) {
+internal class PerfTally {
     var turns: Long = 0L
         private set
 
@@ -186,17 +214,13 @@ internal class PerfTally(private val cost: TokenCost = TokenCost()) {
      *  on a model with no card (the client's haiku call) left take 3's lead with no figure at all. */
     val costUsd: Double? get() = usd.takeUnless { turns > 0L && unpricedTurns == turns }
 
-    fun add(row: SessionPerfRow, catalog: ModelCatalog?, plans: SessionAccountPlans = SessionAccountPlans { false }) {
-        // Every request the row billed: its final round and the rounds it absorbed (TurnBill).
-        val buckets = TurnBill.total(row.fields)
+    fun add(buckets: TokenBuckets, amount: Double?, onPlan: Boolean = false) {
         turns += 1
         input += buckets.input
         cacheRead += buckets.cacheRead
         cacheWrite += buckets.cacheWrite
         output += buckets.output
-        val amount = TurnBill.usd(row.fields, rates(row.model, catalog)?.at(row.ts), cost)
-        val moved = buckets.input + buckets.cacheRead + buckets.cacheWrite + buckets.output > 0L
-        val onPlan = plans(row.account)
+        val moved = buckets.requestInput + buckets.output > 0L
         file(amount, moved, onPlan)
         if (moved) {
             movedTurns += 1
@@ -232,12 +256,5 @@ internal class PerfTally(private val cost: TokenCost = TokenCost()) {
         put("plan_turns", planTurns)
         put("moved_turns", movedTurns)
         put("priced_moved_turns", pricedMovedTurns)
-    }
-
-    /** The provider model entry's rates, keyed on the canonical id as SessionCost keys them. */
-    private fun rates(model: String?, catalog: ModelCatalog?) = catalog?.live()?.let { c ->
-        model?.let(c::stripSuffixes)?.let { key ->
-            cost.ratesFor(null, key, c.models.firstOrNull { c.stripSuffixes(it.id) == key }?.rates)
-        }
     }
 }

@@ -102,15 +102,21 @@ public class SessionContinue(
     private suspend fun runMove(session: String, request: MoveRequest, seen: Long): JsonReply {
         val before = lookup.live(session)
         val owner = identity.owner(before?.process)
-        if (request.owner != null && request.owner != owner) return identity.changed()
+        // An explicit resume of an ended session must not move a replacement client.
+        if (request.owner != null && request.owner != (owner ?: "ended")) return identity.changed()
         val ask = MoveAsk(request, seen, identity.turnAt(before, seen))
         val reply = when (val planned = planner.plan(session, request.wanted)) {
+            MovePlanner.Outcome.Unchanged -> JsonReply(HttpStatusCode.OK, """{"unchanged":true}""")
             is MovePlanner.Outcome.Refused -> planned.reply
             is MovePlanner.Outcome.Go -> {
                 if (identity.owner(planned.move.process) != owner) return identity.changed()
                 executor.execute(planned.move, ask)
             }
         }
-        return if (reply.status == HttpStatusCode.OK) reply else requests.choices(reply, owner)
+        return if (reply.status == HttpStatusCode.OK) {
+            reply
+        } else {
+            requests.choices(reply, owner, before?.route, request.wanted)
+        }
     }
 }

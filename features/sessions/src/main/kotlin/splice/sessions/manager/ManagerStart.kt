@@ -2,13 +2,13 @@
 //
 // A manager already running is answered as it is, and one the pointer does not name yet is adopted: he started it in
 // the folder himself. A start that stopped on a question waits on that same pane again. Else a transcript is resumed
-// with `-r <id>` alone on the chosen head (whether `-r` combines with `--session-id` is unknown, so the resumed session
-// is found by its folder, ManagerLaunch), or a new session starts under an id splice mints, with `--session-id <id>
-// --name splice-manager`, as Teams starts a member. His yes, the head and the id are kept before the terminal opens, so
-// a second start finds them; a start that did not come up gives the id back and keeps his yes and his head.
+// with `-r <id>`, or a new session starts with `--session-id <id> --name splice-manager`. Both carry the selected
+// gateway model when there is one. The pointer keeps the choice before the terminal opens, so a second start finds
+// it; a start that did not come up gives the id back and keeps the choice.
 package splice.sessions.manager
 
 import io.ktor.http.HttpStatusCode
+import splice.core.topology.DOOR_SEGMENT
 import splice.http.JsonReply
 import splice.sessions.http.NO_TERMINAL_TO_DRIVE
 import splice.sessions.http.Refusal
@@ -22,7 +22,7 @@ internal const val PICK_A_HEAD = "pick one of the heads the manager offers"
 
 /** The head a start runs on with its command, or the refusal that says why there is none. */
 private sealed class Pick {
-    class Ready(val head: String, val argv: List<String>) : Pick()
+    class Ready(val head: String, val argv: List<String>, val model: String?) : Pick()
 
     class Refused(val reply: JsonReply) : Pick()
 }
@@ -35,14 +35,22 @@ internal class ManagerStart(
 ) {
     private val launch = ManagerLaunch(ports, lookup)
 
-    /** Starts, resumes or adopts the manager in [folder], on [asked] or the head the pointer keeps. */
-    suspend fun start(folder: Path, asked: String?): JsonReply {
+    /** A selection applies only when opening a terminal, never to a manager that is already running. */
+    suspend fun start(folder: Path, asked: String?, model: String?): JsonReply {
         val pointer = pointers.read()
-        return when (val found = lookup.find(folder, pointer)) {
-            is ManagerFound.Live ->
-                if (found.record == null) rewait(folder, pointer, found.session) else adopt(folder, pointer, found)
-            is ManagerFound.Resumable -> launch(folder, pointer, asked, found.session)
-            ManagerFound.Off -> launch(folder, pointer, asked, null)
+        val resume = when (val found = lookup.find(folder, pointer)) {
+            is ManagerFound.Live -> return if (found.record == null) {
+                rewait(folder, pointer, found.session)
+            } else {
+                adopt(folder, pointer, found)
+            }
+            is ManagerFound.Resumable -> found.session
+            ManagerFound.Off -> null
+        }
+        val selector = model.takeIf { asked == DOOR_SEGMENT } ?: pointer?.model
+        return when (val pick = pick(asked ?: pointer?.head, selector)) {
+            is Pick.Refused -> pick.reply
+            is Pick.Ready -> open(folder, pointer, pick, resume)
         }
     }
 
@@ -62,17 +70,16 @@ internal class ManagerStart(
         return settle(folder, agreed, session, launch.await(driving, session, pane, folder))
     }
 
-    private suspend fun launch(folder: Path, pointer: ManagerPointer?, asked: String?, resume: String?): JsonReply =
-        when (val pick = pick(asked ?: pointer?.head)) {
-            is Pick.Refused -> pick.reply
-            is Pick.Ready -> open(folder, pointer, pick, resume)
-        }
-
-    private fun pick(head: String?): Pick {
-        val key = replies.known(head) ?: return Pick.Refused(replies.refuse(PICK_A_HEAD, Refusal.HEAD_UNKNOWN))
-        return when (val command = ports.commands.forHead(key)) {
-            is StartCommand.Refused -> Pick.Refused(replies.refuse(command.reason, Refusal.NOT_INSTALLED))
-            is StartCommand.Ready -> Pick.Ready(key, command.argv)
+    private suspend fun pick(head: String?, selector: String?): Pick {
+        val key = if (head == DOOR_SEGMENT) head else replies.known(head)
+        if (key == null) return Pick.Refused(replies.refuse(PICK_A_HEAD, Refusal.HEAD_UNKNOWN))
+        val model = selector.takeIf { key == DOOR_SEGMENT }
+        return when (val command = ports.commands.forSelection(key, model)) {
+            is StartCommand.Refused -> {
+                val reason = if (key == DOOR_SEGMENT && command.fix == null) Refusal.REFUSED else Refusal.NOT_INSTALLED
+                Pick.Refused(replies.refuse(command.reason, reason))
+            }
+            is StartCommand.Ready -> Pick.Ready(key, command.argv, model)
         }
     }
 
@@ -81,9 +88,10 @@ internal class ManagerStart(
             ?: return Refusals.reply(HttpStatusCode.ServiceUnavailable, NO_TERMINAL_TO_DRIVE, Refusal.NO_TERMINAL)
         val session = resume ?: UUID.randomUUID().toString()
         val flags = resume?.let { listOf("-r", it) } ?: listOf("--session-id", session, "--name", MANAGER_NAME)
-        val agreed = pointers.agreed(pointer, session, pick.head)
+        val argv = pick.argv + flags + pick.model?.let { listOf("--model", it) }.orEmpty()
+        val agreed = pointers.agreed(pointer, session, pick.head, pick.model)
         pointers.write(agreed)
-        return settle(folder, agreed, pointer?.sessionId, launch.open(driving, session, pick.argv + flags, folder))
+        return settle(folder, agreed, pointer?.sessionId, launch.open(driving, session, argv, folder))
     }
 
     /** The pointer after a start: the id it came up under; or, when it did not come up, the id it had [before]. */

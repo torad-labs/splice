@@ -1,11 +1,10 @@
 // NEW: Oct 15, 2026 (the splice manager) — the one resident Claude Code session the console's composer is the door to.
-// Oct 15: always check whether a session exists already, and if so resume it. The first time the console runs, the
-// composer asks permission to start the Claude Code session and the user picks which head to use.
+// A new gateway manager takes {"head":"door","model":"<selector>"}. Sending just the head again keeps that model.
 //
 //   GET  /api/manager          the state (ManagerReplies), read only: nothing is created or written
-//   POST /api/manager/start    {"head"?}  make the folder ready, then find, adopt, resume or start it (ManagerStart)
+//   POST /api/manager/start    make the folder ready, then find, adopt, resume or start it (ManagerStart)
 //                              200 the state once it registered; 202 the state while it asks something first;
-//                              409 head_unknown | not_installed | launch_failed | folder_missing; 503 no terminal
+//                              409 on a refused start; 503 no terminal
 //
 // Where the manager is, is read afresh on every call (ManagerLookup): the pointer splice keeps (ManagerPointer), the
 // session registry, the panes splice opened, and the transcripts in the folder.
@@ -41,7 +40,12 @@ public class ManagerSession(
 
     public suspend fun startJson(body: String): JsonReply = one.withLock {
         Cancellables.runCatchingCancellable { home.ensure() }.fold(
-            onSuccess = { folder -> starts.start(folder, headOf(body)) },
+            onSuccess = { folder ->
+                val request = JsonScalars.objectOrNull(Json, body)
+                val head = JsonScalars.str(request, "head")?.takeIf(String::isNotBlank)
+                val model = request?.get("model")?.let(JsonScalars::strIfString)
+                starts.start(folder, head, model)
+            },
             onFailure = {
                 replies.refuse(
                     "the manager's folder could not be made ready: " + SafeFailureText.render(it),
@@ -50,8 +54,4 @@ public class ManagerSession(
             },
         )
     }
-
-    /** The head a body names, or null for a body that names none. */
-    private fun headOf(body: String): String? =
-        JsonScalars.objectOrNull(Json, body)?.let { JsonScalars.str(it, "head") }?.takeIf(String::isNotBlank)
 }

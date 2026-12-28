@@ -115,9 +115,9 @@ public class TeamStart(
 
     private suspend fun launchable(store: TeamStore, member: Located.Member): JsonReply {
         val driving = drive.driver() ?: return Refusals.reply(HttpStatusCode.ServiceUnavailable, NO_TERMINAL)
-        return when (val command = commands.forHead(member.slot.head)) {
+        return when (val command = commands.forSelection(member.slot.head, member.slot.model)) {
             is StartCommand.Refused -> Refusals.reply(HttpStatusCode.Conflict, command.reason)
-            is StartCommand.Ready -> launch(store, driving, member, command.argv)
+            is StartCommand.Ready -> launch(store, driving, member, command)
         }
     }
 
@@ -168,13 +168,14 @@ public class TeamStart(
         store: TeamStore,
         driving: SessionDriver,
         member: Located.Member,
-        argv: List<String>,
+        command: StartCommand.Ready,
     ): JsonReply {
         val (team, slot) = member.team to member.slot
         val session = UUID.randomUUID().toString()
         val folder = team.repo.takeIf { it.isNotBlank() && Files.isDirectory(Path.of(it)) } ?: home.toString()
-        if (slot.account != null && !pins.pin(slot.head, slot.account, session)) {
-            return Refusals.reply(HttpStatusCode.Conflict, "${slot.head} has no account named ${slot.account}")
+        val pool = command.gateway?.booksKey ?: slot.head
+        if (slot.account != null && !pins.pin(pool, slot.account, session)) {
+            return Refusals.reply(HttpStatusCode.Conflict, "$pool has no account named ${slot.account}")
         }
         val bound = store.bind(team.id, mapOf(slot.id to session), held = mapOf(slot.id to slot.session))
         if (bound.slots.none { it.id == slot.id && it.session == session }) {
@@ -186,7 +187,7 @@ public class TeamStart(
         // Any failure to open must hand the slot back, so the cleanup variant: it widens the captured set past
         // I/O to the IllegalStateException a half-built terminal throws, and still lets cancellation through.
         return Cancellables.runCatchingCleanup {
-            driving.terminal.open(session, argv + flags, folder)
+            driving.terminal.open(session, command.argv + flags, folder)
         }.fold(
             onSuccess = { pane ->
                 driving.panes.remember(session, pane)

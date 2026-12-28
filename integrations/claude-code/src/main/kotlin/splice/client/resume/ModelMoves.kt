@@ -53,12 +53,12 @@ public class ModelMoves(private val dir: Path) {
     }
 
     /** Continue on's [move] of [session], which names what it left: it completes the move its launch recorded
-     *  after [ModelMove.movedAt] onto the same command, or is kept as its own move when that launch moved no row. */
-    public fun moved(session: String, move: ModelMove): Unit = synchronized(this) {
+     *  since the press at [since] onto the same command, or is kept as its own move when that launch moved no row. */
+    public fun moved(session: String, move: ModelMove, since: Long = move.movedAt): Unit = synchronized(this) {
         if (!sessionIdShape.matches(session)) return
         val all = of(session)
         val launched = all.lastOrNull()?.takeIf {
-            it.fromCommand == null && it.command == move.command && it.movedAt >= move.movedAt
+            it.fromCommand == null && it.command == move.command && it.movedAt >= since
         }
         // the model picked names the move; the launch may have moved leftover rows onto another one (p176)
         val kept = launched?.copy(

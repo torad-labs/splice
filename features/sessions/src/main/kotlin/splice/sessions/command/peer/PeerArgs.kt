@@ -17,6 +17,8 @@ public const val PEER_USAGE: String =
         "webhook set <name> <url> [--bearer-file F] | webhook clear <name> | webhook test <name> | " +
         "limit <name> <per-minute> <burst> | limit <name> --default | " +
         "send [--as <name>] [--id ID] [--pid P [--proc-start S]] [--json] <to|peer@machine> <text|-> | " +
+        "update [--as <name>] [--json] <to> <task> <revision> <text|-> | " +
+        "updates [--as <name>] [--json] [task] | " +
         "inbox [--as <name>] [--after N] [--limit N] [--ack] [--json] [--follow] | " +
         "status [--as <name>] <msgId> [--json] | " +
         "codex attach [<thread>] [--cwd DIR] [--codex-home DIR] [--peer-name NAME] [--json] [--hook] | " +

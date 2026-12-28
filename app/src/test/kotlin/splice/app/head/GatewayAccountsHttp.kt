@@ -42,7 +42,9 @@ internal class GatewayAccountsHttp(
         val labels = rows.map { it.getValue("gateway_labels").jsonObject.getValue("codex").jsonPrimitive.content }
         assertEquals(setOf("primary", "backup"), labels.toSet())
         assertEquals(setOf("100.0"), rows.map { it["seven_day_used_percent"].toString() }.toSet())
-        assertEquals(setOf("codex"), roster.getValue("provider_pools").jsonObject.keys)
+        val pools = roster.getValue("provider_pools").jsonObject
+        assertEquals(setOf("codex"), pools.keys)
+        assertEquals("false", pools.getValue("codex").jsonObject.getValue("single_login").jsonPrimitive.content)
     }
 
     private fun get(path: String): String {

@@ -1,6 +1,6 @@
 ---
 name: splice-peer
-description: "Coordinate peer messages and manage worker sessions through Splice."
+description: "Use post_peer_update for optional progress and read_peer_updates at checkpoints. Send assignments, questions, blockers and handoffs immediately. Manage Splice peers and worker sessions."
 ---
 <!-- splice-managed: splice-plugin -->
 
@@ -12,14 +12,25 @@ For general gateway operations, config, or daemon troubleshooting, use the `spli
 
 ---
 
-## 1. Strict Channel Order
+## Choosing whether to wake another session
+
+- Send user input, steering and cancellations through the existing human controls immediately. Send assignments, questions, blockers, decisions, requests for action and required completions immediately with the normal peer tools. Keep requested Rig and CI wake subscriptions. If in doubt, send.
+- For status checks, use `list_peers` or `read_peer_session` with `statusOnly: true`. With the local tools installed, use `splice-status rig WORK_ID` or `splice-status ci OWNER/REPO RUN_ID`. These read records without asking another agent.
+- For progress that needs no response, use `post_peer_update` with the `peerId` of a local row marked `quietUpdates: true` in `to`, a stable `task`, an increasing decimal `revision` and short `text`. Read grouped progress with `read_peer_updates` when checking on work. A quiet receipt only records state. Always send the actual handoff separately when a worker needs to continue.
+- In automation, `splice-status rig WORK_ID --follow --post PEER` records progress and completion in the peer's journal. CI supports the same options. No wake-up happens on failure either, so keep active subscriptions for fixes. For an immediate request, including across machines or with older versions, use `splice peer send`.
+
+---
+
+If your tool list predates quiet progress, run `splice peer update TO TASK REV TEXT` and `splice peer updates --json`. The current seat name, Desktop session ID and verified launcher ID address the same registered peer. Check the current listing after a process change. A missing progress journal or an empty one says nothing about whether work is finished. Never start a turn just to announce these commands.
+
+## 1. Immediate messages and session controls
 
 Follow this channel hierarchy in order so messages always carry truthful provenance:
 
-1. **Agent-to-agent messaging -> straight to the session.** It arrives in the middle of the session's turn, within seconds (an Antigravity session takes it when its current answer ends):
+1. **Work, questions, blockers, handoffs and anything needing attention go straight to the session.** It arrives in the middle of the session's turn, within seconds (an Antigravity session takes it when its current answer ends):
    - **Claude Code to Claude Code (Claude Desktop's Code sessions included):** `SendMessage` to the session's **name** from `ListAgents`.
    - **Anything else, or when you want a receipt:** the Splice peer tools below, which take a name, a seat or any id.
-   - **MCP (`splice-peers`):** `list_peers`, `send_peer_message`, `peer_status`
+   - **MCP (`splice-peers`):** `list_peers`, `post_peer_update`, `read_peer_updates`, `send_peer_message`, `peer_status`
    - **CLI:** `splice peer list`, `splice peer send`, `splice peer inbox`, `splice peer status`
    - Messages travel over Splice's Unix domain sockets (`$XDG_RUNTIME_DIR/cc-socks/<pid>.sock`) with authenticated `<cross-session-message>` envelopes and delivery receipts.
    - **Why not `seatd`?** `seatd send-message` / `seatd inbox send` injects input as the human operator ("me"), breaking agent provenance and auditability. Never use `seatd` messaging for agent-to-agent traffic.

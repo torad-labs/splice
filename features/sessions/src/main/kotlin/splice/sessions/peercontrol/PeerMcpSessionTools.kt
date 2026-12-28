@@ -39,12 +39,14 @@ internal class PeerMcpSessionTools(private val parts: PeerParts) {
         val since = JsonScalars.str(arguments, "since")?.trim()?.takeIf(String::isNotEmpty)
         val capture = (arguments["capture"] as? JsonPrimitive)?.booleanOrNull == true
         val lines = JsonScalars.long(arguments, "lines")?.takeIf { it > 0L }?.toInt()
-        val result = ready.bridge.readSession(ready.seatName, since = since, capture = capture, lines = lines)
+        val statusOnly = (arguments["statusOnly"] as? JsonPrimitive)?.booleanOrNull == true
+        val result = ready.bridge.readSession(ready.seatName, since, capture, lines, statusOnly)
         return if (result.ok && result.body != null) {
             PeerReplies.ok(
                 HttpStatusCode.OK,
                 buildJsonObject {
                     put("to", ready.to)
+                    put("coordination", PEER_GUIDE)
                     ready.peer?.name?.let { put("peerId", it) }
                     result.body.forEach { (k, v) -> put(k, v) }
                 },
@@ -99,7 +101,7 @@ internal class PeerMcpSessionTools(private val parts: PeerParts) {
         arguments: JsonObject,
         allowStopped: Boolean,
     ): SessionTarget {
-        val snap = store.snapshot
+        val snap = parts.routingSnapshot()
         val caller = snap.resolve(principal)
         val to = JsonScalars.str(arguments, "to")?.trim()?.takeIf(String::isNotEmpty)
         val bridge = parts.seatd

@@ -185,6 +185,19 @@ class PeerOwnerProcessesTest {
         assertNull(matched("other-program", "--program", "claude", "--", "desktop"))
         assertEquals("seatd-pipe", matched("acp", "--acp"))
         assertEquals("seatd-pipe", matched("agy", "--agy"))
+        val versioned = Files.createDirectories(proc.resolve("versioned"))
+        val exe = "/home/someone/.local/lib/seatd/seatd-pipe.ce760213 (deleted)"
+        writeProcEntry(versioned, parent, exe, "seatd-pipe\u0000--agy\u0000")
+        val child = ProcessHandle.current().pid()
+        writeProcEntry(versioned, child, "/home/someone/.local/bin/agy")
+        val processes = PeerOwnerProcesses(proc = versioned)
+        val agy = checkNotNull(processes.capture(child))
+        val launcher = checkNotNull(processes.capture(parent))
+        assertEquals(launcher, processes.harnessAncestor(enclosingOwners = bridges)?.process)
+        assertEquals(launcher, processes.desktopParent(agy))
+        assertNull(processes.desktopParent(agy.copy(procStart = "stale")))
+        Files.writeString(versioned.resolve("$parent/cmdline"), "seatd-pipe\u0000--\u0000other\u0000--agy\u0000")
+        assertNull(processes.desktopParent(agy))
         assertEquals("seatd-pipe", matched("desktop", "--program", "desktop", "--group", "desktop", "claude"))
     }
 

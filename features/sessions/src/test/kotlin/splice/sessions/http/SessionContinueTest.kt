@@ -113,7 +113,11 @@ class SessionContinueTest {
             relaunches = object : SessionRelaunches {
                 override fun model(record: SessionRecord): String? = runsOn
 
-                override fun command(record: SessionRecord, model: String?): StartCommand = startedWith(model)
+                override fun command(
+                    record: SessionRecord,
+                    model: String?,
+                    gateway: StartCommand.Ready?,
+                ): StartCommand = startedWith(model)
             },
         )
     }

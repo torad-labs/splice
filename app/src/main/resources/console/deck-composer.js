@@ -39,7 +39,7 @@ Deck.composer = (root, config) => {
   /* @ mentions and / commands */
   const pick = (insert, target) => { if (target) cs.picked.push({ text: insert.trim(), target }); };
   const suggest = Deck.glass('suggest'); suggest.setAttribute('role', 'listbox');
-  let sg = null, sgOff = null;
+  let sg = null, sgOff = null, pendingQuestion;
   function tokenAtCaret() {
     const before = text.value.slice(0, text.selectionStart);
     const m = /(^|\s)([@/])([^\s@/]*)$/.exec(before);
@@ -81,21 +81,47 @@ Deck.composer = (root, config) => {
 
   /* send: the words leave the box at once, and come back ahead of what he typed since when they were refused */
   function note(state, words, ms) { cs.note = { state, text: words }; renderContext(); if (ms) setTimeout(() => { cs.note = null; renderContext(); }, ms); }
-  async function send() {
+  async function send(retry) {
     if (cs.sending) { cs.sending = null; renderSend(); if (config.onStop) config.onStop(); note('stalled', 'Stopped', 2500); return; }
     const words = text.value.trim();
     if (!words) return;
     const msg = { text: words, picked: cs.picked };
     text.value = ''; cs.picked = []; autosize(); closeSuggest();
-    const answer = config.onSend(msg);
+    const answer = retry ? retry() : config.onSend(msg);
     if (!answer) { renderSend(); return; }
     cs.sending = msg; renderSend(); note('working', config.workingText);
     const got = await answer;
     if (got.state === 'stalled') { text.value = words + (text.value && '\n' + text.value); cs.picked.unshift(...msg.picked); autosize(); }
-    if (cs.sending === msg) { cs.sending = null; note(got.state, got.said, 3500); }
+    if (cs.sending === msg) {
+      cs.sending = null;
+      const offer = got.choices?.length && text.value === words;
+      if (offer && !got.ask) note('idle', 'Draft kept', 3500);
+      else note(got.state, got.said, 3500);
+      if (offer) {
+        const resume = act => {
+          if (!cs.sending && text.value === words) send(act);
+          else note('stalled', 'The draft changed. Review it before sending.', 3500);
+        };
+        if (got.ask) {
+          pendingQuestion ??= Deck.inspector(document.body);
+          pendingQuestion.el.classList.add('manager-question');
+          pendingQuestion.openBeside(sendBtn, el => el.append(Deck.answer(got.ask, {
+            onAnswer(index, _label, typed) {
+              pendingQuestion.close();
+              resume(() => got.answer(index, typed));
+            },
+          })), document.body);
+        } else {
+          Deck.openMenu(sendBtn, got.choices.map(choice => ({
+            label: choice.label, sub: choice.sub, color: choice.color, capacity: choice.capacity,
+            run: () => choice.href ? window.open(choice.href, '_blank', 'noopener') : resume(choice.retry),
+          })), 'up', { reason: got.said, edit: () => text.focus() });
+        }
+      }
+    }
     renderSend();
   }
-  sendBtn.addEventListener('click', send);
+  sendBtn.addEventListener('click', () => send());
   // a mention he deletes or writes over stands for nothing any more
   text.addEventListener('input', () => { cs.picked = cs.picked.filter(p => text.value.includes(p.text)); autosize(); renderSend(); updateSuggest(); });
   text.addEventListener('click', updateSuggest);

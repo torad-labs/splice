@@ -155,32 +155,115 @@ window.Deck = (() => {
   /* ---------- menus pop open out of their button ---------- */
   const menu = glass('menu'); menu.setAttribute('role', 'menu');
   let menuFor = null, menuOff = null;
-  function openMenu(btn, items, place) {
+  function openMenu(btn, items, place, recovery) {
     if (menuFor === btn) { closeMenu(); return; }
     if (menuFor) closeMenu(false);
     menuFor = btn;
-    menu.textContent = ''; menu.classList.toggle('is-long', items.length > 12);
+    menu.replaceChildren();
+    menu.classList.toggle('is-long', items.length > 12);
+    menu.classList.toggle('for-composer', !!recovery);
+    menu.classList.toggle('model-menu', items.some(it => it.color));
+    const list = recovery ? recoveryPanel(recovery) : menu;
+    const largest = Math.max(0, ...items.map(it => it.capacity || 0));
+    const common = largest && items.every(it => it.capacity === largest);
+    if (!recovery) {
+      menu.removeAttribute('aria-labelledby');
+      menu.removeAttribute('aria-describedby');
+    }
+    // A list of identical, full bars suggests a limit has been hit. Give a shared window once.
+    if (largest) {
+      const key = h('div', 'menu-key');
+      const capacity = common ? fmt(largest) + ' context tokens' + (items.length > 1 ? ' each' : '') : 'Context window';
+      key.append(h('strong', '', count(items.length, 'model')), h('span', '', capacity));
+      list.append(key);
+    }
     for (const it of items) {
-      if (it === '-') { menu.append(h('hr')); continue; }
+      if (it === '-') { list.append(h('hr')); continue; }
       const b = h('button', 'press' + (it.danger ? ' danger' : '')); b.type = 'button'; b.setAttribute('role', 'menuitem');
       const ic = h('span'); if (it.checked) ic.innerHTML = ICON.check;
-      b.append(ic, h('span', '', it.label), h('span', 'sub', it.sub || ''));
+      const label = h('span', 'menu-label', it.label);
+      if (it.color) label.prepend(lamp(null, it.color));
+      const sub = h('span', 'sub', it.sub || '');
+      if (it.capacity && !common) {
+        sub.append(h('span', 'menu-capacity', fmt(it.capacity) + ' tokens'));
+        const scale = meter(it.capacity / largest, it.color);
+        scale.setAttribute('aria-hidden', 'true');
+        sub.append(scale);
+        sub.title = fmt(it.capacity) + ' context tokens, compared with ' + fmt(largest) + ' maximum in this list';
+      } else if (largest && !it.capacity && !it.sub) {
+        sub.textContent = 'Context unknown';
+      }
+      if (it.checked) b.setAttribute('aria-current', 'true');
+      b.append(ic, label, sub);
+      if (recovery && it.color) {
+        const send = h('span', 'menu-send');
+        send.setAttribute('aria-hidden', 'true');
+        send.innerHTML = '<svg class="ico" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
+        b.append(send);
+      }
       b.addEventListener('click', () => { closeMenu(false); it.run && it.run(); });
-      menu.append(b);
+      list.append(b);
     }
     menu.hidden = false;
-    const r = btn.getBoundingClientRect(), mw = menu.offsetWidth, mh = menu.offsetHeight, g = px('--sp-1');
-    const comp = btn.closest('.comp');
-    const topRef = place === 'up' && comp ? comp.getBoundingClientRect().top : r.top;
-    let x = place === 'up' ? r.left : r.right - mw, y = place === 'up' ? topRef - g - mh : r.bottom + g;
-    x = Math.max(g, Math.min(innerWidth - mw - g, x));
-    if (y + mh > innerHeight - g) y = r.top - g - mh;
-    menu.style.left = x + 'px'; menu.style.top = y + 'px';
-    show(menu, [r.left + r.width / 2 - x, (place === 'up' ? r.top : r.bottom) - y]);
+    menu.scrollTop = 0;
+    const position = () => placeMenu(btn, place);
+    show(menu, position());
     btn.setAttribute('aria-expanded', 'true');
-    menuOff = layer(menu, () => closeMenu(), [btn]);
-    requestAnimationFrame(() => menu.querySelector('button') && menu.querySelector('button').focus({ preventScroll: true }));
+    const remove = layer(menu, () => closeMenu(), [btn]);
+    addEventListener('resize', position);
+    menuOff = () => { remove(); removeEventListener('resize', position); };
+    requestAnimationFrame(() => menu.querySelector('button')?.focus({ preventScroll: true }));
   }
+
+  // The failure stays with the unsent draft for as long as the alternatives are open.
+  function recoveryPanel({ reason, edit }) {
+    const note = h('div', 'menu-reason'), title = h('strong', '', 'Message not sent');
+    title.id = 'draftIssue';
+    title.insertAdjacentHTML('afterbegin', '<svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3v.1"/></svg>');
+    menu.setAttribute('aria-labelledby', title.id);
+    const keep = h('button', 'btn press', 'Keep editing');
+    keep.type = 'button'; keep.setAttribute('role', 'menuitem');
+    keep.addEventListener('click', () => { closeMenu(false); edit(); });
+    const detail = h('span', '', reason);
+    detail.id = 'draftReason';
+    menu.setAttribute('aria-describedby', detail.id);
+    note.append(title, detail, keep);
+    const choices = h('div', 'menu-actions');
+    menu.append(note, choices);
+    return choices;
+  }
+
+  function placeMenu(btn, place) {
+    const r = btn.getBoundingClientRect(), g = px('--sp-1');
+    const comp = btn.closest('.comp')?.getBoundingClientRect();
+    const lens = place === 'start' && btn.closest('.lens')?.getBoundingClientRect();
+    if (comp) menu.style.setProperty('--draft-w', comp.width + 'px');
+    const mw = menu.offsetWidth, mh = menu.offsetHeight;
+    const laneGap = px('--gap');
+    let x = comp ? comp.left : place === 'start' ? r.left : r.right - mw;
+    let y = place === 'up' ? (comp || r).top - g - mh : r.bottom + g;
+    // A wide inspector has room for choices beside the form. Keep its other fields in view.
+    if (lens && lens.right + mw + g * 2 <= innerWidth) {
+      x = lens.right + Math.min(laneGap, innerWidth - lens.right - mw - g);
+      y = r.top;
+    } else if (lens && lens.left >= mw + g * 2) {
+      x = lens.left - mw - Math.min(laneGap, lens.left - mw - g);
+      y = r.top;
+    } else if (y + mh > innerHeight - g) y = r.top - g - mh;
+    x = Math.max(g, Math.min(innerWidth - mw - g, x));
+    y = Math.max(g, Math.min(innerHeight - mh - g, y));
+    menu.style.left = x + 'px'; menu.style.top = y + 'px';
+    return [r.left + r.width / 2 - x, (place === 'up' ? r.top : r.bottom) - y];
+  }
+
+  menu.addEventListener('keydown', event => {
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const buttons = $$('button', menu), last = buttons.length - 1;
+    const offset = event.key === 'ArrowUp' ? -1 : 1;
+    const step = (buttons.indexOf(event.target) + offset + buttons.length) % buttons.length;
+    buttons[event.key === 'Home' ? 0 : event.key === 'End' ? last : step].focus();
+  });
   function closeMenu(refocus = true) {
     if (!menuFor) return;
     menuFor.setAttribute('aria-expanded', 'false');
@@ -207,7 +290,8 @@ window.Deck = (() => {
         let x = m.right + gap; if (x + lw > c.right) x = m.left - gap - lw; if (x < c.left) x = Math.min(c.right - lw, Math.max(c.left, m.left));
         const navB = ($('.nav') ? $('.nav').getBoundingClientRect().bottom : 0) + gap;
         let y = Math.max(m.top + m.height / 2 - lh / 2, c.top, navB);
-        if (y + lh > innerHeight - gap) y = Math.max(navB, innerHeight - gap - lh);
+        const bottom = (anchor.closest('.comp-wrap')?.getBoundingClientRect().top ?? innerHeight) - gap;
+        if (y + lh > bottom) y = Math.max(navB, bottom - lh);
         el.style.left = (x - f.left) + 'px'; el.style.top = (y - f.top) + 'px';
         if (!quiet) show(el, [m.left + m.width / 2 - x, m.top + m.height / 2 - y]);
         if (!sameAnchor) off = layer(el, () => this.close(), [anchor]);
@@ -247,8 +331,8 @@ window.Deck = (() => {
     fitNeed();
   }
   /** the alert never reaches into the nav or the switch: it stands between the two where all its words fit there, and
-   *  under them where they do not (Dec 25, 2026: at 1440 px it was squeezed to its lamp, on top of Settings). On a phone
-   *  it sits above the composer, in the room from its own left to the switch, and past that it ellipsises. */
+   *  under them where they do not (Dec 25, 2026: at 1440 px it was squeezed to its lamp, on top of Settings). On a
+   *  phone it shares a row with the switch, above the workspace or above the composer on other pages. */
   function fitNeed() {
     const b = $('#needBtn'), nav = $('.nav'), sw = $('.switch'); if (!b || !nav || !sw) return;
     b.style.maxWidth = ''; b.classList.remove('is-under');
@@ -442,8 +526,12 @@ window.Deck = (() => {
       const b = h('button', 'pickbtn press'); b.type = 'button';
       const word = h('span', 'pickbtn-v'), chev = h('span', 'pickbtn-chev'); chev.innerHTML = ICON.chev;
       b.append(word, chev);
-      const paint = () => { const x = options.find(x => x.v === cur); word.textContent = x ? x.label : cur == null ? (o.empty || 'Not set') : String(cur); };
-      b.addEventListener('click', () => openMenu(b, options.map(x => ({ label: x.label, sub: x.sub, checked: x.v === cur, run: () => { if (x.v === cur) return; cur = x.v; paint(); onPick && onPick(x.v); } })), 'down'));
+      const paint = () => {
+        const x = options.find(x => x.v === cur);
+        word.textContent = x ? x.label : cur == null ? (o.empty || 'Not set') : String(cur);
+        if (x?.color) word.prepend(lamp(null, x.color));
+      };
+      b.addEventListener('click', () => openMenu(b, options.map(x => ({ label: x.label, sub: x.sub, color: x.color, capacity: x.capacity, checked: x.v === cur, run: () => { if (x.v === cur) return; cur = x.v; paint(); onPick && onPick(x.v); } })), o.alignStart ? 'start' : 'down'));
       if (o.label) b.setAttribute('aria-label', o.label);
       paint(); b.set = v => { cur = v; paint(); }; Object.defineProperty(b, "value", { value: () => cur, configurable: true });
       return b;

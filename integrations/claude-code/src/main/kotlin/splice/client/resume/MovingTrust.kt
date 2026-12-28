@@ -19,7 +19,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import splice.core.util.HandledFailures
+import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
+import splice.storage.io.PathProbe
 import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
@@ -30,26 +32,46 @@ import kotlin.io.path.listDirectoryEntries
 private val movingSessionShape = Regex("[A-Za-z0-9_-]{1,128}")
 private const val FOLDER = "folder"
 private const val PRESSED_AT = "pressed_at"
+private const val FROM_HEAD = "from_head"
+private const val DOOR_MODEL = "door_model"
 private const val MOVING_SUFFIX = ".json"
 
 /** The moves in flight, by session: one owner-only file each, in [dir]. */
 public class MovingTrust(private val dir: Path) {
+    /** Only an explicit head-to-door move may bring a private transcript to the selected gateway model. */
+    public data class DoorMove(val fromHead: String, val selector: String)
+
     /** [session] is moving out of [folder], which he had open and trusted. Kept until the move ends. */
-    public fun granted(session: String, folder: Path, pressedAt: Long) {
+    public fun granted(session: String, folder: Path, pressedAt: Long): Unit = granted(session, folder, pressedAt, null)
+
+    /** Record [door] with the folder in one write so it expires with the same move. */
+    public fun granted(session: String, folder: Path, pressedAt: Long, door: DoorMove?) {
         if (!movingSessionShape.matches(session)) return
         val body = buildJsonObject {
             put(FOLDER, JsonPrimitive(folder.toAbsolutePath().normalize().toString()))
             put(PRESSED_AT, JsonPrimitive(pressedAt))
+            if (door != null) {
+                put(FROM_HEAD, JsonPrimitive(door.fromHead))
+                put(DOOR_MODEL, JsonPrimitive(door.selector))
+            }
         }
         SecureFile.writeAtomic0600(fileOf(session), body.toString())
     }
 
     /** The folder [session]'s move in flight carries, or null when no move of its is in flight. */
-    public fun folderOf(session: String): Path? {
-        if (!movingSessionShape.matches(session)) return null
-        val row = read(fileOf(session)) ?: return null
-        return (row[FOLDER] as? JsonPrimitive)?.content?.takeIf(String::isNotBlank)?.let(Path::of)
+    public fun folderOf(session: String): Path? = read(session)?.let(::folder)
+
+    /** A plain trust grant, or a launch of the same id in another project, authorizes no copy. */
+    public fun doorMove(session: String, cwd: Path): DoorMove? {
+        val row = read(session) ?: return null
+        val from = JsonScalars.str(row, FROM_HEAD) ?: return null
+        val model = JsonScalars.str(row, DOOR_MODEL) ?: return null
+        val granted = folder(row) ?: return null
+        return DoorMove(from, model).takeIf { PathProbe.real(granted) == PathProbe.real(cwd) }
     }
+
+    private fun folder(row: JsonObject): Path? =
+        (row[FOLDER] as? JsonPrimitive)?.content?.takeIf(String::isNotBlank)?.let(Path::of)
 
     /** [session]'s move ended, however it ended: the record goes. */
     public fun done(session: String) {
@@ -72,9 +94,10 @@ public class MovingTrust(private val dir: Path) {
 
     private fun fileOf(session: String): Path = dir.resolve("$session$MOVING_SUFFIX")
 
-    private fun read(file: Path): JsonObject? {
+    private fun read(session: String): JsonObject? {
+        if (!movingSessionShape.matches(session)) return null
         val text = try {
-            Files.readString(file)
+            Files.readString(fileOf(session))
         } catch (failure: NoSuchFileException) {
             HandledFailures.record("moving_trust.read_absent", failure)
             return null

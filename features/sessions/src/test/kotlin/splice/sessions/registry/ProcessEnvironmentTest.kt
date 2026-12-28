@@ -46,8 +46,17 @@ class ProcessEnvironmentTest {
     fun `a session joins the head its launch declared, whatever its environment says`(@TempDir root: Path) {
         val owners = roster(root)
         owners.write(41, "claudex", "http://127.0.0.1:3101", "session", "other")
+        owners.write(42, "claudex", "http://127.0.0.1:$CONTROL_PORT/door", "session", "other")
+        owners.write(43, "claude-splice", "http://127.0.0.1:3102", "session", "other")
         environ(root, 41, "HOME=/home/me")
-        assertEquals(SessionRoute.Head("claudex"), environment(root, owners).route(41, doors, heads))
+        val env = environment(root, owners)
+        assertEquals(SessionRoute.Head("claudex"), env.route(41, doors, heads))
+        assertEquals(SessionRoute.Head("claudex"), env.route(42, doors, heads), "a head using the gateway stays a head")
+        assertEquals(
+            SessionRoute.Head("claude-splice"),
+            env.route(43, doors) { port -> "claude-splice".takeIf { port == 3102 } },
+            "an old head on its own port is not the side-by-side door",
+        )
     }
 
     @Test
@@ -67,19 +76,19 @@ class ProcessEnvironmentTest {
         @TempDir root: Path,
     ) {
         val owners = roster(root)
-        owners.write(71, "claude", "http://127.0.0.1:$CONTROL_PORT/door", "session", "other")
-        owners.write(72, "claude", "http://127.0.0.1:$CONTROL_PORT/desktop", "session", "other")
-        owners.write(73, "boxdoor", "http://devbox.lan:3097/door", "session", "other")
         val env = environment(root, owners)
-        assertEquals(
-            SessionRoute.Door(LaunchDoor("claude", "http://127.0.0.1:$CONTROL_PORT/door", null)),
-            env.route(71, doors, heads),
-        )
-        assertEquals(
-            SessionRoute.Door(LaunchDoor("claude", "http://127.0.0.1:$CONTROL_PORT/desktop", null)),
-            env.route(72, doors, heads),
-            "the door's older path is the same door",
-        )
+        for (command in listOf("claude", "claude-splice")) {
+            for (path in listOf("/door", "/desktop")) {
+                val address = "http://127.0.0.1:$CONTROL_PORT$path"
+                owners.write(71, command, address, "session", "other")
+                assertEquals(
+                    SessionRoute.Door(LaunchDoor(command, address, null)),
+                    env.route(71, doors, heads),
+                    "keep the launcher's command for resume on $address",
+                )
+            }
+        }
+        owners.write(73, "boxdoor", "http://devbox.lan:3097/door", "session", "other")
         assertEquals(
             SessionRoute.Door(LaunchDoor("boxdoor", "http://devbox.lan:3097/door", "devbox.lan")),
             env.route(73, doors, heads),
@@ -96,12 +105,14 @@ class ProcessEnvironmentTest {
         owners.write(83, "claudex-box", "http://devbox.lan:3097/claudex", "session", "other")
         owners.write(84, "claude", "http://127.0.0.1:$CONTROL_PORT/door", "login", "other")
         owners.write(85, "claude", "http://127.0.0.1:$CONTROL_PORT/door", "session", "other")
+        owners.write(86, "claude-splice", "http://127.0.0.1:$CONTROL_PORT/door", "session", "other")
         val env = environment(root, owners)
         assertEquals(SessionRoute.Unknown, env.route(81, doors, heads), "another port is not this machine's door")
         assertEquals(SessionRoute.Unknown, env.route(82, doors, heads), "no [remote.claude] names that door")
         assertEquals(SessionRoute.Unknown, env.route(83, doors, heads), "another machine's command is no door")
         assertEquals(SessionRoute.Unknown, env.route(84, doors, heads), "a login is not a session")
         assertEquals(SessionRoute.Unknown, env.route(85, null, heads), "an unread topology places no door")
+        assertEquals(SessionRoute.Unknown, env.route(86, null, heads), "a missing door is not a claude-splice head")
     }
 
     @Test

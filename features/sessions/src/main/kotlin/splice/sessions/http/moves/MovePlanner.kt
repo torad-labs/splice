@@ -67,25 +67,45 @@ internal class MovePlanner(
 
     /** A move ready to make, or the reply that refuses it. */
     internal sealed class Outcome {
+        data object Unchanged : Outcome()
         class Refused(val reply: JsonReply) : Outcome()
 
         class Go(val move: Move) : Outcome()
     }
 
     /** What a press decides before anything is read from its pane or typed: the move it makes, or why not now. */
-    fun plan(session: String, wanted: Wanted): Outcome = when (wanted) {
-        is Wanted.Onto -> onto(session, wanted.head, wanted.model)
+    suspend fun plan(session: String, wanted: Wanted): Outcome = when (wanted) {
+        is Wanted.Onto -> onto(session, wanted)
         Wanted.Relaunch -> relaunch(session)
     }
 
-    /** Continue on: [session], running or exited, onto [head] and [model]. */
-    private fun onto(session: String, head: String, model: String?): Outcome {
+    /** Resolve the user's explicit choice before touching the old client, including when it is busy. */
+    private suspend fun onto(session: String, wanted: Wanted.Onto): Outcome {
+        val (head, model) = wanted
         val record = lookup.live(session, orExited = true)
             ?: return Outcome.Refused(Refusals.reply(HttpStatusCode.NotFound, "no such session: $session"))
         if (record.head == head && model == null) {
             return refused("it already runs on $head; pick another model on it")
         }
-        return planOnto(session, record, head, model)
+        val target = when (val selected = commands.forSelection(head, model, session)) {
+            is StartCommand.Refused -> return refused(selected.reason)
+            is StartCommand.Ready -> selected
+        }
+        return select(record, wanted, target)
+    }
+
+    private fun select(record: SessionRecord, wanted: Wanted.Onto, target: StartCommand.Ready): Outcome {
+        val door = (record.route as? SessionRoute.Door)?.door
+        val live = record.availability != SessionAvailability.GONE
+        val selected = target.gateway?.takeIf { live && door != null && door.machine == null }
+        if (selected != null && selected.matches(relaunches.model(record))) return Outcome.Unchanged
+        (draftHeld(record) ?: notNow(record))?.let { return it }
+        val next = if (selected != null) {
+            relaunches.command(record, wanted.model, target)
+        } else {
+            StartCommand.Ready(target.argv + resumed(checkNotNull(record.sessionId), wanted.model))
+        }
+        return planOnto(record, wanted, next)
     }
 
     /** A relaunch: [session]'s running client, started again as it was started, only between its turns. A draft it
@@ -132,10 +152,11 @@ internal class MovePlanner(
 
     /** [record] moved onto [head] and [model], or why not now: it holds a feedback draft ([draftHeld]), its client
      *  cannot be ended now ([notNow]), or the command cannot start. */
-    private fun planOnto(session: String, record: SessionRecord, head: String, model: String?): Outcome {
-        (draftHeld(record) ?: notNow(record))?.let { return it }
+    private fun planOnto(record: SessionRecord, wanted: Wanted.Onto, command: StartCommand): Outcome {
+        val (head, model) = wanted
+        val session = checkNotNull(record.sessionId)
         val running = record.availability != SessionAvailability.GONE
-        return when (val command = commands.forHead(head)) {
+        return when (command) {
             is StartCommand.Refused -> refused(command.reason)
             is StartCommand.Ready -> {
                 ledger.leaving(record, head, model)
@@ -144,7 +165,8 @@ internal class MovePlanner(
                         session = session,
                         head = head,
                         back = wayBack(session, record),
-                        argv = command.argv + resumed(session, model),
+                        argv = command.argv,
+                        relaunch = head == DOOR_SEGMENT,
                         folder = folder(record),
                         leaving = record.process.takeIf { running }
                             ?.let { Leaving(it, record.status.state in busy) },

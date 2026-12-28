@@ -10,18 +10,19 @@
 <link rel="stylesheet" href="deck.css">
 <link rel="stylesheet" href="deck-accounts.css">
 </head>
-<body>
+<body class="deck-workspace">
 <main class="field" id="field">
-  <div class="marks" id="marks" aria-hidden="true"></div>
-  <section class="centre" id="centre" aria-label="Accounts">
+  <section class="centre glass" id="centre" aria-label="Accounts">
     <header class="head">
       <div>
-        <div class="eyebrow"><span class="lamp kick-lamp"></span>&nbsp; <span id="kick">Accounts</span></div>
         <h1 id="heading">When each account is usable again</h1>
-        <p class="sub" id="sub">Drag a lane to change the order Splice moves through them.</p>
+        <div class="head-info">
+          <span class="scope"><span class="lamp kick-lamp"></span><span id="kick">Accounts</span></span>
+          <p class="sub" id="sub">Click an account to inspect its limits and sessions.</p>
+        </div>
       </div>
       <div class="head-acts">
-        <div class="status"><span class="lamp live status-lamp"></span><span>Live</span><span class="faint">·</span><span id="clock"></span></div>
+        <div class="status"><span class="lamp ring status-lamp"></span><span>Reading</span><span class="faint">·</span><span id="clock"></span></div>
         <button class="btn primary press head-add" id="addBtn" type="button" data-act="add">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
           <span>Add account</span>
@@ -29,22 +30,43 @@
       </div>
     </header>
     <div class="prov-mixer" id="mixer" role="group" aria-label="Timeline providers" hidden></div>
-    <div class="scale" id="scale"></div>
-    <div class="lanes" id="lanes" role="list"></div>
+    <div class="timeline" id="timeline" hidden>
+      <div class="axis-head">
+        <h2 class="eyebrow">Account</h2>
+        <div class="scale" id="scale"></div>
+      </div>
+      <div class="plot">
+        <div class="marks" id="marks" aria-hidden="true"></div>
+        <div class="lanes" id="lanes" role="list"></div>
+      </div>
+    </div>
     <section class="starter" id="starter" aria-label="Get started" hidden></section>
   </section>
 </main>
 <aside class="glass rail rail-l" data-lens aria-label="Serving now">
   <section class="sec" id="serving"></section>
   <section class="sec" id="today"></section>
-  <section class="sec">
-    <h2 class="eyebrow">Coming back</h2>
+  <section class="sec" id="availability" hidden>
+    <h2 class="eyebrow">Availability</h2>
+    <div class="account-counts" id="accountCounts"></div>
+    <h3 class="eyebrow" id="comingBack">Coming back</h3>
     <ul class="back" id="backList"></ul>
   </section>
 </aside>
 <aside class="glass rail rail-r" data-lens aria-label="Other providers">
   <!-- the other providers, drawn by deck-accounts.js -->
 </aside>
+<template id="accountGlyph">
+  <svg class="ico account-glyph" viewBox="0 0 24 24" aria-hidden="true">
+    <circle cx="12" cy="8" r="4"/><path d="M4 21v-1a8 6 0 0 1 16 0v1"/>
+    <path class="missing-slash" d="M3 21 21 3"/>
+  </svg>
+</template>
+<template id="limitsGlyph">
+  <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M5 18a9 9 0 0 1 13-12m2 3a9 9 0 0 1-1 9M4 21 21 4M9 18h6"/>
+  </svg>
+</template>
 <script src="api.js"></script>
 <script src="deck-lens.js"></script>
 <script src="deck.js"></script>

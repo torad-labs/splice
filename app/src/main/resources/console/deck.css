@@ -108,7 +108,12 @@
   --p-kimi: rgb(176 204 96);
   --p-deepseek: rgb(236 130 168);
   --p-openrouter: rgb(200 168 132);
-  /* a provider with no colour of its own (a local server, a family the kit does not know) draws in none */
+  /* Custom provider marks only: iris, orchid, cyan, copper. Same slot by key in both themes. */
+  --p-custom-0: rgb(144 118 237);
+  --p-custom-1: rgb(206 61 149);
+  --p-custom-2: rgb(51 173 204);
+  --p-custom-3: rgb(218 137 41);
+  /* The neutral mark outside workspaces for a provider with no family colour. */
   --p-local: var(--ink-quiet);
 
   /* glass: near-black panels on the black ground. A shadow cannot lift a panel off black, so each panel is told from
@@ -412,6 +417,10 @@
   --p-kimi: rgb(94 120 16);
   --p-deepseek: rgb(196 52 118);
   --p-openrouter: rgb(138 100 68);
+  --p-custom-0: rgb(90 50 201);
+  --p-custom-1: rgb(164 39 116);
+  --p-custom-2: rgb(17 136 166);
+  --p-custom-3: rgb(171 118 32);
   --mark-hour: rgb(64 46 20 / 0.09);
   --mark-day: rgb(64 46 20 / 0.17);
   --mark-lane: rgb(64 46 20 / 0.09);
@@ -596,6 +605,7 @@ a.btn { text-decoration: none; }
 .lens { position: absolute; z-index: var(--z-lens); width: var(--lens-w); border-radius: var(--r-lens); padding: var(--sp-5); display: grid; gap: var(--sp-4);
   --lens-bezel: var(--lens-bezel-i); --lens-depth: var(--lens-depth-i); --lens-frost: var(--lens-frost-i); --lens-zoom: var(--lens-zoom-i); --core-a: var(--lens-core-a);
   transform-origin: var(--ox, 0) var(--oy, 50%); transition: transform var(--dur) var(--ease), --mat var(--dur) var(--ease); }
+.lens.manager-question { z-index: var(--z-menu); max-height: var(--menu-max-h); overflow-y: auto; overflow-wrap: anywhere; }
 .lens.is-entering { transform: scale(var(--morph-from)); }
 .lens > * { transition: opacity var(--dur) var(--ease); }
 .lens.is-entering > * { opacity: 0; }
@@ -666,6 +676,75 @@ a.btn { text-decoration: none; }
   .lens, .menu, .lane, .meter i, .bars i { transition: none; }
   .lamp.live { animation: none; }
 }
+/* Workspaces keep one readable type ladder through browser zoom. A wider window
+   changes the space for work, not the scale of the application. The root is 15px
+   at standard zoom; keep rem units so larger browser font preferences still win. */
+:root:has(> body.deck-workspace) {
+  --fs-micro: calc(14rem / 15);
+  --fs-small: calc(16rem / 15);
+  --fs-body: calc(18rem / 15);
+  --fs-nav: var(--fs-small);
+  --fs-name: calc(22rem / 15);
+  --fs-figure: calc(26rem / 15);
+  --fs-title: calc(36rem / 15);
+  --fs-big: var(--fs-title);
+  --fs-brand: var(--fs-name);
+  --fs-comp: var(--fs-body);
+  --tab-pad: 1.1rem;
+  --ink-faint: color-mix(in srgb, var(--ink) 76%, transparent);
+  --ink-quiet: color-mix(in srgb, var(--ink) 84%, transparent);
+  --hairline: color-mix(in srgb, var(--ink) 17%, transparent);
+  --track: color-mix(in srgb, var(--ink) 18%, transparent);
+  --glass-rim: color-mix(in srgb, var(--ink) 18%, transparent);
+  --raised-rim: color-mix(in srgb, var(--ink) 26%, transparent);
+  --focus-ring: var(--ink);
+  /* Reserve vermilion for a broken or interrupted operation. */
+  --primary-bg: var(--ink);
+  --primary-ink: var(--ground);
+}
+/* Keep solid layers distinct without filtering the pages as they scroll. */
+:root:not([data-theme="day"]):has(> body.deck-workspace) {
+  --opaque-glass: rgb(20 20 22);
+  --raised-glass: rgb(32 32 35);
+  --glass-edge: rgb(255 255 255 / 0.14);
+  --pt-rest: rgb(255 255 255 / 0.075);
+  --pt-rim: rgb(255 255 255 / 0.15);
+  --pt-hover: rgb(255 255 255 / 0.13);
+}
+:root[data-theme="day"]:has(> body.deck-workspace) {
+  --pt-rest: rgb(255 253 249 / 0.88);
+  --pt-rim: rgb(64 46 20 / 0.16);
+  --fill: rgb(64 46 20 / 0.09);
+  --fill-hover: rgb(64 46 20 / 0.14);
+}
+@media (min-width: 160rem) {
+  :root:has(> body.deck-workspace) {
+    --fs-micro: var(--fs-small);
+    --dot-s: 12px;
+    --ico: var(--fs-name);
+    --sp-1: 8px; --sp-2: 12px; --sp-3: 16px; --sp-4: 24px;
+    --sp-5: 32px; --sp-6: 48px; --sp-7: 64px;
+    --edge: var(--sp-5);
+    --gap: var(--sp-5);
+    --rail-pad: var(--sp-5);
+    --r-rail: 44px;
+    --rail-w: calc(460rem / 15);
+    --lens-w: calc(680rem / 15);
+    --lens-w-wide: calc(880rem / 15);
+    --comp-w: 88rem;
+    --tab-pad: var(--sp-4);
+    --menu-pad: var(--sp-2);
+  }
+  .deck-workspace .room-beam { display: none; }
+  .deck-workspace .nav { padding-inline: var(--sp-4); }
+  .deck-workspace .rail { scrollbar-width: thin; scrollbar-color: var(--track) transparent; }
+  .deck-workspace .btn { min-height: var(--sp-6); font-size: var(--fs-body); }
+  .deck-workspace .btn.primary { padding-inline: var(--sp-4); }
+  .deck-workspace .btn.icon { width: var(--sp-6); }
+  .deck-workspace .comp { padding: var(--sp-3); }
+  .deck-workspace .comp textarea { --fs-comp: var(--fs-name); --lh: var(--lh-tight); }
+  .deck-workspace .comp-context { font-size: var(--fs-body); }
+}
 /* narrower screens: the rails fold under the bars, the field keeps the time axis */
 @media (max-width: 70rem) {
   .rail-r { display: none; }
@@ -684,6 +763,16 @@ a.btn { text-decoration: none; }
   .head { flex-direction: column; align-items: stretch; }
   .switch { top: auto; bottom: calc(var(--edge) + var(--comp-stack-h) + var(--gap)); }
   .need-float { top: auto; right: auto; left: var(--edge); bottom: calc(var(--edge) + var(--comp-stack-h) + var(--gap)); }
+  /* On a phone keep the two controls in their own header row, off the content and the send button. */
+  .deck-workspace .switch, .deck-workspace .need-float {
+    position: absolute; top: var(--top-clear); bottom: auto; height: var(--btn-h); z-index: var(--z-rail);
+  }
+  .deck-workspace .switch { --switch-pad: var(--sp-1); }
+  .deck-workspace .field { padding-top: calc(var(--top-clear) + var(--btn-h)); }
+  .deck-workspace .field:has(.lens:not([hidden])) { z-index: var(--z-lens); }
+  .deck-workspace .comp-wrap { grid-template-columns: minmax(0, 1fr); }
+  .deck-workspace .comp-context { min-width: 0; padding-inline: var(--sp-2); }
+  .deck-workspace .comp-context .where span:last-child { white-space: normal; overflow-wrap: anywhere; }
   .figs, .scale span.zone-label { display: none; }
   .lens { width: calc(100% - var(--side-clear) - var(--side-clear)); }
   /* a phone has no Enter to hint at */
@@ -801,7 +890,77 @@ body.no-comp .scroll-edge.bottom { --bottom-edge-solid: var(--nocomp-edge-solid)
 .room-beam { width: var(--beam-w); height: var(--hair); left: var(--beam-x); top: var(--beam-y); background: var(--beam); transform: rotate(var(--beam-rz)); box-shadow: 0 var(--sp-5) var(--room-glow-r) var(--beam-spread) var(--beam-glow); }
 .lens.xwide { width: var(--lens-w-xwide); }
 /* a long menu scrolls instead of running off the screen */
-.menu.is-long { max-height: var(--menu-max-h); overflow-y: auto; overscroll-behavior: contain; }
+.menu.is-long, .menu.for-composer { max-height: var(--menu-max-h); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--ink-faint) transparent; }
+.menu.model-menu > button { grid-template-columns: var(--check-w) minmax(0, 1fr) fit-content(45%); }
+.menu.model-menu > button + button { border-top: var(--hair) solid var(--hairline); }
+.pickbtn-v:has(.lamp) { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.pickbtn-v .lamp { width: var(--dot-s); height: var(--dot-s); }
+.menu.model-menu .press:not(.btn) { padding-block: var(--sp-2); overflow-wrap: anywhere; }
+.menu.model-menu .menu-label { display: flex; gap: var(--sp-2); align-items: center; font-weight: var(--w-med); }
+.menu.model-menu .lamp { width: var(--dot-s); height: var(--dot-s); }
+.menu.model-menu button[aria-current="true"] { background: var(--fill-on); }
+.menu.model-menu .sub { display: grid; justify-items: end; gap: var(--sp-1); color: var(--ink-quiet); text-align: right; }
+.menu.model-menu .meter { width: min(100%, var(--meter-w)); }
+.menu-key {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--sp-1) var(--sp-3);
+  padding: var(--sp-2) var(--sp-3); margin-bottom: var(--sp-1);
+  border-bottom: var(--hair) solid var(--hairline);
+  color: var(--ink-quiet); font-size: var(--fs-small);
+}
+.menu-key strong { color: var(--ink); font-size: var(--fs-body); font-weight: var(--w-med); }
+.menu.model-menu button:focus-visible, .menu.for-composer button:focus-visible {
+  outline: var(--focus-w) solid var(--focus-ring); outline-offset: calc(-1 * var(--focus-w));
+}
+.menu.for-composer {
+  width: min(var(--draft-w), calc(100vw - var(--sp-5)));
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  grid-auto-rows: max-content; gap: var(--sp-3); padding: var(--sp-3);
+  border-radius: var(--r-card);
+}
+.menu.for-composer button { overflow-wrap: anywhere; padding-block: var(--sp-1); }
+.menu-reason {
+  display: grid; gap: var(--sp-2); justify-items: start; align-self: start;
+  position: sticky; top: 0; padding: var(--sp-3);
+  overflow-wrap: anywhere; color: var(--ink-quiet);
+}
+.menu-reason strong { display: flex; align-items: center; gap: var(--sp-2); color: var(--ink); font-size: var(--fs-name); font-weight: var(--w-med); }
+.menu-reason strong .ico { flex: none; width: var(--fs-figure); height: var(--fs-figure); color: var(--vermilion); }
+.menu-reason .btn { display: inline-flex; margin-top: var(--sp-2); padding-inline: var(--sp-4); background: var(--fill); }
+.menu-reason .btn:hover { background: var(--fill-hover); }
+.menu-actions { display: grid; align-content: start; border-left: var(--hair) solid var(--hairline); padding-left: var(--sp-3); }
+.menu-actions > button { grid-template-columns: minmax(0, 1fr) fit-content(40%); }
+.menu-actions > button:has(.menu-send) { grid-template-columns: minmax(0, 1fr) fit-content(40%) auto; }
+.menu-send { display: grid; place-items: center; background: var(--fill); border-radius: 50%; width: var(--fs-figure); aspect-ratio: 1; }
+.menu-actions button:is(:focus-visible, :hover) .menu-send { background: var(--ink); color: var(--ground); }
+.menu-actions > button > :first-child { display: none; }
+.menu-actions .menu-capacity { font-family: var(--font-data); font-size: var(--fs-micro); }
+.menu-actions button + button { border-top: var(--hair) solid var(--hairline); }
+@media (min-width: 160rem) {
+  .menu.model-menu .press:not(.btn) { gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); }
+  .menu.model-menu { --meter-w: 8rem; }
+  .menu-key { padding: var(--sp-4); font-size: var(--fs-body); }
+  .menu-key strong { font-size: var(--fs-name); }
+  .menu.model-menu .menu-label { font-size: var(--fs-name); }
+  .menu.model-menu .sub { font-size: var(--fs-small); }
+  .menu.model-menu button[role="menuitem"]:not(.btn) { min-height: calc(var(--sp-7) + var(--sp-4)); }
+  .menu.model-menu > button { --check-w: var(--fs-name); }
+  .menu.for-composer { padding: var(--sp-4); gap: var(--sp-4); }
+  .menu-reason { gap: var(--sp-4); padding: var(--sp-4); font-size: var(--fs-name); }
+  .menu-reason strong { font-size: var(--fs-figure); gap: var(--sp-3); }
+  .menu-reason strong .ico, .menu-send { width: var(--fs-title); height: var(--fs-title); }
+  .menu-actions { padding-left: var(--sp-4); }
+  .menu-actions .sub .meter { width: 100%; }
+}
+@media (max-width: 48rem) {
+  .menu.for-composer { grid-template-columns: minmax(0, 1fr); }
+  .menu-reason { position: static; padding: var(--sp-1); }
+  .menu-actions { border-left: 0; border-top: var(--hair) solid var(--hairline); padding: var(--sp-2) 0 0; }
+  .menu-actions button:has(.menu-send) { grid-template-columns: minmax(0, 1fr) auto; }
+  .menu-actions .menu-send { grid-column: 2; grid-row: 1 / span 2; }
+  .menu-actions .sub { grid-column: 1; }
+  .menu.model-menu .menu-actions .sub { justify-items: start; text-align: left; }
+  .menu-actions .sub:empty { display: none; }
+}
 
 /* a part: content on the field you press to grow its glass. It rests on a faint fill, lifts on hover, and carries an
    open mark (Deck.ICON.open) in its corner, so it reads as pressable before it is pressed. */

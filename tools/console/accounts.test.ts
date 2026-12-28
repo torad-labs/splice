@@ -80,6 +80,32 @@ test("the lanes stand in splice's order, named as splice names them, each with w
   }
 }, 30_000);
 
+test("a full model window is visible without taking the whole login out of service", async () => {
+  const page = await browser.newPage({ viewport: { width: 3840, height: 2050 } });
+  try {
+    const accounts = ROWS.map(r => {
+      if (r.label === "harbor") return { ...r, seven_day_models: [{ model: "Tide", used_percent: 100, resets_at: sec(NOW + HOUR) }] };
+      if (r.label === "dock") return { ...r, seven_day_used_percent: 100, seven_day_current: false };
+      return r;
+    });
+    await page.route("**/api/accounts", route => route.fulfill({ json: { accounts } }));
+    await page.goto(s.url + "/accounts.html");
+    const active = lane(page, "Harbor work");
+    await expect(active).toContainText("serving now");
+    await expect(lane(page, "Dock home")).toContainText("next up");
+    const counts = page.locator("#accountCounts .account-count");
+    await expect(counts.filter({ hasText: "Usable now" })).toContainText("2 of 4");
+    await expect(counts.filter({ hasText: "Logins at a limit" })).toContainText("1 of 4");
+    const pending = page.locator("#backList");
+    await expect(pending).toContainText("Pier spare");
+    await expect(pending).not.toContainText("Harbor work");
+    await active.getByRole("button", { name: /Inspect limits/ }).click();
+    await expect(page.locator(".lens:visible .fig2").filter({ hasText: "Tide" })).toContainText("100%");
+  } finally {
+    await page.close();
+  }
+}, 30_000);
+
 test("Use now switches to that login on splice, and the lane says splice applied it", async () => {
   const page = await at();
   try {

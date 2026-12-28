@@ -15,8 +15,10 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
 import splice.sessions.peer.helper.PeerStateFiles
+import splice.sessions.peer.journal.PROGRESS_LOG
 import splice.sessions.peer.journal.PeerJournal
 import splice.sessions.peer.journal.PeerOutboxLog
+import splice.sessions.peer.journal.PeerProgressLog
 import splice.sessions.peer.store.PeerStore
 import splice.sessions.peer.store.PeerSubmission
 import splice.sessions.peer.store.SendOutcome
@@ -25,6 +27,7 @@ import splice.sessions.peer.webhook.WebhookUrl
 import splice.sessions.peercontrol.InboxCounts
 import splice.sessions.peercontrol.InboxPage
 import splice.sessions.peercontrol.PeerMail
+import splice.sessions.peercontrol.PeerProgress
 import splice.sessions.peercontrol.PriorSend
 import splice.sessions.peercontrol.SentRecord
 import splice.sessions.peercontrol.WebhookTestResult
@@ -64,6 +67,14 @@ public class PeerMailbox(
 ) : PeerMail {
     private val journals = ConcurrentHashMap<String, PeerJournal>()
     private val waiter = ProcessWaiter()
+
+    override val progress: PeerProgress = object : PeerProgress {
+        override fun record(name: String, entry: JsonObject) {
+            PeerProgressLog(dir(name)).append(entry)
+        }
+
+        override fun records(name: String): List<JsonObject> = PeerProgressLog(dir(name)).records()
+    }
 
     override fun inbox(name: String, after: Long, limit: Int, kinds: Set<String>): InboxPage {
         val journal = journal(name)
@@ -181,7 +192,7 @@ public class PeerMailbox(
 
     override fun lastActivityAt(name: String): Long? {
         val peerDir = dir(name)
-        return listOf("journal.jsonl", "outbox.jsonl", "helper.json")
+        return listOf("journal.jsonl", "outbox.jsonl", "helper.json", PROGRESS_LOG)
             .map { peerDir.resolve(it) }
             .filter { Files.isRegularFile(it) }
             .mapNotNull { file ->

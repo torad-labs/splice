@@ -88,16 +88,24 @@ public class SeatdPeerBridge(
         return Wire.matchByName(live, query, sessionId, seatHint) ?: Wire.matchByPid(live, query, pid)
     }
 
-    /** Reads `seatd status` plus `seatd read-screen` or `seatd capture` for [seatName]. */
+    /** Status-only reads omit launch arguments, assistant text and all screen operations. */
     internal suspend fun readSession(
         seatName: String,
         since: String? = null,
         capture: Boolean = false,
         lines: Int? = null,
+        statusOnly: Boolean = false,
     ): SeatdActionResult {
         val statusExec = runner.run(listOf("status", seatName, SEATD_JSON_FLAG), SEATD_QUICK_TIMEOUT_MS)
         val statusResult = Wire.okResult(statusExec)
             ?: return SeatdActionResult(false, seatName, null, Wire.failureReason(statusExec))
+        if (statusOnly) {
+            val body = buildJsonObject {
+                put("seat", seatName)
+                put("status", JsonObject(statusResult.filterKeys { it == "activity" || it == "process" }))
+            }
+            return SeatdActionResult(true, seatName, body, null)
+        }
         val screenExec = runner.run(Wire.screenArgs(seatName, since, capture, lines), SEATD_QUICK_TIMEOUT_MS)
         return SeatdActionResult(true, seatName, Wire.sessionBody(seatName, statusResult, screenExec, capture), null)
     }

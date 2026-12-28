@@ -19,6 +19,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.io.TempDir
+import splice.app.desktop.DaemonDesktop
 import splice.client.ClaudeConfigMaterializer
 import splice.client.ClaudePolicy
 import splice.client.wrap.WrapStateStore
@@ -52,6 +53,7 @@ import splice.sessions.registry.ProcessEnvironment
 import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
+import splice.sessions.teams.TeamStore
 import splice.sessions.testing.SessionVerbs
 import splice.storage.config.ConfigService
 import splice.storage.config.InstallPaths
@@ -90,7 +92,7 @@ internal abstract class SessionRelaunchRig {
     protected val realClaude by lazy { home.resolve("claude-real").also { Files.writeString(it, "#!/bin/sh\n") } }
 
     /** The pids that run, as the registry and the terminal see them. */
-    private val alive = ConcurrentHashMap.newKeySet<Long>()
+    protected val alive = ConcurrentHashMap.newKeySet<Long>()
 
     /** The pids whose sessions talk to their provider directly, on no splice command; every other runs on [HEAD]. */
     protected val direct = ConcurrentHashMap.newKeySet<Long>()
@@ -117,13 +119,14 @@ internal abstract class SessionRelaunchRig {
     protected fun cwd(session: String): Path = Files.createDirectories(home.resolve("work").resolve(session.take(8)))
 
     /** [session] running as [pid] in a pane of its own: its registration, the words and environment its process
-     *  shows, and the transcript under [transcripts] whose last turn ran on [ROW_MODEL]. */
+     *  shows, and the transcript under [transcripts] whose last turn ran on [model]. */
     protected fun start(
         session: String,
         pid: Long,
         argv: List<String>,
         environ: List<String>,
         transcripts: Path,
+        model: String = ROW_MODEL,
     ): SessionPane {
         val proc = Files.createDirectories(home.resolve("proc").resolve(pid.toString()))
         Files.write(proc.resolve("cmdline"), argv.joinToString("\u0000", postfix = "\u0000").toByteArray())
@@ -134,7 +137,7 @@ internal abstract class SessionRelaunchRig {
         Files.writeString(
             transcript,
             """{"type":"assistant","timestamp":"2026-10-26T12:00:00Z","message":{"id":"msg_1",""" +
-                """"model":"$ROW_MODEL","role":"assistant","content":[{"type":"text","text":"ok"}]}}""" + "\n",
+                """"model":"$model","role":"assistant","content":[{"type":"text","text":"ok"}]}}""" + "\n",
         )
         register(session, pid)
         val pane = SessionPane("%${session.take(8)}")
@@ -155,6 +158,10 @@ internal abstract class SessionRelaunchRig {
     }
 
     /** A daemon serving [HEAD], whose `claude` is [wrapped], with this rig's registry, processes and terminal. */
+    protected open fun gateway(): DaemonDesktop? = null
+
+    protected val teams by lazy { TeamStore(paths.stateDir.resolve("teams.json")) }
+
     protected fun serve(wrapped: Boolean = true, test: suspend (Daemon) -> Unit) =
         UserHome.within(home) {
             val launch = launchService(wrapped)
@@ -165,13 +172,18 @@ internal abstract class SessionRelaunchRig {
             )
             val mgmt = MgmtKey(paths)
             val key = mgmt.get()
+            val gateway = gateway()
             val control = controlServerFor(
                 port = 0,
-                heads = mapOf(HEAD to managedHead()),
+                heads = if (gateway == null) mapOf(HEAD to managedHead()) else emptyMap(),
                 config = ConfigService(paths),
                 auth = ControlAuth(mgmtKey = mgmt, log = { }),
                 runtime = ControlRuntime(launchService = launch, sessions = registry()),
             )
+            if (gateway != null) {
+                control.fixture.desktop = gateway
+                control.fixture.teams = teams
+            }
             control.fixture.sessionDriver = SessionDriver(terminal, panes)
             control.fixture.processes = ProcessReads { processes }
             runBlocking { control.start() }
@@ -186,14 +198,18 @@ internal abstract class SessionRelaunchRig {
 
     /** The daemon as its callers reach it: its relaunch and Continue on routes, opened with its management [key], and
      *  `splice sessions relaunch` run against it as the person runs it after a rotation. */
-    protected inner class Daemon(private val client: HttpClient, private val port: Int, private val key: String) {
-        suspend fun relaunch(session: String): Pair<HttpStatusCode, String> = post("$session/relaunch", "")
+    protected inner class Daemon(private val client: HttpClient, val port: Int, val key: String) {
+        suspend fun relaunch(session: String): Pair<HttpStatusCode, String> = post("sessions/$session/relaunch", "")
 
         /** Continue on, with [body] as the page sends it: the command and the model to go on under. */
-        suspend fun move(session: String, body: String): Pair<HttpStatusCode, String> = post("$session/continue", body)
+        suspend fun move(session: String, body: String): Pair<HttpStatusCode, String> =
+            post("sessions/$session/continue", body)
+
+        suspend fun startMember(team: String, slot: String): Pair<HttpStatusCode, String> =
+            post("teams/$team/slots/$slot/start", "")
 
         private suspend fun post(path: String, body: String): Pair<HttpStatusCode, String> {
-            val reply = client.post("http://127.0.0.1:$port/api/sessions/$path") {
+            val reply = client.post("http://127.0.0.1:$port/api/$path") {
                 header("Authorization", "Bearer $key")
                 setBody(body)
             }

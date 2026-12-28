@@ -155,7 +155,7 @@ internal class ControlServer(
     /** What a login added after a plan limit does for the sessions it stopped (ControlPlane hooks the pool to it). */
     internal val sessionWake: SessionWake? get() = sessionWiring.sessionWake
     private val sessionMount = SessionsMount(sessions, sessionWiring, heads, config, guard, ports, launchService)
-    private val teams = TeamsMount(sessionWiring, sessions, heads, ports, guard)
+    private val teams = TeamsMount(sessionWiring, sessions, ports, guard)
     private val projects = ProjectsMount(sessionWiring, sessions, config, ports, guard)
     internal val requestProjects: RequestProjects = projects.requestTags ?: RequestProjects { NoProjectTags }
     internal val performanceNames = accounts.performanceNames()

@@ -106,6 +106,8 @@ internal class PeersMount(
         route.delete("/api/peers/{name}/webhook") { guard.guarded(call) { webhooks.clear(call) } }
         route.post("/api/peers/{name}/webhook/test") { guard.guarded(call) { webhooks.test(call) } }
         route.post("/api/peers/self/send") { guard.peer.guarded(call) { peer -> sending.send(call, peer) } }
+        route.post("/api/peers/self/updates") { guard.peer.guarded(call) { peer -> self.update(call, peer) } }
+        route.get("/api/peers/self/updates") { guard.peer.guarded(call) { peer -> self.updates(call, peer) } }
         route.get("/api/peers/self/inbox") { guard.peer.guarded(call) { peer -> self.inbox(call, peer) } }
         route.post("/api/peers/self/inbox/ack") { guard.peer.guarded(call) { peer -> self.ack(call, peer) } }
         route.get("/api/peers/self/sent/{msgId}") { guard.peer.guarded(call) { peer -> self.sent(call, peer) } }

@@ -801,3 +801,7 @@ one-liner on 127.0.0.1 that writes each request's headers and body to `/tmp/peer
 - **Heads under their own config directory.** Today `SessionSource` reads only `~/.claude/sessions`. If a
   head's sessions register elsewhere, the peer is visible to them only once `SessionSource` reads there
   too. That is out of scope for 0.4.0, and the registry-directory list is already the seam for it.
+
+## Pull-only progress
+
+The peer-authenticated `POST /api/peers/self/updates` accepts `to`, `task`, `revision` and `text` for a local registered recipient in sendTo scope. The bearer determines the sender. A successful response includes the effective revision, a status of recorded, duplicate or superseded, and `woke: false`. The peer-authenticated `GET /api/peers/self/updates` optionally filters on `task`. It returns the current peer session's retained [progress digest](../peers.md#quiet-progress-and-status-lookups). The journal is separate from the inbox, delivery receipts, outbox, webhook and regular send limits. The CLI and MCP tools use the same handlers.

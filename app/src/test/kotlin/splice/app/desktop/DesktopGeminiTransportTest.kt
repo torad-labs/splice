@@ -30,6 +30,7 @@ import splice.app.provider.AntigravityJoin
 import splice.app.provider.ServingProviders
 import splice.core.client.SESSION_HEADER
 import splice.core.config.UserHome
+import splice.core.turn.SpliceNotice
 import splice.core.util.LogSink
 import splice.desktop.DesktopCaller
 import splice.desktop.DesktopDoor
@@ -113,6 +114,22 @@ class DesktopGeminiTransportTest {
             agy.ends(3, 1)
             assertEquals("Noon.", next.rest())
         }
+
+    @Test
+    fun `a live 429 is visible before agy replies and its own retry can still finish once`() = chat { desktop, agy ->
+        val reply = desktop.send(listOf("Check the build"))
+        agy.retrying()
+        val notice = reply.notice()
+        assertTrue("limiting requests" in notice && "private" !in notice, notice)
+        agy.says(0, 0, "Done.")
+        agy.ends(0, 1)
+        assertEquals("Done.", reply.rest())
+        val next = desktop.send(listOf("Check the build", "Done.", "Version?"))
+        assertEquals(listOf("Version?"), agy.given(1))
+        agy.says(1, 0, "7")
+        agy.ends(1, 1)
+        assertEquals("7", next.rest())
+    }
 
     @Test
     fun `a rate limit inside a generation failure keeps the turn open and steering goes straight through`() {
@@ -275,10 +292,15 @@ class DesktopGeminiTransportTest {
         }
 
         fun notice(): String {
+            var notice = ""
+            var signed = false
             while (lines.hasNext()) {
                 val event = lines.next().removePrefix("data: ").takeIf { it.startsWith("{") } ?: continue
-                val delta = Json.parseToJsonElement(event).jsonObject["delta"] as? JsonObject
-                delta?.get("thinking")?.let { return it.jsonPrimitive.content }
+                val frame = Json.parseToJsonElement(event).jsonObject
+                val delta = frame["delta"] as? JsonObject
+                delta?.get("thinking")?.let { notice = it.jsonPrimitive.content }
+                if (delta?.get("signature")?.jsonPrimitive?.content == SpliceNotice.SIGNATURE) signed = true
+                if (signed && frame["type"]?.jsonPrimitive?.content == "content_block_stop") return notice
             }
             return ""
         }
@@ -353,6 +375,14 @@ class DesktopGeminiTransportTest {
                 put("id", asked)
                 putJsonObject("result") { put("stopReason", "end_turn") }
             }
+        }
+
+        fun retrying() {
+            prompt(0)
+            val log = Path.of(Files.readString(dir.resolve("log-path")))
+            val diagnostic = "I1228 09:37:43.360734     673 machine_generate.go:599] Run: attempt 1 failed " +
+                "(transport error (ResourceExhausted, HTTP 429): private detail), retrying in 4s\n"
+            Files.writeString(log, diagnostic)
         }
 
         fun exhausted() {

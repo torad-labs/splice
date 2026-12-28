@@ -68,7 +68,7 @@ internal class PromptDriver(
             result = if (state.isClosed()) {
                 DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
             } else {
-                advanceStep(nextStep())
+                nextStep()?.let { advanceStep(it) }
             }
         }
         return result
@@ -188,7 +188,7 @@ internal class PromptDriver(
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun nextStep(): LoopStep = select {
+    private suspend fun nextStep(): LoopStep? = select {
         steer.onAwait { LoopStep.Interrupt(it) }
         tools.throttle.remaining?.let { onTimeout(it) { LoopStep.Retry } }
         mailbox.calls.onReceiveCatching { res ->
@@ -198,6 +198,12 @@ internal class PromptDriver(
         agy.incoming.onReceiveCatching { res ->
             val msg = res.getOrNull()
             if (msg == null) LoopStep.AcpClosed else LoopStep.AcpMessage(msg)
+        }
+        tools.throttle.probeAfter?.let {
+            onTimeout(it) {
+                tools.throttle.reportRetry(sink)
+                null
+            }
         }
     }
 
@@ -215,7 +221,7 @@ internal class PromptDriver(
         if (result is DoorAgyTurnResult.Failed && result.signedOut) return result
         if (tools.throttle.limited(incoming.message)) {
             val wait = tools.throttle.pause()
-            sink.onThinking("[Splice] Gemini is limiting requests. Continuing in $wait. You can still steer or stop.")
+            sink.onNotice("[Splice] Gemini is limiting requests. Continuing in $wait. You can still steer or stop.")
             return null
         }
         tools.throttle.recovered()

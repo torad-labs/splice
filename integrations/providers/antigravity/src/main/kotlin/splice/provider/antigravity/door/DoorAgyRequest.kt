@@ -42,7 +42,7 @@ internal object DoorAgyRequestParser {
     )
     private val digests = DoorDigests()
     private val toolResults = DoorToolResults()
-    private val handoff = DoorOpeningHandoff
+    private val handoff = DoorOpeningHandoff()
 
     fun parse(
         request: JsonObject,

@@ -6,7 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.util.JsonScalars
 
-internal object DoorOpeningHandoff {
+internal class DoorOpeningHandoff {
     /** A client can resend its archive on a model switch. Only a summary replaces earlier turns.
      * A bare boundary, an assistant quoting the marker and a tool returning a transcript do not. */
     fun active(messages: List<JsonObject>): List<JsonObject> {

@@ -1,5 +1,14 @@
 package splice.app.desktop
 
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -12,6 +21,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.control.api.ControlAudit
+import splice.app.control.mount.ControlGuard
+import splice.app.control.peer.PeersMount
+import splice.core.config.Knob
+import splice.core.failure.HeadVoice
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.desktop.steer.CoworkWakeRunner
@@ -24,11 +38,31 @@ import splice.desktop.steer.SignedSteerPaths
 import splice.desktop.steer.SignedSteerVerifier
 import splice.desktop.steer.SteerDelivery
 import splice.desktop.steer.WakeOutcome
+import splice.head.admission.AdmissionErrorBody
+import splice.http.ingress.HeapIngress
 import splice.sessions.peer.store.DeliveryStatus
+import splice.sessions.peer.store.PeerOutbox
+import splice.sessions.peer.store.PeerRegistration
 import splice.sessions.peer.store.PeerRequest
+import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.PeerStore
+import splice.sessions.peer.store.SendOutcome
 import splice.sessions.peercontrol.DesktopPeerReceipt
+import splice.sessions.peercontrol.DesktopProjectDelivery
+import splice.sessions.peercontrol.PeerHelpers
+import splice.sessions.peercontrol.PeerParts
+import splice.sessions.peercontrol.PeerServiceSource
+import splice.sessions.peercontrol.PeerServices
+import splice.sessions.peercontrol.RunningHelper
 import splice.sessions.peerhost.PeerMailbox
+import splice.sessions.peerhost.owner.DesktopProjectChatDiscovery
+import splice.sessions.registry.RouteOfPid
+import splice.sessions.registry.SessionRecord
+import splice.sessions.registry.SessionRegistry
+import splice.sessions.registry.SessionRoute
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.upstream.memory.JvmHeap
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -127,17 +161,24 @@ class DesktopPeerDirectDeliveryTest {
 
         val recoveredReceipts = CopyOnWriteArrayList<Triple<String, String, DeliveryStatus>>()
         val wakes = CopyOnWriteArrayList<String>()
+        val helperReady = AtomicBoolean(false)
         val second = DesktopPeerDirectDelivery(
             steer = { null },
             mail = { fx.mailbox },
             wake = CoworkWakeRunner { _, msgId, _ ->
+                // Simulate helper finishing startup after startRecovery() already enqueued the message.
+                helperReady.set(true)
                 wakes += msgId
                 WakeOutcome.Delivered
             },
             log = LogSink {},
             store = fx.store,
             receiptFor = RecoveredReceiptFactory { _, msgId, addr ->
-                DesktopPeerReceipt { status, _ -> recoveredReceipts += Triple(msgId, addr, status) }
+                if (!helperReady.get()) {
+                    null
+                } else {
+                    DesktopPeerReceipt { status, _ -> recoveredReceipts += Triple(msgId, addr, status) }
+                }
             },
             timing = fastTiming,
         )
@@ -464,6 +505,138 @@ class DesktopPeerDirectDeliveryTest {
         } finally {
             delivery.close()
         }
+    }
+
+    @Test
+    fun `sending to an unregistered dp- chat registers only that chat on demand and delivers in one step`() =
+        testApplication {
+            val root = tempDir.resolve("fx-ondemand")
+            val xdg = root.resolve("xdg")
+            val acctDir = Files.createDirectories(
+                xdg.resolve("claude-splice/Claude-3p/local-agent-mode-sessions/01234567/89abcdef"),
+            )
+            val spacesJson = """{"spaces":[{"id":"sp-live","name":"Torad Code"},""" +
+                """{"id":"sp-arch","name":"Old","archivedAt":1700000000}]}"""
+            Files.writeString(acctDir.resolve("spaces.json"), spacesJson)
+            fun writeChat(shortId: String, spaceId: String, title: String, archived: Boolean): String {
+                val localId = "local_$shortId-0000-0000-0000-000000000000"
+                val file = acctDir.resolve("$localId.json")
+                Files.createDirectories(acctDir.resolve("$shortId/host-cwd"))
+                Files.writeString(
+                    file,
+                    """{"sessionId":"$localId","spaceId":"$spaceId","title":"$title",""" +
+                        """"hostLoopMode":true,"isArchived":$archived}""",
+                )
+                val suffix = UUID.nameUUIDFromBytes("$file:\"$spaceId\"".toByteArray())
+                    .toString().replace("-", "").take(28)
+                return "dp-$suffix"
+            }
+
+            val targetPeer = writeChat("11111111", "sp-live", "Projects thread", archived = false)
+            val untouchedPeer = writeChat("44444444", "sp-live", "Other chat", archived = false)
+            val archivedPeer = writeChat("22222222", "sp-live", "Done thread", archived = true)
+            val store = PeerStore(root.resolve("settings"))
+            val senderReg = store.register(
+                PeerRequest(name = "eli", cwd = root.toString(), sendTo = listOf("*")),
+                emptySet(),
+            ) as PeerRegistration.Registered
+            val senderKey = Files.readString(senderReg.keyFile).trim()
+            val sessionsDir = Files.createDirectories(root.resolve("sessions"))
+            val helperSockets = java.util.concurrent.ConcurrentHashMap<String, String>()
+            helperSockets["eli"] = root.resolve("eli.sock").toString()
+            val helpers = onDemandHelpers(store, sessionsDir, helperSockets)
+            val delivered = CopyOnWriteArrayList<Pair<String, String>>()
+            val mount = onDemandPeersMount(root, store, helpers, delivered)
+            application { routing { mount.register(this) } }
+
+            assertEquals(1, store.list().size, "nothing registered at startup beyond sender")
+            val send = client.post("/api/peers/self/send") {
+                header(HttpHeaders.Authorization, "Bearer $senderKey")
+                contentType(ContentType.Application.Json)
+                setBody("""{"to":"$targetPeer","text":"Hello ended chat"}""")
+            }
+            assertEquals(HttpStatusCode.Accepted, send.status, send.bodyAsText())
+            assertEquals(2, store.list().size, "peer list must grow by exactly one")
+            assertTrue(store.get(targetPeer) != null)
+            assertEquals(null, store.get(untouchedPeer), "unmessaged chat must stay unregistered")
+            assertEquals(listOf(targetPeer to "Hello ended chat"), delivered.toList())
+
+            val archSend = client.post("/api/peers/self/send") {
+                header(HttpHeaders.Authorization, "Bearer $senderKey")
+                contentType(ContentType.Application.Json)
+                setBody("""{"to":"$archivedPeer","text":"Should fail"}""")
+            }
+            assertEquals(HttpStatusCode.NotFound, archSend.status, archSend.bodyAsText())
+            assertEquals(null, store.get(archivedPeer), "archived chat must not be registered")
+        }
+
+    private fun onDemandHelpers(
+        store: PeerStore,
+        sessionsDir: Path,
+        sockets: java.util.concurrent.ConcurrentHashMap<String, String>,
+    ): PeerHelpers = object : PeerHelpers {
+        override suspend fun start(name: String): Long {
+            val peer = checkNotNull(store.get(name))
+            val pid = ProcessHandle.current().pid()
+            val sock = sessionsDir.resolve("$name.sock").toString()
+            sockets[name] = sock
+            val row = """{"pid":$pid,"sessionId":"${peer.sessionId}","cwd":"${peer.cwd}",""" +
+                """"kind":"splice-peer","name":"$name","peerProtocol":1,"messagingSocketPath":"$sock"}"""
+            Files.writeString(sessionsDir.resolve("$pid.json"), row)
+            return pid
+        }
+
+        override suspend fun stop(name: String) = Unit
+
+        override fun reload(name: String) = Unit
+
+        override fun running(name: String): RunningHelper? =
+            sockets[name]?.let { RunningHelper(ProcessHandle.current().pid(), it) }
+    }
+
+    private fun onDemandPeersMount(
+        root: Path,
+        store: PeerStore,
+        helpers: PeerHelpers,
+        delivered: CopyOnWriteArrayList<Pair<String, String>>,
+    ): PeersMount {
+        val xdg = root.resolve("xdg")
+        val sessionsDir = root.resolve("sessions")
+        val log = LogSink {}
+        val outbox = object : PeerOutbox {
+            override suspend fun send(target: SessionRecord, text: String, sender: PeerSender, msgId: String?) =
+                SendOutcome.Submitted(msgId ?: "m-1")
+
+            override suspend fun receipt(
+                toAddress: String,
+                origMsgId: String,
+                status: DeliveryStatus,
+                detail: String?,
+                sender: PeerSender,
+            ): Boolean = true
+        }
+        val services = PeerServices(helpers, PeerMailbox(store, root.resolve("state"), log))
+        val registry = SessionRegistry(sessionsDir, RouteOfPid { SessionRoute.Unknown })
+        val delivery = DesktopProjectDelivery { peer, _, _, text, _ -> delivered += peer to text }
+        val parts = PeerParts(store, registry, outbox, PeerServiceSource { services }, log, desktopDelivery = delivery)
+        val key = MgmtKey(StatePaths(baseOverride = root.resolve("control")))
+        val guard = ControlGuard(
+            key,
+            ControlAudit(log),
+            log,
+            HeapIngress(
+                JvmHeap.budget,
+                { Knob.MAX_REQUEST_BYTES.count().toInt() },
+                AdmissionErrorBody(HeadVoice("splice", loginCommand = null)),
+                readIdleMs = { Knob.INGRESS_READ_IDLE_MS.count() },
+            ),
+            peers = store,
+        )
+        val discovery = DesktopProjectChatDiscovery(
+            EnvReader { k -> if (k == "XDG_CONFIG_HOME") xdg.toString() else null },
+            log,
+        )
+        return PeersMount(parts, guard, desktopDiscovery = discovery)
     }
 
     private fun desktopSteer(fx: PeerFixture, nowMs: AtomicLong): DesktopSteer {

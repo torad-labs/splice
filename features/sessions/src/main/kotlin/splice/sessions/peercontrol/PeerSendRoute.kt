@@ -37,6 +37,7 @@ import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.PeerSnapshot
 import splice.sessions.peer.store.PeerSubmission
 import splice.sessions.peer.store.SendOutcome
+import splice.sessions.peerhost.owner.DesktopProjectChatDiscovery
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionClient
 import splice.sessions.registry.SessionProcess
@@ -59,11 +60,12 @@ public class PeerSendRoute(
     private val rate: PeerSendRate,
     private val limits: PeerLimits,
     private val tailnet: TailnetPeerSends,
+    desktopDiscovery: DesktopProjectChatDiscovery? = null,
 ) {
     private val store = parts.store
 
     /** How a target is resolved and a message delivered here; the tailnet inbox delivers through the same. */
-    public val drivers: HarnessPeerDrivers = HarnessPeerDrivers(parts)
+    public val drivers: HarnessPeerDrivers = HarnessPeerDrivers(parts, desktopDiscovery)
 
     /** The sessions on the owner's other machines as rows of this machine's lists. */
     public val rows: TailnetPeerRows = TailnetPeerRows(parts, tailnet)

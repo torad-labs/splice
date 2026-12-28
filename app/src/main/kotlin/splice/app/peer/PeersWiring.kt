@@ -33,6 +33,7 @@ import splice.sessions.peercontrol.StandInPlaces
 import splice.sessions.peerhost.PeerMailbox
 import splice.sessions.peerhost.PeerPlaces
 import splice.sessions.peerhost.PeerSupervisor
+import splice.sessions.peerhost.owner.DesktopProjectChatDiscovery
 import splice.sessions.registry.SessionSource
 import splice.storage.process.LinuxProc
 import splice.topology.TopologyLoader
@@ -70,7 +71,8 @@ internal class PeersWiring(
         // The seats come from the subscription the services hold once the daemon starts them, else from `seatd list`.
         val seatd = SeatdPeerBridge(ProcessSeatdCommandRunner(env)) { services.services().seats }
         val parts = PeerParts(store, sessions, outbox, services, log, seatd = seatd, desktopDelivery = desktopDelivery)
-        return PeersMount(parts, guard, policies)
+        val discovery = DesktopProjectChatDiscovery(env, log)
+        return PeersMount(parts, guard, policies, desktopDiscovery = discovery)
             .also { it.startStandIns() }
     }
 

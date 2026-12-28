@@ -13,6 +13,7 @@ import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.PeerSnapshot
 import splice.sessions.peer.store.PeerSubmission
 import splice.sessions.peer.store.SendOutcome
+import splice.sessions.peerhost.owner.DesktopProjectChatDiscovery
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionClient
 import splice.sessions.registry.SessionProcess
@@ -43,7 +44,10 @@ internal data class HarnessPeerResolution(
 
 internal data class LocalPeerBinding(public val config: HarnessPeerConfig, public val owner: NativeProcess)
 
-public class HarnessPeerDrivers(private val parts: PeerParts) {
+public class HarnessPeerDrivers(
+    private val parts: PeerParts,
+    private val desktopDiscovery: DesktopProjectChatDiscovery? = null,
+) {
     private val targets = PeerTargets(parts.registry)
     private val processes = PeerOwnerProcesses()
     private val native = NativeSocketPeerDriver(parts.outbox)
@@ -53,8 +57,13 @@ public class HarnessPeerDrivers(private val parts: PeerParts) {
 
     /** Resolves by peer name, session ID, readable seat/display name, or `cc-<pid>` to a Splice socket target. */
     internal suspend fun resolve(query: String): HarnessPeerResolution {
-        val snap = parts.routingSnapshot()
-        val peer = PeerSeatTargets.findPeer(snap, query) ?: return resolveUnregistered(query)
+        var snap = parts.routingSnapshot()
+        var peer = PeerSeatTargets.findPeer(snap, query)
+        if (peer == null && registerDesktopChatOnDemand(query)) {
+            snap = parts.routingSnapshot()
+            peer = PeerSeatTargets.findPeer(snap, query)
+        }
+        if (peer == null) return resolveUnregistered(query)
         val owner = if (peer.name.startsWith("dp-")) null else snap.nativeOwners[peer.name]
         if (owner != null && !processes.live(owner)) {
             return HarnessPeerResolution(PeerTarget.NotRunning("the peer owner has exited"))
@@ -63,6 +72,13 @@ public class HarnessPeerDrivers(private val parts: PeerParts) {
         val label = snap.labels[peer.name]
         val seat = parts.seatd?.resolveSeat(query, owner?.pid, peer.sessionId, label?.seat)
         return resolved.copy(seat = seat)
+    }
+
+    private suspend fun registerDesktopChatOnDemand(query: String): Boolean {
+        if (!query.startsWith("dp-")) return false
+        val registered = desktopDiscovery?.registerIfPresent(parts.store, query) == true
+        if (registered) parts.helpers?.start(query)
+        return registered
     }
 
     private suspend fun resolveUnregistered(query: String): HarnessPeerResolution {

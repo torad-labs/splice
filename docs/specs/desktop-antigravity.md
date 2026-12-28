@@ -20,7 +20,8 @@ the gateway, but a model change does not replace the running client with the nat
 In Desktop Chat, if Google rate limits a generation, Splice shows one signed progress notice while agy
 retries. A retry in progress never starts another prompt. Only after agy reports a terminal rate limit
 does Splice schedule a continuation in the same chat and show the delay. Steering and Stop remain
-available throughout. The notices stay out of the answer and the model's history.
+available throughout. The notices stay out of the answer and the model's history. Splice suppresses agy's
+standalone quota warning only when a matching terminal rate limit confirms it was a diagnostic.
 
 ## Desktop identity and native agent boundaries
 
@@ -39,8 +40,10 @@ Two distinct paths run unmodified `agy`, and both uphold the same core boundary:
     text splice appends to `agy`'s system prompt (via ACP `_meta.antigravity.systemPrompt.append` on `session/new` only,
     never `session/resume`) is the bounded local skill index (see "Local skills").
   - **Desktop Chat HTTP Door (`AntigravityDoorEngine` / `DoorAgyRequest.kt`):** uses the advertised system prompt
-    append capability only on `session/new`. History and user text stay outside that field, and a resumed session
-    receives no second copy. Older agy versions get the original opening prefix. All built-in `agy`
+    append capability only on `session/new`. Splice corrects the exact leading Claude SDK or CLI identity
+    line to identify Gemini in Claude Desktop before computing session keys. Other instructions, project
+    rules, quoted text and user messages keep their content. History and user text stay outside that field.
+    A resumed session receives no second copy. Older agy versions get the original opening prefix. All built-in `agy`
     shell/filesystem permissions are denied by `DoorToolPermission`; only one-time (`allow_once`) calls to registered
     Desktop Chat tools (`mcp_chat_<tool>`) on the session's virtual loopback MCP bridge are allowed.
 - **The translator names itself** in `clientInfo` as `splice` (or `seatd` in the `seatd` bridge), never as `zed`.

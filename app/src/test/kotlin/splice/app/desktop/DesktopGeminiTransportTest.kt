@@ -137,8 +137,10 @@ class DesktopGeminiTransportTest {
             chat(tempDir.resolve("limit-$diagnostic")) { desktop, agy ->
                 val first = desktop.send(listOf("Check the build"))
                 agy.says(0, 0, "Checking.")
+                assertEquals("Checking.", first.until("Checking.".length))
+                agy.says(0, 1, BANNER)
                 if (diagnostic) agy.exhausted()
-                agy.givesUp(0, 1, BROKEN, limited = !diagnostic)
+                agy.givesUp(0, 2, BROKEN, limited = !diagnostic)
                 assertTrue(first.notice().contains("limiting requests"))
                 val steer = desktop.send(listOf("Check the build", "Checking.", "Just give me the version"))
                 assertEquals(listOf("Just give me the version"), agy.given(1))
@@ -163,6 +165,37 @@ class DesktopGeminiTransportTest {
                 assertTrue(words in reply.failure, reply.failure)
             }
         }
+    }
+
+    @Test
+    fun `a quoted quota warning is ordinary text without a terminal rate limit`() = chat { desktop, agy ->
+        val reply = desktop.send(listOf("Quote the warning twice."))
+        agy.says(0, 0, BANNER)
+        agy.says(0, 1, "Again")
+        agy.says(0, 2, BANNER)
+        agy.ends(0, 3)
+        assertEquals(BANNER + "Again" + BANNER, reply.rest())
+    }
+
+    @Test
+    fun `project chat identifies Gemini and preserves the project rules and quoted SDK text`() = chat { desktop, agy ->
+        val sdk = "You are a Claude agent, built on Anthropic's Claude Agent SDK."
+        val project = "Always ask before publishing.\n$sdk"
+        val system = listOf("x-anthropic-billing-header: cc_version=2.1.358; cc_entrypoint=sdk-cli;", sdk, project)
+        val reply = desktop.send(listOf(sdk), blocks = system)
+        assertEquals(listOf(sdk), agy.given(0))
+        val meta = agy.opening().getValue("params").jsonObject.getValue("_meta").jsonObject
+        val prompt = meta.getValue("antigravity").jsonObject.getValue("systemPrompt").jsonObject
+        val identity = "You are Gemini, running through Splice in Claude Desktop."
+        assertEquals("$identity\n\n$project", prompt.getValue("append").jsonPrimitive.content)
+        agy.says(0, 0, "Received.")
+        agy.ends(0, 1)
+        assertEquals("Received.", reply.rest())
+        val next = desktop.send(listOf(sdk, "Received.", "Continue"), "$sdk\n\n$project")
+        assertEquals(listOf("Continue"), agy.given(1))
+        agy.says(1, 0, "Done.")
+        agy.ends(1, 1)
+        assertEquals("Done.", next.rest())
     }
 
     @Test
@@ -239,9 +272,19 @@ class DesktopGeminiTransportTest {
     /** Desktop's end of the wire. */
     private class Desktop(private val port: Int, private val key: String) {
         /** Sends the chat so far: what the person said and what was answered, in turn. */
-        fun send(said: List<String>, system: String? = null): Reply {
+        fun send(said: List<String>, system: String? = null, blocks: List<String>? = null): Reply {
             val body = buildJsonObject {
                 if (system != null) put("system", system)
+                if (blocks != null) {
+                    putJsonArray("system") {
+                        blocks.forEach { text ->
+                            addJsonObject {
+                                put("type", "text")
+                                put("text", text)
+                            }
+                        }
+                    }
+                }
                 put("model", MODEL)
                 put("max_tokens", 1024)
                 put("stream", true)
@@ -298,6 +341,7 @@ class DesktopGeminiTransportTest {
                 val event = lines.next().removePrefix("data: ").takeIf { it.startsWith("{") } ?: continue
                 val frame = Json.parseToJsonElement(event).jsonObject
                 val delta = frame["delta"] as? JsonObject
+                assertTrue(delta?.get("text") == null, "Unexpected answer before the progress notice")
                 delta?.get("thinking")?.let { notice = it.jsonPrimitive.content }
                 if (delta?.get("signature")?.jsonPrimitive?.content == SpliceNotice.SIGNATURE) signed = true
                 if (signed && frame["type"]?.jsonPrimitive?.content == "content_block_stop") return notice
@@ -417,6 +461,7 @@ class DesktopGeminiTransportTest {
     private companion object {
         const val MODEL = "claude-antigravity--gem-4-neon"
         const val WAIT_MS = 20_000
+        const val BANNER = "\n⚠ RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).\n"
         const val BROKEN = "A response attempt was discarded due to a generation error"
         const val BLOCKED = "A response attempt was blocked by content safety filters"
 

@@ -171,7 +171,7 @@ class DesktopGeminiTransportTest {
     }
 
     @Test
-    fun `a reply Google keeps limiting goes on after each wait, then ends as one Claude Code does not send again`() =
+    fun `a reply Google keeps limiting goes on after each wait, then ends with the limit`() =
         chat(tempDir, waits = listOf(20.milliseconds, 40.milliseconds)) { desktop, agy ->
             val reply = desktop.send(listOf("Check the build"))
             agy.givesUp(0, 0, BROKEN, limited = true)
@@ -181,7 +181,8 @@ class DesktopGeminiTransportTest {
                 agy.givesUp(turn, 0, BROKEN, limited = true)
             }
             assertEquals("", reply.rest())
-            assertEquals("invalid_request_error", reply.kind)
+            // Inside a reply this is the limit's own kind, which Claude Code shows and does not send again.
+            assertEquals("rate_limit_error", reply.kind)
             assertTrue("limit" in reply.failure, reply.failure)
         }
 
@@ -199,17 +200,17 @@ class DesktopGeminiTransportTest {
 
     @Test
     fun `a failure that comes back when Claude Code sends the turn again ends the turn`() = chat { desktop, agy ->
-        val words = "Internal error"
-        val first = desktop.send(listOf("Which build is live?"))
+        // Claude Code asks for a failed reply again whole, and again for each overloaded answer to that.
+        val first = desktop.send(listOf("Which build is live?"), stream = false)
         // Each agy that is started for this chat reads the same answer to its first prompt.
-        agy.givesUp(0, 0, words)
+        agy.givesUp(0, 0, "Internal error")
         assertEquals("", first.rest())
-        assertTrue(words in first.failure, first.failure)
+        assertEquals(529, first.status)
         assertEquals("overloaded_error", first.kind)
 
-        val again = desktop.send(listOf("Which build is live?"))
+        val again = desktop.send(listOf("Which build is live?"), stream = false)
         assertEquals("", again.rest())
-        assertTrue(words in again.failure, again.failure)
+        assertEquals(400, again.status)
         assertEquals("invalid_request_error", again.kind)
     }
 

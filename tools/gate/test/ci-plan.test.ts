@@ -169,7 +169,7 @@ test("split journeys cover the same cases and ladder files exactly once, except 
       const files = owners.flatMap(w => shardCommand(w, leg.task, leg.command).slice(2));
       for (const file of leg.command.slice(2)) {
         const splitFile = file.endsWith("/env-e2e.test.ts") || (!mac && file.endsWith("/convention-matrix.test.ts"));
-        const count = file.endsWith("/systemd-supervisor-e2e.test.ts") ? mac ? 0 : 6 : splitFile ? 2 : 1;
+        const count = file.endsWith("/systemd-supervisor-e2e.test.ts") ? mac ? 0 : 7 : splitFile ? 2 : 1;
         expect(files.filter(path => path === file)).toHaveLength(count);
       }
     }

@@ -1,0 +1,163 @@
+package splice.desktop.steer
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import splice.client.mcp.CLAUDE_PLUGIN_DIR
+import splice.core.json.SpliceJson
+import splice.core.util.HandledFailures
+import splice.core.util.JsonScalars
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.config.TurnKey
+import splice.storage.io.PathProbe
+import splice.storage.io.SecureFile
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.time.Instant
+
+internal const val STEER_MOD_NAME: String = "splice-steer"
+
+internal const val STEER_MOD_PLUGIN_ID: String = "splice-steer@local-desktop-app-uploads"
+
+private const val STEER_MOD_VERSION: String = "1.0.0"
+private const val KEY_PLUGINS: String = "plugins"
+private const val KEY_VERSION: String = "version"
+private const val KEY_ENABLED_PLUGINS: String = "enabledPlugins"
+private const val KEY_INSTALLED_AT: String = "installedAt"
+
+/**
+ * Lays the `splice-steer` Claude Code mod into each Desktop profile's `cowork_plugins` directory and enables it in
+ * `installed_plugins.json` and `cowork_settings.json`.
+ *
+ * Files that already match are left untouched so running sessions are never unnecessarily reloaded.
+ */
+public class DesktopSteerMod(
+    private val paths: StatePaths,
+    private val steerPaths: SignedSteerPaths,
+) {
+    private val prettyJson = SpliceJson.pretty
+    private val compactJson = SpliceJson.ignoreUnknown
+    private val skippedAccountDirs = setOf("skills-plugin", "plugin-cache", "plugin-command")
+
+    /** Installs/refreshes the `splice-steer` mod in every Desktop profile org directory found on disk. */
+    public fun lay(port: Int) {
+        val values = mapOf(
+            "@mailbox@" to "http://127.0.0.1:$port/hooks/steer",
+            "@auth_file@" to TurnKey(MgmtKey(paths)).headerFile().toAbsolutePath().toString(),
+        )
+        for (orgDir in orgDirs()) {
+            layInOrg(orgDir, values)
+        }
+    }
+
+    /** Installs/refreshes the `splice-steer` mod in one specific Desktop org directory (used by tests and [lay]). */
+    public fun layInOrg(orgDir: Path, values: Map<String, String>) {
+        val coworkPlugins = orgDir.resolve("cowork_plugins")
+        val pluginDir = coworkPlugins
+            .resolve("uploads")
+            .resolve("local-desktop-app-uploads")
+            .resolve(STEER_MOD_NAME)
+        val targets = mapOf(
+            "plugin.json" to pluginDir.resolve(CLAUDE_PLUGIN_DIR).resolve("plugin.json"),
+            "hooks.json" to pluginDir.resolve("hooks").resolve("hooks.json"),
+            "register.ts" to pluginDir.resolve("hooks").resolve("register.ts"),
+        )
+        targets.forEach { (name, file) ->
+            val asset = checkNotNull(Thread.currentThread().contextClassLoader.getResource("splice-steer/$name"))
+            val text = values.entries.fold(asset.readText()) { body, (mark, value) -> body.replace(mark, word(value)) }
+            Files.createDirectories(file.parent)
+            if (PathProbe.text(file) != text) SecureFile.writeAtomic0600(file, text)
+        }
+        registerInstalledPlugin(coworkPlugins.resolve("installed_plugins.json"), pluginDir.toAbsolutePath().toString())
+        enablePlugin(orgDir.resolve("cowork_settings.json"))
+    }
+
+    private fun orgDirs(): List<Path> = steerPaths.desktopProfiles().flatMap(::orgDirsInProfile)
+
+    private fun orgDirsInProfile(profile: Path): List<Path> {
+        val sessionsRoot = profile.resolve("local-agent-mode-sessions")
+        if (!Files.isDirectory(sessionsRoot, LinkOption.NOFOLLOW_LINKS)) return emptyList()
+        return try {
+            listSubdirs(sessionsRoot)
+                .filter { it.fileName?.toString() !in skippedAccountDirs }
+                .flatMap(::listSubdirs)
+        } catch (failure: IOException) {
+            HandledFailures.record("desktop.steer.mod_scan", failure)
+            emptyList()
+        }
+    }
+
+    private fun listSubdirs(dir: Path): List<Path> =
+        Files.list(dir).use { stream ->
+            stream.toList().filter { Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) }
+        }
+
+    private fun registerInstalledPlugin(file: Path, installPath: String) {
+        val existing = readJsonObject(file)
+        val existingPlugins = (existing?.get(KEY_PLUGINS) as? JsonObject) ?: JsonObject(emptyMap())
+        val currentEntry = (existingPlugins[STEER_MOD_PLUGIN_ID] as? JsonArray)?.firstOrNull() as? JsonObject
+        if (isCurrentEntry(currentEntry, installPath)) return
+        val now = Instant.now().toString()
+        val entry = buildJsonObject {
+            put("scope", "user")
+            put("installPath", installPath)
+            put(KEY_VERSION, STEER_MOD_VERSION)
+            put(KEY_INSTALLED_AT, JsonScalars.str(currentEntry, KEY_INSTALLED_AT) ?: now)
+            put("lastUpdated", now)
+        }
+        val updatedPlugins = JsonObject(
+            existingPlugins.toMutableMap().apply {
+                put(STEER_MOD_PLUGIN_ID, buildJsonArray { add(entry) })
+            },
+        )
+        val updated = buildJsonObject {
+            existing?.forEach { (k, v) -> if (k != KEY_PLUGINS && k != KEY_VERSION) put(k, v) }
+            put(KEY_VERSION, 2)
+            put(KEY_PLUGINS, updatedPlugins)
+        }
+        writeIfChanged(file, prettyJson.encodeToString(JsonObject.serializer(), updated) + "\n")
+    }
+
+    private fun isCurrentEntry(entry: JsonObject?, installPath: String): Boolean {
+        if (entry == null) return false
+        return JsonScalars.str(entry, "installPath") == installPath &&
+            JsonScalars.str(entry, KEY_VERSION) == STEER_MOD_VERSION
+    }
+
+    private fun enablePlugin(file: Path) {
+        val existing = readJsonObject(file)
+        val existingEnabled = (existing?.get(KEY_ENABLED_PLUGINS) as? JsonObject) ?: JsonObject(emptyMap())
+        if (isJsonTrue(existingEnabled[STEER_MOD_PLUGIN_ID] as? JsonPrimitive)) return
+        val updatedEnabled = JsonObject(
+            existingEnabled.toMutableMap().apply {
+                put(STEER_MOD_PLUGIN_ID, JsonPrimitive(true))
+            },
+        )
+        val updated = buildJsonObject {
+            existing?.forEach { (k, v) -> if (k != KEY_ENABLED_PLUGINS) put(k, v) }
+            put(KEY_ENABLED_PLUGINS, updatedEnabled)
+        }
+        writeIfChanged(file, prettyJson.encodeToString(JsonObject.serializer(), updated) + "\n")
+    }
+
+    private fun isJsonTrue(primitive: JsonPrimitive?): Boolean =
+        primitive != null && !primitive.isString && primitive.content == "true"
+
+    private fun readJsonObject(file: Path): JsonObject? {
+        val text = PathProbe.text(file) ?: return null
+        return JsonScalars.strictObjectOrNull(compactJson, text)
+    }
+
+    private fun writeIfChanged(file: Path, text: String) {
+        Files.createDirectories(file.parent)
+        if (PathProbe.text(file) != text) SecureFile.writeAtomic0600(file, text)
+    }
+
+    private fun word(value: String): String = value.replace("\\", "\\\\").replace("'", "\\'")
+}

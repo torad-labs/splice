@@ -41,6 +41,7 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -49,6 +50,7 @@ import splice.app.control.api.ControlBodies
 import splice.app.control.api.desktop.DesktopPolicyRoutes
 import splice.app.control.api.desktop.PolicyTargetSource
 import splice.app.control.mount.ControlGuard
+import splice.app.control.mount.Door
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
 import splice.desktop.DESKTOP_ERROR_PREFIX
@@ -59,6 +61,7 @@ import splice.desktop.REMOTE_DOOR_PATH
 import splice.desktop.harness.DesktopHarnessRoutes
 import splice.desktop.harness.HarnessTargetSource
 import splice.desktop.setup.DesktopAct
+import splice.desktop.steer.SteerSubmission
 import splice.http.JsonBody
 import splice.http.JsonReply
 import splice.http.RefusalVoice
@@ -100,6 +103,8 @@ internal class DesktopRoutes(
         route.post("/api/desktop/off") { guard.guarded(call) { act(call) { it.switch.off() } } }
         route.post("/api/desktop/rotate-key") { guard.guarded(call) { act(call) { it.switch.rotate() } } }
         route.post("/api/desktop/publish") { guard.guarded(call) { publish(call) } }
+        route.post("/api/desktop/steer") { guard.guarded(call) { steer(call) } }
+        route.get("/hooks/steer/next") { guard.guarded(call, Door.SESSION) { steerNext(call) } }
         route.get("/api/desktop/policy") { guard.guarded(call) { policy.read(call) } }
         route.patch("/api/desktop/policy") { guard.guarded(call) { policy.patch(call) } }
         route.get("/api/desktop/harnesses") { guard.guarded(call) { harnesses.read(call) } }
@@ -159,6 +164,83 @@ internal class DesktopRoutes(
             return JsonReply(HttpStatusCode.InternalServerError, why).send(call)
         }
         JsonReply(HttpStatusCode.OK, buildJsonObject { put("ok", true) }.toString()).send(call)
+    }
+
+    private suspend fun steer(call: ApplicationCall) {
+        val desktop = opened(call) ?: return
+        val steer = desktop.steer ?: return JsonReply(
+            HttpStatusCode.ServiceUnavailable,
+            ControlBodies.errorJson(NOT_OPEN),
+        ).send(call)
+        val body = jsonBody.parse(call)
+        val target = JsonScalars.str(body, "target").orEmpty()
+        val id = JsonScalars.str(body, "id").orEmpty()
+        val text = JsonScalars.str(body, "text").orEmpty()
+        val signature = JsonScalars.str(body, "signature").orEmpty()
+        val sessionId = JsonScalars.str(body, "session_id")?.ifBlank { null }
+        when (val result = steer.submit(target, id, text, signature, sessionId)) {
+            is SteerSubmission.Queued -> JsonReply(
+                HttpStatusCode.OK,
+                buildJsonObject {
+                    put("status", "queued")
+                    put("id", result.id)
+                    put("target", result.target)
+                    put("active", result.active)
+                    put("aliases", JsonArray(result.aliases.map(::JsonPrimitive)))
+                }.toString(),
+            ).send(call)
+            is SteerSubmission.Duplicate -> JsonReply(
+                HttpStatusCode.OK,
+                buildJsonObject {
+                    put("status", "duplicate")
+                    put("id", result.id)
+                    put("target", result.target)
+                    put("delivered", result.delivered)
+                }.toString(),
+            ).send(call)
+            is SteerSubmission.IdConflict -> JsonReply(
+                HttpStatusCode.Conflict,
+                ControlBodies.errorJson("This ID already names another message. Use a new ID."),
+            ).send(call)
+            is SteerSubmission.InvalidInput -> JsonReply(
+                HttpStatusCode.BadRequest,
+                ControlBodies.errorJson(result.reason),
+            ).send(call)
+            SteerSubmission.InvalidSignature -> JsonReply(
+                HttpStatusCode.Forbidden,
+                ControlBodies.errorJson(
+                    "Invalid Torad Code signature. Resubmit the original signed request from the bridge.",
+                ),
+            ).send(call)
+        }
+    }
+
+    private suspend fun steerNext(call: ApplicationCall) {
+        val desktop = opened(call) ?: return
+        val steer = desktop.steer ?: return JsonReply(
+            HttpStatusCode.ServiceUnavailable,
+            ControlBodies.errorJson(NOT_OPEN),
+        ).send(call)
+        val session = call.request.queryParameters["session"]?.trim().orEmpty()
+        if (session.isEmpty()) {
+            return JsonReply(HttpStatusCode.BadRequest, ControlBodies.errorJson("session is required")).send(call)
+        }
+        val timeoutMs = call.request.queryParameters["timeout_ms"]
+            ?.toLongOrNull()
+            ?.coerceIn(STEER_POLL_MIN_MS, STEER_POLL_MAX_MS)
+            ?: STEER_POLL_DEFAULT_MS
+        val delivered = steer.takeNext(session, timeoutMs)
+        if (delivered == null) {
+            JsonReply(HttpStatusCode.NoContent, "").send(call)
+            return
+        }
+        JsonReply(
+            HttpStatusCode.OK,
+            buildJsonObject {
+                put("id", delivered.id)
+                put("text", delivered.text)
+            }.toString(),
+        ).send(call)
     }
 
     /** [doing] done, answered with what changed and the state after it ([of]'s), or refused with nothing changed. */
@@ -224,3 +306,7 @@ private const val NOT_OPEN = "splice desktop: the door opens once the daemon has
 
 // What a caller at a door that is not there is told, after the door's own prefix.
 private const val NO_DOOR = "no door is open here; `splice desktop` says whether Desktop is on"
+
+private const val STEER_POLL_MIN_MS = 50L
+private const val STEER_POLL_MAX_MS = 30_000L
+private const val STEER_POLL_DEFAULT_MS = 25_000L

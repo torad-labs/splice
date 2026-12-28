@@ -1,0 +1,5 @@
+{
+  "name": "splice-steer",
+  "version": "1.0.0",
+  "description": "Delivers Torad Code signed steering messages from Splice to active Desktop project chats."
+}

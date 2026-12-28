@@ -287,8 +287,16 @@ class ModSessionHandoverTest {
         }
     }
 
+    /** A launch gives its session a peer, whose host process outlives the daemon by design and writes under [root]. */
     private fun isolated(test: suspend () -> Unit) {
-        DesktopFixtures.within(root.resolve("etc/managed-settings.json")) { runBlocking { test() } }
+        val before = ProcessHandle.current().descendants().toList().toSet()
+        try {
+            DesktopFixtures.within(root.resolve("etc/managed-settings.json")) { runBlocking { test() } }
+        } finally {
+            val left = ProcessHandle.current().descendants().toList() - before
+            left.forEach { it.destroyForcibly() }
+            left.forEach { it.onExit().get(5, TimeUnit.SECONDS) }
+        }
     }
 }
 

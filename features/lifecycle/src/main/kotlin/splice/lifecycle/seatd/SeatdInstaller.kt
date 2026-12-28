@@ -71,6 +71,14 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
         INSTALL_IN_PROGRESS,
     }
 
+    /** An independent install may already support today's protocol and still predate continuity fixes. */
+    public fun newerPinThan(installed: String?): String? {
+        val release = installed?.removePrefix("v")?.takeIf(ReleaseDirectories::isVersion) ?: return null
+        return SeatdPins.current()?.takeIf { it.reviewed() }?.version?.takeIf {
+            ReleaseOrder(it) > ReleaseOrder(release)
+        }
+    }
+
     override fun onMachine(): SeatdOnMachine.Found? = SeatdOnMachine(env).find()
 
     override fun ready(): Boolean = SeatdPins.current()?.let { ready(it, SeatdPlatform()) }

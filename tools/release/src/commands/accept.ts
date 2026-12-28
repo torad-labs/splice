@@ -277,9 +277,17 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
   }
   // The remote URL tests intercept curl only. Reuse the runtime from the file install so the JVM
   // never attempts a real network download while these cases exercise the shell's channel selection.
-  const runtime = Bun.which("seatd", { PATH: localEnv.PATH });
+  const runtime = Bun.which("seatd", { PATH: first.bin });
   if (!runtime || !existsSync(join(dirname(realpathSync(runtime)), "seatd-pipe"))) {
     return fail("release accept: installed seatd runtime is incomplete");
+  }
+  if (!rehearsalPin) {
+    const pin = readSeatdPin(repoRoot);
+    const pipe = join(dirname(realpathSync(runtime)), "seatd-pipe");
+    const launcher = Bun.spawnSync([pipe, "--version"], { env: localEnv, stdout: "pipe", stderr: "pipe" });
+    if (launcher.exitCode !== 0 || launcher.stdout.toString().split("\n")[0]?.trim() !== pin.version) {
+      return fail(`release accept: the installed seatd-pipe must report ${pin.version}`);
+    }
   }
   const runtimeDir = dirname(realpathSync(runtime));
 

@@ -15,18 +15,28 @@ import splice.provider.antigravity.PromptBlocks
 internal class DoorLongMessage(names: Set<String>) {
     private val name = generateSequence("splice_read_message") { it + "_" }.first { it !in names }
     private var pages = emptyList<String>()
+    private var records: Lazy<DoorHistoryRecords>? = null
     private var next = 0
     private var images = emptyList<JsonElement>()
+    var indexed = false
+        private set
     var direct = false
         private set
     val tool = AnthropicToolDef(
         name,
-        "Read a numbered page of the current oversized user message. Start at 1 and read in order.",
+        "Read message pages in order from 1. For an indexed tool call or result, give its record and page.",
         buildJsonObject {
             put("type", "object")
             put(
                 "properties",
                 buildJsonObject {
+                    put(
+                        "record",
+                        buildJsonObject {
+                            put("type", "integer")
+                            put("minimum", 1)
+                        },
+                    )
                     put(
                         "page",
                         buildJsonObject {
@@ -41,7 +51,14 @@ internal class DoorLongMessage(names: Set<String>) {
         local = true,
     )
 
+    /** Rebuild references on demand after a native resume. A later request only appends to this same prefix. */
+    fun bind(transcript: DoorAgyTranscript) {
+        records = lazy { DoorHistoryRecords(transcript.earlier, name) }
+    }
+
     fun clear() {
+        indexed = false
+        records = null
         pages = emptyList()
         direct = false
         images = emptyList()
@@ -49,16 +66,28 @@ internal class DoorLongMessage(names: Set<String>) {
     }
 
     fun prepare(ask: DoorAgyAsk, fresh: Boolean, canPage: Boolean = true): DoorAgyAsk {
+        val chosen = if (fresh && canPage) withRecords(ask.transcript) else ask.transcript
+        val wire = ask.copy(transcript = chosen)
+        if (indexed && DoorPromptSize().overflow(wire, fresh = true) == null) return wire
+        // Even if the spoken turns alone need several pages, never put indexed results back into those pages.
         val content = ask.latestUserContent ?: JsonPrimitive("")
-        val prefix = if (fresh) ask.transcript.openingPrefix else null
+        val prefix = if (fresh) chosen.openingPrefix else null
         val blocks = PromptBlocks(images = true).of(content, prefix)
         val text = blocks.mapNotNull { JsonScalars.str(it as? JsonObject, "text") }.joinToString("\n")
         direct = !canPage
         images = (content as? JsonArray).orEmpty().filter { JsonScalars.str(it as? JsonObject, "type") == "image" }
-        pages = split(text)
+        pages = DoorPageSlices().split(text, direct)
         next = 0
         val prompt = if (direct) nextPart() else pageRequest()
-        return ask.copy(latestUserContent = prompt, transcript = ask.transcript.copy(openingPrefix = null))
+        val sent = ask.transcript.copy(systemOnlyPrefix = null, history = null)
+        return ask.copy(latestUserContent = prompt, transcript = sent)
+    }
+
+    private fun withRecords(transcript: DoorAgyTranscript): DoorAgyTranscript {
+        val history = records?.value?.history ?: return transcript
+        if (history.length >= transcript.history.orEmpty().length) return transcript
+        indexed = true
+        return transcript.copy(history = history)
     }
 
     private fun pageRequest() = buildJsonArray {
@@ -91,6 +120,10 @@ internal class DoorLongMessage(names: Set<String>) {
     fun answer(call: BridgedToolCall): DoorToolAnswer? {
         if (call.name != name) return null
         val index = (JsonScalars.int(call.input, "page") ?: 0) - 1
+        if ("record" in call.input) {
+            val number = JsonScalars.int(call.input, "record") ?: 0
+            return records?.value?.read(number, index) ?: DoorToolAnswer("No history record for this message.", true)
+        }
         if (index !in pages.indices || index > next) {
             return DoorToolAnswer("Read page ${next + 1} of ${pages.size}.", true)
         }
@@ -99,8 +132,10 @@ internal class DoorLongMessage(names: Set<String>) {
     }
 
     fun unread(): Boolean = next < pages.size
+}
 
-    private fun split(text: String): List<String> = buildList {
+internal class DoorPageSlices {
+    fun split(text: String, direct: Boolean = false): List<String> = buildList {
         var from = 0
         while (from < text.length) {
             var end = minOf(from + (if (direct) DIRECT_CHARS else PAGE_CHARS), text.length)

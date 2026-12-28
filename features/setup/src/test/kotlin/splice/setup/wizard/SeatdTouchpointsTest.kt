@@ -113,10 +113,11 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
     }
 
     @Test
-    fun `unattended Desktop needs an answer when a download fails without a usable copy`() = inHome {
-        assertEquals(4, desktop(SeatdRehearsal(env).missingAsset(), answer = null))
-        assertTrue("SPLICE_SEATD=no" in said && "release" in said, said.toString())
-        assertFalse("daemon isn't running" in said, said.toString())
+    fun `unattended Desktop continues and offers a retry when the seatd download is unavailable`() = inHome {
+        assertEquals(1, desktop(SeatdRehearsal(env).missingAsset(), answer = null))
+        assertTrue("download is still pending" in said && "splice setup --update" in said, said.toString())
+        assertTrue("daemon isn't running" in said, said.toString())
+        assertFalse(Files.exists(target))
     }
 
     @Test

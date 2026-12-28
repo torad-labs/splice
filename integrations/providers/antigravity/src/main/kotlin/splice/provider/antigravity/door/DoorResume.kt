@@ -23,17 +23,23 @@ internal class DoorResume(
     private val digests = DoorDigests()
     private val surface = digests.of(tools.sortedBy { it.name }.map { it.toString() })
     private var completed: Pair<Path, String>? = null
+    private var indexed = false
 
     fun workspace(key: String): AgyScratch {
         val scope = directory?.toAbsolutePath()?.normalize() ?: return AgyFolders().make()
         return AgyFolders().reserve(digests.of(listOf(scope.toString(), key)), log)
     }
 
-    private fun file(key: String, heard: List<String>): Path? =
-        directory?.resolve(digests.of(listOf(key, surface) + heard) + ".session")
+    private fun file(key: String, heard: List<String>, needsReader: Boolean): Path? {
+        val suffix = if (needsReader) ".indexed.session" else ".session"
+        return directory?.resolve(digests.of(listOf(key, surface) + heard) + suffix)
+    }
 
     fun claim(ask: DoorAgyAsk): String? {
-        val file = file(ask.conversationKey, ask.transcript.said.dropLast(1)) ?: return null
+        val prefix = ask.transcript.said.dropLast(1)
+        val withReader = file(ask.conversationKey, prefix, true) ?: return null
+        indexed = Files.exists(withReader)
+        val file = if (indexed) withReader else file(ask.conversationKey, prefix, false) ?: return null
         if (!Files.exists(file)) return null
         val claimed = file.resolveSibling(UUID.randomUUID().toString())
         return try {
@@ -53,12 +59,24 @@ internal class DoorResume(
         }
     }
 
+    /** An agy that resumed without MCP still has the references, but cannot read them. Replay the
+     * active transcript over ACP in that case. Keep the claimed file intact until the prompt starts. */
+    fun hasHistory(resumed: Boolean, mcpApplied: Boolean): Boolean {
+        val ready = resumed && (!indexed || mcpApplied)
+        indexed = indexed && ready
+        return ready
+    }
+
+    fun usedRecords() {
+        indexed = true
+    }
+
     fun started() {
         completed = null
     }
 
     fun completed(key: String, heard: List<String>, session: String) {
-        completed = file(key, heard)?.let { it to session }
+        completed = file(key, heard, indexed)?.let { it to session }
     }
 
     fun release() {

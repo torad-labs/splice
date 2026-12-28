@@ -55,9 +55,17 @@ curl -fsSL https://splice.torad.ai/download/v0.7.0/install.sh \
 7. **Record the release.** It keeps a pristine copy of this release under `~/.local/share/splice/releases/<version>/`, with `releases/current` pointing at it and the release that was current becoming `releases/previous`. The folder is built whole beside the others and renamed into place, and a failure here puts the install back as above. Once `releases/current` names the new release, it clears displaced copies and writes `~/.local/share/splice/managed-install` (the marker that lets auto-update replace this install). That is what [`splice upgrade --rollback`](upgrading-to-0.7.0.md#roll-back-to-064) goes back to.
 8. **Check and offer.** It runs `splice doctor` (its findings are next steps with their fixes, never an installer failure), releases the install lock, and then offers the daemon restart.
 
-The release folder serves these files: `splice.jar` (one jar for every platform, about 205 MB), one jar per platform at about 121-127 MB (`splice-linux-amd64.jar`, `splice-linux-aarch64.jar`, `splice-darwin-aarch64.jar`, `splice-windows-amd64.jar`), `splice-launch`, `install.sh`, `splice-mcp-holder`, `splice-mcp-front`, the four `seatd-0.3.0-<platform>.tar.gz` archives, `bom.cdx.json` (the software bill of materials), `dependency-licenses.json`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_LICENSES.txt`, `PROVENANCE.md` and `sha256sums.txt`. The installer takes your platform's own jar when the release lists it, and `splice.jar` otherwise (an Intel Mac, for one). Either way it lands as `~/.local/share/splice/splice.jar`.
+The release folder serves these files: `splice.jar` (one jar for every platform, about 205 MB), one jar per platform at about 121-127 MB (`splice-linux-amd64.jar`, `splice-linux-aarch64.jar`, `splice-darwin-aarch64.jar`, `splice-windows-amd64.jar`), `splice-launch`, `install.sh`, `splice-mcp-holder`, `splice-mcp-front`, the four `seatd-0.4.1-<platform>.tar.gz` archives, `bom.cdx.json` (the software bill of materials), `dependency-licenses.json`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_LICENSES.txt`, `PROVENANCE.md` and `sha256sums.txt`. The installer takes your platform's own jar when the release lists it, and `splice.jar` otherwise (an Intel Mac, for one). Either way it lands as `~/.local/share/splice/splice.jar`.
 
 A download is resumable: a try ends when the connection takes more than 30 seconds or no data arrives for `SPLICE_DOWNLOAD_STALL_S` seconds, and the installer resumes where it stopped. Three tries in a row that get no further end the install with how far it got. A server error (an HTTP 4xx or 5xx) ends it at once.
+
+### Upgrading the Desktop launcher
+
+Run `splice doctor` after installing or upgrading. If an unattended install could not download seatd, the gateway and terminal commands remain available. Run `SPLICE_SEATD=yes splice setup --update` to add it or override a previous opt-out. Use `SPLICE_SEATD=yes` during unattended installation to require the initial download. Verification failures never activate an unverified bundle.
+
+If doctor identifies a separate seatd, Splice uses it and leaves its files alone. Back up the seatd database before the first upgrade from a version before 0.3.0. Use `seatd upgrade --check` and `seatd upgrade` for that installation. Follow the daemon restart guidance in doctor. Existing sessions keep the launcher they started with. Rolling Splice back does not undo a seatd database migration.
+
+Use WSL2 for the Linux CLI on Windows. Native Windows and musl seatd binaries are unavailable. The Intel Mac gateway does not include the native Code Mode host. A successful installation by itself does not verify provider sign-in or Desktop integration.
 
 ### Installer environment variables
 
@@ -200,7 +208,7 @@ The gateway, ordinary terminal launches and Claude Desktop work without `seatd`.
 
 See [Door and launchers](door-and-launchers.md) for `splice launch` and [Peers and harnesses](peers-and-harnesses.md) for the seat-backed peers.
 
-**The version and where it comes from.** This release pins `seatd` 0.3.0 (`tools/release/seatd.json`, also bundled in the jar). The release workflow fetches the four reviewed archives from `https://github.com/torad-labs/seatd`, checks each against its pinned SHA-256, and republishes them beside the jar as `seatd-0.3.0-linux-x86_64.tar.gz`, `seatd-0.3.0-linux-aarch64.tar.gz`, `seatd-0.3.0-darwin-arm64.tar.gz` and `seatd-0.3.0-darwin-x86_64.tar.gz`, attested like every other release file. Installing downloads the archive for your platform from the release folder of the Splice you are running (`https://splice.torad.ai/download/v<version>/`, or `SPLICE_RELEASE_BASE_URL`), and streams it through the SHA-256 pinned in the jar. A mismatch installs nothing. On any other platform the install says `seatd is not available for <os> (<arch>)`.
+**The version and where it comes from.** This release pins `seatd` 0.4.1 (`tools/release/seatd.json`, also bundled in the jar). The release workflow fetches the four reviewed archives from `https://github.com/torad-labs/seatd`, checks each against its pinned SHA-256, and republishes them beside the jar as `seatd-0.4.1-linux-x86_64.tar.gz`, `seatd-0.4.1-linux-aarch64.tar.gz`, `seatd-0.4.1-darwin-arm64.tar.gz` and `seatd-0.4.1-darwin-x86_64.tar.gz`, attested like every other release file. Installing downloads the archive for your platform from the release folder of the Splice you are running (`https://splice.torad.ai/download/v<version>/`, or `SPLICE_RELEASE_BASE_URL`), and streams it through the SHA-256 pinned in the jar. A mismatch installs nothing. On any other platform the install says `seatd is not available for <os> (<arch>)`.
 
 **What the bundle contains.** The archive is checked against a fixed layout before anything is unpacked, and an archive with any other entry is refused (`did not match the expected release bundle layout`). It holds:
 
@@ -220,9 +228,9 @@ See [Door and launchers](door-and-launchers.md) for `splice launch` and [Peers a
 | `splice install` | Links commands without installing seatd. |
 | `splice setup` and `splice desktop on` | Follow the saved answer. With none, ask in a terminal or install by default in a script. |
 | `splice setup --update` | Asks again after a no on a terminal. For scripts: `SPLICE_SEATD=yes splice setup --update`. |
-| `splice upgrade` and rollback | No seatd prerequisite. After activation, refresh an existing opted-in copy. Interactive upgrade offers seatd if you never answered. |
+| `splice upgrade` and rollback | No seatd prerequisite. After activation, refresh an existing opted-in copy. Interactive upgrade offers seatd if you never answered. Set `SPLICE_SEATD=yes` to add it during manual upgrade aftercare. |
 
-A failed download never installs an unchecked archive. An older usable copy stays in place. With no copy, choose **Try again**, **Go on without seatd** or **Stop**. A script exits 4 and names `SPLICE_SEATD=no`. A misspelled option exits 1.
+A failed download never installs an unchecked archive. An older usable copy stays in place. With no copy, choose **Try again**, **Go on without seatd** or **Stop**. An unattended install defers a missing download and prints the retry command. With no usable copy, an explicit `SPLICE_SEATD=yes` or a failed integrity check exits 4 and names `SPLICE_SEATD=no`. A misspelled option exits 1.
 
 If the candidate cannot start on `splice.toml`, the installer offers the downloaded build's repair command and checks again before replacing anything. A piped install prints the terminal command and exits 4 instead. A setting that only switches off one part is reported even on a successful install.
 

@@ -40,6 +40,7 @@ import splice.provider.antigravity.ANTIGRAVITY_KEY
 import splice.provider.antigravity.door.AntigravityDoorEngine
 import splice.provider.antigravity.door.DoorAgySink
 import splice.provider.antigravity.door.DoorAgyTurnResult
+import splice.provider.antigravity.door.DoorOpeningHandoff
 import splice.provider.antigravity.door.DoorToolAnswer
 import splice.provider.antigravity.door.DoorToolHandler
 import splice.upstream.sse.WireSink
@@ -53,6 +54,7 @@ public class AntigravityDoorAdapter(
     private val voice = RefusalVoice("splice: ")
     private val directTurn = DirectAnthropicTurn(catalog, HeadVoice(ANTIGRAVITY_KEY, loginCommand = "agy acp --login"))
     private val json = SpliceJson.ignoreUnknown
+    private val handoff = DoorOpeningHandoff()
 
     public suspend fun serve(call: ApplicationCall, turn: GatewayTurn) {
         val body = JsonScalars.objectOrNull(json, turn.body.decodeToString())
@@ -126,10 +128,13 @@ public class AntigravityDoorAdapter(
     }
 
     public suspend fun countTokens(call: ApplicationCall, turn: GatewayTurn) {
-        val estimate = (turn.body.size / CHARS_PER_TOKEN).coerceAtLeast(1)
-        val upstreamModel = JsonScalars.objectOrNull(json, turn.body.decodeToString())
-            ?.let { JsonScalars.str(it, "model") }.orEmpty()
-        val count = directTurn.countInput(call, upstreamModel, turn, estimate.toLong())
+        val body = JsonScalars.objectOrNull(json, turn.body.decodeToString())
+        val active = body?.let(handoff::active)
+        // Count the same history that will reach agy. Preserve the original wire estimate for an uncut request.
+        val bytes = if (active == null || active === body) turn.body.size.toLong() else JsonWire.byteSize(active)
+        val estimate = (bytes / CHARS_PER_TOKEN).coerceAtLeast(1L)
+        val upstreamModel = JsonScalars.str(active, "model").orEmpty()
+        val count = directTurn.countInput(call, upstreamModel, turn, estimate)
         val payload = buildJsonObject { put("input_tokens", count) }
         JsonReply(HttpStatusCode.OK, JsonWire.string(payload)).send(call)
     }

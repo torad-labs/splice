@@ -31,8 +31,10 @@ import splice.client.desktop.DesktopAppConfig
 import splice.core.client.AGENT_HEADER
 import splice.core.client.SESSION_HEADER
 import splice.core.config.UserHome
+import splice.core.json.SpliceJson
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
+import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.desktop.DesktopCaller
 import splice.desktop.DesktopDoor
@@ -171,6 +173,81 @@ class DesktopDoorAntigravityTest {
                     assertTrue(termRes.bodyAsText().contains("no model is in the door"))
                 } finally {
                     harness.close()
+                }
+            }
+        }
+
+    @Test
+    fun `Desktop estimates the same active context before and after replaying an archive`() =
+        UserHome.within(tempDir.resolve("switch-count")) {
+            testApplication {
+                buildHarness().use { harness ->
+                    harness.providers.publish()
+                    routing { post("/door/v1/messages/count_tokens") { harness.door.countTokens(call) } }
+                    suspend fun count(archive: String, tail: String): Long {
+                        val result = client.post("/door/v1/messages/count_tokens") {
+                            header(HttpHeaders.Authorization, "Bearer ${harness.desktopKey.get()}")
+                            contentType(ContentType.Application.Json)
+                            setBody(
+                                """{"model":"claude-antigravity--gem-4-neon","messages":[$archive""" +
+                                    """{"role":"user","isCompactSummary":true,"content":"current notes"},""" +
+                                    """{"role":"assistant","content":"checked"},{"role":"user","content":"$tail"}]}""",
+                            )
+                        }
+                        assertEquals(HttpStatusCode.OK, result.status)
+                        val response = JsonScalars.objectOrNull(SpliceJson.ignoreUnknown, result.bodyAsText())
+                        return requireNotNull(JsonScalars.long(response, "input_tokens"))
+                    }
+                    val archive = "archive".repeat(150_000)
+                    val old = """{"role":"user","content":"$archive"},{"role":"assistant","content":"ok"},"""
+                    val short = count("", "new turn")
+                    assertTrue(short > 0)
+                    assertEquals(short, count(old, "new turn"))
+                    assertTrue(count(old, "more".repeat(400)) > short)
+                }
+            }
+        }
+
+    @Test
+    fun `switching a gateway chat sends only the latest summary and following turns to agy`() =
+        UserHome.within(tempDir.resolve("switch")) {
+            testApplication {
+                buildHarness().use { harness ->
+                    harness.providers.publish()
+                    routing { post("/door/v1/messages") { harness.door.messages(call) } }
+                    val log = Files.createFile(tempDir.resolve("large-prompts"))
+                    val summary = "This session is being continued from a previous conversation " +
+                        "that ran out of context."
+                    val archived = "archive".repeat(150_000)
+                    val response = client.post("/door/v1/messages") {
+                        header(HttpHeaders.Authorization, "Bearer ${harness.desktopKey.get()}")
+                        contentType(ContentType.Application.Json)
+                        setBody(
+                            """
+                            {"model":"claude-antigravity--gem-4-neon","stream":false,"max_tokens":128,"messages":[
+                              {"role":"user","content":"$summary obsolete"},
+                              {"role":"assistant","content":"$archived"},
+                              {"role":"user","content":[{"type":"text","text":"<system-reminder>auto</system-reminder>"},
+                                {"type":"text","text":"$summary active summary"}]},
+                              {"role":"assistant","content":"$summary quoted"},
+                              {"role":"user","content":[{"type":"text","text":"Compare this transcript"},
+                                {"type":"text","text":"$summary user quote"}]},
+                              {"role":"assistant","content":"acknowledged"},
+                              {"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"value"},
+                                {"type":"text","text":"$summary mixed callback"}]},
+                              {"role":"assistant","content":"noted"},
+                              {"role":"user","content":"Keep the tail"}
+                            ]}
+                            """.trimIndent(),
+                        )
+                    }
+                    assertEquals(HttpStatusCode.OK, response.status)
+                    assertTrue("Gemini received the tail" in response.bodyAsText())
+                    val text = Files.readAllLines(log).single()
+                    assertTrue("obsolete" !in text && "archive" !in text)
+                    assertTrue("active summary" in text && "quoted" in text)
+                    assertTrue("user quote" in text && "mixed callback" in text)
+                    assertEquals(1, Regex("Keep the tail").findAll(text).count())
                 }
             }
         }

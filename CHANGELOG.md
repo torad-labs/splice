@@ -1,8 +1,13 @@
 # Changelog
 
-## Unreleased
+## splice v0.9.0: Gemini continuity and Desktop switching - 2026-12-27
 
 ### Changed
+- Switching a gateway chat to Gemini now starts from the latest compaction summary and carries subsequent messages and tool results forward. Splice excludes older turns from the handoff. When tool records would overflow the prompt, Gemini can read them by number while the conversation stays inline.
+- Desktop can switch between Claude Code and Gemini in a managed Code tab. The updated seatd launcher keeps one conversation owner, handles steering during background work and prevents duplicate replies.
+- Gemini Chat can resume across a Splice restart. The gateway keeps long messages available in the same conversation, resumes interrupted replies and waits out temporary provider limits.
+- Desktop can display inline widgets from connected tools. Quit and reopen Desktop to load the new integration.
+- The installer checks the bundled seatd launcher. Doctor identifies older independent copies. If the optional download is unavailable, an unattended install can finish and retry seatd later.
 - **`desktoppeers.jar` now carries the Linux Cowork command,** the program that puts signed Torad Code replies into
   Claude Desktop chats. One file installs and updates both. Splice doesn't run it and gives chats no way to reach it.
 

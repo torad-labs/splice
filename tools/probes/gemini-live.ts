@@ -2,7 +2,7 @@
 // login, asked as Claude Desktop asks for a Cowork chat and judged by the reply. Unit tests answer as their author
 // believed `agy` does; they passed while long chats got stuck for good after a compaction.
 //
-//   bun tools/probes/gemini-live.ts [--model <id>] [--only first|stream|compact|history]
+//   bun tools/probes/gemini-live.ts [--model <id>] [--only first|stream|compact|history|switch|records]
 //
 // This opt-in probe uses the person's Gemini quota. Select a single scenario to limit usage.
 // A side-by-side daemon needs its own loopback URL and key. Never forward Desktop's credentials to an override.
@@ -21,7 +21,7 @@ const FILLER = "The harbor log for this day lists the boats, the tides and the w
 
 interface Message {
   readonly role: "user" | "assistant";
-  readonly content: string;
+  readonly content: string | readonly Record<string, unknown>[];
 }
 interface Reply {
   readonly status: number;
@@ -44,7 +44,7 @@ async function target() {
     if (!key || url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.port) {
       throw new Error("Use an isolated http://127.0.0.1:PORT gateway and its own SPLICE_GEMINI_PROBE_KEY");
     }
-    return { base: url.origin, key, headers: {} };
+    return { base: `${url.origin}/door`, key, headers: {} };
   }
   const meta = JSON.parse(readFileSync(join(LIBRARY, "_meta.json"), "utf8"));
   const desktop = JSON.parse(readFileSync(join(LIBRARY, `${meta.appliedId}.json`), "utf8"));
@@ -87,6 +87,33 @@ const chat = (first: string): Message[] => [
 ];
 
 const checks: Readonly<Record<string, () => Promise<string | undefined>>> = {
+  // Exercise a cold switch after two compactions. The archive alone would need over 130 pages.
+  switch: async () => {
+    const { status, pieces } = await ask([
+      { role: "user", content: `${SUMMARY}\n\nSummary: obsolete harbor archive AGY-OLD-1227. The codeword was rose.` },
+      { role: "assistant", content: FILLER.repeat(260) },
+      { role: "user", content: `${SUMMARY}\n\nSummary: The new codeword is saffron.` },
+      { role: "assistant", content: "The companion animal is an otter." },
+      { role: "user", content: "Give the new codeword and companion animal separated by a space. Two words only. No tools." },
+    ]);
+    return status === 200 && pieces.join("").trim().toLowerCase() === "saffron otter"
+      ? undefined : `latest summary and subsequent turn did not survive the switch (HTTP ${status})`;
+  },
+  records: async () => {
+    const { status, pieces } = await ask([
+      { role: "user", content: "Obsolete archive AGY-OLD-1227." },
+      { role: "assistant", content: "Understood." },
+      { role: "user", content: `${SUMMARY}\n\nSummary: the new codeword is saffron.` },
+      { role: "assistant", content: [{ type: "tool_use", name: "lookup", id: "call_a", input: {} }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "call_a", content:
+        "The companion animal is a badger. " + FILLER.repeat(260) }] },
+      { role: "assistant", content: "I finished the lookup." },
+      { role: "user", content: "Read only the first page of the lookup result to find the companion animal. " +
+        "Reply with the new codeword and companion animal. Two words only." },
+    ]);
+    return status === 200 && pieces.join("").trim().toLowerCase() === "saffron badger"
+      ? undefined : `indexed tool result was not recovered (HTTP ${status})`;
+  },
   first: async () => {
     const system = "Read the final line of the user's note. Reply with its codeword only. Use no tools.\n" +
       FILLER.repeat(40).slice(0, 155_000);
@@ -116,8 +143,8 @@ const checks: Readonly<Record<string, () => Promise<string | undefined>>> = {
   },
 };
 
-const selected = Object.entries(checks).filter(([name]) => values.only ? name === values.only : name !== "first");
-if (!selected.length) throw new Error("Choose --only first, stream, compact or history");
+const selected = Object.entries(checks).filter(([name]) => values.only ? name === values.only : ["stream", "compact", "history"].includes(name));
+if (!selected.length) throw new Error("Choose --only first, stream, compact, history, switch or records");
 console.log(`gemini live: ${base} on ${values.model}`);
 for (const [name, check] of selected) {
   const from = Date.now();

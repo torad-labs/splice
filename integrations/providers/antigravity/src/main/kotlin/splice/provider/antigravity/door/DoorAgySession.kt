@@ -134,8 +134,11 @@ internal class DoorAgySession(
         journal.open(ask)
         journal.finish(ask.trailingToolResults)
         val wire = opener.forWire(journal.replay(ask))
+        pages.bind(wire.transcript)
         if (DoorPromptSize().overflow(wire, fresh) == null) return ready(wire)
-        return ready(pages.prepare(wire, fresh, opener.canPage()))
+        val prepared = pages.prepare(wire, fresh, opener.canPage())
+        if (pages.indexed) resume.usedRecords()
+        return ready(prepared)
     }
 
     private fun queueBesideTool(ask: DoorAgyAsk) = DoorAgyDispatch.Ready { sink ->
@@ -336,12 +339,8 @@ private class DoorSessionOpener(
 
     fun canPage(): Boolean = state.snapshot().mcpApplied
 
-    fun forWire(ask: DoorAgyAsk): DoorAgyAsk {
-        val transcript = ask.transcript
-        val system = transcript.systemOnlyPrefix.takeUnless { append }
-        val full = listOfNotNull(system, transcript.fullHistory).takeIf { it.isNotEmpty() }?.joinToString("\n\n")
-        return ask.copy(transcript = transcript.copy(openingPrefix = full, systemOnlyPrefix = system))
-    }
+    fun forWire(ask: DoorAgyAsk): DoorAgyAsk =
+        if (append) ask.copy(transcript = ask.transcript.copy(systemOnlyPrefix = null)) else ask
 
     suspend fun ensureOpen(ask: DoorAgyAsk): DoorStep<AgySession> {
         state.snapshot().session?.let { return DoorStep.Ready(it) }
@@ -436,7 +435,8 @@ private class DoorSessionOpener(
     private fun published(opened: OpenedSession, ask: DoorAgyAsk, previous: String?): DoorStep<AgySession> {
         return when (val open = opened.open) {
             is AgyOpen.Ready -> {
-                val heard = if (opened.resumed) ask.transcript.said.dropLast(1) else emptyList()
+                val ready = resume.hasHistory(opened.resumed, opened.mcpApplied)
+                val heard = if (ready) ask.transcript.said.dropLast(1) else emptyList()
                 log("[antigravity] door session resumed=${opened.resumed} matched=${previous != null} append=$append\n")
                 val published = state.publishSession(open.session, opened.mcpApplied, heard)
                 if (published) DoorStep.Ready(open.session) else closed()

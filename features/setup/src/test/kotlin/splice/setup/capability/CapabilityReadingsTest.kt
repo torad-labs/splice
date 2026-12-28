@@ -337,13 +337,13 @@ class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
 
         assertEquals(emptyList<Gap>(), CapabilityGaps(facts, false).afterUpgrade().filter { "seatd" in it.text })
         val row = CapabilityTools(facts).readings().single { it.name == "seatd" }
-        assertEquals(ToolLevel.OK, row.level)
-        // A build of seatd's main branch, which can do all of it, still carries the last release's number.
-        assertEquals("installed (0.2.0, installed outside splice, at $theirs)", row.said)
+        assertEquals(ToolLevel.WARN, row.level)
+        assertTrue("0.2.0, installed outside splice, at $theirs" in row.said)
+        assertTrue("Gemini continuity" in row.said)
     }
 
     @Test
-    fun `a seatd of the person's own that is older as a whole still runs Gemini, and is not warned about`() {
+    fun `an older independent seatd still runs Gemini and advertises the update`() {
         val theirs = tmp.resolve("bin/seatd")
         val facts = bare().copy(
             harness = HarnessFacts(AGY, codex = null, geminiShim = true, synced = setOf(McpHarness.AGY)),
@@ -352,7 +352,7 @@ class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
             seatdSaid = SeatdAnswer("0.2.0", null, 1, OLD_SEATD, daemonCapabilities = OLD_SEATD),
         )
 
-        assertEquals(ToolLevel.OK, CapabilityTools(facts).readings().single { it.name == "seatd" }.level)
+        assertEquals(ToolLevel.WARN, CapabilityTools(facts).readings().single { it.name == "seatd" }.level)
         assertEquals(emptyList<Gap>(), CapabilityGaps(facts, false).afterUpgrade())
     }
 

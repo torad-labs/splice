@@ -62,6 +62,7 @@ function facts(): Record<string, string> {
   const tested = read("core/src/main/kotlin/splice/core/Versions.kt", /TESTED_CLAUDE_CODE: String = "(\d+\.\d+\.\d+)"/);
   const [major, minor, patch] = tested.split(".").map(Number);
   return {
+    "splice-version": read("core/src/main/kotlin/splice/core/Versions.kt", /GATEWAY_VERSION: String = "([^"]+)"/),
     "tested-claude-code": tested,
     "newer-claude-code": `${major}.${minor}.${patch! + 5}`,
     "history-days": read("core/src/main/kotlin/splice/core/perf/HistoryWindow.kt", /HISTORY_DEFAULT_DAYS: Int = (\d+)/),

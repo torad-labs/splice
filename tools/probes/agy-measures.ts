@@ -8,6 +8,9 @@ const help = {
   agy_mcp_disconnects_total: "Unexpected MCP disconnect notices by server and category.",
   agy_origin_tokens_total: "Input by most recent observed request origin and bucket.",
   agy_generations_total: "Local planner generations by transport and observed cache read.",
+  agy_output_tokens_total: "Observed generated tokens by transport and request origin.",
+  agy_warm_drops_total: "Same-model calls within four minutes losing all cache reads or over half and 50k tokens.",
+  agy_warm_drop_fresh_tokens_total: "Fresh input on warm drops, including new material.",
   agy_input_tokens_total: "Input tokens reported by agy, split by fresh and cached.",
   agy_checkpoint_calls_total: "Adjacent same-model generations across a summary checkpoint at any input size.",
   agy_checkpoint_fresh_tokens_total: "Fresh input on generations following a summary checkpoint.",
@@ -31,6 +34,23 @@ function boundary(before?: string, after?: string) {
   return before === after ? "same" : "changed";
 }
 
+type Recorded = Generation & { chat: string; drop?: string };
+
+// A retained prompt may disappear on compaction. Neither its digest, a late cache
+// measurement nor the collector's PID is part of the identity of the model call.
+function identity(chat: string, row: Generation) {
+  return JSON.stringify([chat, row.step, row.at, row.model, row.fresh]);
+}
+
+function warmDrop(previous: Last | undefined, row: Generation) {
+  if (!previous?.cached || row.cached === undefined || row.model !== previous.model ||
+      row.index !== previous.index + 1 || row.step <= previous.step ||
+      row.at < previous.at || row.at - previous.at > 240 ||
+      row.trigger === "checkpoint" || row.events?.includes("checkpoint")) return;
+  if (row.cached === 0) return "zero";
+  if (row.cached * 2 < previous.cached && previous.cached - row.cached > 50_000) return "partial";
+}
+
 export class Measures {
   private db: Database;
   private totals = new Map<string, number>();
@@ -42,9 +62,46 @@ export class Measures {
       CREATE TABLE IF NOT EXISTS observations(id INTEGER PRIMARY KEY, summary TEXT);
       CREATE TABLE IF NOT EXISTS counters(metric TEXT PRIMARY KEY, value INTEGER);
     `);
+    this.migrate();
     for (const row of this.db.query<{ metric: string; value: number }, []>("SELECT * FROM counters").all()) {
       this.totals.set(row.metric, row.value);
     }
+  }
+
+  // A cursor is expendable. Counted generation identities survive a cursor eviction
+  // and a rewind. Keep this service interval plus the retained inspection window.
+  private claim(chat: string, row: Generation) {
+    return this.db.query("INSERT OR IGNORE INTO counted(call,at) VALUES(?,?)")
+      .run(identity(chat, row), row.at).changes === 1;
+  }
+
+  private migrate() {
+    this.db.transaction(() => {
+      if (this.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='counted'").get()) return;
+      this.db.exec("CREATE TABLE counted(call TEXT PRIMARY KEY, at INTEGER NOT NULL)");
+      const receipts = this.db.query<{id: number; summary: string}, []>(
+        "SELECT id,summary FROM observations ORDER BY id",
+      ).all();
+      // When all observations are available, rebuild only the counters derived from
+      // those observations. Preserve independent Splice, MCP and observer events.
+      const rebuild = receipts[0]?.id === 1;
+      if (rebuild) {
+        this.db.exec("DELETE FROM counters WHERE metric GLOB 'agy_*' AND metric NOT GLOB 'agy_mcp_*' AND metric NOT GLOB 'agy_observer_*'");
+      }
+      const cursors = new Map<string, Generation>();
+      for (const item of receipts) {
+        const row = JSON.parse(item.summary) as Recorded;
+        const previous = cursors.get(row.chat);
+        if (this.claim(row.chat, row)) {
+          if (rebuild) this.count(previous, row);
+          row.drop = warmDrop(previous, row);
+          this.db.query("UPDATE observations SET summary=? WHERE id=?").run(JSON.stringify(row), item.id);
+        } else {
+          this.db.query("DELETE FROM observations WHERE id=?").run(item.id);
+        }
+        cursors.set(row.chat, row);
+      }
+    }).immediate();
   }
 
   private add(metric: Metric, labels: Labels, count = 1) {
@@ -127,6 +184,24 @@ export class Measures {
     if (next.instructions) this.add("agy_input_changes_total", { field: "appended_instructions", result });
   }
 
+  private count(previous: Last | undefined, row: Generation) {
+    const result = row.cached === undefined ? "unknown" : row.cached === 0 ? "zero" : "positive";
+    const origin = row.origin ?? "unknown";
+    this.add("agy_origin_tokens_total", { origin, bucket: "fresh" }, row.fresh);
+    if (row.cached !== undefined) this.add("agy_origin_tokens_total", { origin, bucket: "read" }, row.cached);
+    this.add("agy_generations_total", { transport: row.transport, result });
+    this.add("agy_input_tokens_total", { transport: row.transport, bucket: "fresh" }, row.fresh);
+    if (row.cached !== undefined) this.add("agy_input_tokens_total", { transport: row.transport, bucket: "read" }, row.cached);
+    if (previous) this.pair(previous, row, result);
+    if (row.output !== undefined) this.add("agy_output_tokens_total", { transport: row.transport, origin }, row.output);
+    const drop = warmDrop(previous, row);
+    if (drop && previous) {
+      const labels = { drop, transport: row.transport, execution: boundary(previous.execution, row.execution) };
+      this.add("agy_warm_drops_total", labels);
+      this.add("agy_warm_drop_fresh_tokens_total", labels, row.fresh);
+    }
+  }
+
   record(chat: string, rows: (Generation | { index: number })[], since: number, reset: boolean) {
     this.db.transaction(() => {
       let previous = reset ? undefined : this.previous(chat);
@@ -139,22 +214,16 @@ export class Measures {
             .run(chat, JSON.stringify({ index: row.index, step: -1, at: 0, model: 0, input: 0 }));
           continue;
         }
-        if (row.at >= since) {
-          const result = row.cached === undefined ? "unknown" : row.cached === 0 ? "zero" : "positive";
-          const origin = row.origin ?? "unknown";
-          this.add("agy_origin_tokens_total", { origin, bucket: "fresh" }, row.fresh);
-          if (row.cached !== undefined) this.add("agy_origin_tokens_total", { origin, bucket: "read" }, row.cached);
-          this.add("agy_generations_total", { transport: row.transport, result });
-          this.add("agy_input_tokens_total", { transport: row.transport, bucket: "fresh" }, row.fresh);
-          if (row.cached !== undefined) this.add("agy_input_tokens_total", { transport: row.transport, bucket: "read" }, row.cached);
-          if (previous) this.pair(previous, row, result);
+        if (row.at >= since && this.claim(chat, row)) {
+          this.count(previous, row);
           const snapshot = row.snapshot && { ...row.snapshot, inputs: undefined };
-          const receipt = { chat, ...row, snapshot, gap: previous?.at ? row.at - previous.at : undefined,
+          const receipt = { chat, ...row, snapshot, drop: warmDrop(previous, row), gap: previous?.at ? row.at - previous.at : undefined,
             ownerBoundary: boundary(previous?.owner, row.owner), executionBoundary: boundary(previous?.execution, row.execution) };
           const { lastInsertRowid } = this.db.query("INSERT INTO observations(summary) VALUES(?)").run(JSON.stringify(receipt));
           if (Number(lastInsertRowid) % 128 === 0) {
             this.db.query("DELETE FROM observations WHERE id<=?").run(Number(lastInsertRowid) - 12000);
-            this.db.exec("DELETE FROM last WHERE rowid < (SELECT max(rowid) FROM last)-4096");
+            this.db.exec("DELETE FROM last WHERE rowid IN (SELECT rowid FROM last ORDER BY rowid DESC LIMIT -1 OFFSET 4096)");
+            this.db.query("DELETE FROM counted WHERE at < ? AND at < (SELECT min(json_extract(summary,'$.at')) FROM observations)").run(since);
           }
         }
         previous = row;
@@ -191,7 +260,7 @@ export class Measures {
   }
 
   report() {
-    return this.db.query<{ summary: string }, []>("SELECT summary FROM observations ORDER BY id DESC LIMIT 50")
+    return this.db.query<{ summary: string }, []>("SELECT summary FROM observations ORDER BY json_extract(summary,'$.at') DESC, id DESC LIMIT 50")
       .all().map(row => JSON.parse(row.summary) as Generation);
   }
 }

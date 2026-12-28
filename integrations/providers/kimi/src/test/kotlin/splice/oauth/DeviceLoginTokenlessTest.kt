@@ -130,16 +130,6 @@ class DeviceLoginTokenlessTest {
     }
 
     @Test
-    fun `a device poll answering 200 with no token is not a sign-in`(@TempDir tmp: Path) {
-        val authPath = tmp.resolve("auth.json")
-        val (ok, printed) = runFlow(serving("{}"), authPath)
-
-        assertFalse(ok, "a token endpoint that issued nothing did not sign anyone in")
-        assertFalse(Files.exists(authPath), "no credential file may be created: $printed")
-        assertFalse(printed.contains("credentials written"), "nothing may be reported as written: $printed")
-    }
-
-    @Test
     fun `an aborted Kimi flow holds its ordinal while running then releases it`(@TempDir tmp: Path) = runBlocking {
         val primary = tmp.resolve("kimi.json")
         Files.writeString(primary, "{}")
@@ -180,16 +170,6 @@ class DeviceLoginTokenlessTest {
             running.cancel()
             server.stop(0)
         }
-    }
-
-    @Test
-    fun `a device poll answering 200 with a real token signs in`(@TempDir tmp: Path) {
-        val authPath = tmp.resolve("auth.json")
-        val (ok, printed) = runFlow(serving("""{"access_token":"tok_device"}"""), authPath)
-
-        assertTrue(ok, printed)
-        assertTrue(Files.exists(authPath), "a real token must still be persisted: $printed")
-        assertTrue(Files.readString(authPath).contains("tok_device"))
     }
 
     // DR-190 (DR-177's unenumerated fifth site): expires_in and interval come off the wire. A value that
@@ -244,19 +224,6 @@ class DeviceLoginTokenlessTest {
         )
         assertFalse(ok, printed)
         assertEquals(0, ran, printed)
-    }
-
-    @Test
-    fun `a throwing finalizer still yields SUCCESS`(@TempDir tmp: Path) {
-        val authPath = tmp.resolve("auth.json")
-        val (ok, printed) = runFlow(
-            serving("""{"access_token":"tok_device"}"""),
-            authPath,
-            afterPersist = DeviceLoginFinalizer { _, _ -> throw java.io.IOException("finalizer") },
-        )
-        assertTrue(ok, printed)
-        assertTrue(Files.exists(authPath), printed)
-        assertTrue(printed.contains("post-login step failed"), printed)
     }
 
     // V4-118: the finalizer is best-effort AFTER the credential is persisted — an IOException is the

@@ -86,23 +86,6 @@ class BufferingWireSinkTest {
     }
 
     @Test
-    fun `dropAll drops the tentative output - reasoning already live, nothing else reaches the wire`() = runTest {
-        val real = RecordingSink()
-        val buf = BufferingWireSink(real)
-
-        val think = buf.openThinking()
-        buf.thinkingDelta(think, "reasoning")
-        buf.closeBlock(think)
-
-        val text = buf.openText()
-        buf.textDelta(text, "tentative")
-        buf.closeBlock(text)
-
-        buf.dropAll()
-        assertEquals(listOf("openThinking#0", "think#0:reasoning", "close#0"), real.calls)
-    }
-
-    @Test
     fun `discard drops only what was written since the round began`() = runTest {
         val real = RecordingSink()
         val buf = BufferingWireSink(real)

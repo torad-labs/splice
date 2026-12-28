@@ -8,11 +8,6 @@ import org.junit.jupiter.api.Test
 
 class NativeCodeModeTimeoutRetirementTest {
     @Test
-    fun `an ordinary provider configuration keeps the absent timeout setting valid`() {
-        assertNull(Json.decodeFromString<QuirksConfig>("{}").codeModeTimeoutMs)
-    }
-
-    @Test
     fun `a retained legacy timeout reports its key and the native observation migration`() {
         val failure = assertThrows(IllegalArgumentException::class.java) {
             assertNull(Json.decodeFromString<QuirksConfig>("""{"code_mode_timeout_ms":5000}""").codeModeTimeoutMs)

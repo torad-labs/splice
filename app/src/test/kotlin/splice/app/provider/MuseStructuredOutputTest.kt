@@ -240,44 +240,4 @@ class MuseStructuredOutputTest {
             muse.provider.onHeadStop()
         }
     }
-
-    @Test
-    fun `the schema of the Oct 27 refusal reaches Muse as written`(@TempDir tmp: Path) = runTest {
-        // Its shape, with neutral names: seven required fields of strings, an array of strings and an integer, and no
-        // additionalProperties, which Muse's strict check demands on every object.
-        val schema = buildJsonObject {
-            put("type", "object")
-            putJsonObject("properties") {
-                listOf("title", "summary", "verdict", "owner", "next").forEach { name ->
-                    putJsonObject(name) { put("type", "string") }
-                }
-                putJsonObject("files") {
-                    put("type", "array")
-                    putJsonObject("items") { put("type", "string") }
-                }
-                putJsonObject("count") { put("type", "integer") }
-            }
-            put(
-                "required",
-                JsonArray(
-                    listOf("title", "summary", "verdict", "owner", "next", "files", "count").map(::JsonPrimitive),
-                ),
-            )
-        }
-        val muse = StructuredMuseHead(tmp, backgroundScope)
-        try {
-            val body = AnthropicParse.parseAnthropicBody(
-                structuredRequest(schema, SchemaSource.STRUCTURED_OUTPUT_TOOL).toString(),
-            )
-            val format = muse.provider.buildTurn(body, compact = false, sessionId = "structured").requestBody
-                .getValue("text").jsonObject.getValue("format").jsonObject
-            assertEquals(schema, format["schema"])
-            assertTrue(
-                format["strict"] != JsonPrimitive(true),
-                "Muse answered 400 to this schema under strict: $format",
-            )
-        } finally {
-            muse.provider.onHeadStop()
-        }
-    }
 }

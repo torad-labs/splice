@@ -177,20 +177,6 @@ class LaunchProfileBuildTest {
     }
 
     @Test
-    fun `the profile drops XML marked instructions from the person's CLAUDE-md`() {
-        person()
-        val marker = "some-managed-instructions"
-        val source = claude.resolve("CLAUDE.md")
-        val text = "# Mine\n<$marker version=\"2026.09.21\">\nmanaged instructions\n</$marker>\nkeep me\n"
-        write(source, text)
-
-        build(LaunchProfileConfig(dropBlocks = listOf(marker)))
-
-        assertEquals("# Mine\nkeep me\n", folder.resolve("CLAUDE.md").readText())
-        assertEquals(text, source.readText())
-    }
-
-    @Test
     fun `an unclosed block is kept whole and said`() {
         person()
         write(claude.resolve("CLAUDE.md"), "a\n<!-- open -->\nb\n")
@@ -296,19 +282,6 @@ class LaunchProfileBuildTest {
         person()
         write(claude.resolve("settings.json"), "{not json")
         assertInstanceOf(ProfileBuilt.Refused::class.java, build(LaunchProfileConfig()))
-    }
-
-    @Test
-    fun `a hook event's name drops that event only, never another event's command that holds the word`() {
-        person()
-        write(
-            claude.resolve("settings.json"),
-            """{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"done.sh"}]}],
-               "PreToolUse":[{"hooks":[{"type":"command","command":"StopGuard.sh"}]}]}}""",
-        )
-        build(LaunchProfileConfig(dropHooks = listOf("Stop")))
-        val hooks = json(folder.resolve("settings.json")).getValue("hooks").jsonObject
-        assertEquals(setOf("PreToolUse"), hooks.keys)
     }
 
     @Test

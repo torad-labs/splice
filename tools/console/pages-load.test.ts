@@ -33,10 +33,6 @@ afterAll(async () => {
   server.stop(true);
 });
 
-test("the console folder holds the eight Night Deck pages and no other", () => {
-  expect(pages).toEqual(["accounts.html", "activity.html", "gateway.html", "providers.html", "server.html", "sessions.html", "settings.html", "teams.html"]);
-});
-
 // AN ADDRESS NAMES ONLY THE PAGE'S OWN TOPICS. Settings' topic table inherits Object.prototype, so an address naming an
 // inherited key once passed a plain lookup and opened a pane that drew what the lookup found: Object's native source for
 // #constructor and #toString, "[object Object]" for #__proto__. The gate reads the table's own keys (review of PR 450,

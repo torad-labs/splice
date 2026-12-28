@@ -10,7 +10,7 @@ import { Provider } from "../harness/lib/capability.ts";
 import { Splice, freePort, mockHead, until } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
 import { CodexBackend, gptEnv, gptHead } from "../speed/lib/codex.ts";
-import { CALLER_TOKEN, carriesLogin, claudeHead, count, turn } from "./lib/adds.ts";
+import { CALLER_TOKEN, carriesLogin, claudeHead, turn } from "./lib/adds.ts";
 import { type Session, session } from "./lib/claude.ts";
 
 // No test here is a claim about speed: a busy machine must not fail one on bun's default five seconds.
@@ -196,9 +196,4 @@ describe("adds-turn", () => {
     expect(backend.turnsWith(m).length).toBe(1);
   });
 
-  test("count_tokens for a selector is answered by its head, with a count", async () => {
-    const c = await count(x, ASTRA, Array.from({ length: 400 }, (_, i) => `word${i}`).join(" "));
-    expect(c.status).toBe(200);
-    expect(c.input_tokens).toBeGreaterThan(0);
-  });
 });

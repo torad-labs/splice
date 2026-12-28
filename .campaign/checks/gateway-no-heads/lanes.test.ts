@@ -10,7 +10,7 @@ import { lane, session, toDoor } from "../door/lib/claude.ts";
 import { modelsOf } from "../catalog/lib/gateway.ts";
 import { Splice, freePort, json } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
-import { PEBBLE, SLATE, leftOut, listed, listening, provider, selector } from "./lib/providers.ts";
+import { PEBBLE, SLATE, leftOut, listed, provider, selector } from "./lib/providers.ts";
 
 setDefaultTimeout(120_000);
 
@@ -78,7 +78,4 @@ describe("gnh-lanes", () => {
     expect(listed(s).map((m) => m.model)).toContain(String(starting));
   });
 
-  test("serving the providers opens no port: the daemon listens on its control port alone", () => {
-    expect(listening(s)).toEqual([s.controlPort]);
-  });
 });

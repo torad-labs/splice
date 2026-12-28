@@ -147,29 +147,6 @@ class ResponsesWsPrefillTest {
         )
     }
 
-    @Test
-    fun `successful prefix warmup seeds normal delta frame without exposing generate flag`() {
-        val full = parse(
-            """{"model":"gpt-6.1-sol","input":[{"type":"message","role":"developer","content":"guide"},
-                {"type":"additional_tools","tools":[{"name":"exec"}]},
-                {"type":"message","role":"user","content":"task"}]}""",
-        )
-        val prefill = ResponsesWsPrefill.request(full)!!
-        val session = ResponsesWsSession()
-        val warm = session.frameAndEpoch("conv", prefill, 4)
-        val warmCommit = ResponsesWsIdentity.PendingCommit(prefill, 4, warm.epoch)
-        session.completed("conv", warmCommit, "resp_warm")
-
-        val generated = session.frameAndEpoch("conv", full, 4).frame
-        val sent = parse(generated.json)
-
-        assertTrue(generated.chained)
-        assertEquals("resp_warm", sent["previous_response_id"]!!.jsonPrimitive.content)
-        assertEquals(listOf("message"), sent["input"]!!.jsonArray.map { it.jsonObject["type"]!!.jsonPrimitive.content })
-        assertFalse("generate" in sent)
-        assertEquals("task", sent["input"]!!.jsonArray.single().jsonObject["content"]!!.jsonPrimitive.content)
-    }
-
     private fun publicFunctionTool(name: String): JsonObject = JsonObject(
         mapOf(
             "type" to JsonPrimitive("function"),

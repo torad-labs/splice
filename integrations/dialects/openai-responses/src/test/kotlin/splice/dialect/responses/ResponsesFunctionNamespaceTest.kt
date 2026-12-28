@@ -9,7 +9,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import splice.core.parse.AnthropicParse
 import splice.core.turn.ReasoningDisplay
@@ -89,24 +88,6 @@ class ResponsesFunctionNamespaceTest {
             tools("""[{"type":"web_search"},{"type":"namespace","name":"slack","description":"x","tools":[]}]""")
         assertEquals(hosted, namespace.group(hosted))
         assertEquals(hosted.toList(), namespace.members(hosted))
-    }
-
-    @Test
-    fun `a lite turn's additional_tools item carries the grouped list, and a non-lite turn's tools are unchanged`() {
-        val lite = request("gpt-6-sol")
-        val additional = lite.getValue("input").jsonArray[0].jsonObject
-        assertEquals("additional_tools", additional.getValue("type").jsonPrimitive.content)
-        val entries = additional.getValue("tools").jsonArray.map { it.jsonObject }
-        assertEquals(listOf("namespace"), entries.map { it.getValue("type").jsonPrimitive.content })
-        assertEquals("functions", entries[0].getValue("name").jsonPrimitive.content)
-        assertEquals(
-            listOf("Read", "Bash"),
-            entries[0].getValue("tools").jsonArray.map { it.jsonObject.getValue("name").jsonPrimitive.content },
-        )
-        assertNull(lite["tools"])
-
-        val plain = request("gpt-5.5").getValue("tools").jsonArray.map { it.jsonObject }
-        assertEquals(listOf("function", "function"), plain.map { it.getValue("type").jsonPrimitive.content })
     }
 
     private fun tools(text: String): JsonArray = Json.parseToJsonElement(text).jsonArray

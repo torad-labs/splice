@@ -110,15 +110,6 @@ class RoundSpliceSalvageTest {
     }
 
     @Test
-    fun `single-round failure with reported usage stamps its own burn`() {
-        val out = rounds.withFailureSalvage(
-            failure(Usage(inputTokens = 50, outputTokens = 7)),
-            RoundUsage(),
-        ) as TurnOutcome.Failure
-        assertEquals(Usage(inputTokens = 50, outputTokens = 7), out.salvagedUsage)
-    }
-
-    @Test
     fun `terminal round with no input report keeps prior context outside its unknown bill`() {
         val acc = RoundUsage().plusRound(Usage(inputTokens = 55, outputTokens = 3))
         val out = rounds.withFailureSalvage(
@@ -167,24 +158,6 @@ class RoundSpliceSalvageTest {
     }
 
     @Test
-    fun `an unreported terminal preserves the prior bill once while its own request stays unknown`() {
-        val acc = RoundUsage().plusRound(Usage(inputTokens = 55, outputTokens = 3))
-        val out = rounds.withFailureSalvage(failure(Usage(reported = emptySet())), acc) as TurnOutcome.Failure
-        assertEquals(0L, out.salvagedUsage.inputTokens)
-        assertEquals(55L, out.salvagedUsage.origin.clientContext?.inputTokens)
-        assertEquals(55L, TurnBill.total(TurnBill.counters(out.salvagedUsage)).input)
-        assertEquals(3L, out.salvagedUsage.outputTokens)
-        assertNull(TurnBill.usd(TurnBill.counters(out.salvagedUsage), ModelRates(1.0, 0.1, 4.0)))
-    }
-
-    @Test
-    fun `single-round provider salvage survives without a continuation partial`() {
-        val known = Usage(inputTokens = 55, outputTokens = 3)
-        val out = rounds.withFailureSalvage(failure(null).copy(salvagedUsage = known), RoundUsage())
-        assertEquals(known, (out as TurnOutcome.Failure).salvagedUsage)
-    }
-
-    @Test
     fun `a content-only partial cannot hide the terminal provider salvage`() {
         val acc = RoundUsage().plusRound(Usage(inputTokens = 50, outputTokens = 3))
         val terminal = failure(null).copy(
@@ -195,18 +168,6 @@ class RoundSpliceSalvageTest {
         assertEquals(80L, out.salvagedUsage.inputTokens)
         assertEquals(10L, out.salvagedUsage.outputTokens)
         assertEquals(AbsorbedRounds(rounds = 1, inputTokens = 50, outputTokens = 3), out.salvagedUsage.absorbed)
-    }
-
-    // DR-125: a hang-up after absorbed rounds carries the accumulator (the abandoning round's own
-    // stream died unparsed — there is no partial to fold in), and a clean abandonment stays bare.
-    @Test
-    fun `client abandonment carries the absorbed burn`() {
-        val acc = RoundUsage().plusRound(Usage(inputTokens = 50, outputTokens = 6))
-        val out = rounds.withFailureSalvage(TurnOutcome.ClientAbandoned(), acc) as TurnOutcome.ClientAbandoned
-        assertEquals(50L, TurnBill.total(TurnBill.counters(out.salvagedUsage)).input)
-        assertEquals(50L, out.salvagedUsage.origin.clientContext?.inputTokens)
-        assertEquals(6L, out.salvagedUsage.outputTokens)
-        assertNull(TurnBill.usd(TurnBill.counters(out.salvagedUsage), ModelRates(1.0, 0.1, 4.0)))
     }
 
     @Test

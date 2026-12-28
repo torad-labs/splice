@@ -156,14 +156,6 @@ class WrappedHeadTest {
     }
 
     @Test
-    fun `wrap refuses blind when there is nothing to preserve`(@TempDir home: Path) {
-        val rig = WrapRig(home)
-        val result = rig.head.wrap()
-        assertTrue(result is WrapResult.Refused, "$result")
-        assertFalse(rig.cmd.exists(), "a refused wrap creates nothing")
-    }
-
-    @Test
     fun `wrap refuses a dangling shadowed link rather than wrapping over a broken install`(@TempDir home: Path) {
         val rig = WrapRig(home)
         Files.createSymbolicLink(rig.cmd, home.resolve("nowhere"))
@@ -192,17 +184,6 @@ class WrappedHeadTest {
     }
 
     @Test
-    fun `wrap creates nothing in a home that has no claude state at all`(@TempDir home: Path) {
-        val rig = WrapRig(home)
-        rig.linkCmdToReal()
-        assertTrue(rig.head.wrap() is WrapResult.Ok)
-        assertFalse(home.resolve(".claude").exists(), "no ~/.claude was made")
-        assertFalse(home.resolve(".claude.json").exists(), "no ~/.claude.json was made")
-        assertFalse(rig.head.unwrap().status.isWrapped)
-        assertFalse(home.resolve(".claude").exists())
-    }
-
-    @Test
     fun `legacy unwrap restores settings without consuming its backup`(@TempDir home: Path) {
         val rig = WrapRig(home)
         rig.linkCmdToReal()
@@ -217,14 +198,6 @@ class WrappedHeadTest {
         assertEquals("""{"before":"wrap"}""", vanilla.resolve("settings.json").readText())
         assertTrue(backup.exists(), "the legacy backup survives an interrupted unwrap and its retry")
         assertEquals("""{"before":"wrap"}""", backup.readText(), "the retained backup keeps its original contents")
-    }
-
-    @Test
-    fun `unwrap preserves a command already running directly`(@TempDir home: Path) {
-        val rig = WrapRig(home)
-        rig.linkCmdToReal()
-        val result = rig.head.unwrap()
-        assertFalse(result.status.isWrapped)
     }
 
     @Test

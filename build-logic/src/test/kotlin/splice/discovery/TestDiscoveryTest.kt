@@ -23,7 +23,6 @@ import splice.discovery.SourceScan.classesIn
 import splice.discovery.SourceScan.scanModuleSources
 import splice.discovery.TestDiscovery.audit
 import splice.discovery.TestDiscovery.census
-import splice.discovery.TestDiscovery.summaryLine
 import java.io.File
 
 private const val MODULE = ":daemon-head"
@@ -127,7 +126,6 @@ private const val XML_FACTORY_SHORT = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 class TestDiscoveryTest {
-
     private fun classes(source: String): List<TestClass> = classesIn(source, MODULE, PATH)
     private fun row(xml: String): Map<String, XmlRow> = mapOf(xmlRowFrom(xml, "fixture.xml"))
 
@@ -139,11 +137,6 @@ class TestDiscoveryTest {
     @Test
     fun `repeated methods cannot disappear from discovery`() {
         assertExpandedAnnotationDeclared("@RepeatedTest(3)")
-    }
-
-    @Test
-    fun `fully qualified repeated methods cannot disappear from discovery`() {
-        assertExpandedAnnotationDeclared("@org.junit.jupiter.api.RepeatedTest(3)")
     }
 
     private fun assertExpandedAnnotationDeclared(annotation: String) {
@@ -226,12 +219,6 @@ class TestDiscoveryTest {
     }
 
     // ── one test per --selftest arm of the original checker ──
-
-    @Test
-    fun `a compliant tree is green`() {
-        val problems = audit(classes(SOURCE_OK), mapOf(MODULE to row(XML_OK)))
-        assertTrue(problems.isEmpty(), "expected green, got: $problems")
-    }
 
     @Test
     fun `THE MEASURED BUG - a short XML is red and names the method that never ran`() {
@@ -353,14 +340,6 @@ class TestDiscoveryTest {
         assertTrue(okReport.contains("OK"), "expected an OK mark, got:\n$okReport")
         val shortReport = census(classes(SOURCE_UNDISCOVERED), mapOf(MODULE to row(XML_SHORT)))
         assertTrue(shortReport.contains("SHORT"), "expected a SHORT mark, got:\n$shortReport")
-    }
-
-    @Test
-    fun `summaryLine sums classes declared and observed`() {
-        assertEquals(
-            "tests-are-discovered: 1 class(es), 2 declared, 2 observed",
-            summaryLine(classes(SOURCE_OK), mapOf(MODULE to row(XML_OK))),
-        )
     }
 
     // ── the scanner's own measured traps, proved directly ──

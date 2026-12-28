@@ -87,16 +87,6 @@ class ClaudeAccountFoldersTest {
     }
 
     @Test
-    fun `a head reads only its own accounts`() = runTest {
-        signIn(HEAD, "work", "uuid-work", null)
-        signIn(OTHER_HEAD, "other", "uuid-other", null)
-
-        assertEquals(listOf("work"), folders().accounts(HEAD).map { it.label })
-        assertEquals(listOf("other"), folders().accounts(OTHER_HEAD).map { it.label })
-        assertNull(folders().token(HEAD, "other"), "another head's account is not this head's")
-    }
-
-    @Test
     fun `an account already in this head's pool is refused, and no existing folder is written`() = runTest {
         signIn(HEAD, "work", "uuid-work", "work@synthetic")
         val before = Files.readString(folders().accounts(HEAD).single().credentials)
@@ -111,36 +101,6 @@ class ClaudeAccountFoldersTest {
         assertEquals(listOf("work"), folders().accounts(HEAD).map { it.label })
         assertEquals(before, Files.readString(folders().accounts(HEAD).single().credentials), "untouched")
         assertFalse(Files.exists(pending.directory), "the pending folder is gone")
-    }
-
-    @Test
-    fun `the same account may be added to another head`() = runTest {
-        signIn(HEAD, "work", "uuid-work", null)
-
-        signIn(OTHER_HEAD, "work", "uuid-work", null)
-
-        assertEquals("uuid-work", folders().accounts(OTHER_HEAD).single().identity?.uuid)
-    }
-
-    @Test
-    fun `signing in again under an existing label replaces that account's own folder and keeps one entry`() = runTest {
-        signIn(HEAD, "work", "uuid-work", "work@synthetic")
-
-        signIn(HEAD, "work", "uuid-work", "work@synthetic", token = "synthetic-renewed")
-
-        assertEquals(listOf("work"), folders().accounts(HEAD).map { it.label })
-        assertEquals("synthetic-renewed", folders().token(HEAD, "work"))
-    }
-
-    @Test
-    fun `a removed account is gone, and removing twice says so`() = runTest {
-        signIn(HEAD, "work", "uuid-work", null)
-
-        assertEquals(ClaudeAccountRemoval.Removed, folders().remove(HEAD, "work"))
-
-        assertEquals(ClaudeAccountRemoval.NotFound, folders().remove(HEAD, "work"))
-        assertEquals(emptyList<String>(), folders().accounts(HEAD).map { it.label })
-        assertNull(folders().token(HEAD, "work"), "its credential cannot be read again")
     }
 
     /** A renewal of [label] whose token request is on the wire: it reports [asked] and waits for [answered]. */

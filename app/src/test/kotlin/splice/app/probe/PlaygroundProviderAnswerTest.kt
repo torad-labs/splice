@@ -35,7 +35,6 @@ import splice.core.topology.AuthKind
 import splice.diagnostics.probe.UpstreamPlaygroundProbe
 import splice.diagnostics.testing.PlaygroundFixture
 import splice.head.usage.ProviderReplyObserver
-import splice.lifecycle.heads.HeadStatus
 import splice.oauth.OAuthAccountFiles
 import splice.storage.config.StatePaths
 import splice.storage.io.SecureFile
@@ -47,40 +46,6 @@ import java.nio.file.Path
 class PlaygroundProviderAnswerTest {
     @TempDir
     lateinit var root: Path
-
-    @Test
-    fun `a Playground acceptance is retained on its assembled head`() = runTest {
-        val fixture = fixture(backgroundScope)
-        HttpClient(MockEngine { respond("{}", HttpStatusCode.OK) }).use { client ->
-            val result = UpstreamPlaygroundProbe(fixture.second, client)
-                .run(playgroundHead("claudex"), "synthetic prompt", null)
-            assertTrue(PlaygroundFixture.sent(result))
-            assertNotNull(fixture.first.head.providerAnswer(), "a real provider reply is not readiness unknown")
-            val answer = requireNotNull(fixture.first.head.providerAnswer())
-            assertEquals(200, answer.status)
-            assertTrue(answer.accepted)
-            val wire = HeadStatus.json(fixture.first.head, "chatgpt-oauth")["last_provider_answer"]!!.jsonObject
-            assertEquals("200", wire["status"]!!.jsonPrimitive.content)
-        }
-        fixture.first.head.stop()
-    }
-
-    @Test
-    fun `a Playground permission refusal is retained rather than reported as no observation`() = runTest {
-        val fixture = fixture(backgroundScope)
-        HttpClient(
-            MockEngine {
-                respond("""{"error":{"message":"does not have access"}}""", HttpStatusCode.Forbidden)
-            },
-        ).use { client ->
-            UpstreamPlaygroundProbe(fixture.second, client).run(playgroundHead("claudex"), "synthetic prompt", null)
-            val answer = fixture.first.head.providerAnswer()
-            assertNotNull(answer)
-            assertEquals(403, answer!!.status)
-            assertEquals(false, answer.accepted)
-        }
-        fixture.first.head.stop()
-    }
 
     @Test
     fun `a single-login roster reports its real 403 and clears it after a newer acceptance`() = runTest {

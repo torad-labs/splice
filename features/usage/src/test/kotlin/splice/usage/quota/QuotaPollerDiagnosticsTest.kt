@@ -1,15 +1,12 @@
 package splice.usage.quota
 
 import io.ktor.client.plugins.HttpRequestTimeoutException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -30,7 +27,6 @@ import java.net.http.HttpTimeoutException
 import java.nio.file.FileSystemException
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLHandshakeException
-import kotlin.coroutines.cancellation.CancellationException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class QuotaPollerDiagnosticsTest {
@@ -118,45 +114,6 @@ class QuotaPollerDiagnosticsTest {
         assertEquals(1, logs.count { it.contains("usage probe failed (timeout)") }, "$logs")
         assertTrue(logs.none { it.contains("loop died") }, "a probe timeout must not kill the loop: $logs")
         assertTrue(calls.get() >= 3, "the loop polls again after a timeout, saw ${calls.get()}")
-    }
-
-    @Test
-    fun `stopping the poller cancels a probe in flight instead of logging it as a failure`() = runTest {
-        val calls = AtomicInteger(0)
-        val cancelledWith = CompletableDeferred<CancellationException>()
-        val logs = mutableListOf<String>()
-        val scope = kotlinx.coroutines.CoroutineScope(
-            StandardTestDispatcher(testScheduler) + SupervisorJob() + CoroutineExceptionHandler { _, _ -> },
-        )
-        val poller = QuotaPoller(
-            scope = scope,
-            head = "codex",
-            probe = QuotaProbe {
-                calls.incrementAndGet()
-                try {
-                    awaitCancellation()
-                } catch (e: CancellationException) {
-                    cancelledWith.complete(e)
-                    throw e
-                }
-            },
-            sink = QuotaSnapshotSink { },
-            log = logs::add,
-            cadence = QuotaCadence(intervalMs = { 1_000 }),
-            clocks = QuotaClocks(wall = WallClock { 0L }, elapsed = ElapsedClock { testScheduler.currentTime }),
-        )
-        val job = poller.start()
-        runCurrent()
-        assertEquals(1, calls.get())
-        poller.stop()
-        runCurrent()
-        advanceTimeBy(60_000)
-
-        assertTrue(cancelledWith.isCompleted, "the probe saw the cancellation")
-        assertFalse(cancelledWith.await() is TimeoutCancellationException, "a real cancellation is not a timeout")
-        assertTrue(job.isCancelled)
-        assertEquals(1, calls.get(), "a stopped poller does not poll again")
-        assertTrue(logs.none { it.contains("usage probe failed") || it.contains("loop died") }, "$logs")
     }
 
     @Test

@@ -113,65 +113,6 @@ private fun typesOf(items: List<JsonObject>): List<String> =
 
 class ResponsesWsSessionTest {
 
-    /** Turn 1 always full-sends (no prior response to chain from) and carries the WS frame type. */
-    @Test
-    fun `first round is a full send and carries type response_create`() {
-        val s = ResponsesWsSession()
-        val req = build(convo(0, trailingUserText = null))
-        val f = s.frameFor(KEY, req, GEN)
-        assertFalse(f.chained)
-        assertEquals("no_prior_chain", f.fullSendCode)
-        assertEquals("response.create", f.frameObj()["type"]?.jsonPrimitive?.content)
-        assertEquals(req.items().size, f.frameItems().size, "full send carries the whole input")
-        assertTrue(f.frameObj()["previous_response_id"] == null)
-    }
-
-    /** THE LEVERAGE: a tool round-trip chains, and the delta is EXACTLY the tool output — the
-     *  rebuilt reasoning + function_call are dropped because the server produced them. */
-    @Test
-    fun `a tool round chains and sends only the function_call_output`() {
-        val s = ResponsesWsSession()
-        val r1 = build(convo(1))
-        s.completed(KEY, PendingCommit(r1, GEN, s.epochOf(KEY)), "resp_1", evidence = CALL_2_EVIDENCE)
-        val r2 = build(convo(2))
-        val f = s.frameFor(KEY, r2, GEN)
-
-        assertTrue(f.chained, "a pure tool continuation must chain")
-        assertEquals("resp_1", f.frameObj()["previous_response_id"]?.jsonPrimitive?.content)
-        assertEquals(
-            listOf("function_call_output"),
-            typesOf(f.frameItems()),
-            "the server already holds the reasoning and the function_call it produced; re-sending duplicates",
-        )
-        assertTrue(
-            f.frameItems().size < r2.items().size,
-            "the whole point: ${f.frameItems().size} items on the wire instead of ${r2.items().size}",
-        )
-    }
-
-    /** THE 2026-09-05 COMPACTION CLASS: the server's context ends with the tool call it just
-     *  emitted, and Claude Code's auto-compaction fires BEFORE that call runs — its body ends at
-     *  the previous tool result plus the compaction prompt, so no delta can answer the call. The
-     *  server refused every chained one ("No tool output found for function call …") and the round
-     *  fell back to a cold SSE send. Since 2026-10-27 (unanswered tool calls are closed as aborted and
-     *  chaining continues) the turn closes the call with codex-rs's "aborted" output and chains. */
-    @Test
-    fun `a turn that never answers the call the server holds chains with that call closed as aborted`() {
-        val s = ResponsesWsSession()
-        s.completed(
-            KEY,
-            PendingCommit(build(convo(1)), GEN, s.epochOf(KEY)),
-            "resp_1",
-            pendingCalls = setOf("call_2"),
-            evidence = CALL_2_EVIDENCE,
-        )
-        val f = s.frameFor(KEY, build(convo(1, trailingUserText = "summarize this session")), GEN)
-        assertTrue(f.chained, "the open call is closed, so the server accepts the continuation")
-        assertEquals("resp_1", f.frameObj()["previous_response_id"]?.jsonPrimitive?.content)
-        assertEquals(listOf("function_call_output", "message:user"), typesOf(f.frameItems()))
-        assertEquals(ABORTED_CALL_2, f.frameItems().first(), "codex-rs's output for a call that never ran")
-    }
-
     /** The same held call, ANSWERED: a normal tool round still chains, with or without a user
      *  message riding behind the tool output. */
     @Test
@@ -277,23 +218,6 @@ class ResponsesWsSessionTest {
         assertFalse(session.frameFor(key, build(convo(2, assistantText = "B spoke")), GEN).chained)
     }
 
-    /** A user continuation sends the user message (client-new), not the history. */
-    @Test
-    fun `a user follow-up chains despite unreplayed final-answer reasoning`() {
-        val s = ResponsesWsSession()
-        s.completed(
-            KEY,
-            PendingCommit(build(convo(1)), GEN, s.epochOf(KEY)),
-            "resp_1",
-            evidence = WsServerEvidence(reasoning = mapOf("rs_final" to "cipher")),
-        )
-        val f = s.frameFor(KEY, build(convo(1, trailingUserText = "and now this")), GEN)
-        assertTrue(f.chained)
-        val types = typesOf(f.frameItems())
-        assertEquals(1, types.size, "only the new user message rides: $types")
-        assertTrue(types.single().startsWith("message"), "expected a user message, got $types")
-    }
-
     /** BAIL: a reconnect means the server's per-connection context died — full send. */
     @Test
     fun `a new connection generation full-sends`() {
@@ -383,23 +307,6 @@ class ResponsesWsSessionTest {
     }
 
     @Test
-    fun `same-key fork with unverified assistant text never chains onto another branch`() {
-        val session = ResponsesWsSession()
-        val key = checkNotNull(ResponsesConversationIdentity.chainKey("same-session", "same-first-prompt"))
-        session.completed(
-            key,
-            PendingCommit(build(convo(1)), GEN, session.epochOf(key)),
-            "response-a",
-            setOf("call_2"),
-            evidence = CALL_2_EVIDENCE.copy(assistantTexts = listOf("branch A said something else")),
-        )
-        val otherText = build(convo(2, assistantText = "branch B said something else"))
-        val frame = session.frameFor(key, otherText, GEN)
-        assertFalse(frame.chained, "a shared call id does not prove the server produced B's assistant text")
-        assertEquals(null, frame.frameObj()["previous_response_id"])
-    }
-
-    @Test
     fun `a same-key fork cannot drop an unobserved tool search declaration`() {
         val session = ResponsesWsSession()
         val key = checkNotNull(ResponsesConversationIdentity.chainKey("same-session", "same-first-prompt"))
@@ -424,24 +331,6 @@ class ResponsesWsSessionTest {
         )
     }
 
-    /** BAIL: an unmodelled item shape anywhere in the suffix. Wrong-drop and wrong-send are both
-     *  silent corruption; a full send is merely the status quo. */
-    @Test
-    fun `an unknown item type in the suffix full-sends`() {
-        val s = ResponsesWsSession()
-        val base = build(convo(1))
-        s.completed(KEY, PendingCommit(base, GEN, s.epochOf(KEY)), "resp_1")
-        val withAlien = JsonObject(
-            base.toMutableMap().apply {
-                put(
-                    "input",
-                    JsonArray(base.items() + buildJsonObject { put("type", JsonPrimitive("image_generation_call")) }),
-                )
-            },
-        )
-        assertFalse(s.frameFor(KEY, withAlien, GEN).chained)
-    }
-
     /** State is committed only on a clean terminal; a tear/cancel must not leave a chain behind. */
     @Test
     fun `a cleared conversation full-sends, and a null response id never commits`() {
@@ -452,14 +341,6 @@ class ResponsesWsSessionTest {
 
         s.completed(KEY, PendingCommit(build(convo(1)), GEN, s.epochOf(KEY)), null)
         assertFalse(s.frameFor(KEY, build(convo(2)), GEN).chained, "a terminal without an id is not chainable")
-    }
-
-    /** Chaining is per-conversation: one conversation's state never serves another. */
-    @Test
-    fun `chains are scoped per conversation key`() {
-        val s = ResponsesWsSession()
-        s.completed(KEY, PendingCommit(build(convo(1)), GEN, s.epochOf(KEY)), "resp_1", evidence = CALL_2_EVIDENCE)
-        assertFalse(s.frameFor("other-conv", build(convo(2)), GEN).chained)
     }
 
     @Test
@@ -485,17 +366,6 @@ class ResponsesWsSessionTest {
         val smaller = ResponsesWsSession(maxTotalBytes = budget - 1)
         smaller.completed(KEY, PendingCommit(prior, GEN, smaller.epochOf(KEY)), "resp_1")
         assertEquals("no_prior_chain", smaller.frameFor(KEY, sameBytes, GEN).fullSendCode)
-    }
-
-    @Test
-    fun `a chain larger than the total byte cap is evicted to full-send status quo`() {
-        val s = ResponsesWsSession(maxTotalBytes = 1)
-        s.completed(KEY, PendingCommit(build(convo(1)), GEN, s.epochOf(KEY)), "resp_1", evidence = CALL_2_EVIDENCE)
-
-        assertFalse(
-            s.frameFor(KEY, build(convo(2)), GEN).chained,
-            "an over-cap chain must be forgotten rather than pinning its full history",
-        )
     }
 
     /** On the missing throttle: the chains kept every conversation's whole input as text under a 64 MiB

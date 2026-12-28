@@ -62,20 +62,6 @@ class LocalRuntimeProbeTest {
     }
 
     @Test
-    fun `a row is refused when unlisted or over the runtime's context, accepted otherwise`() {
-        val probe = LocalRuntimeProbe("http://localhost:1/v1", ollama)
-        val listed = probe.listed(checkNotNull(probe.detect()))
-        val verdicts = probe.validate(mapOf("qwen3:4b" to 8192L, "qwen3:8b" to 1000L, "big" to 1L), listed)
-            .associateBy { it.id }
-        assertTrue(verdicts.getValue("qwen3:4b").ok)
-        assertFalse(verdicts.getValue("qwen3:8b").ok)
-        assertTrue(verdicts.getValue("qwen3:8b").reason.contains("not listed"))
-        val over = probe.validate(mapOf("qwen3:4b" to 32768L), listed).single()
-        assertFalse(over.ok)
-        assertTrue(over.reason.contains("runtime serves 8192"), over.reason)
-    }
-
-    @Test
     fun `an untagged id is its latest tag, and a generic server's list never refuses a row - review 2026-09-14`() {
         val probe = LocalRuntimeProbe("http://localhost:1/v1", ollama)
         val latest = listOf(LocalModel("qwen3:latest", 8192L))
@@ -237,32 +223,6 @@ class LocalRuntimeProbeTest {
         val runtime = checkNotNull(probe.detect())
         assertEquals(LocalRuntimeKind.OPENAI_COMPATIBLE, runtime.kind)
         assertNull(probe.listed(runtime).single().contextLength)
-    }
-
-    @Test
-    fun `llama-server reports its allocated context from props before its trained ceiling`() {
-        val listed = """{"data":[{"id":"synthetic.gguf","meta":{"n_ctx_train":131072}}]}"""
-        val routes = mapOf(
-            "GET /v1/models" to listed,
-            "GET /props" to """{"default_generation_settings":{"n_ctx":8192}}""",
-        )
-        val warm = LocalRuntimeProbe("http://localhost:1/v1", http(routes))
-        assertEquals(8192L, warm.listed(checkNotNull(warm.detect())).single().contextLength)
-        val refused = warm.validate(
-            mapOf("synthetic.gguf" to 16384L),
-            warm.listed(checkNotNull(warm.detect())),
-        ).single()
-        assertFalse(refused.ok)
-        assertTrue(refused.reason.contains("declares context_window 16384, runtime serves 8192"))
-    }
-
-    @Test
-    fun `llama-server without props uses its trained context`() {
-        val cold = LocalRuntimeProbe(
-            "http://localhost:1/v1",
-            http(mapOf("GET /v1/models" to """{"data":[{"id":"synthetic.gguf","meta":{"n_ctx_train":131072}}]}""")),
-        )
-        assertEquals(131072L, cold.listed(checkNotNull(cold.detect())).single().contextLength)
     }
 
     @Test

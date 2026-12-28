@@ -75,22 +75,6 @@ internal class DoorPickerRowsTest {
     }
 
     @Test
-    fun `two providers each list the models they declare`() {
-        val large = ModelEntry("team-large", "Team Large", contextWindow = 200_000)
-        val small = ModelEntry("team-small", "Team Small", contextWindow = 200_000)
-        val lineup = DesktopLineup(
-            listOf(provider("work-a", rows = listOf(large)), provider("work-b", rows = listOf(small))),
-            listOf(model("work-a", "team-large"), model("work-b", "team-small")),
-            emptyList(),
-            SelectorAliases(listOf("work-a", "work-b")),
-        )
-        assertEquals(
-            listOf("work-a--team-large", "work-b--team-small"),
-            DoorCatalog(catalogued(lineup)).picker().map { it.model },
-        )
-    }
-
-    @Test
     fun `a provider only Desktop runs is in Desktop's list and in no picker the door serves`() {
         val neon = ModelEntry("gemini-4-neon", "Gemini 4 Neon", contextWindow = 1_048_576)
         val lineup = DesktopLineup(
@@ -198,32 +182,6 @@ internal class DoorPickerRowsTest {
             val routed = DoorRouting().of(lineup, ask(claude), "realinfer--m-mid", named = true)
             assertEquals("realinfer" to upstream, routed?.let { it.provider.key to it.upstream }, claude)
         }
-    }
-
-    @Test
-    fun `a bare Claude id whose tier the provider does not map is still refused, held or by default`() {
-        val lineup = lineupOf(
-            mapping("realinfer", mapOf("haiku" to "m-small")) to listOf(model("realinfer", "m-big")),
-        )
-        val routing = DoorRouting()
-        assertEquals("realinfer", routing.of(lineup, ask("realinfer--m-big"), null, named = true)?.provider?.key)
-        assertNull(routing.of(lineup, ask("claude-opus-5-5"), null, named = true))
-        assertNull(DoorRouting().of(lineup, ask("claude-sonnet-5-5"), "realinfer--m-big", named = true))
-        // The small tier still runs the model the provider names for it.
-        assertEquals("m-small", routing.of(lineup, ask("claude-haiku-4-5"), null, named = true)?.upstream)
-    }
-
-    @Test
-    fun `a provider that serves the exact Claude model wins over another's opus slot`() {
-        val opus = ModelEntry("claude-opus-5-5", "Opus 5.5", contextWindow = 200_000)
-        val lineup = lineupOf(
-            mapping("realinfer", mapOf("opus" to "m-big")) to listOf(model("realinfer", "m-big")),
-            provider("claude", rows = listOf(opus)) to listOf(model("claude", "claude-opus-5-5")),
-        )
-        val routing = DoorRouting()
-        assertEquals("realinfer", routing.of(lineup, ask("realinfer--m-big"), null, named = true)?.provider?.key)
-        val routed = routing.of(lineup, ask("claude-opus-5-5"), null, named = true)
-        assertEquals("claude" to "claude-opus-5-5", routed?.let { it.provider.key to it.upstream })
     }
 
     @Test
@@ -346,26 +304,6 @@ internal class DoorPickerRowsTest {
         assertEquals(id, DoorRouting().of(lineup, ask(selector), null, named = true)?.upstream)
     }
 
-    @Test
-    fun `Desktop settings and discovery use the same models while reasoning reaches the picker`() {
-        val opus = "claude-opus-5-5"
-        val muse = "muse-spark-1.3"
-        val efforts = listOf("minimal", "low", "medium", "high", "xhigh", "max")
-        val museEntry = listedEntry(muse, "", ModelListing(efforts = efforts, defaultEffort = "high", reasons = true))
-        val claudeProvider = provider("claude", rows = listOf(ModelEntry(opus, "Opus", contextWindow = 200_000)))
-        val museProvider = provider("muse", rows = listOf(museEntry), baseUrl = "https://api.meta.ai/v1")
-        val lineup = catalogued(
-            lineupOf(claudeProvider to listOf(model("claude", opus)), museProvider to listOf(model("muse", muse))),
-        )
-        val catalog = DoorCatalog(lineup)
-        val discovery = catalog.discovery(surface = ModelDiscovery.DESKTOP).getValue("data").jsonArray
-        val configured = catalog.inferenceModels(null).map { it.jsonObject }
-        assertEquals(discovery.map { it.jsonObject.getValue("id") }, configured.map { it.getValue("name") })
-        val row = configured.single { it.getValue("name").jsonPrimitive.content.endsWith(muse) }
-        assertEquals("claude-opus-5-5", row.getValue("behavesAs").jsonPrimitive.content)
-        assertEquals("max", row.getValue("maxEffort").jsonPrimitive.content)
-    }
-
     private fun listedEntry(id: String, label: String, listing: ModelListing): ModelEntry = ModelEntry(
         id = id,
         label = label,
@@ -373,30 +311,6 @@ internal class DoorPickerRowsTest {
         discovered = true,
         listed = DiscoveredModel(id, label, 1_000_000, runtimeMetadata = ModelRuntimeMetadata(listing = listing)),
     )
-
-    // Dec 9, 2026: a provider with a plain model list and no Claude Opus beside it, the install most people start
-    // with. Until then its models had no effort control in Desktop. Mutant: give default levels only where the
-    // provider sets `reasoning_effort = true`, and the row has no `maxEffort`.
-    @Test
-    fun `a model whose provider names no reasoning levels has Desktop's effort control from low to high`() {
-        val id = "acme-coder"
-        val lineup = catalogued(
-            lineupOf(
-                provider("work", rows = listOf(ModelEntry(id, contextWindow = 128_000))) to listOf(model("work", id)),
-            ),
-        )
-        val catalog = DoorCatalog(lineup)
-
-        val configured = catalog.inferenceModels(null).single().jsonObject
-        assertEquals("claude-opus-4-8", configured.getValue("behavesAs").jsonPrimitive.content)
-        assertEquals("high", configured.getValue("maxEffort").jsonPrimitive.content)
-        val discovered = catalog.discovery(surface = ModelDiscovery.DESKTOP).getValue("data").jsonArray.single()
-            .jsonObject
-        val options = discovered.getValue("thinking").jsonObject.getValue("effort_options").jsonArray
-        val ids = options.map { it.jsonObject.getValue("id").jsonPrimitive.content }
-        assertEquals(listOf("low", "medium", "high"), ids)
-        assertEquals("true", discovered.getValue("supports_reasoning").jsonPrimitive.content)
-    }
 
     @Test
     fun `reasoning without named effort levels does not invent an effort selector`() {

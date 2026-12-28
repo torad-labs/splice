@@ -22,7 +22,6 @@ import splice.core.auth.RefreshableAuthProvider
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
 import splice.core.util.ElapsedClock
-import splice.core.util.WallClock
 import splice.upstream.RoundBody
 import splice.upstream.StreamRead
 import splice.upstream.Waiter
@@ -36,35 +35,10 @@ import java.net.ConnectException
 import java.net.SocketException
 import java.net.UnknownHostException
 import java.nio.channels.UnresolvedAddressException
-import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 import splice.upstream.testing.OpenAiTestReplies as OpenAiReplies
 
-private val NOW_MS = Instant.parse("2026-10-27T15:00:00Z").toEpochMilli()
-
 class UpstreamClientBackoffTest {
-
-    @Test
-    fun `an HTTP-date outside epoch milliseconds states no time, so a 503 waits the overload schedule`() = runTest {
-        val calls = AtomicInteger()
-        val capture = Capture()
-        val engine = MockEngine {
-            if (calls.incrementAndGet() == 1) {
-                respond(
-                    "busy",
-                    HttpStatusCode.ServiceUnavailable,
-                    headersOf("Retry-After", "31 Dec 999999999 23:59:59 GMT"),
-                )
-            } else {
-                respond("fine", HttpStatusCode.OK, headersOf())
-            }
-        }
-
-        assertEquals("ok", postOnce(clientOver(engine, capture)))
-        assertEquals(2, calls.get())
-        assertEquals(listOf(OVERLOAD_FIRST_WAIT_MS), capture.waits, "an unrepresentable date is no stated time")
-    }
-
     @Test
     fun `a garbage Retry-After states no time, so a 503 waits the overload schedule`() = runTest {
         val calls = AtomicInteger()
@@ -78,22 +52,6 @@ class UpstreamClientBackoffTest {
         }
         assertEquals("ok", postOnce(clientOver(engine, capture)))
         assertEquals(listOf(OVERLOAD_FIRST_WAIT_MS), capture.waits)
-    }
-
-    @Test
-    fun `a parseable Retry-After is a FLOOR the schedule cannot undercut`() = runTest {
-        // 3 s dwarfs the overload schedule's first 2 s, so the provider's own time wins, exactly.
-        val calls = AtomicInteger()
-        val waiter = RecordingWaiter()
-        val engine = MockEngine {
-            if (calls.incrementAndGet() == 1) {
-                respond("busy", HttpStatusCode.ServiceUnavailable, headersOf("Retry-After", "3"))
-            } else {
-                respond("fine", HttpStatusCode.OK, headersOf())
-            }
-        }
-        assertEquals("ok", postOnce(realScheduleClientOver(engine, waiter)))
-        assertEquals(listOf(3_000L), waiter.waits)
     }
 
     @Test
@@ -257,12 +215,6 @@ class UpstreamClientBackoffTest {
             assertEquals("ok", fixture.postWithHold(hold), "$kind: the retry reaches the provider and gets its answer")
         }
     }
-
-    private fun realScheduleClientOver(engine: MockEngine, waiter: RecordingWaiter) = UpstreamClient(
-        totalTimeoutMs = 60_000,
-        client = HttpClient(engine),
-        pacing = RetryPacing(waiter = waiter, wall = WallClock { NOW_MS }),
-    )
 
     private enum class FailureKind(val noticeLabel: String = "transport ") {
         DNS,

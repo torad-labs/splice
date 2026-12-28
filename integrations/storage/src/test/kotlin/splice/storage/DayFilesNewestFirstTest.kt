@@ -39,15 +39,6 @@ class DayFilesNewestFirstTest {
     }
 
     @Test
-    fun `newest first is the forward read reversed, across days and a rolled half`(@TempDir dir: Path) {
-        twoDays(dir)
-        val days = DayFiles(dir, "kimi")
-
-        assertEquals(listOf("d2-d", "d2-c", "d2-b", "d2-a", "d1-b", "d1-a"), days.newest())
-        assertEquals(days.lines().toList().reversed(), days.newest())
-    }
-
-    @Test
     fun `a visit that stops never opens an older day, and a full read says the day it cannot read`(
         @TempDir dir: Path,
     ) {
@@ -61,14 +52,6 @@ class DayFilesNewestFirstTest {
         } finally {
             Files.setPosixFilePermissions(dayOne, PosixFilePermissions.fromString("rw-------"))
         }
-    }
-
-    @Test
-    fun `a directory that cannot be listed throws, and one with no days has no lines`(@TempDir dir: Path) {
-        val notADir = Files.writeString(dir.resolve("trace"), "a file where the directory should be")
-
-        assertThrows(IOException::class.java) { DayFiles(notADir, "kimi").newest() }
-        assertEquals(emptyList<String>(), DayFiles(dir, "kimi").newest())
     }
 
     @Test

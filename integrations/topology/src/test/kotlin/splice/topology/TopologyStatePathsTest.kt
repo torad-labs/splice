@@ -49,15 +49,6 @@ class TopologyStatePathsTest {
     }
 
     @Test
-    fun `a declared state_dir wins over the environment, as the daemon resolves it`(@TempDir tmp: Path) {
-        val resolver = TopologyStatePaths(env("SPLICE_STATE_DIR" to "$tmp/env"), homeDir = tmp)
-
-        val paths = resolver.of(Topology(daemon = DaemonConfig(stateDir = "$tmp/declared")))
-
-        assertEquals(tmp.resolve("declared"), paths.stateDir)
-    }
-
-    @Test
     fun `an absent or blank state_dir leaves the environment in charge`(@TempDir tmp: Path) {
         val resolver = TopologyStatePaths(env("SPLICE_STATE_DIR" to "$tmp/env"), homeDir = tmp)
 

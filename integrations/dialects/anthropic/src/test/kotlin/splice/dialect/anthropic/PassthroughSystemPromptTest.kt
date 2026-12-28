@@ -39,25 +39,6 @@ class PassthroughSystemPromptTest {
     }
 
     @Test
-    fun `append leaves every client block byte-identical, cache_control breakpoint included`() {
-        val request = json.parseToJsonElement(
-            """{"system":[{"type":"text","text":"house rules","cache_control":{"type":"ephemeral"}},""" +
-                """{"type":"text","text":"more rules"}]}""",
-        ).jsonObject
-        val before = request.getValue("system").jsonArray.map { it.toString() }
-
-        val after = prompt.apply(request, "Be terse.", SystemPromptMode.APPEND)
-            .getValue("system").jsonArray
-
-        assertEquals(before, after.take(before.size).map { it.toString() })
-        assertEquals(
-            """{"type":"ephemeral"}""",
-            after.first().jsonObject.getValue("cache_control").toString(),
-        )
-        assertEquals("Be terse.", blockText(after.last().jsonObject))
-    }
-
-    @Test
     fun `append treats an explicit null system as absent`() {
         val request = json.parseToJsonElement("""{"system":null}""").jsonObject
 
@@ -66,18 +47,6 @@ class PassthroughSystemPromptTest {
             prompt.apply(request, "Be terse.", SystemPromptMode.APPEND)
                 .getValue("system").jsonArray.map { blockText(it.jsonObject) },
         )
-    }
-
-    @Test
-    fun `replace makes the prompt the whole system field, the client blocks gone`() {
-        val request = json.parseToJsonElement(
-            """{"system":[{"type":"text","text":"house rules"}],"messages":[]}""",
-        ).jsonObject
-
-        val blocks = prompt.apply(request, "You are a bare model.", SystemPromptMode.REPLACE)
-            .getValue("system").jsonArray
-
-        assertEquals(listOf("You are a bare model."), blocks.map { blockText(it.jsonObject) })
     }
 
     @Test

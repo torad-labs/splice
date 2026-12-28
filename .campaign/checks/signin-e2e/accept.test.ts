@@ -112,12 +112,3 @@ test("release accept runs the sign-in check on the jar it accepts, and a failing
   expect(out).not.toContain("installed splice command");
 });
 
-test("CONTRIBUTING's Releasing section says the sign-in check runs, and how to run it alone", () => {
-  const text = readFileSync(join(ROOT, ".github/CONTRIBUTING.md"), "utf8");
-  const start = text.indexOf("## Releasing");
-  expect(start).toBeGreaterThanOrEqual(0);
-  const rest = text.slice(start + 1);
-  const next = rest.search(/\n## /);
-  const section = next < 0 ? rest : rest.slice(0, next);
-  expect(section).toContain("bun tools/e2e signin");
-});

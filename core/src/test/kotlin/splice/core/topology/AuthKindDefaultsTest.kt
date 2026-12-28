@@ -34,19 +34,6 @@ class AuthKindDefaultsTest {
     }
 
     @Test
-    fun `Muse registers its own credential and records the native file only for doctor`() {
-        val kind = AuthKindRegistry.from("muse-oauth")
-        assertTrue(kind is AuthKind.OAuth, "muse-oauth must be registered, not only match the OAuth suffix")
-        val oauth = kind as AuthKind.OAuth
-        assertEquals("muse-oauth", oauth.wire)
-        assertEquals("~/.config/splice/auth/muse.json", oauth.authFile)
-        assertEquals("~/.config/splice/auth/muse.json", AuthKindRegistry.defaultAuthFileFor(oauth.wire))
-        assertEquals("~/.config/muse/auth.json", oauth.nativeAppFile)
-        assertEquals("Muse Code", oauth.nativeApp)
-        assertTrue(oauth.isOAuth)
-    }
-
-    @Test
     fun `code mode is a registry capability walked against every kind and dialect`() {
         val claimants = AuthKindRegistry.knownKinds().filter { it.codeModeDialect != null }
         assertEquals(1, claimants.size)

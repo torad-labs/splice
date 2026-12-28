@@ -156,15 +156,6 @@ class ModelsProbeTest {
         is UpstreamRoster.Unreadable -> roster.miss
     }
 
-    // 2026-09-22: a responses provider publishes too — the Codex backend with a client version, an
-    // api-key one at `{base}/models` (UpstreamRosterTest pins both URLs).
-    @Test
-    fun `a responses provider is asked for its list like any other`() {
-        val responses = roster(provider(dialect = Dialect.OPENAI_RESPONSES), ok(EMPTY_LIST))
-        assertTrue(responses is UpstreamRoster.Published)
-        assertEquals("$TEST_BASE/v1/models", asked.single().first)
-    }
-
     @Test
     fun `a client-auth provider is unpublished, not a failure`() {
         val client = roster(provider(kind = "client"), ok(EMPTY_LIST))
@@ -271,22 +262,6 @@ class ModelsProbeTest {
         assertEquals(keptUnder(forwarding, added("token-1")), keptUnder(forwarding, added("token-2")))
         assertNotEquals(keptUnder(provider(), signedWith("key-1")), keptUnder(provider(), signedWith("key-2")))
         assertFalse("token-1" in first, first)
-    }
-
-    @Test
-    fun `an added Claude account the endpoint refuses passes the ask to the next, whose list the head gets`() {
-        val probe = ModelsProbe(
-            http = { _, headers ->
-                when (headers["Authorization"]) {
-                    "Bearer live-token" -> ok("""{"data":[{"id":"claude-listed-20251001"}]}""")
-                    else -> ModelsAnswer.Answered(401, "")
-                }
-            },
-            credentials = added("revoked-token", "live-token"),
-        )
-        val roster = probe.probe("claude", forwarding, env).roster as UpstreamRoster.Published
-        assertEquals(listOf("claude-listed-20251001"), roster.models.map { it.id })
-        assertTrue("claude-listed" in roster.models.single().aliases, "read as any Anthropic list: undated too")
     }
 
     @Test

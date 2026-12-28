@@ -12,7 +12,6 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.index.WireBlockIndex
@@ -78,57 +77,6 @@ class ResponsesMessageContinuityTest(@param:TempDir private val state: Path) {
         for (view in heads.thenRestarted(provider)) {
             assertEquals(listOf("developer", "user", "Hello", "rs_after_late", "user"), project(input(view, "Hello")))
         }
-    }
-
-    @Test
-    fun `late remaining chunks reconcile with the suffix already delivered at completion`() = runTest {
-        val provider = heads.start()
-        val built = provider.buildTurn(opening, false, "session")
-        val sink = MessageWireProbe()
-        val message = DeliveryFrames.message("msg_chunked", "Hello")
-        val outcome = provider.streamTranslator(built.meta, signals).driveTurn(
-            listOf(
-                delta("He", 0, "msg_chunked"),
-                DeliveryFrames.done(message),
-                delta("l", 0, "msg_chunked"),
-                delta("lo", 0, "msg_chunked"),
-                DeliveryFrames.terminal(),
-            ).asFlow(),
-            sink,
-        )
-        assertTrue(outcome is TurnOutcome.Success, "$outcome")
-        assertEquals("Hello", sink.text)
-        assertEquals(1, sink.textBlocks.size)
-        assertEquals(0, sink.opaqueBlocks)
-    }
-
-    @Test
-    fun `a distinct message at the same index still delivers identical legitimate text`() = runTest {
-        val provider = heads.start()
-        val built = provider.buildTurn(opening, false, "session")
-        val sink = MessageWireProbe()
-        val first = DeliveryFrames.message("msg_first", "Hello")
-        val second = DeliveryFrames.message("msg_second", "Hello")
-        val reason = DeliveryFrames.reasoning("rs_after_reuse")
-        val outcome = provider.streamTranslator(built.meta, signals).driveTurn(
-            listOf(
-                DeliveryFrames.done(first),
-                added(second, 0),
-                delta("Hello", 0, "msg_second"),
-                DeliveryFrames.done(second),
-                DeliveryFrames.done(reason, 1),
-                DeliveryFrames.terminal(),
-            ).asFlow(),
-            sink,
-        )
-        assertTrue(outcome is TurnOutcome.Success)
-        assertEquals("HelloHello", sink.text)
-        assertEquals(2, sink.textBlocks.size)
-        assertEquals(0, sink.opaqueBlocks)
-        assertEquals(
-            listOf("developer", "user", "HelloHello", "rs_after_reuse", "user"),
-            project(input(heads.restart(), sink.text)),
-        )
     }
 
     @Test

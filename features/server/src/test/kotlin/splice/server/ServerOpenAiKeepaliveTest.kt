@@ -17,11 +17,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
-import splice.core.pool.UpstreamPool
-import splice.core.testing.TestPorts
 import splice.core.topology.ServerConfig
-import splice.core.topology.UpstreamConfig
-import splice.core.util.LogSink
 import splice.server.relay.ChatServer
 import splice.server.relay.HeadUpstreams
 import splice.upstream.Waiter
@@ -230,27 +226,6 @@ internal class ServerOpenAiKeepaliveTest {
         }
         goOn.countDown()
         assertEquals("$WORD_EVENT\n\n$DONE_EVENT\n\n", hearing(sent, workers).rest("the server's events"))
-    }
-
-    @Test
-    fun `a kept-alive completion passes over a server that takes no connection, and hears the next one's answer`() {
-        // gpu-1 is an address nothing listens on, which refuses a connection at once; gpu-2 is the box.
-        val gone = "http://127.0.0.1:${TestPorts.reserve()}/v1"
-        val servers = listOf(UpstreamConfig("gpu-1", gone), UpstreamConfig("gpu-2", box.base))
-        val pool = UpstreamPool("box", servers, LogSink { })
-        val upstreams = object : HeadUpstreams {
-            override fun all(): List<UpstreamPool> = listOf(pool)
-
-            override fun of(head: String): UpstreamPool? = pool.takeIf { head == "team" }
-
-            override fun chat(head: String): ChatServer? = BoxServer(gone).takeIf { head == "team" }
-        }
-        val (rig, key) = serve(keepaliveSeconds = 3, upstreams)
-        val heard = openedEarly(rig, key)
-        goOn.countDown()
-        assertEquals("$WORD_EVENT\n\n$DONE_EVENT\n\n", heard.rest("gpu-2's answer"))
-        assertEquals(listOf(false, true), pool.readings().map { it.healthy }, "gpu-1 reads down from then")
-        rig.await("an ended completion is in flight nowhere") { pool.readings().all { it.inflight == 0 } }
     }
 }
 

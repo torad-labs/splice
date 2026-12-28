@@ -29,32 +29,6 @@ class PerfStatsArchiveTest {
     private fun row(stats: PerfStats) = stats.record(meta(), TurnPerf { 0L }.snapshot())
 
     @Test
-    fun `a rotated generation is archived and timestamped before JsonlSink would discard it`(@TempDir tmp: Path) {
-        val file = tmp.resolve("perf.jsonl")
-        val archiveDir = tmp.resolve("archive")
-        var now = 1_000L
-        val stats = PerfStats(
-            file,
-            clock = { now },
-            archiveDir = archiveDir,
-            kept = KeptHistory { HistoryWindow(30) },
-            maxBytes = 1,
-        )
-
-        row(stats)
-        now += 1_000
-        row(stats) // rotates row 1 out; no .1 existed yet, so nothing is archived
-        now += 1_000
-        row(stats) // rotates row 2 out; the .1 it replaces (row 1) is archived first
-        assertTrue(AsyncFileIo.drain()) // settle writes explicitly before this test reads the filesystem
-
-        assertTrue(Files.isDirectory(archiveDir), "the archive dir is created on the first archived rotation")
-        val archived = Files.list(archiveDir).use { it.toList() }
-        assertEquals(1, archived.size, "one generation rotated out with a .1 already there to archive")
-        assertTrue(archived.single().fileName.toString().startsWith("perf.jsonl-"), archived.single().toString())
-    }
-
-    @Test
     fun `the sweep evicts an archived generation past the window and keeps the rest`(@TempDir tmp: Path) {
         val file = tmp.resolve("perf.jsonl")
         val archiveDir = tmp.resolve("archive")

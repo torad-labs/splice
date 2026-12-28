@@ -3,9 +3,7 @@
 // once through PATCH /api/config and says what the daemon answered. No rails and no composer.
 import { afterAll, beforeAll, test } from "bun:test";
 import { expect, type Browser } from "@playwright/test";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { browser, CONSOLE, daemon, expectFrame, lens, open, WIDE, world, type Daemon } from "./lib/deck.ts";
+import { browser, daemon, lens, open, WIDE, world, type Daemon } from "./lib/deck.ts";
 
 const effective = { maxQueued: 777, maxInflight: 12, replayReasoning: true, streamIdleMs: 90_000, firstByteTimeoutMs: 90_000 };
 const knobs = Object.fromEntries(Object.entries(effective).map(([k, v]) => [k, { value: v, scope: k === "maxQueued" ? "toml" : "default",
@@ -21,10 +19,6 @@ beforeAll(async () => {
   }));
 }, 30_000);
 afterAll(async () => { await b?.close(); d?.stop(); });
-
-test("Settings has the shell the prototype has: no rails, no composer", async () => {
-  await expectFrame(b, d, "settings.html", { current: "Settings", railL: false, railR: false, composer: false });
-}, 90_000);
 
 test("the parts show live figures, and the gates' glass holds Queue size at its value", async () => {
   for (const size of [undefined, WIDE]) {
@@ -58,6 +52,3 @@ test("turning Reuse previous reasoning off saves at once and says Applied", asyn
   }
 }, 60_000);
 
-test("the old Settings page's own script and stylesheet are gone", () => {
-  for (const f of ["settings.js", "settings.css"]) expect(existsSync(join(CONSOLE, f)), f).toBe(false);
-});

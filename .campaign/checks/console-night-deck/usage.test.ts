@@ -2,9 +2,7 @@
 // 7 days and 30 days, kept in the address, and the page's reads follow it. The Usage page and its own files are gone.
 import { afterAll, beforeAll, test } from "bun:test";
 import { expect, type Browser } from "@playwright/test";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { browser, CONSOLE, daemon, HOUR, open, world, type Daemon } from "./lib/deck.ts";
+import { browser, daemon, HOUR, open, world, type Daemon } from "./lib/deck.ts";
 
 let b: Browser;
 let d: Daemon;
@@ -36,6 +34,3 @@ test("the window is a choice of 5 hours, 7 days and 30 days, and the reads follo
   }
 }, 60_000);
 
-test("the Usage page and its own files are gone", () => {
-  for (const f of ["usage.html", "usage.js", "usage.css", "perf-results.js"]) expect(existsSync(join(CONSOLE, f)), f).toBe(false);
-});

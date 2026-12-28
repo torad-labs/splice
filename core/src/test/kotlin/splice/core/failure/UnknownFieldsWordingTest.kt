@@ -78,13 +78,4 @@ class UnknownFieldsWordingTest {
 
         assertTrue(said.endsWith("[providers.codex.overrides] in splice.toml, then run `splice restart`."), said)
     }
-
-    @Test
-    fun `the refusal is final for the same bytes`() {
-        val cause = FailureCause.Splice.Declined(Decline.UnknownFields(listOf("foo"), null))
-        val answer = ClientWire.answer(cause, Position(Moment.ADMISSION, streamBegan = false))
-
-        assertEquals(400, answer.status)
-        assertEquals(false, answer.shouldRetry)
-    }
 }

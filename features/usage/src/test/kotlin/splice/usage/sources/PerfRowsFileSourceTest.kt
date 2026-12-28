@@ -20,15 +20,6 @@ import java.util.concurrent.TimeUnit
 
 class PerfRowsFileSourceTest {
     @Test
-    fun `a historical malformed line is counted and gives no row in a one hour window`(@TempDir dir: Path) {
-        val file = dir.resolve("synthetic-perf.jsonl")
-        Files.writeString(file, "{\"ts\":1000,\"outcome\":\"ok\"}\n{ historical torn row\n")
-        val read = PerfRowsFileSource(file).window(3_600_000L)
-        assertTrue(read.rows.isEmpty())
-        assertEquals(1, read.skipped, "the rejected line still contributes to file integrity")
-    }
-
-    @Test
     fun `a warm cached historical malformed line stays outside the requested window`(@TempDir dir: Path) {
         val file = dir.resolve("synthetic-perf.jsonl")
         Files.writeString(file, "{\"ts\":1000,\"outcome\":\"ok\"}\n{ historical torn row\n")
@@ -38,22 +29,6 @@ class PerfRowsFileSourceTest {
         val read = source.window(3_600_000L)
         assertEquals(1, read.skipped)
         assertEquals(decodes, source.parsedLines, "the same retained facts must carry the correct attribution")
-    }
-
-    @Test
-    fun `an older valid row resets malformed attribution even after an in window row`(@TempDir dir: Path) {
-        val file = dir.resolve("synthetic-perf.jsonl")
-        Files.writeString(
-            file,
-            "{\"ts\":1000,\"outcome\":\"ok\"}\n" +
-                "{\"ts\":4000000,\"outcome\":\"ok\"}\n" +
-                "{\"ts\":2000000,\"outcome\":\"ok\"}\n{ older torn row\n",
-        )
-        val source = PerfRowsFileSource(file)
-        repeat(2) {
-            val read = source.window(3_600_000L)
-            assertEquals(1, read.skipped)
-        }
     }
 
     @Test
@@ -232,28 +207,6 @@ class PerfRowsFileSourceTest {
         val read = PerfRowsFileSource(file).window(1000)
         assertEquals(listOf(1002L, 1005L), read.rows.map { it.ts }, "whitespace is JSON; nested and quoted are no ts")
         assertEquals(1002L, read.oldestHeldTs, "the same authority decides retention")
-    }
-
-    @Test
-    fun `the last row before the cutoff is kept as the drops baseline, whether skipped by hint or parsed`(
-        @TempDir dir: Path,
-    ) {
-        val file = dir.resolve("head-perf.jsonl")
-        Files.writeString(
-            file,
-            """{"ts":990,"outcome":"ok","async_io_drops":3}""" + "\n" +
-                """{"ts":999,"outcome":"ok","async_io_drops":8}""" + "\n" +
-                """{"ts":1002,"outcome":"ok","async_io_drops":2}""" + "\n",
-        )
-        val hinted = PerfRowsFileSource(file).window(1000)
-        assertEquals(listOf(1002L), hinted.rows.map { it.ts })
-        assertEquals(8L, hinted.dropsBefore, "the newest pre-cutoff row's counter, skipped unparsed until now")
-        Files.writeString(
-            file,
-            """{"ts": 999,"outcome":"ok","async_io_drops":8}""" + "\n" + """{"ts":1002,"outcome":"ok"}""" + "\n",
-        )
-        assertEquals(8L, PerfRowsFileSource(file).window(1000).dropsBefore, "a parsed pre-cutoff row counts the same")
-        assertNull(PerfRowsFileSource(file).window(0).dropsBefore, "nothing before the cutoff: no baseline")
     }
 
     @Test

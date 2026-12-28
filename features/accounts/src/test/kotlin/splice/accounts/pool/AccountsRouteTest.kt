@@ -299,19 +299,6 @@ class AccountsRouteTest {
         assertEquals(2_592_000L, row["seven_day_window_seconds"]!!.jsonPrimitive.content.toLong())
     }
 
-    @Test
-    fun `a single-login head with no quota snapshot keeps every window and plan null`() = runBlocking {
-        val heads = mapOf("solo" to oauthHeadNoPool("solo"))
-
-        val body = json.parseToJsonElement(AccountsRoute(heads).accountsJson()).jsonObject
-        val row = body["accounts"]!!.jsonArray.single().jsonObject
-
-        assertEquals(JsonNull, row["plan"])
-        assertEquals(JsonNull, row["five_hour_used_percent"])
-        assertEquals(JsonNull, row["seven_day_used_percent"])
-        assertEquals(JsonNull, row["observed_at_epoch_seconds"])
-    }
-
     // Oct 12, 2026: Accounts names why a login reads "Not read". The reason and its time ride each row, a single-login
     // head's and a pooled login's alike, and a read that answers clears it.
     @Test

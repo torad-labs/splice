@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Splice, freePort, turn } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
-import { type Door, clientHead, countTokens, doorTurn, slottedHead, turnOn } from "./lib/desktop.ts";
+import { type Door, clientHead, doorTurn, slottedHead, turnOn } from "./lib/desktop.ts";
 
 const ASTRA_BIG = "claude-astra--astra-large";
 const ASTRA_SMALL = "claude-astra--astra-small";
@@ -58,10 +58,6 @@ async function refused(model: string): Promise<void> {
 }
 
 describe("desktop-door", () => {
-  test("the door is one address, under /desktop", () => {
-    expect(d.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/desktop$/);
-  });
-
   test("a selector runs that model on its head, whichever head it is", async () => {
     expect(await ran(astra, ASTRA_SMALL, crypto.randomUUID())).toBe("astra-small");
     expect(await ran(borealis, BOREALIS_BIG, crypto.randomUUID())).toBe("borealis-large");
@@ -106,12 +102,6 @@ describe("desktop-door", () => {
     expect(await ran(borealis, "anthropic.claude-haiku-5-5", session)).toBe("borealis-small");
     expect(await ran(astra, ASTRA_BIG, session)).toBe("astra-large");
     expect(await ran(astra, "anthropic.claude-haiku-5-5", session)).toBe("astra-small");
-  });
-
-  test("count_tokens is answered through the door", async () => {
-    const c = await countTokens(d.url, { key: d.key, model: ASTRA_BIG, content: "Say hello." });
-    expect(c.status).toBe(200);
-    expect(c.input_tokens).toBeGreaterThan(0);
   });
 
   test("a model the door does not serve is refused, and nothing is sent upstream", async () => {

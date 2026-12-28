@@ -32,12 +32,6 @@ class DiscoveredCatalogTest {
         on.catalogFor(pinned, discovered = discovered).availableModelIds()
 
     @Test
-    fun `nothing discovered is exactly the declared catalog`() {
-        assertEquals(provider.models.map { it.id }, ids(emptyList()))
-        assertEquals(ids(emptyList()), provider.catalogFor(head).availableModelIds())
-    }
-
-    @Test
     fun `discovered models follow the declared rows in endpoint order, and a declared row keeps its model`() {
         val discovered = listOf(
             DiscoveredModel("grok-4.7", contextWindow = 500_000),

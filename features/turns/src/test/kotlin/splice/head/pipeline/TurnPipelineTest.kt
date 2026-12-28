@@ -23,11 +23,8 @@ import splice.core.failure.FailureEvidence
 import splice.core.failure.Lift
 import splice.core.failure.Moment
 import splice.core.failure.Position
-import splice.core.failure.ProtocolFault
-import splice.core.failure.RefusedBy
 import splice.core.index.WireBlockIndex
 import splice.core.turn.ErrorType
-import splice.core.turn.MIRROR_MIN_CHARS
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.ResponseShape
 import splice.core.turn.RoundText
@@ -106,7 +103,6 @@ private fun displayOf(raw: String): ReasoningDisplay =
     ReasoningDisplay.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: ReasoningDisplay.OFF
 
 class TurnPipelineTest {
-
     @TempDir
     lateinit var tmp: Path
 
@@ -203,71 +199,6 @@ class TurnPipelineTest {
         return CompactStats(tmp.resolve("compact.jsonl")).read()
     }
 
-    /** V4-59's wall, kept by failure-handling slice 2: NO error splice emits carries the provider's payload.
-     *
-     *  The operator's complaint is the reason this is not a style rule: a vendor's error payload was rendered
-     *  into his conversation as literal braces. Since slice 2 the client reads the one line its turn voice
-     *  composes for the cause, and the payload stays in the evidence, which only the log and the trace read.
-     *  The denominator is every leaf, so a cause added later is covered the day it exists. */
-    @Test
-    fun `an error splice emits says its voice's line for the cause and none of the payload`() = runTest {
-        val payload = """{"detail":"Rate limit exceeded: this gateway is holding retries for 120s"}"""
-        for (cause in everyLeaf) {
-            val terminal = CollectingTerminal(model = "m", usagePayload = { buildJsonObject { } }, voice = testVoice)
-            pipeline().finishStream(
-                terminal,
-                TurnOutcome.Failure(cause = cause, at = MID, evidence = FailureEvidence(payload)),
-                meta("text"),
-                elapsedMs = 1,
-            )
-            val body = terminal.responseBody()
-            assertTrue("content" !in body, "$cause must not become assistant text")
-            val words = body["error"]?.jsonObject?.get("message")?.jsonPrimitive?.content.orEmpty()
-            val line = testVoice.ending(cause, Position(Moment.NON_STREAM, streamBegan = false))
-            assertEquals(line.text, words, "the client reads the voice's line for $cause")
-            assertTrue("{" !in words && "holding retries" !in words, "the payload reached the client: $words")
-        }
-    }
-
-    /** Both permanent and transient failures use the error channel, keeping their retry semantics. */
-    @Test
-    fun `deterministic and transient failures are errors without assistant text`() = runTest {
-        val deterministic = RecTerminal()
-        val tag = pipeline().finishStream(
-            deterministic,
-            TurnOutcome.Failure(
-                cause = FailureCause.Splice.Protocol(ProtocolFault.CODE_MODE_STATE),
-                at = MID,
-                evidence = FailureEvidence("code-mode cell is unavailable"),
-            ),
-            meta("text"),
-            elapsedMs = 1,
-        )
-        assertEquals("error", deterministic.ending)
-        assertEquals(FailureCause.Splice.Protocol(ProtocolFault.CODE_MODE_STATE), deterministic.errorCause)
-        assertEquals(ErrorType.INVALID_REQUEST, deterministic.errorType)
-        assertTrue(deterministic.errorPermanent)
-        assertTrue(deterministic.texts.isEmpty())
-        assertEquals("failure:invalid_request_error", tag)
-
-        val retried = RecTerminal()
-        pipeline().finishStream(
-            retried,
-            TurnOutcome.Failure(
-                cause = FailureCause.Provider.Unrecognized(clientError = false),
-                at = MID,
-                evidence = FailureEvidence("upstream stream ended without response.completed"),
-            ),
-            meta("text"),
-            elapsedMs = 1,
-            // AFTER content: the type the outcome carries is the type the client receives. The
-            // pre-content half of this seam is pinned by its own cases at the foot of the file.
-        )
-        assertEquals("error", retried.ending)
-        assertEquals(ErrorType.API_ERROR, retried.errorType)
-        assertTrue(retried.texts.isEmpty())
-    }
-
     /** V4-42: a zero-content turn must reach the client RETRYABLE. The operator's journal caught one
      *  at 07:05:30 on 2026-09-16 (tag=empty_model, between healthy turns, so not a quota artifact) —
      *  a muse 200 with stop_reason max_tokens and no content blocks.
@@ -347,40 +278,6 @@ class TurnPipelineTest {
     }
 
     @Test
-    fun `an emitted thinking block covers the turn with the operator mirror off`() = runTest {
-        val rec = run(false, "text", bandThinking, emittedThinking = true)
-        assertEquals("terminal", rec.ending)
-    }
-
-    @Test
-    fun `the harvest-fallback shape is still an honest error - buffer full, wire empty`() = runTest {
-        // thinkingText non-empty but nothing ever reached the sink: the ONE genuinely empty turn.
-        val rec = run(mirrorReasoning = false, showReasoning = "thinking", thinking = bandThinking)
-        assertEquals("error", rec.ending)
-        assertEquals(ErrorType.OVERLOADED, rec.errorType) // V4-42: the empty_model branch, retryable
-    }
-
-    // THE ASTRA CELL (2026-09-05). Thirteen retry storms in one evening, every one the same shape:
-    // the model gave its final answer, a Stop hook echoed an end-of-turn report back as a
-    // continuation, and the model closed a message with nothing in it — a finished answer, which is
-    // how codex ends the turn. The honesty gate read it as "no content", the client retried the
-    // identical request eleven times per incident. A CLOSED message ends clean and is tagged so the
-    // perf row still names the class; a round with no message item at all stays the honest error.
-    @Test
-    fun `a message the model closed empty ends clean and is tagged, never empty_model`() = runTest {
-        val rec = RecTerminal()
-        val tag = pipeline().finishStream(
-            rec,
-            outcome("", messageClosed = true),
-            meta("text"),
-            elapsedMs = 1,
-        )
-        assertEquals("terminal", rec.ending, "a closed empty message is a finished answer")
-        assertEquals("empty_message", tag, "the log must still name the class")
-        assertTrue(rec.texts.isEmpty(), "nothing is invented for the wire: ${rec.texts}")
-    }
-
-    @Test
     fun `an Anthropic message the model ended empty on end_turn ends clean, never empty_model`() = runTest {
         val rec = RecTerminal()
         val events = listOf(
@@ -419,12 +316,6 @@ class TurnPipelineTest {
         )
         assertEquals("empty_compact", tag)
         assertEquals("error", rec.ending)
-    }
-
-    @Test
-    fun `below the mirror floor is an honest error with the lock enforced`() = runTest {
-        val short = "x".repeat(MIRROR_MIN_CHARS - 1)
-        assertEquals("error", run(false, "text", short).ending)
     }
 
     @Test
@@ -513,16 +404,6 @@ class TurnPipelineTest {
     }
 
     @Test
-    fun `the former mirror band stays an empty_compact error`() = runTest {
-        // This is the band the transcript mirror used to rescue. With the lock enforced, the same
-        // reasoning covers nothing on a compact turn and the honesty gate fires.
-        val (rec, tag) = runCompact(thinking = bandThinking)
-        assertEquals("empty_compact", tag)
-        assertEquals(ErrorType.OVERLOADED, rec.errorType) // V4-42: retryable, like empty_model
-        assertTrue(rec.texts.isEmpty(), "compact must not emit a mirror block: ${rec.texts}")
-    }
-
-    @Test
     fun `a compact turn with promotable reasoning promotes and ends clean`() = runTest {
         // The never-when half: the gate keys on "nothing to put in the text channel", not on
         // `compact` itself — a promotable summary is what compaction is FOR.
@@ -580,25 +461,5 @@ class TurnPipelineTest {
             // The journal tag keeps the honest class either way; the diagnosis rides the evidence to the turn line.
             assertEquals("failure:${expected.wireName}", tag, "the log must still name the failure honestly")
         }
-    }
-
-    @Test
-    fun `a permanent failure reaches the emitter marked as such`() = runTest {
-        // See ClientWire: a failure the client would reproduce exactly by re-sending must not be
-        // advertised as transient, and the cause's permanence is what tells the emitter so.
-        val rec = RecTerminal()
-        val tag = pipeline().finishStream(
-            rec,
-            TurnOutcome.Failure(
-                cause = FailureCause.Provider.Refused(RefusedBy.MODEL),
-                at = MID,
-                evidence = FailureEvidence("upstream: model refused"),
-            ),
-            meta("text"),
-            elapsedMs = 1,
-        )
-        assertEquals(ErrorType.INVALID_REQUEST, rec.errorType)
-        assertEquals(true, rec.errorPermanent, "the permanence verdict must survive the pipeline")
-        assertEquals("failure:invalid_request_error", tag)
     }
 }

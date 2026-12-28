@@ -40,17 +40,6 @@ class RemoteLaunchProxyTest(@param:TempDir private val tmp: Path) {
     )
 
     @Test
-    fun `a command another machine serves reaches that machine around any proxy`() {
-        val merged = LaunchService(
-            ClaudeConfigMaterializer(tmp),
-            envReader = { name -> if (name == "HTTPS_PROXY") "http://proxy.corp:8080" else null },
-        ).launch(remote("http://devbox.lan:3097/claudex/@work"), emptyList(), dangerouslySkipPermissions = false)
-            .env
-            .getValue("NO_PROXY")
-        assertTrue("devbox.lan" in merged.split(','), merged)
-    }
-
-    @Test
     fun `a shell's lowercase no_proxy, which curl reads first, carries that machine too`() {
         val shell = mapOf("http_proxy" to "http://127.0.0.1:9", "no_proxy" to "localhost")
         val env = LaunchService(ClaudeConfigMaterializer(tmp), envReader = { shell[it] })

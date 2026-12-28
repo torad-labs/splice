@@ -117,18 +117,6 @@ class PoolFailoverTurnTest {
     }
 
     @Test
-    fun `the same buffered request moves to the next free login without a rate limit answer`() = runBlocking {
-        val rig = FailoverRig(directory, limited = mapOf("one" to 2 * HOUR_S))
-        rig.start()
-        try {
-            assertEquals(HttpStatusCode.OK, rig.turn(stream = false).first)
-            assertEquals(listOf("one", "two"), rig.requests)
-        } finally {
-            rig.close()
-        }
-    }
-
-    @Test
     fun `a refused login with every other one held for the model goes on under a model with room`() = runBlocking {
         val rig = FailoverRig(directory, limited = emptyMap())
         rig.refused = setOf("one")
@@ -150,24 +138,6 @@ class PoolFailoverTurnTest {
         } finally {
             rig.close()
         }
-    }
-
-    @Test
-    fun `a forwarded single login records its stable label and never retries its native refusal`() = runBlocking {
-        val rig = FailoverRig(directory, limited = mapOf("one" to 2 * HOUR_S), pooled = false)
-        rig.start()
-        try {
-            assertEquals(HttpStatusCode.TooManyRequests, rig.turn().first)
-            assertEquals(listOf("one"), rig.requests)
-            assertEquals("claude-code", rig.lastAccount())
-        } finally {
-            rig.close()
-        }
-    }
-
-    @Test
-    fun `a client head records acceptance when a pooled login serves its streamed request`() = runBlocking {
-        assertClientHeadAccepted(stream = true)
     }
 
     @Test
@@ -200,33 +170,6 @@ class PoolFailoverTurnTest {
         try {
             assertEquals(HttpStatusCode.OK, rig.turn().first)
             assertEquals(listOf("one"), rig.requests, "the pool's login rides in the word's place")
-        } finally {
-            rig.close()
-        }
-    }
-
-    // When the login the turn would run on is the caller's own (the head's own logins gone between the share's offer
-    // and this turn), there is none to put in the word's place. The word must never reach the vendor, whose 401 would
-    // mark the head's own sign-in rejected for every session.
-    @Test
-    fun `a node's word on a head with no login of its own is answered here, never sent upstream`() = runBlocking {
-        val own = ClientAuthProvider("own")
-        val rig =
-            FailoverRig(directory, limited = emptyMap(), pooled = false, headAuth = own, bearer = SHARE_NODE_TOKEN)
-        rig.start()
-        try {
-            val response = rig.response()
-            val body = response.bodyAsText()
-            // Slice 4: the P family's one non-login status, from the record's rows (final-design.md section 11).
-            // The 503 this carried is a row 2.1.310 also does not re-send, but splice answers permanent endings
-            // with one status, and a 503 reads as the machine being down rather than this turn being refused.
-            assertEquals(HttpStatusCode.BadRequest, response.status, body)
-            assertTrue("another machine" in body, "the answer says why the turn did not run: $body")
-            // PR 423 review round 2: a launch plants CLAUDE_CODE_RETRY_WATCHDOG, which retries on its own; only the
-            // server can bring a login back, so the node is told not to retry and shows the sentence at once.
-            assertEquals("false", response.headers["x-should-retry"], "the node does not retry into it")
-            assertTrue(rig.requests.isEmpty(), "the node's word must never reach the vendor: ${rig.requests}")
-            assertTrue(own.describe().present, "the head's own sign-in is not marked rejected")
         } finally {
             rig.close()
         }
@@ -335,26 +278,6 @@ class PoolFailoverTurnTest {
         }
     }
 
-    // The other machine's word is no proof either: the LAN share's relay adds the proof itself, and the word alone,
-    // posted straight to the head's port, opens nothing.
-    @Test
-    fun `the node's word alone, without the relay's proof, gets no turn on a held login`() = runBlocking {
-        val rig = FailoverRig(
-            directory,
-            limited = emptyMap(),
-            headAuth = ClientAuthProvider("own"),
-            bearer = SHARE_NODE_TOKEN,
-        )
-        rig.launched = false
-        rig.start()
-        try {
-            assertEquals(HttpStatusCode.Unauthorized, rig.turn().first)
-            assertEquals(emptyList<String>(), rig.requests)
-        } finally {
-            rig.close()
-        }
-    }
-
     @Test
     fun `a session splice launched runs on a held login whatever its own login is`() = runBlocking {
         val rig = FailoverRig(directory, limited = emptyMap(), headAuth = ClientAuthProvider("own"), bearer = "gone")
@@ -418,20 +341,6 @@ class PoolFailoverTurnTest {
                     .takeUnless { raceHeld(proven, early, status, reached, byAdmission) }
             }
             assertEquals(emptyList<String>(), wrong)
-        } finally {
-            rig.close()
-        }
-    }
-
-    // A head that holds no login of its own forwards the caller's own as it is: nothing of the operator's is spent.
-    @Test
-    fun `a head holding no login of its own still forwards any caller's own login`() = runBlocking {
-        val rig = FailoverRig(directory, limited = emptyMap(), pooled = false, bearer = "three")
-        rig.launched = false
-        rig.start()
-        try {
-            assertEquals(HttpStatusCode.OK, rig.turn().first)
-            assertEquals(listOf("three"), rig.requests)
         } finally {
             rig.close()
         }

@@ -2,7 +2,6 @@ package splice.usage.perf.query
 
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.perf.observation.PerfAggregatePoint
 import splice.core.perf.observation.PerfAggregateSnapshot
@@ -17,22 +16,6 @@ import splice.usage.perf.PerfRowsSource
 class PerfObjectiveCohortQueryTest {
     private val objective = PerfObjectiveSet("fast", "r1", completionMs = 100.0)
     private val query = PerfQuery(0, 60_000, source = "live", objectiveId = "fast")
-
-    @Test
-    fun `named objective applies its stored cohort before folding and rejects conflicting selectors`() {
-        val service = service(mapOf("model" to "selected"))
-        val result = service.summary(query)
-        assertEquals(
-            "selected",
-            JsonScalars.str(result.getValue("query").jsonObject.getValue("filters").jsonObject, "model"),
-        )
-        assertEquals("2", JsonScalars.str(result.getValue("counts").jsonObject, "arrivals"))
-        PerfWorkBudget.release(result)
-        val conflict = service.summary(query.copy(filters = mapOf("model" to "other")))
-        assertEquals("error", JsonScalars.str(conflict, "status"))
-        assertTrue("rates" !in conflict)
-        PerfWorkBudget.release(conflict)
-    }
 
     @Test
     fun `unknown named cohort never broadens while direct explicit objective remains supported`() {

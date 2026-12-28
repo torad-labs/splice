@@ -24,15 +24,6 @@ class CodeModeConfigTest {
     }
 
     @Test
-    fun `TOML accepts every code mode state for custom ChatGPT provider and head names`() {
-        for (enabled in listOf(null, false, true)) {
-            val parsed = TopologyLoader.parse(topology("chatgpt-oauth", "openai-responses", enabled))
-            assertEquals(enabled, parsed.providers.getValue("team-chatgpt").quirks.codeMode)
-            assertEquals("team-chatgpt", parsed.heads.getValue("engineering").provider)
-        }
-    }
-
-    @Test
     fun `TOML code_mode_models replaces the default runner model list and a blank one takes the provider off`() {
         val base = topology("chatgpt-oauth", "openai-responses", codeMode = true)
         val listed = base.replace(

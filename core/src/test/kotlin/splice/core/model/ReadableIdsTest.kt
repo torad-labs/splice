@@ -22,14 +22,6 @@ class ReadableIdsTest {
     private val grok = catalog("claude-grok--", xai, "grok-4.7", "grok-4.3", "grok-4.3[1m]")
 
     @Test
-    fun `a readable name reaches the upstream model its selector names`() {
-        assertEquals("grok-4.7", grok.unwrap("claude-xai--4.7"))
-        assertEquals("grok-4.7", grok.stripSuffixes("claude-xai--4.7"))
-        assertTrue(grok.contains("claude-xai--4.7"))
-        assertEquals("claude-grok--grok-4.7", grok.names.selectorOf("claude-xai--4.7"))
-    }
-
-    @Test
     fun `a window hint on a readable name stays on the model`() {
         assertEquals("grok-4.3[1m]", grok.unwrap("claude-xai--4.3[1m]"))
         assertEquals("grok-4.3", grok.stripSuffixes("claude-xai--4.3[1m]"))
@@ -69,15 +61,6 @@ class ReadableIdsTest {
         assertEquals("gpt-6.2-sol", codex.unwrap("claude-oai--6.2-sol"))
         assertEquals("claude-codex--gpt-6-luna", codex.names.selectorOf("claude-oai--6-luna"))
         assertEquals("gpt-6.2-sol", codex.unwrap("claude-codex--gpt-6.2-sol"))
-    }
-
-    @Test
-    fun `a provider keyed by a lab's other name leaves the lab's name out of its models, as its head does`() {
-        val xaiProvider = plain("claude-xai--", "grok-4.7", "grok-build-latest")
-        assertEquals("claude-xai--4.7", xaiProvider.names.nameOf("grok-4.7"))
-        assertEquals("claude-xai--build-latest", xaiProvider.names.nameOf("grok-build-latest"))
-        assertEquals("grok-4.7", xaiProvider.unwrap("claude-xai--4.7"))
-        assertEquals("claude-xai--4.7", grok.names.nameOf("grok-4.7"), "the same id the head's own table gives")
     }
 
     @Test

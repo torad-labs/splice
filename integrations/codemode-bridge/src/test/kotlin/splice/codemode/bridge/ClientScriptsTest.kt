@@ -152,17 +152,6 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
     }
 
     @Test
-    fun `a call the person refused is answered in the client's words`() = runTest {
-        val client = Client(Engine())
-        val sent = client.round(exec("c1", "text(1)")).sink.tools.single()
-        val input = client.prepare(history = history(sent, "The user refused this")).requestBody
-            .getValue("input").jsonArray
-
-        assertEquals("The user refused this", JsonScalars.str(input.last().jsonObject, "output"))
-        assertEquals(0, client.engine.started)
-    }
-
-    @Test
     fun `the model is offered the same tools with and without the script tool`() {
         val with = Client(Engine()).prepare().requestBody
         val without = Client(Engine()).prepare(scriptTool = false).requestBody

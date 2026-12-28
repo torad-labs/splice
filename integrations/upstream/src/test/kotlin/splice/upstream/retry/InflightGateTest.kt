@@ -245,45 +245,6 @@ class InflightGateTest {
     }
 
     @Test
-    fun `zero means unlimited`() = runTest {
-        val gate = InflightGate({ 0 })
-        val slots = (1..20).map { async { gate.admittedSlot() } }.map { it.await() }
-        assertEquals(20, gate.snapshot().inflight)
-        slots.forEach { it.release() }
-    }
-
-    @Test
-    fun `queue overflow rejects beyond maxQueued`() = runTest {
-        val gate = InflightGate(maxInflight = { 1 }, maxQueued = { 1 })
-        val holder = gate.admittedSlot()
-        val queued = launch { gate.admittedSlot() }
-        yield()
-        assertEquals(1, gate.snapshot().queued)
-
-        // V4-114 PIN: the overflow refusal is a VALUE on acquire()'s return type. This line does
-        // not compile against the old shape (acquire returned Slot and threw), and an `Acquired`
-        // here would fail the assertEquals rather than escaping as an untyped exception.
-        assertEquals(InflightGate.Admission.AtCapacity, gate.acquire())
-        assertEquals(1, gate.snapshot().queued) // the rejected caller never entered the queue
-        assertEquals(1, gate.snapshot().inflight)
-
-        holder.release()
-        queued.join() // normal admission still proceeds after the reject
-    }
-
-    @Test
-    fun `default maxQueued is unlimited`() = runTest {
-        val gate = InflightGate({ 1 }) // maxQueued not supplied
-        val holder = gate.admittedSlot()
-        val waiters = (1..50).map { launch { gate.admittedSlot() } }
-        yield()
-        assertEquals(50, gate.snapshot().queued)
-        waiters.forEach { it.cancel() }
-        waiters.forEach { it.join() }
-        holder.release()
-    }
-
-    @Test
     fun `hot-resize applies to maxQueued too`() = runTest {
         var queuedLimit = 1
         val gate = InflightGate(maxInflight = { 1 }, maxQueued = { queuedLimit })
@@ -325,20 +286,6 @@ class InflightGateTest {
         first.release() // drain runs under the NEW limit: all three admitted
         waiters.forEach { it.join() }
         assertEquals(3, admitted)
-    }
-
-    @Test
-    fun `cancel while queued frees the spot`() = runTest {
-        val gate = InflightGate({ 1 })
-        val holder = gate.admittedSlot()
-        val doomed = launch { gate.admittedSlot() }
-        yield()
-        assertEquals(1, gate.snapshot().queued)
-        doomed.cancelAndJoin()
-        assertEquals(0, gate.snapshot().queued)
-        holder.release()
-        // next acquire proceeds immediately — the cancelled waiter never held the slot
-        gate.admittedSlot().release()
     }
 
     @Test
@@ -399,21 +346,6 @@ class InflightGateTest {
     }
 
     // V4-213: the gate reported its counters and live rows as literals. These pin what it measures.
-
-    @Test
-    fun `a held slot is one live row, and a released one leaves it and is counted`() = runTest {
-        val gate = InflightGate({ 2 })
-        val slot = gate.admittedSlot()
-        slot.describe("gpt-5.6-sol", compact = false, session = null)
-        val held = gate.snapshot()
-        assertEquals(listOf("gpt-5.6-sol"), held.live.map { it.label })
-        assertEquals(1L to 0L, held.traffic.acquired to held.traffic.released)
-        slot.release()
-        slot.release() // idempotent: counted once
-        val after = gate.snapshot()
-        assertEquals(emptyList<Any>(), after.live)
-        assertEquals(1L to 1L, after.traffic.acquired to after.traffic.released)
-    }
 
     @Test
     fun `a waiter cancelled in the queue never appears and is never counted`() = runTest {

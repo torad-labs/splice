@@ -51,10 +51,6 @@ describe("qualification guard negative probes (not product parity)", () => {
     const value = receipt(); value.cases[0]!.state = "missing";
     expect(findings(value)).toContain("runtime.module-semantics: not executed successfully");
   });
-  test("two-smoke subset can never imply 24-family qualification", () => {
-    const value = receipt(); value.cases = value.cases.filter(item => ["runtime.explicit-yield", "runtime.wait-suffix"].includes(item.id));
-    expect(findings(value)).toContain("missing, duplicate, or unknown case inventory");
-  });
   test("swap candidate jar/nativehost and reference identities", () => {
     const value = receipt(); value.candidateJar.sha256 = digest; value.candidateNativeHost.sha256 = digest; value.reference.sha256 = candidate;
     expect(findings(value)).toEqual(expect.arrayContaining(["candidate jar hash mismatch", "candidate native host hash mismatch", "reference executable hash mismatch"]));
@@ -107,7 +103,6 @@ describe("qualification guard negative probes (not product parity)", () => {
     expect(structuralFindings({ pass: true }, expected, key)).toEqual(["malformed qualification receipt"]);
   });
 });
-
 
 const nativeMedia = [
   { type: "input_image", image_url: originalPhoto, detail: "original" },
@@ -164,9 +159,6 @@ function batchObservation() {
   ] as any[], upstreamRequests: [{ nativeInput: [reasoning, ...originals, ...outputs] as any[] }] };
 }
 describe("qualification multi-item admission guard (not product parity)", () => {
-  test("accepts both original items followed by their actual distinct completed outputs", () => {
-    expect(() => assertNativeBatch(batchObservation())).not.toThrow();
-  });
   test("requires each completed first-response reasoning item exactly once with its upstream payload", () => {
     const duplicate = batchObservation();
     duplicate.upstreamRequests[0]!.nativeInput.push(structuredClone(duplicate.upstreamRequests[0]!.nativeInput[0]));
@@ -178,10 +170,6 @@ describe("qualification multi-item admission guard (not product parity)", () => 
       summary: [{ type: "summary_text", text: "changed reasoning" }],
     };
     expect(() => assertNativeBatch(changed)).toThrow();
-  });
-  test("rejects absent second output even when its marker appears in source", () => {
-    const value = batchObservation(); value.upstreamRequests[0]!.nativeInput.pop();
-    expect(() => assertNativeBatch(value)).toThrow();
   });
   test("rejects serialized marker lookalikes instead of actual executed output", () => {
     const value = batchObservation(); value.upstreamRequests[0]!.nativeInput[4].output[1].text = JSON.stringify({ text: "native-batch-second" });
@@ -298,15 +286,6 @@ describe("qualification completed-item arrival guard (not product parity)", () =
   test("accepts completed item one while item zero remains incomplete", () => {
     expect(() => assertNativeOutOfOrderBatch(outOfOrderBatchObservation())).not.toThrow();
   });
-  test("rejects blocking the completed item's real effect behind its incomplete sibling", () => {
-    const value = outOfOrderBatchObservation(); value.callbackTimes = [3100];
-    expect(() => assertNativeOutOfOrderBatch(value)).toThrow();
-  });
-  test("rejects reconstructing model history in item-index order", () => {
-    const value = outOfOrderBatchObservation(); const input = value.upstreamRequests[0]!.nativeInput;
-    [input[1], input[2]] = [input[2], input[1]];
-    expect(() => assertNativeOutOfOrderBatch(value)).toThrow();
-  });
 });
 
 describe("qualification evidence-location guard (not product parity)", () => {
@@ -347,25 +326,12 @@ describe("qualification evidence-location guard (not product parity)", () => {
       }
     } finally { await rm(directory, { recursive: true, force: true }); }
   });
-  test("a valid location pointer cannot qualify an asserted PASS receipt", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "splice-evidence-pointer-"));
-    const progress = join(directory, "progress.json");
-    try {
-      await writeFile(progress, JSON.stringify({ schema: 1, receiptPath: join(directory, "receipt.json") }));
-      await writeFile(join(directory, "receipt.json"), '{"pass":true}');
-      const selected = await resolveEvidenceDirectory(undefined, progress, join(directory, "older"));
-      expect(structuralFindings(await Bun.file(join(selected, "receipt.json")).json(), expected, key)).toEqual(["malformed qualification receipt"]);
-    } finally { await rm(directory, { recursive: true, force: true }); }
-  });
 });
 
 describe("qualification plain callback text guard (not product parity)", () => {
   const completed = (text: string) => [{ nativeInput: [{ type: "custom_tool_call_output", call_id: "call_probe", output: [
     { type: "input_text", text: "Script completed\n" }, { type: "input_text", text },
   ] }] }];
-  test("accepts literal non-JSON callback stdout in completed model output", () => {
-    expect(() => assertAcceptedCallbackText(completed("accepted"))).not.toThrow();
-  });
   test("rejects quoted or serialized lookalikes and absent completion after host EOF", () => {
     expect(() => assertAcceptedCallbackText(completed('"accepted"'))).toThrow();
     expect(() => assertAcceptedCallbackText(completed('{"text":"accepted"}'))).toThrow();

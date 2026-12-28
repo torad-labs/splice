@@ -91,14 +91,6 @@ describe("door-claude-lane", () => {
     expect(b.reply).toBe(borealis.reply());
   });
 
-  test("a session that has picked nothing runs the model the lane says it starts on", async () => {
-    const x = await session(s);
-    // its first turn asks for the model the launch set (ANTHROPIC_MODEL), as a real session's does
-    const t = await ask(x, { model: x.sets.ANTHROPIC_MODEL });
-    expect(t.status).toBe(200);
-    expect(t.reply).toBe(astra.reply());
-  });
-
   test("an Anthropic model no head serves is refused by name, never run as the lane's default", async () => {
     const x = await session(s);
     const before = astra.completions().length + borealis.completions().length;

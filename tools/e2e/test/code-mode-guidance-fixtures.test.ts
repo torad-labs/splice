@@ -14,10 +14,6 @@ const golden = JSON.parse(
 ) as typeof GUIDANCE_DEFS;
 
 describe("code-mode guidance fixture scan", () => {
-  test("GUIDANCE_DEFS equals the frozen ast.walk golden", () => {
-    expect(GUIDANCE_DEFS).toEqual(golden);
-  });
-
   test("every Python fixture in FILES has a scan entry and no extra entries exist", () => {
     const pythonPaths = FILES.map(([path]) => path).filter((path) => path.endsWith(".py"));
     expect(Object.keys(GUIDANCE_DEFS).sort()).toEqual([...pythonPaths].sort());

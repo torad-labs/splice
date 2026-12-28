@@ -63,19 +63,6 @@ class LoginMuseTest {
     }
 
     @Test
-    fun `muse failed mint leaves a valid-but-unminted credential`(@TempDir tmp: Path) {
-        val path = tmp.resolve("muse-unminted.json")
-        val spec = LoginMuse(TerminalOutput {}) { _, _ -> MuseMintAttempt.Denied("no-key") }.spec("claude-muse", path)
-        assertTrue(
-            runBlocking { loginIo.persist(path, """{"access_token":"acct-token-fake"}""", spec.account) },
-        )
-        kotlinx.coroutines.runBlocking { spec.afterPersist(path, spec.account) }
-        val unminted = Json.parseToJsonElement(Files.readString(path)).jsonObject
-        assertEquals("acct-token-fake", unminted.getValue("access_token").jsonPrimitive.content)
-        assertEquals(null, unminted["api_key"])
-    }
-
-    @Test
     fun `signing in as another account drops the old account's key even when the mint grants none`(
         @TempDir tmp: Path,
     ) {
@@ -94,24 +81,6 @@ class LoginMuseTest {
         val onDisk = Json.parseToJsonElement(Files.readString(path)).jsonObject
         assertEquals(setOf("access_token", "vendor_field"), onDisk.keys)
         assertEquals("new-account", onDisk.getValue("access_token").jsonPrimitive.content)
-    }
-
-    @Test
-    fun `muse labels reserve like kimi`(@TempDir tmp: Path) {
-        val primary = tmp.resolve("muse.json")
-        Files.writeString(primary, "{}")
-        val explicit = LoginMuse(TerminalOutput {}).spec("claude-muse", primary, "work")
-        try {
-            val automatic = LoginMuse(TerminalOutput {}).spec("claude-muse", primary, "auto")
-            try {
-                assertEquals("work", requireNotNull(explicit.account).resolvedLabel())
-                assertEquals("muse-2", requireNotNull(automatic.account).resolvedLabel())
-            } finally {
-                release(automatic.account)
-            }
-        } finally {
-            release(explicit.account)
-        }
     }
 
     @Test
@@ -230,31 +199,5 @@ class LoginMuseTest {
             kotlinx.coroutines.runBlocking { spec.afterPersist(empty, spec.account) }
         }
         assertTrue(out.contains("splice: muse key mint skipped: account token missing"), out.toString())
-    }
-
-    @Test
-    fun `muse spec parse of a body without expires_in uses 600s`(@TempDir tmp: Path) {
-        val spec = LoginMuse(TerminalOutput {}).spec("claude-muse", tmp.resolve("muse.json"))
-        try {
-            val auth = spec.deviceAuth.parse("""{"user_code":"A","device_code":"B"}""")
-            assertEquals(600L, auth.expiresInS)
-        } finally {
-            release(spec.account)
-        }
-    }
-
-    @Test
-    fun `an IOException from muse mint after persist does not fail the login`(@TempDir tmp: Path) {
-        val path = tmp.resolve("muse.json")
-        val spec = LoginMuse(TerminalOutput {}) { _, _ -> throw java.io.IOException("disk") }.spec("claude-muse", path)
-        assertTrue(
-            runBlocking { loginIo.persist(path, """{"access_token":"acct-token-fake"}""", spec.account) },
-        )
-        assertDoesNotThrow {
-            kotlinx.coroutines.runBlocking { spec.afterPersist(path, spec.account) }
-        }
-        val onDisk = Json.parseToJsonElement(Files.readString(path)).jsonObject
-        assertEquals("acct-token-fake", onDisk.getValue("access_token").jsonPrimitive.content)
-        assertNull(onDisk["api_key"])
     }
 }

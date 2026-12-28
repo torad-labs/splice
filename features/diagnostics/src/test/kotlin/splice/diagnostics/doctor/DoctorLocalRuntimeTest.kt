@@ -154,19 +154,6 @@ class DoctorLocalRuntimeTest {
     }
 
     @Test
-    fun `doctor applies the daemon's per-head window override in both directions`() {
-        // Boot builds catalogFor(head, contextWindowOverride): an override wider than the served window
-        // makes the daemon refuse the row, so doctor must FAIL it too; one narrower makes both accept.
-        val wide = DoctorLocalRuntime(DoctorTestPorts.local(up), override = { _, _ -> 65536L })
-        val widened = wide.localChecks(TopologyLoader.parse(toml), live = false)
-        assertEquals(CheckStatus.FAIL, widened.first { it.name == "local:ollama/qwen3:4b" }.status)
-        val declared = toml.replace("port = 3901", "port = 3901\ncontext_window = 65536")
-        val narrow = DoctorLocalRuntime(DoctorTestPorts.local(up), override = { _, _ -> 8192L })
-        val narrowed = narrow.localChecks(TopologyLoader.parse(declared), live = false)
-        assertEquals(CheckStatus.OK, narrowed.first { it.name == "local:ollama/qwen3:4b" }.status)
-    }
-
-    @Test
     fun `the real config override reads the head's own overrides table like the daemon does`(@TempDir tmp: Path) {
         // Daemon.kt feeds ConfigService BOTH the global layer and [heads.<key>.overrides]; a doctor that
         // built only the global layer said OK for a row boot refuses (REVIEW 2/3 false split).

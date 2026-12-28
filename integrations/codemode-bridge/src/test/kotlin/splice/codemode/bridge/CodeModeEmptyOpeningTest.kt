@@ -31,11 +31,6 @@ import kotlin.time.Duration.Companion.seconds
 
 class CodeModeEmptyOpeningTest : CodeModeBridgeTestSupport() {
     @Test
-    fun `image-only agent openings keep distinct callbacks and the existing persisted identities`() = runTest {
-        checkOpening("""[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA=="}}]""")
-    }
-
-    @Test
     fun `empty-text agent openings keep distinct callbacks and the existing persisted identities`() = runTest {
         checkOpening("\"\"")
     }

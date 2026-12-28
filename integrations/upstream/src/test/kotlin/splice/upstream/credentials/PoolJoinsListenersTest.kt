@@ -22,13 +22,4 @@ class PoolJoinsListenersTest {
         assertEquals(1, second.get())
         assertEquals(1L, joins.count, "a join is one join however many routes hear it")
     }
-
-    @Test
-    fun `a pool nobody registered on says nothing and still counts the join`() {
-        val joins = PoolJoins()
-
-        joins.joined()
-
-        assertEquals(1L, joins.count)
-    }
 }

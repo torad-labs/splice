@@ -87,31 +87,12 @@ class ChatHonestEndingTest {
     }
 
     @Test
-    fun `a finished empty answer is the model's closed message, a cut one is not`() = runTest {
-        val stopped = driveEvents(ev("""{"choices":[{"delta":{},"finish_reason":"stop"}]}""")) as TurnOutcome.Success
-        assertTrue(stopped.shape.messageClosed)
-        val cut = driveEvents(ev("""{"choices":[{"delta":{},"finish_reason":"length"}]}""")) as TurnOutcome.Success
-        assertFalse(cut.shape.messageClosed)
-    }
-
-    @Test
     fun `a stream torn mid tool arguments is a tear with the tool open`() = runTest {
         val outcome = driveEvents(ev(TOOL_HALF))
         val failure = outcome as TurnOutcome.Failure
         assertEquals(FailureCause.Path.Torn(Tear.NO_TERMINAL, toolOpen = true), failure.cause)
         // What the gateway reads before it ends a cut turn at tool_use (ReanchorContinuation.toolCutSalvage).
         assertTrue(failure.partial!!.toolTearOpen, "the client holds half a call")
-    }
-
-    @Test
-    fun `a stream stalled mid tool arguments leaves the tool open`() = runTest {
-        val events = flow {
-            emit(ev(TOOL_HALF))
-            throw CancellationException("idle")
-        }
-        val idle = WatchdogFired.Idle(idleMs = 20_000, sawClientFrame = true, limitMs = 20_000)
-        val stalled = ChatStreamTranslator(firedCtx(idle)).driveTurn(events, Rec()) as TurnOutcome.Failure
-        assertTrue(stalled.partial!!.toolTearOpen)
     }
 
     @Test

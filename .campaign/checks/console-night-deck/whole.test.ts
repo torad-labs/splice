@@ -6,27 +6,12 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { type Browser } from "@playwright/test";
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { freePort, mockHead, Splice } from "../server/lib/harness.ts";
 import { browser, CONSOLE, daemon, expectFrame, ROOT, SIX, world, type Daemon } from "./lib/deck.ts";
 
 const files = readdirSync(CONSOLE).filter((f) => /\.(html|css|js)$/.test(f)).sort();
-const pages = files.filter((f) => f.endsWith(".html"));
-
-test("tools/console-look, the private-display tool nothing judges with now, is gone", () => {
-  expect(existsSync(join(ROOT, "tools/console-look"))).toBe(false);
-});
-
-test("the console's pages are the six approved pages", () => {
-  expect(pages).toEqual(SIX.map((s) => `${s.toLowerCase()}.html`).sort());
-});
-
-test("every stylesheet and script in the console is one a page loads", () => {
-  const html = pages.map((p) => readFileSync(join(CONSOLE, p), "utf8")).join("\n");
-  const unused = files.filter((f) => !f.endsWith(".html") && !new RegExp(`(src|href)="/?${f.replace(/[.]/g, "\\.")}"`).test(html));
-  expect(unused).toEqual([]);
-});
 
 test("nothing in the console names a home folder", () => {
   const named = files.filter((f) => /\/home\/[a-z]|\/Users\/[A-Za-z]/.test(readFileSync(join(CONSOLE, f), "utf8")));

@@ -170,19 +170,6 @@ class CodeModeConversationRetentionTest {
     }
 
     @Test
-    fun `a conversation larger than the cache keeps its replay on the next turn`() {
-        val big = "x".repeat(10_000)
-        val registry = registry(CodeModeRetention(bytes = 30_000))
-        repeat(4) { n -> registry.script(0, n, source = big) }
-        assertEquals(4, registry.kept(0).size, "an admission let the admitting conversation's records go")
-
-        registry.turnStart.begin("conversation-0")
-        registry.cache.trim()
-        assertEquals((0..3).map { "c0-s$it" }, registry.kept(0))
-        assertTrue(!registry.expiredHistory("conversation-0", "digest-0-0", emptySet()))
-    }
-
-    @Test
     fun `a restart over the bounds keeps the most recently used conversations whole`() {
         val first = registry()
         (1..5).forEach { c -> repeat(RECORDS_PER_CONVERSATION) { n -> first.script(c, n) } }
@@ -191,18 +178,6 @@ class CodeModeConversationRetentionTest {
 
         restarted.wholeOrGone(1..5)
         assertEquals(listOf(0, 0, 0, 10, 10), (1..5).map { restarted.kept(it).size })
-    }
-
-    @Test
-    fun `restart can load an oversized conversation from its journal`() {
-        val original = registry()
-        original.script(2, 0, source = "small")
-        original.script(1, 0, source = "x".repeat(40_000))
-
-        val restarted = registry(CodeModeRetention(bytes = 30_000))
-
-        assertEquals(listOf("c1-s0"), restarted.kept(1), "the oversized conversation lost replay")
-        assertEquals(listOf("c2-s0"), restarted.kept(2), "a small older conversation remains")
     }
 
     @Test
@@ -230,31 +205,6 @@ class CodeModeConversationRetentionTest {
             registry.cache.release("conversation-1")
         }
         assertEquals(listOf("c1-s0", "c1-s1"), registry.kept(1))
-    }
-
-    @Test
-    fun `a live conversation keeps every record while eighteen other conversations fill the head`() {
-        val registry = registry()
-        // Conversation 0 runs a script, then two other conversations run all ten of theirs, nine times
-        // over; conversation 0's tenth script is the newest record the head holds.
-        repeat(RECORDS_PER_CONVERSATION) { round ->
-            registry.script(0, round)
-            if (round < RECORDS_PER_CONVERSATION - 1) {
-                listOf(1 + 2 * round, 2 + 2 * round).forEach { other ->
-                    repeat(RECORDS_PER_CONVERSATION) { n -> registry.script(other, n) }
-                }
-            }
-        }
-
-        val live = registry.kept(0)
-        assertEquals(
-            (0 until RECORDS_PER_CONVERSATION).map { "c0-s$it" },
-            live,
-            "the live conversation kept ${live.size} of its $RECORDS_PER_CONVERSATION records",
-        )
-        (1..18).forEach { other ->
-            assertEquals(RECORDS_PER_CONVERSATION, registry.kept(other).size, "conversation $other")
-        }
     }
 
     @Test

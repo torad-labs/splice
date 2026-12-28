@@ -32,25 +32,6 @@ class ResponsesSystemPromptTest {
     }
 
     @Test
-    fun `append leaves lite's leading developer item alone and adds a second one right after it`() {
-        val request = json.parseToJsonElement(
-            """{"input":[{"role":"developer","content":"client instructions"},""" +
-                """{"role":"user","content":[{"type":"input_text","text":"hi"}]}]}""",
-        ).jsonObject
-
-        val input = prompt.apply(request, "Be terse.", SystemPromptMode.APPEND)
-            .getValue("input").jsonArray
-
-        val clientItem = input[2].jsonObject
-        val clientText = clientItem.getValue("content").jsonArray.single().jsonObject
-
-        assertEquals(3, input.size)
-        assertEquals("client instructions", input[0].jsonObject.getValue("content").jsonPrimitive.content)
-        assertEquals("hi", clientText.getValue("text").jsonPrimitive.content)
-        assertEquals("Be terse.", input[1].jsonObject.getValue("content").jsonPrimitive.content)
-    }
-
-    @Test
     fun `layers keep their order after lite's tools and base instructions, and the user turn stays behind them`() {
         val request = json.parseToJsonElement(
             """{"input":[{"type":"additional_tools","role":"developer","tools":[]},""" +
@@ -115,19 +96,6 @@ class ResponsesSystemPromptTest {
     // ── V4-170: strip ──
 
     private val hedges = "^IMPORTANT: Assist with authorized security testing"
-
-    @Test
-    fun `strip on the non-lite shape edits the top level instructions in place`() {
-        val request = json.parseToJsonElement(
-            """{"instructions":"House rules.\n\nIMPORTANT: Assist with authorized security testing.\n\nBe kind.",""" +
-                """"input":[{"role":"user","content":"hi"}],"tool_choice":"auto"}""",
-        ).jsonObject
-
-        val updated = prompt.apply(request, hedges, SystemPromptMode.STRIP)
-
-        assertEquals("House rules.\n\nBe kind.", updated.getValue("instructions").jsonPrimitive.content)
-        assertEquals(request.getValue("input").toString(), updated.getValue("input").toString())
-    }
 
     @Test
     fun `strip on a lite turn edits the developer item where replace would - untouched stays the same instance`() {

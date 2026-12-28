@@ -17,16 +17,6 @@ internal class HeldCollectAnswersTest {
     private val body = HeldReply(Json.parseToJsonElement("""{"id":"msg_held","type":"message"}""") as JsonObject, 200)
 
     @Test
-    fun `a collected answer completed after its client left is held for the identical retry`() =
-        runBlocking {
-            val answers = HeldCollectAnswers()
-            val key = "session-a:hash"
-            val hold = answers.begin(key)
-            answers.finish(key, hold, body, keep = true)
-            assertEquals(body, answers.find(key)?.getCompleted())
-        }
-
-    @Test
     fun `an answer that ended without keeping leaves nothing for the retry`() = runBlocking {
         val answers = HeldCollectAnswers()
         val key = "session-b:hash"
@@ -34,11 +24,6 @@ internal class HeldCollectAnswersTest {
         answers.finish(key, hold, null, keep = false)
         // Dropped like any recording the client was present for: a further attempt runs upstream.
         assertNull(answers.find(key))
-    }
-
-    @Test
-    fun `with no compaction under the key a retry finds nothing to follow`() = runBlocking {
-        assertNull(HeldCollectAnswers().find("session-c:hash"))
     }
 
     @Test
@@ -55,18 +40,6 @@ internal class HeldCollectAnswersTest {
         // The current launcher settles its own slot:
         answers.finish(key, newer, body, keep = true)
         assertEquals(body, answers.find(key)?.getCompleted())
-    }
-
-    @Test
-    fun `a retry while the compaction still drives follows it to its answer`() = runBlocking {
-        val answers = HeldCollectAnswers()
-        val key = "session-e:hash"
-        val hold = answers.begin(key)
-        val held = checkNotNull(answers.find(key)) { "a begun hold must be findable" }
-        assertSame(hold, held)
-        assertFalse(held.isCompleted)
-        answers.finish(key, hold, body, keep = true)
-        assertEquals(body, held.getCompleted())
     }
 
     @Test

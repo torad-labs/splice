@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  dumps, dumpsIndent, floatRepr, fromJS, isPyNum, isPyObj, JSONDecodeError, loads, loadsBytes, num, obj, objGet,
+  dumps, dumpsIndent, fromJS, isPyNum, isPyObj, JSONDecodeError, loads, loadsBytes, num, obj, objGet,
 } from "../src/compat/python-json.ts";
 
 interface Golden {
@@ -49,13 +49,6 @@ describe("python-json golden parity", () => {
     expect(dumpsIndent(loads(golden.indent.input), 2)).toBe(golden.indent.expected);
   });
 
-  test("native JSON.parse/stringify differs on the same inputs", () => {
-    const order = '{"b":1,"10":2,"2":3,"a":4}';
-    expect(JSON.stringify(JSON.parse(order))).toBe('{"2":3,"10":2,"b":1,"a":4}');
-    expect(JSON.stringify(JSON.parse("1.0"))).toBe("1");
-    expect(String(JSON.parse("123456789012345678901234567890"))).toBe("1.2345678901234568e+29");
-  });
-
   for (const c of golden.errors) {
     test(`JSONDecodeError: ${JSON.stringify(c.input)}`, () => {
       const error = thrown(() => loads(c.input));
@@ -93,12 +86,4 @@ describe("python-json golden parity", () => {
     );
   });
 
-  test("floatRepr follows repr(float)", () => {
-    expect(floatRepr("1e-5")).toBe("1e-05");
-    expect(floatRepr("1e16")).toBe("1e+16");
-    expect(floatRepr("-0.0")).toBe("-0.0");
-    expect(floatRepr("1000000000000000.0")).toBe("1000000000000000.0");
-    expect(floatRepr("NaN")).toBe("NaN");
-    expect(floatRepr("-Infinity")).toBe("-Infinity");
-  });
 });

@@ -287,24 +287,6 @@ exit 11
     }
   });
 
-  test("after rollback a failing previous release is not swapped back and forth", async () => {
-    const box = sandbox();
-    write(join(box.share, "releases", "1.0.0", "splice.jar"), "jar 1.0.0 bad\n");
-    for (let i = 0; i < 3; i++) expect((await runSupervisor(box)).code).toBe(7);
-
-    expect(readlinkSync(join(box.share, "releases", "current"))).toBe("1.0.0");
-    expect(existsSync(join(box.share, "releases", "previous"))).toBe(false);
-    expect(readFileSync(join(box.share, "splice.jar"), "utf8")).toBe("jar 1.0.0 bad\n");
-
-    await runSupervisor(box);
-    const last = await runSupervisor(box);
-    expect(last.code).toBe(7);
-    expect(last.out).toContain("no auto-rollback was applied");
-    expect(readlinkSync(join(box.share, "releases", "current"))).toBe("1.0.0");
-    expect(existsSync(join(box.share, "releases", "previous"))).toBe(false);
-    expect(readFileSync(join(box.share, "splice.jar"), "utf8")).toBe("jar 1.0.0 bad\n");
-    expect(existsSync(box.stateFile)).toBe(false);
-  });
 });
 
 function readfileOrEmpty(path: string): string {

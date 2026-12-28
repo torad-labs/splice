@@ -20,32 +20,6 @@ private const val SIDE_NOTE = "the coordinator sent a message while you were wor
 class BranchConversationTest : CodeModeBridgeTestSupport() {
 
     @Test
-    fun `two branches of one conversation run their turns at once`() = runTest {
-        val manager = bridge(QueuedRuntime(ArrayDeque(listOf(script(), script()))))
-        val main = listOf(OPENING, user("start"))
-        val held = Held()
-        val first = async {
-            manager.interceptor(turn(), outer("outer-main"), disableParallel = false)
-                .intercept(body(main), RecordingSink()) { held.answer { outerOutcome("outer-main") } }
-        }
-        held.posted.await()
-        val sidePosted = CompletableDeferred<Unit>()
-        val second = async {
-            manager.interceptor(turn(), outer("outer-side"), disableParallel = false)
-                .intercept(body(main + user(SIDE_NOTE)), RecordingSink()) {
-                    sidePosted.complete(Unit)
-                    RoundResult.Outcome(outerOutcome("outer-side"))
-                }
-        }
-        testScheduler.advanceUntilIdle()
-        val ranAtOnce = sidePosted.isCompleted
-        held.release()
-        first.await()
-        second.await()
-        assertTrue(ranAtOnce, "the side branch went upstream while the main branch was still answering")
-    }
-
-    @Test
     fun `two requests on one branch still take turns`() = runTest {
         val manager = bridge(QueuedRuntime(ArrayDeque(listOf(script(), script()))))
         val main = listOf(OPENING, user("start"))

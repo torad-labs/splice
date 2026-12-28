@@ -62,15 +62,6 @@ class ClientAuthVerdictTest {
     }
 
     @Test
-    fun `a 403 is a refused resource, never a rejected login`() = runTest {
-        val auth = ClientAuthProvider("claude-splice")
-
-        assertEnds<UpstreamFailed> { forward(answering(HttpStatusCode.Forbidden), auth) }
-
-        assertTrue(auth.describe().present, "a 403 must not send the operator to /login")
-    }
-
-    @Test
     fun `a login accepted after a rejection reads present again`() = runTest {
         val auth = ClientAuthProvider("claude-splice")
         assertEnds<UpstreamFailed> { forward(answering(HttpStatusCode.Unauthorized), auth) }

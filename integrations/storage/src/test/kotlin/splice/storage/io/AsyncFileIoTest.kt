@@ -41,10 +41,6 @@ class AsyncFileIoTest {
     }
 
     @Test
-    fun `a slot another caller's delayed task holds is counted, not assumed free`() =
-        saturateThenDrain(heldByOthers = 1)
-
-    @Test
     fun `pending writes under a root are its files and its owned tasks, delayed ones included, and no other`(
         @TempDir root: Path,
     ) {

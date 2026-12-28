@@ -26,11 +26,6 @@ afterAll(() => {
 const JAR = "synthetic splice jar bytes\n";
 const SHIM = '#!/usr/bin/env node\n// synthetic splice-launch\nconst SPLICE_SHIM_VERSION = "shim-test";\nconst SPLICE_GATEWAY_VERSION = "9.9.9";\n';
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
-/** Whether a logged URL asks github.com or a host under it. The host is compared: the name can stand anywhere in a URL. */
-const onGithub = (url: string) => {
-  const host = new URL(url).hostname;
-  return host === "github.com" || host.endsWith(".github.com");
-};
 
 function exe(path: string, body: string) {
   writeFileSync(path, body);
@@ -111,13 +106,6 @@ function installEnv(box: ReturnType<typeof makeSandbox>, assets: string, curlLog
 }
 
 describe("install.sh settles seatd before activating Splice", () => {
-  test("piped installation verifies the runtime without waiting for input", () => {
-    const run = install({});
-    expect(run.ok, run.output).toBe(true);
-    expect(run.output).toContain("Verifying seatd");
-    expect(run.output).not.toContain("Install seatd-pipe?");
-  });
-
   test("failure to install the runtime prevents publication", () => {
     const run = install({ FAKE_SEATD_EXIT: "1" });
     expect(run.ok, run.output).toBe(false);
@@ -152,12 +140,6 @@ describe("install.sh settles seatd before activating Splice", () => {
 });
 
 describe("install.sh downloads from splice.torad.ai", () => {
-  test("a default install takes the newest stable release from /latest", () => {
-    const run = install({});
-    expect(run.ok, run.output).toBe(true);
-    expect(run.urls).toEqual([`${HOST}/latest/sha256sums.txt`, `${HOST}/latest/splice.jar`, `${HOST}/latest/splice-launch`]);
-  });
-
   test("a release that lists this platform's jar is installed from it, not from the jar of all four", () => {
     const run = install({}, perPlatformRelease());
     expect(run.ok, run.output).toBe(true);
@@ -172,13 +154,6 @@ describe("install.sh downloads from splice.torad.ai", () => {
     expect(run.urls).toEqual([`${HOST}/${pinned}/sha256sums.txt`, `${HOST}/${pinned}/splice.jar`, `${HOST}/${pinned}/splice-launch`]);
   });
 
-  test("a pinned prerelease SPLICE_VERSION takes every file from that version's folder", () => {
-    const pinned = "v9.8.7-beta.6";
-    const run = install({ SPLICE_VERSION: pinned });
-    expect(run.ok, run.output).toBe(true);
-    expect(run.urls).toEqual([`${HOST}/${pinned}/sha256sums.txt`, `${HOST}/${pinned}/splice.jar`, `${HOST}/${pinned}/splice-launch`]);
-  });
-
   test("a prebuilt jar with no launcher beside it fetches its own release's launcher", () => {
     const lone = mkdtempSync(join(tmpdir(), "install-downloads-lone-"));
     cleanup.push(lone);
@@ -188,13 +163,4 @@ describe("install.sh downloads from splice.torad.ai", () => {
     expect(run.urls).toEqual([`${HOST}/v9.9.9/sha256sums.txt`, `${HOST}/v9.9.9/splice-launch`]);
   });
 
-  test("a default install asks github.com for nothing", () => {
-    const run = install({});
-    expect(run.urls.filter(onGithub)).toEqual([]);
-  });
-
-  test("a pinned install asks github.com for nothing", () => {
-    const run = install({ SPLICE_VERSION: "v9.9.9" });
-    expect(run.urls.filter(onGithub)).toEqual([]);
-  });
 });

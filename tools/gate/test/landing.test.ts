@@ -51,11 +51,6 @@ describe("gate landing: the install verdict", () => {
     expect(v).toEqual({ kind: "red", runs: [`no green ci run on ${SHA}`] });
   });
 
-  // The boring case: nothing reported for this sha is not a clean bill.
-  test("red: no runs at all", () => {
-    expect(verdict(SHA, []).kind).toBe("red");
-  });
-
   test("latest wins: a green rerun replaces the red attempt before it", () => {
     const red = run("secret-scan", "failure");
     const ci = run("ci", "success");

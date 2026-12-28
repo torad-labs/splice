@@ -3,9 +3,7 @@
 // and the right rail the other providers; both rails and the composer are there; the old page's own files are gone.
 import { afterAll, beforeAll, test } from "bun:test";
 import { expect, type Browser } from "@playwright/test";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { browser, CONSOLE, daemon, expectFrame, lens, open, WIDE, world, type Daemon } from "./lib/deck.ts";
+import { browser, daemon, expectFrame, lens, open, WIDE, world, type Daemon } from "./lib/deck.ts";
 
 let b: Browser;
 let d: Daemon;
@@ -36,6 +34,3 @@ test("each account is a lane, shown by its name, and its name opens its glass", 
   }
 }, 60_000);
 
-test("the old Accounts page's own script and stylesheet are gone", () => {
-  for (const f of ["accounts.js", "accounts.css"]) expect(existsSync(join(CONSOLE, f)), f).toBe(false);
-});

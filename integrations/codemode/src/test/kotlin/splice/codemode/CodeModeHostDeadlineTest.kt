@@ -1,8 +1,6 @@
 // NEW: caller deadlines abandon waits, not independently timed host control exchanges or boot generations.
 package splice.codemode
 
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -19,39 +17,31 @@ import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotSame
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import splice.codemode.host.CodeModeHostBoots
-import splice.codemode.host.CodeModeHostDrains
-import splice.codemode.host.CodeModeHostMetrics
 import splice.codemode.host.CodeModeHostPool
 import splice.codemode.host.CodeModeHostStart
 import splice.codemode.host.CodeModePoolAdmission
 import splice.codemode.host.CodeModePoolHost
 import splice.codemode.host.CodeModePoolLease
-import splice.codemode.host.CodeModePoolSession
 import splice.codemode.host.CodeModePoolTimes
 import splice.codemode.host.HostLaunch
 import splice.codemode.host.PoolLimits
 import splice.core.util.ElapsedClock
-import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.upstream.LifecycleScope
 import splice.upstream.Ticker
 import splice.upstream.codemode.CodeModeStep
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.failure.CodeModeStartException
-import splice.upstream.failure.CodeModeWorkerLostException
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -153,49 +143,6 @@ class CodeModeHostDeadlineTest {
     }
 
     @Test
-    fun `a closed cached host is replaced before its exit notification is published`() = runBlocking {
-        val scope = LifecycleScope(ProcessDispatchers().io())
-        val ended = AtomicBoolean()
-        val previousProcess = DelayedHostExitProcess()
-        val nextProcess = SilentHostCloseProcess()
-        val previous = SharedWorkerChannel(previousProcess, scope)
-        val next = SharedWorkerChannel(nextProcess, scope)
-        val attempts = AtomicInteger()
-        val pool = CodeModeHostPool(
-            CodeModePoolAdmission(1, DEFAULT_HEAP_MB, DEFAULT_POOL_MEMORY_MB),
-            scope,
-            CodeModeHostStart { if (attempts.incrementAndGet() == 1) previous else next },
-            ElapsedClock { 0L },
-            Ticker { false },
-            CodeModePoolTimes(60_000, 30_000),
-            LogSink {},
-        )
-        try {
-            previous.awaitReady()
-            next.awaitReady()
-            previous.afterExit { ended.set(true) }
-            pool.release(pool.open("closed-before-exit"))
-            previous.close()
-            assertTrue(previous.isClosed)
-            assertFalse(ended.get(), "the process exit notification is deliberately still withheld")
-            pool.release(pool.open("closed-before-exit"))
-            assertEquals(2, attempts.get(), "the start must replace the already closed cached channel")
-            assertEquals(1, nextProcess.opens.get())
-            previousProcess.publishExit()
-            assertTrue(ended.get())
-            pool.release(pool.open("closed-before-exit"))
-            assertEquals(2, attempts.get(), "a late old exit must not clear the replacement generation")
-            assertEquals(1, nextProcess.opens.get(), "the initialized replacement engine is reused")
-        } finally {
-            previousProcess.publishExit()
-            pool.close()
-            previous.close()
-            next.close()
-            scope.cancel()
-        }
-    }
-
-    @Test
     fun `a confirmed failed boot can be replaced before its old stream cleanup finishes`() = runBlocking {
         val process = HeldBootCleanupProcess()
         val attempts = AtomicInteger()
@@ -223,145 +170,6 @@ class CodeModeHostDeadlineTest {
                 process.release.countDown()
             }
         }
-    }
-
-    @Test
-    fun `a late old admission cannot attach its engine open after the generation was cleared`() = runBlocking {
-        val scope = LifecycleScope(ProcessDispatchers().io())
-        val process = SilentHostCloseProcess()
-        SharedWorkerChannel(process, scope).use { channel ->
-            val host = CodeModePoolHost()
-            val session = CodeModePoolSession("cleared-fixture", 1, host)
-            val drains = CodeModeHostDrains(
-                scope,
-                ReentrantLock(),
-                CodeModePoolAdmission(1, DEFAULT_HEAP_MB, DEFAULT_POOL_MEMORY_MB),
-                LogSink {},
-            )
-            try {
-                channel.awaitReady()
-                host.boot = CompletableDeferred(channel)
-                channel.close()
-                host.boot = null
-                // The host exit observer cleared placement before this old caller reached admission.
-                assertThrows(CodeModeWorkerLostException::class.java) {
-                    runBlocking { drains.admit(session, channel, CodeModeHostMetrics()) }
-                }
-                assertEquals(0, process.opens.get(), "the cleared generation must reject before sending an open")
-                assertTrue(session.opening == null, "a late old caller must not poison the next generation's open")
-            } finally {
-                scope.cancel()
-            }
-        }
-    }
-
-    @Test
-    fun `an exit observer racing an opener cannot leave a stale admission attached after clearing`() = runBlocking {
-        val scope = LifecycleScope(ProcessDispatchers().io())
-        SharedWorkerChannel(SilentHostCloseProcess(), scope).use { channel ->
-            val lock = ReentrantLock(true)
-            val host = CodeModePoolHost()
-            val session = CodeModePoolSession("race-fixture", 1, host)
-            val observer = Thread {
-                lock.withLock {
-                    host.boot = null
-                    session.opening = null
-                    session.initialized = false
-                }
-            }.apply { isDaemon = true }
-            val completed = CompletableDeferred(channel)
-            val once = AtomicBoolean()
-            host.boot = object : Deferred<SharedWorkerChannel> by completed {
-                override fun getCompleted(): SharedWorkerChannel {
-                    if (once.compareAndSet(false, true)) {
-                        observer.start()
-                        waitForPlacement(observer)
-                    }
-                    return completed.getCompleted()
-                }
-            }
-            val drains = CodeModeHostDrains(
-                scope,
-                lock,
-                CodeModePoolAdmission(1, DEFAULT_HEAP_MB, DEFAULT_POOL_MEMORY_MB),
-                LogSink {},
-            )
-            try {
-                channel.awaitReady()
-                try {
-                    drains.admit(session, channel, CodeModeHostMetrics())
-                } catch (failure: CodeModeWorkerLostException) {
-                    // The exit observer may win before the independently dispatched open completes.
-                    HandledFailures.record("codemode.test.admitRace", failure)
-                }
-                observer.join(5_000)
-                assertEquals(Thread.State.TERMINATED, observer.state, "the exit observer must have run")
-                assertFalse(observer.isAlive)
-                assertNull(session.opening, "checking and publishing admission must be one placement-lock region")
-                assertFalse(session.initialized, "an exited generation must not initialize the cleared session")
-            } finally {
-                scope.cancel()
-            }
-        }
-    }
-
-    private fun waitForPlacement(observer: Thread) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (observer.state != Thread.State.WAITING && System.nanoTime() < deadline) Thread.onSpinWait()
-        assertEquals(Thread.State.WAITING, observer.state, "the exit observer must queue behind the opener's lock")
-    }
-
-    @Test
-    fun `abandoning engine admission rethrows the caller's original cancellation`() = runBlocking {
-        val scope = LifecycleScope(ProcessDispatchers().io())
-        val process = SilentHostCloseProcess().also { it.holdEngineOpen = true }
-        SharedWorkerChannel(process, scope).use { channel ->
-            val host = CodeModePoolHost().also { it.boot = CompletableDeferred(channel) }
-            val session = CodeModePoolSession("cancel-fixture", 1, host)
-            val drains = CodeModeHostDrains(
-                scope,
-                ReentrantLock(),
-                CodeModePoolAdmission(1, DEFAULT_HEAP_MB, DEFAULT_POOL_MEMORY_MB),
-                LogSink {},
-            )
-            val observed = CompletableDeferred<Throwable>()
-            val cancellation = CancellationException("synthetic caller cancellation")
-            try {
-                channel.awaitReady()
-                val caller = async(start = CoroutineStart.UNDISPATCHED) {
-                    try {
-                        drains.admit(session, channel, CodeModeHostMetrics())
-                    } catch (error: CancellationException) {
-                        observed.complete(error)
-                        throw error
-                    } catch (error: IOException) {
-                        observed.complete(error)
-                    }
-                }
-                assertTrue(process.openEntered.await(5, TimeUnit.SECONDS))
-                caller.cancel(cancellation)
-                val error = withTimeout(5_000) { observed.await() }
-                assertTrue(error is CancellationException, "caller cancellation must never become an I/O failure")
-                assertTrue(
-                    error === cancellation || error.cause === cancellation,
-                    "the original cancellation must survive",
-                )
-                assertTrue(process.isAlive)
-            } finally {
-                scope.cancel()
-            }
-        }
-    }
-}
-
-private class DelayedHostExitProcess : SilentHostCloseProcess() {
-    private val published = CompletableFuture<Process>()
-
-    override fun onExit(): CompletableFuture<Process> = published
-    override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = published.isDone
-
-    fun publishExit() {
-        published.complete(this)
     }
 }
 

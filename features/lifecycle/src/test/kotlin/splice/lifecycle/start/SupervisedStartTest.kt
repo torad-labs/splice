@@ -24,10 +24,7 @@ import kotlin.io.path.readText
 
 private const val SHIM = "app/src/main/dist/bin/splice-launch"
 private const val UNIT = "splice.service"
-private const val CANARY_UNIT = "splice-canary.service"
-
 class SupervisedStartTest {
-
     /** A systemctl that records every call; `cat` answers [unitPresent], `start` answers [startOk],
      *  `is-active` answers [active]. */
     private class FakeSystemctl(
@@ -58,13 +55,6 @@ class SupervisedStartTest {
     private val settings = DaemonSettings(TerminalOutput(System.err::println))
 
     @Test
-    fun `no selector and a unit on the box routes to the unit, by the configured name`() {
-        val ctl = FakeSystemctl()
-        assertEquals(ColdStartRoute.Unit(CANARY_UNIT), SupervisedStart(ctl, env(), settings).route(CANARY_UNIT))
-        assertEquals(listOf(listOf("cat", CANARY_UNIT)), ctl.calls)
-    }
-
-    @Test
     fun `every harness selector routes to the raw spawn without asking systemctl, whitespace included`() {
         for (selector in harnessSelectors) {
             for (value in listOf("/x", " ")) {
@@ -77,12 +67,6 @@ class SupervisedStartTest {
         // An EMPTY selector is unset, as the shim's ${X:-} reads it.
         val emptySelector = SupervisedStart(FakeSystemctl(), env("SPLICE_CONFIG" to ""), settings).route(UNIT)
         assertEquals(ColdStartRoute.Unit(UNIT), emptySelector)
-    }
-
-    @Test
-    fun `no unit on the box routes to the raw spawn`() {
-        val route = SupervisedStart(FakeSystemctl(unitPresent = false), env(), settings).route(UNIT)
-        assertTrue(route is ColdStartRoute.Raw && UNIT in route.reason, route.toString())
     }
 
     // ── DaemonLaunch, the composer ────────────────────────────────────────────────────────────

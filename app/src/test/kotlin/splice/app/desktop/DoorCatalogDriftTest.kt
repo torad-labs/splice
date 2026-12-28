@@ -83,21 +83,6 @@ internal class DoorCatalogDriftTest {
     }
 
     @Test
-    fun `a login that comes back on a door nothing reads joins Desktop's list at the next credential beat`() = door {
-        alt.signedIn = false
-        credentialBeat.beat()
-        awaitUntil("Desktop's list leaves the provider signed out") { desktopModels() == setOf(XAI) }
-        alt.signedIn = true
-        // Beat on while waiting, as the daemon's beat does: one that lands while the last republish finishes asks
-        // for none, and the next one asks.
-        awaitUntil("Desktop's list takes the provider back") {
-            credentialBeat.beat()
-            desktopModels() == setOf(XAI, ALT)
-        }
-        assertEquals(setOf("xai", "xai-alt"), catalogProviders())
-    }
-
-    @Test
     fun `api models serves the catalog of the providers signed in now, as the door's lists do`() = door {
         assertEquals(setOf("xai", "xai-alt"), catalogProviders())
         alt.signedIn = false

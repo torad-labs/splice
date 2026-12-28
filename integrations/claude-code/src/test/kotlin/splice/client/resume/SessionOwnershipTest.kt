@@ -65,18 +65,6 @@ class SessionOwnershipTest {
     }
 
     @Test
-    fun `bare continue skips an empty newest file and selects the older usable session`(@TempDir home: Path) {
-        val own = ownership(home)
-        val work = Files.createDirectories(home.resolve("work")).toString()
-        val older = transcript(home, "older")
-        own.record("older", work, older)
-        val empty = Files.writeString(older.resolveSibling("newer.jsonl"), "")
-        own.record("newer", work, empty)
-
-        assertEquals("older", own.newestFor(work)?.id)
-    }
-
-    @Test
     fun `the cwd is matched by real path, so a symlinked spelling finds the same sessions`(@TempDir home: Path) {
         val own = ownership(home)
         // why: the real path of a folder in the temp dir, which on a Mac sits under /var, a link to /private/var

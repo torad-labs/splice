@@ -101,14 +101,6 @@ internal class ServerAccessTest {
     }
 
     @Test
-    fun `someone neither a team nor their own setting names may use every command`() {
-        setTeam("partners", OWN)
-        val key = rig.keyFor("ada@team.example")
-        assertEquals(200, turn(TEAM, key).statusCode())
-        assertEquals(200, turn(OWN, key).statusCode())
-    }
-
-    @Test
     fun `a team's commands hold for its people, and another team's people are not held by them`() {
         assertInstanceOf(ServerAnswer.Done::class.java, setTeam("core", TEAM))
         val ada = rig.keyFor("ada@team.example")

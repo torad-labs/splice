@@ -61,14 +61,6 @@ class LimitTailTranscriptTest {
     private val notice = "<task-notification>the job ended</task-notification>"
 
     @Test
-    fun `a job's notice after a finished answer does not make the limit cut its work`() {
-        val end = end(prompt(1, "Build it"), said(2, "Done."), prompt(3, notice), error(4, LIMITED))
-        val stop = requireNotNull(end.stop)
-        assertFalse(stop.midWork)
-        assertFalse(stop.asksPerson)
-    }
-
-    @Test
     fun `a question still waits for its person after a job's notice met the limit`() {
         val question = said(2, "Shall I delete the old one?")
         val stop = requireNotNull(end(prompt(1, "Build it"), question, prompt(3, notice), error(4, LIMITED)).stop)

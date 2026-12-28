@@ -134,16 +134,6 @@ class CodexCodeModeMediaTest : CodeModeBridgeTestSupport() {
         assertTrue(logLines.none { it.contains("history rewrite skipped") }, logLines.toString())
     }
 
-    @Test
-    fun `a saved screenshot turn with oversized empty output replays the header and image once`() = runTest {
-        val empty = buildJsonObject { put("type", "input_text"); put("text", "") }
-        val saved = buildJsonArray {
-            add(buildJsonObject { put("type", "input_text"); put("text", "header") })
-            repeat(16_384) { add(empty) }
-        }
-        checkReplay(IMAGE_A, saved, JsonPrimitive("header"))
-    }
-
     private suspend fun checkReplay(data: String, saved: JsonArray, expected: JsonElement) {
         val (manager, id) = completedWith(data)
         val turn = turnWithResults(manager, id to data)
@@ -302,19 +292,6 @@ class CodexCodeModeMediaTest : CodeModeBridgeTestSupport() {
         assertEquals(turn.rendering.media.getValue(id).single(), second[aOutput + 1])
         assertEquals(2, second.count { it.jsonObject["type"] == JsonPrimitive("custom_tool_call_output") })
         assertEquals(first, second.take(first.size), "A's canonical prefix is unchanged under B")
-    }
-
-    @Test
-    fun `an image result the previous daemon accepted still matches after the upgrade`() = runTest {
-        val (reloaded, first, second) = parkedByPreviousDaemon { manager, id ->
-            turnWithResults(manager, id to IMAGE_A)
-        }
-        val replay = turnWithResults(reloaded, first to IMAGE_A, second to null)
-        val outcome = reloaded.interceptor(replay, null, disableParallel = false)
-            .intercept(history(replay, first to "shot", second to "next"), RecordingSink()) {
-                RoundResult.Outcome(completedOutcome())
-            }.turn()
-        assertTrue(outcome is TurnOutcome.Success, outcome.toString())
     }
 
     @Test

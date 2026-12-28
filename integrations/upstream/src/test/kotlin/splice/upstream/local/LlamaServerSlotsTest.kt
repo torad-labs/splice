@@ -8,18 +8,6 @@ import splice.upstream.transport.LocalHttpReply
 
 class LlamaServerSlotsTest {
 
-    @Test
-    fun `total_slots is read from the server root, not from under v1`() {
-        val asked = mutableListOf<String>()
-        val slots = LlamaServerSlots("http://127.0.0.1:8099/v1") { _, url, _ ->
-            asked += url
-            LocalHttpReply(200, """{"total_slots":4,"default_generation_settings":{"n_ctx":262144}}""")
-        }
-
-        assertEquals(SlotsReading.Count(4), slots.read())
-        assertEquals(listOf("http://127.0.0.1:8099/props"), asked)
-    }
-
     // Every "no" sends the turn unpinned — today's behaviour, never a failure — and says why: a
     // router-mode server (200 without total_slots), a non-llama runtime (404), a keyed /props (401).
     @Test

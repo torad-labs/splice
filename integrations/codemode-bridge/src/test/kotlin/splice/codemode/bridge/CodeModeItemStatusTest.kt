@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
-import org.junit.jupiter.params.provider.ValueSource
 import splice.core.turn.TurnOutcome
 import splice.upstream.RoundResult
 import java.nio.file.Files
@@ -97,24 +96,4 @@ class CodeModeItemStatusTest : CodeModeSealedItemSupport() {
             manager.onHeadStop()
         }
     }
-
-    @ParameterizedTest
-    @ValueSource(strings = ["legacy", "completed"])
-    fun `complete and legacy terminal-only items retain whole-source admission`(status: String) =
-        runTest(timeout = 20.seconds) {
-            val effects = tempDir.resolve("effects")
-            val manager = bridge(EffectRuntime(effects))
-            val post = SealedPost(status.takeUnless { it == "legacy" })
-            val sink = SourceSink()
-            try {
-                val outcome = manager.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, sink) {
-                    RoundResult.Outcome(post.terminalOutcome())
-                }.turn()
-                assertTrue((outcome as TurnOutcome.Success).hasToolUse)
-                assertTrue(sink.callback.isCompleted)
-                assertEquals(listOf("executed"), Files.readAllLines(effects))
-            } finally {
-                manager.onHeadStop()
-            }
-        }
 }

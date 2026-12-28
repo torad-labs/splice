@@ -131,12 +131,6 @@ class AddListedModelsTest {
     }
 
     @Test
-    fun `an anthropic list is asked for its largest page, so a model past the first 20 is listed`() {
-        val verdict = anthropicVerdict("claude-haiku-4-5-20251001")
-        assertTrue(verdict.ok, verdict.detail)
-    }
-
-    @Test
     fun `a model declared under its undated name is listed by its dated ID, and an unlisted one still stops the add`() {
         val undated = anthropicVerdict("claude-haiku-4-5")
         assertTrue(undated.ok, undated.detail)
@@ -149,15 +143,6 @@ class AddListedModelsTest {
         val checks = AddChecks(TerminalOutput { }, anthropicList)
         val verdict = checks.modelsListed(emptyList(), checks.listedModels(anthropicKey, "anthropic", env))
         assertEquals("discovered 21 model(s) from the endpoint", verdict.detail)
-    }
-
-    @Test
-    fun `a model declared under its undated name is checked against the dated row's window`() {
-        val checks = AddChecks(TerminalOutput { }, anthropicList)
-        val listed = checks.listedModels(anthropicKey, "anthropic", env)
-        val verdict = checks.modelWindows(listOf(ModelEntry("claude-haiku-4-5", contextWindow = 1_000_000)), listed)
-        assertEquals(false, verdict.ok, verdict.detail)
-        assertEquals("claude-haiku-4-5 declares 1000000, provider serves 200000", verdict.detail)
     }
 
     @Test

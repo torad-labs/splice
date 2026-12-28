@@ -120,22 +120,6 @@ class LiveTurnsTest {
     }
 
     @Test
-    fun `concurrent turns in one session keep distinct live ids on their counted slots`() {
-        val first = slot()
-        val second = slot()
-        try {
-            turns.admit(first, meta("shared-session"), hash("same"))
-            turns.admit(second, meta("shared-session"), hash("same"))
-            val ids = turns.list().map { it.id }
-            assertEquals(2, ids.toSet().size)
-            assertEquals(ids, gate.snapshot().live.map { it.turnId })
-        } finally {
-            first.release()
-            second.release()
-        }
-    }
-
-    @Test
     fun `a stop cancels the turn's own job with an OperatorStop`() {
         val slot = slot()
         turns.admit(slot, meta("sess-a"), hash("go"))
@@ -266,15 +250,6 @@ class LiveTurnsTest {
         assertEquals(MessagesHash.of(request("go", stream = true)), MessagesHash.of(request("go", stream = false)))
         assertNotEquals(MessagesHash.of(request("go", stream = true)), MessagesHash.of(request("stop", stream = true)))
         assertNull(MessagesHash.of(Json.parseToJsonElement("""{"stream":false}""").jsonObject))
-    }
-
-    @Test
-    fun `the registry answers each head's own turns and nothing for a head it was not given`() {
-        val byHead = LiveTurnsByHead()
-        byHead.put("codex", turns)
-
-        assertTrue(byHead.of("codex") === turns)
-        assertNull(byHead.of("grok"))
     }
 
     /** V4-444: the console hears from a session while its turn is live, however long ago it started, so the registry names

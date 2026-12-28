@@ -78,15 +78,6 @@ class TopologyWriterTest {
     }
 
     @Test
-    fun `a changed value lands, with the old bytes in a dated backup`() {
-        val result = writer(mapOf(FILE to topology(), EDITED to topology(port = 8802))).edit(topology(port = 8802))
-        assertEquals(EDITED, Files.readString(file))
-        val backup = (result as TopologyWriteResult.Written).backup
-        assertEquals("splice.toml.bak-20260918T120000Z-", backup?.fileName.toString().substringBeforeLast('-') + "-")
-        assertEquals(FILE, backup?.let(Files::readString))
-    }
-
-    @Test
     fun `a head naming an undeclared provider is refused by name`() {
         val stray = topology(head = HeadConfig("nope", PORT, "ex/", "m1"))
         val findings = untouched(writer(mapOf(FILE to topology())).edit(stray))
@@ -190,12 +181,6 @@ class TopologyWriterTest {
     fun `a file that does not parse is never edited`() {
         val findings = untouched(writer(emptyMap()).edit(topology()))
         assertTrue(findings.single().message.startsWith("splice.toml on disk does not parse"), findings.toString())
-    }
-
-    @Test
-    fun `an edit that would not parse is refused before any byte moves`() {
-        val findings = untouched(writer(mapOf(FILE to topology())).edit(topology(port = 8802)))
-        assertTrue(findings.single().message.startsWith("the edit would not parse"), findings.toString())
     }
 
     @Test

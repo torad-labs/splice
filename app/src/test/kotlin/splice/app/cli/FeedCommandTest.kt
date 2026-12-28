@@ -226,15 +226,6 @@ class FeedCommandTest {
     }
 
     @Test
-    fun `with follow, only bad lines leave the old value, and the feed never holds text a card cannot parse`() {
-        assertTrue(feed("training", "7"))
-
-        assertFalse(feed("training", "hello\n+1\n", follow = true))
-
-        assertEquals("7", data("training"))
-    }
-
-    @Test
     fun `with follow, standard input ending, even empty or with no last newline, ends cleanly`() {
         assertTrue(feed("training", "", follow = true), "$failed")
         assertTrue(feed("training", "\n\n", follow = true), "$failed")
@@ -278,13 +269,6 @@ class FeedCommandTest {
         assertEquals(1, failed.size, "$failed")
         assertTrue("line 1" in failed.single() && "No connection" in failed.single(), "$failed")
         assertTrue("No feed value was sent" in failed.single(), "$failed")
-    }
-
-    @Test
-    fun `with no daemon listening it says so, that nothing was written, and fails`() {
-        assertFalse(feed("training", "1", port = closedPort()))
-
-        assertTrue("No connection" in failed.single() && "No feed value was sent" in failed.single(), "$failed")
     }
 
     @Test

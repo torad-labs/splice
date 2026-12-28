@@ -74,21 +74,6 @@ internal class UpgradeAftercareTest : UpgradeRig() {
     }
 
     @Test
-    fun `an auto aftercare runs its steps and prints no list`() {
-        val said = mutableListOf<String>()
-        var ran = 0
-        val aftercare = UpgradeAftercare(
-            TerminalOutput { said += it },
-            steps = listOf(AftercareStep { _ -> listOf("laid the shim").also { ran++ } }),
-            gaps = AftercareGaps { listOf("a gap") },
-        )
-        assertTrue(aftercare.run(auto = true))
-        assertEquals(1, ran)
-        assertTrue(said.any { "laid the shim" in it }, said.toString())
-        assertFalse(said.any { "What's new" in it || "a gap" in it }, said.toString())
-    }
-
-    @Test
     fun `a step that fails is said and the next step still runs`() {
         val said = mutableListOf<String>()
         val aftercare = UpgradeAftercare(

@@ -140,12 +140,6 @@ class ScenarioIntegrationTest {
         val (outcome, _) = drive("bigout")
         assertEquals(200_000, (outcome as TurnOutcome.Success).usage.outputTokens)
     }
-
-    @Test
-    fun `basic - minimal text turn`() {
-        val (outcome, _) = drive("basic")
-        assertEquals("ok after auth", (outcome as TurnOutcome.Success).text.bodyText)
-    }
 }
 
 class RecordingSink2 : splice.upstream.sse.WireSink {

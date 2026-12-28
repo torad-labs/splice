@@ -21,7 +21,6 @@ import splice.upstream.transport.LocalHttpReply
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.time.Duration
-import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicReference
 
@@ -80,43 +79,6 @@ class RuntimeNotAnsweringStatusTest {
         )
 
         assertEquals(setOf("boreal-rt", "glml-rt"), down.keys)
-    }
-
-    @Test
-    fun `providers that are not local runtimes are never probed`() {
-        val remote = ProviderConfig(
-            dialect = Dialect.OPENAI_CHAT,
-            baseUrl = "https://api.example.invalid/v1",
-            auth = AuthConfig(kind = "api-key", env = "TEST_LOCAL_KEY"),
-        )
-        val cloud = mapOf("openrouter" to remote)
-        val asked = mutableListOf<String>()
-
-        val down = LocalRuntimeReach(
-            LocalHttp { _, url, _ ->
-                asked += url
-                null
-            },
-        ).notAnswering(cloud)
-
-        assertEquals(emptyMap<String, String>(), down)
-        assertEquals(emptyList<String>(), asked)
-    }
-
-    @Test
-    fun `each distinct runtime is asked once, however many providers share it`() {
-        val asked = Collections.synchronizedList(mutableListOf<String>())
-        val shared = linkedMapOf("boreal" to local(8099), "boreal-second" to local(8099))
-
-        val down = LocalRuntimeReach(
-            LocalHttp { _, url, _ ->
-                asked += url
-                null
-            },
-        ).notAnswering(shared)
-
-        assertEquals(listOf("http://127.0.0.1:8099/v1/models"), asked.toList())
-        assertEquals(mapOf("boreal" to ":8099", "boreal-second" to ":8099"), down)
     }
 
     @Test

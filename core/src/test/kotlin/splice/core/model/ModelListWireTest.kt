@@ -19,17 +19,6 @@ internal class ModelListWireTest {
     private fun fields(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
 
     @Test
-    fun `a row with nothing of either shape gets both, the provider that serves it named as its owner`() {
-        val row = wire.row(fields("""{"id":"grok-4.7","display_name":"Grok 4.7"}"""), owner = "xai")
-        assertEquals(JsonPrimitive("model"), row["type"])
-        assertEquals(JsonPrimitive("model"), row["object"])
-        assertEquals(JsonPrimitive("xai"), row["owned_by"])
-        val stamped = (row.getValue("created_at") as JsonPrimitive).content
-        assertEquals(JsonPrimitive(Instant.parse(stamped).epochSecond), row["created"])
-        assertEquals(JsonPrimitive("Grok 4.7"), row["display_name"])
-    }
-
-    @Test
     fun `what a provider published of a model's date and owner stands, and a kind it misnamed is the shape's own`() {
         val published = fields(
             """{"id":"m","object":"chat.model","type":"chat","created":1700000000,""" +

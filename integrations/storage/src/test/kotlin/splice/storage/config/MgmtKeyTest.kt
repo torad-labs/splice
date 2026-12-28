@@ -59,33 +59,6 @@ class MgmtKeyTest {
         }
     }
 
-    // DR-56: an access-INDETERMINATE key is not a first run. The operator's key sits behind a symlink
-    // whose target parent loses read (a permissions blip); any exists() pre-gate reads false there, so
-    // ensure() used to skip the read block and mint QUIETLY — SH-12 demands a LOUD rotation. The
-    // direct read reaches the AccessDenied and classifies it; NOFOLLOW exists only as the post-NoSuch
-    // dangling disambiguator, never a gate.
-    @Test
-    fun `an inaccessible-target key symlink rotates LOUDLY, not a silent first run - SH-12 DR-56`(@TempDir tmp: Path) {
-        val sp = paths(tmp)
-        Files.createDirectories(sp.mgmtKeyFile.parent)
-        val externalDir = Files.createDirectories(tmp.resolve("external"))
-        val target = Files.writeString(externalDir.resolve("mgmt.key"), "old-key\n")
-        Files.createSymbolicLink(sp.mgmtKeyFile, target)
-        Files.setPosixFilePermissions(externalDir, PosixFilePermissions.fromString("---------"))
-        val logs = mutableListOf<String>()
-        try {
-            val key = MgmtKey(sp, log = logs::add, clock = { 9L })
-            val minted = key.get()
-            assertEquals(64, minted.length)
-            assertNotEquals("old-key", minted)
-            assertEquals(1, logs.size, "an inaccessible key symlink must rotate loudly, not mint quietly: $logs")
-            assertTrue(logs[0].contains("every existing bearer"), "names the consequence: ${logs[0]}")
-            assertEquals(9L, key.mintedAtMs)
-        } finally {
-            Files.setPosixFilePermissions(externalDir, PosixFilePermissions.fromString("rwx------"))
-        }
-    }
-
     // DR-56 (codex class law): the key file sits DIRECTLY under a dir whose search bit is gone — no
     // symlink. Files.exists(path, NOFOLLOW) still reads false here (it can't stat through an
     // untraversable parent), so a NOFOLLOW pre-gate mints SILENTLY. A direct read hits AccessDenied

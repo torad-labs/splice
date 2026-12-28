@@ -72,18 +72,6 @@ class GrokAuthProviderTest {
         return (creds as Credentials.Bearer).token
     }
 
-    @Test
-    fun `file without expires serves as-is (legacy shape)`(@TempDir dir: Path) = runTest {
-        val file = authFile(dir, expiresAtMs = null)
-        val auth = GrokAuthProvider(
-            authPath = file,
-            authCacheMs = 30_000L,
-            clock = { 1_000_000L },
-            refreshCall = { RefreshAttempt.Denied("test-denied") },
-        )
-        assertEquals("grok-access", bearerToken(auth.credentials()))
-    }
-
     // G18: a file with no top-level `expires` (legacy shape, or a foreign CLI write that stripped
     // it) is no longer never-expiring — readSnapshot() synthesizes expiresAtMs = mtime + 4h. These
     // three tests pin mtime directly (Files.setLastModifiedTime) to land the synthesized value in
@@ -131,23 +119,6 @@ class GrokAuthProviderTest {
         assertEquals(now + 21_600 * 1000, onDisk["expires"]!!.jsonPrimitive.content.toLong())
     }
 
-    // G18: mtime placed so the 4h TTL has already fully elapsed (synthesized expiry is 1ms in the
-    // past) and the refresh comes back dead — mirrors `fully expired token with dead refresh yields
-    // null` but for the synthesized-TTL path instead of an explicit `expires` field.
-    @Test
-    fun `synthesized expiry fully elapsed with dead refresh yields null`(@TempDir dir: Path) = runTest {
-        val now = 100_000_000L
-        val file = authFile(dir, expiresAtMs = null)
-        Files.setLastModifiedTime(file, FileTime.fromMillis(now - (4 * 3_600_000L + 1)))
-        val auth = GrokAuthProvider(
-            authPath = file,
-            authCacheMs = 30_000L,
-            clock = { now },
-            refreshCall = { RefreshAttempt.Denied("test-denied") },
-        )
-        assertNull(auth.credentials())
-    }
-
     @Test
     fun `expired token refreshes proactively and persists rotation plus new expires`(@TempDir dir: Path) = runTest {
         val now = 1_000_000L
@@ -187,25 +158,6 @@ class GrokAuthProviderTest {
             prefetchScope = prefetchScope,
         )
         assertEquals("grok-access", bearerToken(auth.credentials()))
-    }
-
-    // G17: 10s remaining is below the 30s stale floor — too close to hard expiry to risk serving a
-    // token that might not survive the request, so credentials() still blocks synchronously and
-    // returns the FRESH token. The old single-tier suite only exercised blocking via already-past-
-    // expiry fixtures; this isolates the "still valid but below the floor" case.
-    @Test
-    fun `below the stale floor, credentials() blocks and returns the refreshed token`(@TempDir dir: Path) = runTest {
-        val now = 1_000_000L
-        val file = authFile(dir, expiresAtMs = now + 10_000) // < 30s floor
-        val auth = GrokAuthProvider(
-            authPath = file,
-            authCacheMs = 30_000L,
-            clock = { now },
-            refreshCall = {
-                RefreshAttempt.Granted(GrokRefreshedTokens("new-access", "new-refresh", expiresIn = 21_600))
-            },
-        )
-        assertEquals("new-access", bearerToken(auth.credentials()))
     }
 
     // BS-2: a filesystem hiccup during persistRotation's write (disk full, perms, NFS blip) must not

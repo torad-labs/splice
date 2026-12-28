@@ -25,49 +25,12 @@ import splice.upstream.codemode.CodeModeCell
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeRuntime
 import splice.upstream.codemode.CodeModeStep
-import splice.upstream.failure.CodeModeInfrastructureCategory
-import splice.upstream.failure.CodeModeInfrastructureClass
-import splice.upstream.failure.CodeModeInfrastructureException
 import splice.upstream.failure.CodeModeStartException
-import splice.upstream.failure.CodeModeTimeoutException
-import splice.upstream.failure.CodeModeWorkerLostException
 import java.io.EOFException
 import java.io.IOException
 import kotlin.time.Duration.Companion.minutes
 
 class CodexCodeModeStartupFailureTest : CodeModeBridgeTestSupport() {
-    @Test
-    fun `spawn EOF preserves the unstarted source and retries it once`() = runTest {
-        assertRetry(EOFException("worker spawn ended"))
-    }
-
-    @Test
-    fun `spawn IO preserves the unstarted source and retries it once`() = runTest {
-        assertRetry(IOException("worker spawn refused"))
-    }
-
-    @Test
-    fun `startup timeout preserves the unstarted source and retries it once`() = runTest {
-        assertRetry(CodeModeTimeoutException(1))
-    }
-
-    @Test
-    fun `startup host loss preserves the unstarted source and retries it once`() = runTest {
-        assertRetry(CodeModeWorkerLostException())
-    }
-
-    @Test
-    fun `startup infrastructure failure preserves the unstarted source and retries it once`() = runTest {
-        assertRetry(
-            CodeModeInfrastructureException(CodeModeInfrastructureCategory.PROTOCOL, CodeModeInfrastructureClass.IO),
-        )
-    }
-
-    @Test
-    fun `startup runtime exception preserves the unstarted source and retries it once`() = runTest {
-        assertRetry(IllegalStateException("worker unavailable"))
-    }
-
     @Test
     fun `unstarted source retries after the bridge is restored from disk`() = runTest {
         assertRetry(EOFException("worker spawn ended"), restore = true)

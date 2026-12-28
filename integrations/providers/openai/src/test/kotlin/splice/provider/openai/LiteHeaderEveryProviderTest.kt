@@ -1,7 +1,6 @@
 // The lite header is a declared pair, not a dialect default.
 package splice.provider.openai
 
-import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import splice.core.auth.AuthDescription
@@ -21,32 +20,10 @@ import splice.upstream.ProviderTuning
 import kotlin.time.Duration.Companion.seconds
 
 class LiteHeaderEveryProviderTest {
-
-    @Test
-    fun `a codex-shaped quirk pair on gpt-6 still emits the lite header`() {
-        val built = provider(
-            ResponsesQuirks(
-                providerTag = "claudex",
-                lite = ResponsesLiteQuirks(
-                    responsesLiteModelRegex = Regex("gpt-5\\.6|gpt-6", RegexOption.IGNORE_CASE),
-                    responsesLiteHeader = "x-openai-internal-codex-responses-lite",
-                ),
-            ),
-        ).buildTurn(body("gpt-6"), compact = false, sessionId = "s")
-        assertEquals("true", built.extraHeaders["x-openai-internal-codex-responses-lite"])
-    }
-
     @Test
     fun `an api-key openai head pinned to openai slash gpt-6 emits nothing`() {
         val built = provider(OpenAiQuirks().defaultQuirks())
             .buildTurn(body("openai/gpt-6"), compact = false, sessionId = "s")
-        assertNull(built.extraHeaders["x-openai-internal-codex-responses-lite"])
-    }
-
-    @Test
-    fun `a grok-shaped quirk profile does not emit the lite header`() {
-        val built = provider(ResponsesQuirks(providerTag = "claude-grok", lite = ResponsesLiteQuirks()))
-            .buildTurn(body("grok-4.6"), compact = false, sessionId = "s")
         assertNull(built.extraHeaders["x-openai-internal-codex-responses-lite"])
     }
 

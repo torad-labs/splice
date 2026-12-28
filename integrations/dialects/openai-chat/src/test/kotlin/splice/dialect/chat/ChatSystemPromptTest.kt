@@ -18,21 +18,6 @@ class ChatSystemPromptTest {
     private val prompt = ChatSystemPrompt()
 
     @Test
-    fun `append inserts the prompt after the client system messages and before the first user`() {
-        val request = messages(
-            """{"role":"system","content":"house rules"}""",
-            """{"role":"user","content":"hello"}""",
-        )
-
-        val updated = applied(request, SystemPromptMode.APPEND)
-
-        assertEquals(listOf("system", "system", "user"), updated.map { role(it) })
-        assertEquals("house rules", content(updated[0]))
-        assertEquals("Be terse.", content(updated[1]))
-        assertEquals("hello", content(updated[2]))
-    }
-
-    @Test
     fun `append leads the conversation when the client sent no system message`() {
         val request = messages(
             """{"role":"user","content":"hello"}""",

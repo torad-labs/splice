@@ -193,21 +193,6 @@ class ModelDiscoveryTest {
         assertEquals((expected + "gateway-models.json").sorted(), left, "per-head lists and other state files stay")
     }
 
-    // V4-438: the card the endpoint lists rides the same answer, so the catalog can price the model.
-    @Test
-    fun `a listed price reaches the discovered model, and a model with no price stays without a card`() {
-        val body = """
-            {"data":[
-              {"id":"m-priced","pricing":{"prompt":"0.000002","completion":"0.00001"}},
-              {"id":"m-router","pricing":{"prompt":"-1","completion":"-1"}}
-            ]}
-        """.trimIndent()
-        val found = answered(body) as Discovery.Found
-        val card = ModelRates(input = 2.0, cacheRead = 2.0, output = 10.0)
-        assertEquals(listOf("m-priced", "m-router"), found.models.map { it.id })
-        assertEquals(listOf(card, null), found.models.map { it.rates })
-    }
-
     @Test
     fun `a kept list keeps each model's listed card, tier and all`(@TempDir tmp: Path) {
         val cache = RosterCache(StatePaths(baseOverride = tmp))

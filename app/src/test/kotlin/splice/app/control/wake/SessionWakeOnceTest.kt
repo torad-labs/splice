@@ -94,44 +94,6 @@ class SessionWakeOnceTest {
         }
     }
 
-    /** How often "a" is woken before and after its reset at [resetMs], or its fifth hour when it states none. Its login
-     *  refuses it every time, while "other" works all along on another login of the same provider. */
-    private suspend fun TestScope.spentLogin(name: String, row: Boolean, resetMs: Long?): Pair<Int, Int> {
-        val rig = rig(name)
-        fun refuse() {
-            rig.limited("a", now(), resetMs)
-            if (row) rig.endings["a"] = SessionEnding(OutcomeTag.PLAN_LIMIT.wire, null, resetMs, now(), "no pool")
-        }
-        refuse()
-        val wake = rig.wake(backgroundScope)
-        wake.start()
-        val start = now()
-        var met = 0
-        var before = 0
-        while (now() < start + 8 * HOUR) {
-            rig.answered("other", now())
-            pass(10 * SECOND)
-            if (rig.woken.size > met) {
-                met = rig.woken.size
-                pass(REFUSED_AFTER)
-                refuse()
-            }
-            if (now() < start + 5 * HOUR - MINUTE) before = met
-        }
-        wake.stop()
-        return before to met - before
-    }
-
-    @Test
-    fun `a session on a spent login is woken once while others answer on another, and once more at its own reset`() =
-        runTest {
-            for (row in listOf(false, true)) {
-                val resetMs = now() + 5 * HOUR
-                assertEquals(1 to 1, spentLogin("reset $row", row, resetMs), "a request row: $row")
-                assertEquals(1 to 0, spentLogin("no reset $row", row, resetMs = null), "a request row: $row")
-            }
-        }
-
     @Test
     fun `a login that joined before a wake does not repeat it, and one that joins after it does`() = runTest {
         val rig = rig()

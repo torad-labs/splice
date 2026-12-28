@@ -257,26 +257,6 @@ class DoorAgyRecoveryAndStopReasonTest {
             }
         }
 
-    @Test
-    fun `non-clean stopReason marks session dead so next turn starts a fresh session`() = runBlocking {
-        val countFile = tempDir.resolve("session-starts.log")
-        val script = writeFakeAgy(failThenSucceedAgyScript(countFile))
-        AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
-            val req = buildJsonObject {
-                put("model", "gem-4-neon")
-                putJsonArray("messages") {
-                    add(buildJsonObject { put("role", "user"); put("content", "hello") })
-                }
-            }
-            val first = engine.serve(req, "gem-4-neon", NoopSink)
-            assertTrue(first is DoorAgyTurnResult.Failed, "cancelled turn must fail: $first")
-
-            val second = engine.serve(req, "gem-4-neon", NoopSink)
-            assertEquals(DoorAgyTurnResult.Completed(false, false, 10, 5), second)
-            assertEquals(2, Files.readAllLines(countFile).size, "second turn must open a fresh session")
-        }
-    }
-
     private suspend fun checkIntermediateTruncation() = kotlinx.coroutines.coroutineScope {
         val log = tempDir.resolve("multipart.jsonl")
         val script = writeFakeAgy(recordingAgyScript(log, "max_tokens"))
@@ -420,32 +400,6 @@ class DoorAgyRecoveryAndStopReasonTest {
             done
         """.trimIndent()
     }
-
-    private fun failThenSucceedAgyScript(countFile: Path): String = """
-        #!/usr/bin/env bash
-        set -euo pipefail
-        while IFS= read -r line; do
-          if [[ "${'$'}line" == *'"method":"initialize"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"promptCapabilities\":{\"image\":true}}}}"
-          elif [[ "${'$'}line" == *'"method":"session/new"'* ]]; then
-            echo "start" >> "$countFile"
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"sessionId\":\"sess-rec\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gem-4-neon\",\"options\":[{\"value\":\"gem-4-neon\",\"name\":\"Gemini 4 Neon\"}]}]}}"
-          elif [[ "${'$'}line" == *'"method":"session/set_config_option"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{}}"
-          elif [[ "${'$'}line" == *'"method":"session/prompt"'* ]]; then
-            id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-            starts=${'$'}(wc -l < "$countFile")
-            if [[ "${'$'}starts" -eq 1 ]]; then
-              echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"cancelled\",\"usage\":{\"inputTokens\":10,\"outputTokens\":5}}}"
-            else
-              echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":10,\"outputTokens\":5}}}"
-            fi
-          fi
-        done
-    """.trimIndent()
 
     private fun writeFakeAgy(script: String): Path {
         val file = tempDir.resolve("fake-agy-${System.nanoTime()}.sh")

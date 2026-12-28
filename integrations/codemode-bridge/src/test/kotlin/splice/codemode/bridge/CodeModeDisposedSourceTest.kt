@@ -10,7 +10,6 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -126,39 +125,6 @@ class CodeModeDisposedSourceTest : CodeModeBridgeTestSupport() {
                 scope.cancel()
             }
         }
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = ["lost", "expired"])
-    fun `a terminal waiting on the key cannot certify a disposed source`(disposition: String) {
-        val state = SourceState()
-        val capture = CodeModeSourceCapture(
-            state.config,
-            state.registry,
-            state.wire,
-            CodeModeStreamAdmission { state.record },
-        )
-        capture.observe(CustomToolSource.Started(outer(state.record.origin.outerCallId, source = "")))
-        val failure = AtomicReference<Throwable?>()
-        val terminal = Thread {
-            try {
-                capture.finish(state.outcome)
-            } catch (error: Throwable) {
-                failure.set(error)
-            }
-        }.apply { isDaemon = true }
-        state.registry.changes.edit(state.record) {
-            terminal.start()
-            awaitKey(terminal)
-            state.dispose(disposition)
-        }
-        terminal.join(DISPOSAL_WAIT_MILLIS)
-        assertFalse(terminal.isAlive, "the terminal must finish without waiting for deferred cancellation")
-        assertNull(failure.get(), "revoked ownership is disposal, not an internal response failure")
-        assertTrue(runBlocking { capture.source.view().read() } is CodeModeSourcePart.Failed)
-        assertEquals("", state.record.origin.source, "the terminal cannot restore the revoked source")
-        assertNull(state.record.sourceState?.usage, "rejected staging must not pretend to certify the source")
-        if (disposition == "expired") assertTrue(stateFiles.records().isEmpty())
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

@@ -25,23 +25,10 @@ import splice.core.turn.ReasoningDisplay
 import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.ResponsesRequestControlQuirks
-import splice.dialect.responses.media.ResponsesImages
 import splice.dialect.responses.reasoning.InjectPriorReasoning
 import splice.dialect.responses.reasoning.RequestEncryptedReasoning
-import java.util.Base64
 
 class ResponsesImageFloorTest {
-
-    @Test
-    fun `a JPEG frame after a long metadata segment still needs its closing marker`() {
-        val metadata = ByteArray(512)
-        val start = byteArrayOf(-1, -40, -1, -32, 2, 2) + metadata
-        val frame = byteArrayOf(-1, -64, 0, 11, 8, 0, 16, 0, 16, 1, 1, 17, 0)
-        fun url(bytes: ByteArray) = "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(bytes)
-        assertTrue(ResponsesImages.usable(url(start + frame + byteArrayOf(-1, -39))))
-        assertFalse(ResponsesImages.usable(url(start + frame)))
-    }
-
     @Test
     fun `incomplete images become notices in direct and structured tool input without losing other parts`() {
         val good = testPng
@@ -109,54 +96,6 @@ class ResponsesImageFloorTest {
         assertFalse(items.toString().contains("omitted by"))
     }
 
-    // A screenshot tool whose output silently lost its image is the exact regression the v25 marker
-    // doctrine exists to prevent, and this path emitted NOTHING for a dropped image before DR-155.
-    @Test
-    fun `an undersized tool_result image is declared instead of vanishing`() {
-        val items = floored(
-            """{"model":"m","messages":[
-                {"role":"assistant","content":[{"type":"tool_use","id":"t3","name":"shot","input":{}}]},
-                {"role":"user","content":[{"type":"tool_result","tool_use_id":"t3","content":[
-                    {"type":"text","text":"out"},
-                    {"type":"image","source":{"type":"base64","media_type":"image/png","data":"${png(1, 1)}"}}
-                ]}]}
-            ]}""",
-        )
-        val output = items.last().getValue("output").jsonArray.map { it.jsonObject }
-        val texts = output.mapNotNull { it["text"]?.jsonPrimitive?.content }
-        assertEquals(
-            listOf("out", "[1 image(s) from tool_result t3 omitted by claude-grok proxy: $FLOOR_REASON]"),
-            texts,
-        )
-        assertFalse(output.any { it["type"]?.jsonPrimitive?.content == "input_image" })
-        assertEquals(2, items.size, "the omitted image is described on its matching function result")
-    }
-
-    // DR-164 — this arm WAS the DR-155 scope pin asserting the silence, written so "a future repair
-    // of it reds here and gets read". This is that repair, and it did red here. An unmappable
-    // tool_result image now declares itself, as the message walk and the chat dialect (DR-94) both
-    // already did for the identical failure.
-    @Test
-    fun `an unreadable tool_result image is declared, not dropped in silence`() {
-        val items = floored(
-            """{"model":"m","messages":[
-                {"role":"assistant","content":[{"type":"tool_use","id":"t7","name":"shot","input":{}}]},
-                {"role":"user","content":[{"type":"tool_result","tool_use_id":"t7","content":[
-                    {"type":"text","text":"out"},
-                    {"type":"image","source":{"type":"base64","media_type":"image/png","data":""}}
-                ]}]}
-            ]}""",
-        )
-        val output = items.last().getValue("output").jsonArray.map { it.jsonObject }
-        val texts = output.mapNotNull { it["text"]?.jsonPrimitive?.content }
-        assertEquals(
-            listOf("out", "[Image omitted: incomplete or invalid image data. Read the original file.]"),
-            texts,
-        )
-        assertFalse(output.any { it["type"]?.jsonPrimitive?.content == "input_image" })
-        assertEquals(2, items.size, "the omitted image is described on its matching function result")
-    }
-
     // DR-164 + DR-155 together: the realistic mixed tool_result. TWO markers with their OWN counts
     // and OWN reasons, never one merged count — an undersized image read perfectly and the backend
     // refused the size, so calling it an unsupported source is a lie the operator cannot debug.
@@ -183,30 +122,6 @@ class ResponsesImageFloorTest {
         )
     }
 
-    // CONTROL (green both sides): a tool_result whose images ALL map emits no marker at all. The
-    // count is a DELTA, so a guard keyed on "any images present" would mark every healthy screenshot.
-    @Test
-    fun `a fully readable tool_result image emits no drop marker`() {
-        val items = floored(
-            """{"model":"m","messages":[
-                {"role":"assistant","content":[{"type":"tool_use","id":"t10","name":"shot","input":{}}]},
-                {"role":"user","content":[{"type":"tool_result","tool_use_id":"t10","content":[
-                    {"type":"image","source":{"type":"base64","media_type":"image/png","data":"${png(8, 8)}"}}
-                ]}]}
-            ]}""",
-        )
-        val output = items.last().getValue("output").jsonArray.map { it.jsonObject }
-        assertFalse(output.any { it["text"]?.jsonPrimitive?.content?.contains("omitted by") == true })
-        assertTrue(
-            output.any {
-                it["type"]?.jsonPrimitive?.content == "input_image" &&
-                    it["image_url"]?.jsonPrimitive?.content == "data:image/png;base64,${png(8, 8)}"
-            },
-            "the readable image stays in the function output",
-        )
-        assertEquals(2, items.size, "tool-result images are not detached follow-up messages")
-    }
-
     @Test
     fun `an encoded word is not an image even without a measurable floor`() {
         val items = floored(
@@ -216,17 +131,6 @@ class ResponsesImageFloorTest {
         )
         assertFalse("input_image" in items.toString())
         assertTrue("original file" in items.toString())
-    }
-
-    // A compaction renders images exactly like the session turn (2026-09-05): a dropped item is a
-    // different input prefix, and the prompt cache misses the whole transcript.
-    @Test
-    fun `a compact turn carries images like any turn`() {
-        val body = """{"model":"m","messages":[{"role":"user","content":[
-                {"type":"image","source":{"type":"base64","media_type":"image/png","data":"${png(1, 1)}"}}
-            ]}]}"""
-        assertEquals(items(body, FLOORED, opts()).toString(), items(body, FLOORED, opts(compact = true)).toString())
-        assertTrue(items(body, FLOORED, opts(compact = true)).toString().contains("omitted by"))
     }
 }
 

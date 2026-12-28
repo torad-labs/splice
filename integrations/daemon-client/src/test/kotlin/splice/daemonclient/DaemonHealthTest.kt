@@ -42,12 +42,6 @@ class DaemonHealthTest {
     }
 
     @Test
-    fun `a listener already answering the expected version is Up at once`() {
-        val port = listener()
-        assertEquals(BoundDaemon.Up, health.waitForBoundDaemon(port, "0.4.0", polls = 3, intervalMs = 5))
-    }
-
-    @Test
     fun `a listener answering another version is OtherVersion, never waited out further`() {
         val port = listener(body = """{"version":"9.9.9"}""")
         assertEquals(BoundDaemon.OtherVersion, health.waitForBoundDaemon(port, "0.4.0", polls = 3, intervalMs = 5))

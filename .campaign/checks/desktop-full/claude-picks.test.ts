@@ -55,10 +55,6 @@ async function ranOn(model: string, session: string): Promise<[string, unknown]>
 }
 
 describe("df-claude-picks", () => {
-  test("the default model is a GPT-like head's, not Claude", () => {
-    expect(d.model).toBe(ASTRA_BIG);
-  });
-
   test("Claude Opus picked in Desktop runs Claude Opus on the added account, in every spelling the Code tab sends", async () => {
     for (const asked of ["anthropic.claude-opus-5-5", "us.anthropic.claude-opus-5-5-v1:0", "claude-opus-5-5"]) {
       expect([asked, await ranOn(asked, crypto.randomUUID())]).toEqual([asked, ["claude", "claude-opus-5-5"]]);

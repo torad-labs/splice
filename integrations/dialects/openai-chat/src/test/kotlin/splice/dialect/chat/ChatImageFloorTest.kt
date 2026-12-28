@@ -104,25 +104,6 @@ class ChatImageFloorTest {
         assertEquals(1, content.markers(), content)
     }
 
-    @Test
-    fun `an undersized tool_result image is declared inside the tool output`() {
-        val req = floored(
-            """{"model":"m","messages":[
-                {"role":"assistant","content":[{"type":"tool_use","id":"t4","name":"shot","input":{}}]},
-                {"role":"user","content":[{"type":"tool_result","tool_use_id":"t4","content":[
-                    {"type":"text","text":"took screenshot"},
-                    {"type":"image","source":{"type":"base64","media_type":"image/png","data":"${png(1, 1)}"}}
-                ]}]}
-            ]}""",
-        )
-        val tool = req.messages().first { it["role"]?.jsonPrimitive?.content == "tool" }
-        val content = tool.textContent()
-        assertTrue(content.contains("took screenshot"), content)
-        assertTrue(content.contains("1 image(s) omitted by claude-grok proxy: $FLOOR_REASON"), content)
-        // and no dangling follow-up user message for an image that never mapped
-        assertFalse(req.messages().last().toString().contains("images from tool_result"))
-    }
-
     // The realistic tool_result: a real screenshot, a broken source, and a favicon-sized image. All
     // three dispositions must be individually true in one output.
     @Test

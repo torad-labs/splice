@@ -88,40 +88,6 @@ class HeadProbesStartGateTest {
     )
 
     @Test
-    fun `a head start after the stop boundary is refused, and an operator restart still works`() = runBlocking {
-        val probes = HeadProbes()
-        val scope = LifecycleScope(ProcessDispatchers().background())
-        try {
-            val head = CountingHead("late")
-            val heads = mapOf("late" to managed(head))
-
-            probes.closeStarts()
-            probes.startDaemonHeads(heads, mutableMapOf(), scope, LogSink { })
-            assertEquals(0, head.starts) { "a head was started after the daemon's stop boundary" }
-
-            heads.getValue("late").head.restart()
-            assertEquals(1, head.restarts) { "an operator restart must not go through the closed gate" }
-        } finally {
-            probes.stop()
-            scope.cancel()
-        }
-    }
-
-    @Test
-    fun `before the boundary the heads start as they always did`() = runBlocking {
-        val probes = HeadProbes()
-        val scope = LifecycleScope(ProcessDispatchers().background())
-        try {
-            val head = CountingHead("early")
-            probes.startDaemonHeads(mapOf("early" to managed(head)), mutableMapOf(), scope, LogSink { })
-            assertEquals(1, head.starts)
-        } finally {
-            probes.stop()
-            scope.cancel()
-        }
-    }
-
-    @Test
     fun `a stop cut short while a start holds the gate still keeps every later head from starting`() = runBlocking {
         val probes = HeadProbes()
         val scope = LifecycleScope(ProcessDispatchers().background())

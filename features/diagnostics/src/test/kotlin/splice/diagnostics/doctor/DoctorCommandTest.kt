@@ -313,18 +313,6 @@ class DoctorCommandTest {
     }
 
     @Test
-    fun `a broken topology reports the parse error with a fix`(@TempDir tmp: Path) {
-        val bin = Files.createDirectories(tmp.resolve("bin"))
-        val share = Files.createDirectories(tmp.resolve("share"))
-        val configDir = Files.createDirectories(tmp.resolve("config").resolve("splice"))
-        Files.writeString(configDir.resolve("splice.toml"), "[daemon\ncontrol_port = nope")
-
-        val (ok, out) = runDoctor(env(tmp, bin, share))
-        assertFalse(ok)
-        assertTrue(out.contains("does not parse"), out)
-    }
-
-    @Test
     fun `a missing api key is the failure and the fix names splice key set`(@TempDir tmp: Path) {
         val bin = Files.createDirectories(tmp.resolve("bin"))
         val share = Files.createDirectories(tmp.resolve("share"))

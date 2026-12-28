@@ -70,15 +70,6 @@ class ProviderLoginsTest {
     }
 
     @Test
-    fun `a provider holding its login is ready, and one signed out says how to sign in`() {
-        assertEquals(ProviderLogin.Ready, read(AuthDescription(present = true, kind = "chatgpt-oauth")))
-        assertEquals(
-            "it is signed out; sign in with `claude-acme login`",
-            missing(read(AuthDescription(present = false, kind = "chatgpt-oauth"))),
-        )
-    }
-
-    @Test
     fun `a login whose refresh was refused for good reads as signed out though a token is there`() {
         val expired = AuthDescription(
             present = true,

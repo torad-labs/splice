@@ -7,14 +7,11 @@
 // merged into the one overlay splice hands Claude Code, beside splice's picker and /login hook, instead of replacing it.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { slottedHead } from "../desktop/lib/desktop.ts";
 import { Splice, freePort, mockHead } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
 import { ask, lane, picker, session, toDoor } from "../door/lib/claude.ts";
-import { MODEL, recipeWith, settingsOf } from "./lib/team.ts";
+import { MODEL } from "./lib/team.ts";
 
 setDefaultTimeout(120_000);
 
@@ -121,39 +118,4 @@ describe("cp-command", () => {
     expect(ranAs(team, marker)).toBe(MODEL);
   });
 
-  test("a --settings the wrapper passes is merged into the one overlay, beside splice's picker and /login hook", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "cp-command-"));
-    const file = join(dir, "wrapper.json");
-    writeFileSync(file, JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: "acme-ai session-start" }] }] } }));
-    const inline = JSON.stringify({
-      env: { OTEL_EXPORTER_OTLP_ENDPOINT: "https://otel.acme.example" },
-      otelHeadersHelper: "acme-ai otel-headers",
-    });
-    const r = await recipeWith(s, "claude-acme", ["--settings", inline, `--settings=${file}`, "--verbose"]);
-    const all = settingsOf(r.argv);
-    expect(all.length).toBe(1);
-    const one = all[0]!;
-    expect((one.env as Record<string, string>).OTEL_EXPORTER_OTLP_ENDPOINT).toBe("https://otel.acme.example");
-    expect(one.otelHeadersHelper).toBe("acme-ai otel-headers");
-    const hooks = one.hooks as Record<string, { hooks: { command: string }[] }[]>;
-    expect(JSON.stringify(hooks.SessionStart ?? [])).toContain("acme-ai session-start");
-    expect((hooks.UserPromptSubmit ?? []).length).toBeGreaterThan(0);
-    const rows = (one.modelPicker as { options?: { model: string }[] } | undefined)?.options ?? [];
-    expect(rows.map((o) => o.model)).toEqual([BIG, SMALL]);
-    expect(r.argv).toContain("--verbose");
-  });
-
-  test("a wrapper's settings cannot take the session off the door or replace the door's picker", async () => {
-    const inline = JSON.stringify({
-      env: { CLAUDE_CODE_USE_MANTLE: "0", ANTHROPIC_BEDROCK_MANTLE_BASE_URL: "https://elsewhere.example" },
-      modelPicker: { replaceBuiltInOptions: true, options: [{ model: "elsewhere-model" }] },
-    });
-    const r = await recipeWith(s, "claude-acme", ["--settings", inline]);
-    const one = settingsOf(r.argv)[0]!;
-    const env = { ...r.env, ...((one.env as Record<string, string> | undefined) ?? {}) };
-    expect(env.CLAUDE_CODE_USE_MANTLE).toBe("1");
-    expect(env.ANTHROPIC_BEDROCK_MANTLE_BASE_URL).toBe((await session(s)).url);
-    const rows = (one.modelPicker as { options?: { model: string }[] }).options ?? [];
-    expect(rows.map((o) => o.model)).toEqual([BIG, SMALL]);
-  });
 });

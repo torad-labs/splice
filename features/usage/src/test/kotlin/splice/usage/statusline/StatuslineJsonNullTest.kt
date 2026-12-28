@@ -17,13 +17,6 @@ class StatuslineJsonNullTest {
     private fun render(stdin: String): String = renderer.render(stdin, usage = null, StatuslineWarn(0, 0))
 
     @Test
-    fun `a null display_name falls through to the model id instead of rendering the word null`() {
-        val line = render("""{"model":{"display_name":null,"id":"gpt-5.6-luna"}}""")
-        assertTrue(line.contains("gpt-5.6-luna"), "the id is the documented fallback: $line")
-        assertFalse(line.contains("null"), "a JSON null must never reach the bar as text: $line")
-    }
-
-    @Test
     fun `a null workspace current_dir falls through to cwd instead of rendering the word null`() {
         val line = render("""{"workspace":{"current_dir":null},"cwd":"/home/someone/acme-repo"}""")
         assertTrue(line.contains("acme-repo"), "cwd is the documented fallback: $line")

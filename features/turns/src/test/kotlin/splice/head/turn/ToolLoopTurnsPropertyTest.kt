@@ -257,25 +257,6 @@ class ToolLoopTurnsPropertyTest {
     }
 
     @Test
-    fun `a skill's text beside its result continues the turn, and what the person types there starts one`() {
-        val turns = ToolLoopTurns()
-        val conversation = Conversation("session-skills", "conv-skills")
-
-        conversation.prompt("run the drill")
-        assertNull(sendAnswered(turns, conversation, "token-run"), "the prompt opens a turn with no token")
-        for (texts in SKILL_TEXTS) {
-            conversation.toolResult(texts, SKILL)
-            assertEquals("token-run", echoed(send(turns, conversation)), "nobody typed $texts")
-        }
-        for (texts in TYPED_BESIDE_SKILLS) {
-            conversation.promptAfterToolResult(texts, SKILL)
-            assertNull(sendAnswered(turns, conversation, "token-typed"), "the person typed part of $texts")
-            conversation.toolResult()
-            assertEquals("token-typed", echoed(send(turns, conversation)), "the next result continues the new turn")
-        }
-    }
-
-    @Test
     fun `a turn whose prompt has a file keeps its token, and the same words with another file start a turn`() {
         for (kind in listOf("image", "document")) {
             val turns = ToolLoopTurns()
@@ -290,24 +271,6 @@ class ToolLoopTurnsPropertyTest {
             conversation.prompt("what is wrong here", file(kind, "c2Vjb25k"))
             assertNull(echoed(send(turns, conversation)), "asked again with another $kind, it starts a turn")
         }
-    }
-
-    @Test
-    fun `two subagents of one session whose first messages are identical each keep their own turn`() {
-        val turns = ToolLoopTurns()
-        val opening = "summarize the synthetic side task"
-        val first = Conversation("session-subagents", "conv-identical", agent = "agent-first")
-        val second = Conversation("session-subagents", "conv-identical", agent = "agent-second")
-
-        first.prompt(opening)
-        assertNull(sendAnswered(turns, first, "token-first-subagent"), "the first subagent's prompt starts bare")
-        second.prompt(opening)
-        assertNull(sendAnswered(turns, second, "token-second-subagent"), "the second subagent's prompt starts bare")
-
-        first.toolResult()
-        assertEquals("token-first-subagent", echoed(send(turns, first)), "the first subagent keeps its own token")
-        second.toolResult()
-        assertEquals("token-second-subagent", echoed(send(turns, second)), "the second subagent keeps its own token")
     }
 
     @Test

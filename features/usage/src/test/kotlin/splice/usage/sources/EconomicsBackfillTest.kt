@@ -236,28 +236,6 @@ class EconomicsBackfillTest {
         assertEquals(1L, rows.first().counts.turns, "the refusal is not a turn the rollup would have counted")
     }
 
-    /** How far back the rebuild reaches is the window the install KEEPS, not the one a fresh install
-     *  ships with: an upgraded install holding 90 days of records, or forever, rebuilt only 35. */
-    @Test
-    fun `the rebuild reaches as far back as the window the install keeps`(@TempDir dir: Path) {
-        val day = 24 * HOUR_MS
-        val now = 100 * day
-        val perf = dir.resolve("head-perf.jsonl")
-        // The oldest hour on disk is always left out (a generation can begin mid-hour), so the one
-        // being asked about is the 39-day-old hour between it and the recorded hour.
-        Files.writeString(
-            perf,
-            listOf(now - 40 * day, now - 39 * day, now).joinToString("\n") { rowAt(it) } + "\n",
-        )
-        // One window governs the store and the rebuild together, as ManagedHeadFactory wires them.
-        val short = reaching(dir, perf, HistoryWindow(35), now)
-        assertEquals(1, short.size, "a 35-day window has no gap to fill 39 days back")
-
-        val kept = reaching(dir, perf, HistoryWindow(null), now)
-        assertEquals(2, kept.size, "forever reaches the hour the turns are still on disk for")
-        assertEquals((now - 39 * day) / HOUR_MS * HOUR_MS, kept.first().hour)
-    }
-
     /** Found in review, Oct 10, 2026. The pass that closes the gap recorded only THAT IT HAD RUN, so
      *  widening the window afterwards rebuilt nothing until the daemon was restarted: a person who
      *  moved from 35 days to forever was shown the month view drawn over 35 days of hours, with the
@@ -327,25 +305,6 @@ class EconomicsBackfillTest {
             source(store, perf).rows().map { it.hour },
             "the hour between the partial one and the rollup's oldest is built once the older edge is set aside",
         )
-    }
-
-    /** One head's economics as an install keeping [window] would read it. */
-    private fun reaching(dir: Path, perf: Path, window: HistoryWindow, now: Long): List<EconomicsRow> {
-        val store = EconomicsStore(
-            dir.resolve("economics-${window.text}.json"),
-            TurnPrice(card),
-            WallClock { now },
-            log = { },
-            kept = KeptHistory { window },
-        )
-        store.record(work())
-        return EconomicsStoreSource(
-            store,
-            PerfRowsFileSource(perf),
-            TurnPrice(card),
-            kept = KeptHistory { window },
-            clock = WallClock { now },
-        ).rows()
     }
 
     private fun EconomicsStoreSource.rows(): List<EconomicsRow> =

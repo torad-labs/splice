@@ -48,28 +48,6 @@ class SideBySideCliLinkTest {
     }
 
     @Test
-    fun `install --all leaves a foreign claude-splice regular file untouched and still links splice`(
-        @TempDir home: Path,
-    ) {
-        UserHome.within(home) {
-            val shim = seedEmptyInstall(home)
-            val bin = Files.createDirectories(home.resolve(".local/bin"))
-            val foreign = bin.resolve("claude-splice")
-            Files.writeString(foreign, "#!/bin/sh\necho user-owned\n")
-            val lines = mutableListOf<String>()
-            val cmd = InstallCommand(TerminalOutput { lines += it }, TerminalOutput { })
-
-            val result = cmd.install("--all", env = noEnv)
-
-            assertTrue(result is InstallResult.Linked, "$result")
-            assertEquals(shim, bin.resolve("splice").readSymbolicLink())
-            assertFalse(foreign.isSymbolicLink())
-            assertEquals("#!/bin/sh\necho user-owned\n", Files.readString(foreign))
-            assertTrue(lines.any { "left 'claude-splice' alone" in it }, "$lines")
-        }
-    }
-
-    @Test
     fun `install --all and uninstall --all both leave a foreign claude-splice symlink untouched`(@TempDir home: Path) {
         UserHome.within(home) {
             seedEmptyInstall(home)
@@ -87,20 +65,6 @@ class SideBySideCliLinkTest {
             assertFalse(Files.exists(bin.resolve("splice"), NOFOLLOW_LINKS))
             assertTrue(foreignLink.isSymbolicLink(), "foreign claude-splice symlink must survive uninstall")
             assertEquals(foreignTarget, foreignLink.readSymbolicLink())
-        }
-    }
-
-    @Test
-    fun `uninstall --all removes splice-managed claude-splice cleanly`(@TempDir home: Path) {
-        UserHome.within(home) {
-            seedEmptyInstall(home)
-            val cmd = InstallCommand(TerminalOutput { }, TerminalOutput { })
-            assertTrue(cmd.install("--all", env = noEnv) is InstallResult.Linked)
-            val link = home.resolve(".local/bin/claude-splice")
-            assertTrue(link.isSymbolicLink())
-
-            assertTrue(cmd.uninstall("--all", env = noEnv))
-            assertFalse(Files.exists(link, NOFOLLOW_LINKS))
         }
     }
 

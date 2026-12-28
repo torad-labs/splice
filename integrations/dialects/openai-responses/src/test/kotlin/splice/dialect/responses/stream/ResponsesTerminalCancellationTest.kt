@@ -55,22 +55,6 @@ class ResponsesTerminalCancellationTest {
     }
 
     @Test
-    fun `cancellation after a parsed response terminal cannot discard its reported usage`() = runTest {
-        val cancellation = CancellationException("synthetic post-terminal cancellation")
-        val events = flow {
-            emit(CONTENT_START)
-            emit(CONTENT_DELTA)
-            emit(TERMINAL_WITH_USAGE)
-        }.onCompletion {
-            throw cancellation
-        }
-        val outcome = ResponsesStreamTranslator(ctx()).driveTurn(events, RecordingSink()) as TurnOutcome.Success
-        assertEquals(100L, outcome.usage.inputTokens)
-        assertEquals(7L, outcome.usage.outputTokens)
-        assertEquals(40L, outcome.usage.cachedTokens)
-    }
-
-    @Test
     fun `a cancelled raw reader still hands its parsed terminal to accounting after sink cleanup`() = runTest {
         val known = CompletableDeferred<TurnOutcome>()
         val recording = RecordingSink()

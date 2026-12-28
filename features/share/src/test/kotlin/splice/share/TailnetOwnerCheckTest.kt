@@ -76,11 +76,6 @@ internal class TailnetOwnerCheckTest {
     private fun refusal(caller: PeerCaller): String = assertInstanceOf(PeerCaller.Refused::class.java, caller).reason
 
     @Test
-    fun `a machine of the same owner is admitted under the name Tailscale gives it`() {
-        assertEquals(PeerCaller.Owner("build-box"), check().caller(BUILD_BOX))
-    }
-
-    @Test
     fun `a node another user shared into the tailnet is refused`() {
         val reason = refusal(check().caller(SHARED_IN))
         assertTrue(reason.contains("friends-box belongs to another Tailscale user"), reason)

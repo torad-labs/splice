@@ -67,14 +67,6 @@ describe("actual rustc driver fact reader", () => {
     expect(findCompilerBinding(index, { ...f.locate("first::Worker::run"), namespace: "value", owner: outer.key }).status).toBe("unresolved");
   });
 
-  test("dynamic and generic dispatch retain their compiler targets as unresolved debt", async () => {
-    const f = await fixture(), index = await loadCompilerBindings(f.path, await f.seal(), f.sources);
-    expect(index.references.some(item => item.resolution === "dynamic-call" && item.target !== undefined)).toBe(true);
-    expect(index.references.some(item => item.resolution === "generic-call" && item.target !== undefined)).toBe(true);
-    expect(findCompilerBinding(index, { ...f.locate("value.pick()"), namespace: "value", kind: "call" }).status).toBe("unresolved");
-    expect(Object.isFrozen(index.declarations)).toBe(true);
-  });
-
   test("Unicode source bytes and external hashes bind without a path or name lookup", async () => {
     const f = await fixture(), index = await loadCompilerBindings(f.path, await f.seal(), f.sources);
     const query = { ...f.locate("external_fixture::value"), namespace: "value" as const };

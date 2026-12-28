@@ -58,16 +58,6 @@ class DoctorSystemPromptCheckTest {
     }
 
     @Test
-    fun `append mode is silent`() {
-        assertEquals(emptyList<String>(), promptRows(head("one", "\"stay terse\"", "\"append\"")).map { it.name })
-    }
-
-    @Test
-    fun `no declared mode is silent — append is the default`() {
-        assertEquals(emptyList<String>(), promptRows(head("one", "\"stay terse\"", null)).map { it.name })
-    }
-
-    @Test
     fun `replace with no prompt is silent — nothing reaches the wire`() {
         assertEquals(emptyList<String>(), promptRows(head("one", null, "\"replace\"")).map { it.name })
     }

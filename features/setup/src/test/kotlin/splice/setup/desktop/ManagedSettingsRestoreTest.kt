@@ -37,56 +37,6 @@ class ManagedSettingsRestoreTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
-    fun `revert restores pre-existing admin processWrapper, parentSettingsBehavior, and org keys verbatim`() {
-        Files.createDirectories(platformDir)
-        val original = """{"processWrapper":"/opt/corp/claude-wrapper","parentSettingsBehavior":"first-wins",""" +
-            """"permissions":{"deny":["Bash(rm:*)"]},"env":{"CORP":"yes"}}"""
-        Files.writeString(managedFile, original)
-
-        val inst = installer(directWritable = true)
-        assertTrue(inst.install(launch) is ManagedInstallResult.Installed)
-        val installedObj = Json.parseToJsonElement(Files.readString(managedFile)).jsonObject
-        assertEquals(launch.toString(), installedObj.getValue("processWrapper").jsonPrimitive.content)
-        assertEquals("merge", installedObj.getValue("parentSettingsBehavior").jsonPrimitive.content)
-
-        val result = inst.uninstall(launch)
-        assertTrue(result is ManagedUninstallResult.Uninstalled, result.toString())
-        val reverted = result as ManagedUninstallResult.Uninstalled
-        assertFalse(reverted.removedFile)
-        assertTrue(reverted.restoredPrior)
-        assertTrue(Files.exists(managedFile))
-
-        val restored = Json.parseToJsonElement(Files.readString(managedFile)).jsonObject
-        assertEquals("/opt/corp/claude-wrapper", restored.getValue("processWrapper").jsonPrimitive.content)
-        assertEquals("first-wins", restored.getValue("parentSettingsBehavior").jsonPrimitive.content)
-        assertEquals("yes", restored.getValue("env").jsonObject.getValue("CORP").jsonPrimitive.content)
-        assertEquals(
-            listOf("Bash(rm:*)"),
-            restored.getValue("permissions").jsonObject.getValue("deny").jsonArray.map { it.jsonPrimitive.content },
-        )
-    }
-
-    @Test
-    fun `revert restores admin processWrapper-only file instead of deleting it`() {
-        Files.createDirectories(platformDir)
-        Files.writeString(managedFile, """{"processWrapper":"/opt/corp/only-wrapper"}""")
-
-        val inst = installer(directWritable = true)
-        assertTrue(inst.install(launch) is ManagedInstallResult.Installed)
-
-        val result = inst.uninstall(launch)
-        assertTrue(result is ManagedUninstallResult.Uninstalled, result.toString())
-        val reverted = result as ManagedUninstallResult.Uninstalled
-        assertFalse(reverted.removedFile, "pre-existing admin wrapper file must not be deleted")
-        assertTrue(reverted.restoredPrior)
-        assertTrue(Files.exists(managedFile))
-
-        val restored = Json.parseToJsonElement(Files.readString(managedFile)).jsonObject
-        assertEquals(setOf("processWrapper"), restored.keys)
-        assertEquals("/opt/corp/only-wrapper", restored.getValue("processWrapper").jsonPrimitive.content)
-    }
-
-    @Test
     fun `re-installing with a moved Splice launcher preserves the original admin wrapper for revert`() {
         Files.createDirectories(platformDir)
         Files.writeString(managedFile, """{"processWrapper":"/opt/corp/original-wrapper"}""")

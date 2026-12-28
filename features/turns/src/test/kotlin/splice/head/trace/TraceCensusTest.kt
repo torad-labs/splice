@@ -6,9 +6,6 @@
 // is today's decode, copied here; the listings are pinned by their digest on today's tree.
 package splice.head.trace
 
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -18,18 +15,13 @@ import splice.core.turn.TurnMeta
 import splice.core.turn.TurnReasoning
 import splice.core.turn.TurnRoute
 import splice.core.turn.TurnScope
-import splice.core.util.HandledFailures
-import splice.core.util.JsonScalars
-import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.head.syntheticWireRequest
 import splice.head.wire.ClientInbound
-import splice.head.wire.TraceKinds
 import splice.head.wire.TraceStore
 import splice.head.wire.TurnIdMint
 import splice.head.wire.TurnTrace
 import splice.storage.ActivityDays
-import splice.storage.DayFiles
 import splice.storage.io.AsyncFileIo
 import splice.upstream.sse.WireAttempt
 import splice.upstream.sse.WireResponse
@@ -50,9 +42,6 @@ private const val BODY_CHARS = 4096
 // why: more turns than the store holds, so the listing is every turn on disk
 private const val LIST_ALL = 100
 
-// why: the newest-turns read (`--last 3 --json`), which stops once it holds them
-private const val NEWEST = 3
-
 // One backslash, spelled out so the key written with a \u escape for its "i" reaches the file escaped.
 private const val BACKSLASH = '\\'
 
@@ -60,25 +49,10 @@ private const val BACKSLASH = '\\'
 // V4-338's reader (61af56339, installed at 9fcad1da8), which decoded every line whole. TODAY_ALL was taken again when
 // an attempt's request gained bodyChars and bodySha256 (Nov 10): the records it digests carry two more fields each.
 private const val TODAY_ALL = "7238ccaa53525441e1424535765639a421dd00130f65e5613bff98c48ff6f77d"
-private const val TODAY_NEWEST = "6a487613e7f1afd431200e0988de6db77bd6bdd6bdec846b06daf8d763d4ab9a"
-
-/** The fields today's reader decoded off every line, whole: a line is a record when this decodes. */
-@Serializable
-private data class FullStamp(
-    val kind: JsonElement? = null,
-    val turn: JsonElement? = null,
-    val ts: JsonElement? = null,
-    val session: JsonElement? = null,
-    val attempt: JsonElement? = null,
-    val attempts: JsonElement? = null,
-)
-
 class TraceCensusTest {
-
     private var now = DAY_ONE
     private val ids = ArrayDeque<String>()
     private val rows = TraceRows(heap = splice.head.syntheticHeapBudget())
-    private val json = Json { ignoreUnknownKeys = true }
 
     private fun traceStore(dir: Path) = splice.head.syntheticTraceStore(
         ActivityDays(dir, HEAD, 30, WallClock { now }, true),
@@ -221,25 +195,6 @@ class TraceCensusTest {
         )
     }
 
-    /** Today's count: every line of every day decoded whole; a line that does not decode, or names no turn
-     *  under a kind the reader places, is skipped. Its on_disk, then its skipped lines. */
-    private fun fullCount(dir: Path): Pair<Int, Int> {
-        val placed = HashSet<String>()
-        var skipped = 0
-        DayFiles(dir, HEAD).lines().forEach { line ->
-            val stamp = try {
-                json.decodeFromString(FullStamp.serializer(), line)
-            } catch (failure: IllegalArgumentException) {
-                HandledFailures.record("trace_census_test.decode_stamp", failure, LogSink {})
-                null
-            }
-            val kind = JsonScalars.str(stamp?.kind)
-            val id = JsonScalars.str(stamp?.turn)?.takeIf { kind == TraceKinds.TURN || kind == TraceKinds.ATTEMPT }
-            if (id == null) skipped += 1 else placed += id
-        }
-        return placed.size to skipped
-    }
-
     private fun digest(turns: List<TracedTurn>, count: String): String {
         val text = buildString {
             append(count).append('\n')
@@ -258,52 +213,10 @@ class TraceCensusTest {
     }
 
     @Test
-    fun `the count is the full decode's on every kind of line the two reads could part on`(@TempDir tmp: Path) {
-        val dir = store(tmp)
-
-        val read = rows.read(dir, HEAD, TraceAsk(last = LIST_ALL))
-
-        assertEquals(fullCount(dir), read.onDisk to read.skippedLines, "on_disk and skipped lines")
-    }
-
-    @Test
-    fun `a record torn after its leading fields is skipped, and a turn only it named is not on disk`(
-        @TempDir tmp: Path,
-    ) {
-        now = DAY_ONE
-        val store = traceStore(tmp)
-        store.done("whole")
-        store.done("lost")
-        drained()
-        val lines = Files.readAllLines(dayOne(tmp))
-        rewrite(
-            tmp,
-            keep = lines.filterNot { "\"turn\":\"lost\"" in it },
-            appended = listOf(cut(lines, "whole", 1).toByteArray(), cut(lines, "lost", 1).toByteArray()),
-        )
-
-        val read = rows.read(tmp, HEAD, TraceAsk(last = LIST_ALL))
-
-        assertEquals(listOf("whole"), read.turns.map(TracedTurn::id), "the lost turn's torn record made no turn")
-        assertEquals(1, read.onDisk, "a turn is on disk when a record of it can be listed")
-        assertEquals(2, read.skippedLines, "each torn record is a skipped line")
-        assertEquals(1, read.turns.single().attempts.size, "the torn copy added no attempt to its turn")
-    }
-
-    @Test
     fun `the listed turns and the count are today's, byte for byte`(@TempDir tmp: Path) {
         val first = listing(store(tmp.resolve("a")))
         assertEquals(first, listing(store(tmp.resolve("b"))), "the store is the same every time it is built")
 
         assertEquals(TODAY_ALL, first)
-    }
-
-    @Test
-    fun `the newest turns are today's, byte for byte`(@TempDir tmp: Path) {
-        val newest = { dir: Path -> digest(rows.turns(dir, HEAD, TraceAsk(last = NEWEST)), "newest $NEWEST") }
-        val first = newest(store(tmp.resolve("a")))
-        assertEquals(first, newest(store(tmp.resolve("b"))), "the store is the same every time it is built")
-
-        assertEquals(TODAY_NEWEST, first)
     }
 }

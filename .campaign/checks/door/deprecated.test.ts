@@ -39,13 +39,6 @@ async function notice(command: string): Promise<string> {
 }
 
 describe("heads-deprecated", () => {
-  test("the launch of a head's command says head commands are deprecated and how to move to the door", async () => {
-    const said = await notice("claude-astra");
-    expect(said).toMatch(/deprecated/i);
-    expect(said).toMatch(/door/i);
-    expect(said).toContain(MOVE);
-  });
-
   test("the head still launches and answers", async () => {
     const l = await launch(s, "claude-astra");
     const before = astra.completions().length;

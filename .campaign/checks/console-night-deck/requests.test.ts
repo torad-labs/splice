@@ -3,9 +3,7 @@
 // in an extra-wide glass. The Requests page and its own files are gone.
 import { afterAll, beforeAll, test } from "bun:test";
 import { expect, type Browser } from "@playwright/test";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { browser, CONSOLE, daemon, lens, NOW, open, world, type Daemon } from "./lib/deck.ts";
+import { browser, daemon, lens, NOW, open, world, type Daemon } from "./lib/deck.ts";
 
 const sent = { messages: [{ role: "user", content: "Name three tide tables." }], payload: "sent-document-marker" };
 const returned = { output: "returned-document-marker" };
@@ -54,6 +52,3 @@ test("a request's glass opens the full request, and its response reads what came
   }
 }, 60_000);
 
-test("the Requests page and its own files are gone", () => {
-  for (const f of ["requests.html", "requests.js", "requests.css"]) expect(existsSync(join(CONSOLE, f)), f).toBe(false);
-});

@@ -169,15 +169,6 @@ class TurnPathProbeLoopTest {
     }
 
     @Test
-    fun `an error response is proof of life - never stalls`() {
-        val stalled = ConcurrentHashMap<String, Boolean>()
-        val p = probe(answeringServer(), stalled)
-        repeat(4) { p.tick() }
-        assertFalse(stalled["t"] == true) { "a 400 is a live turn path: ${answerDiagnostics()}" }
-        assertTrue(logs.none { "STALLED" in it })
-    }
-
-    @Test
     fun `accepted-but-silent flips stalled at exactly the threshold`() {
         val stalled = ConcurrentHashMap<String, Boolean>()
         val p = probe(hangingServer(), stalled)

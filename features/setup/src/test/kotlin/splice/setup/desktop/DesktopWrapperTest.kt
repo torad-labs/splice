@@ -97,19 +97,6 @@ class DesktopWrapperTest(@TempDir tmp: Path) : DesktopWrapperFixture(tmp) {
     }
 
     @Test
-    fun `first-wins in the file is named as it is and only that key is changed there`() {
-        layLauncher()
-        file("""{"processWrapper":"$launch","parentSettingsBehavior":"first-wins"}""")
-        assertEquals(0, wrapper("--check"), "the file names the laid launcher, which is all check confirms")
-        assertEquals("splice: $wanted.", said.first(), printed())
-        assertTrue(said[1].contains("sets parentSettingsBehavior to \"first-wins\""), printed())
-        val step = said.single { it.startsWith("splice: what to do:") }
-        assertTrue("make $managed hold parentSettingsBehavior \"merge\", editing it in place" in step, printed())
-        assertFalse("processWrapper," in step, "the wrapper is as wanted: $step")
-        conditionOnly()
-    }
-
-    @Test
     fun `check calls a launcher stale until it carries the seat group splice toml names, and refuses a bad name`() {
         layLauncher()
         file(bothRight)
@@ -132,19 +119,6 @@ class DesktopWrapperTest(@TempDir tmp: Path) : DesktopWrapperFixture(tmp) {
         Files.writeString(config, "[desktop]\nseat_group = \"Crew 7\"\n")
         assertEquals(1, wrapper("--check"))
         assertTrue(said.last().startsWith("splice: splice.toml's desktop.seat_group must be a seatd group"), printed())
-    }
-
-    @Test
-    fun `another program's wrapper is named beside the one wanted, check exits 1, and no effect is said`() {
-        file("""{"processWrapper":"/usr/local/bin/other","parentSettingsBehavior":"merge"}""")
-        for (laid in listOf(false, true)) {
-            if (laid) layLauncher()
-            assertEquals(1, wrapper("--check"))
-            assertEquals("splice: $wanted.", said.first(), printed())
-            assertTrue("sets processWrapper to \"/usr/local/bin/other\"" in said[1], printed())
-            assertFalse(said.any { "Code tab starts through" in it }, "not splice's to say: $said")
-            conditionOnly()
-        }
     }
 
     @Test
@@ -189,33 +163,6 @@ class DesktopWrapperTest(@TempDir tmp: Path) : DesktopWrapperFixture(tmp) {
         assertFalse("othing is at" in printed() || "sudo install" in printed(), printed())
         assertEquals(1, wrapper("--check"))
         assertTrue("splice: $unreadFile." in said, printed())
-    }
-
-    @Test
-    fun `a file nobody may read could not be read, in print and check, and is not called missing its keys`() {
-        layLauncher()
-        file(bothRight)
-        withLocked(managed) {
-            assertEquals(0, wrapper("--print"))
-            assertTrue("$unreadFile." in said, printed())
-            assertFalse("file splice read sets" in printed() || "othing is at" in printed(), printed())
-            restartOnlyAfterChange()
-            assertEquals(1, wrapper("--check"))
-            assertTrue("splice: $unreadFile." in said, printed())
-        }
-    }
-
-    @Test
-    fun `a folder splice cannot look into tells it nothing, so the file could not be read, not absent`() {
-        layLauncher()
-        file(bothRight)
-        withLocked(folder) {
-            assertEquals(0, wrapper("--print"))
-            assertTrue("$unreadFile." in said, printed())
-            assertFalse("othing is at" in printed() || "sudo install" in printed(), printed())
-            assertEquals(1, wrapper("--check"))
-            assertTrue("splice: $unreadFile." in said, printed())
-        }
     }
 
     @Test

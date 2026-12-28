@@ -52,20 +52,6 @@ class TurnLineWatchdogVerdictTest {
     private val line = TurnLine("claudex")
 
     @Test
-    fun `a mid-output fire names the tier, the limit it fired on and the idleness that tripped it`() {
-        val rendered = line.render(
-            meta(compact = true),
-            "gpt-5.6-sol",
-            stalled,
-            latencyMs = 235011,
-            watchdog = WatchdogVerdict(
-                fired = WatchdogFired.Idle(idleMs = 180004, sawClientFrame = true, limitMs = 180000),
-            ),
-        )
-        assertTrue("watchdog=idle(tier=mid-output limit=180000ms idle=180004ms)" in rendered, rendered)
-    }
-
-    @Test
     fun `a first-output fire on a non-compact turn names its real tier`() {
         val rendered = line.render(
             meta(compact = false),

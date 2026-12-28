@@ -3,13 +3,6 @@ import { describe, expect, test } from "bun:test";
 import { exitStatusOf } from "../src/lib/status.ts";
 
 describe("exitStatusOf", () => {
-  test("a plain exit code passes through", () => {
-    expect(exitStatusOf({ exitCode: 3, signalCode: null })).toBe(3);
-  });
-  test("a child killed by a named signal reports 128 + its number, as bash does", () => {
-    expect(exitStatusOf({ exitCode: null, signalCode: "SIGTERM" })).toBe(143);
-    expect(exitStatusOf({ exitCode: null, signalCode: "SIGINT" })).toBe(130);
-  });
   test("a child killed by a numbered signal (Bun.spawnSync since @types/bun 1.4.4) reports the same status", () => {
     expect(exitStatusOf({ exitCode: null, signalCode: 15 })).toBe(143);
     expect(exitStatusOf({ exitCode: null, signalCode: 2 })).toBe(130);

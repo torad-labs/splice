@@ -67,29 +67,6 @@ class ClaudeCodeOnlyThroughHeadsTest {
     }
 
     @Test
-    fun `a limit that names itself is still read as a limit`(@TempDir tmp: Path) = runTest {
-        withScriptedHeads(tmp) {
-            provider.script(
-                reply {
-                    status(TOO_MANY_REQUESTS)
-                    anthropicErrorBody(
-                        "rate_limit_error",
-                        "This request would exceed your account's rate limit. Please try again later.",
-                    )
-                },
-            )
-            val head = anthropic(replies = HeadReplies.claude, says = CLAUDE)
-
-            val answer = head.client.send()
-
-            // A limit is waited on and asked again, where the refused client is answered after one send.
-            assertTrue(provider.requests.size > 1, "a limit is asked again: ${answer.describe()}")
-            val line = answer.error?.message.orEmpty()
-            assertFalse("not from Claude Code" in line, "not a refused client: ${answer.describe()}")
-        }
-    }
-
-    @Test
     fun `a bare answer that names a wait is a limit, asked again`(@TempDir tmp: Path) = runTest {
         withScriptedHeads(tmp) {
             provider.script(

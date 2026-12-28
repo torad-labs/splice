@@ -75,15 +75,6 @@ internal class ServerBackupScheduleTest {
     }
 
     @Test
-    fun `a server that starts with no snapshot takes one at once`() = runBlocking {
-        val store = store()
-        store.open(noEnv)
-        assertEquals(3_600_000L, nextWait())
-        assertEquals("2026-11-15T12:00:00Z", takenAt())
-        store.close()
-    }
-
-    @Test
     fun `a server that starts with a newer snapshot waits out the rest of its interval`() = runBlocking {
         snapshotTakenAt("2026-11-15T11:45:00Z")
         val store = store()

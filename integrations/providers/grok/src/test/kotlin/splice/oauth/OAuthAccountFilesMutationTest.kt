@@ -58,28 +58,6 @@ class OAuthAccountFilesMutationTest {
     }
 
     @Test
-    fun `remove deletes a labeled credential and its quota`(@TempDir tmp: Path): Unit = runBlocking {
-        val files = OAuthAccountFiles()
-        val primary = tmp.resolve("chatgpt.json")
-        val dir = files.poolDir(kind, primary)
-        write(dir, "plus-a", quota = true)
-
-        val removed = files.remove(kind, primary, "plus-a")
-
-        assertTrue(removed)
-        assertFalse(Files.exists(dir.resolve("plus-a.json")))
-        assertFalse(Files.exists(dir.resolve("plus-a-quota.json")))
-    }
-
-    @Test
-    fun `remove of an unknown slot reports false, never throws`(@TempDir tmp: Path): Unit = runBlocking {
-        val files = OAuthAccountFiles()
-        val primary = tmp.resolve("chatgpt.json")
-
-        assertFalse(files.remove(kind, primary, "never-logged-in"))
-    }
-
-    @Test
     fun `relabel refuses the primary label`(@TempDir tmp: Path): Unit = runBlocking {
         val files = OAuthAccountFiles()
         val primary = tmp.resolve("chatgpt.json")

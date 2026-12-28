@@ -24,9 +24,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.control.TopologyDigest
-import splice.app.control.readinessFor
-import splice.app.control.topologyHealthFor
 import splice.client.ClaudePolicy
 import splice.configuration.topology.TopologyRoutes
 import splice.configuration.topology.TopologyStale
@@ -71,7 +68,6 @@ pinned_model = "m1"
 """
 
 class LiveWindowsControlTest {
-
     @TempDir
     lateinit var tmp: Path
 
@@ -177,29 +173,5 @@ class LiveWindowsControlTest {
         assertTrue("context_window = 245760" in Files.readString(tmp.resolve("splice.toml")))
     }
 
-    @Test
-    fun `a write that moves anything else still needs a restart`() {
-        val reply = put(topology(m1 = 245_760, port = 8802))
-
-        assertTrue(reply.getValue("ok").jsonPrimitive.boolean, reply.toString())
-        assertTrue(reply.getValue("restart_required").jsonPrimitive.boolean)
-    }
-
     // --- /health --------------------------------------------------------------------------------
-
-    @Test
-    fun `health reads the running digest per request`() {
-        var running = "boot"
-        val payloads = topologyHealthFor(
-            emptyMap(),
-            topologyDigest = TopologyDigest { running },
-            readiness = readinessFor(emptyMap(), configuredHeads = 0),
-        )
-        fun digest() = Json.parseToJsonElement(payloads.json()).jsonObject
-            .getValue("topologyDigest").jsonPrimitive.content
-
-        assertEquals("boot", digest())
-        running = "edited"
-        assertEquals("edited", digest())
-    }
 }

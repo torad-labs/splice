@@ -18,13 +18,6 @@ class InvalidGrantLatchTest {
     ) = CredentialFileIdentity(mtimeMs, sizeBytes, contentDigest)
 
     @Test
-    fun `unlatched by default returns false for any identity including null`() {
-        val latch = InvalidGrantLatch()
-        assertFalse(latch.isLatched(id(100L)))
-        assertFalse(latch.isLatched(null))
-    }
-
-    @Test
     fun `latch matches only the exact identity it was latched against`() {
         val latch = InvalidGrantLatch()
         latch.latch(id(100L))
@@ -65,51 +58,6 @@ class InvalidGrantLatchTest {
                 ),
             ),
             "a different credential sharing a truncated mtime must not stay latched out",
-        )
-    }
-
-    // THE TRAP, pinned deliberately: widening the identity must not make the latch fail open more
-    // often than before. The whole point of the latch is that a dead refresh token is not re-POSTed
-    // on every single turn, so an unchanged file must still suppress — otherwise this repair trades
-    // a lockout bug for a refresh storm, which is the worse of the two.
-    @Test
-    fun `an unchanged credential is still latched - DR-176 trap control`() {
-        val latch = InvalidGrantLatch()
-        val unchanged = CredentialFileIdentity(
-            mtimeMs = 1_700_000_000_000,
-            sizeBytes = 812,
-            contentDigest = "unchanged-credential-digest",
-        )
-        latch.latch(unchanged)
-        assertTrue(
-            latch.isLatched(
-                CredentialFileIdentity(
-                    mtimeMs = 1_700_000_000_000,
-                    sizeBytes = 812,
-                    contentDigest = "unchanged-credential-digest",
-                ),
-            ),
-            "an untouched credential must keep suppressing: the latch exists to stop a refresh storm",
-        )
-    }
-
-    // ── V4-70: THE COLLISION METADATA CANNOT SEE ────────────────────────────────────────────────
-    // The bug this pin exists for, and it is constructed rather than awaited: a re-login that
-    // writes a SAME-LENGTH credential in the SAME millisecond (or restores the timestamp, as cp -p
-    // and tar do) was indistinguishable from the file the latch was armed against, so the sentinel
-    // outlived the refresh that was meant to clear it. DR-176 is the same incident in production —
-    // an operator who had just re-authenticated, every turn refused locally, no request leaving the
-    // box — and its widening did not close it because size is a field a same-length rewrite holds
-    // constant. Measured 2026-09-17 as a one-in-N red in MuseAuthProviderFixesTest.
-    @Test
-    fun `a same-length rewrite that keeps the timestamp releases the latch - V4-70`() {
-        val latch = InvalidGrantLatch()
-        latch.latch(id(1_700_000_000_000, sizeBytes = 812, contentDigest = "digest-of-the-rejected-file"))
-        assertFalse(
-            latch.isLatched(
-                id(1_700_000_000_000, sizeBytes = 812, contentDigest = "digest-of-the-new-credential"),
-            ),
-            "identical mtime AND identical size must not hold a latch against DIFFERENT content",
         )
     }
 

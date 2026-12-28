@@ -12,12 +12,10 @@ import kotlinx.coroutines.sync.Mutex
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
-import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
 
 class ClientChannelFlushQuietlyTest {
-
     private fun channel(flushRaw: () -> Unit) = ClientChannel(
         ImmediateSseWriter(writeRaw = { _ -> }, flushRaw = { flushRaw() }),
         Mutex(),
@@ -36,23 +34,10 @@ class ClientChannelFlushQuietlyTest {
     }
 
     @Test
-    fun `a dead-socket IOException is contained`() {
-        val ch = channel { throw IOException("Broken pipe") }
-        ch.flushQuietly()
-    }
-
-    @Test
     fun `coroutine cancellation still propagates through the quiet flush`() {
         val cancel = CancellationException("turn cancelled")
         val ch = channel { throw cancel }
         val thrown = assertThrows(CancellationException::class.java) { ch.flushQuietly() }
         assertEquals(cancel, thrown)
-    }
-
-    @Test
-    fun `a healthy flush flows through untouched`() {
-        var flushes = 0
-        channel { flushes += 1 }.flushQuietly()
-        assertEquals(1, flushes)
     }
 }

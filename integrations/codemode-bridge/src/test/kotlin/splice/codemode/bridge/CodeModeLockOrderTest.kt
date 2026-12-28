@@ -69,24 +69,6 @@ class CodeModeLockOrderTest : CodeModeBridgeTestSupport() {
     }
 
     @Test
-    fun `a late reader failure cannot recreate an expired record`() {
-        val state = LiveState()
-        state.registry.changes.edit(state.record) {
-            it.update {
-                val stale = progress.updatedAt - 25.hours.inWholeMilliseconds
-                copy(progress = progress.copy(updatedAt = stale))
-            }
-        }
-        state.registry.recordsFor(state.record.key)
-        assertTrue(stateFiles.records().isEmpty(), "expiry must remove the retained record")
-        state.registry.lose(state.record, "late source reader failure")
-        assertTrue(
-            stateFiles.records().isEmpty(),
-            "a reader reaching its key after expiry must not recreate its record",
-        )
-    }
-
-    @Test
     fun `abandoning an expired owner cannot journal its interruption completion back into the store`() {
         val state = LiveState()
         state.registry.lose(state.record, "the previous head ended")

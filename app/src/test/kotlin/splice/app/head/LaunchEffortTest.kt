@@ -40,12 +40,6 @@ class LaunchEffortTest {
     }
 
     @Test
-    fun `a head starts Claude Code at the effort its own overrides set`(@TempDir tmp: Path) {
-        val rig = EffortLaunchRig(tmp, settings = "[heads.$HEAD.overrides]\neffort = \"medium\"")
-        assertEquals(listOf("medium"), rig.efforts(emptyList()))
-    }
-
-    @Test
     fun `a head starts Claude Code at the effort splice toml's defaults set`(@TempDir tmp: Path) {
         val rig = EffortLaunchRig(tmp, settings = "[defaults]\neffort = \"xhigh\"")
         assertEquals(listOf("xhigh"), rig.efforts(emptyList()))

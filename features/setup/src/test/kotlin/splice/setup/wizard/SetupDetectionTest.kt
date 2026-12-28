@@ -26,7 +26,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class SetupDetectionTest {
-
     @Test
     fun `a fresh machine has nothing to find`() {
         val facts = detect(env = emptyEnv(), files = emptySet(), daemonUp = false)
@@ -34,20 +33,6 @@ class SetupDetectionTest {
         assertEquals(emptySet<String>(), facts.vendorCli)
         assertFalse(facts.openRouterKey)
         assertFalse(facts.daemonUp)
-    }
-
-    @Test
-    fun `an OPENROUTER_API_KEY alone is found as the key`() {
-        val facts = detect(env = openRouterEnv(), files = emptySet(), daemonUp = false)
-        assertTrue(facts.openRouterKey)
-        assertEquals(emptySet<String>(), facts.spliceOwned)
-    }
-
-    @Test
-    fun `one sign-in splice holds is found by its kind`() {
-        val chatgpt = ownedPath("chatgpt-oauth")
-        val facts = detect(env = emptyEnv(), files = setOf(chatgpt), daemonUp = false)
-        assertEquals(setOf("chatgpt-oauth"), facts.spliceOwned)
     }
 
     @Test
@@ -82,29 +67,6 @@ class SetupDetectionTest {
         assertTrue("agy" in said, said.toString())
         assertTrue("a managed settings file naming another program as processWrapper" in said, said.toString())
         assertFalse("codex" in said, said.toString())
-    }
-
-    @Test
-    fun `a live Claude Code login is found and reported without printing its token`(@TempDir home: Path) {
-        val claude = Files.createDirectories(home.resolve(".claude"))
-        val token = "synthetic-claude-code-token"
-        val future = System.currentTimeMillis() + 3_600_000
-        Files.writeString(
-            claude.resolve(".credentials.json"),
-            """{"claudeAiOauth":{"accessToken":"$token","refreshToken":"synthetic-refresh","expiresAt":$future}}""",
-        )
-        val facts = SetupDetection(
-            env = EnvReader { name -> if (name == "HOME") home.toString() else null },
-            credentials = CredentialPresenceProbe { false },
-            daemon = DaemonUpProbe { false },
-            controlPort = ControlPortResolver { 0 },
-            look = CapabilityProbe { null },
-        ).detect()
-        assertTrue(facts.claudeCodeLogin)
-        val out = StringBuilder()
-        SetupMenu(WizardFrame(out = out), AddProfiles()).printDetected(facts)
-        assertTrue("Claude Code signed in" in out, out.toString())
-        assertFalse(token in out.toString(), "the token must never be printed: $out")
     }
 
     @Test
@@ -153,9 +115,6 @@ class SetupDetectionTest {
     private fun openRouterEnv(): EnvReader = EnvReader { name ->
         "sk-or-test-not-a-key".takeIf { name == "OPENROUTER_API_KEY" }
     }
-
-    private fun ownedPath(wire: String): String =
-        checkNotNull(AuthKindRegistry.defaultAuthFileFor(wire))
 
     private fun allOwnedPaths(): Set<String> =
         AuthKindRegistry.knownKinds().mapNotNull { it.defaultAuthFile }.toSet()

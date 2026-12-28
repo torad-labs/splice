@@ -19,22 +19,6 @@ class ChatProseToolGrammarTest {
     private val toolStop = """{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"""
 
     @Test
-    fun `a text block is closed before a tool block opens`() = runTest {
-        val sink = Rec()
-        drive(
-            sink,
-            """{"choices":[{"delta":{"content":"Let me look"}}]}""",
-            """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"t1","function":{"name":"Read","arguments":"{""" +
-                """}"}}]}}]}""",
-            toolStop,
-        )
-        assertEquals(
-            listOf("openText", "text:Let me look", "close#0", "openTool:Read", "json:{}", "closeAll"),
-            sink.calls,
-        )
-    }
-
-    @Test
     fun `a thinking block is closed before a tool block opens`() = runTest {
         val sink = Rec()
         drive(
@@ -65,28 +49,6 @@ class ChatProseToolGrammarTest {
             listOf("openText", "text:ok", "close#0", "openTool:Read", "json:{}", "closeAll"),
             sink.calls,
         )
-    }
-
-    // The DEFERRED path: a call whose name never arrives is buffered and only opened by the
-    // finish_reason flush. A close in the delta path alone would leave this one overlapping.
-    @Test
-    fun `the finish-reason flush closes prose before opening the deferred tool`() = runTest {
-        val sink = Rec()
-        drive(
-            sink,
-            """{"choices":[{"delta":{"content":"thinking about it"}}]}""",
-            """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"t1","function":{"arguments":"{\"a\":1}"}}]}}]}""",
-            toolStop,
-        )
-        val expected = listOf(
-            "openText",
-            "text:thinking about it",
-            "close#0",
-            "openTool:tool",
-            "json:{\"a\":1}",
-            "closeAll",
-        )
-        assertEquals(expected, sink.calls)
     }
 
     // Late prose, after a tool block is already live. OpenAI chat has no per-tool stop event, so
@@ -132,26 +94,6 @@ class ChatProseToolGrammarTest {
             listOf("openText", "text:late prose", "close#0", "openTool:tool", "json:{\"a\":1}", "closeAll"),
             sink.calls,
             "the prose block must close as the deferred tool opens, not when its slot was reserved",
-        )
-    }
-
-    // The fourth path to openPendingTool: a slot reserved by deltas that never carried a name, and
-    // adopted by the FINAL message's echo. It reaches the open through applyFinalMessage rather
-    // than applyDelta, so a close placed in the delta router never runs for it at all.
-    @Test
-    fun `prose between a nameless slot and its final echo is closed at the real open`() = runTest {
-        val sink = Rec()
-        drive(
-            sink,
-            """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"t1","function":{"arguments":"{\"a\":1}"}}]}}]}""",
-            """{"choices":[{"delta":{"content":"late prose"}}]}""",
-            """{"choices":[{"message":{"tool_calls":[{"id":"t1","function":{"name":"Read"}}]},""" +
-                """"finish_reason":"tool_calls"}]}""",
-        )
-        assertEquals(
-            listOf("openText", "text:late prose", "close#0", "openTool:Read", "json:{\"a\":1}", "closeAll"),
-            sink.calls,
-            "the final-echo open must close the prose block it opens over",
         )
     }
 

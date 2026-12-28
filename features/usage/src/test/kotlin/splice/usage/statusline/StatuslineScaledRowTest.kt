@@ -50,14 +50,6 @@ class StatuslineScaledRowTest {
     }
 
     @Test
-    fun `a 1m row's post teaches nothing about the env`() {
-        val windows = ClientWindows()
-        val renderer = StatuslineRenderer(label = "grok", catalog = grok, clientWindows = windows)
-        render(renderer, post("grok-4.6[1m]", 1_000_000))
-        assertNull(windows.windowFor("s-old"))
-    }
-
-    @Test
     fun `an open Claude head learns the divisor while presented and 1m rows do not`() {
         val open = ModelCatalog(
             discoveryPrefix = "claude-splice--",

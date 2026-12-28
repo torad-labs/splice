@@ -206,19 +206,6 @@ class SessionContinueTest {
     }
 
     @Test
-    fun `nothing is started on top of a client that would not exit`() {
-        panes.remember(LEAD, leadPane)
-        exits = false
-
-        val reply = move(LEAD, """{"head":"codex"}""")
-
-        assertEquals(HttpStatusCode.GatewayTimeout, reply.status)
-        assertTrue(terminal.opened.isEmpty())
-        assertEquals(listOf(leadPane to "/exit"), terminal.sent)
-        assertTrue(kept.isEmpty(), "a move that did not happen leaves no mark")
-    }
-
-    @Test
     fun `a client its first exit left at a question gets no second one typed into it`() {
         panes.remember(LEAD, leadPane)
         exits = false

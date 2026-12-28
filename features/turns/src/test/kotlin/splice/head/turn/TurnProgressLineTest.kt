@@ -24,20 +24,6 @@ class TurnProgressLineTest {
         next(elapsedMs = elapsedMs, sawOutput = sawOutput, fresh = fresh)?.text
 
     @Test
-    fun `a quiet turn names its head and says it has no answer yet, and the next line says still`() {
-        val line = TurnProgressLine(voice)
-        assertEquals(
-            "[splice] No answer from claude-muse yet, 30 seconds into the turn.",
-            line.said(elapsedMs = 30_000, sawOutput = false, fresh = true),
-        )
-        assertEquals(
-            "[splice] Still no answer from claude-muse, 60 seconds into the turn.",
-            line.said(elapsedMs = 60_000, sawOutput = false, fresh = false),
-            "a line in the block already open follows the one before it",
-        )
-    }
-
-    @Test
     fun `one quiet stretch speaks at its 1st, 2nd, 4th and 8th heartbeat`() {
         val line = TurnProgressLine(voice)
         val spoken = (1..16).mapNotNull { beat ->

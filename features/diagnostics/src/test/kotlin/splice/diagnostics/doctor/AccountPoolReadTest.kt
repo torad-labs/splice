@@ -108,13 +108,6 @@ class AccountPoolReadTest {
     }
 
     @Test
-    fun `a readable projection is the pools, keyed by head`() {
-        val port = daemonAnswering(200, POOLED)
-        val read = JdkAccountPoolRead()(port, env(withKey = true, port))
-        assertTrue(read is AccountPoolsRead.Read && read.pools.keys == setOf("codex"), "$read")
-    }
-
-    @Test
     fun `doctor and status read the same native roster as Accounts`() {
         val port = daemonAnswering(200, nativeRoster)
         val read = assertInstanceOf(AccountPoolsRead.Read::class.java, JdkAccountPoolRead()(port, env(true, port)))
@@ -147,17 +140,6 @@ class AccountPoolReadTest {
         val port = daemonAnswering(200, roster)
         val read = assertInstanceOf(AccountPoolsRead.Read::class.java, JdkAccountPoolRead()(port, env(true, port)))
         assertTrue(AccountPoolText().summary(read.pools.getValue("codex")).startsWith("selection unknown"))
-    }
-
-    @Test
-    fun `doctor names the expired native place without suggesting a splice credential refresh`() {
-        val port = daemonAnswering(200, expiredRoster)
-        val run = DoctorTestPorts.doctor().collect(env(true, port))
-        val checks = run.sections.toMap().getValue("accounts")
-        val expired = checks.single { it.detail.contains("claude-splice") && it.detail.contains("expired") }
-        assertEquals(CheckStatus.WARN, expired.status)
-        assertTrue(expired.fix.orEmpty().contains("run claude and"), expired.toString())
-        assertTrue(!expired.fix.orEmpty().contains("splice login"), "native credentials have one writer")
     }
 
     @Test

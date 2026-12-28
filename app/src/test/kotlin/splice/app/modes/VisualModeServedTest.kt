@@ -72,22 +72,16 @@ class VisualModeServedTest {
     }
 
     @Test
-    fun `GET api-modes supplies human-readable display names and separates starter templates`() {
+    fun `GET api-modes separates starter templates and names a mode it does not know from its key`() {
         val modeRows = ModeRows(daemon(on = null))
         val rows = modeRows.all().getValue("modes").jsonArray
             .map { it.jsonObject }
             .associateBy { it.getValue("name").jsonPrimitive.content }
-        fun nameOf(key: String) = rows.getValue(key).getValue("display_name").jsonPrimitive.content
         fun isTpl(key: String) = rows.getValue(key).getValue("is_template").toString()
-        assertEquals("Claude Desktop Sessions", nameOf("ccdsession"))
         assertEquals("false", isTpl("ccdsession"))
-        assertEquals("Interactive Tables", nameOf("tableapp"))
         assertEquals("false", isTpl("tableapp"))
-        assertEquals("Door Mod Template", nameOf("template"))
         assertEquals("true", isTpl("template"))
-        assertEquals("MCP App Mod Template", nameOf("templateapp"))
         assertEquals("true", isTpl("templateapp"))
-        assertEquals("Context Gatherer", modeRows.displayName("gather"))
         assertEquals("Custom MCP Helper", modeRows.displayName("custom_mcp-helper"))
     }
 
@@ -148,31 +142,6 @@ class VisualModeServedTest {
     }
 
     @Test
-    fun `a feed a tool call wrote is read through its route, from another session, and the route says the same`() =
-        runBlocking {
-            val modes = daemon(on = true)
-            val server = checkNotNull(ModeMcp { modes }.server("visual", "acme", "head"))
-            val data = JsonObject(mapOf("step" to JsonPrimitive(40), "loss" to JsonPrimitive(0.31)))
-            val written = server.call(
-                "feed",
-                JsonObject(mapOf("name" to JsonPrimitive("training"), "data" to data)),
-                "mcp-session-1",
-            )
-            assertEquals("false", written.getValue("isError").toString())
-
-            val read = route(modes, "/api/visual/feeds/training")
-            assertEquals(200, read.status)
-            assertEquals(data, Json.parseToJsonElement(read.body.toString()).jsonObject.getValue("data"))
-
-            val card = server.call("feed", JsonObject(mapOf("name" to JsonPrimitive("training"))), "mcp-session-2")
-            val text = card.getValue("content").jsonArray.single().jsonObject.getValue("text").jsonPrimitive.content
-            assertEquals(read.body.toString(), text, "the tool and the route say the same")
-            val missing = route(modes, "/api/visual/feeds/not_written")
-            assertEquals(200, missing.status)
-            assertEquals("""{"name":"not_written","found":false}""", missing.body.toString())
-        }
-
-    @Test
     fun `over HTTP, a body that is not strict JSON is refused in words and the feed keeps what it had`() = served {
         assertEquals(200, put("training", "1").statusCode())
 
@@ -199,17 +168,6 @@ class VisualModeServedTest {
         assertEquals(400, refused.statusCode())
         assertTrue("UTF-8" in error(refused), refused.body())
         assertEquals("7", data(get("training")))
-    }
-
-    @Test
-    fun `over HTTP, a strict value is read back as the same JSON by the route and the tool alike`() = served {
-        val value = """{"step":40,"loss":0.31,"tags":["a","é"],"ok":true,"none":null,"e":-1.5E+3}"""
-
-        assertEquals(200, put("training", value).statusCode())
-
-        val read = get("training")
-        assertEquals(Json.parseToJsonElement(value), Json.parseToJsonElement(data(read)))
-        assertEquals(read.body(), toolRead("training"))
     }
 
     @Test

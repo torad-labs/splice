@@ -22,20 +22,6 @@ class PlanLimitOfTest {
     )
 
     @Test
-    fun `a rejected five-hour claim with its reset ahead is a spent plan window`() {
-        assertEquals(PlanLimit("five_hour", now + 3_600), PlanLimits.of(spent("five_hour", "${now + 3_600}"), now))
-    }
-
-    @Test
-    fun `every seven-day claim is a plan window a week long`() {
-        assertEquals(PlanLimit("seven_day", now + 86_400), PlanLimits.of(spent("seven_day", "${now + 86_400}"), now))
-        assertEquals(
-            PlanLimit("seven_day_opus", now + 86_400),
-            PlanLimits.of(spent("seven_day_opus", "${now + 86_400}"), now),
-        )
-    }
-
-    @Test
     fun `a reset further out than one whole window is held no longer than the window`() {
         assertEquals(
             PlanLimit("five_hour", now + FIVE_HOURS_SECONDS),

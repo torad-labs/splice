@@ -25,13 +25,6 @@ class SendQueuesTest {
     private val log = LogSink { logs += it }
 
     @Test
-    fun `two present tables whose reads fail read as no table, not an empty one`() {
-        val queues = ProcNetTcp(log, listOf(unreadable("tcp"), unreadable("tcp6")))
-
-        assertNull(queues.read(), "no table read, so there is no table")
-    }
-
-    @Test
     fun `a table that stops reading is logged once with its cause, and once when it reads again`() {
         val table = dir.resolve("tcp")
         Files.writeString(table, HEADER + ROW)

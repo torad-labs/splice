@@ -69,20 +69,6 @@ class ClientVersionTest {
     }
 
     @Test
-    fun `statusline emits once per session without consuming aggregate or peer surfaces`() {
-        val versions = ClientVersionTracker(testedVersion = "2.1.257")
-        versions.observe("a", "claude-cli/2.1.258")
-        versions.observe("b", "claude-cli/2.1.258")
-        val expected = warning("2.1.258", "2.1.257")
-
-        assertEquals(expected, versions.aggregateWarning())
-        assertEquals(expected, versions.statuslineWarning("a"))
-        assertNull(versions.statuslineWarning("a"))
-        assertEquals(expected, versions.aggregateWarning())
-        assertEquals(expected, versions.statuslineWarning("b"))
-    }
-
-    @Test
     fun `concurrent observations retain the numerically newest version`() {
         val versions = ClientVersionTracker(testedVersion = "1.0.0")
         val pool = Executors.newFixedThreadPool(8)

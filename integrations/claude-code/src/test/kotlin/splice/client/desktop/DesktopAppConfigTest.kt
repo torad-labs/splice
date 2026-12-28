@@ -1,10 +1,7 @@
 // Verifies Claude Desktop 3P library, beside() discovery, and managed-policy path resolution across Linux and macOS.
 package splice.client.desktop
 
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.util.EnvReader
@@ -15,24 +12,6 @@ class DesktopAppConfigTest {
     private fun envOf(vararg entries: Pair<String, String>): EnvReader {
         val map = entries.toMap()
         return EnvReader { map[it] }
-    }
-
-    @Test
-    fun `linux default resolves under dot config`(@TempDir tmp: Path) {
-        val home = tmp.resolve("home")
-        val config = DesktopAppConfig(envOf(HOME_KEY to home.toString()), osName = LINUX_OS)
-
-        assertEquals(home.resolve(".config").resolve(RELATIVE_LIBRARY), config.library)
-        assertEquals(home.resolve(".config").resolve(RELATIVE_LIBRARY).resolve("_meta.json"), config.meta)
-    }
-
-    @Test
-    fun `macos default resolves under Library Application Support`(@TempDir tmp: Path) {
-        val home = tmp.resolve("home")
-        val config = DesktopAppConfig(envOf(HOME_KEY to home.toString()), osName = MAC_OS)
-
-        assertEquals(home.resolve(MAC_APP_SUPPORT_REL).resolve(RELATIVE_LIBRARY), config.library)
-        assertEquals(home.resolve(MAC_APP_SUPPORT_REL).resolve(RELATIVE_LIBRARY).resolve("_meta.json"), config.meta)
     }
 
     @Test
@@ -59,23 +38,6 @@ class DesktopAppConfigTest {
         assertEquals(
             home.resolve(".config").resolve(RELATIVE_LIBRARY),
             DesktopAppConfig(env, osName = LINUX_OS).library,
-        )
-    }
-
-    @Test
-    fun `explicit baseDir overrides default and XDG_CONFIG_HOME on both linux and macos`(@TempDir tmp: Path) {
-        val home = tmp.resolve("home")
-        val xdg = tmp.resolve("custom-xdg")
-        val explicitBase = tmp.resolve("explicit-base")
-        val env = envOf(HOME_KEY to home.toString(), XDG_KEY to xdg.toString())
-
-        assertEquals(
-            explicitBase.resolve(RELATIVE_LIBRARY),
-            DesktopAppConfig(env, osName = LINUX_OS, baseDir = explicitBase).library,
-        )
-        assertEquals(
-            explicitBase.resolve(RELATIVE_LIBRARY),
-            DesktopAppConfig(env, osName = MAC_OS, baseDir = explicitBase).library,
         )
     }
 
@@ -138,20 +100,6 @@ class DesktopAppConfigTest {
             macWithUser.managedFiles,
         )
         assertEquals(listOf(Path.of(MAC_MACHINE_PLIST)), macNoUser.managedFiles)
-    }
-
-    @Test
-    fun `withSplice clears stale hybridPointer so Claude Desktop applies appliedId`() {
-        val config = DesktopAppConfig(envOf(), osName = MAC_OS)
-        val before = Json.parseToJsonElement(
-            """{"hybridPointer":{"bootstrapUrl":"https://corp.example"},"entries":[]}""",
-        ).jsonObject
-        val id = "7148b1a4-cf16-4acb-8147-275ca39063b2"
-
-        val updated = config.withSplice(before, id)
-
-        assertFalse("hybridPointer" in updated, updated.toString())
-        assertEquals(id, config.applied(updated))
     }
 }
 

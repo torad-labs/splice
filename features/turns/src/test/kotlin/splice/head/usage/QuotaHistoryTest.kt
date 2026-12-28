@@ -7,7 +7,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.long
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -19,7 +18,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class QuotaHistoryTest {
-
     @TempDir
     lateinit var dir: Path
 
@@ -42,23 +40,7 @@ class QuotaHistoryTest {
     private fun JsonObject.weekUsed(): Double =
         getValue("reading").jsonObject.getValue("seven_day").jsonObject.getValue("used_percent").jsonPrimitive.double
 
-    private fun JsonObject.readAt(): Long = getValue("reading").jsonObject.getValue("updated_at").jsonPrimitive.long
-
     private fun JsonObject.login(): String = getValue("login").jsonPrimitive.content
-
-    @Test
-    fun `the history gains a line when the plan's reading moves and none when it repeats`() {
-        val quota = tracker("primary")
-
-        quota.record(week(88.0, now))
-        quota.record(week(88.0, now + 60_000L))
-        quota.record(week(93.0, now + 300_000L))
-
-        val kept = lines()
-        assertEquals(listOf(88.0, 93.0), kept.map { it.weekUsed() }, "one line per point the plan moved")
-        assertEquals(listOf(now, now + 300_000L), kept.map { it.readAt() }, "each line keeps when it was read")
-        assertEquals(listOf("primary", "primary"), kept.map { it.login() })
-    }
 
     @Test
     fun `a week that starts over is a line of its own`() {

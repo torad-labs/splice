@@ -77,16 +77,6 @@ class ManagedHeadFactoryAccountsTest {
         }
 
     @Test
-    fun `a second labeled account makes a pool`(@TempDir tmp: Path) = runTest {
-        val statePaths = StatePaths(baseOverride = tmp.resolve("pool"))
-        val ctx = build(statePaths)
-        OAuthAccountFiles().writeLabeled(AuthKind.ChatgptOAuth, primaryFile(ctx), "backup", buildJsonObject {})
-        val managed = factory(statePaths, backgroundScope).assembleHead(ctx, controlPort = 3098)
-        val labels = checkNotNull(managed.authSurface.accountPool).view(null).accounts.map { it.label }
-        assertEquals(listOf("primary", "backup"), labels)
-    }
-
-    @Test
     fun `the primary's quota stays in the per-head state file an upgraded install already has`(
         @TempDir tmp: Path,
     ) = runTest {

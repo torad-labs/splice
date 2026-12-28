@@ -71,22 +71,6 @@ internal class RemotePeersTest {
     }
 
     @Test
-    fun `a remote session keeps its plain name unless one here or on another machine has it`() {
-        val peers = listOf(
-            RemotePeer("walk-b", "build-box"),
-            RemotePeer("harbor", "build-box"),
-            RemotePeer("gary", "build-box"),
-            RemotePeer("gary", "desk"),
-            RemotePeer("walk-b", "build-box"),
-        )
-        val listed = RemotePeerLabels(setOf("harbor", "walk-a")).of(peers)
-        assertEquals(
-            listOf("walk-b", "harbor@build-box", "gary@build-box", "gary@desk"),
-            listed.map(ListedPeer::label),
-        )
-    }
-
-    @Test
     fun `the directory merges every machine's list, and one that does not answer adds nothing`() {
         val directory = directory(
             machines("build-box", "desk", "quiet"),

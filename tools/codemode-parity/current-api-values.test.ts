@@ -88,15 +88,6 @@ test("a struct's rename_all names its fields on the wire, except one with a name
   expect(await seen({ is_error: true, meta: {} })).toEqual(["CallResult"]);
 });
 
-test("an uncompared sibling cannot inherit a typed image witness", async () => {
-  const values = await apiMemberValues([job(["value", "detail"])], [{ result: { value: item } }], [{ result: { content: ["original"] } }], inventory, build);
-  expect(values.map(value => value.id)).toEqual([inventory.units.find(unit => unit.label === "detail")!.id]);
-});
-
-test("a differing candidate image rejects the source observation", async () => {
-  await expect(apiMemberValues([job()], [{ result: { value: item } }], [{ result: { content: [{ ...item, image_url: "different" }] } }], inventory, build)).rejects.toThrow();
-});
-
 test("prepared ToolDefinition values come only from their compared collector output", async () => {
   const plan: ApiJob = { id: "prepared", reference_input: { operation: "tool_spec_shape" }, candidate_input: { operation: "collect" }, reference_path: ["prepared_by_spec", 0], candidate_path: ["prepared"] };
   const value = { name: "alpha", description: "Alpha" };

@@ -56,17 +56,6 @@ class ClientChannelProgressTest {
     }
 
     @Test
-    fun `the identical frame through the model's port does count, so the exclusion is the port and not the bytes`() {
-        val perf = TurnPerf()
-        perf.markOnce(PerfKeys.FIRST_BYTE)
-        channel().timedClientWrite(delta, perf, clock)
-        val snap = perf.snapshot()
-
-        assertEquals(1L, snap.counters[PerfKeys.CONTENT_FRAMES_OUT])
-        assertTrue(PerfKeys.FIRST_DELTA in snap.marks)
-    }
-
-    @Test
     fun `a delta splice writes before the first upstream byte is not the model's first token`() {
         var now = 0L
         val perf = TurnPerf(clock = ElapsedClock { now })

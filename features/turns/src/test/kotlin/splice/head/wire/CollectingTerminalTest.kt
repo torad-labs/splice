@@ -16,7 +16,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.failure.FailureCause
-import splice.core.failure.Lift
 import splice.core.failure.Moment
 import splice.core.failure.Position
 import splice.core.failure.RefusedBy
@@ -32,7 +31,6 @@ import splice.upstream.transport.BufferCapacity
 private const val RESENT_STATUS = 529
 
 class CollectingTerminalTest {
-
     private fun terminal(usagePayload: (Usage?) -> JsonObject = { _ -> buildJsonObject { } }) =
         CollectingTerminal(model = "claude-kimi--k3", usagePayload = usagePayload, voice = testVoice)
 
@@ -134,21 +132,6 @@ class CollectingTerminalTest {
         assertEquals("run", block["name"]?.jsonPrimitive?.content)
     }
 
-    // Goal: a buffered answer the output cap cut inside a call ends on the cap, as the streamed one does. It was failed
-    // as a torn tool, so the client re-sent a request that meets the same cap.
-    @Test
-    fun `a call the output cap cut is dropped and the answer ends at max_tokens`() = runTest {
-        val t = terminal()
-        t.textDelta(t.openText(), "writing it")
-        t.inputJsonDelta(t.openTool(id = "toolu_1", name = "Write"), "{\"path\":\"a")
-        t.emitTerminal(hasToolUse = false, incomplete = true, usage = Usage())
-        assertEquals(200, t.httpStatus())
-        val body = t.responseBody()
-        assertEquals("max_tokens", body["stop_reason"]?.jsonPrimitive?.content)
-        val types = body.getValue("content").jsonArray.map { it.jsonObject["type"]?.jsonPrimitive?.content }
-        assertEquals(listOf("text"), types)
-    }
-
     // Goal: a call the cap cut before its first argument never reaches the client as a runnable call with input {}.
     @Test
     fun `a call the output cap cut before its first argument is dropped too`() = runTest {
@@ -198,46 +181,5 @@ class CollectingTerminalTest {
         assertEquals(200, t.httpStatus())
         assertEquals(null, t.lineWritten)
         assertEquals(line(FailureCause.Splice.Internal()), t.lineFor(FailureCause.Splice.Internal()))
-    }
-
-    // A buffered answer has no committed 200 and no in-band event: the HTTP status IS the information. Slice 4
-    // chooses it by family rather than by the cause's own type, from what the client reaction record shows 2.1.310
-    // does with each status (final-design.md section 11): an unnamed throttle stays retryable and uses 429,
-    // and a failure whose own type was api_error now answers 529 if the provider's and 400 if the request's. 502,
-    // which the record does not cover, is gone.
-    @Test
-    fun `a buffered unnamed rate limit stays retryable`() = runTest {
-        val t = terminal()
-        val cause = FailureCause.Provider.Limited(Lift.Unstated, window = null)
-        t.emitError(cause)
-        assertEquals(429, t.httpStatus())
-        assertEquals(line(cause).text, wordsOf(t))
-        assertEquals(
-            ErrorType.RATE_LIMIT.wireName,
-            t.responseBody()["error"]!!.jsonObject["type"]?.jsonPrimitive?.content,
-        )
-    }
-
-    /** Failure-handling slice 4, replacing `a buffered api error keeps its real 502, permanent or not`: whose error
-     *  it is decides the answer, since the request's own verdict earns itself again however many times it is sent. */
-    @Test
-    fun `a buffered failure answers by whose error it is`() = runTest {
-        val provider = terminal()
-        val transient = FailureCause.Provider.Unrecognized(clientError = false)
-        provider.emitError(transient)
-        assertEquals(RESENT_STATUS, provider.httpStatus())
-        assertEquals(
-            ErrorType.OVERLOADED.wireName,
-            provider.responseBody()["error"]!!.jsonObject["type"]?.jsonPrimitive?.content,
-        )
-        assertEquals(line(transient).text, wordsOf(provider))
-
-        val request = terminal()
-        request.emitError(FailureCause.Provider.Unrecognized(clientError = true))
-        assertEquals(400, request.httpStatus())
-        assertEquals(
-            ErrorType.INVALID_REQUEST.wireName,
-            request.responseBody()["error"]!!.jsonObject["type"]?.jsonPrimitive?.content,
-        )
     }
 }

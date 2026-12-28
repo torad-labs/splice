@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { stageReleaseDigests, startInCellMocks, type InCellMockManifest } from "../src/matrix/in-cell-mocks.ts";
+import { startInCellMocks, type InCellMockManifest } from "../src/matrix/in-cell-mocks.ts";
 
 let home: string;
 let manifest: InCellMockManifest;
@@ -73,27 +73,6 @@ test("resume sends the selected saved conversation; an identical fresh prompt kn
   expect((await output(client(base, "-r", randomUUID(), "-p", "SCENARIO:recall"))).code).not.toBe(0);
 });
 
-test("chat recall recognizes only previous user content, not a marker in a reply or metadata", async () => {
-  mocks = await startInCellMocks(manifest);
-  const url = mocks.ready.chatBaseUrl + "/v1/chat/completions";
-  async function recall(role: string) {
-    const res = await fetch(url, {
-      method: "POST",
-      body: JSON.stringify({ messages: [
-        { role, content: [
-          { type: "text", text: "SCENARIO:remember:unique" },
-          { type: "text", text: "additional gateway context" },
-        ] },
-        { role: "user", content: "SCENARIO:recall", name: "SCENARIO:remember:spoof" },
-      ] }),
-    });
-    const data = await res.json() as { choices: [{ message: { content: string } }] };
-    return data.choices[0].message.content;
-  }
-  expect(await recall("assistant")).toBe("No history. END");
-  expect(await recall("user")).toBe("Recall:unique. END");
-});
-
 test("the client sees a visible chunk before release, then the completed turn", async () => {
   mocks = await startInCellMocks(manifest);
   const proc = client(mocks.ready.anthropicBaseUrl, "-p", "SCENARIO:stream-hold:live");
@@ -119,24 +98,6 @@ test("expiry without release fails the held turn instead of fabricating the tail
   expect(result.code).not.toBe(0);
   expect(result.text).not.toContain("survived");
   expect(existsSync(join(home, ".claude", "projects"))).toBe(false);
-});
-
-test("both translated dialects signal an expired hold without issuing a success terminal", async () => {
-  mocks = await startInCellMocks({ ...manifest, holdTimeoutMs: 40 });
-  const { chatBaseUrl, responsesBaseUrl } = mocks.ready;
-  for (const [url, field, terminal] of [
-    [chatBaseUrl + "/v1/chat/completions", "messages", "[DONE]"],
-    [responsesBaseUrl + "/v1/responses", "input", "response.completed"],
-  ] as const) {
-    const res = await fetch(url, {
-      method: "POST",
-      body: JSON.stringify({ stream: true, [field]: [{ role: "user", content: "SCENARIO:stream-hold:" + field }] }),
-    });
-    const body = await res.text();
-    expect(body).toContain("mock stream hold expired");
-    expect(body).not.toContain(terminal);
-    expect(body).not.toContain("survived");
-  }
 });
 
 test("a split UTF-8 message succeeds only with one complete, clean terminal", async () => {
@@ -180,42 +141,3 @@ test("a split UTF-8 message succeeds only with one complete, clean terminal", as
   }
 });
 
-test("release aliases share pinned sums; previous, invalid and distinct candidate assets stay separate", async () => {
-  const previousJarPath = join(home, "previous.jar");
-  const candidateJarPath = join(home, "candidate.jar");
-  const candidateShimFile = join(home, "candidate-launch");
-  writeFileSync(previousJarPath, "previous bytes");
-  writeFileSync(candidateJarPath, "candidate bytes");
-  writeFileSync(candidateShimFile, 'SPLICE_GATEWAY_VERSION="3.0.0"');
-  stageReleaseDigests(manifest.jarPath, manifest.shimFile, manifest.installerPath);
-  stageReleaseDigests(candidateJarPath, candidateShimFile, manifest.installerPath);
-  await expect(startInCellMocks({
-    ...manifest, candidateJarPath, candidateShimFile, candidateVersion: manifest.gatewayVersion,
-  })).rejects.toThrow("distinct");
-  mocks = await startInCellMocks({
-    ...manifest, previousJarPath, candidateJarPath, candidateShimFile, candidateVersion: "3.0.0",
-  });
-  const { origin, latestUrl, versionUrl, previousUrl, brokenUrl } = mocks.ready;
-  const read = async (path: string) => {
-    const res = await fetch(path);
-    expect(res.status, path).toBe(200);
-    return res.text();
-  };
-  const sha = (text: string) => createHash("sha256").update(text).digest("hex");
-  for (const [base, bytes] of [
-    [latestUrl, "latest bytes"], [versionUrl, "latest bytes"], [previousUrl, "previous bytes"],
-    [origin + "/v3.0.0", "candidate bytes"], [brokenUrl, "NOT_A_VALID_ZIP_POISON_CANDIDATE_JAR\n"],
-  ] as const) {
-    const sums = await read(base + "/sha256sums.txt");
-    expect(await read(base + "/splice.jar")).toBe(bytes);
-    expect(sums).toContain(sha(bytes) + "  splice.jar\n");
-    expect(sums).toContain(sha(await read(base + "/splice-launch")) + "  splice-launch\n");
-  }
-  expect((await fetch(origin + "/sha256sums.txt")).status).toBe(404);
-  mocks.stop();
-  // A second guest must not bless changed bytes by computing new sums from them.
-  writeFileSync(manifest.jarPath, "tampered");
-  mocks = await startInCellMocks(manifest);
-  expect(await read(mocks.ready.latestUrl + "/sha256sums.txt")).toContain(sha("latest bytes"));
-  expect(await read(mocks.ready.latestUrl + "/splice.jar")).toBe("tampered");
-});

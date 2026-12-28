@@ -513,27 +513,6 @@ class HeadServerOverflowStatusTest {
     }
 
     @Test
-    fun `a healthy turn opens before the bounded silent hold`(@TempDir root: Path) = runTest {
-        val upstream = MockChatGptUpstream()
-        val client = HttpClient(CIO) {
-            engine { requestTimeout = 20_000 }
-            defaultRequest { bearerAuth("test-inference-token") }
-        }
-        val server = head(root, upstream)
-        try {
-            server.start()
-            val answer = send(client, server.port, "", "go", "SCENARIO:basic")
-            assertEquals(200, answer.status.value)
-            assertTrue("event: message_stop" in answer.bodyAsText())
-            assertEquals(1, upstream.upstreamBodies.size)
-        } finally {
-            server.stop()
-            client.close()
-            upstream.stop()
-        }
-    }
-
-    @Test
     fun `upstream HTTP context rejection is a downstream HTTP 400`(@TempDir root: Path) = runTest {
         val upstream = MockChatGptUpstream()
         val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }

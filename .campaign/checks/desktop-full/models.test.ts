@@ -73,12 +73,6 @@ describe("df-models", () => {
     expect(new Set(rows.map((r) => r.id)).size).toBe(rows.length);
   });
 
-  test("Desktop starts a new session on the first row it keeps, so the first row is the door's saved default", async () => {
-    const first = (await allModels(d.url, d.key))[0];
-    expect(first?.display_name).toBe(terminalPicker().find((p) => p.model === DEFAULT)?.label);
-    expect(first && desktopKeeps(first)).toBe(true);
-  });
-
   test("a turn naming a row's id runs that row's model, and a turn naming the selector still does", async () => {
     const rows = bySelector(await allModels(d.url, d.key));
     for (const [model, up] of [["gpt-astra-large", astra], ["gpt-orion", orion]] as const) {

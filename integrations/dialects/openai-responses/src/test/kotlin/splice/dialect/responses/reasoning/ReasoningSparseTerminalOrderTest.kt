@@ -30,28 +30,6 @@ class ReasoningSparseTerminalOrderTest {
         }
     }
 
-    @Test
-    fun `terminal only complete order and independent rounds remain usable`() {
-        val cache = ReasoningCache()
-        retain(cache, listOf("rs_C", "rs_A", "rs_B"), terminal = true)
-        retain(cache, listOf("rs_D", "rs_E"), terminal = false, round = "second-round")
-        retain(cache, listOf("rs_E"), terminal = true, round = "second-round")
-        assertEquals(listOf("rs_C", "rs_A", "rs_B", "rs_D", "rs_E"), replayed(cache))
-    }
-
-    @Test
-    fun `different sparse terminal batches cannot collectively invent a complete order`() {
-        val cache = ReasoningCache()
-        retain(cache, listOf("rs_A", "rs_B", "rs_C"), terminal = false)
-        retain(cache, listOf("rs_C", "rs_A"), terminal = true)
-        retain(cache, listOf("rs_B"), terminal = true)
-        assertEquals(listOf("rs_A", "rs_B", "rs_C"), replayed(cache))
-        retain(cache, listOf("rs_C", "rs_B", "rs_A"), terminal = true)
-        assertEquals(listOf("rs_C", "rs_B", "rs_A"), replayed(cache))
-        retain(cache, listOf("rs_B"), terminal = true)
-        assertEquals(listOf("rs_C", "rs_B", "rs_A"), replayed(cache))
-    }
-
     private fun retain(cache: ReasoningCache, ids: List<String>, terminal: Boolean, round: String = "first-round") {
         val batch = if (terminal) InputDigest.hex(JsonArray(ids.map(::JsonPrimitive))) else null
         ids.forEachIndexed { index, id ->

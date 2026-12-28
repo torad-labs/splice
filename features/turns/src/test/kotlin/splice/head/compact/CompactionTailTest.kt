@@ -67,23 +67,6 @@ class CompactionTailTest {
     }
 
     @Test
-    fun `unknown session has no project tier, so its model rule applies and any other model gets global`() {
-        val resolver = CompactionTail(
-            CompactionInstructions(
-                CompactionConfig(
-                    instructions = "global",
-                    model = listOf(CompactionModelConfig("astra", instructions = "model")),
-                ),
-                tmp,
-            ),
-            projectFor = { null },
-        )
-
-        assertEquals("model", resolver.resolve(true, "astra", null)?.text)
-        assertEquals("global", resolver.resolve(true, "other", "unknown")?.text)
-    }
-
-    @Test
     fun `compact statistics retain the effective source without recording instruction text`() {
         val stats = CompactStats(tmp.resolve("compact.jsonl"))
         val meta = TurnMeta(

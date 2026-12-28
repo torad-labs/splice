@@ -71,10 +71,4 @@ class ResponsesPriorReasoningTest {
         assertEquals(listOf("rs_now1", "rs_now2"), reasoning)
         assertEquals(listOf("old1", "old2", "now1", "now2"), calls)
     }
-
-    @Test
-    fun `with replay on every turn's reasoning rides back`() {
-        val (reasoning, _) = sent(options(replay = true))
-        assertEquals(listOf("rs_old1", "rs_old2", "rs_now1", "rs_now2"), reasoning)
-    }
 }

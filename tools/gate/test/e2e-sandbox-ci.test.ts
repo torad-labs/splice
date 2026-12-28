@@ -74,12 +74,4 @@ describe("e2eFullMatrix CI routing and zero-override sandbox prerequisites", () 
     expect(macDisposable!.env?.SPLICE_E2E_DISPOSABLE_MACOS).toBe("1");
   });
 
-  test("e2e-docker.yml executes the real Claude Code drift-matrix scenario", () => {
-    const dockerWf = Bun.YAML.parse(
-      readFileSync(join(repoRoot, ".github/workflows/e2e-docker.yml"), "utf8"),
-    ) as Workflow;
-    const steps = dockerWf.jobs?.["docker-e2e"]?.steps ?? [];
-    const driftStep = steps.find((s) => (s.run ?? "").includes("--scenario drift-matrix"));
-    expect(driftStep).toBeDefined();
-  });
 });

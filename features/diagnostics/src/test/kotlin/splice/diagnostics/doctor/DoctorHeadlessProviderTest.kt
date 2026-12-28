@@ -43,13 +43,6 @@ class DoctorHeadlessProviderTest {
     }
 
     @Test
-    fun `a provider with no head and its key set is not a finding`() {
-        val topology = Topology(daemon = DaemonConfig(controlPort = 4123), providers = mapOf("inkwell" to inkwell))
-        val checks = authChecks(topology, mapOf("INKWELL_KEY" to "k"))
-        assertTrue(checks.none { it.status == CheckStatus.FAIL }, checks.toString())
-    }
-
-    @Test
     fun `no providers at all is said so`() {
         val checks = authChecks(Topology(daemon = DaemonConfig(controlPort = 4123)))
         assertEquals(listOf("no providers configured"), checks.map { it.detail })

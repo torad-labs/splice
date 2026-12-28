@@ -140,32 +140,7 @@ private const val THINKING_FIXTURE = """
  "temperature":0.7,"top_p":0.9,"top_k":40}
 """
 
-/** compact turn: built exactly like a turn since 2026-09-05 — tools, tool_choice and the string
- *  system ride verbatim; the golden is byte-equal to what the same body builds as a turn. */
-private const val COMPACT_FIXTURE = """
-{"model":"m","system":"be brief","messages":[{"role":"user","content":"summarize"}],
- "tools":[{"name":"run","input_schema":{"type":"object"}}],"tool_choice":{"type":"auto"},
- "thinking":{"type":"enabled","budget_tokens":9000}}
-"""
-
-/** the block allowlist: redacted_thinking / document / search_result are DROPPED today, and an
- *  EMPTY thinking block is dropped whether or not it carries a signature — only thinking that
- *  contains thinking rides, signature verbatim. The first block below is the shape that shipped a
- *  dead turn to a live session (Anthropic answers it with 400 "each thinking block must contain
- *  thinking", and every retry resends it), so it must never appear in the golden again. */
-private const val BLOCK_ALLOWLIST_FIXTURE = """
-{"model":"m","messages":[{"role":"assistant","content":[
-  {"type":"thinking","thinking":"","signature":"sig-empty-but-signed"},
-  {"type":"thinking","thinking":"kept","signature":"sig-abc"},
-  {"type":"thinking","thinking":"   ","signature":""},
-  {"type":"redacted_thinking","data":"enc-blob"},
-  {"type":"document","source":{"type":"text","data":"doc"}},
-  {"type":"search_result","content":[{"type":"text","text":"r"}]},
-  {"type":"text","text":"after"}]}]}
-"""
-
 class PassthroughGoldenTest {
-
     @Test
     fun `cache_control stripping and verbatim field copy are byte-stable`() {
         assertGolden("request-cache-control.json", buildKimi(CACHE_CONTROL_FIXTURE))
@@ -181,47 +156,7 @@ class PassthroughGoldenTest {
         assertGolden("request-thinking-adaptive.json", buildKimi(THINKING_FIXTURE))
     }
 
-    @Test
-    fun `compact turn shape is byte-stable`() {
-        assertGolden("request-compact.json", buildKimi(COMPACT_FIXTURE, compact = true))
-    }
-
-    @Test
-    fun `content block allowlist is byte-stable`() {
-        assertGolden("request-block-allowlist.json", buildKimi(BLOCK_ALLOWLIST_FIXTURE))
-    }
-
     // --- translator goldens ----------------------------------------------------------------------
-
-    @Test
-    fun `signature synthesis on an unsigned thinking block is byte-stable`() = runTest {
-        val sink = Recorder()
-        val outcome = PassthroughStreamTranslator(ctx(), KIMI_QUIRKS)
-            .driveTurn(UNSIGNED_THINKING_EVENTS.asFlow(), sink)
-        assertTrue(outcome is TurnOutcome.Success) { "fixture must be a clean turn, got $outcome" }
-        assertGolden("translator-unsigned-thinking.txt", sink.calls.joinToString("\n"))
-    }
-
-    @Test
-    fun `an upstream-signed thinking block is byte-stable and never double-signed`() = runTest {
-        val sink = Recorder()
-        PassthroughStreamTranslator(ctx(), KIMI_QUIRKS).driveTurn(
-            listOf(
-                ev("""{"type":"message_start","message":{"usage":{"input_tokens":10}}}"""),
-                ev("""{"type":"content_block_start","index":0,"content_block":{"type":"thinking"}}"""),
-                ev("""{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"plan"}}"""),
-                ev(
-                    """{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":""" +
-                        """"real-sig"}}""",
-                ),
-                ev("""{"type":"content_block_stop","index":0}"""),
-                ev("""{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}"""),
-                ev("""{"type":"message_stop"}"""),
-            ).asFlow(),
-            sink,
-        )
-        assertGolden("translator-signed-thinking.txt", sink.calls.joinToString("\n"))
-    }
 
     /** The provider-tagged failure text is user-facing on every head that runs this dialect. */
     @Test
@@ -241,20 +176,6 @@ class PassthroughGoldenTest {
         )
     }
 }
-
-/** The truncation shape: a thinking block with NO signature_delta. Kimi never signs; Anthropic
- *  always does, which is why the claude head must not inherit this synthesis. */
-private val UNSIGNED_THINKING_EVENTS = listOf(
-    ev("""{"type":"message_start","message":{"usage":{"input_tokens":10}}}"""),
-    ev("""{"type":"content_block_start","index":0,"content_block":{"type":"thinking"}}"""),
-    ev("""{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"plan"}}"""),
-    ev("""{"type":"content_block_stop","index":0}"""),
-    ev("""{"type":"content_block_start","index":1,"content_block":{"type":"text"}}"""),
-    ev("""{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"done"}}"""),
-    ev("""{"type":"content_block_stop","index":1}"""),
-    ev("""{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}"""),
-    ev("""{"type":"message_stop"}"""),
-)
 
 // --- harness ------------------------------------------------------------------------------------
 

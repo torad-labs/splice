@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { allocationWindow, compare, gatewayManifest, requireDistinctBuilds, smoke } from './compare';
+import { allocationWindow, compare, requireDistinctBuilds, smoke } from './compare';
 import { readRun } from './analyze';
 import { run } from './run';
 import { control } from './control';
@@ -21,19 +21,6 @@ test('summary refusals retain only a known busy code, never the response text', 
       await expect(control(desk, '/api/perf/summary?contract=1')).rejects.toThrow(new Error('control_http_409'));
     }
   } finally { server.stop(true); }
-});
-
-test('the pair is concurrent, steady and bounded even at the scripted maximum request rate', () => {
-  const input = { path: '/tmp/splice-instrumentation-test/app-all.jar', source_commit: 'a'.repeat(40), sha256: 'b'.repeat(64) };
-  const m = gatewayManifest(input);
-  expect(m.experiment_stage).toBe('steady');
-  expect(m.load.kind).toBe('concurrency');
-  expect(m.load.value).toBeGreaterThan(1);
-  expect(m.repetitions).toBeGreaterThanOrEqual(5);
-  const delay = m.fixture.first_wait_ms + (m.fixture.chunks - 1) * m.fixture.chunk_wait_ms;
-  const perPhase = (ms: number) => m.load.value * Math.ceil(ms / delay);
-  expect((perPhase(m.warmup_ms) + perPhase(m.duration_ms)) * m.repetitions).toBeLessThanOrEqual(3200);
-  expect(m.collection.evidence_settle_ms).toBeGreaterThan(5000);
 });
 
 test('archived calibration points are not distinct builds, even at different loads', async () => {

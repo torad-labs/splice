@@ -299,26 +299,6 @@ internal class HoldsThroughHeadsTest : HoldRouteFixtures() {
     }
 
     @Test
-    fun `Kimi's 5-hour limit without a stated reset ends once without an automatic probe`(
-        @TempDir tmp: Path,
-    ) = runTest {
-        withScriptedHeads(tmp) {
-            provider.script(kimiFiveHour(), reply { anthropicAnswer("the window ended") })
-            val kimi = anthropic(replies = HeadReplies.kimi)
-
-            val answer = kimi.client.send(launched())
-
-            assertTrue(Family.P in answer.families(), answer.describe())
-            assertTrue("5-hour" in lineOf(answer), answer.describe())
-            assertTrue("did not say when it resets" in lineOf(answer), answer.describe())
-            assertTrue(answer.notices.isEmpty(), answer.describe())
-            assertFalse(answer.completed, answer.describe())
-            assertEquals(listOf(Duration.ZERO), provider.requests.map { it.at })
-            assertEquals(Duration.ZERO, time.passed())
-        }
-    }
-
-    @Test
     fun `DeepSeek's balance refusal ends even a launched turn without credit probes`(
         @TempDir tmp: Path,
     ) = runTest {

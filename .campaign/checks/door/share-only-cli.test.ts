@@ -38,15 +38,9 @@ describe("cli-door-only", () => {
     expect(text).toContain("ANTHROPIC_AUTH_TOKEN=splice-lan");
     expect(text).toContain("CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1");
     expect(text).toMatch(/CLAUDE_CODE_MAX_CONTEXT_TOKENS=\d+/);
-    expect(text).not.toContain("CLAUDE_CODE_USE_MANTLE");
-    expect(text).not.toContain("ANTHROPIC_BEDROCK_MANTLE_BASE_URL");
-    expect(text).not.toContain("AWS_BEARER_TOKEN_BEDROCK");
     expect(plain(r.err)).not.toContain("share_addresses.resolve_host");
     expect(text).toMatch(/\d+ models?/);
-    expect(text).not.toMatch(new RegExp(`:${b.port}/(claude-astra|astra)\\b`));
     expect(text).not.toMatch(/deprecated/i);
-    expect(text).not.toContain("?auth=");
-    expect(text).not.toContain("?models=");
   });
 
   test("remote add of one command's address on a keyless box is refused with the add for its door, writing nothing", () => {

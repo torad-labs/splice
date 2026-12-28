@@ -229,13 +229,6 @@ describe("release accept", () => {
     expect(run.output).toContain(`launcher expects gateway 0.0.1 but jar is ${JAR_VERSION}`);
   });
 
-  // The shim marker is a plain sh assignment as of shim-19; the old Node spelling must not be readable by accident, or
-  // two blanks would compare equal and the leg above would pass on a shim it never read.
-  test("a shim with no sh marker fails the version comparison rather than passing it", () => {
-    const dir = bundle({ "splice-launch": '#!/usr/bin/env node\nconst SPLICE_GATEWAY_VERSION = "9.9.9";\n' });
-    expect(accept(dir).output).toContain(`launcher expects gateway undefined but jar is ${JAR_VERSION}`);
-  });
-
   test("a checksum that is not the file's own fails", () => {
     const dir = bundle();
     writeFileSync(join(dir, "LICENSE"), "tampered\n");

@@ -80,18 +80,6 @@ class RefusedLinkedAccountTest {
     }
 
     @Test
-    fun `an orphan wires as a missing credential with no refusal`(@TempDir tmp: Path) = runTest {
-        val wired = wire(backgroundScope, tmp, populate(tmp))
-
-        val lost = wired.accounts.single { it.label == "lost" }
-        assertFalse(lost.credential.present)
-        assertEquals(null, lost.credential.refusal)
-        assertEquals(false, lost.auth.describe().present)
-        val loaded = wired.accounts.filter { it.label in setOf("primary", "backup") }
-        assertEquals(listOf(true, true), loaded.map { it.credential.present })
-    }
-
-    @Test
     fun `the head's account descriptions carry the refusal for the linked account alone`(@TempDir tmp: Path) = runTest {
         val wired = wire(backgroundScope, tmp, populate(tmp))
 

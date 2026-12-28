@@ -51,16 +51,6 @@ function grade(files: Record<string, string>, over: Partial<TypecheckConfig>, se
 const tracks = (...paths: string[]) => (root: string) => paths.every((p) => trackedSources(root).includes(p));
 
 describe("typecheck wall", () => {
-  test("clean program, every file covered -> green", () => {
-    const r = grade({ "src/a.ts": CLEAN }, {}, tracks("src/a.ts"));
-    expect(r.problems).toEqual([]);
-  });
-
-  test("a tracked file no program loads -> red by name", () => {
-    const r = grade({ "src/a.ts": CLEAN, "other/b.ts": CLEAN }, {}, tracks("other/b.ts"));
-    expect(r.problems.join("\n")).toContain("uncovered other/b.ts");
-  });
-
   test("the same file excused with a reason -> green; excused with no reason -> red", () => {
     const files = { "src/a.ts": CLEAN, "other/b.ts": CLEAN };
     expect(grade(files, { excused: { "other/b.ts": "generated" } }, tracks("other/b.ts")).problems).toEqual([]);

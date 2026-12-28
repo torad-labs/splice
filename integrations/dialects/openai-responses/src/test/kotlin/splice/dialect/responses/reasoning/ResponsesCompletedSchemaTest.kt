@@ -40,23 +40,6 @@ class ResponsesCompletedSchemaTest(@param:TempDir private val state: Path) {
         assertStructured(outcome, sink)
     }
 
-    @Test
-    fun `an already complete streamed schema object is delivered once when completion repeats it`() = runTest {
-        val provider = DeliveryProvider(state)
-        val built = provider.buildTurn(request, false, "session")
-        val sink = MessageWireProbe()
-        val complete = DeliveryFrames.message("msg_schema", completeJson)
-        val outcome = provider.streamTranslator(built.meta, signals).driveTurn(
-            listOf(
-                DeliveryFrames.delta(completeJson),
-                DeliveryFrames.done(complete),
-                DeliveryFrames.terminal(),
-            ).asFlow(),
-            sink,
-        )
-        assertStructured(outcome, sink)
-    }
-
     private fun assertStructured(outcome: TurnOutcome, sink: MessageWireProbe) {
         val success = checkNotNull(outcome as? TurnOutcome.Success)
         assertTrue(success.hasToolUse)

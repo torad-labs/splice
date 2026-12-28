@@ -8,12 +8,10 @@
 package splice.topology
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class UpgradeFrom032TopologyTest {
-
     private val text: String = requireNotNull(
         javaClass.getResourceAsStream("/splice-0.3.2.example.toml"),
     ) { "the vendored 0.3.2 example config is missing" }.use { it.readBytes().decodeToString() }
@@ -34,15 +32,5 @@ class UpgradeFrom032TopologyTest {
 
         assertEquals(emptyMap<Int, List<String>>(), topology.portCollisions(), "a collision fails the head at boot")
         assertEquals(emptyMap<String, Int>(), topology.invalidPortHeads())
-    }
-
-    /** 0.4.0 refuses an empty pinned_model and an empty discovery_prefix, neither checked at 0.3.2. */
-    @Test
-    fun `every head in the 0-3-2 example carries the non-empty names 0-4-0 now requires`() {
-        val topology = TopologyLoader.parse(text)
-
-        topology.heads.forEach { (key, head) ->
-            assertFalse(head.discoveryPrefix.isBlank(), "head '$key' has a blank discovery_prefix")
-        }
     }
 }

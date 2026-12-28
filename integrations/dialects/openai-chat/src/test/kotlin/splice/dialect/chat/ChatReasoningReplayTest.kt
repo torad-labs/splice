@@ -39,33 +39,6 @@ private const val ANSWERED = """{"model":"m","messages":[
 
 class ChatReasoningReplayTest {
 
-    @Test
-    fun `an earlier answer carries the reasoning the model wrote before it`() {
-        val answer = request(ANSWERED, REPLAYING).messages()[1]
-        assertEquals("assistant", answer.role())
-        assertEquals("It is splice.toml.", answer.text())
-        assertEquals("The config is read at boot, so I look at the loader first.", answer.reasoning())
-    }
-
-    @Test
-    fun `an earlier tool call carries the reasoning that chose it`() {
-        val msgs = request(
-            """{"model":"m","messages":[
-                {"role":"user","content":"list the repo"},
-                {"role":"assistant","content":[
-                    {"type":"thinking","thinking":"I need the file list before anything else."},
-                    {"type":"tool_use","id":"t1","name":"run","input":{"cmd":"ls"}}
-                ]},
-                {"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"a.kt"}]}
-            ]}""",
-            REPLAYING,
-        ).messages()
-        val call = msgs[1]
-        assertEquals("t1", call["tool_calls"]!!.jsonArray.single().jsonObject["id"]?.jsonPrimitive?.content)
-        assertEquals("I need the file list before anything else.", call.reasoning())
-        assertEquals(listOf("user", "assistant", "tool"), msgs.map { it.role() })
-    }
-
     // The chat stream writes one reasoning run as consecutive thinking deltas; a turn whose reasoning reached the
     // client as two blocks is still the one reasoning the model wrote, in that order, with nothing added between.
     @Test

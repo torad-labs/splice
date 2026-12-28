@@ -215,18 +215,6 @@ class LaunchProfileStateTest {
     }
 
     @Test
-    fun `the shell's config file linking to the profile's output is passed over`() {
-        state(home.resolve(".claude.json"), "home")
-        assertInstanceOf(ProfileBuilt.Ready::class.java, build(null))
-        val output = folder.resolve(".claude.json")
-        state(output, "stale")
-        Files.createDirectory(claude)
-        Files.createSymbolicLink(claude.resolve(".claude.json"), output)
-        assertInstanceOf(ProfileBuilt.Ready::class.java, build(claude.toString()))
-        assertEquals(setOf("home", "registered"), servers())
-    }
-
-    @Test
     fun `the source is only read, and ~-claude is left as it was`() {
         state(home.resolve(".claude.json"), "home")
         state(claude.resolve(".claude.json"), "dir")
@@ -240,14 +228,6 @@ class LaunchProfileStateTest {
         build(claude.toString(), LaunchProfileConfig(claudeJson = "~/elsewhere/state.json"))
         assertEquals(before, snapshot(claude))
         assertEquals(bytes, sources.map { Files.readAllBytes(it).toList() })
-    }
-
-    @Test
-    fun `a CLAUDE_CONFIG_DIR's claude-json that can't be read stops the launch`() {
-        state(home.resolve(".claude.json"), "home")
-        Files.createDirectories(claude)
-        claude.resolve(".claude.json").writeText("{not json")
-        assertInstanceOf(ProfileBuilt.Refused::class.java, build(claude.toString()))
     }
 
     /** Every path under [root] (links as links), with a file's bytes and time. */

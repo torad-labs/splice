@@ -77,17 +77,6 @@ class LoginCommandTest {
         assertFalse(out.any { "Private Email" in it || "withheld" in it }, out.toString())
     }
 
-    /** Nov 30, 2026: `splice login <provider>` signs that provider in by its own key, as the gateway reads it: the
-     *  api-key prompt stores under the var the provider's key names. It answered "unknown head 'openrouter' (heads:
-     *  [])" on a splice.toml with no head. This replaced a test that pinned the var to a HEAD's key (DR-97): heads are
-     *  gone, and a head's name is now an unknown provider. */
-    @Test
-    fun `login takes a provider key on an install with no heads and signs it in`(@TempDir tmp: Path) {
-        val printed = loginOn(tmp, GATEWAY_ONLY_TOML, "openrouter")
-        assertTrue(printed.contains("splice key set OPENROUTER_API_KEY --stdin"), printed)
-        assertFalse(printed.contains("unknown head"), printed)
-    }
-
     @Test
     fun `login names the providers when its word is not a provider's key`(@TempDir tmp: Path) {
         val printed = loginOn(tmp, GATEWAY_ONLY_TOML, "nope")

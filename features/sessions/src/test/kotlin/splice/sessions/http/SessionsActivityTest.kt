@@ -113,15 +113,6 @@ class SessionsActivityTest {
     }
 
     @Test
-    fun `a long line ends on its last whole word and an ellipsis, never mid-word`(@TempDir tmp: Path) {
-        val said = "Go, as its own commit with the stub-page test. dev owns the words, so send dev the shot and " +
-            "\"No usage reported\" before you hand the sha to reviewer. If dev gives the word, push it then."
-        val last = row(tmp, LastSource(TranscriptMessage(0, TranscriptRole.ASSISTANT, 7L, said))).getValue("last")
-        val text = last.jsonObject.getValue("text").jsonPrimitive.content
-        assertEquals(said.substringBefore(" If dev gives") + " If dev\u2026", text)
-    }
-
-    @Test
     fun `one word longer than the line is cut and still ends in an ellipsis`(@TempDir tmp: Path) {
         val said = "y".repeat(400)
         val last = row(tmp, LastSource(TranscriptMessage(0, TranscriptRole.ASSISTANT, 7L, said))).getValue("last")
@@ -196,13 +187,6 @@ class SessionsActivityTest {
     private fun textOf(tmp: Path, said: String): String {
         val last = row(tmp, LastSource(TranscriptMessage(0, TranscriptRole.ASSISTANT, 7L, said))).getValue("last")
         return last.jsonObject.getValue("text").jsonPrimitive.content
-    }
-
-    @Test
-    fun `what a person or the model said is passed through as text`(@TempDir tmp: Path) {
-        val said = TranscriptMessage(0, TranscriptRole.ASSISTANT, 7L, "I built it. {\"command\":\"x\"}")
-        val last = row(tmp, LastSource(said)).getValue("last").jsonObject
-        assertEquals("I built it. {\"command\":\"x\"}", last.getValue("text").jsonPrimitive.content)
     }
 
     @Test

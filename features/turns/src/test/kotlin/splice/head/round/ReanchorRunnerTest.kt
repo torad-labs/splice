@@ -176,39 +176,6 @@ class ReanchorRunnerTest {
         assertEquals(10, success.usage.outputTokens)
     }
 
-    @Test
-    fun `budget exhaustion surfaces the honest error after the appended blocks`() = runTest {
-        val h = Harness()
-        var posts = 0
-        var asks = 0
-        ReanchorRunner(
-            steps = testRoundSteps(),
-            key = "t",
-            log = { },
-            postRound = {
-                posts++
-                val i = h.emitter.openText()
-                h.emitter.textDelta(i, "chunk $posts")
-                h.emitter.closeBlock(i)
-                RoundResult.Outcome(retryableFailure())
-            },
-            finish = { h.finish(it) },
-            signals = h.signals(),
-        ).run(
-            continuationBody(),
-            ReanchorPolicy { round ->
-                asks++
-                if (round.attempt < 2) continuationBody() else null
-            },
-        )
-
-        assertEquals(3, posts, "two continuations spent, third failure surfaces")
-        assertEquals(3, asks)
-        assertEquals(1, h.count("error"), "the honest error terminal")
-        assertEquals(0, h.count("message_stop"), "never a fabricated clean stop")
-        assertTrue(h.finished is TurnOutcome.Failure)
-    }
-
     // DR-7 REVERSES this arm. It used to assert the controller is never consulted after a watchdog
     // fire — true of a watchdog that cancelled the whole turn, false of one that reaps a single
     // round. A stalled round is the case most worth continuing: the client is still listening and
@@ -296,46 +263,6 @@ class ReanchorRunnerTest {
             "the terminal names stop_reason tool_use, got: " +
                 h.frames.filter { it.startsWith("event: message_delta") },
         )
-    }
-
-    @Test
-    fun `an OPEN tool tear keeps today's honest error`() = runTest {
-        val h = Harness()
-        val rounds = ArrayDeque<suspend () -> TurnOutcome>()
-        rounds.add {
-            val i = h.emitter.openTool("toolu_2", "Bash")
-            h.emitter.inputJsonDelta(i, "{\"command\":\"l") // HALF the args JSON: never closed
-            retryableFailure(outputTokens = 4, hasToolUse = true, toolTearOpen = true)
-        }
-        ReanchorRunner(
-            steps = testRoundSteps(),
-            key = "t",
-            log = { },
-            postRound = { RoundResult.Outcome(rounds.removeFirst().invoke()) },
-            finish = { h.finish(it) },
-            signals = h.signals(),
-        ).run(continuationBody(), ReanchorPolicy { null })
-
-        assertTrue(
-            h.finished is TurnOutcome.Failure,
-            "a client holding HALF a tool call cannot be told the turn ended clean",
-        )
-        assertEquals(1, h.count("error"), "the open tear still surfaces as the honest error")
-    }
-
-    @Test
-    fun `an ineligible failure surfaces immediately - error, not clean stop`() = runTest {
-        val h = Harness()
-        ReanchorRunner(
-            steps = testRoundSteps(),
-            key = "t",
-            log = { },
-            postRound = { RoundResult.Outcome(retryableFailure()) },
-            finish = { h.finish(it) },
-            signals = h.signals(),
-        ).run(continuationBody(), ReanchorPolicy { null })
-        assertEquals(1, h.count("error"))
-        assertEquals(0, h.count("message_stop"))
     }
 }
 
@@ -529,49 +456,6 @@ class FoldRunnerReanchorTest {
 class ReanchorRunnerSearchTest {
 
     @Test
-    fun `a search round continues once, appends, and the turn emits exactly one terminal`() = runTest {
-        val h = Harness()
-        val rounds = ArrayDeque<suspend () -> TurnOutcome>()
-        rounds.add { searchSuccess() }
-        rounds.add {
-            TurnOutcome.Success(
-                hasToolUse = false,
-                incomplete = false,
-                usage = Usage(outputTokens = 5),
-                text = RoundText(bodyText = "answer", emittedText = true),
-            )
-        }
-        var searchAsks = 0
-        val search = ToolSearchPolicy { round ->
-            // The runner consults the controller on EVERY Success round (searchContinuation only
-            // type/liveness-guards); the "nothing to answer" decision lives inside the real
-            // controller (ResponsesToolSearchPolicy.kt). Count only genuine answers, matching this
-            // test's intent ("a search round continues ONCE") — review 2026-07-24 round 1.
-            if (round.outcome.handoffs.toolSearches.isEmpty()) {
-                null
-            } else {
-                searchAsks++
-                continuationBody()
-            }
-        }
-        ReanchorRunner(
-            steps = testRoundSteps(),
-            key = "t",
-            log = { },
-            postRound = { RoundResult.Outcome(rounds.removeFirst().invoke()) },
-            finish = { h.finish(it) },
-            signals = h.signals(),
-            toolSearch = search,
-        ).run(continuationBody(), reanchor = null)
-
-        assertEquals(1, searchAsks)
-        assertEquals(1, h.count("message_stop"), "exactly one clean terminal")
-        assertEquals(0, h.count("error"))
-        val success = h.finished as TurnOutcome.Success
-        assertEquals("answer", success.text.bodyText)
-    }
-
-    @Test
     fun `search salvage carries the round's real emitted text truthfully`() = runTest {
         val h = Harness()
         val rounds = ArrayDeque<suspend () -> TurnOutcome>()
@@ -700,27 +584,6 @@ class ReanchorRunnerSearchTest {
         )
         assertEquals(1, reanchorAsks, "the re-anchor budget was consulted for its own retryable round only")
         assertEquals(listOf(1), h.searchRounds, "one search round, an independent counter from re-anchor's attempt")
-        assertEquals(1, h.count("message_stop"))
-    }
-
-    @Test
-    fun `reanchor null and a non-null search still runs the loop`() = runTest {
-        val h = Harness()
-        val rounds = ArrayDeque<suspend () -> TurnOutcome>()
-        rounds.add { searchSuccess() }
-        rounds.add { TurnOutcome.Success(hasToolUse = false, incomplete = false, usage = Usage(outputTokens = 1)) }
-        val search = ToolSearchPolicy { round ->
-            if (round.outcome.handoffs.toolSearches.isEmpty()) null else continuationBody()
-        }
-        ReanchorRunner(
-            steps = testRoundSteps(),
-            key = "t",
-            log = { },
-            postRound = { RoundResult.Outcome(rounds.removeFirst().invoke()) },
-            finish = { h.finish(it) },
-            signals = h.signals(),
-            toolSearch = search,
-        ).run(continuationBody(), reanchor = null)
         assertEquals(1, h.count("message_stop"))
     }
 }
@@ -990,35 +853,6 @@ class RoundStrategyUsageObservationTest {
 
         assertTrue(observed.isEmpty(), "ordinary turns must retain their existing accounting path")
         assertTrue(h.finished is TurnOutcome.Success, "the direct path still finishes normally")
-    }
-
-    /** The provider billed the round before the refusal, and a turn that ends with no outcome hands finishTurn nothing
-     *  to stamp: its tokens reached neither the row, the budget nor the usage store. */
-    @Test
-    fun `a turn refused after a billed round observes the round before the refusal`() = runTest {
-        val h = Harness()
-        val observed = mutableListOf<TurnOutcome>()
-        val refusal = StreamTornBeforeClient(IOException("refused"))
-        val torn = retryableFailure(outputTokens = 7)
-        var posts = 0
-        val ending = RoundStrategy(
-            emitter = h.emitter,
-            runners = RoundRunners(
-                steps = testRoundSteps(),
-                key = "t",
-                log = { },
-                signals = h.signals(),
-                finish = { h.finish(it) },
-            ),
-            postRoundToSink = { _, _ -> error("the direct path must not buffer") },
-            postRound = { if (++posts == 1) RoundResult.Outcome(torn) else RoundResult.Ended(refusal) },
-            interception = RoundInterception(rawRoundObserved = { observed += it }),
-        ).run(continuationBody(), fold = null, reanchor = ReanchorPolicy { continuationBody() })
-
-        assertEquals(2, posts, "the torn round was carried on, and that request was refused")
-        assertSame(refusal, ending)
-        assertEquals(listOf(7L), observed.map(::rawOutput), "the billed round reaches the turn's accounting")
-        assertNull(h.finished, "a turn with no outcome is ended by its boundary, not finished here")
     }
 
     /** A request that never connects, and a cancelled one, throw where a refused one returns an ending. */

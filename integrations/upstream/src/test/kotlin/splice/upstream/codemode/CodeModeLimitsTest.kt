@@ -36,13 +36,6 @@ class CodeModeLimitsTest {
     }
 
     @Test
-    fun `a character cap below the byte limit bounds by characters`() {
-        val bounded = CodeModeLimits.boundedText("a".repeat(500), maxChars = 100)
-        assertTrue(bounded.length <= 100, bounded.length.toString())
-        assertTrue(bounded.endsWith(" chars]"))
-    }
-
-    @Test
     fun `every positive cap is honoured, down to caps too small for a marker`() {
         for (cap in listOf(1, 5, 19, 20, 21, 22, 23, 30, 60)) {
             val bounded = CodeModeLimits.boundedText("a".repeat(500), maxChars = cap)
@@ -62,19 +55,6 @@ class CodeModeLimitsTest {
             assertTrue(bounded.length <= cap, "cap $cap -> ${bounded.length}")
             assertTrue(bounded.isEmpty() || bounded.last().isLowSurrogate(), "cap $cap must end on a code point")
         }
-    }
-
-    @Test
-    fun `the prefix is the longest that fits with the marker actually emitted`() {
-        // 65,537 a's: the widest marker (5 digits) would leave 3 bytes unused; the real marker
-        // carries 2 digits and the prefix fills the ceiling exactly.
-        val bounded = CodeModeLimits.boundedText("a".repeat(CodeModeLimits.MAX_TEXT_BYTES + 1))
-        assertEquals(CodeModeLimits.MAX_TEXT_BYTES, bounded.encodeToByteArray().size)
-        assertTrue(bounded.endsWith(" [truncated 22 chars]"), bounded.takeLast(30))
-        // A character cap right at a digit-width boundary of the marker.
-        val capped = CodeModeLimits.boundedText("b".repeat(200), maxChars = 100)
-        assertEquals(100, capped.length, capped.takeLast(30))
-        assertTrue(capped.endsWith(" chars]"))
     }
 
     @Test

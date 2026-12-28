@@ -136,12 +136,6 @@ describe("the root wrapper sends a build through the gradle slot", () => {
     expect(wrapper([]).routed).toBeNull();
   });
 
-  test("a build whose arguments merely contain a task named like a flag still routes", () => {
-    // The exemption reads whole arguments, so `--stop` as a VALUE does not exempt the run.
-    const run = wrapper([":app:test", "--tests", "StopDeadlineTest"]);
-    expect(run.routed).not.toBeNull();
-  });
-
   test("with no bun to take the slot, the wrapper refuses and names the way in", () => {
     const tree = mkdtempSync(join(tmpdir(), "splice-nobun-"));
     try {

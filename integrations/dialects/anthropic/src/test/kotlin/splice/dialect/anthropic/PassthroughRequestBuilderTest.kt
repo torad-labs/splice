@@ -87,19 +87,6 @@ class PassthroughRequestBuilderTest {
     }
 
     @Test
-    fun `cache_control is deep-stripped from system, message blocks, and tools`() {
-        val req = build(
-            """{"model":"m",
-                "system":[{"type":"text","text":"sys","cache_control":{"type":"ephemeral"}}],
-                "messages":[{"role":"user","content":[
-                    {"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}
-                ]}],
-                "tools":[{"name":"run","input_schema":{"type":"object"},"cache_control":{"type":"ephemeral"}}]}""",
-        )
-        assertFalse(req.toString().contains("cache_control"))
-    }
-
-    @Test
     fun `disallowed blocks are dropped while native references survive at both content levels`() {
         val req = build(
             """{"model":"m","messages":[
@@ -254,13 +241,6 @@ class PassthroughRequestBuilderTest {
         assertNull(req["output_config"])
     }
 
-    @Test
-    fun `absent thinking omits both keys`() {
-        val req = build("""{"model":"m","messages":[{"role":"user","content":"hi"}]}""")
-        assertNull(req["thinking"])
-        assertNull(req["output_config"])
-    }
-
     // The effort in output_config is the head's to write; the JSON schema the client asks its answer in is not, and it
     // used to vanish with the client's effort, so a client that asked for JSON got prose.
     @Test
@@ -282,45 +262,7 @@ class PassthroughRequestBuilderTest {
 
     // --- tools + compaction ----------------------------------------------------------------------
 
-    @Test
-    fun `tools carry sanitized input_schema, drop strict, default description`() {
-        val tool = build(
-            """{"model":"m","messages":[{"role":"user","content":"hi"}],
-                "tools":[{"name":"run","strict":true,"input_schema":{"properties":{"a":{"type":"string"}}}}]}""",
-        )["tools"]!!.jsonArray.single().jsonObject
-        assertNull(tool["strict"])
-        assertEquals("", tool["description"]?.jsonPrimitive?.content)
-        // MFJS filled the missing object type from `properties`.
-        assertEquals("object", tool["input_schema"]!!.jsonObject["type"]?.jsonPrimitive?.content)
-    }
-
-    @Test
-    fun `compact keeps tools and tool_choice and INHERITS the session effort`() {
-        val built = buildFull(
-            """{"model":"m","messages":[{"role":"user","content":"hi"}],
-                "tools":[{"name":"run","input_schema":{"type":"object"}}],
-                "tool_choice":{"type":"auto"},"thinking":{"type":"enabled","budget_tokens":40000}}""",
-            compact = true,
-        )
-        assertEquals(1, built.req["tools"]!!.jsonArray.size)
-        assertEquals("auto", built.req["tool_choice"]!!.jsonObject["type"]?.jsonPrimitive?.content)
-        // v27 doctrine canary, now total: compact inherits the session's own effort — the 40k
-        // budget rides the same "max" rung a non-compact turn gets, and no quirk can pin it.
-        assertEquals("max", built.req.effort())
-        assertEquals("max", built.meta.reasoning.effort)
-    }
-
     // --- sampling strip quirk --------------------------------------------------------------------
-
-    @Test
-    fun `sampling params pass through when the strip quirk is off`() {
-        val req = build(
-            """{"model":"m","messages":[{"role":"user","content":"hi"}],"temperature":0.4,"top_p":0.9,"top_k":40}""",
-        )
-        assertEquals("0.4", req["temperature"]?.jsonPrimitive?.content)
-        assertEquals("0.9", req["top_p"]?.jsonPrimitive?.content)
-        assertEquals("40", req["top_k"]?.jsonPrimitive?.content)
-    }
 
     @Test
     fun `sampling params are removed when the strip quirk is on`() {

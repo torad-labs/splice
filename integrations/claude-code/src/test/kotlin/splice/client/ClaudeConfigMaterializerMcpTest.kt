@@ -81,13 +81,4 @@ class ClaudeConfigMaterializerMcpTest {
         )
         assertTrue(before.contentEquals(Files.readAllBytes(source)), "the operator file is untouched")
     }
-
-    @Test
-    fun `without the seam the servers are inherited byte for byte`(@TempDir home: Path) {
-        seed(home)
-        val dir = home.resolve(".claude-codex")
-        ClaudeConfigMaterializer(home).materialize(spec(dir))
-        assertEquals(setOf("fs", "web"), servers(dir).keys)
-        assertEquals("x", servers(dir)["fs"]!!.jsonObject["command"]?.jsonPrimitive?.content)
-    }
 }

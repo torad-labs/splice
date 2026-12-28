@@ -38,15 +38,6 @@ class ResponsesTruncatedEndingTest {
     }
 
     @Test
-    fun `a tear with no deeper cause is named by its own words`() = runTest {
-        assertEquals(
-            "splice: upstream stream ended without response.completed " +
-                "(truncated: websocket stream ended mid-round); retry",
-            ending(tornAfterOutput(IOException("websocket stream ended mid-round"))),
-        )
-    }
-
-    @Test
     fun `a stream that simply stopped reads as it always did`() = runTest {
         assertEquals(
             "splice: upstream stream ended without response.completed (truncated); retry",

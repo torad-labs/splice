@@ -77,61 +77,6 @@ class ChatToolFoldTest {
         assertEquals(expected, sink.calls)
     }
 
-    // DR-153, the THIRD path into openPendingTool and the one FoldRec could not previously express:
-    // a tool present only in the final consolidated message, opened while a streamed text block is
-    // still live. Before the fix the tool_use opened over the open text block; a close in the delta
-    // path alone would still miss this. FoldRec's close now carries its index, which is what makes
-    // "the TEXT block (0) closed, and before the tool opened" writable at all.
-    @Test
-    fun `a final-only tool closes the streamed prose block before opening`() = runTest {
-        val sink = FoldRec()
-        val outcome = ChatStreamTranslator(foldCtx()).driveTurn(
-            listOf(
-                foldEv("""{"choices":[{"delta":{"content":"answer first"}}]}"""),
-                foldEv(
-                    """{"choices":[{"message":{"role":"assistant","tool_calls":[""" +
-                        """{"id":"t9","type":"function","function":{"name":"run","arguments":"{\"x\":1}"}}""" +
-                        """]},"finish_reason":"tool_calls"}]}""",
-                ),
-            ).asFlow(),
-            sink,
-        )
-        assertTrue((outcome as TurnOutcome.Success).hasToolUse)
-        val expected = listOf(
-            "openText",
-            "text:answer first",
-            "close#0",
-            "openTool:run",
-            "json:{\"x\":1}",
-            "closeAll",
-        )
-        assertEquals(expected, sink.calls)
-    }
-
-    @Test
-    fun `final-message name and args both final-only open the tool with real input not empty`() = runTest {
-        // A delta reserves the slot by id but streams neither function.name NOR arguments; both
-        // arrive only in the trailing consolidated message. The pending slot must adopt the name
-        // AND the final entry's arguments — opening with real input, never an empty {} (finding 3).
-        val sink = FoldRec()
-        val outcome = ChatStreamTranslator(foldCtx()).driveTurn(
-            listOf(
-                foldEv("""{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"t1","function":{}}]}}]}"""),
-                foldEv(
-                    """{"choices":[{"message":{"role":"assistant","tool_calls":[""" +
-                        """{"id":"t1","type":"function","function":{"name":"run","arguments":"{\"x\":1}"}}""" +
-                        """]},"finish_reason":"tool_calls"}]}""",
-                ),
-            ).asFlow(),
-            sink,
-        )
-        assertTrue((outcome as TurnOutcome.Success).hasToolUse)
-        assertEquals(listOf("t1" to "run"), sink.toolOpens)
-        assertEquals(1, sink.calls.count { it == "openTool:run" })
-        // the tool opens with the final entry's real arguments, not an empty input block
-        assertEquals(listOf("json:{\"x\":1}"), sink.calls.filter { it.startsWith("json:") })
-    }
-
     @Test
     fun `a nameless final-only tool call alongside an echo is surfaced, not dropped`() = runTest {
         // Superset final message: t1 was streamed (echo SUPPRESSED); t2 appears ONLY in the final

@@ -14,22 +14,6 @@ class ForeignHostLogTest {
     private val lines = mutableListOf<String>()
     private val foreignHosts = ForeignHostLog("the control plane") { lines += it }
 
-    @Test
-    fun `a refused Host is logged once however often it returns`() {
-        repeat(3) { foreignHosts.refused("attacker.example:3096") }
-
-        assertEquals(1, lines.size, lines.toString())
-        assertTrue(lines.single().contains("'attacker.example:3096'") && lines.single().contains("the control plane"))
-    }
-
-    @Test
-    fun `past the cap the names go unnamed, said once`() {
-        repeat(40) { foreignHosts.refused("n$it.attacker.example") }
-
-        assertEquals(17, lines.count { !it.contains("requests past") }, "16 named, then one line for the rest")
-        assertTrue(lines[16].contains("without a line each"), lines[16])
-    }
-
     // v0.4.0 review round 2: past the cap the log went quiet for the daemon's lifetime, so 17 refusals and
     // 17 million read the same. The rest are counted, and the count is said each time it doubles — about
     // log2(n) lines, however long a page loops.

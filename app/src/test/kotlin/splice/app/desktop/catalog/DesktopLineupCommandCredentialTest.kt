@@ -35,20 +35,6 @@ import java.time.Instant
 
 class DesktopLineupCommandCredentialTest {
     @Test
-    fun `cold-start DesktopLineup includes CommandCredential provider before turn 1`(@TempDir tmp: Path) = runTest {
-        val credential = CommandCredential(
-            run = CredentialRun { error("listing models must not execute a helper") },
-            clock = WallClock { 100_000L },
-        )
-        val providers = buildProviders(tmp, commandProvider(credential))
-
-        val lineup = providers.lineup()
-        assertTrue(lineup.leftOut.isEmpty(), "cold-start command provider must not be left out: ${lineup.leftOut}")
-        assertEquals(listOf("acme"), lineup.providers.map { it.key })
-        assertNotNull(lineup.find("claude-acme--acme-pro"))
-    }
-
-    @Test
     fun `DesktopLineup drops CommandCredential provider after command fails and restores it on renewal`(
         @TempDir tmp: Path,
     ) = runTest {

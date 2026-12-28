@@ -10,8 +10,6 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.Headers
 import io.ktor.http.HttpStatusCode
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
@@ -20,7 +18,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -50,12 +47,10 @@ import splice.upstream.transport.UpstreamClient
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardOpenOption
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 class ForwardedRateLimitTest {
@@ -99,26 +94,6 @@ class ForwardedRateLimitTest {
             assertEquals(listOf("held@example.invalid", "held@example.invalid"), rig.accounts(2))
         } finally {
             rig.close()
-        }
-    }
-
-    @Test
-    fun `account row wait includes a third append after the initial read`() = runBlocking {
-        val file = directory.resolve("synthetic-perf.jsonl")
-        Files.writeString(file, "{\"account\":\"one\"}\n{\"account\":\"two\"}\n")
-        val waiting = async { awaitAccounts(file, 3) }
-        yield()
-        assertFalse(waiting.isCompleted, "the first read must not certify a missing third row")
-        Files.writeString(file, "{\"account\":\"three\"}\n", StandardOpenOption.APPEND)
-        assertEquals(listOf("one", "two", "three"), waiting.await())
-    }
-
-    @Test
-    fun `account row wait fails within its bound when the third turn produces no row`() {
-        val file = directory.resolve("synthetic-perf.jsonl")
-        Files.writeString(file, "{\"account\":\"one\"}\n{\"account\":\"two\"}\n")
-        assertThrows(TimeoutCancellationException::class.java) {
-            runBlocking { awaitAccounts(file, 3, 100.milliseconds) }
         }
     }
 

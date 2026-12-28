@@ -1,5 +1,5 @@
 // NEW: V4-112 — one of the two BEHAVIOUR changes the widened-wall burn-down in :app made, pinned so
-// it cannot silently revert (the doctor half lives in features/diagnostics' doctor/DoctorAuthProbeFailureTest.kt).
+// it cannot silently revert.
 //   kt-json-scalars-single-source: `(x as? JsonPrimitive)?.content` reads a JSON `null` back as the
 //   four characters n-u-l-l, so an endpoint whose /models row carries {"id": null} used to publish a
 //   model literally named "null" into `splice add`'s listed-model check. JsonScalars filters JsonNull,

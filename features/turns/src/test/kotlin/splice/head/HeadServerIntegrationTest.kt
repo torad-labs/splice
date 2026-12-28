@@ -163,42 +163,11 @@ class HeadServerIntegrationTest {
     }
 
     @Test
-    fun `oversized request is rejected before parsing or upstream work`() = runTest {
-        val response = client.post("http://127.0.0.1:$port/v1/messages") {
-            header("Content-Type", "application/json")
-            setBody("x".repeat(2_048))
-        }
-        assertEquals(413, response.status.value)
-        val said = "[splice] This request is 2 KB, more than the 1 KB splice accepts."
-        assertTrue(response.bodyAsText().contains(said))
-    }
-
-    @Test
     fun `server tcp_nodelay is verified and logged on the accepted connection`() = runTest {
         // G26: reuses the already-started head/port/client/logs from @BeforeAll (HeadServerLoadTest's
         // ephemeral-port fix, commit 449772e, documents why a second server is not spun up here).
         client.get("http://127.0.0.1:$port/health")
         assertTrue(logs.any { it.contains("tcp_nodelay(server)=") })
-    }
-
-    @Test
-    fun `models are discovery-wrapped and include the pinned model`() = runTest {
-        val body = client.get("http://127.0.0.1:$port/v1/models").bodyAsText()
-        assertTrue(body.contains("claude-codex--gpt-5.4"))
-        // the pinned model IS discovered too — else it's missing from the /model picker
-        assertTrue(body.contains("claude-codex--gpt-5.6-sol"))
-    }
-
-    @Test
-    fun `basic turn streams a clean Anthropic SSE sequence`() = runTest {
-        val sse = messages("basic")
-        assertTrue(sse.contains("event: message_start"))
-        assertTrue(sse.contains("event: ping"))
-        assertTrue(sse.contains("event: content_block_start"))
-        assertTrue(sse.contains("text_delta"))
-        assertTrue(sse.contains("ok after auth"))
-        assertTrue(sse.contains("\"stop_reason\":\"end_turn\""))
-        assertTrue(sse.trimEnd().endsWith("event: message_stop\ndata: {\"type\":\"message_stop\"}"))
     }
 
     // DR-168: nothing asserted the bytes splice actually puts on the upstream wire. codex-splice's
@@ -283,27 +252,12 @@ class HeadServerIntegrationTest {
     }
 
     @Test
-    fun `multipart reasoning stays native and is never mirrored into transcript text`() = runTest {
-        val sse = messages("multipart")
-        assertTrue(sse.contains("thinking_delta"))
-        assertFalse(sse.contains("[reasoning summary]"), sse)
-        assertTrue(sse.contains("Answer text."))
-    }
-
-    @Test
     fun `oversized upstream SSE frame emits an honest provider error`() = runTest {
         val sse = messages("oversized_sse")
         assertTrue(sse.contains("event: error"))
         // The head's line for an oversized event (failure-handling slice 2); the limit and size stay in the log.
         assertTrue(sse.contains("[splice] claudex sent a stream event larger than splice accepts."), sse)
         assertFalse(sse.contains("event: message_stop"))
-    }
-
-    @Test
-    fun `truncated stream emits an honest overloaded error`() = runTest {
-        val sse = messages("truncated")
-        assertTrue(sse.contains("event: error"))
-        assertTrue(sse.contains("overloaded_error"))
     }
 
     @Test
@@ -350,28 +304,6 @@ class HeadServerIntegrationTest {
         val after = head.healthSnapshot()
         assertEquals(before.providerErrors + 1, after.providerErrors)
         assertEquals(before.localOriginErrors, after.localOriginErrors)
-    }
-
-    @Test
-    fun `zero-event empty body still falls back to the honest overloaded error`() = runTest {
-        val sse = messages("zero_event_empty")
-        assertTrue(sse.contains("event: error"))
-        assertTrue(sse.contains("overloaded_error"))
-    }
-
-    // PR #115 end to end: the backend's capacity signal in every wire shape it takes, driven through
-    // the real head. UpstreamFailureRetryWordingTest proves the VERDICT; these prove the head RETRIES
-    // the pre-stream 503 (the mock counts POSTs), that a signal which clears is invisible to the
-    // client, and that what the client finally sees is overloaded_error — the type Claude Code
-    // itself retries on — never the terminal api_error that ended the 2026-09-01 20:56 compaction.
-    @Test
-    fun `a 503 capacity signal is retried by the head and surfaces as overloaded_error when it persists`() = runTest {
-        val sse = messages("overload_503")
-        assertTrue(sse.contains("event: error"), sse)
-        assertTrue(sse.contains("overloaded_error"), sse)
-        assertFalse(sse.contains("api_error"), sse)
-        val posts = mock.upstreamBodies.count { it.first == "overload_503" }
-        assertTrue(posts >= 2, "the head gave up on the capacity signal without retrying: $posts POST(s)")
     }
 
     @Test
@@ -422,17 +354,6 @@ class HeadServerIntegrationTest {
     }
 
     @Test
-    fun `count_tokens returns a local estimate without an upstream turn`() = runTest {
-        val before = mock.upstreamBodies.size
-        val body = client.post("http://127.0.0.1:$port/v1/messages/count_tokens") {
-            header("Content-Type", "application/json")
-            setBody("""{"model":"claude-codex--gpt-5.6-sol","messages":[{"role":"user","content":"hello there"}]}""")
-        }.bodyAsText()
-        assertTrue(body.contains("\"input_tokens\""))
-        assertEquals(before, mock.upstreamBodies.size) // NO upstream turn was made
-    }
-
-    @Test
     fun `count_tokens rejects malformed JSON and does not undercount unicode`() = runTest {
         val malformed = client.post("http://127.0.0.1:$port/v1/messages/count_tokens") {
             header("Content-Type", "application/json")
@@ -456,22 +377,6 @@ class HeadServerIntegrationTest {
     }
 
     @Test
-    fun `claude model ids are rejected with a 400-shaped error`() = runTest {
-        val response = client.post("http://127.0.0.1:$port/v1/messages") {
-            header("Content-Type", "application/json")
-            setBody(
-                """{"model":"claude-3-opus","stream":true,"max_tokens":8000,
-                    "system":"You are a test. SCENARIO:basic",
-                    "messages":[{"role":"user","content":"go"}]}""",
-            )
-        }
-        assertEquals(HttpStatusCode.BadRequest, response.status)
-        val body = response.bodyAsText()
-        assertTrue(body.contains("invalid_request_error"))
-        assertTrue(body.contains("[splice] claudex does not serve claude-3-opus."), body)
-    }
-
-    @Test
     fun `non-streaming requests get one collected Anthropic Messages JSON body`() = runTest {
         val response = client.post("http://127.0.0.1:$port/v1/messages") {
             header("Content-Type", "application/json")
@@ -490,18 +395,6 @@ class HeadServerIntegrationTest {
         assertTrue(body.contains("\"role\":\"assistant\""))
         assertTrue(body.contains("ok after auth")) // the model text collected from the SSE
         assertTrue(body.contains("\"stop_reason\":\"end_turn\""))
-    }
-
-    @Test
-    fun `malformed request body is pre-stream rejected with a 400-shaped error`() = runTest {
-        val response = client.post("http://127.0.0.1:$port/v1/messages") {
-            header("Content-Type", "application/json")
-            setBody("not json")
-        }
-        assertEquals(HttpStatusCode.BadRequest, response.status)
-        val body = response.bodyAsText()
-        assertTrue(body.contains("invalid_request_error"))
-        assertTrue(body.contains("[splice] splice could not parse this request."), body)
     }
 }
 

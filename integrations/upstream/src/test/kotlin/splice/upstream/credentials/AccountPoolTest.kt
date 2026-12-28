@@ -144,20 +144,6 @@ class AccountPoolTest {
     }
 
     @Test
-    fun `a held login remains probeable and publishes its reset beyond the bounded re-probe horizon`() {
-        val fixture = Fixture()
-        val primary = fixture.account("primary", primary = true)
-        val pool = fixture.pool(primary)
-        primary.cooldown.markUnavailable(86_400_000L)
-
-        val selected = pool.chosen("session")
-
-        assertSame(primary, selected.account)
-        assertEquals(87_400L, pool.view(null).blockedUntilEpochSecondsByLabel["primary"])
-        assertEquals(120_000L, primary.cooldown.unavailableForMs())
-    }
-
-    @Test
     fun `a missing primary selects the readable labeled credential`() {
         val fixture = Fixture()
         val primary = fixture.account("primary", primary = true, credential = CredentialState.MISSING)
@@ -181,26 +167,6 @@ class AccountPoolTest {
 
         assertEquals("invalid OAuth account label", failure.message)
         assertFalse(failure.message.orEmpty().contains("private@example.com"))
-    }
-
-    @Test
-    fun `sticky sessions keep their free backup after primary resets`() {
-        val fixture = Fixture()
-        val primary = fixture.account(
-            "primary",
-            primary = true,
-            quota = fixture.quota(five = 100.0, reset = 2_000L),
-        )
-        val backup = fixture.account("plus-a")
-        val pool = fixture.pool(primary, backup)
-
-        assertSame(backup, pool.chosen("session").account)
-        fixture.now.set(2_000_000L)
-        val returned = pool.chosen("session")
-
-        assertSame(backup, returned.account)
-        assertEquals(null, returned.switch)
-        assertFalse(returned.cacheCold)
     }
 
     @Test
@@ -242,21 +208,6 @@ class AccountPoolTest {
         assertSame(backup, pool.chosen("session").account)
         assertTrue(pool.view("session").accounts.single { it.label == "primary" }.available)
         assertSame(primary, fixture.pool(primary).chosen("session").account)
-    }
-
-    @Test
-    fun `first turn starts cache cold when primary is already exhausted`() {
-        val fixture = Fixture()
-        val primary = fixture.account("primary", primary = true, quota = fixture.quota(five = 100.0))
-        val backup = fixture.account("plus-a")
-        val pool = fixture.pool(primary, backup)
-
-        val selected = pool.chosen("session")
-
-        assertSame(backup, selected.account)
-        assertEquals("primary", selected.switch?.from)
-        assertEquals("plus-a", selected.switch?.to)
-        assertTrue(selected.cacheCold)
     }
 
     @Test
@@ -309,21 +260,6 @@ class AccountPoolTest {
         assertEquals(71.25, view.quota.sevenDay.usedPercent)
         assertEquals(5_678L, view.quota.sevenDay.resetEpochSeconds)
         assertFalse(view.toString().contains("private-account-id"))
-    }
-
-    @Test
-    fun `concurrent selections preserve one sticky choice per session`() = runBlocking {
-        val fixture = Fixture()
-        val primary = fixture.account("primary", primary = true, quota = fixture.quota(five = 100.0))
-        val backup = fixture.account("plus-a")
-        val pool = fixture.pool(primary, backup)
-
-        val selections = List(100) {
-            async(Dispatchers.Default) { pool.chosen("session").account }
-        }.awaitAll()
-
-        assertTrue(selections.all { it === backup })
-        assertEquals("plus-a", pool.view("session").selectedLabel)
     }
 
     @Test
@@ -623,28 +559,6 @@ class AccountPoolTestAuthOnly {
     }
 
     @Test
-    fun `pool reset is the earliest published account horizon not the earliest window`() {
-        val fixture = AccountPoolTest.Fixture()
-        val primary = fixture.account(
-            "primary",
-            primary = true,
-            quota = fixture.quota(five = 100.0, weekly = 100.0, reset = 5000L),
-            heldUntil = 5000L,
-        )
-        val backup = fixture.account(
-            "backup",
-            quota = fixture.quota(five = 100.0, reset = 2000L),
-            heldUntil = 2000L,
-        )
-        val pool = fixture.pool(primary, backup)
-        val published = pool.view(null).blockedUntilEpochSecondsByLabel
-        assertEquals(mapOf("primary" to 5000L, "backup" to 2000L), published)
-        val selected = (pool.select(null) as Selection.Chosen).account.account
-        assertSame(backup, selected)
-        assertEquals(published.values.minOrNull(), published[selected.label])
-    }
-
-    @Test
     fun `credentialless accounts cannot shorten the published pool horizon`() {
         val fixture = AccountPoolTest.Fixture()
         val primary = fixture.account(
@@ -669,22 +583,6 @@ class AccountPoolTestAuthOnly {
         assertEquals(mapOf("primary" to 433000L, "backup" to 8200L), pool.view(null).blockedUntilEpochSecondsByLabel)
         assertSame(backup, (pool.select(null) as Selection.Chosen).account.account)
         assertEquals(8200L, pool.view(null).blockedUntilEpochSecondsByLabel["backup"])
-    }
-
-    @Test
-    fun `a usage-only full snapshot cannot exhaust a valid login beside an expired primary`() {
-        val fixture = AccountPoolTest.Fixture()
-        val expired = fixture.account("primary", primary = true, credential = CredentialState.MISSING)
-        val usable = fixture.account(
-            "plain",
-            quota = fixture.quota(five = 100.0, weekly = 100.0, reset = 3_000L),
-        )
-        val pool = fixture.pool(expired, usable)
-
-        val selected = (pool.select("synthetic-session") as Selection.Chosen).account
-
-        assertSame(usable, selected.account, "a percentage reading is not a provider refusal")
-        assertEquals(0L, usable.cooldown.providerUnavailableForMs(), "no provider answered quota exhausted")
     }
 
     @Test

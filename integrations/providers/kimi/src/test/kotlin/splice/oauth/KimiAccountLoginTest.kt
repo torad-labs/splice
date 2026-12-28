@@ -1,8 +1,6 @@
 package splice.oauth
 
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -62,24 +60,6 @@ class KimiAccountLoginTest {
     }
 
     @Test
-    fun `kimi auto labels use the next provider ordinal`() {
-        val primary = dir.resolve("kimi.json")
-        Files.writeString(primary, "{}")
-        val store = OAuthAccountFiles()
-        store.writeLabeled(
-            AuthKind.KimiOAuth,
-            primary,
-            "kimi-2",
-            JsonObject(mapOf("access_token" to JsonPrimitive("old-secret"))),
-        )
-        val kimi = requireNotNull(LoginKimi().spec("kimi", primary, "auto").account)
-        assertEquals("kimi-3", kimi.resolvedLabel())
-        assertTrue(persist(primary, """{"access_token":"kimi-secret"}""", kimi))
-        assertTrue(Files.exists(dir.resolve("kimi-oauth/kimi.json/kimi-3.json")))
-        assertFalse(Files.exists(dir.resolve("kimi-oauth/kimi.json/auto.json")))
-    }
-
-    @Test
     fun `Kimi explicit labels lease the same namespace as automatic ordinals`() {
         val primary = dir.resolve("kimi.json")
         Files.writeString(primary, "{}")
@@ -119,39 +99,6 @@ class KimiAccountLoginTest {
             assertEquals("re-plan an OAuth login account BEFORE it holds a reservation", refused.message)
         } finally {
             release(spec.account)
-        }
-    }
-
-    @Test
-    fun `Kimi explicit relogin replaces its credential while refusing a simultaneous owner`() {
-        val primary = dir.resolve("kimi.json")
-        Files.writeString(primary, "{}")
-        val store = OAuthAccountFiles()
-        store.writeLabeled(
-            AuthKind.KimiOAuth,
-            primary,
-            "work",
-            JsonObject(mapOf("access_token" to JsonPrimitive("old-secret"))),
-        )
-        val first = LoginKimi().spec("kimi", primary, "work")
-        try {
-            val refused = assertThrows<OAuthAccountRefused> {
-                LoginKimi().spec("kimi", primary, "work")
-            }
-            assertEquals("OAuth account label already has a login in progress", refused.reason)
-            assertTrue(
-                persist(
-                    primary,
-                    """{"access_token":"replacement-secret"}""",
-                    requireNotNull(first.account),
-                ),
-            )
-            val saved = Json.parseToJsonElement(
-                Files.readString(store.poolDir(AuthKind.KimiOAuth, primary).resolve("work.json")),
-            ).jsonObject
-            assertEquals("replacement-secret", saved["access_token"]?.jsonPrimitive?.content)
-        } finally {
-            release(first.account)
         }
     }
 

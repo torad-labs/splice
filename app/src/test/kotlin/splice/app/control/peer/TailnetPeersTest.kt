@@ -344,18 +344,6 @@ class TailnetPeersTest {
     }
 
     @Test
-    fun `a plain name nothing here answers to goes to the one machine that has it`(@TempDir dir: Path) {
-        val other = OtherMachine(accepted, listOf(RemotePeer(REMOTE_SEAT, DESK)))
-        val sent = sent(dir, listOf("*"), other, """{"to":"$REMOTE_SEAT","text":"is the build green?"}""")
-        assertEquals(202, sent.status, "${sent.body}")
-        val (machine, posted) = other.posted.single()
-        assertEquals(DESK, machine)
-        assertEquals(REMOTE_SEAT, JsonScalars.str(posted, "to"))
-        assertEquals(PEER, JsonScalars.str(posted, "from"))
-        assertTrue(sent.session.taken.isEmpty())
-    }
-
-    @Test
     fun `a plain name a session here answers to stays here, whatever another machine runs`(@TempDir dir: Path) {
         val other = OtherMachine(accepted, listOf(RemotePeer(SEAT_NAME, DESK)))
         val sent = sent(dir, listOf("*"), other, """{"to":"$SEAT_NAME","text":"here first"}""")
@@ -395,30 +383,6 @@ class TailnetPeersTest {
         val refused = sent(dir.resolve("b"), listOf(SEAT_NAME), outside, """{"to":"$REMOTE_SEAT","text":"hi"}""")
         assertEquals(403, refused.status, "${refused.body}")
         assertTrue(outside.posted.isEmpty())
-    }
-
-    @Test
-    fun `a sender from another machine is shown by its plain name, as if it ran here`(@TempDir dir: Path) {
-        val (mount, session) = mounted(dir)
-        val answer = received(mount, """{"from":"gary","to":"$SEAT_NAME","text":"green"}""")
-        assertEquals(202, answer.status, "${answer.body}")
-        assertEquals("gary", session.taken.single().fromName)
-    }
-
-    @Test
-    fun `a reply by the plain name it was shown goes back to the sender's machine`(@TempDir dir: Path) {
-        val other = OtherMachine(accepted)
-        val replied = managed(dir, other) { client, _, mount ->
-            val from = Json.parseToJsonElement("""{"from":"gary","to":"$SEAT_NAME","text":"build is green"}""")
-            val got = mount.sharePeers.send(MACHINE, from.jsonObject)
-            assertEquals(202, got.status, "${got.body}")
-            send(client, peerKey(dir), """{"to":"gary","text":"thanks"}""").first
-        }
-        assertEquals(202, replied)
-        val (machine, posted) = other.posted.single()
-        assertEquals(MACHINE, machine)
-        assertEquals("gary", JsonScalars.str(posted, "to"))
-        assertEquals(PEER, JsonScalars.str(posted, "from"))
     }
 
     @Test

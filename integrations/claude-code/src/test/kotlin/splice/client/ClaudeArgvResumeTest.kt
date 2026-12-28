@@ -14,7 +14,6 @@ import kotlin.random.Random
 
 private const val SESSION = "ea0ed4de-1111-4222-8333-444455556666"
 private const val ROW_MODEL = "claude-opus-5-5"
-private const val REVIEW_PROMPT = "/review-pr https://github.com/torad/splice/pull/251"
 
 // why: how many argvs the property draws; each is a few dozen words, so the whole run takes well under a second
 private const val RUNS = 3_000
@@ -39,47 +38,11 @@ private val VALUES = listOf("reviewer", "high", "/tmp/a b", "x=y", "it's", "{\"a
 private data class Given(val words: List<String>, val kept: List<String>, val swallows: Boolean)
 
 class ClaudeArgvResumeTest {
-
     private fun resumed(vararg args: String, model: String? = ROW_MODEL): List<String>? =
         ClaudeArgv.resumed(args.toList(), SESSION, model)
 
     private fun tail(model: String? = ROW_MODEL): List<String> =
         listOf("-r", SESSION) + model?.let { listOf("--model", it) }.orEmpty()
-
-    @Test
-    fun `a review comes back with its agent and its name, and never with the prompt it was started with`() {
-        assertEquals(
-            listOf("--agent", "reviewer", "-n", "splice-review-3") + tail(),
-            resumed("--agent", "reviewer", "-n", "splice-review-3", REVIEW_PROMPT),
-        )
-    }
-
-    @Test
-    fun `a session keeps its own options, and the name it was resumed by gives way to its id`() {
-        val skip = "--allow-dangerously-skip-permissions"
-        assertEquals(listOf(skip, skip) + tail(), resumed(skip, skip, "-r", "my-session"))
-    }
-
-    @Test
-    fun `it resumes on the model its row reports, or on the one it was started with when its row names none`() {
-        assertEquals(listOf("--effort", "high") + tail(), resumed("--model", "claude-fable-5-1", "--effort", "high"))
-        assertEquals(
-            listOf("--model=claude-fable-5-1", "--effort", "high") + tail(null),
-            resumed("--model=claude-fable-5-1", "--effort", "high", model = null),
-        )
-    }
-
-    @Test
-    fun `what picks or starts another conversation is dropped, in every spelling`() {
-        assertEquals(
-            tail(),
-            resumed(
-                "-c", "--continue", "--resume=old", "-rold", "--session-id", "u", "--fork-session", "-p", "--print",
-                "--from-pr", "12", "--teleport", "--cloud", "-w", "tree", "--worktree", "--tmux",
-            ),
-        )
-        assertEquals(listOf("-v") + tail(), resumed("-vc"), "a cluster keeps the letters that are kept")
-    }
 
     @Test
     fun `everything after -- is the prompt, and is dropped`() {

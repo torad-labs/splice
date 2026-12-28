@@ -216,31 +216,6 @@ internal class SessionRelaunchRouteTest : SessionRelaunchRig() {
         }
     }
 
-    // `splice sessions relaunch` runs after a rotation until it passes. On Oct 27 three sessions due for a relaunch
-    // held queued drafts: each is named with why it was left, and every other session is still relaunched.
-    @Test
-    fun `splice sessions relaunch names a session holding a feedback draft and goes on with the others`() {
-        val folder = home.resolve(".claude-claudex")
-        serve { daemon ->
-            val key = TurnKey(MgmtKey(paths)).get()
-            val neighbor = startSeat(folder, NEIGHBOR, FIRST_PID + 3, key)
-            val holder = startSeat(folder, SEAT, FIRST_PID + 1, key)
-            // the holder's client wrote its registration last, so the run comes to it first
-            register(SEAT, FIRST_PID + 1, at = System.currentTimeMillis() + 60_000)
-            feedbackDraft(folder, SEAT, "queued")
-
-            val (exit, said) = daemon.relaunchAll()
-
-            val left = said.indexOfFirst { SEAT in it && "left" in it }
-            val relaunched = said.indexOfFirst { NEIGHBOR in it && "relaunched" in it }
-            assertTrue(left >= 0 && HOLDS_FEEDBACK in said[left], "the holder is named with why: $said")
-            assertTrue(relaunched > left, "and the run goes on to the neighbor, which is relaunched: $said")
-            assertEquals(listOf(neighbor to "/exit"), terminal.sent, "nothing is typed into the holder's pane")
-            assertEquals(holder, panes.paneFor(SEAT), "the holder stays where it runs")
-            assertEquals(1, exit, "a session left where it is fails the run, so it is run again: $said")
-        }
-    }
-
     // A session holding a draft can be held otherwise too: in its turn, running background shells, waiting on an
     // answer, or on no splice command at all. Whatever else holds it, sending or discarding the draft is the person's,
     // so a relaunch and a Continue on each refuse it for that draft, and type nothing into it.

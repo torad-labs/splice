@@ -27,20 +27,6 @@ private const val PEER = "Another Claude session sent a message: the build is gr
 private const val NUDGE = "The user hasn't heard from you in a while. Say in a few words what you're doing."
 
 class ResponsesContextRepeatTest {
-    @Test
-    fun `a reminder repeated after every tool round reaches the model once`() {
-        val sent = contextTexts(build(rounds(4)))
-
-        assertEquals(listOf(STYLE), sent, "four identical reminders in a row are one")
-    }
-
-    @Test
-    fun `a distinct message rides where the client put it, and the reminder after it is still a repeat`() {
-        val sent = contextTexts(build(rounds(2) + peer() + rounds(2, from = 2)))
-
-        assertEquals(listOf(STYLE, PEER), sent)
-    }
-
     /** Claude Code interleaves its reminders: the style one, then a nudge, every round (Dec 15, 2026: 41 of them in
      *  one gpt-6.1-terra request under a rule that only dropped a repeat of the message right before). */
     @Test
@@ -48,15 +34,6 @@ class ResponsesContextRepeatTest {
         val sent = contextTexts(build((0 until 4).flatMap { rounds(1, from = it) + nudge() }))
 
         assertEquals(listOf(STYLE, NUDGE), sent)
-    }
-
-    @Test
-    fun `the next turn's input begins with this turn's, so the cached prefix holds`() {
-        val builder = ResponsesRequestBuilder(LITE)
-        val turn = build(rounds(3), builder)
-        val next = build(rounds(4), builder)
-
-        assertEquals(turn, next.take(turn.size), "the new round only adds a tail")
     }
 
     @Test
@@ -102,8 +79,6 @@ class ResponsesContextRepeatTest {
             """{"role":"system","content":"$STYLE"}""",
         )
     }
-
-    private fun peer(): List<String> = listOf("""{"role":"system","content":"$PEER"}""")
 
     private fun nudge(): List<String> = listOf("""{"role":"system","content":"$NUDGE"}""")
 

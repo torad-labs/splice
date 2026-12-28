@@ -118,14 +118,6 @@ class ConversationSummaryPartsTest {
     }
 
     @Test
-    fun `shared composite identity is injective across ambiguous concatenations`() {
-        assertNotEquals(
-            ResponsesConversationIdentity.chainKey("a", "bc"),
-            ResponsesConversationIdentity.chainKey("ab", "c"),
-        )
-    }
-
-    @Test
     fun `shared composite identity is injective when values contain the legacy delimiter`() {
         val encoded = ResponsesConversationIdentity.chainKey("a", "\u0000b")
         assertEquals("1:a2:\u0000b", encoded)

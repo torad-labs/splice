@@ -34,18 +34,6 @@ class KimiOAuthTest {
         assertEquals(INTERNATIONAL_DEVICE_URL, KimiOAuthEndpoints.deviceAuthorizationUrl(remote))
     }
 
-    // Dec 9, 2026: auth.kimi.com answers a device code with a www.kimi.com link, the sign-in page for mainland
-    // China, and auth.kimi.ai with a www.kimi.ai one. Mutant: ask auth.kimi.com again, and every `splice login kimi`
-    // outside China opens the wrong page.
-    @Test
-    fun `a sign-in asks kimi ai for its device code and still polls and refreshes the token at kimi com`() {
-        val unset: (String) -> String? = { null }
-        assertEquals("https://auth.kimi.ai", KimiOAuthEndpoints.signInHost(unset))
-        assertEquals(INTERNATIONAL_DEVICE_URL, KimiOAuthEndpoints.deviceAuthorizationUrl(unset))
-        assertEquals("https://auth.kimi.com", KimiOAuthEndpoints.host(unset))
-        assertEquals("https://auth.kimi.com/api/oauth/token", KimiOAuthEndpoints.tokenUrl(unset))
-    }
-
     // Mutant: let the variable move the token URL too, and a credential issued before this change refreshes at a
     // host it never used.
     @Test

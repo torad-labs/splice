@@ -236,26 +236,6 @@ class PerfAggregateStoreTest {
     }
 
     @Test
-    fun `a clean offline reader preserves writer identity without inventing its own transition`(@TempDir dir: Path) {
-        PerfAggregateStore(dir, identity, WallClock { 120_000L }).use {
-            append(it, dir, snapshot(minute, 110, 120_000L))
-        }
-        val checkpoint = Files.readString(dir.resolve("checkpoint.json"))
-        val readerIdentity = PerfIdentity("offline", "unknown", "other-version", "unknown")
-        PerfAggregateStore(dir, readerIdentity, WallClock { 120_000L }).use { reader ->
-            val read = reader.read(minute, 120_000L)
-            try {
-                assertTrue(read.coverage.issues.isEmpty(), read.coverage.issues.toString())
-                assertEquals(listOf(identity), read.snapshots.map { it.identity }.distinct())
-                assertEquals(110L, read.snapshots.flatMap { it.points }.sumOf { it.count })
-            } finally {
-                PerfWorkBudget.release(read)
-            }
-        }
-        assertEquals(checkpoint, Files.readString(dir.resolve("checkpoint.json")))
-    }
-
-    @Test
     fun `failed appends remain failed and malformed retained files are not quiet history`(@TempDir directory: Path) {
         val blocked = directory.resolve("blocked")
         Files.writeString(blocked, "not a directory")

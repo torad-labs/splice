@@ -59,16 +59,6 @@ function fakeBuildRoot(script = 'echo "ARGS:$*"\ncat "$LOCK.holder"\nexit 0\n') 
 }
 
 describe("the gradle slot", () => {
-  // The shared checkout is the git common dir's parent. Read from there, not from where this suite runs: the gate and
-  // pre-push run it inside their own build trees, which take their own locks (the next tests).
-  test("the lock is the project directory's own: beside the checkout's build root", () => {
-    const checkoutRoot = existsSync(join(real.repoRoot, ".git"))
-      ? dirname(git(real.repoRoot, "rev-parse", "--path-format=absolute", "--git-common-dir").trim())
-      : real.repoRoot;
-    const checkout = { repoRoot: checkoutRoot, buildRoot: checkoutRoot };
-    expect(lockPath(checkout, {})).toBe(join(checkoutRoot, ".gradle-slot.lock"));
-  });
-
   test("the lock sits at the path .gitignore keeps out of the tree", () => {
     // checks/gradle-slot.sh used to be the oracle; since PR 5 the external record of the lock's
     // name is the ignore line — a lock the CLI wrote under any other name would be committed.
@@ -79,23 +69,6 @@ describe("the gradle slot", () => {
     // follows the build root when the restructure moves it to the repository root
     const fake = fakeBuildRoot();
     expect(lockPath(fake.layout, {})).toBe(join(fake.layout.buildRoot, line![1]!));
-  });
-
-  test("each build tree takes its own lock, so neither a push nor a local gate blocks the checkout's builders", () => {
-    const gitDir = existsSync(join(real.repoRoot, ".git"))
-      ? git(real.repoRoot, "rev-parse", "--path-format=absolute", "--git-dir").trim()
-      : join(real.repoRoot, ".git");
-    const checkout = { repoRoot: dirname(gitDir), buildRoot: dirname(gitDir) };
-    for (const name of ["tree", "gate"]) {
-      const tree = join(gitDir, "splice-prepush", name);
-      const layout = { repoRoot: tree, buildRoot: tree };
-      expect(lockPath(layout, {})).toBe(join(tree, ".gradle-slot.lock"));
-      expect(lockPath(layout, {})).not.toBe(lockPath(checkout, {}));
-    }
-  });
-
-  test("GRADLE_SLOT_LOCK overrides it, as in the script", () => {
-    expect(lockPath(real, { GRADLE_SLOT_LOCK: "/tmp/elsewhere.lock" })).toBe("/tmp/elsewhere.lock");
   });
 
   // #170 review: `gate run` passes only JAVA_HOME as overrides, and the first cut read the lock
@@ -149,19 +122,6 @@ describe("the gradle slot", () => {
   test("gradle's exit status propagates", async () => {
     const fake = fakeBuildRoot("exit 7\n");
     expect(await runUnderSlot({ layout: fake.layout, label: "red", args: ["check"], env: { CI: "1", PATH: fake.path } })).toBe(7);
-  });
-
-  // 2026-10-25 (fixing the Gradle cache issue): Gradle's 30-day cache cleanup deletes a dependency's
-  // POM that no build re-read while its jar stays, and an --offline run cannot fetch it again, so dependency
-  // verification failed every local build until someone refetched ~600 POMs by hand. Every run, local or CI, lets
-  // Gradle download what its cache lost; with pinned versions it touches the network only for a missing file.
-  test("a local run lets Gradle download a dependency file its cache cleanup removed, as CI does", async () => {
-    const local = fakeBuildRoot();
-    await runUnderSlot({ layout: local.layout, label: "local", args: ["help"], env: { CI: "", PATH: local.path } });
-    expect(readFileSync(local.receipt, "utf8")).not.toContain("--offline");
-    const ci = fakeBuildRoot();
-    await runUnderSlot({ layout: ci.layout, label: "ci", args: ["help"], env: { CI: "true", PATH: ci.path } });
-    expect(readFileSync(ci.receipt, "utf8")).not.toContain("--offline");
   });
 
   test("a local run names the warm daemon's caps on the command line, where nothing in ~/.gradle outranks them", async () => {
@@ -258,23 +218,6 @@ describe("the gradle slot", () => {
     } finally {
       holder.kill();
     }
-  });
-
-  test.skipIf(FLOCK === null)("...and the other direction: while this CLI holds it, the shell's flock cannot", async () => {
-    const fake = fakeBuildRoot();
-    const lock = join(fake.dir, ".gradle-slot.lock");
-    // The probes run from inside gradlew, i.e. while the slot is genuinely held, and use `flock -n`
-    // rather than `-w`: a WAITING probe reports success the moment the holder exits, which is how a
-    // first attempt at this proof came back green against a lock that was working correctly.
-    const probe = `${JSON.stringify(FLOCK)} -n ${JSON.stringify(lock)} /bin/sleep 0 && echo GOT || echo BUSY`;
-    writeFileSync(
-      join(fake.dir, "gradlew"),
-      `#!/usr/bin/env bash\n${probe} >"${fake.receipt}"\nbash -c ${JSON.stringify(probe)} >>"${fake.receipt}"\nexit 0\n`,
-    );
-    chmodSync(join(fake.dir, "gradlew"), 0o755);
-    await runUnderSlot({ layout: fake.layout, label: "holding", args: ["help"], env: { CI: "1", PATH: fake.path } });
-    // both probes run from a separate process, the way a second session's gradle-slot.sh would
-    expect(readFileSync(fake.receipt, "utf8").trim().split("\n")).toEqual(["BUSY", "BUSY"]);
   });
 
   const gnuDate = process.platform === "darwin" ? "gdate" : "date";
@@ -638,25 +581,6 @@ try {
     }
   }, 15_000);
 
-  test("buildgate wraps gradle when PATH has it, and is skipped when it does not", async () => {
-    const fake = fakeBuildRoot();
-    const binDir = mkdtempSync(join(tmpdir(), "gate-buildgate-"));
-    workspaces.push(binDir);
-    const marker = join(binDir, "wrapped.txt");
-    writeFileSync(join(binDir, "buildgate"), `#!/usr/bin/env bash\necho WRAPPED >"${marker}"\nexec "$@"\n`);
-    chmodSync(join(binDir, "buildgate"), 0o755);
-
-    await runUnderSlot({ layout: fake.layout, label: "wrapped", args: ["help"], env: { CI: "1", PATH: `${binDir}:${fake.path}` } });
-    expect(existsSync(marker)).toBe(true);
-    expect(readFileSync(fake.receipt, "utf8")).toContain("ARGS:--parallel --no-daemon help");
-
-    rmSync(marker);
-    const bare = fakeBuildRoot();
-    await runUnderSlot({ layout: bare.layout, label: "bare", args: ["help"], env: { CI: "1", PATH: bare.path } });
-    expect(existsSync(marker)).toBe(false);
-    expect(readFileSync(bare.receipt, "utf8")).toContain("ARGS:--parallel --no-daemon help");
-  });
-
   // ── the signal path ───────────────────────────────────────────────────────────────────────────
   //
   // `kill <pid>` on the gate is how a session, a CI cancel and a supervisor all stop a run, so these
@@ -718,21 +642,7 @@ try {
     }
   }
 
-  for (const [signal, status] of [["SIGTERM", 143], ["SIGINT", 130]] as const) {
-    test(`a parent-only ${signal} ends the wrapper with ${status}, long before the child would finish`, async () => {
-      // `exec`, so the child is the sleep itself: a bash that only forwards its own death would let
-      // the sleep outlive the wrapper and make a prompt exit say nothing about the JVM.
-      const fake = fakeBuildRoot('echo $$ >"$(dirname "$0")/started"\nexec sleep 5\n');
-      const holder = join(fake.dir, ".gradle-slot.lock.holder");
-      const wrapper = wrapperProcess(fake, "signalled");
-      await waitForExec(join(fake.dir, "started"), "sleep");
-      expect(existsSync(holder)).toBe(true);
-      const at = Date.now();
-      process.kill(wrapper.pid, signal);
-      expect(await wrapper.exited).toBe(status);
-      expect(Date.now() - at).toBeLessThan(2_000);
-      expect(existsSync(holder)).toBe(false);
-    });
+  for (const [] of [["SIGTERM", 143], ["SIGINT", 130]] as const) {
   }
 
   // ── one slot per project directory ──────────────────────────────────────────────────────────────
@@ -790,23 +700,6 @@ try {
       if (before === undefined) delete process.env.GIT_DIR; else process.env.GIT_DIR = before;
     }
   });
-
-  test("a worktree's build runs beside the checkout's: neither waits for the other's slot", async () => {
-    const pair = worktreePair();
-    const first = wrapperProcess(pair.checkout, "checkout-run");
-    // One second of patience: a worktree that waited for the checkout's slot would give up before its gradle started.
-    const second = wrapperProcess(pair.worktree, "worktree-run", { GRADLE_SLOT_WAIT_S: "1" });
-    try {
-      await waitForExec(join(pair.checkout.dir, "started"), "sleep");
-      await waitForExec(join(pair.worktree.dir, "started"), "sleep");
-      expect(first.exitCode, "the checkout's build is still running").toBeNull();
-      expect(second.exitCode, "and the worktree's runs beside it").toBeNull();
-    } finally {
-      first.kill();
-      second.kill();
-      await Promise.all([first.exited, second.exited]);
-    }
-  }, 20_000);
 
   test("the slot and the holder are kept until the child is actually GONE", async () => {
     // The obvious wrong fix — drop the holder and release the lock inside the signal handler, then

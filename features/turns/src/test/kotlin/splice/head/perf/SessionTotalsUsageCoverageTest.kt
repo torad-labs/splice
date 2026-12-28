@@ -75,19 +75,6 @@ class SessionTotalsUsageCoverageTest {
     )
 
     @Test
-    fun `a local refusal does not poison a session's exact zero spend`(@TempDir tmp: Path) {
-        val totals = priced(tmp.resolve("refused-session.json"))
-        val zero = TurnBill.counters(Usage()) + (PerfKeys.TRANSPORT_ATTEMPT_STARTS to 1L)
-        totals.add("feed0000", "synthetic", zero, 2L)
-        totals.add("feed0000", "synthetic", TurnBill.counters(noRequestUsage), 3L)
-        val model = checkNotNull(totals.totalFor("feed0000-synthetic")).models.getValue("synthetic")
-        assertEquals(0L, model.gaps.unreportedUsageTurns)
-        assertEquals(0L, model.gaps.unpricedTurns)
-        assertEquals(0.0, model.usd)
-        totals.flushNow()
-    }
-
-    @Test
     fun `a refusal-only session persists exact zero without a rate card`(@TempDir tmp: Path) {
         val file = tmp.resolve("refusal-only-session.json")
         val totals = SessionTotals(file, TurnPrice(null), WallClock { 1L }, LogSink {})

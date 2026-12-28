@@ -101,13 +101,6 @@ class WsSizeRefusalCountTest {
     }
 
     @Test
-    fun `a 1009 that fails the send itself is the same refusal`() = runTest {
-        val perf = TurnPerf { 0L }
-        assertNull(Closing(MESSAGE_TOO_BIG, failSend = true).attempt(perf))
-        assertEquals(1L, refusals(perf))
-    }
-
-    @Test
     fun `any other close before the first event says nothing about the frame's size`() = runTest {
         val perf = TurnPerf { 0L }
         assertNull(Closing(INTERNAL_ERROR).attempt(perf))

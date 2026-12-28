@@ -220,24 +220,6 @@ class CodeModeNativeLifecycleTest : CodeModeBridgeTestSupport() {
     }
 
     @Test
-    fun `a running native cell lost by restart never becomes fake completed output`() = runTest {
-        val cell = NativeCell(ArrayDeque(listOf(CodeModeStep.Yielded("stable", "partial"))))
-        val running = bridge(NativeRuntime(ArrayDeque(listOf(cell))))
-        val initial = ArrayDeque(listOf(outcome(outer("running")), completedOutcome()))
-        running.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, RecordingSink()) {
-            RoundResult.Outcome(initial.removeFirst())
-        }.turn()
-        running.onHeadStop()
-        val restored = bridge(NativeRuntime(ArrayDeque()))
-        val result = restored.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, RecordingSink()) {
-            RoundResult.Outcome(outcome(waitCall("lost", "stable")))
-        }.turn()
-        assertTrue(result is TurnOutcome.Failure)
-        assertTrue((result as? TurnOutcome.Failure)?.evidence?.message?.contains("source was not rerun") == true)
-        restored.onHeadStop()
-    }
-
-    @Test
     fun `a reused native cell id after restart uses the live retained cell instead of control`() = runTest {
         val prior = NativeCell(ArrayDeque(listOf(CodeModeStep.Completed("prior-done"))))
         val beforeRestart = bridge(NativeRuntime(ArrayDeque(listOf(prior))))

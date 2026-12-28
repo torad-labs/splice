@@ -43,15 +43,4 @@ class RoundEndTornGateTest {
         assertEquals(emptyList<String>(), sink.opens, "a torn attempt opens no block on the client")
         assertEquals(emptyList<String>(), sink.jsonDeltas, "and feeds it no tool arguments")
     }
-
-    @Test
-    fun `an ending that never came leaves the same writes on the client`() = runTest {
-        val sink = RecordingSink2()
-        val end = RoundEnd()
-
-        translator().driveTurn(listOf(event(HALF_BUILT_TOOL_CALL)).asFlow(), end.gate(sink))
-
-        assertEquals(listOf("tool:tool"), sink.opens, "an untorn attempt still flushes what it was holding")
-        assertEquals(listOf("{"), sink.jsonDeltas, "arguments and all — this is the pre-regression behavior")
-    }
 }

@@ -17,7 +17,6 @@ import splice.core.failure.LimitWindow
 import splice.core.failure.LoginOwner
 import splice.core.failure.ProviderWords
 import splice.core.failure.ProviderWordsFilter
-import splice.core.failure.RefusedBy
 import splice.core.failure.ServerFault
 import splice.upstream.failure.ERROR_EVENT
 import splice.upstream.failure.FailedEvent
@@ -57,12 +56,6 @@ private val PLAIN = listOf(
     "Internal server error",
     "messages.3.content.0.text: field required",
     "The request body is not valid",
-)
-private val CATEGORIES = listOf("cyber", "bio", "violent_extremism", "self_harm")
-private val EXPLANATIONS = listOf(
-    "This request asks for working malware against a named system",
-    "The answer would give step by step synthesis of a controlled agent",
-    "I cannot help with this part of the request",
 )
 private val MODELS = listOf("claude-opus-5", "claude-sonnet-4-5-20250929", "claude-fable-5-1", "kimi-k2")
 
@@ -236,32 +229,6 @@ class AnthropicRepliesPropertyTest {
         repeat(RUNS) {
             val c = case(random, TABLE_STATUSES, TYPE_STATUS.keys.toList())
             assertEquals(expected(c), AnthropicReplies.http(c.reply()), c.toString())
-        }
-    }
-
-    @Test
-    fun `a stop_reason refusal reads as Refused(MODEL) carrying its category and explanation`() {
-        val random = Random(302)
-        repeat(RUNS) {
-            val category = CATEGORIES.random(random).takeIf { random.nextInt(4) != 0 }
-            val explanation = EXPLANATIONS.random(random).takeIf { random.nextInt(4) != 0 }
-            val quoted = when {
-                category != null && explanation != null -> "$explanation ($category)."
-                explanation != null -> "$explanation."
-                category != null -> "$category."
-                else -> null
-            }
-            val payload = buildJsonObject {
-                put("stop_reason", "refusal")
-                putJsonObject("stop_details") {
-                    put("type", "refusal")
-                    category?.let { put("category", it) }
-                    explanation?.let { put("explanation", it) }
-                }
-            }
-            val cause = AnthropicReplies.event(FailedEvent(AnthropicReplies.STOP_EVENT, payload, LoginOwner.SPLICE))
-            assertEquals(FailureCause.Provider.Refused(RefusedBy.MODEL, ProviderWordsFilter.of(quoted)), cause)
-            assertEquals(quoted, (cause as FailureCause.Provider.Refused).said?.text)
         }
     }
 

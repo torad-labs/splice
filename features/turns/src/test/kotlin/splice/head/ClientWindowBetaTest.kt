@@ -110,29 +110,12 @@ class ClientWindowBetaTest {
     }
 
     @Test
-    fun `a request carrying the 1M-context beta is counted against the client's 1M window`() {
-        // 1e6 / 500k = 2.0: the client divides by 1e6 and the row really has 500k
-        assertEquals(UPSTREAM_INPUT_TOKENS * 2, reportedInput(ONE_MILLION_BETA))
-    }
-
-    @Test
-    fun `a request without it is counted against the launch env's window, raw on the pinned row`() {
-        assertEquals(UPSTREAM_INPUT_TOKENS, reportedInput(OTHER_BETAS))
-    }
-
-    @Test
     fun `a status-line post cannot discount a turn that names no window`() {
         windows.record("s1", 300_000L)
 
         assertEquals(UPSTREAM_INPUT_TOKENS * 2, reportedInput(ONE_MILLION_BETA, session = "s1"))
         assertEquals(UPSTREAM_INPUT_TOKENS, reportedInput(OTHER_BETAS, session = "s1"))
         assertEquals(6L, reportedInput(OTHER_BETAS, session = "s1", launchWindow = 300_000))
-    }
-
-    @Test
-    fun `a larger status-line window can still raise a turn's reported input`() {
-        windows.record("larger", 750_000L)
-        assertEquals(15L, reportedInput(OTHER_BETAS, session = "larger"))
     }
 
     // #706: a session first launched when the row declared 229,376 kept that window under its id. Resumed by a

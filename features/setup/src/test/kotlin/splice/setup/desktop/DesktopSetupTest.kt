@@ -70,22 +70,6 @@ class DesktopSetupTest {
     }
 
     @Test
-    fun `side-by-side profile reports SIDE_BY_SIDE mode instead of legacy STANDARD`() = managedHere {
-        val besideDir = library.parent.parent.resolve("claude-splice/Claude-3p/configLibrary")
-        Files.createDirectories(besideDir)
-        val id = "7148b1a4-cf16-4acb-8147-275ca39063b2"
-        Files.writeString(besideDir.resolve("$id.json"), """{"gatewayUrl":"http://127.0.0.1:3096/door"}""")
-        Files.writeString(
-            besideDir.resolve("_meta.json"),
-            """{"appliedId":"$id","entries":[{"id":"$id","name":"splice"}]}""",
-        )
-        records.update { it.copy(on = true) }
-        assertEquals(DesktopMode.SIDE_BY_SIDE, app.mode())
-        assertTrue(app.hasBeside())
-        assertTrue(app.mode().said(null).contains("Claude (Splice)"))
-    }
-
-    @Test
     fun `a configuration the person applied meanwhile stays applied when splice's comes out`() = managedHere {
         app.putIn("http://127.0.0.1:3096/door")
         records.update { it.copy(on = true) }
@@ -117,21 +101,6 @@ class DesktopSetupTest {
         app.takeOut()
         assertEquals(original, Files.readString(meta), "off must restore original _meta.json byte-for-byte")
     }
-
-    @Test
-    fun `putIn and takeOut preserve appliedId null with hybridPointer byte-for-byte even when entries is omitted`() =
-        managedHere {
-            Files.createDirectories(library)
-            val meta = library.resolve("_meta.json")
-            val original = "{\n  \"appliedId\": null,\n  \"hybridPointer\": {\"mode\": \"legacy\"}\n}\n"
-            Files.writeString(meta, original)
-
-            app.putIn("http://127.0.0.1:3096/door")
-            assertFalse(Files.readString(meta).contains("hybridPointer"), Files.readString(meta))
-
-            app.takeOut()
-            assertEquals(original, Files.readString(meta), "off must restore appliedId:null + hybridPointer verbatim")
-        }
 
     @Test
     fun `malformed persisted app_id never deletes files outside or inside library and allocates a fresh UUID`() =

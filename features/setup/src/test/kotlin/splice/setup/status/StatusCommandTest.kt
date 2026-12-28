@@ -48,27 +48,6 @@ class StatusCommandTest {
         )
     }
 
-    @Test
-    fun `api-key auth with no explicit env reads the derived KEY_API_KEY default`() {
-        val provider = ProviderConfig(
-            dialect = Dialect.OPENAI_CHAT,
-            baseUrl = "https://example.invalid",
-            auth = AuthConfig("api-key"),
-        )
-        assertTrue(
-            CliSignIn(TestHost.out, TestHost.err, TestHost.env).credentialConfigured("openrouter", provider) { name ->
-                "k".takeIf { name == "OPENROUTER_API_KEY" }
-            },
-        )
-        assertFalse(
-            CliSignIn(TestHost.out, TestHost.err, TestHost.env).credentialConfigured("openrouter", provider) { name ->
-                "k".takeIf {
-                    name == "UNRELATED"
-                }
-            },
-        )
-    }
-
     // A kimi-oauth login with default config read permanently not-signed-in until 2026-09-05, when the default became
     // splice's own ~/.config/splice/auth/kimi.json (AuthKind header), never the app's.
     @Test

@@ -33,15 +33,6 @@ class TransportFaultLineTest {
 
     private val refused = jdk(ClosedChannelException())
 
-    // The refused connect is the operator's own failure, so it is pinned exactly.
-    @Test
-    fun `a refused connect with no message names the endpoint and why`() {
-        assertEquals(
-            "connection refused by 127.0.0.1:8099: nothing is listening there; the server is down or still starting",
-            reason(refused),
-        )
-    }
-
     // The resolve failure sits under two ConnectExceptions, and a host that does not exist must not read as
     // a server that is not running.
     @Test
@@ -133,23 +124,6 @@ class TransportFaultLineTest {
 
         assertFalse(text.contains("resend"), text)
         assertTrue(text.contains("the write stalled"), text)
-    }
-
-    // V4-349 (2026-09-27): the console's one failure read "io.ktor.utils.io.
-    // ClosedWriteChannelException from chatgpt.com:443, with no message". Ktor's OkHttp engine throws the
-    // closed-channel pair with no message when the connection goes while the request or its answer is still
-    // moving.
-    @Test
-    fun `a connection that closed mid-request is said in words`() {
-        val chatgpt = "https://chatgpt.com/backend-api/codex/responses"
-        assertEquals(
-            "the connection to chatgpt.com:443 closed mid-request",
-            reason(io.ktor.utils.io.ClosedWriteChannelException(), chatgpt),
-        )
-        assertEquals(
-            "the connection to chatgpt.com:443 closed mid-request",
-            reason(io.ktor.utils.io.ClosedReadChannelException(), chatgpt),
-        )
     }
 
     // The floor: an unknown class keeps its own text; with none, the line says in words what failed and

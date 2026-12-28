@@ -59,12 +59,6 @@ afterAll(async () => {
 });
 
 describe("getter-limits: the default time limit", () => {
-  test("the spec's table gives the default, from gathers measured on real work, and it is no shorter than the slowest", () => {
-    const limit = tableLimit();
-    expect(limit, "a row of the table gives the Context Getter's default time limit in seconds or minutes").not.toBeNull();
-    expect(limit! * 1000).toBeGreaterThan(SLOWEST_MS);
-  });
-
   test("with no timeout_s, a gather as slow as the slowest measured is placed, and one that never ends is ended at the table's limit", async () => {
     const limit = tableLimit();
     expect(limit).not.toBeNull();

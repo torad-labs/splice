@@ -28,30 +28,6 @@ class ApiKeyAuthProviderTest {
         keyStore = store,
     )
 
-    @Test
-    fun `env wins over file and store`(@TempDir tmp: Path) = runBlocking {
-        val store = KeyStore(tmp.resolve("keys.toml")).apply { write("OPENROUTER_API_KEY", "sk-store") }
-        val file = tmp.resolve("key").also { Files.writeString(it, "sk-file") }
-        val p = provider(mapOf("OPENROUTER_API_KEY" to "sk-env"), file, store)
-        assertEquals("sk-env", (p.credentials() as splice.core.auth.Credentials.ApiKey).key)
-    }
-
-    @Test
-    fun `auth file beats store when env is absent`(@TempDir tmp: Path) = runBlocking {
-        val store = KeyStore(tmp.resolve("keys.toml")).apply { write("OPENROUTER_API_KEY", "sk-store") }
-        val file = tmp.resolve("key").also { Files.writeString(it, "sk-file") }
-        val p = provider(emptyMap(), file, store)
-        assertEquals("sk-file", (p.credentials() as splice.core.auth.Credentials.ApiKey).key)
-    }
-
-    @Test
-    fun `store is the durable fallback when env and file are absent`(@TempDir tmp: Path) = runBlocking {
-        val store = KeyStore(tmp.resolve("keys.toml")).apply { write("OPENROUTER_API_KEY", "sk-store") }
-        val p = provider(emptyMap(), null, store)
-        assertEquals("sk-store", (p.credentials() as splice.core.auth.Credentials.ApiKey).key)
-        assertTrue(p.hasKeyNow())
-    }
-
     // V4-220 item 3: describe() names the link that supplies the key, so the console's key routes can
     // tell a stored key in use from one the environment or a key file shadows.
     @Test

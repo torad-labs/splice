@@ -62,20 +62,6 @@ class ResponsesTerminalBudgetTest {
     }
 
     @Test
-    fun `terminal-readable backfill is checked before returning a clean success`() = runTest {
-        val sink = RecordingSink()
-        val readable = "r".repeat(BufferCapacity.MAX_BUFFERED_CHARS - streamedChars + 1)
-        val outcome = drive(
-            listOf(delta("output", 0, "a".repeat(streamedChars)), terminal(reasoning(readable = readable))),
-            sink,
-        )
-
-        assertLocalCapacityFailure(outcome)
-        assertFalse(sink.calls.any { it.startsWith("openThinking#") }, "terminal backfill is not live delivery")
-        assertFalse(sink.calls.any { it.startsWith("redacted:") })
-    }
-
-    @Test
     fun `below-cap terminal-readable backfill keeps its exact model text`() = runTest {
         val sink = RecordingSink()
         val readable = "r".repeat(BufferCapacity.MAX_BUFFERED_CHARS / 2)

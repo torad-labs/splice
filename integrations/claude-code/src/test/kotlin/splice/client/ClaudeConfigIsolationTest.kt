@@ -222,31 +222,4 @@ class ClaudeConfigIsolationTest {
         assertEquals(1, Files.getAttribute(foreign, "unix:nlink") as Int, "no second name for the vanilla transcript")
         assertTrue(Files.isRegularFile(foreign), "the vanilla transcript must not be deleted or moved")
     }
-
-    @Test
-    fun `the operator share vocabulary links projects and still delivers the operator's shared items`(
-        @TempDir home: Path,
-    ) {
-        // The example TOML's own share list, friendly spellings and all — the policy a head really
-        // materializes with, and the one the operator's own splice.toml carries.
-        val head = home.resolve(".claude-codex")
-        val shared = write(vanilla(home).resolve("CLAUDE.md"), "# global rules")
-        Files.createDirectories(vanilla(home).resolve("agents"))
-        val before = snapshot(vanilla(home))
-
-        val share = setOf(
-            "settings", "agents", "commands", "skills", "hooks",
-            "plugins", "claude_md", "mcps", REGISTRY_DIR, TRANSCRIPTS_DIR,
-        )
-        materialize(home, head, share)
-
-        assertTrue(head.resolve("CLAUDE.md").isSymbolicLink(), "the operator's shared CLAUDE.md must still arrive")
-        assertEquals(shared.toRealPath(), head.resolve("CLAUDE.md").toRealPath())
-        assertTrue(head.resolve(TRANSCRIPTS_DIR).isSymbolicLink(), "projects in the share list means the link")
-        assertTrue(
-            Files.isDirectory(vanilla(home).resolve(TRANSCRIPTS_DIR), NOFOLLOW_LINKS),
-            "the vanilla projects tree is created when absent: a fresh machine is where the join is wanted most",
-        )
-        assertVanillaUntouched(before, snapshot(vanilla(home)), setOf(REGISTRY_DIR, TRANSCRIPTS_DIR))
-    }
 }

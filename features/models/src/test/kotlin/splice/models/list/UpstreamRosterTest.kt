@@ -132,34 +132,6 @@ class UpstreamRosterTest {
     // ── parsing ─────────────────────────────────────────────────────────────────
 
     @Test
-    fun `the xai shape yields ids, windows and every alias`() {
-        val models = published(
-            """
-            {"data":[
-              {"id":"grok-4.7","context_length":500000},
-              {"id":"grok-4.5","aliases":["grok-4.5-latest","grok-build-latest"],"context_length":500000}
-            ]}
-            """.trimIndent(),
-        )
-        assertEquals(listOf("grok-4.7", "grok-4.5"), models.map { it.id })
-        assertEquals(500_000L, models[0].window.context)
-        assertEquals(listOf("grok-4.5", "grok-4.5-latest", "grok-build-latest"), models[1].spellings)
-    }
-
-    @Test
-    fun `a display name and a models envelope are both read`() {
-        val moonshot = published(
-            """{"data":[{"id":"kimi-for-coding","display_name":"K2.8 Preview","context_length":1048576}]}""",
-        )
-        assertEquals("K2.8 Preview", moonshot.single().label)
-        assertEquals(1_048_576L, moonshot.single().window.context)
-        // llama-server answers under `models`, and a row without a window is "not published", not zero.
-        val local = published("""{"models":[{"id":"/packs/boreal.gguf"}]}""")
-        assertEquals("/packs/boreal.gguf", local.single().id)
-        assertEquals(null, local.single().window.context)
-    }
-
-    @Test
     fun `a blank display name does not hide a provider's name`() {
         val model = published("""{"data":[{"id":"m","display_name":" ","name":"Readable Model"}]}""")
             .single()
@@ -186,12 +158,6 @@ class UpstreamRosterTest {
         val renamed = parser.parse("""{"data":[{"model":"a"},{"model":"b"}]}""", "https://example.test/v1/models")
         assertTrue(renamed is UpstreamRoster.Unreadable, "$renamed")
         assertTrue((renamed as UpstreamRoster.Unreadable).detail.contains("2 rows, none with an id"), renamed.detail)
-    }
-
-    @Test
-    fun `a bare array is a model list`() {
-        assertEquals(listOf("m1", "m2"), published("""[{"id":"m1"},{"slug":"m2"}]""").map { it.id })
-        assertTrue(parser.parse("""[]""", "https://example.test/v1/models") is UpstreamRoster.Published)
     }
 
     // ── the tier-suffix grammar, shared with the wire path ──────────────────────
@@ -312,14 +278,6 @@ class UpstreamRosterTest {
         assertTrue(why.getValue("meta/llama-guard")!!.contains("tools"))
         assertEquals(null, why.getValue("anthropic/claude-sonnet-5"))
         assertEquals(null, why.getValue("gpt-5.6-sol"))
-    }
-
-    @Test
-    fun `a row that publishes no capabilities is never presumed unusable`() {
-        // DeepSeek and Moonshot publish ids and nothing else; presuming against them would empty
-        // their pickers.
-        val models = published("""{"data":[{"id":"deepseek-v4-pro"},{"id":"kimi-for-coding","display_name":"K2.8"}]}""")
-        assertEquals(listOf(null, null), models.map { it.unusable })
     }
 
     @Test

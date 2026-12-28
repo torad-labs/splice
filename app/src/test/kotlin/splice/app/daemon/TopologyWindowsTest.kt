@@ -133,22 +133,6 @@ class TopologyWindowsTest {
     private fun logged(text: String) = assertTrue(lines.any { text in it }, lines.toString())
 
     @Test
-    fun `a window-only edit is live and leaves nothing stale`() {
-        val remote = catalogs.getValue("remote")
-        assertEquals(131_072, remote.clientLaunchWindow)
-        val edited = BOOT.replace(BIG, BIG.replace("131072", "245760"))
-        save(edited)
-
-        assertEquals(245_760, remote.clientLaunchWindow)
-        assertEquals(245_760, remote.contextWindowFor("big"))
-        assertEquals(65_536, remote.contextWindowFor("small"))
-        assertEquals(245_760, remote.live().models.first().contextWindow)
-        assertFalse(windows.stale())
-        assertEquals(TopologyLoader.sha256Hex(edited.toByteArray()), windows.digest())
-        logged("[remote] context windows re-read from splice.toml: big 131072 -> 245760")
-    }
-
-    @Test
     fun `an edit to anything else stays stale while its windows still apply`() {
         val remote = catalogs.getValue("remote")
         val bootDigest = windows.digest()

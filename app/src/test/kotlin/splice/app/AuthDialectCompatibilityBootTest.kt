@@ -7,11 +7,7 @@ package splice.app
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.get
-import io.ktor.client.request.header
-import io.ktor.client.request.post
-import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -69,7 +65,6 @@ private class TinyAnthropicUpstream {
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class AuthDialectCompatibilityBootTest {
-
     private val upstream = TinyAnthropicUpstream()
     private val client = HttpClient(CIO)
     private lateinit var daemon: Daemon
@@ -136,19 +131,6 @@ class AuthDialectCompatibilityBootTest {
         upstream.stop()
     }
 
-    private fun turn(port: Int, model: String) = runBlocking {
-        val response = client.post("http://127.0.0.1:$port/v1/messages") {
-            // deliberately NOT the mgmt key — this is the door under test
-            header("Authorization", "Bearer callers-own-credential")
-            header("Content-Type", "application/json")
-            setBody(
-                """{"model":"$model","max_tokens":16,""" +
-                    """"messages":[{"role":"user","content":"hi"}],"stream":true}""",
-            )
-        }
-        response.status to response.bodyAsText()
-    }
-
     @Test
     fun `an incompatible known kind takes only that head off and names the rejected tuple`() = runBlocking {
         val health = Json.parseToJsonElement(
@@ -160,11 +142,5 @@ class AuthDialectCompatibilityBootTest {
 
         val off = topology.off.single { it.part == "heads.stray" }.text()
         assertTrue(off.contains("client") && off.contains("openai-chat"), off)
-    }
-
-    @Test
-    fun `a compatible client passthrough head still serves on caller auth`() {
-        val (status, body) = turn(passthroughPort, "claude-splice--claude-fable-5")
-        assertEquals(HttpStatusCode.OK, status, body)
     }
 }

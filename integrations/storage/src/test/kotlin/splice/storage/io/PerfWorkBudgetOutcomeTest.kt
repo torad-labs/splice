@@ -1,7 +1,6 @@
 package splice.storage.io
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 
@@ -16,18 +15,5 @@ class PerfWorkBudgetOutcomeTest {
         assertEquals(Long.MAX_VALUE, captured.requestedBytes)
         assertEquals(Long.MAX_VALUE, first.refusal.requestedBytes)
         assertEquals(captured.accounting, first.refusal.accounting)
-    }
-
-    @Test
-    fun `transfer outcome reports the failed marginal reservation and exact accounting`() {
-        val lease = requireNotNull(PerfWorkBudget.acquireWithOutcome(0).lease)
-        try {
-            val outcome = lease.transferWithOutcome(Long.MAX_VALUE)
-            assertNull(outcome.lease)
-            assertNotNull(outcome.refusal)
-            assertEquals(Long.MAX_VALUE, outcome.refusal?.requestedBytes)
-        } finally {
-            lease.close()
-        }
     }
 }

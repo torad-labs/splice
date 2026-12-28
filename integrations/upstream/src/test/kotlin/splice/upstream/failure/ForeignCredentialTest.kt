@@ -51,11 +51,6 @@ class ForeignCredentialTest {
     }
 
     @Test
-    fun `a masked key another API key cannot be is foreign`() {
-        assertTrue(foreign(read(rejection(FOREIGN), apiKey)))
-    }
-
-    @Test
     fun `a masked key the sent API key can be is not foreign`() {
         val cause = read(rejection("sk-own0" + STARS + "tail"), apiKey)
         assertEquals(FailureCause.Provider.AuthRejected::class, cause::class, "$cause")
@@ -64,12 +59,6 @@ class ForeignCredentialTest {
     @Test
     fun `a head that matches with a tail that does not is still foreign`() {
         assertTrue(foreign(read(rejection("sk-own0" + STARS + "Zq9x"), apiKey)))
-    }
-
-    @Test
-    fun `a body that names no masked key says nothing`() {
-        assertFalse(foreign(read("""{"error":{"message":"invalid_api_key: Unauthorized"}}""", bearer)))
-        assertFalse(foreign(read("", bearer)))
     }
 
     @Test

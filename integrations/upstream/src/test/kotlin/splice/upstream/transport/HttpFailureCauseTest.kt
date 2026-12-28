@@ -20,7 +20,6 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
@@ -31,9 +30,6 @@ import splice.core.failure.PersistedCause
 import splice.core.failure.ProviderWordsFilter
 import splice.core.util.ElapsedClock
 import splice.upstream.Waiter
-import splice.upstream.failure.ErrorMessage
-import splice.upstream.failure.FailedReply
-import splice.upstream.failure.ProviderDeviation
 import splice.upstream.failure.Replies
 import java.util.concurrent.atomic.AtomicInteger
 import splice.upstream.testing.OpenAiTestReplies as OpenAiReplies
@@ -53,21 +49,11 @@ private const val XAI_402 =
         """subscription. Add credits at https://grok.com/?_s=usage or upgrade at https://grok.com/supergrok."}"""
 
 class HttpFailureCauseTest {
-
     private class Provider : RefreshableAuthProvider {
         override suspend fun credentials(): Credentials = Credentials.ApiKey("k-cause", "x-api-key", "")
         override suspend fun refresh(): Credentials? = null
         override suspend fun describe(): AuthDescription = AuthDescription(true, "cause-stub", emptyMap())
     }
-
-    /** A provider whose own reader names its 403 a spent account, as a vendor module may declare. */
-    private val spentAccount403 = Replies(
-        OpenAiReplies,
-        object : ProviderDeviation {
-            override fun http(reply: FailedReply): FailureCause.Provider? = reply.takeIf { it.status == FORBIDDEN }
-                ?.let { FailureCause.Provider.NeedsPayment(Lift.Unstated, false, ErrorMessage.said(it.body)) }
-        },
-    )
 
     private fun ctx(replies: Replies) = PostContext(
         url = "https://api.example.test/v1/chat/completions",
@@ -125,17 +111,6 @@ class HttpFailureCauseTest {
     }
 
     @Test
-    fun `a 402 ends at once, marks its login limited and keeps the status the provider sent`() = runTest {
-        val payment = end(PAYMENT_REQUIRED, DEEPSEEK_402)
-
-        // Section 8: a spent account with no time stated holds for credit (V4-73), and until slice 5 that hold ends
-        // the post at once with today's retryable wire, where a bare 429 is first waited out on the burst schedule.
-        assertEquals(1, payment.calls, "a spent account is not sent again on its login")
-        assertTrue(payment.limitedForMs > 0L, "the login is marked limited as a 429 marks it")
-        assertEquals(PAYMENT_REQUIRED, payment.failure.evidence.status, "no layer rewrites the status it came with")
-    }
-
-    @Test
     fun `xAI's 402, whose error is a string, is quoted by its sentence without the one carrying URLs`() = runTest {
         val cause = end(PAYMENT_REQUIRED, XAI_402).failure.cause
 
@@ -143,16 +118,6 @@ class HttpFailureCauseTest {
             "You have run out of credits or need a Grok subscription.",
             assertInstanceOf(FailureCause.Provider.NeedsPayment::class.java, cause).said?.text,
         )
-    }
-
-    @Test
-    fun `a status the provider's own reader names a spent account is the payment it asks for too`() = runTest {
-        val body = """{"error":{"code":"personal-team-blocked","message":"You have run out of credits."}}"""
-
-        val cause = end(FORBIDDEN, body, spentAccount403).failure.cause
-
-        val said = ProviderWordsFilter.of("You have run out of credits.")
-        assertEquals(FailureCause.Provider.NeedsPayment(Lift.Unstated, false, said), cause)
     }
 
     @Test

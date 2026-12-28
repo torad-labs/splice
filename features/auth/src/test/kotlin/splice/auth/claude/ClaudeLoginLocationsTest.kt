@@ -32,15 +32,6 @@ class ClaudeLoginLocationsTest {
     }
 
     @Test
-    fun `the Claude head has one login place, Claude Code's own home`() {
-        val places = locations()
-        assertEquals(listOf(ClaudeLoginPlaceId.NATIVE), places.map { it.id })
-        assertEquals(home.resolve(".claude/.credentials.json"), places.single().credentials)
-        assertEquals(home.resolve(".claude.json"), places.single().target.accountFile)
-        assertEquals("claude", places.single().target.head.key)
-    }
-
-    @Test
     fun `a declared config directory on the head makes no second login place`() {
         for (declared in listOf("~/custom", "/absolute/custom", "relative", "~")) {
             val places = locations(declared)

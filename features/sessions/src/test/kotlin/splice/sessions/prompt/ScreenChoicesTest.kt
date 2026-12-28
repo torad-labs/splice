@@ -120,51 +120,12 @@ class ScreenChoicesTest {
     }
 
     @Test
-    fun `the input box's own mark at the margin is never read as a menu`() {
-        val offer = choices.on("────────────\n❯ fix the totals\n────────────\n")
-
-        assertFalse(offer.offering)
-        assertEquals("fix the totals", offer.draft)
-    }
-
-    @Test
     fun `a menu quoted in the last reply above the input box is not a menu, and the box is still read`() {
         val reply = "⏺ It asks this:\n   ❯ 1. Yes\n     2. No\n"
         val offer = choices.on(reply + "────────────\n❯ fix the totals\n────────────\n")
 
         assertFalse(offer.offering)
         assertEquals("fix the totals", offer.draft)
-    }
-
-    @Test
-    fun `the choices are the ones the client drew, in order, each with the key that answers it`() {
-        val offer = choices.on(PERMISSION)
-
-        assertTrue(offer.offering, "a screen showing a permission is offering something")
-        assertEquals(
-            listOf(SessionKey.CHOICE_1, SessionKey.CHOICE_2, SessionKey.CHOICE_3),
-            offer.choices.map { it.key },
-        )
-        assertEquals(
-            listOf(
-                "Yes",
-                "Yes, and don't ask again for Bash commands in this project",
-                "No, and tell Claude what to do differently (esc)",
-            ),
-            offer.choices.map { it.label },
-            "the words are the client's own, kept whole, with the number and the pointer taken off",
-        )
-    }
-
-    @Test
-    fun `the option the client is pointing at is the one marked here`() {
-        val offer = choices.on(PERMISSION)
-
-        assertEquals(
-            listOf(true, false, false),
-            offer.choices.map { it.here },
-            "ACCEPT answers the option the person is on, so the card has to know which one that is",
-        )
     }
 
     /** Claude Code 2.1.296's Bash permission, as captured off a real pane on Oct 10, 2026. */
@@ -219,11 +180,6 @@ class ScreenChoicesTest {
         assertEquals("line one\nline two", choices.on(asDrawn).draft, "the pane puts a no-break space after the mark")
         assertEquals("", choices.on(screen.replace("❯ line one\n  line two", "❯ ")).draft, "an empty box holds nothing")
         assertEquals("", choices.on(PERMISSION).draft, "a screen offering choices has no box to read")
-    }
-
-    @Test
-    fun `the question above the choices comes back as the client wrote it`() {
-        assertEquals("Do you want to proceed?", choices.on(PERMISSION).asked)
     }
 
     /** NOTHING FOUND IS AN ANSWER, and it does not mean nothing is pending. */

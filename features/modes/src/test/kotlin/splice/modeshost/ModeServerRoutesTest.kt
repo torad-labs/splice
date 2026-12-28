@@ -112,13 +112,6 @@ class ModeServerRoutesTest {
     }
 
     @Test
-    fun `a mode that throws is answered for, naming the exception and nothing it held`() {
-        val answer = ModeServerRoutes(held()).answer("harbor", request("sink"))
-        val failed = assertInstanceOf(ModAnswer.Failed::class.java, answer)
-        assertEquals("mode harbor failed: IllegalStateException", failed.said)
-    }
-
-    @Test
     fun `a mode built against another API, or left unwritten, is answered for and serves the next request`() {
         val routes = ModeServerRoutes(held())
         for ((path, error) in mapOf("unlinked" to "NoSuchMethodError", "unwritten" to "NotImplementedError")) {

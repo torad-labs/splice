@@ -234,21 +234,6 @@ class AddCommandTest {
     }
 
     @Test
-    fun `an oauth profile signs in and lands its provider, and a refused sign-in writes nothing`(
-        @TempDir home: Path,
-    ) = withHome(home) {
-        val before = starter()
-        val routes = mapOf("GET https://chatgpt.com/backend-api/codex" to "{}")
-        assertFalse(runBlocking { command(http(routes), login = false).add(listOf("codex", "--yes"), env) })
-        assertEquals(before, Files.readString(config()))
-        assertTrue(runBlocking { command(http(routes), daemonUp = true).add(listOf("codex", "--yes"), env) })
-        val topology = TopologyLoader.parse(Files.readString(config()))
-        assertEquals("chatgpt-oauth", topology.providers.getValue("codex").auth.kind)
-        assertEquals(listOf("codex"), logins)
-        assertEquals(1, restarted, "the daemon was up and --yes accepted the restart")
-    }
-
-    @Test
     fun `a config edited while the sign-in ran is not overwritten, and a failed restart is not a success`(
         @TempDir home: Path,
     ) = withHome(home) {

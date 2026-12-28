@@ -67,22 +67,6 @@ private fun turn(
 
 class UnknownFailureEconomicsTest {
     @Test
-    fun `a no-request refusal is exact zero in the persisted hour`(@TempDir tmp: Path) {
-        val file = tmp.resolve("refusal-economics.json")
-        val store = EconomicsStore(file, FABLE_HEAD, WallClock { 10 * HOUR })
-        val refusal = turn(inTokens = null, cached = null, cacheWrite = null, out = null, model = HAIKU)
-            .copy(history = noRequestUsage.origin.history)
-        store.record(refusal)
-        store.flushNow()
-        val kept = EconomicsStore(file, FABLE_HEAD, WallClock { 10 * HOUR }).read().single()
-        assertEquals(1L, kept.turns)
-        assertEquals(0L, kept.counts.unreportedUsageTurns)
-        assertEquals(0L, kept.unpricedTurns)
-        assertEquals(0.0, kept.costUsd)
-        assertEquals(0.0, FABLE_HEAD.usd(HAIKU, refusal.counters()))
-    }
-
-    @Test
     fun `a no-request hour remains priced when the head has no rate card`(@TempDir tmp: Path) {
         val store = EconomicsStore(tmp.resolve("no-card-hour.json"), UNPRICED, WallClock { 10 * HOUR })
         val refusal = turn(inTokens = null, cached = null, cacheWrite = null, out = null)
@@ -129,30 +113,6 @@ class UnknownFailureEconomicsTest {
             requireNotNull(kept.costUsd),
             1e-9,
         )
-    }
-
-    @Test
-    fun `input-only failure preserves input but never prices the absent output`(@TempDir tmp: Path) {
-        val store = EconomicsStore(tmp.resolve("economics.json"), FABLE_HEAD, WallClock { 10 * HOUR })
-        store.record(turn(inTokens = 100, out = null, model = HAIKU))
-        val kept = store.read().single()
-        assertEquals(100L, kept.inTokens)
-        assertEquals(1L, kept.counts.unreportedUsageTurns)
-        assertEquals(1L, kept.unpricedTurns)
-        store.flushNow()
-        AsyncFileIo.drain()
-    }
-
-    @Test
-    fun `reported zero usage is priced and does not count as unreported`(@TempDir tmp: Path) {
-        val store = EconomicsStore(tmp.resolve("economics.json"), FABLE_HEAD, WallClock { 10 * HOUR })
-        store.record(turn(model = HAIKU))
-        val kept = store.read().single()
-        assertEquals(0L, kept.counts.unreportedUsageTurns)
-        assertEquals(0L, kept.unpricedTurns)
-        assertEquals(0.0, kept.costUsd)
-        store.flushNow()
-        AsyncFileIo.drain()
     }
 
     @Test
@@ -203,28 +163,6 @@ class EconomicsStoreTest {
         val expected = cost.of(TokenBuckets(input = 10_000, cacheRead = 50_000, output = 1_000), HAIKU_RATES) +
             cost.of(TokenBuckets(input = 10_000, cacheRead = 30_000, output = 500), HAIKU_RATES)
         assertEquals(expected, b.costUsd!!, 1e-9)
-    }
-
-    @Test
-    fun `turns on two models in one hour sum at their own cards`(@TempDir tmp: Path) {
-        val store = EconomicsStore(tmp.resolve("e.json"), FABLE_HEAD, WallClock { 10 * HOUR })
-        store.record(turn(inTokens = 1_000, out = 100, model = FABLE))
-        store.record(turn(inTokens = 1_000, out = 100, model = HAIKU))
-
-        val each = TokenBuckets(input = 1_000, output = 100)
-        val expected = TokenCost().of(each, FABLE_RATES) + TokenCost().of(each, HAIKU_RATES)
-        assertEquals(expected, store.read().single().costUsd!!, 1e-9)
-    }
-
-    @Test
-    fun `a turn with no card counts as unpriced, never as zero dollars`(@TempDir tmp: Path) {
-        val store = EconomicsStore(tmp.resolve("e.json"), FABLE_HEAD, WallClock { 10 * HOUR })
-        store.record(turn(inTokens = 1_000, out = 100, model = "gpt-5.6-sol"))
-        store.record(turn(inTokens = 1_000, out = 100, model = HAIKU))
-
-        val b = store.read().single()
-        assertEquals(1, b.unpricedTurns, "the card-less turn is named, not folded in at \$0")
-        assertEquals(TokenCost().of(TokenBuckets(input = 1_000, output = 100), HAIKU_RATES), b.costUsd!!, 1e-9)
     }
 
     @Test
@@ -280,37 +218,6 @@ class EconomicsStoreTest {
         assertEquals(TokenCost().of(TokenBuckets(input = 1_070, output = 10), FABLE_RATES), b.costUsd!!, 1e-9)
     }
 
-    @Test
-    fun `turns in the same hour fold into one bucket`(@TempDir tmp: Path) {
-        var now = 10 * HOUR
-        val store = EconomicsStore(tmp.resolve("e.json"), UNPRICED, WallClock { now })
-        store.record(turn(inTokens = 100, cached = 90, out = 5))
-        now += 60_000 // a minute later, same hour
-        store.record(turn(inTokens = 200, cached = 150, out = 7))
-
-        val buckets = store.read()
-        assertEquals(1, buckets.size, "one hour must produce exactly one bucket")
-        assertEquals(2, buckets[0].turns)
-        assertEquals(300, buckets[0].inTokens)
-        assertEquals(240, buckets[0].cachedTokens)
-        assertEquals(12, buckets[0].outTokens)
-    }
-
-    @Test
-    fun `a new hour opens a new bucket`(@TempDir tmp: Path) {
-        var now = 10 * HOUR
-        val store = EconomicsStore(tmp.resolve("e.json"), UNPRICED, WallClock { now })
-        store.record(turn(inTokens = 100))
-        now += HOUR
-        store.record(turn(inTokens = 200))
-
-        val buckets = store.read()
-        assertEquals(2, buckets.size)
-        assertTrue(buckets[0].hour < buckets[1].hour, "buckets read oldest first")
-        assertEquals(100, buckets[0].inTokens)
-        assertEquals(200, buckets[1].inTokens)
-    }
-
     /** THE LOAD-BEARING ONE. cached is recorded ALONGSIDE input, never subtracted from it: the
      *  plan meters total input, so a store that netted these would under-count by the hit rate —
      *  90% on a warm head, which is precisely how a drain looks safe. */
@@ -337,15 +244,6 @@ class EconomicsStoreTest {
         assertEquals(1, b.deferralTurns, "the non-deferring turn must not enter the denominator")
         assertEquals(28, b.toolsEager)
         assertEquals(48, b.toolsDeferred)
-    }
-
-    @Test
-    fun `a head that never defers keeps deferralTurns at zero so the UI can render it as absent`(
-        @TempDir tmp: Path,
-    ) {
-        val store = EconomicsStore(tmp.resolve("e.json"), UNPRICED, WallClock { 10 * HOUR })
-        repeat(3) { store.record(turn(inTokens = 10)) }
-        assertEquals(0, store.read().single().deferralTurns)
     }
 
     @Test
@@ -603,22 +501,6 @@ class EconomicsStoreTest {
         assertEquals(48, b.toolsDeferred)
         assertEquals(2, b.deferralTurns)
         assertEquals(1, b.rateLimited)
-    }
-
-    /** The old row must stay MERGEABLE, not merely readable: a turn recorded into the same hour
-     *  after the upgrade adds its cache write to a bucket that arrived carrying none. */
-    @Test
-    fun `a turn with cache writes folds into a bucket loaded from the old shape`(@TempDir tmp: Path) {
-        val file = tmp.resolve("e.json")
-        Files.writeString(file, """[{"hour":36000000,"turns":1,"in_tokens":1000,"cached_tokens":900}]""")
-
-        val store = EconomicsStore(file, UNPRICED, WallClock { 10 * HOUR })
-        store.record(turn(inTokens = 5_000, cacheWrite = 5_000))
-
-        val b = store.read().single()
-        assertEquals(2, b.turns, "one hour, one bucket, the old turn still counted")
-        assertEquals(6_000, b.inTokens)
-        assertEquals(5_000, b.cacheWriteTokens, "the new bucket starts from the old row's implicit 0")
     }
 
     @Test

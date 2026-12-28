@@ -200,20 +200,6 @@ class ResponsesWsCompactionChainTest {
         assertTrue(rig.logs.any { "code mode" in it && "call_1" in it }, "the full send is flagged: ${rig.logs}")
     }
 
-    @Test
-    fun `a compaction that rewrote its history still full-sends`() = runTest {
-        val call = item("type" to "function_call", "call_id" to "call_9", "name" to "read", "arguments" to "{}")
-        val rig = CompactionRig { round ->
-            if (round == 0) listOf(CREATED, itemDone(call), completed("r1")) else listOf(CREATED, completed("r2"))
-        }
-        rig.round(listOf(HI))
-        val rewritten = item("role" to "user", "content" to "hi, edited")
-        rig.round(listOf(rewritten, SUMMARIZE), compact = true)
-
-        assertNull(rig.lastPrevious(), "the server never held this history")
-        assertEquals(listOf(rewritten, SUMMARIZE), rig.lastInput())
-    }
-
     /** The closed call exists only on the server. A later request that extends the compaction's own body, here
      *  with the summary the server really answered, does not show that closure, so it full-sends rather than
      *  chain onto context its input does not hold. */

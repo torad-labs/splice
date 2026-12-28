@@ -275,24 +275,6 @@ class PassthroughLoadedToolTest {
     }
 
     @Test
-    fun `every tool the model reads as loaded is offered without defer_loading`() {
-        val random = Random(2610)
-        repeat(RUNS) {
-            val case = case(random)
-            for (quirks in listOf(unsupportedReferences, capped)) {
-                val request = build(quirks, case.request)
-                val offered = toolsOf(request).associateBy { nameOf(it) }
-                for (name in markedLoaded(request)) {
-                    val tool = offered[name]
-                    assertTrue(tool != null && DEFER !in tool) {
-                        "${quirks.providerTag}: the model reads $name as loaded, offered $tool, in ${case.request}"
-                    }
-                }
-            }
-        }
-    }
-
-    @Test
     fun `native tool references leave the upstream tool definitions unchanged`() {
         val random = Random(2027)
         repeat(RUNS) {

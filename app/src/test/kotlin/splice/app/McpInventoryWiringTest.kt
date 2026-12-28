@@ -39,14 +39,6 @@ class McpInventoryWiringTest {
     )
 
     @Test
-    fun `production wiring migrates the canonical home's own server, real filesystem roots`(@TempDir home: Path) {
-        home.resolve(".claude.json").writeText("""{"mcpServers":{"exa":{"command":"npx"}}}""")
-        val report = McpInventoryWiring(home, sharing(), McpGlobalRead(home), emptyList()).inventory.census()
-        val d = report.dispositioned.single { it.registration.name == "exa" }
-        assertEquals(McpDisposition.MIGRATED, d.disposition)
-    }
-
-    @Test
     fun `production wiring also sees a plugin-declared server, excluded with a written reason`(@TempDir home: Path) {
         home.resolve(".claude.json").writeText("""{"mcpServers":{}}""")
         val plugin = home.resolve(".claude").resolve("plugins").resolve("cache").resolve("mp")

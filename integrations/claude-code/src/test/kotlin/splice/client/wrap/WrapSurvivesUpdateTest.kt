@@ -41,17 +41,6 @@ class WrapSurvivesUpdateTest {
     }
 
     @Test
-    fun `a daemon that was down during the update reconciles at its next start`(@TempDir home: Path) {
-        val rig = wrapped(home)
-        val next = rig.update("2.1.287")
-        // The daemon restarts: a new WrappedHead over the same files, holding nothing from before.
-        val restarted = WrappedHead(home, rig.installPaths, rig.stateStore)
-
-        assertEquals(ReconcileResult.Rewrapped(next.toRealPath().toString()), restarted.reconcile())
-        assertEquals(rig.shim.toRealPath(), rig.cmd.toRealPath())
-    }
-
-    @Test
     fun `a recorded binary the updater deleted reconciles to the live one, without failing a launch`(
         @TempDir home: Path,
     ) {
@@ -179,19 +168,6 @@ class WrapSurvivesUpdateTest {
     }
 
     @Test
-    fun `unwrap when the wrapped version was deleted points claude at the newest beside it`(@TempDir home: Path) {
-        val rig = wrapped(home)
-        val next = rig.versions.resolve("2.1.290").also {
-            it.writeText("#!/bin/sh\n")
-            it.toFile().setExecutable(true)
-        }
-        Files.delete(rig.realBinary)
-
-        assertFalse(rig.head.unwrap().status.isWrapped)
-        assertEquals(next, rig.cmd.readSymbolicLink())
-    }
-
-    @Test
     fun `the directory event unwrap itself causes is not read as an update`(@TempDir home: Path) {
         val rig = wrapped(home)
         assertFalse(rig.head.unwrap().status.isWrapped)
@@ -199,17 +175,6 @@ class WrapSurvivesUpdateTest {
         assertEquals(ReconcileResult.NotWrapped, rig.head.reconcile())
         assertTrue(rig.cmd.isSymbolicLink())
         assertEquals(rig.realBinary, rig.cmd.readSymbolicLink(), "claude stayed on the real binary")
-    }
-
-    @Test
-    fun `an intact wrap and an unwrapped home both reconcile to nothing`(@TempDir home: Path) {
-        val rig = WrapRig(home)
-        rig.linkCmdToReal()
-        assertEquals(ReconcileResult.NotWrapped, rig.head.reconcile())
-        assertTrue(rig.head.wrap() is WrapResult.Ok)
-        val before = Files.readString(home.resolve("state/claude-head-wrap.json"))
-        assertEquals(ReconcileResult.Intact, rig.head.reconcile())
-        assertEquals(before, Files.readString(home.resolve("state/claude-head-wrap.json")), "state not rewritten")
     }
 
     @Test

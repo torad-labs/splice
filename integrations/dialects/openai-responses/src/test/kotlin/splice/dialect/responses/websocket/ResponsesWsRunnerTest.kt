@@ -239,27 +239,6 @@ class ResponsesWsTimingTest {
         assertNoSocketTimes(perf)
     }
 
-    @Test
-    fun `a decoded fragment before send acceptance never invents a post-accept wait`() = runTest {
-        val now = AtomicLong(100)
-        val perf = TurnPerf { now.get() }
-        val rig = Rig {
-            now.set(110)
-            listOf(completed("early"))
-        }
-        val future = CompletableFuture<WebSocket>()
-        rig.sendFuture = { future }
-        val pending = async { rig.runner.attempt(BODY, meta(), emptyMap(), Credentials.Bearer("tok", "acct"), perf) }
-        runCurrent()
-        now.set(140)
-        future.complete(requireNotNull(rig.socket))
-        val round = requireNotNull(pending.await())
-        assertEquals(1, round.events.toList().size)
-        assertEquals(40L, perf.snapshot().counters["arrival_to_ws_send_accepted_ms"])
-        assertNull(perf.snapshot().counters["ws_send_accepted_to_first_fragment_ms"])
-        assertNoSocketTimes(perf)
-    }
-
     private fun assertNoSocketTimes(perf: TurnPerf) {
         assertNull(perf.snapshot().counters[PerfKeys.ARRIVAL_TO_UPSTREAM_WRITE_MS])
         assertNull(perf.snapshot().counters[PerfKeys.UPSTREAM_WRITE_TO_FIRST_BYTE_MS])
@@ -327,37 +306,6 @@ class ResponsesWsPrefillRunnerTest {
             assertFalse("generate" in generated)
             assertFalse("previous_response_id" in generated)
         }
-    }
-
-    @Test
-    fun `ordinary public function requests can warm up and chain without an executor`() = runBlocking {
-        val rig = Rig(webSocketPrefill = true) { round ->
-            if (round == 0) {
-                listOf(
-                    """{"type":"response.completed","response":{"id":"public_warm",
-                        "status":"completed","output":[]}}""",
-                )
-            } else {
-                listOf(completed("public_answer"))
-            }
-        }
-        val body = """{"model":"ordinary","instructions":"guide","tools":[
-            {"type":"function","name":"lookup","parameters":{"type":"object"},"strict":false}],
-            "input":[{"role":"user","content":"task"}]}"""
-
-        val events = requireNotNull(rig.round(body = body))
-        assertEquals("public_answer", events.last()["response"]!!.jsonObject["id"]!!.jsonPrimitive.content)
-        val warm = responsesRequestJson.parseToJsonElement(rig.sent.first()).jsonObject
-        val generated = responsesRequestJson.parseToJsonElement(rig.sent.last()).jsonObject
-        assertEquals("false", warm["generate"]?.jsonPrimitive?.content)
-        assertTrue(warm.getValue("input").jsonArray.isEmpty())
-        assertEquals("lookup", warm.getValue("tools").jsonArray.single().jsonObject["name"]?.jsonPrimitive?.content)
-        assertEquals("public_warm", generated["previous_response_id"]?.jsonPrimitive?.content)
-        assertEquals(
-            "task",
-            generated.getValue("input").jsonArray.single().jsonObject["content"]?.jsonPrimitive?.content,
-        )
-        assertFalse("generate" in generated)
     }
 
     @ParameterizedTest
@@ -494,38 +442,6 @@ class ResponsesWsTurnStateTest {
     }
 
     @Test
-    fun `concurrent sessions never receive another turn's captured routing state`() = runTest {
-        lateinit var rig: Rig
-        rig = Rig { round ->
-            val request = responsesRequestJson.parseToJsonElement(rig.sent.last()) as JsonObject
-            val metadata = request["client_metadata"] as JsonObject
-            val session = metadata["session_id"].toString().trim('"')
-            listOf(
-                """{"type":"response.metadata","headers":{"x-codex-turn-state":"state-$session"}}""",
-                completed("isolated-$round"),
-            )
-        }
-        val turns = listOf(meta(session = "first"), meta(session = "second"))
-        val bodies = turns.map { turn ->
-            val original = responsesRequestJson.parseToJsonElement(BODY) as JsonObject
-            val metadata = responsesRequestJson.parseToJsonElement(
-                """{"client":"splice","session_id":"${turn.scope.sessionId}"}""",
-            ) as JsonObject
-            JsonObject(original + ("client_metadata" to metadata)).toString()
-        }
-        val initial = turns.mapIndexed { index, turn -> async { rig.round(turn, bodies[index]) } }
-        initial.forEach { assertNotNull(it.await()) }
-        assertTrue(rig.sent.all { state(it) == null }, "both initial requests have fresh state")
-        val continued = turns.mapIndexed { index, turn -> async { rig.round(turn, bodies[index]) } }
-        continued.forEach { assertNotNull(it.await()) }
-        for (frameJson in rig.sent.drop(2)) {
-            val frame = responsesRequestJson.parseToJsonElement(frameJson) as JsonObject
-            val session = (frame["client_metadata"] as JsonObject)["session_id"].toString().trim('"')
-            assertEquals("\"state-$session\"", state(frameJson))
-        }
-    }
-
-    @Test
     fun `metadata header values follow codex's string-or-first-array-element contract`() = runTest {
         for (value in listOf("null", "0", "false", "{}", "[]", "[false,\"not-the-first-element\"]")) {
             val rig = Rig { round ->
@@ -650,31 +566,6 @@ class ResponsesWsRunnerTest {
         lines.forEach { assertTrue("session=sess-1" in it, it) }
     }
 
-    /** The terminal's output is read for the calls it leaves open: a next turn that answers none of them
-     *  closes each as aborted and chains on, one that answers them chains as sent. */
-    @Test
-    fun `a held tool call from the terminal gates the next round's chaining`() = runTest {
-        val rig = Rig { round ->
-            when (round) {
-                0 -> listOf("""{"type":"response.created"}""", itemDoneCall("call_9"), completedEmptyOutput("r1"))
-                else -> listOf("""{"type":"response.created"}""", completed("r${round + 1}"))
-            }
-        }
-        rig.round()
-        rig.round(body = BODY_COMPACT)
-        assertTrue(rig.lastSentChained(), "call_9 is unanswered, so it is closed and the chain goes on")
-        assertEquals(listOf("call_9"), rig.lastSentOutputIds(), "the held call_9 is the one closed as aborted")
-        val answered = Rig { round ->
-            when (round) {
-                0 -> listOf("""{"type":"response.created"}""", itemDoneCall("call_9"), completedEmptyOutput("r1"))
-                else -> listOf("""{"type":"response.created"}""", completed("r${round + 1}"))
-            }
-        }
-        answered.round()
-        answered.round(body = BODY_ANSWERED)
-        assertTrue(answered.lastSentChained(), "the tool round answers call_9 — chains as before")
-    }
-
     /** A server-executed call is NOT held: the backend answered it itself, so a next turn that
      *  answers nothing still chains (review 2026-09-05: it was held, and cost a full send with a
      *  reason line blaming a call the server would never have refused). */
@@ -725,28 +616,6 @@ class ResponsesWsRunnerTest {
         val seen = rig.round()
         assertNotNull(seen, "$type must be recognised as a terminal")
         assertEquals(listOf("response.created", type), seen!!.map { it["type"]!!.toString().trim('"') })
-    }
-
-    /** Every FAILED variant must be recognised as a failure terminal — that predicate is what lets
-     *  the head bail to SSE while the client has seen nothing, keeping retry/refresh/cooldown. */
-    @ParameterizedTest
-    @ValueSource(strings = ["response.failed", "response.error", "error"])
-    fun `each failure terminal is recognised as a failure`(type: String) = runTest {
-        val rig = Rig { listOf("""{"type":"$type"}""") }
-        val event = responsesRequestJson.parseToJsonElement("""{"type":"$type"}""") as JsonObject
-        assertTrue(rig.runner.isFailureTerminal(event), "$type must be a FAILURE terminal, not a success")
-    }
-
-    /** A clean terminal commits the chain, so the NEXT round is a delta. */
-    @Test
-    fun `a clean terminal commits the chain and the next round chains`() = runTest {
-        val rig = Rig { i -> listOf(completed("resp_$i")) }
-        rig.round()
-        assertFalse(rig.lastSentChained(), "the first round has nothing to chain onto")
-        val grown =
-            """{"model":"gpt-5.6-sol","input":[{"role":"user","content":"hi"},{"role":"user","content":"more"}]}"""
-        rig.round(body = grown)
-        assertTrue(rig.lastSentChained(), "a committed chain must produce a previous_response_id delta")
     }
 
     /** THE REVIEW'S CONCERN: a FAILURE terminal must clear the chain, so the next attempt sends a

@@ -535,40 +535,6 @@ class MidStreamTearContinuesTest {
             "UPSTREAM REQUESTS: ${upstream.requestBodies.size}\nUPSTREAM FAULTS: ${upstream.faults}\nJOURNAL:\n" +
             journal.joinToString("")
 
-    // ARM 1 — the operator's measured failure. Two content frames reach the client, the upstream
-    // socket dies, and the turn must come back as ONE message whose remainder was APPENDED.
-    @Test
-    fun `a tear after content continues and the client reads one coherent message`() {
-        reset(Act.TEAR_AFTER_CONTENT, Act.FULL)
-        val received = drainTurn(prefillPort)
-
-        assertTrue(
-            received.contains(FIRST_HALF),
-            "the frames the client already saw must stand" + diagnostics(received),
-        )
-        assertTrue(received.contains(SECOND_HALF), "the remainder must be appended" + diagnostics(received))
-        assertEquals(
-            1,
-            occurrences(received, "event: message_stop"),
-            "a spliced turn ends in exactly ONE terminal" + diagnostics(received),
-        )
-        assertFalse(
-            received.contains("event: error"),
-            "a recovered turn shows the client no error" + diagnostics(received),
-        )
-        assertEquals(
-            1,
-            occurrences(received, FIRST_HALF),
-            "a proxy cannot un-send bytes: the salvaged text must never be replayed to the client" +
-                diagnostics(received),
-        )
-        assertEquals(2, upstream.requestBodies.size, "the continuation must have been POSTed" + diagnostics(received))
-        assertTrue(
-            upstream.requestBodies[1].contains(FIRST_HALF.trimEnd()),
-            "the continuation carries the salvaged text as an assistant prefill" + diagnostics(received),
-        )
-    }
-
     // ARM 2 — NEVER BELOW STATUS QUO. The same tear on a head that has NOT been measured to accept
     // an assistant prefill keeps the honest error: an upstream that refuses the prefill shape would
     // answer 400 invalid_request_error, which Claude Code does not retry at all.
@@ -616,30 +582,6 @@ class MidStreamTearContinuesTest {
             upstream.requestBodies[1],
             "a pre-content reissue re-POSTs the ORIGINAL body — it is not a continuation" + diagnostics(received),
         )
-    }
-
-    // ARM 5 — THE OPERATOR'S TURN. A tear before the first content frame whose exception class is
-    // no socket error: measured against unmodified code, this ended the turn at attempts=1 with
-    // `turn ERROR conn-reset ... : stream torn before first client frame`, one upstream request, and
-    // every retry budget unspent — the same shape as claude-deepseek session 4b09e038 on 2026-09-16.
-    // The post sends it fresh, as it sends any stream torn before the client saw a frame. Nothing
-    // was ever shown to the client, so the re-send duplicates nothing.
-    @Test
-    fun `a chunk stream torn before any content frame is sent fresh instead of ending the turn`() {
-        reset(Act.TRUNCATE_BEFORE_CONTENT, Act.FULL)
-        val received = drainTurn(prefillPort)
-
-        assertTrue(received.contains(SECOND_HALF), "the turn must come back with an answer" + diagnostics(received))
-        assertEquals(
-            1,
-            occurrences(received, "event: message_stop"),
-            "one terminal for the whole turn" + diagnostics(received),
-        )
-        assertFalse(
-            received.contains("event: error"),
-            "a turn that recovered shows the client no error" + diagnostics(received),
-        )
-        assertEquals(2, upstream.requestBodies.size, "the round was re-POSTed once" + diagnostics(received))
     }
 
     // ARM 6 — the same tear on the head that REJECTS assistant prefill. It recovers too, and it

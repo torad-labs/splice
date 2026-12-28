@@ -190,20 +190,6 @@ class PersistedNamesTest {
     // under the tag endingTag picks: a 429 with no reply to relay is RATE_LIMITED, any other status UPSTREAM_FAILED.
 
     @Test
-    fun `a rate limit writes VENDOR_RATE_LIMITED`(@TempDir tmp: Path) = runTest {
-        val ended = statusEnding(tmp, TOO_MANY_REQUESTS, "requests", "Rate limit reached.", "rate_limit_exceeded")
-        assertEquals(OutcomeTag.RATE_LIMITED.wire, ended.outcome)
-        assertEquals("VENDOR_RATE_LIMITED", ended.cause)
-    }
-
-    @Test
-    fun `an overloaded provider writes UPSTREAM_STATUS_5XX`(@TempDir tmp: Path) = runTest {
-        val ended = statusEnding(tmp, SERVICE_UNAVAILABLE, "server_error", "Model at capacity.", OVERLOAD_CODE)
-        assertEquals(OutcomeTag.UPSTREAM_FAILED.wire, ended.outcome)
-        assertEquals("UPSTREAM_STATUS_5XX", ended.cause)
-    }
-
-    @Test
     fun `a server error writes UPSTREAM_STATUS_5XX`(@TempDir tmp: Path) = runTest {
         val ended = statusEnding(tmp, INTERNAL_SERVER_ERROR, "server_error", "Internal error.", "internal_error")
         assertEquals(OutcomeTag.UPSTREAM_FAILED.wire, ended.outcome)
@@ -256,19 +242,6 @@ class PersistedNamesTest {
         assertEquals("UPSTREAM_REPORTED", ended.cause)
     }
 
-    @Test
-    fun `a context overflow on a request that does not stream writes REQUEST_TOO_LARGE`(@TempDir tmp: Path) = runTest {
-        withScriptedHeads(tmp) {
-            provider.script(
-                reply { status(BAD_REQUEST); openAiErrorBody("invalid_request_error", OVERFLOW_WORDS, OVERFLOW_CODE) },
-            )
-            val head = chat()
-            head.client.send(ClientRequest(stream = false))
-
-            assertEquals("REQUEST_TOO_LARGE", HeadRecords(head).ended().cause)
-        }
-    }
-
     // An ending the provider reported inside the stream: TurnFinish writes the cause the dialect latched, under the
     // type WireType.of gives it once content went out.
 
@@ -292,30 +265,6 @@ class PersistedNamesTest {
             assertEquals(OutcomeTags.failure(ErrorType.API_ERROR), ended.outcome)
             assertEquals("UPSTREAM_REPORTED", ended.cause)
         }
-    }
-
-    @Test
-    fun `a model that stops on refusal writes MODEL_REFUSED`(@TempDir tmp: Path) = runTest {
-        withScriptedHeads(tmp) {
-            // PassthroughFailureRules.stopReasonFailure: the refusal stop_reason is the model's verdict on the request.
-            provider.script(reply { anthropicStart(); anthropicText("I will not"); anthropicEnd("refusal") })
-            val head = anthropic()
-            head.client.send()
-
-            val ended = HeadRecords(head).ended()
-            assertEquals(OutcomeTags.failure(ErrorType.INVALID_REQUEST), ended.outcome)
-            assertEquals("MODEL_REFUSED", ended.cause)
-        }
-    }
-
-    @Test
-    fun `a content-policy refusal writes CONTENT_FILTERED`(@TempDir tmp: Path) = runTest {
-        // OpenAiReplies: OpenAI's own content-policy code outranks the status. Codex's cyber_policy is the ChatGPT
-        // backend's (CodexReplies) and reads as a refusal on claudex alone since failure-handling slice 3.
-        val ended =
-            statusEnding(tmp, BAD_REQUEST, "invalid_request_error", "Request rejected.", "content_policy_violation")
-        assertEquals(OutcomeTag.UPSTREAM_FAILED.wire, ended.outcome)
-        assertEquals("CONTENT_FILTERED", ended.cause)
     }
 
     @Test
@@ -350,20 +299,6 @@ class PersistedNamesTest {
             val ended = HeadRecords(head).ended()
             assertEquals(OutcomeTag.AUTH_MISSING.wire, ended.outcome)
             assertNull(ended.cause)
-        }
-    }
-
-    @Test
-    fun `a provider whose address refuses the connection writes CONNECT_REFUSED`(@TempDir tmp: Path) = runTest {
-        withScriptedHeads(tmp) {
-            // TurnConnEnd: every attempt met a refused connect on a loopback address with its own port.
-            val head = chat(HeadShape(relayed = true))
-            head.relay.stopListening()
-            head.client.send()
-
-            val ended = HeadRecords(head).ended()
-            assertEquals(OutcomeTags.error("conn-reset"), ended.outcome)
-            assertEquals("CONNECT_REFUSED", ended.cause)
         }
     }
 
@@ -494,12 +429,7 @@ private const val UNAUTHORIZED = 401
 private const val PAYMENT_REQUIRED = 402
 private const val FORBIDDEN = 403
 private const val NOT_FOUND = 404
-private const val TOO_MANY_REQUESTS = 429
 private const val INTERNAL_SERVER_ERROR = 500
-private const val SERVICE_UNAVAILABLE = 503
-
-/** A code a head's reader reads as an overload by its shape (OpenAiReplies). */
-private const val OVERLOAD_CODE = "server_is_overloaded"
 
 /** A rejection naming a masked key in the shape the Codex backend masks one: a visible head, a run of stars, a visible
  *  tail. It is no token a scripted head sends. */

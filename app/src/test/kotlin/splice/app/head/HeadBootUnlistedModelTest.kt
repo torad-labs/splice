@@ -86,16 +86,6 @@ class HeadBootUnlistedModelTest {
         assertTrue(named.contains("unmapped"), named)
     }
 
-    @Test
-    fun `a mapped tier missing from the endpoint is logged without failing the head`() {
-        val head = HeadConfig("xai", 4104, "claude-grok--", "grok-4.6")
-            .copy(modelSlots = mapOf("opus" to "fixture/absent"))
-        val named = boot(head).single { "model_slots" in it }
-        assertTrue(named.contains("opus"), named)
-        assertTrue(named.contains("fixture/absent"), named)
-        assertTrue(named.contains("unmapped"), named)
-    }
-
     private fun managed(key: String, catalog: ModelCatalog): ManagedHead = ManagedHead(
         head = object : Head {
             override val key: String = key

@@ -899,12 +899,13 @@
     } else {
       setTxt(kick, 'Sessions · Teams');
       const waiting = SessionMods.waiting;
-      const totalNeed = c.needs + waiting;
-      const attention = c.needs && waiting
-        ? Deck.count(c.needs, 'session') + ' · ' + Deck.count(waiting, 'Mod item')
-        : c.needs ? Deck.count(c.needs, 'session')
-        : waiting ? Deck.count(waiting, 'Mod item')
-        : 'Nothing';
+      const decisions = [...pendingMoves.values()].filter(move => !move.sending && !move.waiting).length;
+      const totalNeed = c.needs + waiting + decisions;
+      const attention = [
+        c.needs && Deck.count(c.needs, 'session'),
+        waiting && Deck.count(waiting, 'Mod item'),
+        decisions && Deck.count(decisions, 'model change'),
+      ].filter(Boolean).join(' · ') || 'Nothing';
       setTxt(title, attention + (totalNeed > 1 ? ' need you' : ' needs you'));
       const named = teams.filter(x => !inferred(x)).length, grouped = teams.length - named;
       setTxt(sub, c.working + ' working · ' + c.stalled + ' stalled · ' + c.idle + ' idle · ' + named + (named === 1 ? ' team' : ' teams') + (grouped ? ' · ' + grouped + (grouped === 1 ? ' group' : ' groups') : ''));
@@ -1723,6 +1724,7 @@
       moveCards.append(card);
     }
     moveCards.hidden = pendingMoves.size === 0;
+    paintHead(counts());
   }
   async function sendMove(request, choices = {}) {
     if (request.sending || pendingMoves.get(request.id) !== request) return;

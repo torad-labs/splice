@@ -642,10 +642,12 @@ for (const ended of [false, true]) {
       await page.evaluate(() => window.dispatchEvent(new Event("splice:signed-in")));
       if (ended) {
         await expect(pending).toContainText("no longer running here");
+        await expect(page.locator("#title")).toHaveText("1 model change needs you");
         bunExpect(moves()).toEqual([target]);
         await pending.getByRole("button", { name: "Resume in new terminal" }).click();
       }
       await expect(pending).toBeHidden();
+      if (ended) await expect(page.locator("#title")).toHaveText("Nothing needs you");
       bunExpect(moves()).toEqual([target, { ...target, owner: ended ? "ended" : "42:10:5" }]);
     } finally {
       await page.close();

@@ -21,7 +21,7 @@ internal class DoorOpeningHandoff {
         val texts = when (content) {
             is JsonPrimitive -> listOfNotNull(JsonScalars.str(content))
             is JsonArray -> textBlocks(content)
-            else -> emptyList()
+            is JsonObject -> emptyList()
         }
         if (marked) return texts.any { it.isNotBlank() }
         // A pasted transcript after the user's own words is a quote, not a new conversation.

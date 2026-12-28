@@ -177,7 +177,7 @@ internal class DesktopRoutes(
             ControlBodies.errorJson(NOT_OPEN),
         ).send(call)
         val body = jsonBody.parse(call)
-        val target = JsonScalars.str(body, KEY_TARGET).orEmpty()
+        val target = JsonScalars.str(body, STEER_KEY_TARGET).orEmpty()
         val id = JsonScalars.str(body, "id").orEmpty()
         val text = JsonScalars.str(body, "text").orEmpty()
         val signature = JsonScalars.str(body, "signature").orEmpty()
@@ -185,29 +185,29 @@ internal class DesktopRoutes(
             is SteerSubmission.Handed -> JsonReply(
                 HttpStatusCode.OK,
                 buildJsonObject {
-                    put(KEY_STATUS, SteerDelivery.HANDED.wire)
-                    put(KEY_DELIVERY, SteerDelivery.HANDED.wire)
+                    put(STEER_KEY_STATUS, SteerDelivery.HANDED.wire)
+                    put(STEER_KEY_DELIVERY, SteerDelivery.HANDED.wire)
                     put("id", result.id)
-                    put(KEY_TARGET, result.target)
+                    put(STEER_KEY_TARGET, result.target)
                     put("aliases", JsonArray(result.aliases.map(::JsonPrimitive)))
                 }.toString(),
             ).send(call)
             is SteerSubmission.NotActive -> JsonReply(
                 HttpStatusCode.OK,
                 buildJsonObject {
-                    put(KEY_STATUS, SteerDelivery.NOT_ACTIVE.wire)
-                    put(KEY_DELIVERY, SteerDelivery.NOT_ACTIVE.wire)
+                    put(STEER_KEY_STATUS, SteerDelivery.NOT_ACTIVE.wire)
+                    put(STEER_KEY_DELIVERY, SteerDelivery.NOT_ACTIVE.wire)
                     put("id", result.id)
-                    put(KEY_TARGET, result.target)
+                    put(STEER_KEY_TARGET, result.target)
                 }.toString(),
             ).send(call)
             is SteerSubmission.Duplicate -> JsonReply(
                 HttpStatusCode.OK,
                 buildJsonObject {
-                    put(KEY_STATUS, "duplicate")
-                    put(KEY_DELIVERY, result.delivery.wire)
+                    put(STEER_KEY_STATUS, "duplicate")
+                    put(STEER_KEY_DELIVERY, result.delivery.wire)
                     put("id", result.id)
-                    put(KEY_TARGET, result.target)
+                    put(STEER_KEY_TARGET, result.target)
                 }.toString(),
             ).send(call)
             is SteerSubmission.IdConflict -> JsonReply(
@@ -242,8 +242,8 @@ internal class DesktopRoutes(
             HttpStatusCode.OK,
             buildJsonObject {
                 put("id", found.id)
-                put(KEY_TARGET, found.target)
-                put(KEY_DELIVERY, found.delivery.wire)
+                put(STEER_KEY_TARGET, found.target)
+                put(STEER_KEY_DELIVERY, found.delivery.wire)
             }.toString(),
         ).send(call)
     }
@@ -284,7 +284,7 @@ internal class DesktopRoutes(
         ).send(call)
         val body = jsonBody.parse(call)
         val id = JsonScalars.str(body, "id").orEmpty()
-        val rawStatus = JsonScalars.str(body, KEY_STATUS).orEmpty()
+        val rawStatus = JsonScalars.str(body, STEER_KEY_STATUS).orEmpty()
         val delivery = when (rawStatus) {
             SteerDelivery.ENTERED.wire -> SteerDelivery.ENTERED
             SteerDelivery.MISSED.wire -> SteerDelivery.MISSED
@@ -381,6 +381,6 @@ private const val NO_DOOR = "no door is open here; `splice desktop` says whether
 private const val STEER_POLL_MIN_MS = 50L
 private const val STEER_POLL_MAX_MS = 30_000L
 private const val STEER_POLL_DEFAULT_MS = 25_000L
-private const val KEY_TARGET = "target"
-private const val KEY_STATUS = "status"
-private const val KEY_DELIVERY = "delivery"
+private const val STEER_KEY_TARGET = "target"
+private const val STEER_KEY_STATUS = "status"
+private const val STEER_KEY_DELIVERY = "delivery"

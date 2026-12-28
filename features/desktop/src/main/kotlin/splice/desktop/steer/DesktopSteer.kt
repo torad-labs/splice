@@ -16,7 +16,7 @@ import java.security.MessageDigest
 private const val STEER_STATE_VERSION: Int = 2
 private const val STEER_RETENTION_MS: Long = 7L * 24L * 60L * 60L * 1000L
 private const val DEFAULT_WAIT_FOR_MOD_MS: Long = 1_500L
-private const val DEFAULT_HANDED_UNKNOWN_MS: Long = 15_000L
+private const val DEFAULT_POLL_SILENCE_UNKNOWN_MS: Long = 15_000L
 
 /** Delivery state of a signed steering message, exposed by `GET /api/desktop/steer/{id}`. */
 public enum class SteerDelivery(public val wire: String) {
@@ -34,6 +34,7 @@ internal data class AcceptedSteer(
     val digest: String,
     val delivery: String,
     val updatedAtMs: Long,
+    val aliases: List<String> = emptyList(),
 )
 
 @Serializable
@@ -86,9 +87,10 @@ public sealed class SteerSubmission {
  *
  * Torad Code submits signed messages to `POST /api/desktop/steer`. Splice verifies the signature and one-time ID,
  * waits briefly for a live mod waiter (covering the gap between polls), and either hands the message to the active
- * mod (`handed`) or keeps nothing and returns `not_active` so the caller can use the window route without risking a
- * duplicate. The mod reports `entered` or `missed` via `POST /hooks/steer/receipt`; an unconfirmed `handed` message
- * becomes `unknown` after [handedUnknownAfterMs]. Only IDs and payload digests are persisted (never message text).
+ * mod (`handed`) or forgets it and returns `not_active` so the caller can retry later or use the window route.
+ * The mod reports `entered`, `missed`, or `unknown` via `POST /hooks/steer/receipt`; a `handed` message stays
+ * `handed` as long as the mod continues polling, and transitions to `unknown` only once polls stop without a receipt
+ * for [pollSilenceUnknownMs]. Only IDs and payload digests are persisted (never message text).
  */
 public class DesktopSteer(
     private val stateFile: Path,
@@ -96,12 +98,13 @@ public class DesktopSteer(
     private val paths: SignedSteerPaths? = null,
     private val clock: WallClock = WallClock(System::currentTimeMillis),
     private val waitForModMs: Long = DEFAULT_WAIT_FOR_MOD_MS,
-    private val handedUnknownAfterMs: Long = DEFAULT_HANDED_UNKNOWN_MS,
+    private val pollSilenceUnknownMs: Long = DEFAULT_POLL_SILENCE_UNKNOWN_MS,
 ) {
     private val lock = Any()
     private val compactJson = SpliceJson.ignoreUnknown
     private val prettyJson = SpliceJson.pretty
     private val waiters = mutableMapOf<String, CompletableDeferred<DeliveredSteer?>>()
+    private val lastPollSeenMs = mutableMapOf<String, Long>()
     private val arrivalSignals = mutableListOf<Pair<Set<String>, CompletableDeferred<Unit>>>()
 
     private var state: SteerStateFile = load()
@@ -121,17 +124,8 @@ public class DesktopSteer(
         val precheck = checkExisting(id, target, digest)
         if (precheck != null) return precheck
 
-        val waiter = takeWaiterOrWait(aliases)
-        if (waiter == null) {
-            return recordOutcome(id, target, digest, SteerDelivery.NOT_ACTIVE, SteerSubmission.NotActive(id, target))
-        }
-        val recorded = recordOutcome(
-            id,
-            target,
-            digest,
-            SteerDelivery.HANDED,
-            SteerSubmission.Handed(id, target, aliases),
-        )
+        val waiter = takeWaiterOrWait(aliases) ?: return SteerSubmission.NotActive(id, target)
+        val recorded = recordHanded(id, target, digest, aliases)
         if (recorded is SteerSubmission.Handed) {
             waiter.complete(DeliveredSteer(id, normalizedText))
         } else {
@@ -140,13 +134,13 @@ public class DesktopSteer(
         return recorded
     }
 
-    /** Looks up the current delivery state of [id], promoting a stale `handed` entry to `unknown`. */
+    /** Looks up the current delivery state of [id]; `handed` stays `handed` while polls continue, else `unknown`. */
     public fun status(id: String): SteerStatus? {
         if (id.isBlank()) return null
         val now = clock()
         synchronized(lock) {
             val existing = state.accepted[id] ?: return null
-            val effective = resolveDelivery(existing, now)
+            val effective = resolveDeliveryLocked(existing, now)
             return SteerStatus(existing.id, existing.target, effective)
         }
     }
@@ -170,7 +164,10 @@ public class DesktopSteer(
     /** Immediately removes any held long-poll waiter for [sessionId] when its main turn completes. */
     public fun markIdle(sessionId: String) {
         if (sessionId.isBlank()) return
-        val removed = synchronized(lock) { waiters.remove(sessionId) }
+        val removed = synchronized(lock) {
+            lastPollSeenMs.remove(sessionId)
+            waiters.remove(sessionId)
+        }
         removed?.complete(null)
     }
 
@@ -186,7 +183,9 @@ public class DesktopSteer(
         val deferred = CompletableDeferred<DeliveredSteer?>()
         var superseded: CompletableDeferred<DeliveredSteer?>?
         val toNotify: List<CompletableDeferred<Unit>>
+        val startedAt = clock()
         synchronized(lock) {
+            lastPollSeenMs[sessionId] = startedAt
             superseded = waiters.put(sessionId, deferred)
             toNotify = arrivalSignals.filter { (aliases, _) -> sessionId in aliases }.map { it.second }
         }
@@ -195,8 +194,12 @@ public class DesktopSteer(
         return try {
             withTimeoutOrNull(timeoutMs) { deferred.await() }
         } finally {
+            val endedAt = clock()
             synchronized(lock) {
-                if (waiters[sessionId] === deferred) waiters.remove(sessionId)
+                if (waiters[sessionId] === deferred) {
+                    waiters.remove(sessionId)
+                    lastPollSeenMs[sessionId] = endedAt
+                }
             }
         }
     }
@@ -224,6 +227,7 @@ public class DesktopSteer(
 
     private fun removeMatchingWaiterLocked(aliases: Set<String>): CompletableDeferred<DeliveredSteer?>? {
         val key = aliases.firstOrNull { it in waiters } ?: return null
+        lastPollSeenMs[key] = clock()
         return waiters.remove(key)
     }
 
@@ -232,42 +236,42 @@ public class DesktopSteer(
         synchronized(lock) {
             val existing = state.accepted[id] ?: return null
             return if (existing.digest == digest) {
-                SteerSubmission.Duplicate(id, target, resolveDelivery(existing, now))
+                SteerSubmission.Duplicate(id, target, resolveDeliveryLocked(existing, now))
             } else {
                 SteerSubmission.IdConflict(id)
             }
         }
     }
 
-    private fun recordOutcome(
+    private fun recordHanded(
         id: String,
         target: String,
         digest: String,
-        delivery: SteerDelivery,
-        outcome: SteerSubmission,
+        aliases: Set<String>,
     ): SteerSubmission {
         val now = clock()
         synchronized(lock) {
             val existing = state.accepted[id]
             if (existing != null) {
                 return if (existing.digest == digest) {
-                    SteerSubmission.Duplicate(id, target, resolveDelivery(existing, now))
+                    SteerSubmission.Duplicate(id, target, resolveDeliveryLocked(existing, now))
                 } else {
                     SteerSubmission.IdConflict(id)
                 }
             }
-            val accepted = AcceptedSteer(id, target, digest, delivery.wire, now)
+            val accepted = AcceptedSteer(id, target, digest, SteerDelivery.HANDED.wire, now, aliases.toList())
             state = pruneAndSaveLocked(state.accepted + (id to accepted), now)
-            return outcome
+            return SteerSubmission.Handed(id, target, aliases)
         }
     }
 
-    private fun resolveDelivery(entry: AcceptedSteer, nowMs: Long): SteerDelivery {
+    private fun resolveDeliveryLocked(entry: AcceptedSteer, nowMs: Long): SteerDelivery {
         val parsed = SteerDelivery.entries.firstOrNull { it.wire == entry.delivery } ?: SteerDelivery.UNKNOWN
-        if (parsed == SteerDelivery.HANDED && nowMs - entry.updatedAtMs >= handedUnknownAfterMs) {
-            return SteerDelivery.UNKNOWN
-        }
-        return parsed
+        if (parsed != SteerDelivery.HANDED) return parsed
+        val keys = if (entry.aliases.isNotEmpty()) entry.aliases else listOf(entry.target)
+        if (keys.any { it in waiters }) return SteerDelivery.HANDED
+        val lastSeen = keys.mapNotNull { lastPollSeenMs[it] }.maxOrNull() ?: entry.updatedAtMs
+        return if (nowMs - lastSeen >= pollSilenceUnknownMs) SteerDelivery.UNKNOWN else SteerDelivery.HANDED
     }
 
     private fun validateSubmission(target: String, id: String, text: String, signature: String): SteerSubmission? =

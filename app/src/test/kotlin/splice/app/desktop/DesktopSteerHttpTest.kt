@@ -211,6 +211,27 @@ internal class DesktopSteerHttpTest {
                     header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
                 }
                 assertEquals(HttpStatusCode.NoContent, laterPoll.status)
+
+                // Because `not_active` is forgotten, the SAME ID can succeed once the chat starts working!
+                coroutineScope {
+                    val activePoll = async {
+                        client.get("/hooks/steer/next?session=$target&timeout_ms=5000") {
+                            header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+                        }
+                    }
+                    while (!rig.steer.isListening(target)) yield()
+                    val retry = client.post("/api/desktop/steer") {
+                        header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+                        contentType(ContentType.Application.Json)
+                        setBody(steerPayload(target, id2, text2, sign(keys, target, id2, text2)))
+                    }
+                    assertEquals(HttpStatusCode.OK, retry.status)
+                    assertEquals(
+                        "handed",
+                        Json.parseToJsonElement(retry.bodyAsText()).jsonObject["delivery"]?.jsonPrimitive?.content,
+                    )
+                    assertEquals(HttpStatusCode.OK, activePoll.await().status)
+                }
             }
         }
 

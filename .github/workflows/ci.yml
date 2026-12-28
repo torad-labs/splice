@@ -13,9 +13,10 @@ on:
 
 env:
   SPLICE_CI_STAGED: ${{ inputs.staged }}
-  # Git gives up on a fetch that has moved under 1 kB/s for 30 s, and checkout then tries again. On Dec 27, 2026 one
-  # worker's fetch sat silent for 356 s before it went on, and the whole run waited for it.
-  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  # Git gives up on a fetch that has moved under 1 MB/s for 30 s, and checkout then tries again. A checkout is 139 MB and
+  # takes about 5 s, but from Dec 25 to 28, 2026 one worker in each of 15 of 224 runs got it at 80 to 390 kB/s, and the
+  # whole run waited 6 to 28 minutes for it. The full-history fetches go quiet for about 5 s at most.
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000000
   GIT_HTTP_LOW_SPEED_TIME: 30
 
 permissions:

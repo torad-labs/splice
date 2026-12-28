@@ -2,13 +2,19 @@ package splice.provider.antigravity.door
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
 
 class DoorHistoryRecordsTest {
     @Test
@@ -30,6 +36,7 @@ class DoorHistoryRecordsTest {
         ).jsonObject
         val ask = DoorAgyRequestParser.parse(request, "gem-4-neon")
         val pages = DoorLongMessage(setOf("splice_read_message"))
+        assertAdvertised(pages)
         pages.bind(ask.transcript)
         val wire = pages.prepare(ask, fresh = true)
         assertNull(DoorPromptSize().overflow(wire, fresh = true))
@@ -56,5 +63,30 @@ class DoorHistoryRecordsTest {
         pages.bind(ask.transcript)
         val joined = (1..last).joinToString("") { read(it).text.encodeToByteArray().decodeToString() }
         assertEquals("[Tool result: $output]", joined)
+    }
+
+    private fun assertAdvertised(pages: DoorLongMessage) {
+        DoorToolBridge().use { bridge ->
+            bridge.setTools(listOf(pages.tool))
+            val spec = bridge.acpServerSpec()
+            val url = spec.getValue("url").jsonPrimitive.content
+            val auth = spec.getValue("headers").jsonArray.first().jsonObject.getValue("value").jsonPrimitive.content
+            val list = """{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"""
+            val request = HttpRequest.newBuilder(URI.create(url))
+                .header("Authorization", auth)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(list))
+                .build()
+            HttpClient.newHttpClient().use { client ->
+                val response = client.send(request, HttpResponse.BodyHandlers.ofString())
+                assertEquals(200, response.statusCode())
+                val result = Json.parseToJsonElement(response.body()).jsonObject.getValue("result").jsonObject
+                val tool = result.getValue("tools").jsonArray.single().jsonObject
+                assertEquals("splice_read_message_", tool.getValue("name").jsonPrimitive.content)
+                val schema = tool.getValue("inputSchema").jsonObject
+                assertEquals(setOf("page", "record"), schema.getValue("properties").jsonObject.keys)
+                assertEquals(listOf("page"), schema.getValue("required").jsonArray.map { it.jsonPrimitive.content })
+            }
+        }
     }
 }

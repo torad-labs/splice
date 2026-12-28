@@ -77,6 +77,9 @@ internal class PeersMount(
     /** Peer messaging as the share listener reaches it: messages from this machine's owner's other machines. */
     val sharePeers: SharePeers get() = tailnetInbox
 
+    /** Outbox used to send delivery receipts for recovered Desktop project chat messages. */
+    val peerOutbox: splice.sessions.peer.store.PeerOutbox? = parts.outbox
+
     /** Starts keeping the stand-ins for the sessions on the owner's other machines, in the daemon's scope; nothing
      *  with `[share]` off. */
     fun startStandIns() {

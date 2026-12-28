@@ -62,6 +62,7 @@ import splice.desktop.steer.DesktopPeerDirectDelivery
 import splice.desktop.steer.DesktopSteer
 import splice.desktop.steer.DesktopSteerMod
 import splice.desktop.steer.SignedSteerPaths
+import splice.desktop.steer.WakeOutcome
 import splice.head.GatewayTurn
 import splice.sessions.peer.journal.PeerJournal
 import splice.sessions.peer.store.DeliveryStatus
@@ -320,9 +321,9 @@ internal class DesktopSteerHttpTest {
                 val delivery = DesktopPeerDirectDelivery(
                     steer = { rig.steer },
                     mail = { fixture.mailbox },
-                    wake = CoworkWakeRunner { peer, msgId ->
+                    wake = CoworkWakeRunner { peer, msgId, _ ->
                         wakes += peer to msgId
-                        wakeSucceeds
+                        if (wakeSucceeds) WakeOutcome.Delivered else WakeOutcome.Archived("chat archived")
                     },
                     log = LogSink {},
                 )

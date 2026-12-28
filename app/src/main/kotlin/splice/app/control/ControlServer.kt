@@ -66,12 +66,15 @@ import splice.core.util.LogSink
 import splice.core.version.ClientVersionTracker
 import splice.desktop.steer.DesktopPeerDirectDelivery
 import splice.desktop.steer.ProcessCoworkWakeRunner
+import splice.desktop.steer.RecoveredReceiptFactory
 import splice.diagnostics.doctor.accounts.AccountRoster
 import splice.diagnostics.logs.LogFileSource
 import splice.harness.workers.GathererHead
 import splice.launch.recipe.HeadlessLaunch
 import splice.launch.recipe.LaunchService
 import splice.lifecycle.restart.ShutdownDaemon
+import splice.sessions.peer.store.PeerSender
+import splice.sessions.peercontrol.DesktopPeerReceipt
 import splice.sessions.peercontrol.PeerServices
 import splice.sessions.registry.SessionSource
 import splice.share.server.SharePeers
@@ -196,12 +199,24 @@ internal class ControlServer(
     private val console = ConsoleMount(guard)
 
     private val desktopPeerDelivery: DesktopPeerDirectDelivery? = sessions?.let {
-        guard.peers?.let {
+        guard.peers?.let { store ->
             DesktopPeerDirectDelivery(
                 steer = { ports.desktop?.opened?.steer },
                 mail = { peerServices.mail },
                 wake = ProcessCoworkWakeRunner(config.statePaths.envReader, log),
                 log = log,
+                store = store,
+                receiptFor = RecoveredReceiptFactory { peer, msgId, senderAddress ->
+                    val outbox = peers?.peerOutbox
+                    val socket = peerServices.helpers?.running(peer)?.socket
+                    if (outbox != null && socket != null) {
+                        DesktopPeerReceipt { status, detail ->
+                            outbox.receipt(senderAddress, msgId, status, detail, PeerSender(socket, peer))
+                        }
+                    } else {
+                        null
+                    }
+                },
             )
         }
     }
@@ -321,6 +336,8 @@ internal class ControlServer(
      *  through the engine's suspend resolvedConnectors(). */
     public suspend fun start() {
         guard.mintKey() // mint eagerly BEFORE the port opens — a dashboard load must not race it
+        // Queue unread Desktop project chat messages before accepting new sends so new arrivals never skip ahead.
+        desktopPeerDelivery?.startRecovery()
         val engine = engineShell.open()
         refuseWhenStopped()
         engine.start(wait = false)

@@ -14,7 +14,7 @@ class ClaudeLineTest {
         val line = reader.of(listOf("/usr/bin/nice", CLAUDE, "--model", "x", "--session-id", "s-1"))
         assertEquals(listOf("/usr/bin/nice", CLAUDE), line.words)
         assertEquals("s-1", line.sessionId)
-        assertEquals(listOf("--stands-in-for=$CLAUDE", "--model", "x", "--session-id", "s-1"), line.acpArgs())
+        assertEquals(listOf("--stands-in-for=$CLAUDE", "--model", "x", "--session-id", "s-1"), line.standInArgs())
     }
 
     @Test

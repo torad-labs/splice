@@ -1,5 +1,5 @@
 // NEW: desktop-antigravity (docs/specs/desktop-antigravity.md, decision 5). One program a Code tab session runs on
-// while the pipe holds it: Claude Code, or `splice desktop acp` for an Antigravity model. The pipe writes Desktop's
+// while the pipe holds it: Claude Code, or `seatd-pipe --agy` for an Antigravity model. The pipe writes Desktop's
 // lines to its standard input; its standard output and error are Desktop's own, given to it unread. Like a `claude`,
 // it keeps `<config>/sessions/<pid>.json` while it runs, which says the session id a switch hands to the next program.
 package splice.desktop.pipe

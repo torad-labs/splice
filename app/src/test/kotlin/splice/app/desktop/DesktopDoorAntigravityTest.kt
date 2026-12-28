@@ -109,7 +109,7 @@ class DesktopDoorAntigravityTest {
     }
 
     @Test
-    fun `Desktop Chat and its Code host loop reach agy while terminal callers cannot`() =
+    fun `Chat and project host loops reach ACP but native Code and terminal callers do not`() =
         UserHome.within(tempDir.resolve("home")) {
             testApplication {
                 val harness = buildHarness(delayedInstall = true)
@@ -145,9 +145,13 @@ class DesktopDoorAntigravityTest {
                         """{"name":"$it","input_schema":{"type":"object"}}"""
                     }
                     val hostBody = """{"tools":[$tools],${chatBody.drop(1)}"""
-                    suspend fun hostPost(path: String, key: String) = client.post("/door/v1/messages$path") {
+                    suspend fun hostPost(
+                        path: String,
+                        key: String,
+                        entry: String = "cli",
+                    ) = client.post("/door/v1/messages$path") {
                         header(HttpHeaders.Authorization, "Bearer $key")
-                        header(HttpHeaders.UserAgent, "claude-cli/2.1.358 (external, cli)")
+                        header(HttpHeaders.UserAgent, "claude-cli/2.1.358 (external, $entry)")
                         header("x-app", "cli")
                         header(SESSION_HEADER, "desktop-project")
                         contentType(ContentType.Application.Json)
@@ -155,6 +159,13 @@ class DesktopDoorAntigravityTest {
                     }
 
                     val key = harness.desktopKey.get()
+                    for (path in listOf("", "/count_tokens")) {
+                        val code = hostPost(path, key, "claude-desktop-3p, sdk-cli")
+                        assertEquals(HttpStatusCode.BadRequest, code.status)
+                        val reason = code.bodyAsText()
+                        assertTrue("seatd-pipe" in reason && "splice doctor" in reason, reason)
+                        assertEquals(HttpStatusCode.OK, hostPost(path, key, "local-agent, sdk-cli").status)
+                    }
                     val counted = hostPost("/count_tokens", key)
                     assertEquals(HttpStatusCode.OK, counted.status)
                     assertTrue("input_tokens" in counted.bodyAsText())
@@ -556,6 +567,8 @@ class DesktopDoorAntigravityTest {
             #!/usr/bin/env bash
             set -euo pipefail
             [[ "$1" == acp ]]
+            # Both the roster probe and a new chat must be excluded before the child reads its first request.
+            [[ -f .seatd-no-mirror && ! -s .seatd-no-mirror ]]
             while IFS= read -r line; do
               if [[ "${'$'}line" == *'"method":"initialize"'* ]]; then
                 id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')

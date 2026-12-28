@@ -14,12 +14,12 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 
-public class DesktopFileRig(private val home: Path) {
+public class DesktopFileRig(private val home: Path, model: String = "claude-antigravity--test") {
     public val state: Path = home.resolve("state's files")
     public val pipe: Path = home.resolve("scratch share/seatd/fixture/seatd-pipe")
     public val launch: Path = state.resolve("desktop-launch")
     private val claude = home.resolve("Claude Code")
-    public val words: List<String> = listOf(claude.toString(), "--model", "claude-antigravity--test", "a b", "")
+    public val words: List<String> = listOf(claude.toString(), "--model", model, "a b", "")
     private val vars = mapOf(
         "HOME" to home.toString(),
         "XDG_CONFIG_HOME" to home.resolve("config").toString(),

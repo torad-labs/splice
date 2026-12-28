@@ -831,15 +831,16 @@ names = [
 ]
 reason = """Two reads that answer with names, where the EMPTY list means opposite things. ProjectFolders (sessions/http) lists the saved Projects folders, and empty is the default that makes a project the git repo. TurnPathStalled (app/control) names the heads whose turn path is wedged, and empty is the healthy answer `/health` reports as ok. Wired the wrong way round, a healthy daemon would report its saved folders as a wedge on /health, so they stay two roles. WrapperBinSource (app/head HeadRemoval) is the claude wrapper directory the console was handed, null when none was, which Remove reads to unlink a command's link; a jar or a trace directory in its place would have Remove unlink files from the wrong folder. NetstatRun (upstream/transport MacNetstat, 2026-10-13) is one raw run of macOS netstat's TCP listing, line by line, which MacNetstat parses for a socket's unacknowledged bytes; it throws when the run fails, and its lines are netstat's columns, never names, so handed in for a name list it would put whole table rows on /health. AftercareGaps reports incomplete setup as checklist lines, not paths or stalled heads. It reads only and is used for interactive upgrades; the maintenance callback is a different signature because a step can run in either mode and decides which of its results should be printed."""
 
-# ── 2 names, () -> Path? ──────────────────────────────────────────────────────────────────────────
+# ── 4 names, () -> Path? ──────────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->Path?"
 names = [
+    "GeminiTranslator",
     "RunningJar",
     "TraceDirPort",
     "WrapperBinSource",
 ]
-reason = """Two paths whose null means different things and that no caller may substitute. RunningJar (core/config) is the jar this process runs from, null when it runs from classes: doctor's install probes, status's jar line and the cold start that relaunches the same build read it. TraceDirPort (features/turns TraceRoute.kt, V4-239) is the directory every head's TraceStore writes day files under, null when the control plane was never handed it, which GET /api/heads/{head}/trace answers with a named 503. Wired the wrong way round, the trace route would list the jar's directory as a trace dir and the cold start would relaunch a directory, so they stay three roles."""
+reason = """GeminiTranslator resolves the seatd-pipe executable for a Gemini Code leg, including consented repair. Null means reject that launch or switch, never use the ACP gateway. RunningJar is the jar this process runs from, null when it runs from classes. TraceDirPort is the trace store directory, null when the control plane has none to serve. WrapperBinSource selects the wrapper link directory, null for the install's own bin directory. Only the translator may install a companion and only its result can be executed with --agy; none of the other paths is that program."""
 
 [[groups]]
 signature = "(String)->ProjectRef?"

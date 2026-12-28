@@ -1,5 +1,5 @@
 // NEW: desktop-antigravity peer inbox connection (docs/specs/desktop-antigravity.md). Handles one incoming UDS
-// connection to a Desktop Antigravity session using Splice's PeerWire contract: SO_PEERCRED same-user check, optional
+// connection to a local ACP session using Splice's PeerWire contract: SO_PEERCRED same-user check, optional
 // auth line checked in constant time against peerToken, PeerWire decoding, and handing each message to the session's
 // DesktopPeerQueue, which tells its sender by PeerNoteSocket receipts (held / delivered / dropped / refused / denied).
 package splice.desktop.acp
@@ -48,7 +48,7 @@ internal fun interface AcpReceiptSink {
     public suspend fun record(frame: InboundFrame.Receipt)
 }
 
-/** Collaborators shared by every accepted peer connection on one Desktop Antigravity inbox socket. */
+/** Collaborators shared by every accepted peer connection on one local ACP inbox socket. */
 internal data class AcpPeerContext(
     public val token: String,
     public val user: String,

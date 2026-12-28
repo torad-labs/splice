@@ -33,6 +33,8 @@ import splice.desktop.record.CONFIG_REVISION_HEADER
 import splice.http.CappedBodies
 import splice.http.JsonReply
 import splice.http.RefusalVoice
+import splice.launch.install.GEMINI_CODE_HELP
+import splice.provider.antigravity.ANTIGRAVITY_KEY
 import splice.storage.speed.SessionSpeeds
 
 public class DesktopDoor(
@@ -158,6 +160,13 @@ public class DesktopDoor(
             caller.voice.refuse(call, HttpStatus.BAD_REQUEST, "model \"${ask.model}\" requires Claude Desktop")
             return null
         }
+        // Native/auto Code and a model switch in an unwrapped client bypass desktop-launch.
+        // Only the explicit Code entrypoint rules out ACP; project chats use the same CLI and tools.
+        val agent = call.request.headers[HttpHeaders.UserAgent].orEmpty()
+        if (desktopHit.first.key == ANTIGRAVITY_KEY && CODE_CLIENT.containsMatchIn(agent)) {
+            caller.voice.refuse(call, HttpStatus.BAD_REQUEST, GEMINI_CODE_HELP)
+            return null
+        }
         return DoorRoute(
             desktopHit.first,
             desktopHit.second.upstream,
@@ -194,6 +203,9 @@ public class DesktopDoor(
 /** What every refusal the door answers Desktop with starts with, so a person reading it in the Code tab knows where to
  *  look. */
 public const val DESKTOP_ERROR_PREFIX: String = "splice desktop: "
+
+// Claude Code's User-Agent names its entrypoint after the build type. Not an authentication check.
+private val CODE_CLIENT = Regex("""^claude-cli/\S+\s+\([^,]+,\s*claude-desktop(?:-3p)?\s*[,)]""")
 
 /** The status the door refuses a key it doesn't hold, or a shut door, with. Claude Code reads a 401 or a 403 from a
  *  Mantle endpoint as AWS's and puts "AWS credentials expired or invalid" or "AWS authentication failed" before

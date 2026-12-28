@@ -27,8 +27,8 @@ the owner ends, and the supervisor revokes the registration instead of restartin
 owner. Registrations from an ordinary shell, and older peers without an owner binding, remain persistent until
 revoked; Splice does not infer an owner for them.
 
-Anything can be a peer: a bot, a script, another agent harness. Claude Code sessions and Desktop Antigravity
-(`splice desktop acp`) sessions open their own peer inbox sockets natively; anything else registers or attaches via
+Anything can be a peer: a bot, a script, another agent harness. Claude Code sessions and local ACP harnesses
+(`splice desktop acp --harness <id>`) with an ACP inbox open their own peer sockets; anything else registers or attaches via
 `splice peer` and reads its inbox or a webhook, as below. A program that wants its peer to live and die with it passes
 `--owner <pid>`: the CLI reads that process's kernel start time and binds the peer to it exactly as it binds a
 `codex`, `claude`, or `agy` ancestor. A pid that names no running process is refused before the daemon is called.
@@ -142,7 +142,7 @@ until the message's end is known, and then `delivered`, or why it was lost.
 
 ### When the recipient is answering
 
-A Desktop Antigravity session (`splice desktop acp`) takes a message between answers. One that comes while it answers
+A local `splice desktop acp --harness <id>` session with an ACP inbox takes a message between answers. One that comes while it answers
 waits, and its sender gets `held` at once. When the answer ends, the waiting messages go to the session in the order
 they came, each one after the answer to the one before it.
 
@@ -185,9 +185,9 @@ checks the pid only.
 For scripts and harness child processes, `--as` may be omitted. `splice peer send`, `inbox`, and `status` resolve
 the acting peer in this order: explicit `--as <name>`, `SPLICE_PEER_KEY_FILE=<path>`, `SPLICE_PEER_NAME=<name>`, an
 owner-bound peer owned by an ancestor process in `<settings dir>/peers/`, and finally `CODEX_THREAD_ID`. The key is
-always read from its file and sent as a bearer header, never appearing in the command line or output. Desktop Antigravity (`splice desktop acp`) auto-registers an owner-bound `nativeInbox` peer (reusing its own UDS inbox
+always read from its file and sent as a bearer header, never appearing in the command line or output. An auto-subscribed local ACP harness with an ACP inbox (`splice desktop acp --harness <id>`) registers an owner-bound `nativeInbox` peer (reusing its own UDS inbox
 socket without spawning a duplicate `peer-host` helper) and exports `SPLICE_PEER_NAME` and `SPLICE_PEER_KEY_FILE` into
-`agy` automatically.
+the child program automatically. Gemini Code runs under `seatd-pipe --agy`, not this local ACP command.
 
 ## Message a session on another machine
 

@@ -595,7 +595,7 @@ class DesktopGeminiTransportTest {
                 *'"method":"session/prompt"'*)
                   if [[ -f ".agents/hooks.json" ]]; then
                     cmd=${'$'}(sed -n 's/.*"command":"\([^"]*\)".*/\1/p' .agents/hooks.json)
-                    printf '{}' | sh -c "${'$'}cmd" > "@DIR@/hook.${'$'}turn"
+                    (cd / && printf '{}' | sh -c "${'$'}cmd") > "@DIR@/hook.${'$'}turn"
                   fi
                   printf '%s\n' "${'$'}line" > "@DIR@/reading" && mv "@DIR@/reading" "@DIR@/prompt.${'$'}turn"
                   for ((at = 0; ; at++)); do

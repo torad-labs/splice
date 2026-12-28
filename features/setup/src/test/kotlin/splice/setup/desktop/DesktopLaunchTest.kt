@@ -6,6 +6,7 @@ package splice.setup.desktop
 
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.terminal.TerminalOutput
@@ -29,7 +30,7 @@ class DesktopLaunchTest(@param:TempDir private val tmp: Path) {
             "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST" to "1",
         ) + vars
         return runBlocking {
-            DesktopLaunch(EnvReader { env[it] }, TerminalOutput { said += it }, acp = acp, input = nothing())
+            DesktopLaunch(EnvReader { env[it] }, TerminalOutput { said += it }, input = nothing())
                 .run(listOf(STATE_DIR_FLAG, tmp.resolve("state").toString()) + command)
         }
     }
@@ -39,20 +40,22 @@ class DesktopLaunchTest(@param:TempDir private val tmp: Path) {
 
     private fun key() = DesktopKey(tmp.resolve("state/desktop-key")) {}.get()
 
-    /** A stand-in for `splice desktop acp`: writes the arguments it was started with, and the bearer it was given. */
-    private val acp = listOf("sh", "-c", "printf '%s\\n' \"\${ANTHROPIC_AUTH_TOKEN-UNSET}\" \"\$@\" > '$out'", "acp")
-
     private fun nothing() = ByteArrayInputStream(ByteArray(0))
 
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
-    fun `a session on an Antigravity model runs on splice desktop acp in place of Claude Code, with no key`() {
+    fun `Gemini Code starts the native seatd translator without the gateway key`() {
+        val bin = Files.createDirectories(tmp.resolve("home/.local/bin"))
+        val script = "#!/bin/sh\nprintf '%s\\n' \"\${ANTHROPIC_AUTH_TOKEN-UNSET}\" \"\$@\" > '$out'\n"
+        for (name in listOf("seatd", "seatd-pipe")) {
+            assertTrue(Files.writeString(bin.resolve(name), script).toFile().setExecutable(true))
+        }
         val claude = "/opt/claude-code/2.1.300/claude"
         val args = listOf("--output-format", "stream-json", "--input-format", "stream-json")
         val model = "--model=claude-antigravity--neon"
         assertEquals(0, launch(mapOf(GATEWAY to door), claude, *args.toTypedArray(), model))
         assertEquals(
-            listOf("UNSET", "--stands-in-for=$claude") + args + model,
+            listOf("UNSET", "--agy", "--stands-in-for=$claude") + args + model,
             Files.readAllLines(out),
         )
     }

@@ -62,7 +62,7 @@ class GeminiShimTest {
         }
 
     @Test
-    fun `the shim runs the pinned translator then passes the same model and door credential to Claude without it`(
+    fun `the shim runs the pinned translator but never sends a Gemini Code selection to Claude`(
         @TempDir home: Path,
     ) = UserHome.within(home) {
         val share = home.resolve("share's files")
@@ -87,20 +87,30 @@ class GeminiShimTest {
         assertFalse(Files.readString(shim.path()).contains("desktop acp"))
         val words = listOf("--model", "claude-antigravity--test", "one word pair")
         val withBin = "$bin:/usr/bin:/bin"
-        for ((path, installed) in listOf(withBin to true, withBin to false, "/usr/bin:/bin" to false)) {
-            if (!installed) Files.deleteIfExists(pipe)
-            val child = ProcessBuilder(listOf(shim.path().toString()) + words).directory(home.toFile())
+        fun run(entry: String, path: String): Process =
+            ProcessBuilder(listOf(shim.path().toString()) + words).directory(home.toFile())
                 .redirectErrorStream(true).apply {
                     environment().clear()
                     environment().putAll(vars)
                     environment()["ANTHROPIC_AUTH_TOKEN"] = "test-door"
                     environment()["PATH"] = "${shim.path().parent}:$path"
+                    environment()["CLAUDE_CODE_ENTRYPOINT"] = entry
                 }.start()
-            assertEquals("", child.inputStream.bufferedReader().readText())
-            assertEquals(0, child.waitFor())
-            val expected = if (installed) listOf("--agy") + words else words
-            assertEquals(expected, Files.readAllLines(home.resolve("argv")))
-            assertEquals("test-door", Files.readString(home.resolve("credential")))
+
+        val argv = home.resolve("argv")
+        assertEquals(0, run("claude-desktop-3p", withBin).waitFor())
+        assertEquals(listOf("--agy") + words, Files.readAllLines(argv))
+        assertEquals(0, run("local-agent", withBin).waitFor())
+        assertEquals(words, Files.readAllLines(argv))
+        assertEquals("test-door", Files.readString(home.resolve("credential")))
+        Files.delete(argv)
+        Files.delete(pipe)
+        for (path in listOf(withBin, "/usr/bin:/bin")) {
+            val child = run("claude-desktop-3p", path)
+            val help = child.inputStream.bufferedReader().readText()
+            assertEquals(1, child.waitFor(), help)
+            assertTrue("seatd-pipe --agy" in help && "splice doctor" in help, help)
+            assertFalse(Files.exists(argv))
         }
         assertTrue(shim.current())
         assertEquals(GeminiShimLaid.Current, shim.lay())

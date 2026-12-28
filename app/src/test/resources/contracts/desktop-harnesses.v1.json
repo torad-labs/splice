@@ -1,0 +1,65 @@
+{
+    "version": 1,
+    "default_harness": "claude-code",
+    "harnesses": [
+        {
+            "id": "claude-code",
+            "name": "Claude Code (Splice)",
+            "description": "Claude Code started through Splice's gateway, on the model the session picked"
+        },
+        {
+            "id": "codex",
+            "name": "Codex CLI",
+            "description": "OpenAI's Codex CLI, started by a session launcher that reads Splice's harness map"
+        },
+        {
+            "id": "antigravity",
+            "name": "Antigravity",
+            "description": "Google's agy via seatd's native stream for Desktop Code, or via ACP on Splice's gateway"
+        }
+    ],
+    "families": [
+        {
+            "family": "openai",
+            "harness": "codex",
+            "enabled": true,
+            "set_by": "console"
+        },
+        {
+            "family": "antigravity",
+            "harness": "antigravity",
+            "enabled": true,
+            "set_by": "default"
+        }
+    ],
+    "switches": [
+        {
+            "prefix": "claude-codex--",
+            "provider": "codex",
+            "family": "openai",
+            "harness": "codex",
+            "enabled": true
+        },
+        {
+            "prefix": "claude-oai--",
+            "provider": "codex",
+            "family": "openai",
+            "harness": "codex",
+            "enabled": true
+        },
+        {
+            "prefix": "claude-xai--",
+            "provider": "xai",
+            "family": null,
+            "harness": "claude-code",
+            "enabled": true
+        },
+        {
+            "prefix": "claude-antigravity--",
+            "provider": "antigravity",
+            "family": "antigravity",
+            "harness": "antigravity",
+            "enabled": true
+        }
+    ]
+}

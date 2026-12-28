@@ -36,7 +36,7 @@ internal class AgyFolders {
         if ("posix" !in parent.fileSystem.supportedFileAttributeViews()) return make()
         val owner = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
         return try {
-            AgyScratch(Files.createDirectory(parent.resolve(SPLICE_AGY_PREFIX + identity), owner))
+            marked(Files.createDirectory(parent.resolve(SPLICE_AGY_PREFIX + identity), owner))
         } catch (failure: IOException) {
             log("[antigravity] using isolated temporary workspace (${SafeFailureText.render(failure)})\n")
             make()
@@ -45,9 +45,20 @@ internal class AgyFolders {
 
     /** The folder made now, for the one run that asked. */
     fun make(): AgyScratch = try {
-        AgyScratch(Files.createTempDirectory(SPLICE_AGY_PREFIX))
+        marked(Files.createTempDirectory(SPLICE_AGY_PREFIX))
     } catch (noFolder: IOException) {
         AgyScratch(null, "agy's scratch folder could not be made (${SafeFailureText.render(noFolder)})")
+    }
+
+    /** Only a directory just created by us reaches here. Never start a child in an unmarked workspace. */
+    private fun marked(folder: Path): AgyScratch {
+        try {
+            Files.createFile(folder.resolve(".seatd-no-mirror"))
+        } catch (failure: IOException) {
+            Files.delete(folder)
+            throw failure
+        }
+        return AgyScratch(folder)
     }
 }
 

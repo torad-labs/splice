@@ -2,7 +2,7 @@
 // Code tab session with, as `splice desktop launch` receives it: the words that start the program (Claude Code, or
 // another wrapper with flags of its own in front of it) and Claude Code's own arguments after them. It says which model
 // the session starts on, which session it takes up and whether it speaks stream-json, and it is rewritten for the
-// program a live model switch starts next: Claude Code again with `--resume`, or `splice desktop acp` standing in.
+// program a live model switch starts next: Claude Code again with `--resume`, or `seatd-pipe --agy` standing in.
 package splice.desktop.pipe
 
 import splice.provider.antigravity.ANTIGRAVITY_MODEL_PREFIX
@@ -22,8 +22,8 @@ public data class ClaudeLine(public val words: List<String>, public val args: Li
     /** Whether Desktop talks to the program in stream-json on its standard input, which a live switch needs. */
     public val streamJson: Boolean get() = last(LINE_INPUT_FORMAT_FLAG) == LINE_STREAM_JSON
 
-    /** `splice desktop acp`'s arguments for this line: the Claude Code it stands in for, then Desktop's own. */
-    public fun acpArgs(): List<String> = listOf("$STANDS_IN_FOR=${words.last()}") + args
+    /** `seatd-pipe --agy`'s arguments for this line: the Claude Code it stands in for, then Desktop's own. */
+    public fun standInArgs(): List<String> = listOf("$STANDS_IN_FOR=${words.last()}") + args
 
     /** This line for a session switched to [model], taking up session [resume] when it is known. Whatever chose the
      *  session before (a fork, `--continue`) is dropped: the session is the one [resume] names now. */
@@ -31,11 +31,12 @@ public data class ClaudeLine(public val words: List<String>, public val args: Li
         val kept = without(setOf(LINE_MODEL_FLAG, LINE_SESSION_ID_FLAG, LINE_RESUME_FLAG))
             .filterNot { it in LINE_SESSION_CHOICE_FLAGS }
         val taken = resume?.let { listOf(LINE_RESUME_FLAG, it) }.orEmpty()
-        return copy(args = kept + listOf(LINE_MODEL_FLAG, model) + taken)
+        val tail = args.dropWhile { it != "--" }
+        return copy(args = kept + listOf(LINE_MODEL_FLAG, model) + taken + tail)
     }
 
     /** The value [flag] is given last, written `--flag=value` or `--flag value`. */
-    private fun last(flag: String): String? = args.indices.mapNotNull { at ->
+    private fun last(flag: String): String? = args.indices.takeWhile { args[it] != "--" }.mapNotNull { at ->
         val arg = args[at]
         when {
             arg.startsWith("$flag=") -> arg.substringAfter('=')
@@ -48,7 +49,7 @@ public data class ClaudeLine(public val words: List<String>, public val args: Li
     private fun without(flags: Set<String>): List<String> {
         val kept = mutableListOf<String>()
         var at = 0
-        while (at < args.size) {
+        while (at < args.size && args[at] != "--") {
             val arg = args[at++]
             if (arg.substringBefore('=') !in flags) {
                 kept += arg
@@ -64,15 +65,22 @@ public data class ClaudeLine(public val words: List<String>, public val args: Li
 public class ClaudeLineReader {
     /** [command] as words and arguments. Claude Code's own word ends the words, so a wrapper in front keeps its own
      *  flags; with no word named `claude`, the arguments start at the first flag after the program's word. */
-    public fun of(command: List<String>): ClaudeLine {
-        val claude = command.indexOfFirst { it.substringAfterLast('/').substringAfterLast('\\') in LINE_CLAUDE_NAMES }
+    public fun of(command: List<String>, defaultModel: String? = null): ClaudeLine {
+        val claude = command.takeWhile { it != "--" }.indexOfFirst {
+            it.substringAfterLast('/').substringAfterLast('\\') in LINE_CLAUDE_NAMES
+        }
         val first = command.drop(1).indexOfFirst { it.startsWith("-") }
         val split = when {
             claude >= 0 -> claude + 1
             first < 0 -> command.size
             else -> first + 1
         }
-        return ClaudeLine(command.take(split), command.drop(split))
+        val line = ClaudeLine(command.take(split), command.drop(split))
+        return if (line.model == null && defaultModel?.startsWith(ANTIGRAVITY_MODEL_PREFIX) == true) {
+            line.copy(args = listOf(LINE_MODEL_FLAG, defaultModel) + line.args)
+        } else {
+            line
+        }
     }
 }
 

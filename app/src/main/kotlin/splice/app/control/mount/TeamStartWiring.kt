@@ -5,6 +5,7 @@
 package splice.app.control.mount
 
 import splice.accounts.pool.HeadAccountPinSource
+import splice.app.control.LiveBooks
 import splice.app.control.ManagedHead
 import splice.sessions.http.moves.SessionHandover
 import splice.sessions.http.teams.AccountPins
@@ -50,9 +51,9 @@ internal class HeadStartCommands(
 /** Pins the new session to the slot's account, through the head's own pool (the same pin POST
  *  /api/auth/{head}/switch makes with a session). False when the head has no pool or no such account, which
  *  the route reports rather than starting a member on whichever account the policy would have picked. */
-internal class PoolAccountPins(private val heads: Map<String, ManagedHead>) : AccountPins {
+internal class PoolAccountPins(private val books: LiveBooks) : AccountPins {
     override fun pin(head: String, label: String, session: String): Boolean {
-        val pool = heads[head]?.authSurface?.accountPool as? HeadAccountPinSource ?: return false
+        val pool = books.all()[head]?.accounts as? HeadAccountPinSource ?: return false
         return pool.pin(label, session)
     }
 }

@@ -7,7 +7,7 @@
 // tags, which the approved page does not have.)
 import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
-import { launch, servedFamilies, stub, type Stub } from "./deck-stub.ts";
+import { launch, provider, served, servedFamilies, stub, type Stub } from "./deck-stub.ts";
 
 const MIN = 60_000, NOW = Date.now();
 const proj = { id: "/work/harbor", name: "harbor", label: "harbor" };
@@ -19,13 +19,15 @@ const session = (id: string, name: string, over: Record<string, unknown> = {}) =
 const SESSIONS = [
   session("s-lead", "chart-lead", { status: "working" }),
   session("s-build", "chart-builder"),
-  session("s-loose", "tide-reader"),
+  session("s-loose", "tide-reader", {
+    head: "door", route: "door", model: "claude-openai--made-up-gpt", served_model: "made-up-gpt", account_provider: "openai", account_pin: "work",
+  }),
 ];
 const TEAM = {
   id: "t1", name: "harbor-crew", goal: "Chart the harbor", repo: "/work/harbor", archived: false,
   slots: [
     { id: "lead", role: "Lead", head: "claude", lead: true, session: "s-lead", instructions: "Plan first." },
-    { id: "builder", role: "Builder", head: "claude", lead: false, session: "s-build" },
+    { id: "builder", role: "Builder", head: "claude", account: "work", lead: false, session: "s-build" },
     { id: "reviewer", role: "Reviewer", head: "claude", lead: false, session: "s-trust" },
   ],
 };
@@ -43,12 +45,13 @@ let browser: Browser;
 beforeAll(async () => {
   s = stub({
     "/api/heads": { heads: [{ key: "claude", label: "claude-splice", gate: {} }, { key: "codex", label: "codex", gate: {} }] },
-    ...servedFamilies([{key: "claude", family: "anthropic", provider: "claude", models: [["made-up-opus", "Made Opus"], ["made-up-sonnet", "Made Sonnet"]]}, {key: "codex", family: "openai", provider: "codex", models: [["made-up-gpt", "Made GPT"]]}]),
+    ...servedFamilies([{ key: "claude", family: "anthropic", models: [["made-up-opus", "Made Opus"], ["made-up-sonnet", "Made Sonnet"]] },
+      { key: "codex", family: "openai", models: [["made-up-gpt", "Made GPT"]] }]),
     "/api/models": { heads: [{ head: "claude", models: [{ id: "made-up-opus", label: "Made Opus" }, { id: "made-up-sonnet", label: "Made Sonnet" }] }, { head: "codex", models: [{ id: "made-up-gpt", label: "Made GPT" }] }] },
     "/api/sessions": { reading: true, sessions: SESSIONS },
     "/api/teams": { teams: [TEAM, ENDED] },
     "/api/accounts": { accounts: [
-      { label: "work", display_name: "Work login", heads: ["claude"], provider: "anthropic", kind: "client", seven_day_used_percent: 94 },
+      { label: "work", display_name: "Work login", heads: ["claude"], provider: "anthropic", gateway_labels: { anthropic: "work-gateway" }, kind: "client", seven_day_used_percent: 94 },
       { label: "home", display_name: "Home login", heads: ["claude"], provider: "anthropic", kind: "client", seven_day_used_percent: 12 },
     ] },
     "/api/teams/t1/economics": { slots: [{ slot: "lead", week: week(1200, 40) }, { slot: "builder", week: week(300, 10) }, { slot: "reviewer", week: week(0, 0) }] },
@@ -76,6 +79,42 @@ const glass = (page: Page) => page.locator(".lens:not([hidden])");
 const member = (page: Page, slot: string) => page.locator(`.band[data-team="t1"] [data-member="${slot}"]`);
 const sent = (method: string, path: string) => s.calls.filter((c) => c.method === method && c.path === path).map((c) => c.body);
 const lr = (page: Page, name: string) => glass(page).locator(".lr").filter({ has: page.locator(".lr-nm", { hasText: name }) });
+const menuItem = (page: Page, name: string) => page.locator(".menu:not([hidden])").getByRole("menuitem", { name, exact: true });
+async function pick(page: Page, field: string, name: string) {
+  await lr(page, field).locator(".pickbtn").click();
+  await menuItem(page, name).click();
+}
+// Pilot also reports tab focus and page unload, independently of Teams.
+const writes = (on: Stub) => on.calls.filter(c => c.method !== "GET" && !c.path.startsWith("/api/console/")).map(c => [c.method, c.path, c.body]);
+
+// No legacy commands. Providers can share a name and a model id; models within one provider can share a label.
+function gatewayTeams(answers: Stub["answers"] = {}) {
+  const west = provider("west", "Harbor", "openai", [
+    ["shared", "Swift"], ["two", "Two"], ["three", "Three"], ["four", "Four"], ["five", "Five"],
+    ["six", "Twin"], ["seven", "Twin"], ["hidden", "Hidden"],
+  ]);
+  west.models[5]!.selector = "claude-west--exact-six";
+  west.models[7]!.served = false;
+  west.served_count = 7;
+  const catalog = served(west,
+    provider("east", "Harbor", "openai", [["shared", "Swift"]]),
+    provider("desktop", "Desktop only", "openai", [["desktop", "Desktop model"]], { desktop_only: true }),
+    provider("offline", "Offline", "openai", [["offline", "Unbuilt model"]]));
+  return stub({
+    ...catalog,
+    "/api/gateway": { ...catalog["/api/gateway"], unbuilt_providers: [{ key: "offline", reason: "Not built" }] },
+    "/api/heads": { heads: [] },
+    "/api/teams": { teams: [] },
+    "/api/sessions": { sessions: [] },
+    "/api/projects": { projects: [{ ...proj, root: proj.id }] },
+    "/api/accounts": { accounts: [
+      { provider: "other", gateway_labels: { other: "elsewhere", west: "port" }, heads: [], label: "joined", display_name: "Port login", kind: "client" },
+      { provider: "east", heads: [], label: "starboard", display_name: "Starboard login", kind: "client" },
+    ] },
+    "PUT /api/teams": { id: "t2" },
+    ...answers,
+  });
+}
 
 test("a team's band carries its week, its lead's login and today's messages on the wire; ended teams are not bands", async () => {
   const page = await at();
@@ -101,8 +140,11 @@ test("a member's glass changes its role, model, login and instructions through t
     await member(page, "builder").click();
     await lr(page, "Role").getByRole("radio", { name: "Reviewer" }).click();
     await expect.poll(() => sent("PUT", "/api/teams/t1").map((b) => (b as { slots: { id: string; role: string }[] }).slots.find((x) => x.id === "builder")?.role)).toEqual(["Reviewer"]);
-    await lr(page, "Model").getByRole("radio", { name: "Made Sonnet" }).click();
-    await expect.poll(() => sent("PUT", "/api/teams/t1").map((b) => (b as { slots: { id: string; model?: string }[] }).slots.find((x) => x.id === "builder")?.model).pop()).toBe("made-up-sonnet");
+    // Even a provider linked to a legacy command takes its explicit gateway selector on a model edit.
+    await pick(page, "Model", "Claude · Made Sonnet");
+    await expect.poll(() => sent("PUT", "/api/teams/t1").at(-1)).toMatchObject({
+      slots: [{ head: "claude" }, { id: "builder", head: "door", model: "claude-anthropic--made-up-sonnet", account: "work-gateway" }, { head: "claude" }],
+    });
     // the login pick offers this command's own logins, by the names Accounts gives them
     await lr(page, "Login").locator(".pickbtn").click();
     const offered = (await page.locator(".menu:not([hidden]) button[role=menuitem]").allInnerTexts()).join(" | ");
@@ -117,6 +159,230 @@ test("a member's glass changes its role, model, login and instructions through t
     await page.close();
   }
 }, 40_000);
+
+test("with no heads, Create and start uses the chosen served selector and pin for every slot, never a default", async () => {
+  const on = gatewayTeams();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  try {
+    await page.goto(`${on.url}/teams.html`);
+    await page.locator('[data-open="new"]').click();
+    await lr(page, "Name").locator("input").fill("breakwater");
+    const start = glass(page).getByRole("button", { name: "Create and start" });
+    await expect(start).toBeDisabled();
+    await lr(page, "Model").getByRole("button", { name: "Choose a model" }).click();
+    // The hidden eighth row, Desktop provider and unbuilt provider are absent. Neither Twin is ambiguous.
+    await expect(page.locator(".menu:not([hidden]) [role=menuitem]")).toHaveText([
+      "Harbor · west · Swift", "Harbor · west · Two", "Harbor · west · Three", "Harbor · west · Four",
+      "Harbor · west · Five", "Harbor · west · Twin · six", "Harbor · west · Twin · seven", "Harbor · east · Swift",
+    ]);
+    await menuItem(page, "Harbor · west · Twin · seven").click();
+    await pick(page, "Login", "Port login");
+    await pick(page, "Model", "Harbor · west · Twin · six");
+    await expect(lr(page, "Login").locator(".pickbtn")).toHaveText("Port login");
+    bunExpect(writes(on)).toEqual([]);
+    await start.click();
+    const target = { head: "door", model: "claude-west--exact-six", account: "port" };
+    // Starts are independent; only the roster must arrive first.
+    await expect.poll(() => {
+      const [create, ...starts] = writes(on);
+      return [create, ...starts.sort()];
+    }).toEqual([
+      ["PUT", "/api/teams", { name: "breakwater", repo: proj.id, goal: "", slots: [
+        { id: "lead", role: "Lead", lead: true, ...target },
+        { id: "builder-1", role: "Builder", lead: false, ...target },
+        { id: "builder-2", role: "Builder", lead: false, ...target },
+      ] }],
+      ["POST", "/api/teams/t2/slots/builder-1/start", {}],
+      ["POST", "/api/teams/t2/slots/builder-2/start", {}],
+      ["POST", "/api/teams/t2/slots/lead/start", {}],
+    ]);
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 30_000);
+
+test("a provider's synthetic primary is not a pin, even when the same login is pooled elsewhere", async () => {
+  const on = gatewayTeams({
+    "/api/accounts": {
+      provider_pools: { west: { single_login: true }, east: { single_login: false } },
+      accounts: [
+        { single_login: false, gateway_labels: { west: "primary", east: "work" }, label: "work", display_name: "Work login" },
+        { single_login: true, gateway_labels: { east: "other" }, label: null, display_name: "Other login" },
+      ],
+    },
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  try {
+    await page.goto(`${on.url}/teams.html`);
+    await page.locator('[data-open="new"]').click();
+    await pick(page, "Model", "Harbor · west · Swift");
+    await expect(lr(page, "Login")).toBeHidden();
+    await pick(page, "Model", "Harbor · east · Swift");
+    await lr(page, "Login").locator(".pickbtn").click();
+    await expect(menuItem(page, "Work login")).toBeVisible();
+    await expect(menuItem(page, "Other login")).toBeVisible();
+    bunExpect(writes(on)).toEqual([]);
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 30_000);
+
+test("a lost save reply reuses its key; a failed slot can change a stale model and clear a missing pin without restarting the others", async () => {
+  type Slot = { id: string; role: string; lead: boolean; head: string; model: string; account?: string };
+  type Saved = { id: string; name: string; slots: Slot[] };
+  const keys: (string | null)[] = [], running = new Set<string>();
+  let saved: Saved | undefined;
+  const on = gatewayTeams({
+    "/api/teams": () => ({ teams: saved ? [{ ...saved, slots: saved.slots.map(slot =>
+      running.has(slot.id) ? { ...slot, session: "run-" + slot.id } : slot) }] : [] }),
+    "/api/sessions": () => ({ sessions: [...running].map(id => {
+      const slot = saved!.slots.find(s => s.id === id)!;
+      return session("run-" + id, id, { head: "door", route: "door", model: slot.model, account: slot.account });
+    }) }),
+    "PUT /api/teams": (_url: URL, body: unknown, req: Request) => {
+      keys.push(req.headers.get("Idempotency-Key"));
+      if (!saved) {
+        saved = { ...(body as Saved), id: "t2" };
+        return Response.json({ error: "Save reply lost" }, { status: 502 });
+      }
+      if (keys.at(-1) !== keys[0]) return Response.json({ error: "Duplicate team" }, { status: 409 });
+      return saved;
+    },
+    "PUT /api/teams/t2": (_url: URL, body: unknown) => { saved = body as Saved; return saved; },
+  });
+  const ids = ["lead", "builder-1", "builder-2"];
+  for (const id of ids) {
+    on.answers[`POST /api/teams/t2/slots/${id}/start`] = () => {
+      const slot = saved!.slots.find(s => s.id === id)!;
+      if (id === "builder-1" && (slot.account || slot.model !== "claude-east--fresh")) {
+        on.answers["/api/accounts"] = { accounts: [] };
+        on.answers["/api/gateway"] = served(provider("east", "Ridge", "openai", [["fresh", "Fresh"]]))["/api/gateway"];
+        return Response.json({ error: "Login port is gone" }, { status: 409 });
+      }
+      running.add(id);
+      return {};
+    };
+  }
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  try {
+    await page.goto(`${on.url}/teams.html`);
+    await page.locator('[data-open="new"]').click();
+    await pick(page, "Model", "Harbor · west · Twin · six");
+    await pick(page, "Login", "Port login");
+    const create = glass(page).getByRole("button", { name: "Create and start" });
+    await create.click();
+    await expect(glass(page)).toContainText("Save reply lost");
+    await create.click();
+
+    const band = page.locator('.band[data-team="t2"]');
+    await expect(band.locator('[data-member="builder-1"]')).toContainText("Start failed");
+    for (const id of ["lead", "builder-2"]) await expect(band.locator(`[data-member="${id}"]`)).toContainText("finished a step");
+    await expect(glass(page).locator("h3")).toHaveText("builder-1");
+    await expect(glass(page)).toContainText("Login port is gone");
+    await expect(create).toHaveCount(0);
+    await expect(lr(page, "Model")).toContainText("not served");
+    await pick(page, "Login", "No pin");
+    await expect(lr(page, "Login")).toHaveCount(0);
+    await pick(page, "Model", "Ridge · Fresh");
+    await expect(band.locator('[data-member="builder-1"]')).toContainText("Ridge · Fresh");
+    await glass(page).getByRole("button", { name: "Retry start" }).click();
+    await expect(band.locator('[data-member="builder-1"]')).toContainText("finished a step");
+    await expect(glass(page)).not.toContainText("Login port is gone");
+
+    bunExpect(keys[0]).toBeTruthy();
+    bunExpect(keys).toEqual([keys[0], keys[0]]);
+    const edits = on.calls.filter(c => c.method === "PUT" && c.path === "/api/teams/t2");
+    bunExpect(edits.map(c => (c.body as Saved).slots.find(s => s.id === "builder-1"))).toEqual([
+      { id: "builder-1", role: "Builder", lead: false, head: "door", model: "claude-west--exact-six" },
+      { id: "builder-1", role: "Builder", lead: false, head: "door", model: "claude-east--fresh" },
+    ]);
+    bunExpect(on.calls.filter(c => c.method === "POST" && c.path.startsWith("/api/teams/")).map(c => c.path).sort()).toEqual([
+      "/api/teams/t2/slots/builder-1/start", "/api/teams/t2/slots/builder-1/start",
+      "/api/teams/t2/slots/builder-2/start", "/api/teams/t2/slots/lead/start",
+    ]);
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 40_000);
+
+test("editing a running member only saves future starts, keeps its provider pin and clears it across providers", async () => {
+  const legacy = {
+    id: "lead", role: "Lead", lead: true, head: "old", model: "legacy-model", account: "old-pin", bind_by_rule: true,
+    instructions: "  Keep this prefix.\n",
+  };
+  const builder = { id: "builder", role: "Builder", lead: false, head: "door" };
+  let next: object = { ...builder, model: "claude-west--shared", account: "port" };
+  const on = gatewayTeams({
+    "/api/teams": () => ({ teams: [{ ...TEAM, slots: [legacy, { ...next, session: "s-build" }] }] }),
+    "/api/sessions": { sessions: [session("s-build", "chart-builder", {
+      head: "door", route: "door", model: "claude-west--shared", account_provider: "west", account: "port",
+    })] },
+    "PUT /api/teams/t1": (_url: URL, body: unknown) => { next = (body as { slots: object[] }).slots[1]!; return {}; },
+  });
+  const edit = (fields: object) => ["PUT", "/api/teams/t1", {
+    id: TEAM.id, name: TEAM.name, repo: TEAM.repo, goal: TEAM.goal, slots: [legacy, { ...builder, ...fields }],
+  }];
+  const page = await browser.newPage({ viewport: { width: 3600, height: 1900 } });
+  try {
+    await page.goto(`${on.url}/teams.html`);
+    await member(page, "builder").click();
+    await expect(lr(page, "Model")).toContainText("For future starts only");
+    await expect(lr(page, "Login").locator(".pickbtn")).toHaveText("Port login");
+    await pick(page, "Model", "Harbor · west · Twin · seven");
+    await pick(page, "Model", "Harbor · east · Swift");
+    await expect(lr(page, "Login").locator(".pickbtn")).toHaveText("No pin");
+    await pick(page, "Login", "Starboard login");
+    await expect.poll(() => writes(on)).toEqual([
+      edit({ model: "claude-west--seven", account: "port" }),
+      edit({ model: "claude-east--shared" }),
+      edit({ model: "claude-east--shared", account: "starboard" }),
+    ]);
+    await expect(member(page, "builder")).toContainText("Harbor · west · Swift");
+    await expect(lr(page, "Model").locator(".pickbtn")).toHaveText("Harbor · east · Swift");
+    await expect(lr(page, "Login")).toContainText("Running on Port login");
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 30_000);
+
+test("Add member starts only the explicitly chosen model; adding a running session binds it without a restart or new pin", async () => {
+  const lead = { id: "lead", role: "Lead", head: "old", lead: true };
+  let slots: object[] = [lead];
+  const on = gatewayTeams({
+    "/api/teams": () => ({ teams: [{ ...TEAM, slots }] }),
+    "/api/sessions": { sessions: [session("reader", "tide-reader", {
+      head: "door", route: "door", model: "claude-east--shared", served_model: "shared", account_provider: "east", account: "starboard",
+    })] },
+    "PUT /api/teams/t1": (_url: URL, body: unknown) => { slots = (body as { slots: object[] }).slots; return {}; },
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  try {
+    await page.goto(`${on.url}/teams.html`);
+    await page.locator('.tc[data-team="t1"]').click();
+    const add = glass(page).getByRole("button", { name: "Add member" });
+    await add.click();
+    await menuItem(page, "New session on Harbor · west · Twin · six").click();
+    await expect(member(page, "member")).toContainText("Harbor · west · Twin · six");
+    await add.click();
+    await page.locator(".menu:not([hidden])").getByRole("menuitem", { name: /tide-reader/ }).click();
+    const details = { id: TEAM.id, name: TEAM.name, goal: TEAM.goal, repo: TEAM.repo };
+    const started = { id: "member", role: "Builder", lead: false, head: "door", model: "claude-west--exact-six" };
+    const joined = { id: "member-2", role: "Builder", lead: false, head: "door", model: "claude-east--shared" };
+    await expect.poll(() => writes(on)).toEqual([
+      ["PUT", "/api/teams/t1", { ...details, slots: [lead, started] }],
+      ["POST", "/api/teams/t1/slots/member/start", {}],
+      ["PUT", "/api/teams/t1", { ...details, slots: [lead, started, joined] }],
+      ["PUT", "/api/teams/t1/sessions", { bindings: { "member-2": "reader" } }],
+    ]);
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 30_000);
 
 // Nov 21, 2026: the glass was drawn again after every read, changed or not, so a menu opened in it closed by itself
 // within five seconds. The test above failed on a slow machine when a read landed between opening the login menu and
@@ -294,7 +560,10 @@ test("the sessions on no team are counted and become a team; an ended team is re
     await glass(page).locator(".pick", { hasText: "tide-reader" }).click();
     await glass(page).locator("input").fill("tide-crew");
     await glass(page).getByRole("button", { name: "Make a team of 1" }).click();
-    await expect.poll(() => sent("PUT", "/api/teams").map((b) => (b as { name: string }).name)).toEqual(["tide-crew"]);
+    await expect.poll(() => sent("PUT", "/api/teams")).toEqual([{
+      name: "tide-crew", goal: "", repo: proj.id,
+      slots: [{ id: "lead", role: "Lead", head: "door", model: "claude-openai--made-up-gpt", account: "work", lead: true }],
+    }]);
     await expect.poll(() => sent("PUT", "/api/teams/t2/sessions")).toEqual([{ bindings: { lead: "s-loose" } }]);
     await page.locator('[data-open="ended"]').click();
     await expect(glass(page)).toContainText("old-dock");
@@ -315,7 +584,8 @@ test("team cards carry deterministic project accents and Suggested teams propose
   let teamsList: Record<string, unknown>[] = [TEAM];
   const sugStub = stub({
     "/api/heads": { heads: [{ key: "claude", label: "claude-splice", gate: {} }, { key: "codex", label: "codex", gate: {} }] },
-    ...servedFamilies([{key: "claude", family: "anthropic", provider: "claude", models: [["made-up-opus", "Made Opus"]]}, {key: "codex", family: "openai", provider: "codex", models: [["made-up-gpt", "Made GPT"]]}]),
+    ...servedFamilies([{ key: "claude", family: "anthropic", models: [["made-up-opus", "Made Opus"]] },
+      { key: "codex", family: "openai", models: [["made-up-gpt", "Made GPT"]] }]),
     "/api/models": { heads: [{ head: "claude", models: [{ id: "made-up-opus", label: "Made Opus" }] }, { head: "codex", models: [{ id: "made-up-gpt", label: "Made GPT" }] }] },
     "/api/projects": {
       projects: [
@@ -330,7 +600,10 @@ test("team cards carry deterministic project accents and Suggested teams propose
         ...SESSIONS,
         // Multi-worktree active project without a team -> should be suggested
         makeSess("r-1", "reef-lead", "/work/reef", "reef", { status: "working", repo: { root: "/work/reef", worktree: "/work/reef/feat-a" } }),
-        makeSess("r-2", "reef-ui", "/work/reef", "reef", { status: "idle", head: "codex", repo: { root: "/work/reef", worktree: "/work/reef/feat-b" } }),
+        makeSess("r-2", "reef-ui", "/work/reef", "reef", {
+          status: "idle", head: "door", route: "door", model: "claude-openai--made-up-gpt", account_provider: "openai",
+          repo: { root: "/work/reef", worktree: "/work/reef/feat-b" },
+        }),
         makeSess("r-past", "reef-old", "/work/reef", "reef", { availability: "gone", status_updated_at: sugNow - 2 * 86_400_000 }),
         // Two co-active sibling repos working concurrently -> should be suggested
         makeSess("a-1", "api-worker", "/work/api", "api", { status: "working" }),
@@ -348,13 +621,11 @@ test("team cards carry deterministic project accents and Suggested teams propose
     "/api/teams/t1/slots/reviewer/screen": TRUST,
     "PUT /api/teams": (_u: URL, body: unknown) => {
       const b = body as { name: string; repo: string; slots: { id: string; role: string; head: string; lead: boolean }[] };
-      const created = { id: "t-new", name: b.name, goal: "", repo: b.repo, archived: false, slots: b.slots };
+      const created = { id: "t-" + b.name, name: b.name, goal: "", repo: b.repo, archived: false, slots: b.slots };
       teamsList = [...teamsList, created];
       return created;
     },
-    "PUT /api/teams/t-new/sessions": { id: "t-new" },
-    "/api/teams/t-new/economics": { slots: [] },
-    "/api/teams/t-new/chat": { state: "on", messages: [] },
+    "PUT /api/teams/t-reef/sessions": { id: "t-reef" },
   });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   const page = await context.newPage();
@@ -401,12 +672,28 @@ test("team cards carry deterministic project accents and Suggested teams propose
     // One-click Create team calls PUT /api/teams and binds the suggested live sessions
     await page.locator('#suggested .sg-card[data-suggest="repo:/work/reef"]').getByRole("button", { name: "Create team" }).click();
     await expect.poll(() => sugStub.calls.find((c) => c.method === "PUT" && c.path === "/api/teams")?.body, { timeout: 10_000 })
-      .toMatchObject({ name: "reef", repo: "/work/reef" });
-    await expect.poll(() => sugStub.calls.find((c) => c.method === "PUT" && c.path === "/api/teams/t-new/sessions")?.body, { timeout: 10_000 })
+      .toMatchObject({ name: "reef", repo: "/work/reef", slots: [
+        { id: "lead", head: "claude" }, { id: "member-1", head: "door", model: "claude-openai--made-up-gpt" },
+      ] });
+    await expect.poll(() => sugStub.calls.find((c) => c.method === "PUT" && c.path === "/api/teams/t-reef/sessions")?.body, { timeout: 10_000 })
       .toEqual({ bindings: { lead: "r-1", "member-1": "r-2" } });
     // Once created, reef is now a live team band and no longer suggested
-    await expect(page.locator('.band[data-team="t-new"]')).toBeVisible({ timeout: 10_000 });
-    await expect(page.locator('#suggested .sg-card[data-suggest="repo:/work/reef"]')).toHaveCount(0);
+    await expect(page.locator('.band[data-team="t-reef"]')).toBeVisible({ timeout: 10_000 });
+    await expect(reefCard).toHaveCount(0);
+
+    // History suggests a roster, not a model or an automatic start.
+    const create = orbitCard.getByRole("button", { name: "Create team" });
+    await expect(create).toBeDisabled();
+    await orbitCard.getByRole("button", { name: "Choose a model" }).click();
+    await menuItem(page, "ChatGPT · Made GPT").click();
+    await create.click();
+    await expect(page.locator('.band[data-team="t-orbit"]')).toBeVisible();
+    bunExpect(writes(sugStub).slice(2)).toEqual([
+      ["PUT", "/api/teams", { name: "orbit", repo: "/work/orbit", goal: "", slots: [
+        { id: "lead", role: "Lead", head: "door", model: "claude-openai--made-up-gpt", lead: true },
+        { id: "builder-1", role: "Builder", head: "door", model: "claude-openai--made-up-gpt", lead: false },
+      ] }],
+    ]);
   } finally {
     await context.close();
     sugStub.stop();
@@ -482,7 +769,7 @@ test("long session/worktree names and subtitles stay clipped inside Suggested te
       return { pageOverflow, cardOverflows, overlaps, looseChipOverflow: Math.round(looseChipOverflow * 10) / 10 };
     });
 
-    for (const width of [1440, 1920]) {
+    for (const width of [1440, 1920, 3600]) {
       await page.setViewportSize({ width, height: 1080 });
       const res = await checkLayout();
       bunExpect(res.pageOverflow).toBeLessThanOrEqual(1);

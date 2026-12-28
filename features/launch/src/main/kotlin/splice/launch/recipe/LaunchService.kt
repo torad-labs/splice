@@ -25,11 +25,13 @@ import splice.client.wrap.WrapProfile
 import splice.client.wrap.WrapStateRead
 import splice.client.wrap.WrappedHead
 import splice.core.util.EnvReader
+import splice.launch.LaunchHeads
 import splice.launch.LaunchNotices
 import splice.launch.LaunchOutcome
 import splice.launch.LaunchRecipe
 import splice.launch.LaunchSpec
 import splice.launch.RemoteCommands
+import splice.storage.io.PathProbe
 import splice.storage.process.LaunchOwners
 import splice.topology.TopologyStatePaths
 
@@ -103,6 +105,21 @@ public class LaunchService(
 
     private val prep = LaunchPrep(materializer, claudeBinary, wrapState, onGateway, effort, resume, plugins)
     private val recipeBuilder = LaunchRecipeBuilder(materializer, onGateway, ambient, effort, resume, plugins)
+
+    /** Continue on targets the local door's own home. A profile or a caller's private config root is never a
+     *  destination for a head's transcript. The door recipe clears an inherited head directory. */
+    internal fun continueOnDoor(
+        args: List<String>,
+        caller: LaunchCaller,
+        heads: LaunchHeads,
+        recipe: LaunchRecipe,
+    ): LaunchOutcome.Refused? {
+        val home = wrap.ownHome().configDir
+        val root = recipe.env["CLAUDE_CONFIG_DIR"]
+            ?: caller.inheritedConfigDir?.takeUnless { "CLAUDE_CONFIG_DIR" in recipe.unset }
+        if (!root.isNullOrEmpty() && PathProbe.spelled(root)?.normalize() != home) return null
+        return resume.toDoor(args, caller, heads, home)
+    }
 
     /** The resume hook shares the launch's rewrite and selected original-store root. */
     public val transcriptRewriter: TranscriptModelRewrite

@@ -105,12 +105,17 @@ public class SessionContinue(
         if (request.owner != null && request.owner != owner) return identity.changed()
         val ask = MoveAsk(request, seen, identity.turnAt(before, seen))
         val reply = when (val planned = planner.plan(session, request.wanted)) {
+            MovePlanner.Outcome.Unchanged -> JsonReply(HttpStatusCode.OK, """{"unchanged":true}""")
             is MovePlanner.Outcome.Refused -> planned.reply
             is MovePlanner.Outcome.Go -> {
                 if (identity.owner(planned.move.process) != owner) return identity.changed()
                 executor.execute(planned.move, ask)
             }
         }
-        return if (reply.status == HttpStatusCode.OK) reply else requests.choices(reply, owner)
+        return if (reply.status == HttpStatusCode.OK) {
+            reply
+        } else {
+            requests.choices(reply, owner, before?.route, request.wanted)
+        }
     }
 }

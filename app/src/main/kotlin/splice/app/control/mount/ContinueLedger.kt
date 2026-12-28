@@ -21,9 +21,11 @@ package splice.app.control.mount
 import splice.client.resume.ModelMoves
 import splice.client.resume.MovingTrust
 import splice.core.session.transcript.ModelMove
+import splice.core.topology.DOOR_SEGMENT
 import splice.core.util.WallClock
 import splice.sessions.http.moves.MoveLedger
 import splice.sessions.http.moves.MovingSessionModel
+import splice.sessions.manager.ManagerPointerStore
 import splice.sessions.registry.SessionRecord
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
@@ -32,6 +34,7 @@ import java.util.concurrent.ConcurrentHashMap
 internal class ContinueLedger(
     private val moves: ModelMoves,
     private val moving: MovingTrust,
+    private val manager: ManagerPointerStore,
     private val modelOf: MovingSessionModel,
     private val pressedAt: WallClock = WallClock(System::currentTimeMillis),
 ) : MoveLedger {
@@ -45,14 +48,28 @@ internal class ContinueLedger(
     override fun leaving(record: SessionRecord, to: String, model: String?) {
         val id = record.sessionId ?: return
         val now = pressedAt()
-        pending[id] = ModelMove(null, model.orEmpty(), to, now, record.head, modelOf(record))
-        record.process.cwd?.let { moving.granted(id, Path.of(it), now) }
+        val from = record.head
+        pending[id] = ModelMove(null, model.orEmpty(), to, now, from, modelOf(record))
+        // GatewayStartCommands has validated the exact selector. A door relaunch has no source head.
+        val door = if (to == DOOR_SEGMENT && from != null) {
+            model?.takeIf(String::isNotBlank)?.let { MovingTrust.DoorMove(from, it) }
+        } else {
+            null
+        }
+        record.process.cwd?.let { moving.granted(id, Path.of(it), now, door) }
     }
 
     override fun arrived(session: String, arrivedAs: String) {
         moving.done(session)
         // the mark goes on the session that came back: the launch's copy when the move crossed heads
-        pending.remove(session)?.let { moves.moved(arrivedAs, it) }
+        val move = pending.remove(session) ?: return
+        moves.moved(arrivedAs, move)
+        // Only a completed switch, never a failed attempt or a restart of the same model, changes the next start.
+        if (move.command == DOOR_SEGMENT && move.model != move.fromModel) {
+            manager.read()?.takeIf { it.sessionId == session }?.let {
+                manager.write(it.copy(sessionId = arrivedAs, head = DOOR_SEGMENT, model = move.model))
+            }
+        }
     }
 
     override fun failed(session: String) {

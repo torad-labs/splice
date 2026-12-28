@@ -15,11 +15,10 @@
 //   GET  /api/teams/{id}/economics               lifetime turns, tokens and dollars per slot
 //   and TeamReads' chat and activity, each for ?day= (a UTC date) or ?from=&to= (the caller's day).
 //
-// ECONOMICS joins perf rows on the 8-character session tag the row stores (SESSION_TAG_CHARS
-// in the gateway module, which this module cannot import), over EVERY session a slot ever held
-// (TeamSlot.sessionsHistory): a rebind must not erase a slot's past cost, which is the "never on the
-// live registry" rule of 4.13. Rows on the team's heads that carry no session tag cannot belong to
-// anyone and are left out; the oldest turn the perf files
+// ECONOMICS joins perf rows by session id (the short session tag on older rows), over EVERY session
+// a slot ever held (TeamSlot.sessionsHistory): a rebind must not erase a slot's past cost, which is
+// the "never on the live registry" rule of 4.13. A gateway session can change providers mid-session.
+// Rows without a session are left out; the oldest turn the perf files
 // still hold is named, because the files rotate and a lifetime total reaches only as far back as they
 // do. The lifetime starts at the team's creation (TeamsEconomics.tally), and an archived generation
 // that ended before it is not opened, so the named oldest can be that generation's rotation second:
@@ -68,6 +67,11 @@ public fun interface TeamSource {
     public operator fun invoke(): TeamStore?
 }
 
+/** The gateway's books by storage key, restricted to the team's session ids and legacy tags. */
+public fun interface TeamGatewayBooks {
+    public operator fun invoke(sessions: Set<String>): Map<String, SessionHead>
+}
+
 @Serializable
 private data class BindBody(val bindings: Map<String, String?> = emptyMap())
 
@@ -82,6 +86,7 @@ public class TeamsRoutes(
     texts: SentTextSource,
     private val clock: WallClock = WallClock(System::currentTimeMillis),
     lookup: ProjectLookup = ProjectLookup(ProjectOf { null }, ProjectAt { null }),
+    private val gateway: TeamGatewayBooks? = null,
 ) {
     private val projects = TeamProjects(
         lookup.at,
@@ -139,7 +144,7 @@ public class TeamsRoutes(
     public fun economics(id: String): JsonReply = withStore { store ->
         store.unreadable()?.let { return refuse(HttpStatusCode.InternalServerError, it) }
         val team = store.team(id) ?: return refuse(HttpStatusCode.NotFound, "no such team: $id")
-        JsonReply(HttpStatusCode.OK, TeamEconomics(team, heads, clock()).json().toString())
+        JsonReply(HttpStatusCode.OK, TeamEconomics(team, heads, clock()).json(gateway).toString())
     }
 
     /** A write answering the saved team: a refusal or an unreadable body is a 400 naming why, an

@@ -77,7 +77,10 @@ public class AccountsRoute(
             extras.pools(this)
             putJsonObject("provider_pools") {
                 gateway.forEach { source ->
-                    putJsonObject(source.provider) { AccountPoolJson().write(this, source.pool) }
+                    putJsonObject(source.provider) {
+                        put("single_login", source.singleLogin)
+                        AccountPoolJson().write(this, source.pool)
+                    }
                 }
             }
         }.toString()

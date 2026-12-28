@@ -413,6 +413,14 @@ body.is-conv .comp-wrap .comp {
 .status-lamp { --c: var(--verdigris); }
 .status.is-off .status-lamp { --c: var(--vermilion); }
 
+/* Keep long provider lists and long model names reachable from the steering row. */
+.lens .pick-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); max-height: var(--menu-max-h); overflow-y: auto; }
+.lens .model-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.lens .model-heading strong { font-size: var(--fs-name); font-weight: var(--w-med); overflow-wrap: anywhere; }
+.lens .pk-row { overflow-wrap: anywhere; }
+.lens .pk-row .sub { color: var(--ink-quiet); }
+.lens .pk-row .meter { display: block; width: 100%; margin-top: var(--sp-2); }
+
 /* Keep the original destination and each choice together above the board or conversation. */
 .pending-moves { display: grid; gap: var(--sp-2); margin-bottom: var(--sp-2); min-width: 0; }
 .pending-moves[hidden] { display: none; }

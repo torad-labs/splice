@@ -596,6 +596,7 @@ a.btn { text-decoration: none; }
 .lens { position: absolute; z-index: var(--z-lens); width: var(--lens-w); border-radius: var(--r-lens); padding: var(--sp-5); display: grid; gap: var(--sp-4);
   --lens-bezel: var(--lens-bezel-i); --lens-depth: var(--lens-depth-i); --lens-frost: var(--lens-frost-i); --lens-zoom: var(--lens-zoom-i); --core-a: var(--lens-core-a);
   transform-origin: var(--ox, 0) var(--oy, 50%); transition: transform var(--dur) var(--ease), --mat var(--dur) var(--ease); }
+.lens.manager-question { z-index: var(--z-menu); max-height: var(--menu-max-h); overflow-y: auto; overflow-wrap: anywhere; }
 .lens.is-entering { transform: scale(var(--morph-from)); }
 .lens > * { transition: opacity var(--dur) var(--ease); }
 .lens.is-entering > * { opacity: 0; }
@@ -801,6 +802,9 @@ body.no-comp .scroll-edge.bottom { --bottom-edge-solid: var(--nocomp-edge-solid)
 .room-beam { width: var(--beam-w); height: var(--hair); left: var(--beam-x); top: var(--beam-y); background: var(--beam); transform: rotate(var(--beam-rz)); box-shadow: 0 var(--sp-5) var(--room-glow-r) var(--beam-spread) var(--beam-glow); }
 .lens.xwide { width: var(--lens-w-xwide); }
 /* a long menu scrolls instead of running off the screen */
+.menu.for-composer { width: min(var(--lens-w), calc(100vw - var(--sp-5))); max-height: var(--menu-max-h); grid-auto-rows: max-content; overflow-y: auto; }
+.menu.for-composer button { overflow-wrap: anywhere; padding-block: var(--sp-1); }
+.menu.for-composer button .sub { color: var(--ink-quiet); }
 .menu.is-long { max-height: var(--menu-max-h); overflow-y: auto; overscroll-behavior: contain; }
 
 /* a part: content on the field you press to grow its glass. It rests on a faint fill, lifts on hover, and carries an

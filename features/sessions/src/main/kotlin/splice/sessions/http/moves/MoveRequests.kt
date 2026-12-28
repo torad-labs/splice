@@ -7,12 +7,14 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.topology.DOOR_SEGMENT
 import splice.core.util.JsonScalars
 import splice.http.JsonReply
 import splice.sessions.http.Refusal
 import splice.sessions.http.Refusals
 import splice.sessions.registry.SessionProcess
 import splice.sessions.registry.SessionRecord
+import splice.sessions.registry.SessionRoute
 import java.util.concurrent.ConcurrentHashMap
 
 /** The same identity as SessionProcess.sameAs. A follow-up must never target a reused pid. */
@@ -97,10 +99,34 @@ internal class MoveRequests {
         Refusal.MOVING,
     )
 
+    private val terminalReasons = setOf(Refusal.NOT_OURS.key, Refusal.NO_TERMINAL.key, Refusal.PANE_GONE.key)
+
+    private fun terminalModel(route: SessionRoute?, destination: MovePlanner.Wanted): String? {
+        if (route !is SessionRoute.Door || route.door.machine != null) return null
+        if (destination !is MovePlanner.Wanted.Onto || destination.head != DOOR_SEGMENT) return null
+        return destination.model
+    }
+
+    private fun inTerminal(reply: JsonReply, body: JsonObject, model: String): JsonReply = JsonReply(
+        reply.status,
+        buildJsonObject {
+            body.forEach { (key, value) -> put(key, value) }
+            put("error", "Splice cannot drive this terminal. Switch inside the open Claude Code session.")
+            put("model_command", "/model $model")
+        }.toString(),
+    )
+
     /** A client may retain the destination and re-submit on idle, or explicitly interrupt this turn. */
-    fun choices(reply: JsonReply, owner: String?): JsonReply {
+    fun choices(
+        reply: JsonReply,
+        owner: String?,
+        route: SessionRoute?,
+        destination: MovePlanner.Wanted,
+    ): JsonReply {
         val body = JsonScalars.objectOrNull(Json, reply.body) ?: return reply
         val reason = JsonScalars.str(body, "reason") ?: return reply
+        val manual = terminalModel(route, destination)
+        if (manual != null && reason in terminalReasons) return inTerminal(reply, body, manual)
         if (reason !in waitingReasons || owner == null) return reply
         return JsonReply(
             reply.status,

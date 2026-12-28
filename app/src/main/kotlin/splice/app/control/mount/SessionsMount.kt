@@ -67,7 +67,7 @@ internal class SessionsMount(
     /** Continue on: the session ended where it runs and resumed on another command (SessionContinue). */
     private val continueOn = SessionContinue(
         drive = wiring.drive,
-        commands = HeadStartCommands(heads),
+        commands = wiring.startCommands,
         handover = RegistryHandover(sessions, ProcessWaiter()),
         // the listing Sessions draws, so a session Claude Code forgot on a clean exit still moves from its Ended card
         registry = wiring.listed,

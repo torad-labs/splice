@@ -2,6 +2,7 @@
 package splice.app.cli
 
 import splice.core.topology.CLAUDE_COMMAND
+import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.topology.LaunchDoors
 import splice.core.topology.Topology
 import splice.daemonclient.DaemonSettings
@@ -50,7 +51,8 @@ internal class LaunchOwnerCommand(private val args: List<String>) : Command() {
      *  gateway, which no head's port answers. `claude` on the gateway is the door's and resolves as it does there. */
     private fun onGateway(topology: Topology, command: String, baseUrl: String, doors: LaunchDoors): String? =
         topology.resolveHeadKey(command).takeIf {
-            command != CLAUDE_COMMAND && doors.of(command, baseUrl) != null && doors.remote(command, baseUrl) == null
+            command != CLAUDE_COMMAND && command != CLAUDE_SPLICE_COMMAND &&
+                doors.of(command, baseUrl) != null && doors.remote(command, baseUrl) == null
         }
 
     /** [command], when [baseUrl] is a door (this machine's, whatever the command, or the one its `[remote.<command>]`

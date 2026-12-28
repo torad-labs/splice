@@ -107,7 +107,8 @@
 .mb-name { font-family: var(--font-data); font-size: var(--fs-small); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mb-role { font-family: var(--font-data); font-size: var(--fs-micro); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--ink-faint); white-space: nowrap; }
 .mb-meta { display: flex; justify-content: space-between; gap: var(--sp-3); font-size: var(--fs-small); color: var(--ink-quiet); white-space: nowrap; }
-.mb-meta b { font-family: var(--font-data); font-weight: var(--w-reg); color: var(--ink); }
+.mb-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mb-meta b { flex: none; font-family: var(--font-data); font-weight: var(--w-reg); color: var(--ink); }
 .mb-last { font-size: var(--fs-small); color: var(--ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mb.is-needs { box-shadow: inset 0 0 0 var(--hair) var(--vermilion); }
 .mb.is-needs .mb-last { color: var(--vermilion); }
@@ -159,17 +160,25 @@
 .lens .msgs div { display: grid; gap: var(--sp-1); font-size: var(--fs-small); line-height: var(--lh); color: var(--ink-quiet); }
 .lens .msgs b { font-family: var(--font-data); font-weight: var(--w-reg); font-size: var(--fs-micro); color: var(--ink-faint); }
 .lens .pick-list { grid-column: 1 / -1; display: grid; gap: var(--sp-1); max-height: var(--msgs-max); overflow-y: auto; }
-.lens .pick { display: grid; grid-template-columns: var(--pick-s) minmax(0, 1fr) auto; align-items: center; gap: var(--sp-3); min-height: var(--btn-h); padding: 0 var(--sp-2); border: 0; border-radius: var(--r-item); background: transparent; color: var(--ink); font: inherit; font-size: var(--fs-small); text-align: left; cursor: pointer; }
+.lens .pick { display: grid; grid-template-columns: var(--pick-s) minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: var(--sp-3); min-height: var(--btn-h); padding: var(--sp-1) var(--sp-2); border: 0; border-radius: var(--r-item); background: transparent; color: var(--ink); font: inherit; font-size: var(--fs-small); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
 .lens .pick:hover { background: var(--fill-hover); }
 .lens .pick i { width: var(--pick-s); height: var(--pick-s); border-radius: var(--r-item); box-shadow: inset 0 0 0 var(--hair) var(--ink-faint); }
 .lens .pick[aria-pressed="true"] i { background: var(--ink); box-shadow: none; }
-.lens .pick b { font-family: var(--font-data); font-weight: var(--w-reg); font-size: var(--fs-micro); color: var(--ink-faint); }
+.lens .pick b { text-align: right; font-family: var(--font-data); font-weight: var(--w-reg); font-size: var(--fs-micro); color: var(--ink-faint); }
 .lens .rows { grid-column: 1 / -1; display: grid; gap: var(--sp-2); }
 .lens .rows > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-3); font-size: var(--fs-small); color: var(--ink-quiet); }
 .lens .rows b { font-family: var(--font-data); font-weight: var(--w-reg); color: var(--ink); }
 .lens .ask { grid-column: 1 / -1; }
 .dimmed { opacity: var(--dim-a); }
-.lens .lr-ctl.auto-col { grid-column: auto; }
+
+/* The provider and model stay together. Leave room for a long menu to open above or below its button. */
+.tm .lr-why, .tm .lr-cons { overflow-wrap: anywhere; }
+.tm .pickbtn { max-width: 100%; }
+.tm .pickbtn-v { overflow-wrap: anywhere; text-align: left; }
+.sg-members .pickbtn { flex-basis: 100%; justify-content: space-between; margin-top: var(--sp-2); }
+.tm .btn:disabled { background: var(--fill); color: var(--ink-faint); cursor: default; }
+.menu { --menu-max-h: 42vh; width: min(var(--lens-w), calc(100vw - var(--sp-5))); max-height: var(--menu-max-h); grid-auto-rows: max-content; overflow-y: auto; overscroll-behavior: contain; }
+.menu button { padding-block: var(--sp-1); overflow-wrap: anywhere; }
 
 @media (max-width: 48rem) {
   .sg-grid { grid-template-columns: minmax(0, 1fr); }

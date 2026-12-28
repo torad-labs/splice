@@ -46,7 +46,8 @@
   const slug = t => t.name.trim().toLowerCase().replace(/\s+/g, '-');
   const enc = encodeURIComponent;
   // a session on a legacy head is its provider's by that head; one on the gateway's door by the model it runs
-  const providerOf = s => SPLICE.providerOf(s.head) || SPLICE.providerOfModel(s.model) || null;
+  const providerOf = s => SPLICE.sessionProvider({ head: s.head, model: s.model, account_provider: s.row?.account_provider });
+  const onModel = (s, p, m) => s && providerOf(s)?.key === p.key && !!s.model && m.slice(1, 4).includes(s.model);
   const providerName = s => { const p = providerOf(s); return p ? p.name : 'Direct'; };
   const projAccent = key => (SPLICE.projectAccent ? SPLICE.projectAccent(key) : null);
   function colAccentKey(t, ms) {
@@ -108,9 +109,7 @@
     if (!first) return null;
     return first.length <= 80 ? first : first.slice(0, 79).trimEnd() + '…';
   }
-  /** the providers a session can continue on: a move starts Claude Code again through a provider's launch head
-   *  (SPLICE), so a provider with none is left out, and with none at all Continue on is not offered */
-  const movable = () => SPLICE.providers.filter(p => p.launch && p.models.length);
+  const movable = SPLICE.launchable;
   /** the keys a provider's requests are read by, one per provider the gateway knows */
   const routes = () => [...new Set(SPLICE.providers.map(p => p.route).filter(Boolean))];
   function sessionOf(row, lives, waits) {
@@ -219,7 +218,7 @@
       for (const hd of (r.body && r.body.heads) || []) for (const row of hd.rows || []) {
         const sid = String(row.session || row.session_id || '').slice(0, 8); if (!sid) continue;
         if (!next.has(sid)) next.set(sid, []);
-        next.get(sid).push({ t: epoch(row.ts) || 0, kind: 'tool', ok: row.outcome === 'ok', tokens: (row.in_tokens || 0) + (row.cached_tokens || 0) + (row.cache_write_tokens || 0) });
+        next.get(sid).push({ t: epoch(row.ts) || 0, kind: 'tool', ok: row.outcome === 'ok', tokens: row.in_tokens ?? null });
       }
     });
     for (const list of next.values()) list.sort((a, b) => a.t - b.t);
@@ -452,7 +451,7 @@
     const s = S.get(id);
     let slot = (t.row.slots || []).find(sl => !sl.session);
     if (!slot) {
-      slot = { id: 'member-' + id.slice(0, 8), role: 'Member', head: s.head, lead: false };
+      slot = { id: 'member-' + id.slice(0, 8), role: 'Member', ...SPLICE.slotTarget(s.row), lead: false };
       const put = await API.put('/api/teams/' + enc(t.id), teamBody(t, { slots: [...(t.row.slots || []), slot] }));
       if (!put.ok) return put;
     }
@@ -462,7 +461,7 @@
   async function makeTeam(g, name, extra) {
     const ids = [...g.members, ...(extra ? [extra] : [])];
     const first = S.get(g.lead || ids[0]);
-    const slots = ids.map((sid, i) => ({ id: 'm' + (i + 1), role: sid === g.lead ? 'Lead' : 'Member', head: S.get(sid).head, lead: sid === g.lead }));
+    const slots = ids.map((sid, i) => ({ id: 'm' + (i + 1), role: sid === g.lead ? 'Lead' : 'Member', ...SPLICE.slotTarget(S.get(sid).row), lead: sid === g.lead }));
     const body = { name, goal: '', repo: (first.row.repo && first.row.repo.root) || first.place, slots };
     const r = await API.put('/api/teams', body, { 'Idempotency-Key': 'console-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) });
     if (!r.ok) return r;
@@ -486,7 +485,7 @@
   async function createTeam(sid, inline) {
     const s = sid ? S.get(sid) : null;
     const repo = s ? (s.row.repo && s.row.repo.root) || s.place : '';
-    const body = { name: 'New team', goal: '', repo, slots: s ? [{ id: 'lead', role: 'Lead', head: s.head, lead: true }] : [] };
+    const body = { name: 'New team', goal: '', repo, slots: s ? [{ id: 'lead', role: 'Lead', ...SPLICE.slotTarget(s.row), lead: true }] : [] };
     const r = await API.put('/api/teams', body, { 'Idempotency-Key': 'console-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) });
     if (!said(r, 'Team made', 'No team made')) return;
     if (sid) { await leaveTeam(sid); await API.put('/api/teams/' + enc(r.body.id) + '/sessions', { bindings: { lead: sid } }); }
@@ -720,7 +719,7 @@
       { label: 'Rename', run: () => nameInline(id) },
       '-',
       { label: 'Stop all', sub: 'Working and needs you', run: () => stopMany(t.members) },
-      ...(movable().length ? [{ label: 'Move all to a model', sub: 'Continue on', run: () => pickModel(btn, (p, m) => Promise.all(t.members.map(i => setModelOf(i, p, m))), null) }] : []),
+      { label: 'Move all to a model', sub: 'Continue on', run: () => pickModel(btn, (p, m) => Promise.all(t.members.map(i => setModelOf(i, p, m))), null) },
       '-',
       ...(inferred(t) ? [] : [{ label: 'Disband team', sub: 'Sessions stay live', danger: true, run: () => disband(id) }]),
     ], 'down');
@@ -764,7 +763,7 @@
     const fix = h('button', 'srow-fix press'); fix.type = 'button'; fix.hidden = true;
     const fixNm = h('span', 'srow-fix-nm'), fixSub = h('span', 'srow-fix-sub');
     fix.append(fixNm, fixSub);
-    fix.addEventListener('click', e => { e.stopPropagation(); applyFix(id); });
+    fix.addEventListener('click', e => { e.stopPropagation(); applyFix(id, fix); });
 
     const acts = h('div', 'srow-acts');
     const actOpen = h('button', 'btn quiet press srow-act', 'Open chat'); actOpen.type = 'button'; actOpen.dataset.act = 'open';
@@ -937,13 +936,12 @@
       return a ? { label: 'Switch to ' + (a.display_name || a.label), sub: 'Its login is signed out', run: () => setAccountOf(s.id, a.label) } : null;
     }
     if (s.stall.kind !== 'limit' && s.stall.kind !== 'gaveup') return null;
-    const p = providerOf(s);
-    const m = p && p.launch && p.models.find(x => x[1] !== s.model);
-    return m ? { label: 'Continue on ' + m[0], sub: s.stall.kind === 'limit' ? 'Its model is at a limit' : 'Its provider keeps failing', run: () => setModelOf(s.id, p, m) } : null;
+    return { label: 'Continue on…', sub: s.stall.kind === 'limit' ? 'Its model is at a limit' : 'Its provider keeps failing',
+      run: anchor => pickModel(anchor, (p, m) => setModelOf(s.id, p, m), s) };
   }
-  function applyFix(id) {
+  function applyFix(id, anchor) {
     const s = S.get(id); if (!s) return;
-    const f = fixOf(s); if (f) f.run();
+    const f = fixOf(s); if (f) f.run(anchor);
   }
 
   /* ---------- the right rail with nothing open: the fleet as instruments ---------- */
@@ -1386,7 +1384,7 @@
     F.endBtn = rowBtn('End this session', 'Its conversation is kept', () => endSession(openId), true);
     if (!s.ended) acts.append(
       rowBtn('Stop', 'Ends the current request', () => stopSession(openId)),
-      ...(movable().length ? [rowBtn('Continue on…', 'Another model, same session', e => pickModel(e.currentTarget, (p, m) => setModelOf(openId, p, m), { p: providerOf(s), model: s.model }))] : []),
+      rowBtn('Continue on…', 'Another model, same session', e => pickModel(e.currentTarget, (p, m) => setModelOf(s.id, p, m), s)),
       rowBtn('Switch account…', 'Another login of its provider', e => pickAccount(e.currentTarget, a => setAccountOf(openId, a), s.account)),
       rowBtn('Move to team…', 'A team, or a new one', e => pickTeam(e.currentTarget, openId)),
       rowBtn('Copy SendMessage line', 'Lets another session message it', () => copyLine(openId)),
@@ -1533,7 +1531,10 @@
     paintTasksAndChapters(s);
   }
   const windows = new Map();
-  function windowOf(s) { return windows.get(s.head + '/' + s.model) || null; }
+  function windowOf(s) {
+    const p = providerOf(s);
+    return p?.models.find(m => onModel(s, p, m))?.[4] || windows.get(s.head + '/' + s.model) || null;
+  }
   async function readWindows() {
     const r = await API.get('/api/models');
     for (const row of (r.body && r.body.heads) || []) for (const m of row.models || []) if (m.id && m.context_window) windows.set(row.head + '/' + m.id, m.context_window);
@@ -1548,7 +1549,9 @@
   }
   function copyLine(id) {
     const s = S.get(id); if (!s) return;
-    const line = 'SendMessage(to="' + s.name + '")';
+    copyText('SendMessage(to="' + s.name + '")');
+  }
+  function copyText(line) {
     const fail = () => composer.note('stalled', 'Could not copy here. Select the line instead', 3000);
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(line).then(() => composer.note('idle', 'Copied ' + line, 2500), fail);
     else fail();
@@ -1565,20 +1568,45 @@
     b.addEventListener('click', onClick);
     return b;
   }
-  function pickModel(anchor, cb, cur) {
+  async function pickModel(anchor, cb, cur) {
+    const fresh = await SPLICE.refresh();
+    const choices = movable();
     const showProviders = () => ins.openBeside(anchor, el => {
       el.append(h('div', 'eyebrow', 'Continue on'));
       const list = h('div', 'pick-list');
-      movable().forEach(p => {
-        list.append(pickRow(SPLICE.label(p), Deck.count(p.models.length, 'model'), () => showModels(p), !!cur && cur.p === p));
-      });
+      if (!fresh || !choices.length) {
+        list.append(h('p', 'small', fresh ? 'No terminal models are listed.' : 'Could not read the gateway model list.'),
+          pickRow('Refresh models', '', () => pickModel(anchor, cb, cur), false),
+          pickRow('Open Gateway', 'Choose which models to serve', () => { location.href = 'gateway.html'; }, false));
+      } else for (const p of choices) {
+        const sub = p.status === 'quota_full' ? p.detail : Deck.count(p.models.length, 'model');
+        list.append(pickRow(SPLICE.label(p), sub, () => showModels(p), cur && providerOf(cur)?.key === p.key));
+      }
       el.append(list);
     }, document.body);
     const showModels = p => ins.openBeside(anchor, el => {
-      el.append(h('div', 'eyebrow', SPLICE.label(p)));
+      const back = h('button', 'btn quiet press', '← Providers');
+      back.type = 'button';
+      back.addEventListener('click', showProviders);
+      const heading = h('div', 'model-heading');
+      heading.append(h('strong', '', 'Continue on ' + SPLICE.label(p)), back);
+      el.append(heading);
+      const tokens = cur && ticksOf(cur.id).at(-1)?.tokens;
+      const used = tokens ? 'Last input: ' + tokens.toLocaleString('en-US') + ' tokens. ' : '';
+      el.append(h('div', 'small', used + 'Switching may reread the conversation and use more of your plan.'));
       const list = h('div', 'pick-list');
-      list.append(pickRow('Providers', 'Back', showProviders, false));
-      p.models.forEach(m => list.append(pickRow(m[0], m[1], () => { ins.close(); cb(p, m); }, !!cur && m.slice(1, 4).includes(cur.model))));
+      for (const m of p.models) {
+        const same = onModel(cur, p, m);
+        const capacity = m[4] ? m[4].toLocaleString('en-US') + ' context tokens' : 'Context unknown';
+        const ratio = tokens && m[4] ? tokens / m[4] : null;
+        const fit = ratio == null ? '' : ratio >= 1 ? ' · May need compaction' : ' · ' + (ratio < 0.01 ? '<1%' : Deck.pct(ratio)) + ' of window';
+        const sub = same ? 'Current model · No change' : capacity + fit;
+        const name = p.models.some(row => row !== m && row[0] === m[0]) ? m[0] + ' · ' + m[1] : m[0];
+        const item = pickRow(name, sub, () => { ins.close(); cb(p, m); }, same);
+        if (!same && ratio != null) item.firstChild.append(Deck.meter(Math.min(1, ratio), p.color));
+        item.title = m[1] + ' · ' + sub;
+        list.append(item);
+      }
       el.append(list);
     }, document.body);
     showProviders();
@@ -1663,6 +1691,10 @@
         actions.append(b);
       };
       if (!sending && !waiting) {
+        if (detail.model_command) {
+          card.append(h('pre', 'rl-task-tldr move-draft', detail.model_command));
+          button('Copy model command', () => copyText(detail.model_command));
+        }
         if (detail.when_idle && detail.owner) {
           button('Wait until idle', () => { request.waiting = true; paintMoves(); });
         }
@@ -1672,6 +1704,7 @@
         if (detail.draft && detail.clear_with) button('Clear shown draft and move', () => sendMove(request, {
           owner: detail.owner, clear: true, draft: detail.draft
         }));
+        button('Choose another model', () => pickModel(card, (p, m) => setModelOf(id, p, m), S.get(id)));
         button(detail.reason === 'pane_taken' ? 'Move current session' : 'Retry move', () => sendMove(request,
           detail.owner ? { owner: detail.owner } : {}));
       }
@@ -1690,7 +1723,7 @@
     request.sending = false;
     if (r.ok) {
       pendingMoves.delete(request.id);
-      composer.note('idle', 'Continued on ' + request.model, 2500);
+      composer.note('idle', (r.body?.unchanged ? 'Already on ' : 'Ready on ') + request.model, 2500);
     } else {
       request.detail = r.body || {};
       request.message = why(r);
@@ -1702,8 +1735,14 @@
   }
   function setModelOf(id, p, m) {
     const previous = pendingMoves.get(id);
-    if (previous?.sending && previous.target.head === p.launch && previous.target.model === m[1]) return;
-    const request = { id, model: m[0], name: S.get(id)?.name || id, target: { head: p.launch, model: m[1] },
+    if (previous?.sending) return;
+    if (onModel(S.get(id), p, m)) {
+      pendingMoves.delete(id);
+      paintMoves();
+      composer.note('idle', 'Already on ' + m[0], 2500);
+      return;
+    }
+    const request = { id, model: m[0], name: S.get(id)?.name || id, target: SPLICE.target(m),
       waiting: false, sending: false, detail: {} };
     pendingMoves.set(id, request);
     return sendMove(request);
@@ -1731,7 +1770,6 @@
     document.body.classList.toggle('is-conv', mode === 'conv');
     setHidden(compBar, mode !== 'conv');
     $('#steer').hidden = mode === 'conv' && S.get(openId) && S.get(openId).ended;
-    $('#stModel').hidden = !movable().length;
   }
   function revealNewest() {
     const last = newest();
@@ -1844,7 +1882,7 @@
     if (!openId) return refused('Open a session first, then /' + cmd);
     if (cmd === 'stop') stopSession(openId);
     else if (cmd === 'end') endSession(openId);
-    else if (cmd === 'continue') { if (!movable().length) return refused('No provider here can take a session yet'); $('#stModel').click(); }
+    else if (cmd === 'continue') $('#stModel').click();
     else if (cmd === 'switch') $('#stAcct').click();
     else if (cmd === 'rename') { const el = $('#rName'); if (el) el.focus(); }
     else if (cmd === 'team') pickTeam($('#stMsg'), openId);
@@ -1927,7 +1965,7 @@
     redir.hidden = true;
     stRedir.setAttribute('aria-expanded', 'false');
   });
-  $('#stModel').addEventListener('click', e => { const s = S.get(openId); if (s) pickModel(e.currentTarget, (p, m) => setModelOf(openId, p, m), { p: providerOf(s), model: s.model }); });
+  $('#stModel').addEventListener('click', e => { const s = S.get(openId); if (s) pickModel(e.currentTarget, (p, m) => setModelOf(s.id, p, m), s); });
   $('#stAcct').addEventListener('click', e => { const s = S.get(openId); if (s) pickAccount(e.currentTarget, a => setAccountOf(openId, a), s.account); });
   $('#stStop').addEventListener('click', () => { if (openId) stopSession(openId); });
 

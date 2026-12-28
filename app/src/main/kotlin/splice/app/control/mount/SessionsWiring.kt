@@ -44,6 +44,7 @@ import splice.sessions.http.TranscriptRoots
 import splice.sessions.http.moves.MoveLedger
 import splice.sessions.http.teams.TeamSource
 import splice.sessions.http.teams.TerminalSource
+import splice.sessions.manager.ManagerPointerStore
 import splice.sessions.note.PeerNoteSocket
 import splice.sessions.peercontrol.ProcessSeatdCommandRunner
 import splice.sessions.registry.FeedbackDrafts
@@ -78,7 +79,8 @@ internal class SessionsWiring(
         return ProjectSessions(sessions, historyIndex, historyRoots, viewEnabled)
     }
 
-    private val books = LiveBooks(heads, ports)
+    val books = LiveBooks(heads, ports)
+    val startCommands = GatewayStartCommands(HeadStartCommands(heads), books) { ports.desktop?.opened?.lineup() }
     private val perfFacts = SessionPerfFacts(heads, books, ports)
 
     /** The launch records splice-launch writes: a session started from the person's own tmux names its pane there. */
@@ -164,5 +166,6 @@ internal class SessionsWiring(
     }
 
     /** Continue on's ledger: what a move leaves behind while it is in flight, and nothing after it (ContinueLedger). */
-    val moveLedger: MoveLedger = ContinueLedger(moves, moving, modelOf = { routes?.modelOf(it) })
+    val manager = ManagerPointerStore(config.statePaths.stateDir)
+    val moveLedger: MoveLedger = ContinueLedger(moves, moving, manager, modelOf = { routes?.modelOf(it) })
 }

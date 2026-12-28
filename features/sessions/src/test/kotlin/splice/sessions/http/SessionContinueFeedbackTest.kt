@@ -98,7 +98,11 @@ class SessionContinueFeedbackTest {
             relaunches = object : SessionRelaunches {
                 override fun model(record: SessionRecord): String? = "claude-fable-5-1"
 
-                override fun command(record: SessionRecord, model: String?): StartCommand =
+                override fun command(
+                    record: SessionRecord,
+                    model: String?,
+                    gateway: StartCommand.Ready?,
+                ): StartCommand =
                     StartCommand.Ready(listOf("/home/p/.local/bin/claude", "-r", LEAD, "--model", "claude-fable-5-1"))
             },
         )

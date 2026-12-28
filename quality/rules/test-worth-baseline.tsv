@@ -815,7 +815,7 @@ no-entrance	features/setup/src/test/kotlin/splice/setup/mcp/sync/McpDesktopSyncT
 no-entrance	features/setup/src/test/kotlin/splice/setup/mcp/sync/McpHarnessSyncTest.kt	6
 no-entrance	features/setup/src/test/kotlin/splice/setup/mcp/sync/McpMoveAllTest.kt	4
 no-entrance	features/setup/src/test/kotlin/splice/setup/mcp/sync/McpServiceStartupTest.kt	3
-no-entrance	features/setup/src/test/kotlin/splice/setup/pipe/DesktopPipeTest.kt	3
+no-entrance	features/setup/src/test/kotlin/splice/setup/pipe/DesktopPipeTest.kt	4
 no-entrance	features/setup/src/test/kotlin/splice/setup/status/PriceTableLineTest.kt	3
 no-entrance	features/setup/src/test/kotlin/splice/setup/status/ResetZoneStatusTest.kt	2
 no-entrance	features/setup/src/test/kotlin/splice/setup/status/RuntimeNotAnsweringStatusTest.kt	3

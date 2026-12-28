@@ -1,4 +1,4 @@
-// The parts of Claude Code's own `claude-code` module that splice-scripts/register.ts uses, as Claude Code 2.1.354
+// The parts of the `claude-code` module used by splice-scripts and splice-steer, as Claude Code 2.1.354
 // declares them. The client brings the full module with it; this copy only lets the gate check ours.
 declare module 'claude-code' {
   type Answer = { result: unknown; context?: readonly string[] }
@@ -9,7 +9,11 @@ declare module 'claude-code' {
     isError?: boolean
     context?: readonly string[]
   }
+  type SessionInfo = { transcriptPath?: string; state?: { status?: string } }
+  type AgentEvent = { agentId?: string }
   type Engine = {
+    session: { info(): Promise<SessionInfo> }
+    prompt: { submit(options: { text: string; asUser: true; wait: false }): Promise<unknown> }
     tool: {
       register(spec: {
         name: string
@@ -46,6 +50,9 @@ declare module 'claude-code' {
   type Next = ((e: unknown) => Promise<unknown>) & { signal: AbortSignal; origin: { plugin: string } }
   export type Register = (on: {
     (event: 'session.start', hook: ($: Engine, e: unknown, next: Next) => unknown): unknown
+    (event: 'turn.start', hook: ($: Engine, e: AgentEvent & { turnId?: string }, next: Next) => unknown): unknown
+    (event: 'tool.call', hook: ($: Engine, e: AgentEvent, next: Next) => unknown): unknown
+    (event: 'turn.complete', hook: ($: Engine, e: AgentEvent & { isAborted?: boolean }, next: Next) => unknown): unknown
     (event: 'tool.run', matcher: { tool: string }, hook: ($: Engine, e: unknown, next: Next) => Promise<Answer>): unknown
     (event: 'ui.render', matcher: { component: 'ToolUse' }, hook: ($: Engine, e: ToolRow, next: Next) => unknown): unknown
   }) => unknown

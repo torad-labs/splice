@@ -20,7 +20,7 @@ type FetchFn = (
   init: Record<string, unknown>,
 ) => Promise<{ status: number; ok: boolean; text: string }>
 type ReadAuthFn = () => Promise<string>
-type SleepFn = (ms: number) => Promise<void>
+type SleepFn = (ms: number) => Promise<unknown>
 type SubmitFn = (opts: { text: string; asUser: true; wait: false }) => Promise<unknown>
 type HeldItem = { id: string; text: string; turnId: string }
 
@@ -186,7 +186,7 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     const answer = await next(e)
-    const info = (await $.session.info()) as { transcriptPath?: string; state?: { status?: string } }
+    const info = await $.session.info()
     sessionId = sessionIdFromPath(info?.transcriptPath)
     if (sessionId && info?.state?.status === 'busy' && activeTurnId === null) {
       activeTurnId = `busy-${Date.now()}`
@@ -201,13 +201,12 @@ export const register: Register = on => {
   })
 
   on('turn.start', async ($, e, next) => {
-    const ev = e as { agentId?: string; turnId?: string }
-    if (ev?.agentId) return next(e)
+    if (e?.agentId) return next(e)
     if (!sessionId) {
-      const info = (await $.session.info()) as { transcriptPath?: string }
+      const info = await $.session.info()
       sessionId = sessionIdFromPath(info?.transcriptPath)
     }
-    activeTurnId = ev?.turnId ?? `turn-${Date.now()}`
+    activeTurnId = e?.turnId ?? `turn-${Date.now()}`
     mainToolDepth = 0
     if (sessionId) {
       const myGen = ++generation
@@ -221,8 +220,7 @@ export const register: Register = on => {
   })
 
   on('tool.call', async ($, e, next) => {
-    const ev = e as { agentId?: string }
-    if (ev?.agentId) return next(e)
+    if (e?.agentId) return next(e)
     // A subsequent main-chat tool call proves earlier resolved submits entered the running turn.
     if (awaitingConfirm.size > 0) {
       const confirmed = [...awaitingConfirm.keys()]
@@ -251,9 +249,8 @@ export const register: Register = on => {
   })
 
   on('turn.complete', async ($, e, next) => {
-    const ev = e as { agentId?: string; isAborted?: boolean }
-    if (ev?.agentId) return next(e)
-    const aborted = ev?.isAborted === true
+    if (e?.agentId) return next(e)
+    const aborted = e?.isAborted === true
     activeTurnId = null
     mainToolDepth = 0
     generation++

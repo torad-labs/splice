@@ -16,7 +16,7 @@ const moduleFor = (path: string) => moduleOf(found, path);
 
 const LEGS: Leg[] = [
   { task: "walls", command: ["bun", "tools/gate", "rules"], inputs: ["quality/rules/**"] },
-  { task: "gateTests", command: ["bun", "test", "--parallel=4", "tools/gate"], inputs: ["tools/gate/**"] },
+  { task: "gateTests", command: ["bun", "test", "tools/gate"], inputs: ["tools/gate/**"] },
   { task: "e2eSelftest", command: ["bun", "tools/e2e", "heads", "--selftest"], inputs: ["tools/e2e/**"] },
   { task: "oracleReplay", command: ["bun", "tools/e2e", "oracle"], dependsOn: [JAR_TASK], inputs: ["tools/e2e/**"] },
   { task: "prTitle", command: ["bun", "tools/gate", "title"], on: "push" },

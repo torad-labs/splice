@@ -102,7 +102,7 @@ function waitForActive(pid, timeoutMs) {
   const deadline = GLib.get_monotonic_time() + timeoutMs * 1000;
   while (GLib.get_monotonic_time() < deadline) {
     if (isPidActive(pid)) return true;
-    GLib.usleep(30_000);
+    GLib.usleep(15_000);
   }
   return isPidActive(pid);
 }
@@ -125,7 +125,7 @@ if (mode === "check") {
   System.exit(0);
 }
 
-if (mode !== "lend" && mode !== "restore") {
+if (mode !== "lend" && mode !== "restore" && mode !== "guard-restore") {
   printerr("unknown mode: " + mode);
   System.exit(2);
 }
@@ -151,11 +151,94 @@ if (mode === "restore") {
   }
 }
 
+if (mode === "guard-restore") {
+  if (!(claudePid > 0)) {
+    print("active");
+    System.exit(0);
+  }
+  const watchMs = Number(ARGV[3]) || 4000;
+  const deadline = GLib.get_monotonic_time() + watchMs * 1000;
+  let raised = false;
+  while (GLib.get_monotonic_time() < deadline) {
+    if (isScreenLocked()) {
+      print("locked");
+      System.exit(0);
+    }
+    if (isPidActive(claudePid)) {
+      raised = true;
+      break;
+    }
+    GLib.usleep(15_000);
+  }
+  if (!raised) {
+    print("active");
+    System.exit(0);
+  }
+}
+
 let sessPath = null;
 const heldKeys = new Set();
 let lent = false;
 let returned = false;
 let cleaned = false;
+let activeWatchId = 0;
+let activeWatchSub = 0;
+
+function stopActiveWatch() {
+  if (activeWatchSub) {
+    bus.signal_unsubscribe(activeWatchSub);
+    activeWatchSub = 0;
+  }
+  if (activeWatchId) {
+    const id = activeWatchId;
+    activeWatchId = 0;
+    try {
+      bus.call_sync(
+        "org.gnome.Mutter.IdleMonitor",
+        "/org/gnome/Mutter/IdleMonitor/Core",
+        "org.gnome.Mutter.IdleMonitor",
+        "RemoveWatch",
+        new GLib.Variant("(u)", [id]),
+        null,
+        Gio.DBusCallFlags.NONE,
+        1000,
+        null,
+      );
+    } catch (err) {
+      if (!(err instanceof GLib.Error)) throw err;
+    }
+  }
+}
+
+function startActiveWatch(onActive) {
+  try {
+    const [id] = bus.call_sync(
+      "org.gnome.Mutter.IdleMonitor",
+      "/org/gnome/Mutter/IdleMonitor/Core",
+      "org.gnome.Mutter.IdleMonitor",
+      "AddUserActiveWatch",
+      null,
+      null,
+      Gio.DBusCallFlags.NONE,
+      1000,
+      null,
+    ).deepUnpack();
+    activeWatchId = id;
+    activeWatchSub = bus.signal_subscribe(
+      "org.gnome.Mutter.IdleMonitor",
+      "org.gnome.Mutter.IdleMonitor",
+      "WatchFired",
+      "/org/gnome/Mutter/IdleMonitor/Core",
+      null,
+      Gio.DBusSignalFlags.NONE,
+      (_conn, _sender, _path, _iface, _signal, params) => {
+        if (params.deepUnpack()[0] === activeWatchId) onActive();
+      },
+    );
+  } catch (err) {
+    if (!(err instanceof GLib.Error)) throw err;
+  }
+}
 
 function rdCall(path, iface, method, params = null) {
   return bus.call_sync(
@@ -198,12 +281,12 @@ function releaseAllHeldKeys() {
 
 function altTab(count) {
   keyDown(ALT_L);
-  GLib.usleep(70_000);
+  GLib.usleep(30_000);
   for (let i = 0; i < count; i++) {
     keyDown(TAB);
-    GLib.usleep(35_000);
+    GLib.usleep(20_000);
     keyUp(TAB);
-    GLib.usleep(55_000);
+    GLib.usleep(30_000);
   }
   keyUp(ALT_L);
 }
@@ -211,13 +294,14 @@ function altTab(count) {
 function cleanup() {
   if (cleaned) return;
   cleaned = true;
+  stopActiveWatch();
   releaseAllHeldKeys();
   if (sessPath && lent && !returned) {
     returned = true;
     try {
       if (!isScreenLocked()) {
         altTab(1);
-        GLib.usleep(120_000);
+        GLib.usleep(40_000);
       }
     } catch (err) {
       releaseAllHeldKeys();
@@ -243,9 +327,9 @@ try {
   [sessPath] = rdCall("/org/gnome/Mutter/RemoteDesktop", "org.gnome.Mutter.RemoteDesktop", "CreateSession").deepUnpack();
   rdCall(sessPath, "org.gnome.Mutter.RemoteDesktop.Session", "Start");
 
-  if (mode === "restore" && targetPid <= 0) {
+  if ((mode === "restore" || mode === "guard-restore") && targetPid <= 0) {
     altTab(1);
-    GLib.usleep(120_000);
+    GLib.usleep(40_000);
     cleanup();
     print("returned " + Date.now());
     System.exit(0);
@@ -259,14 +343,14 @@ try {
       System.exit(0);
     }
     altTab(hop);
-    if (waitForActive(targetPid, 350)) {
+    if (waitForActive(targetPid, 250)) {
       found = true;
       lent = mode === "lend";
       break;
     }
     // Restore the original focused window to MRU position 0 before trying the next hop.
     altTab(1);
-    GLib.usleep(150_000);
+    GLib.usleep(80_000);
   }
 
   if (!found) {
@@ -276,11 +360,18 @@ try {
   }
 
   // Let Mutter's IdleMonitor settle past our own Alt+Tab key-up so callers only treat later input as the person's.
-  GLib.usleep(40_000);
-  if (mode === "restore") {
+  GLib.usleep(20_000);
+  if (mode === "restore" || mode === "guard-restore") {
     cleanup();
     print("returned " + Date.now());
     System.exit(0);
+  }
+  if (fallbackArg !== "held") {
+    startActiveWatch(() => {
+      cleanup();
+      print("returned " + Date.now());
+      loop.quit();
+    });
   }
   print("lent " + Date.now());
   const stdin = new Gio.DataInputStream({ base_stream: new GioUnix.InputStream({ fd: 0, close_fd: false }) });
@@ -291,7 +382,7 @@ try {
     loop.quit();
   });
   // Hard safety ceiling so focus is always returned even if the caller hangs.
-  GLib.timeout_add(GLib.PRIORITY_DEFAULT, 8000, () => {
+  GLib.timeout_add(GLib.PRIORITY_DEFAULT, 3000, () => {
     cleanup();
     loop.quit();
     return GLib.SOURCE_REMOVE;

@@ -43,10 +43,10 @@ public class ModProjectFolders internal constructor(
     }
 
     /** A fenced watch no longer observes removals: its processes are disconnecting for handover or stop.
-     *  Nor is the first scan a complete Desktop listing while packages are still starting. */
+     *  Nor is a listing complete while packages are still starting, or withdrawn until the project is trusted again. */
     public fun canRecord(root: Path, ready: Set<String>): Boolean {
         val watch = synchronized(folders) { folders[root]?.takeIf { scope != null } } ?: return false
-        return watch.scanned.isCompleted && watch.serving().all { it.mod.name in ready || it.job.isCompleted }
+        return watch.complete && watch.serving().all { it.mod.name in ready || it.job.isCompleted }
     }
 
     /** Wait, at most [ms], until [root]'s packages have loaded or failed: the first turn there already has them. */

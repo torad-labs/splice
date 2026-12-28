@@ -59,14 +59,15 @@ internal object DoorAgyRequestParser {
         val trailingToolResults = extractToolResults(content)
         val latestUserContent = if (lastIsUser) freshPromptContent(last?.get(ASK_CONTENT), messages) else null
         val conversationKey = deriveConversationKey(messages, turn.sessionHint)
-        val earlier = if (messages.size > 1) messages.dropLast(1).mapNotNull(::formatMessage) else emptyList()
+        val earlier = messages.dropLast(1)
         return DoorAgyAsk(
             model = upstreamModel,
             effort = effort,
             tools = tools,
             transcript = DoorAgyTranscript(
                 systemOnlyPrefix = handoff.systemPrefix(systemPrompt),
-                history = handoff.history(earlier),
+                history = handoff.history(earlier.mapNotNull { formatMessage(it) }),
+                earlier = earlier,
                 said = listOf(digests.of(listOf(systemPrompt.orEmpty()))) + messages.map(digests::message),
             ),
             conversationKey = conversationKey,
@@ -99,10 +100,10 @@ internal object DoorAgyRequestParser {
         null, is JsonObject -> null
     }
 
-    internal fun formatMessage(message: JsonObject): String? {
+    internal fun formatMessage(message: JsonObject, records: DoorHistoryRecords? = null): String? {
         val role = JsonScalars.str(message, ASK_ROLE) ?: return null
         val label = if (role == ASK_ASSISTANT) "Assistant" else "User"
-        val body = formatContent(message[ASK_CONTENT])
+        val body = formatContent(message[ASK_CONTENT], records)
         return body.takeIf { it.isNotEmpty() }?.let { "$label: $it" }
     }
 
@@ -203,10 +204,14 @@ internal object DoorAgyRequestParser {
         return "[$label$target: ${text.ifEmpty { "(empty)" }}]"
     }
 
-    private fun formatContent(content: JsonElement?): String = when (content) {
+    private fun formatContent(content: JsonElement?, records: DoorHistoryRecords? = null): String = when (content) {
         null -> ""
         is JsonPrimitive -> JsonScalars.str(content)?.trim().orEmpty()
-        is JsonArray -> content.mapNotNull { formatBlock(it as? JsonObject) }.joinToString("\n")
+        is JsonArray -> content.mapNotNull { item ->
+            val block = item as? JsonObject ?: return@mapNotNull null
+            val text = formatBlock(block) ?: return@mapNotNull null
+            records?.reference(block, text) ?: text
+        }.joinToString("\n")
         is JsonObject -> ""
     }
 
@@ -255,13 +260,13 @@ internal object DoorAgyRequestParser {
 internal const val ASK_ROLE: String = "role"
 internal const val ASK_CONTENT: String = "content"
 internal const val ASK_TYPE: String = "type"
-private const val ASK_NAME = "name"
+internal const val ASK_NAME = "name"
 private const val ASK_USER = "user"
 internal const val ASK_ASSISTANT: String = "assistant"
 internal const val ASK_TEXT: String = "text"
 private const val CAME_BESIDE = "[Not from the tool. The person or their app sent the following with this result:]"
-private const val BLOCK_TOOL_USE = "tool_use"
-private const val BLOCK_TOOL_RESULT = "tool_result"
+internal const val BLOCK_TOOL_USE = "tool_use"
+internal const val BLOCK_TOOL_RESULT = "tool_result"
 private const val BLOCK_IMAGE = "image"
 private const val BLOCK_DOCUMENT = "document"
 

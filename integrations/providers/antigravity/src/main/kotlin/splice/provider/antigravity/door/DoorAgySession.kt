@@ -134,6 +134,7 @@ internal class DoorAgySession(
         journal.open(ask)
         journal.finish(ask.trailingToolResults)
         val wire = opener.forWire(journal.replay(ask))
+        pages.bind(wire.transcript)
         if (DoorPromptSize().overflow(wire, fresh) == null) return ready(wire)
         return ready(pages.prepare(wire, fresh, opener.canPage()))
     }

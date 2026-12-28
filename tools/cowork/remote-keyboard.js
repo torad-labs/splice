@@ -9,8 +9,9 @@ import Gio from "gi://Gio";
 import GioUnix from "gi://GioUnix";
 import System from "system";
 
-const [mode, pidArg] = ARGV;
+const [mode, pidArg, fallbackArg] = ARGV;
 const targetPid = Number(pidArg);
+const claudePid = Number(fallbackArg);
 const ALT_L = 0xffe9;
 const TAB = 0xff09;
 const MAX_HOPS = 12;
@@ -68,6 +69,21 @@ function children(node) {
   return out;
 }
 
+function activeWindowPid() {
+  for (const app of children(desktop)) {
+    try {
+      const pid = app.get_process_id();
+      if (pid <= 0) continue;
+      if (children(app).some(n => n.get_role() === A.Role.FRAME && n.get_state_set().contains(A.StateType.ACTIVE))) {
+        return pid;
+      }
+    } catch (err) {
+      if (!(err instanceof GLib.Error)) throw err;
+    }
+  }
+  return 0;
+}
+
 function isPidActive(pid) {
   for (const app of children(desktop)) {
     try {
@@ -91,6 +107,11 @@ function waitForActive(pid, timeoutMs) {
   return isPidActive(pid);
 }
 
+if (mode === "active") {
+  print(isScreenLocked() ? "locked" : String(activeWindowPid()));
+  System.exit(0);
+}
+
 if (mode === "check") {
   if (isScreenLocked()) {
     print("locked");
@@ -104,7 +125,7 @@ if (mode === "check") {
   System.exit(0);
 }
 
-if (mode !== "lend") {
+if (mode !== "lend" && mode !== "restore") {
   printerr("unknown mode: " + mode);
   System.exit(2);
 }
@@ -114,9 +135,20 @@ if (isScreenLocked()) {
   System.exit(0);
 }
 
-if (isPidActive(targetPid)) {
+if (mode === "lend" && (targetPid <= 0 || isPidActive(targetPid))) {
   print("active");
   System.exit(0);
+}
+
+if (mode === "restore") {
+  if (targetPid > 0 && isPidActive(targetPid)) {
+    print("active");
+    System.exit(0);
+  }
+  if (targetPid <= 0 && (!(claudePid > 0) || !isPidActive(claudePid))) {
+    print("active");
+    System.exit(0);
+  }
 }
 
 let sessPath = null;
@@ -211,6 +243,14 @@ try {
   [sessPath] = rdCall("/org/gnome/Mutter/RemoteDesktop", "org.gnome.Mutter.RemoteDesktop", "CreateSession").deepUnpack();
   rdCall(sessPath, "org.gnome.Mutter.RemoteDesktop.Session", "Start");
 
+  if (mode === "restore" && targetPid <= 0) {
+    altTab(1);
+    GLib.usleep(120_000);
+    cleanup();
+    print("returned " + Date.now());
+    System.exit(0);
+  }
+
   let found = false;
   for (let hop = 1; hop <= MAX_HOPS; hop++) {
     if (isScreenLocked()) {
@@ -221,7 +261,7 @@ try {
     altTab(hop);
     if (waitForActive(targetPid, 350)) {
       found = true;
-      lent = true;
+      lent = mode === "lend";
       break;
     }
     // Restore the original focused window to MRU position 0 before trying the next hop.
@@ -237,6 +277,11 @@ try {
 
   // Let Mutter's IdleMonitor settle past our own Alt+Tab key-up so callers only treat later input as the person's.
   GLib.usleep(40_000);
+  if (mode === "restore") {
+    cleanup();
+    print("returned " + Date.now());
+    System.exit(0);
+  }
   print("lent " + Date.now());
   const stdin = new Gio.DataInputStream({ base_stream: new GioUnix.InputStream({ fd: 0, close_fd: false }) });
   stdin.read_line_async(GLib.PRIORITY_DEFAULT, null, (_src, res) => {

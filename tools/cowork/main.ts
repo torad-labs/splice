@@ -312,6 +312,22 @@ function remoteKeyboardCheck(pid: number): "active" | "elsewhere" | "locked" | "
   return line === "active" || line === "elsewhere" || line === "locked" ? line : "unavailable";
 }
 
+function remoteActiveWindowPid(): number | "locked" | undefined {
+  const said = spawnSync("gjs", ["-m", join(import.meta.dir, "remote-keyboard.js"), "active"], { encoding: "utf8" });
+  if (said.error || said.status !== 0) return undefined;
+  const line = said.stdout.trim();
+  if (line === "locked") return "locked";
+  const pid = Number(line);
+  return Number.isSafeInteger(pid) && pid >= 0 ? pid : undefined;
+}
+
+function restoreRemoteKeyboard(origPid: number, claudePid: number): number {
+  const said = spawnSync("gjs", ["-m", join(import.meta.dir, "remote-keyboard.js"), "restore", String(origPid), String(claudePid)], { encoding: "utf8" });
+  if (said.error || said.status !== 0) return 0;
+  const match = said.stdout.trim().match(/^returned\s+(\d+)$/);
+  return match ? Number(match[1]) : 0;
+}
+
 async function lendRemoteKeyboard(pid: number): Promise<{ state: "lent" | "active" | "locked" | "unavailable"; at: number; release: () => Promise<number> }> {
   const child = spawn("gjs", ["-m", join(import.meta.dir, "remote-keyboard.js"), "lend", String(pid)], { stdio: ["pipe", "pipe", "ignore"] });
   const noop = async () => 0;
@@ -558,12 +574,51 @@ async function main() {
     let start: number | undefined;
     let clipboard: Lent | undefined;
     let sent = false;
+    let focusRestore: { mode: "lender" } | { mode: "remote"; origPid: number } | undefined;
+    const restoreFocus = () => {
+      const pending = focusRestore;
+      if (!pending) return;
+      focusRestore = undefined;
+      if (pending.mode === "lender") {
+        lender("Back", pid);
+      } else {
+        const returnedAt = restoreRemoteKeyboard(pending.origPid, pid);
+        if (returnedAt > idleSince) idleSince = returnedAt;
+      }
+    };
     draft = undefined;
     try {
       // Another run of this same request was ahead of this one.
       if (existsSync(record)) break;
       const place = ui("look");
       if (place === "waits") continue;
+      if (process.env.WAYLAND_DISPLAY && place !== "here") {
+        const extElsewhere = lender("Elsewhere", pid);
+        if (extElsewhere === true) {
+          ui("gap");
+          if (lender("Lend", pid)) focusRestore = { mode: "lender" };
+        } else if (extElsewhere === null) {
+          const state = remoteKeyboardCheck(pid);
+          if (state === "locked") {
+            says("Screen is locked");
+            release();
+            await Bun.sleep(2000);
+            continue;
+          }
+          if (state === "elsewhere") {
+            const prior = remoteActiveWindowPid();
+            if (prior === "locked") {
+              says("Screen is locked");
+              release();
+              await Bun.sleep(2000);
+              continue;
+            }
+            const origPid = typeof prior === "number" && prior !== pid ? prior : 0;
+            focusRestore = { mode: "remote", origPid };
+            ui("gap");
+          }
+        }
+      }
       idleSince = Date.now();
       if (place !== "here") {
         switched = true;
@@ -578,9 +633,10 @@ async function main() {
         const ready = ui("ready");
         if (ready === "interrupted") { interruptedBy(); continue; }
         if (ready === "waits") {
-          if (pause === "now") { release(); await Bun.sleep(300); continue; }
+          if (pause === "now") { restoreFocus(); release(); await Bun.sleep(300); continue; }
           if (switched) ui("back");
           switched = false;
+          restoreFocus();
           release();
           await untilWorthALook();
           continue;
@@ -634,6 +690,7 @@ async function main() {
       }
       await clipboard?.back();
       if (switched && start !== undefined) try { ui("back"); } catch (error) { console.error((error as Error).message); }
+      restoreFocus();
       release();
     }
   }

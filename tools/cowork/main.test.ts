@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Act, over, rowsOf, runningTurn, took } from "./log.js";
-import { bridgeAct, bridgeReply, mailed, markRead, pieces, receipt, resolveChat, stands } from "./main.ts";
+import { bridgeAct, bridgeReply, desktopPeerId, mailed, markRead, pieces, receipt, resolveChat, stands } from "./main.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -44,6 +44,13 @@ test("Desktop, CLI and Project addresses select only the original conversation",
   mkdirSync(join(file, "..", "87654321"));
   expect(() => resolveChat(root, cli, root)).toThrow("full");
   expect(resolveChat(root, id, root)).toEqual({ id, audit, peer, cards });
+  // Ended project chat resolves by deterministic dp- ID without nativeOwner or CLI session file.
+  const deterministicPeer = desktopPeerId(file, "space")!;
+  const emptyReg = mkdtempSync(join(tmpdir(), "cowork-empty-reg-"));
+  roots.push(emptyReg);
+  expect(resolveChat(root, deterministicPeer, emptyReg)).toEqual({ id, audit, peer: deterministicPeer, cards });
+  writeFileSync(file, JSON.stringify({ sessionId: id, cliSessionId: cli, spaceId: "space", isArchived: true }));
+  expect(() => resolveChat(root, deterministicPeer, emptyReg)).toThrow("Restore this archived chat");
 });
 
 test("only a new, complete, non-replayed user message confirms the submission", () => {

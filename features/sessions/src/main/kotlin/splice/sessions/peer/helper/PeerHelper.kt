@@ -102,7 +102,8 @@ internal class PeerHelper(
         val store = PeerStore(setup.settingsDir)
         val config = store.get(setup.name) ?: return HelperStart.Unregistered
         // A native peer keeps its exact harness owner; a dead one is never downgraded to a persistent peer.
-        val owner = store.nativeOwners[setup.name]
+        // Desktop project chats (`dp-...`) outlive their idle-reaped CLI process and retire when archived/deleted.
+        val owner = if (setup.name.startsWith("dp-")) null else store.nativeOwners[setup.name]
         if (owner != null && !helpers.live(owner)) return HelperStart.Failed("the peer's native owner no longer runs")
         val peer = RecordPeer(config.name, config.sessionId, config.cwd, owner)
         val files = PeerStateFiles(setup.stateDir, setup.name)

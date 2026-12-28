@@ -55,7 +55,7 @@ public class HarnessPeerDrivers(private val parts: PeerParts) {
     internal suspend fun resolve(query: String): HarnessPeerResolution {
         val snap = parts.routingSnapshot()
         val peer = PeerSeatTargets.findPeer(snap, query) ?: return resolveUnregistered(query)
-        val owner = snap.nativeOwners[peer.name]
+        val owner = if (peer.name.startsWith("dp-")) null else snap.nativeOwners[peer.name]
         if (owner != null && !processes.live(owner)) {
             return HarnessPeerResolution(PeerTarget.NotRunning("the peer owner has exited"))
         }
@@ -122,7 +122,7 @@ public class HarnessPeerDrivers(private val parts: PeerParts) {
     private suspend fun deliverSocket(message: HarnessPeerMessage): SendOutcome {
         val snap = parts.routingSnapshot()
         val peer = message.target.name?.let(snap.peers::get) ?: return native.deliver(message)
-        val owner = snap.nativeOwners[peer.name]
+        val owner = if (peer.name.startsWith("dp-")) null else snap.nativeOwners[peer.name]
         if (owner != null && !processes.live(owner)) return SendOutcome.Failed("the peer owner has exited")
         return dispatch(snap, message, peer)
     }

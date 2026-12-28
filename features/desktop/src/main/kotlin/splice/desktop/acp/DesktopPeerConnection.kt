@@ -23,6 +23,7 @@ import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.InboundFrame
 import splice.sessions.peer.store.PeerOutbox
 import splice.sessions.peer.store.PeerSender
+import splice.sessions.peercontrol.DesktopPeerReceipt
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.channels.SocketChannel
@@ -162,7 +163,7 @@ internal class DesktopPeerConnection(
                 sendReceipt(frame, DeliveryStatus.REFUSED, ACP_PEER_TOO_LARGE_DETAIL)
             else -> context.queue.add(
                 wrapEnvelope(frame),
-                AcpPeerReceipt { status, detail -> sendReceipt(frame, status, detail) },
+                DesktopPeerReceipt { status, detail -> sendReceipt(frame, status, detail) },
                 frame,
             )
         }

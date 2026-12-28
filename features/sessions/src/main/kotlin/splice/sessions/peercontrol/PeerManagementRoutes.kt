@@ -21,6 +21,7 @@ import splice.sessions.peer.store.PeerConfig
 import splice.sessions.peer.store.PeerLimits
 import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerSnapshot
+import splice.sessions.peerhost.owner.DesktopProjectChatLiveness
 import splice.sessions.peerhost.owner.PeerOwnerRetirement
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionRecord
@@ -156,12 +157,17 @@ public class PeerManagementRoutes(
     private suspend fun staleOwnerCandidates(): List<String> {
         val snap = store.snapshot
         val liveSeats = parts.seatd?.liveSeatNames()
+        val desktopChats = DesktopProjectChatLiveness()
         return snap.peers.values.sortedBy { it.name }.mapNotNull { peer ->
-            val owner = snap.nativeOwners[peer.name]
-            val deadOwner = owner != null && !ownerProcesses.live(owner)
-            val seat = snap.labels[peer.name]?.seat
-            val goneSeat = seat != null && liveSeats?.contains(seat) == false
-            peer.name.takeIf { deadOwner || goneSeat }
+            if (peer.name.startsWith("dp-")) {
+                peer.name.takeIf { !desktopChats.isLive(peer.name, peer.cwd) }
+            } else {
+                val owner = snap.nativeOwners[peer.name]
+                val deadOwner = owner != null && !ownerProcesses.live(owner)
+                val seat = snap.labels[peer.name]?.seat
+                val goneSeat = seat != null && liveSeats?.contains(seat) == false
+                peer.name.takeIf { deadOwner || goneSeat }
+            }
         }
     }
 

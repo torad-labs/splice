@@ -23,24 +23,37 @@ function readRecord(file: string) {
   }
 }
 
+// Deterministic `dp-` peer ID matching desktoppeers' RFC 4122 UUIDv3 (`UUID.nameUUIDFromBytes("$file:$spaceId")`).
+export function desktopPeerId(file: string, spaceId: unknown): string | undefined {
+  if (typeof spaceId !== "string" || !spaceId) return;
+  const bytes = Buffer.from(new Bun.CryptoHasher("md5").update(file + ":" + JSON.stringify(spaceId)).digest());
+  bytes[6] = (bytes[6]! & 0x0f) | 0x30;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  return "dp-" + bytes.toString("hex").slice(0, 28);
+}
+
 // The mod owns the address. Bind its registration to the actual local-agent
-// session, not a title, short directory name or the helper's own session ID.
+// session (or directly by `cwd` when the chat's CLI process has ended).
 function projectPeers(registry: string, root: string) {
-  const peers = new Map<string, Set<string>>();
-  if (!existsSync(registry)) return peers;
+  const bySession = new Map<string, Set<string>>();
+  const byCwd = new Map<string, Set<string>>();
+  if (!existsSync(registry)) return { bySession, byCwd };
   for (const file of new Bun.Glob("*.json").scanSync({ cwd: registry, absolute: true })) {
     const row = readRecord(file);
     if (row?.kind !== "splice-peer" || !/^dp-[a-f0-9]{28}$/.test(row.name) || !row.cwd?.startsWith(root + "/")) continue;
+    const cwdNames = byCwd.get(row.cwd) ?? new Set<string>();
+    cwdNames.add(row.name);
+    byCwd.set(row.cwd, cwdNames);
     const pid = row.lifecycleBinding?.nativeOwner?.pid;
     if (!Number.isSafeInteger(pid)) continue;
     const owner = readRecord(join(row.cwd, "../.claude/sessions", pid + ".json"));
     if (owner?.entrypoint !== "local-agent" || owner.pid !== pid) continue;
     const key = row.cwd + ":" + owner.sessionId;
-    const names = peers.get(key) ?? new Set<string>();
+    const names = bySession.get(key) ?? new Set<string>();
     names.add(row.name);
-    peers.set(key, names);
+    bySession.set(key, names);
   }
-  return peers;
+  return { bySession, byCwd };
 }
 
 /** `card`: the address its decision cards have their buttons at, for a chat of a project. */
@@ -56,9 +69,16 @@ export function resolveChat(profile: string, requested: string, registry = join(
     const short = id.slice(6, 14);
     if (!id.startsWith("local_") || !uuid.test(id.slice(6)) || !file.endsWith("/" + id + ".json")) continue;
     const dir = join(file, "..", short);
-    const names = peers.get(join(dir, "host-cwd") + ":" + row.cliSessionId);
-    const peer = row.spaceId && names?.size === 1 ? [...names][0] : undefined;
-    if (![id, row.cliSessionId, peer].includes(requested)) continue;
+    const hostCwd = join(dir, "host-cwd");
+    const sessionNames = peers.bySession.get(hostCwd + ":" + row.cliSessionId);
+    const cwdNames = peers.byCwd.get(hostCwd);
+    const deterministic = desktopPeerId(file, row.spaceId);
+    const registryPeer = sessionNames?.size === 1
+      ? [...sessionNames][0]
+      : cwdNames?.size === 1 ? [...cwdNames][0] : undefined;
+    const peer = row.spaceId ? (registryPeer ?? deterministic) : undefined;
+    const accepted = [id, row.cliSessionId, registryPeer, deterministic].filter((v): v is string => Boolean(v));
+    if (!accepted.includes(requested)) continue;
     if (row.isArchived || row.archivedAt != null) throw Error("Restore this archived chat in Desktop before sending.");
     if (realpathSync(dir) !== dir) throw Error("Desktop chat directory changed. Refresh the session list.");
     const [space, own] = [String(row.spaceId), id.slice(6)].map(part => part.replaceAll("-", ""));

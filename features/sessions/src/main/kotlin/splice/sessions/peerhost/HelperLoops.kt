@@ -77,7 +77,7 @@ internal class HelperLoops(
         val sender = PeerSender(helper.parts.socket.toString(), helper.config.name)
         val outbox = PeerNoteSocket(io, registryDirs = setup.registryDirs)
         val binding = PeerStore(setup.settingsDir).codexThreads[setup.name]
-        val inbox = PeerInbox(journal, outbox, sender, sink, receiptOnJournal = binding == null)
+        val inbox = PeerInbox(journal, outbox, sender, sink, receiptOnJournal = receiptOnJournal(binding))
         val registry = RegistryFolders(
             setup.registryDirs.map { SessionRegistry(it, RouteOfPid { SessionRoute.Unknown }) },
         )
@@ -110,6 +110,9 @@ internal class HelperLoops(
         if (binding != null) scope.launch { codex(binding, CodexReturns(outbox, sender)) }
         helper.heartbeat()
     }
+
+    private fun receiptOnJournal(binding: CodexBinding?): Boolean =
+        binding == null && !setup.name.startsWith("dp-")
 
     /** A codex peer hands its messages to its thread until the thread can no longer be reached, then the helper
      *  journals that the thread ended and stops, and the daemon revokes the peer (docs/peers.md). */

@@ -386,7 +386,7 @@ public class PeerSendRoute(
         val msgId = (outcome as? SendOutcome.Submitted)?.msgId ?: request.id
         val bytes = sending.text.toByteArray(Charsets.UTF_8).size
         parts.mail?.recordSend(config.name, SentRecord(msgId, target, bytes, outcome, request.digest, sending.to))
-        parts.deliverToDesktop(outcome, target.name, config.name, sending.text)
+        parts.deliverToDesktop(outcome, target, message.sender, sending.text)
         return PeerReplies.delivered(outcome, target)
     }
 }

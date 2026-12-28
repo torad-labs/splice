@@ -108,6 +108,7 @@ function bands(html: string): Map<string, string> {
 
 describe("splice.torad.ai's website", () => {
   const out = join(temp("splice-site-"), "site");
+  run(out, media());
   const page = existsSync(join(out, "index.html")) ? readFileSync(join(out, "index.html"), "utf8") : "";
 
   test("every file the page and its stylesheets load is on the host", () => {

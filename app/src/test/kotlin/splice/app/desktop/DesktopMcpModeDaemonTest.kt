@@ -61,6 +61,7 @@ import java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.LockSupport
 
 /** An Anthropic Messages provider whose `/v1/models` lists one model, so the door has something to serve. */
 private class ModeDesktopProvider {
@@ -298,7 +299,7 @@ class DesktopMcpModeDaemonTest {
                 grant(false)
                 bridge.refused()
                 grant(true)
-                bridge.dock()
+                bridge.docksAgain()
                 Files.move(mod, tmp.resolve("removed"))
                 awaitHarbor(fixture, present = false)
                 bridge.refused()
@@ -650,6 +651,16 @@ private class ProjectBridge(fixture: ModeDesktopFixture) : AutoCloseable {
         val answer = ask("tools/call", """{"name":"dock","arguments":{}}""")
         val content = answer["result"]?.jsonObject?.get("content")?.jsonArray
         assertEquals("docked", content?.single()?.jsonObject?.get("text")?.jsonPrimitive?.content, answer.toString())
+    }
+
+    /** A folder scan while trust was away stopped the mod, so once trusted again it is loading for a moment. */
+    fun docksAgain() {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+        while ("error" in ask("tools/list", "{}")) {
+            check(System.nanoTime() < deadline) { "the mod did not come back after its project was trusted again" }
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(50))
+        }
+        dock()
     }
 
     fun refused() {

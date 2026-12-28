@@ -25,10 +25,9 @@ splice-cowork wake "$session" --id=mail-42
 ```
 
 Use the original peer send ID. Wake verifies the sender against the Project's
-authenticated inbox and submits a labelled notification naming that peer.
+authenticated inbox and submits the message itself, under that session's name.
 The [Project mod](../../features/desktop/mods/desktoppeers/README.md) must
-be serving that chat for it to read mail. No peer text goes into the composer.
-Only signed Torad Code replies can submit free text.
+be serving that chat for it to answer.
 
 Desktop opens the chat, records a user turn and may incur model usage.
 When Claude is in front or the foreground is unknown (including GNOME

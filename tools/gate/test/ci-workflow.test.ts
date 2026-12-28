@@ -2,7 +2,9 @@ import {expect,test} from 'bun:test';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {layout} from '../src/lib/repo.ts';
-import { verifyReceipts, type Receipt } from '../src/ci/plan.ts';
+import { macMatrix, splitJourneys } from '../src/ci/journey-shards.ts';
+import { partitionGraph, verifyReceipts, type Receipt } from '../src/ci/plan.ts';
+import { platformLanes } from '../src/ci/platforms.ts';
 const workflow=Bun.YAML.parse(readFileSync(join(layout().repoRoot,'.github/workflows/ci.yml'),'utf8')) as {jobs:Record<string,any>};
 test('the existing required context joins all worker results without advisory workflows',()=>{
  expect(workflow.jobs.gate.needs).toEqual(['plan','workers','test-workers','platforms','macos']);
@@ -24,28 +26,50 @@ test("a merge lets main's running check finish, and a pull request's new push re
   expect(cancels("push")).toBe(false);
   expect(cancels("pull_request")).toBe(true);
 });
-test("only a successful PR selection of no macOS lanes permits a skipped result", () => {
-  const check = workflow.jobs.gate.steps[0].run;
+test("the macOS job and gate require planned journeys even with no extra platform lanes", () => {
+  const { macos, gate } = workflow.jobs;
+  const check = gate.steps[0];
+  expect(check.env.MACOS_MATRIX).toBe("${{ needs.plan.outputs.macos }}");
+  expect(macos.strategy.matrix).toBe("${{ fromJSON(needs.plan.outputs.macos) }}");
+  const lanes = platformLanes(["app/src/main/resources/console/deck.css"]).macos;
+  expect(lanes).toEqual([]);
+  const plan = partitionGraph([{ path: ":e2eFullMatrix", deps: [], kind: "ladder", actions: true }], [], 1);
+  splitJourneys(plan);
+  const journeys = macMatrix(lanes, plan.workers);
+  expect(journeys.include.map(row => row.worker).sort()).toEqual(["macos-host", "macos-matrix"]);
+  const scheduled = new Function("needs", "cancelled", `return ${/^\$\{\{(.*)\}\}$/.exec(macos.if)![1]}`);
+  const runs = (matrix: string) => scheduled({
+    plan: { result: "success", outputs: { macos: matrix } },
+    platforms: { result: "success", outputs: { macos: JSON.stringify(lanes) } },
+    classes: { result: "success" },
+  }, () => false);
+  const empty = JSON.stringify(macMatrix(lanes, []));
+  const selected = JSON.stringify(journeys);
+  expect(runs(empty)).toBe(false);
+  expect(runs(selected)).toBe(true);
+
   function passes(overrides: Record<string, string>) {
     const env = { GITHUB_EVENT_NAME: "pull_request", PLAN: "success", WORKERS: "success",
       TESTS: '{"include":[{"worker":"jvm-0"}]}', TEST_WORKERS: "success",
-      PLATFORMS: "success", LANES: "[]", MACOS: "skipped", ...overrides };
-    return Bun.spawnSync(["bash", "-ec", check], { env }).exitCode === 0;
+      PLATFORMS: "success", MACOS_MATRIX: empty, MACOS: "skipped", ...overrides };
+    return Bun.spawnSync(["bash", "-ec", check.run], { env }).exitCode === 0;
   }
   expect(passes({})).toBe(true);
+  expect(passes({ MACOS_MATRIX: selected })).toBe(false);
+  expect(passes({ MACOS_MATRIX: selected, MACOS: "success" })).toBe(true);
   for (const job of ["PLAN", "WORKERS", "PLATFORMS", "TEST_WORKERS", "MACOS"]) {
     for (const result of ["failure", "cancelled", "skipped", ""]) {
-      expect(passes({ LANES: '["packaged"]', MACOS: "success", [job]: result }), `${job}=${result}`).toBe(false);
+      expect(passes({ MACOS_MATRIX: selected, MACOS: "success", [job]: result }), `${job}=${result}`).toBe(false);
       if (job !== "MACOS") expect(passes({ [job]: result }), `${job}=${result} without macOS`).toBe(false);
     }
   }
   expect(passes({ TESTS: '{"include":[]}', TEST_WORKERS: "skipped" })).toBe(true);
   expect(passes({ TESTS: "", TEST_WORKERS: "skipped" })).toBe(false);
-  expect(passes({ LANES: "" })).toBe(false);
-  expect(passes({ LANES: '["portable"]' })).toBe(false);
-  expect(passes({ LANES: '["packaged"]', MACOS: "failure" })).toBe(false);
+  expect(passes({ MACOS_MATRIX: "" })).toBe(false);
+  expect(passes({ MACOS_MATRIX: JSON.stringify(macMatrix(["portable"], [])) })).toBe(false);
+  expect(passes({ MACOS_MATRIX: JSON.stringify(macMatrix(["packaged"], [])), MACOS: "failure" })).toBe(false);
   expect(passes({ GITHUB_EVENT_NAME: "push" })).toBe(false);
-  expect(passes({ GITHUB_EVENT_NAME: "push", LANES: '["all"]', MACOS: "success" })).toBe(true);
+  expect(passes({ GITHUB_EVENT_NAME: "push", MACOS_MATRIX: JSON.stringify(macMatrix(["all"], [])), MACOS: "success" })).toBe(true);
 });
 test('verified main artifacts are retained only after receipt reconciliation',()=>{
  const steps=workflow.jobs.gate.steps as {name?:string;run?:string;uses?:string;with?:Record<string,string>}[];

@@ -93,8 +93,11 @@ Deck.composer = (root, config) => {
     const got = await answer;
     if (got.state === 'stalled') { text.value = words + (text.value && '\n' + text.value); cs.picked.unshift(...msg.picked); autosize(); }
     if (cs.sending === msg) {
-      cs.sending = null; note(got.state, got.said, 3500);
-      if (got.choices?.length && text.value === words) {
+      cs.sending = null;
+      const offer = got.choices?.length && text.value === words;
+      if (offer && !got.ask) note('idle', 'Draft kept', 3500);
+      else note(got.state, got.said, 3500);
+      if (offer) {
         const resume = act => {
           if (!cs.sending && text.value === words) send(act);
           else note('stalled', 'The draft changed. Review it before sending.', 3500);
@@ -110,9 +113,9 @@ Deck.composer = (root, config) => {
           })), document.body);
         } else {
           Deck.openMenu(sendBtn, got.choices.map(choice => ({
-            label: choice.label, sub: choice.sub,
+            label: choice.label, sub: choice.sub, color: choice.color, capacity: choice.capacity,
             run: () => choice.href ? window.open(choice.href, '_blank', 'noopener') : resume(choice.retry),
-          })), 'up');
+          })), 'up', { reason: got.said, edit: () => text.focus() });
         }
       }
     }

@@ -19,7 +19,8 @@ function workspace(raw: string) {
     if (path.includes("/torad-screens/") || basename(path).startsWith("torad-review-")) return "torad-screens";
     const name = basename(path) === "repo" ? basename(dirname(path)) : basename(path);
     return name.startsWith("splice-agy") ? "splice-agy" : name.replace(/\p{C}/gu, "") || "unknown";
-  } catch {
+  } catch (error) {
+    if (!(error instanceof SyntaxError || error instanceof TypeError)) throw error;
     return "unknown";
   }
 }
@@ -105,7 +106,13 @@ export async function initiators(root: string, chats: Map<string, Chat>, rows: O
       for await (const line of createInterface({ input: createReadStream(path), crlfDelay: Infinity })) {
         if (!line.includes("USER_INPUT") && !line.includes("PLANNER_RESPONSE")) continue;
         let event;
-        try { event = JSON.parse(line); } catch { sender = undefined; continue; }
+        try {
+          event = JSON.parse(line);
+        } catch (error) {
+          if (!(error instanceof SyntaxError)) throw error;
+          sender = undefined;
+          continue;
+        }
         if (event?.type === "USER_INPUT") sender = identify(String(event.content ?? ""), event.source, hash);
         if (event?.type !== "PLANNER_RESPONSE" || !sender) continue;
         const k = key(event.step_index, event.input_tokens, Math.floor(Date.parse(event.created_at) / 1000));

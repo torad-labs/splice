@@ -5,11 +5,18 @@
 // and is enforced by the `kt-no-new-json-builder` ratchet.
 package splice.core.json
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 
 public object SpliceJson {
     /** Standard tolerant decoder for upstream/local JSON payloads that may carry additive fields. */
-    public val ignoreUnknown: Json = Json { ignoreUnknownKeys = true }
+    @OptIn(ExperimentalSerializationApi::class)
+    public val ignoreUnknown: Json = Json {
+        ignoreUnknownKeys = true
+        // Like WireJson, preserve the pre-1.12 wire format. An opaque tool argument or a trace
+        // field can exceed 400 levels even when the message fits its transport budget.
+        maxNestingDepth = Int.MAX_VALUE
+    }
 
     /** Human-edited JSON files use two spaces; preserve neighboring entries verbatim as tree values. */
     public val pretty: Json = Json {

@@ -14,6 +14,7 @@ import io.ktor.http.contentType
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
@@ -68,7 +69,18 @@ class ProviderRuntimeTest {
     ): Answer {
         var answer: Answer? = null
         testApplication {
-            routing { post("/v1/messages") { runtime.serve(call, turn) } }
+            // The client can read the last byte before HeadAdmission's finally releases the slot.
+            // Join this handler before inspecting the restart gate or tearing down the application.
+            val returned = CompletableDeferred<Unit>()
+            routing {
+                post("/v1/messages") {
+                    try {
+                        runtime.serve(call, turn)
+                    } finally {
+                        returned.complete(Unit)
+                    }
+                }
+            }
             val response = createClient { }.post("/v1/messages") {
                 contentType(ContentType.Application.Json)
                 header("Authorization", "Bearer $gatewayKey")
@@ -77,6 +89,7 @@ class ProviderRuntimeTest {
                 setBody(received)
             }
             answer = Answer(response.status.value, response.headers["x-should-retry"], response.bodyAsText())
+            returned.await()
         }
         return checkNotNull(answer)
     }

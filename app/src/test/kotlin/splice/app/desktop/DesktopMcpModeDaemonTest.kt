@@ -35,6 +35,7 @@ import splice.client.desktop.DesktopAppConfig
 import splice.client.mcp.McpAccessKey
 import splice.core.auth.RefreshAttempt
 import splice.core.config.UserHome
+import splice.core.json.SpliceJson
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
@@ -105,7 +106,7 @@ private data class ModeDesktopFixture(
 
 class DesktopMcpModeDaemonTest {
     private val client = HttpClient(CIO) { install(HttpTimeout) { requestTimeoutMillis = 30_000 } }
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val controlPort = TestPorts.reserve()
 
     @Test

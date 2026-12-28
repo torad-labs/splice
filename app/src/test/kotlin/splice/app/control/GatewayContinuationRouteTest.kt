@@ -32,6 +32,7 @@ import splice.sessions.manager.ManagerPointerStore
 import splice.sessions.teams.Team
 import splice.sessions.teams.TeamSlot
 import java.nio.file.Files
+import java.nio.file.Path
 
 private const val SESSION = "ae100000-0000-4012-8000-000000000001"
 private const val SELECTOR = "claude-work--shared"
@@ -42,9 +43,15 @@ internal class GatewayContinuationRouteTest : SessionRelaunchRig() {
         val env = EnvReader { if (it == "HOME") home.toString() else null }
         val library = DesktopAppLibrary(DesktopAppConfig(env, osName = "Linux"), managedPaths = emptyList())
         val gateway = DaemonDesktop(Topology(), paths, log = {}, library = library)
-        val providers = listOf("home", "work", "claude").map { key ->
-            val id = if (key == "claude") "claude-opus-5-5" else "shared"
-            StubServedProvider(key, "api-key", false, false, listOf(ModelEntry(id, contextWindow = 200_000)))
+        val providers = mapOf(
+            "home" to listOf("shared"),
+            "work" to listOf("shared"),
+            "claude" to listOf("claude-opus-5-5"),
+            "relay" to listOf(SELECTOR),
+            "wide" to listOf("k3", "k3[1m]"),
+        ).map { (key, ids) ->
+            val rows = ids.map { ModelEntry(it, contextWindow = if (it.endsWith("[1m]")) 1_000_000 else 200_000) }
+            StubServedProvider(key, "api-key", false, false, rows)
         }
         runBlocking {
             gateway.open(
@@ -69,14 +76,15 @@ internal class GatewayContinuationRouteTest : SessionRelaunchRig() {
         row.jsonObject.getValue("models").jsonArray.single().jsonObject.getValue("selector").jsonPrimitive.content
     }
 
-    private fun existing() {
+    private fun existing(transcripts: Path = home.resolve(".claude"), model: String = "claude-opus-5-5") {
         doorOf[SESSION] = LaunchDoor("claude-splice", "http://127.0.0.1:3096/door", null)
         start(
             SESSION,
             5_000_111,
-            listOf(realClaude.toString(), "--agent", "reviewer", "--model", "claude-opus-5-5", "original prompt"),
+            listOf(realClaude.toString(), "--agent", "reviewer", "--model", model, "original prompt"),
             environ = listOf("SPLICE=1"),
-            transcripts = home.resolve(".claude"),
+            transcripts = transcripts,
+            model = model,
         )
     }
 
@@ -114,6 +122,43 @@ internal class GatewayContinuationRouteTest : SessionRelaunchRig() {
             assertEquals(HttpStatusCode.OK, unchanged.first, unchanged.second)
             assertEquals("true", said(unchanged.second, "unchanged"))
             assertTrue(terminal.sent.isEmpty() && terminal.held.isEmpty() && terminal.restarted.isEmpty())
+        }
+    }
+
+    @Test
+    fun `an exact selector wins over the same string used as a relay's upstream id`() {
+        serve(wrapped = false) { daemon ->
+            existing(model = SELECTOR)
+            val relay = selector(daemon, "relay")
+            val reply = daemon.move(SESSION, """{"head":"door","model":"$relay"}""")
+            assertEquals(HttpStatusCode.OK, reply.first, reply.second)
+            assertEquals(listOf("--model", relay), terminal.restarted.single().command.takeLast(2))
+        }
+    }
+
+    @Test
+    fun `a different window of the same model is an explicit change`() {
+        serve(wrapped = false) { daemon ->
+            val base = selector(daemon, "wide")
+            existing(model = base)
+            val large = "$base[1m]"
+            val reply = daemon.move(SESSION, """{"head":"door","model":"$large"}""")
+            assertEquals(HttpStatusCode.OK, reply.first, reply.second)
+            assertEquals(listOf("--model", large), terminal.restarted.single().command.takeLast(2))
+        }
+    }
+
+    @Test
+    fun `a manager relaunch without a readable transcript keeps its saved selector`() {
+        serve(wrapped = false) { daemon ->
+            val saved = selector(daemon, "work")
+            existing(home.resolve("elsewhere"), saved)
+            val pointer = ManagerPointerStore(paths.stateDir)
+            pointer.write(ManagerPointer(SESSION, "door", true, null, saved))
+            val reply = daemon.relaunch(SESSION)
+            assertEquals(HttpStatusCode.OK, reply.first, reply.second)
+            assertEquals(saved, pointer.read()?.model)
+            assertTrue(saved in terminal.restarted.single().command)
         }
     }
 

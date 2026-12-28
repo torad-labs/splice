@@ -576,6 +576,43 @@ test("gateway-only Continue on uses the exact selector and never replays the cur
   }
 }, 30_000);
 
+for (const scenario of ["hidden provider", "streaming on another provider", "remote door"]) {
+  test("a matching id is still a real choice: " + scenario, async () => {
+    const id = "claude-opus-5-5";
+    const other = provider("two", "Other plan", "anthropic", [[id, "Opus"]]);
+    const next = provider("one", "Local plan", "anthropic", [[id, "Opus"]]);
+    const remote = scenario === "remote door";
+    const streaming = scenario === "streaming on another provider";
+    const local = stub({
+      ...served(next, other),
+      "/api/gateway": { providers: [
+        { ...next, models: [{ ...next.models[0], gateway_id: id }] },
+        { ...other, models: streaming ? other.models : [] },
+      ] },
+      "/api/sessions": { reading: true, sessions: [row("s-talk", "writer", {
+        head: "door", route: "door", model: remote ? next.models[0]!.selector : id,
+        door: { machine: remote ? "away" : null }, account_provider: streaming ? "one" : "two",
+      })] },
+      "/api/sessions/s-talk/transcript": LOG,
+      "/api/heads/two/turns/live": { turns: streaming ? [{ session: "s-talk", id: "live", model: id }] : [] },
+    });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      await page.goto(local.url + "/sessions.html#s-talk");
+      const picker = page.locator(".lens:visible");
+      await page.locator("#stModel").click();
+      await picker.getByText("Local plan").click();
+      await expect(picker).not.toContainText("Current model");
+      await picker.getByText("Opus", { exact: true }).click();
+      await expect.poll(() => local.calls.filter(c => c.path === "/api/sessions/s-talk/continue").map(c => c.body))
+        .toEqual([{ head: "door", model: "claude-one--claude-opus-5-5" }]);
+    } finally {
+      await page.close();
+      local.stop();
+    }
+  }, 30_000);
+}
+
 for (const ended of [false, true]) {
   test(ended ? "a wait that outlives its session asks before opening a terminal" : "waiting moves only the original idle client without stopping its turn", async () => {
     const path = "/api/sessions/s-talk/continue";

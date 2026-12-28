@@ -119,13 +119,14 @@ internal abstract class SessionRelaunchRig {
     protected fun cwd(session: String): Path = Files.createDirectories(home.resolve("work").resolve(session.take(8)))
 
     /** [session] running as [pid] in a pane of its own: its registration, the words and environment its process
-     *  shows, and the transcript under [transcripts] whose last turn ran on [ROW_MODEL]. */
+     *  shows, and the transcript under [transcripts] whose last turn ran on [model]. */
     protected fun start(
         session: String,
         pid: Long,
         argv: List<String>,
         environ: List<String>,
         transcripts: Path,
+        model: String = ROW_MODEL,
     ): SessionPane {
         val proc = Files.createDirectories(home.resolve("proc").resolve(pid.toString()))
         Files.write(proc.resolve("cmdline"), argv.joinToString("\u0000", postfix = "\u0000").toByteArray())
@@ -136,7 +137,7 @@ internal abstract class SessionRelaunchRig {
         Files.writeString(
             transcript,
             """{"type":"assistant","timestamp":"2026-10-26T12:00:00Z","message":{"id":"msg_1",""" +
-                """"model":"$ROW_MODEL","role":"assistant","content":[{"type":"text","text":"ok"}]}}""" + "\n",
+                """"model":"$model","role":"assistant","content":[{"type":"text","text":"ok"}]}}""" + "\n",
         )
         register(session, pid)
         val pane = SessionPane("%${session.take(8)}")

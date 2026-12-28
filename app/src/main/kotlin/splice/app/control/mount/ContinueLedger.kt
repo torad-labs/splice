@@ -36,7 +36,7 @@ internal class ContinueLedger(
     private val moving: MovingTrust,
     private val manager: ManagerPointerStore,
     private val modelOf: MovingSessionModel,
-    private val pressedAt: WallClock = WallClock(System::currentTimeMillis),
+    private val clock: WallClock = WallClock(System::currentTimeMillis),
 ) : MoveLedger {
     private val pending = ConcurrentHashMap<String, ModelMove>()
 
@@ -47,7 +47,7 @@ internal class ContinueLedger(
 
     override fun leaving(record: SessionRecord, to: String, model: String?) {
         val id = record.sessionId ?: return
-        val now = pressedAt()
+        val now = clock()
         val from = record.head
         pending[id] = ModelMove(null, model.orEmpty(), to, now, from, modelOf(record))
         // GatewayStartCommands has validated the exact selector. A door relaunch has no source head.
@@ -63,9 +63,12 @@ internal class ContinueLedger(
         moving.done(session)
         // the mark goes on the session that came back: the launch's copy when the move crossed heads
         val move = pending.remove(session) ?: return
-        moves.moved(arrivedAs, move)
-        // Only a completed switch, never a failed attempt or a restart of the same model, changes the next start.
-        if (move.command == DOOR_SEGMENT && move.model != move.fromModel) {
+        // The stopped turn can finish after the press. Its ending still belongs to the old model.
+        val landed = if (move.command == DOOR_SEGMENT) move.copy(movedAt = clock()) else move
+        moves.moved(arrivedAs, landed, since = move.movedAt)
+        // A relaunch without readable model evidence preserves the manager's saved selector.
+        val changedModel = move.model.isNotBlank() && move.model != move.fromModel
+        if (move.command == DOOR_SEGMENT && changedModel) {
             manager.read()?.takeIf { it.sessionId == session }?.let {
                 manager.write(it.copy(sessionId = arrivedAs, head = DOOR_SEGMENT, model = move.model))
             }

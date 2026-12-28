@@ -46,9 +46,9 @@
   const slug = t => t.name.trim().toLowerCase().replace(/\s+/g, '-');
   const enc = encodeURIComponent;
   // a session on a legacy head is its provider's by that head; one on the gateway's door by the model it runs
-  const providerOf = s => SPLICE.sessionProvider({ head: s.head, model: s.model, account_provider: s.row?.account_provider });
-  const onModel = (s, p, m) => s && providerOf(s)?.key === p.key && !!s.model && m.slice(1, 4).includes(s.model);
-  const providerName = s => { const p = providerOf(s); return p ? p.name : 'Direct'; };
+  const providerOf = s => SPLICE.sessionProvider(s.row);
+  const onModel = (s, p, m) => s && !s.ended && providerOf(s)?.key === p.key && !!s.model && m.slice(1, 4).includes(s.model);
+  const providerName = s => { const p = providerOf(s); return p ? p.name : s.row.door?.machine || 'Direct'; };
   const projAccent = key => (SPLICE.projectAccent ? SPLICE.projectAccent(key) : null);
   function colAccentKey(t, ms) {
     if (!t || t.kind === 'loose') return null;
@@ -61,7 +61,7 @@
   const epoch = v => (typeof v === 'number' ? v : Date.parse(v || '')) || null;
   function modelLabel(s) {
     if (!s.model) return null;
-    const n = SPLICE.modelName(s.model);
+    const n = SPLICE.modelName(s.model, providerOf(s)?.key);
     if (n !== s.model) return n;
     return s.model.replace(/^claude-/, '').replace(/-(\d)-(\d)$/, ' $1.$2').replace(/-/g, ' ').replace(/^\w/, c => c.toUpperCase());
   }
@@ -120,6 +120,8 @@
       : state === 'working' && turn && turn.age_ms != null ? Date.now() - turn.age_ms : epoch(row.status_updated_at) || Date.now();
     const wt = row.repo && row.repo.worktree ? row.repo.worktree.split('/').filter(Boolean).pop() : null;
     const wait = waits.get(id);
+    // A live turn names the actual provider; the last completed request may still be on the previous one.
+    if (turn?.model && row.head === 'door') row = { ...row, model: turn.model, live_provider: turn.via };
     return Object.assign(was, {
       id, row, head: row.head, name: names.get(id) || row.name || row.title || workSummaryOf(row) || id.slice(0, 8),
       project: row.project ? row.project.name || row.project.label || null : null, worktree: wt, place: row.cwd || '',
@@ -1497,12 +1499,12 @@
     if (F.lamp !== s.state) { F.lamp = s.state; F.ledeLamp.replaceChildren(Deck.lamp(s.ended ? 'ended' : s.state)); }
     setTxt(F.ledeT, s.ended ? 'Ended' : wordOf(s));
     setTxt(F.model.v, modelLabel(s) || 'Not through Splice');
-    const pr = providerOf(s), pk = pr ? pr.id : 'none';
+    const pr = providerOf(s), pk = pr ? pr.id : s.row.door?.machine || 'none';
     if (F.provKey !== pk) {
       F.provKey = pk;
       const dot = h('span', 'rl-pdot');
       if (pr) dot.style.setProperty('--pc', pr.color); else dot.hidden = true;
-      F.provider.v.replaceChildren(dot, pr ? SPLICE.label(pr) : 'Direct');
+      F.provider.v.replaceChildren(dot, pr ? SPLICE.label(pr) : providerName(s));
     }
     setTxt(F.account.v, loginNameOf(s) || 'None');
     setTxt(F.stateV, ago(Date.now() - s.since));

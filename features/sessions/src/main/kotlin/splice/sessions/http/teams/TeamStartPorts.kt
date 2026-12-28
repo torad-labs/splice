@@ -13,7 +13,14 @@ public fun interface TerminalSource {
 }
 
 /** Account pool and equivalent spellings of one explicitly selected gateway model. */
-public data class GatewaySelection(val booksKey: String, val names: Set<String>)
+public data class GatewaySelection(
+    val booksKey: String,
+    private val names: Set<String>,
+    private val activeMatch: Boolean?,
+) {
+    /** Only use the previous model when no live turn identifies the current one. */
+    public fun matches(recorded: String?): Boolean = activeMatch ?: (recorded in names)
+}
 
 /** What a launch command is, or why it cannot be launched. */
 public sealed class StartCommand {

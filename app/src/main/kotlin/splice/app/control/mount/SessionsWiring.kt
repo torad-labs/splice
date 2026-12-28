@@ -32,6 +32,7 @@ import splice.core.perf.KeptHistory
 import splice.core.session.transcript.SessionTranscriptViewEnabled
 import splice.core.util.LogSink
 import splice.head.trace.TraceSessionSent
+import splice.head.turn.LiveTurnsSource
 import splice.sessions.http.ActivitySource
 import splice.sessions.http.ConfigSessionSettings
 import splice.sessions.http.LaunchedTerminal
@@ -80,7 +81,9 @@ internal class SessionsWiring(
     }
 
     val books = LiveBooks(heads, ports)
-    val startCommands = GatewayStartCommands(HeadStartCommands(heads), books) { ports.desktop?.opened?.lineup() }
+    val startCommands = GatewayStartCommands(HeadStartCommands(heads), books, LiveTurnsSource { ports.turns.live }) {
+        ports.desktop?.opened?.lineup()
+    }
     private val perfFacts = SessionPerfFacts(heads, books, ports)
 
     /** The launch records splice-launch writes: a session started from the person's own tmux names its pane there. */

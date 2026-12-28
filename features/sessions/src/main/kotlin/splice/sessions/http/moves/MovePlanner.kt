@@ -98,7 +98,7 @@ internal class MovePlanner(
         val door = (record.route as? SessionRoute.Door)?.door
         val live = record.availability != SessionAvailability.GONE
         val selected = target.gateway?.takeIf { live && door != null && door.machine == null }
-        if (selected != null && relaunches.model(record) in selected.names) return Outcome.Unchanged
+        if (selected != null && selected.matches(relaunches.model(record))) return Outcome.Unchanged
         (draftHeld(record) ?: notNow(record))?.let { return it }
         val next = if (selected != null) {
             relaunches.command(record, wanted.model, target)

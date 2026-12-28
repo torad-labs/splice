@@ -138,14 +138,18 @@ window.SPLICE = (() => {
   const target = m => ({ head: 'door', model: m[2] });
   function sessionProvider(row) {
     if (row.head !== 'door') return providerOf(row.head) || providerOfModel(row.model || row.served_model);
+    if (row.door?.machine) return null;
+    if (row.live_provider) return providerOf(row.live_provider);
     const id = row.model || row.served_model;
     // On a fresh move the last billed account still belongs to the old provider.
     const exact = id && providers.find(p => p.models.some(m => m[2] === id));
     if (exact) return exact;
     const last = providerOf(row.account_provider);
     const matches = id ? providers.filter(p => p.models.some(m => names(m).includes(id))) : [];
-    return matches.length === 1 && (!last || matches[0] === last || matches[0].models.some(m => m[3] === id))
-      ? matches[0] : last;
+    // A bare gateway id (notably Claude's) carries no provider identity. Hiding the old
+    // provider's row must not make the other one look like the current selection.
+    if (matches.length !== 1 || !row.account_provider) return last || (matches.length === 1 ? matches[0] : null);
+    return matches[0].models.some(m => m[3] === id && m[1] !== id) ? matches[0] : last;
   }
   function slotTarget(row) {
     if (row.head !== 'door') return { head: row.head };

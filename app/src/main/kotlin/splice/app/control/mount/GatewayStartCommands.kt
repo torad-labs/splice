@@ -5,7 +5,9 @@ import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.topology.DOOR_SEGMENT
 import splice.desktop.catalog.DesktopLineup
 import splice.desktop.catalog.DoorCatalog
+import splice.desktop.catalog.DoorModel
 import splice.desktop.catalog.ServedModel
+import splice.head.turn.LiveTurnsSource
 import splice.sessions.http.teams.GatewaySelection
 import splice.sessions.http.teams.StartCommand
 import splice.sessions.http.teams.StartCommands
@@ -21,6 +23,7 @@ internal fun interface GatewayStartModels {
 internal class GatewayStartCommands(
     private val legacy: HeadStartCommands,
     private val books: LiveBooks,
+    private val turns: LiveTurnsSource,
     private val paths: InstallPaths = InstallPaths(),
     private val lineup: GatewayStartModels,
 ) : StartCommands by legacy {
@@ -30,21 +33,36 @@ internal class GatewayStartCommands(
         val served = DoorCatalog(current).served
         val target = served.firstOrNull { item -> item.rows.any { it.model == model } }
             ?: return StartCommand.Refused("Choose a model from the current terminal gateway list in splice claude.")
-        return GatewayProgram(paths).launch(selection(target, served, session))
+        val row = target.rows.first { it.model == model }
+        val key = target.provider.booksKey
+        val names = spellings(target, row, served, session)
+        val active = session?.let { serving(it, served) }
+        val matches = active?.let { (book, upstream) -> book == key && upstream == row.upstream }
+        return GatewayProgram(paths).launch(GatewaySelection(key, names, matches))
     }
 
-    private fun selection(target: ServedModel, served: List<ServedModel>, session: String?): GatewaySelection {
-        val names = target.rows.mapTo(mutableSetOf()) { it.model }
-        // A bare id last served on another provider is not this choice, even if that provider is now hidden.
-        val last = session?.let(books::servedBy)
-        val sameProvider = last?.let { it.key == target.provider.booksKey }
-        if (sameProvider ?: served.none { it !== target && it.canonicalId == target.canonicalId }) {
-            names.add(target.canonicalId)
+    /** A live request is newer than both the preceding assistant message and its billed account. */
+    private fun serving(session: String, served: List<ServedModel>): Pair<String, String>? {
+        val live = turns() ?: return null
+        return served.map { it.provider.booksKey }.distinct().flatMap { key ->
+            live.of(key)?.list().orEmpty().filter { it.session == session && !it.stopped }.map { key to it.model }
+        }.distinct().singleOrNull()
+    }
+
+    private fun spellings(
+        target: ServedModel,
+        row: DoorModel,
+        served: List<ServedModel>,
+        session: String?,
+    ): Set<String> {
+        val sameProvider = session?.let(books::servedBy)?.let { it.key == target.provider.booksKey }
+        val others = served.filter { it !== target }
+        val aliases = setOf(row.upstream, target.pickerId(row))
+        // A selector always names its own provider and window, even when a relay uses it as a raw id.
+        return aliases.filterTo(mutableSetOf(row.model)) { id ->
+            served.none { item -> item.rows.any { it.model == id } } &&
+                (sameProvider ?: others.none { it.canonicalId == id || it.gatewayId == id })
         }
-        if (sameProvider ?: served.none { it !== target && it.gatewayId == target.gatewayId }) {
-            names.add(target.gatewayId)
-        }
-        return GatewaySelection(target.provider.booksKey, names)
     }
 }
 

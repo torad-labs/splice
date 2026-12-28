@@ -292,39 +292,52 @@ function remoteKeyboardCheck(pid: number): "active" | "elsewhere" | "locked" | "
   return line === "active" || line === "elsewhere" || line === "locked" ? line : "unavailable";
 }
 
-async function lendRemoteKeyboard(pid: number): Promise<{ state: "lent" | "active" | "locked" | "unavailable"; release: () => Promise<void> }> {
+async function lendRemoteKeyboard(pid: number): Promise<{ state: "lent" | "active" | "locked" | "unavailable"; at: number; release: () => Promise<number> }> {
   const child = spawn("gjs", ["-m", join(import.meta.dir, "remote-keyboard.js"), "lend", String(pid)], { stdio: ["pipe", "pipe", "ignore"] });
-  const noop = async () => {};
+  const noop = async () => 0;
+  let trailing = "";
   const first = await new Promise<string>(resolve => {
     let buf = "";
     const done = (value: string) => { child.stdout.off("data", onData); child.off("exit", onExit); resolve(value); };
     const onData = (chunk: Buffer) => {
       buf += chunk.toString();
       const nl = buf.indexOf("\n");
-      if (nl >= 0) done(buf.slice(0, nl).trim());
+      if (nl >= 0) {
+        trailing = buf.slice(nl + 1);
+        done(buf.slice(0, nl).trim());
+      }
     };
     const onExit = () => done(buf.trim() || "unavailable");
     child.stdout.on("data", onData);
     child.once("exit", onExit);
   });
-  if (first !== "lent") {
+  const [word, stamp] = first.split(/\s+/);
+  if (word !== "lent") {
     child.stdin.end();
-    return { state: first === "active" || first === "locked" ? first : "unavailable", release: noop };
+    return { state: word === "active" || word === "locked" ? word : "unavailable", at: 0, release: noop };
   }
+  const lentAt = Number(stamp) || Date.now();
   return {
     state: "lent",
+    at: lentAt,
     release: async () => {
-      if (child.exitCode !== null) return;
+      if (child.exitCode !== null) return 0;
+      let rest = trailing;
+      const onRest = (chunk: Buffer) => { rest += chunk.toString(); };
+      child.stdout.on("data", onRest);
       const exited = new Promise<void>(resolve => child.once("exit", () => resolve()));
       try { child.stdin.write("back\n"); child.stdin.end(); } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== "EPIPE" && (err as NodeJS.ErrnoException).code !== "ERR_STREAM_DESTROYED") throw err;
       }
       await Promise.race([exited, Bun.sleep(3000)]);
+      child.stdout.off("data", onRest);
       if (child.exitCode === null) {
         try { child.kill("SIGTERM"); } catch (err) {
           if ((err as NodeJS.ErrnoException).code !== "ESRCH") throw err;
         }
       }
+      const match = rest.match(/returned\s+(\d+)/);
+      return match ? Number(match[1]) : Date.now();
     },
   };
 }
@@ -465,11 +478,15 @@ async function main() {
         await Bun.sleep(2000);
         continue;
       }
+      if (remote.at > idleSince) idleSince = remote.at;
       try { return steps(); } catch (error) {
         throw remote.state === "lent" || remote.state === "active"
           ? error
           : Error("Desktop takes words only while its window has the keyboard. Install the Keyboard lender extension (tools/cowork/README.md).", { cause: error });
-      } finally { await remote.release(); }
+      } finally {
+        const returnedAt = await remote.release();
+        if (returnedAt > idleSince) idleSince = returnedAt;
+      }
     }
   };
 

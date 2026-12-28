@@ -40,6 +40,7 @@ internal class PromptDriver(
     private var continuations = 0
     private val counts = UsageCounts()
     private val said = StringBuilder()
+    private var pendingBanner = false
 
     /** What agy has said to the person in this HTTP turn. */
     val answer: String get() = said.toString()
@@ -91,6 +92,7 @@ internal class PromptDriver(
     /** Only Desktop-owned calls pause HTTP. Local results complete the same authenticated MCP exchange. */
     private suspend fun forward(call: BridgedToolCall): Boolean {
         if (!bridge.isCallPending(mailbox, call.id)) return false
+        flushBanner()
         val page = tools.pages.answer(call)
         if (page != null || tools.pages.unread()) {
             val reply = page ?: DoorToolAnswer("Read the remaining message pages first.", true)
@@ -218,12 +220,15 @@ internal class PromptDriver(
     private suspend fun promptReply(incoming: AcpIncoming.Answer): DoorAgyTurnResult? {
         if (incoming.id != promptId || tools.throttle.waiting) return null
         val result = DoorPromptReply.read(incoming.message, counts.input, counts.output)
-        if (result is DoorAgyTurnResult.Failed && result.signedOut) return result
-        if (tools.throttle.limited(incoming.message)) {
+        val signedOut = result is DoorAgyTurnResult.Failed && result.signedOut
+        if (!signedOut && tools.throttle.limited(incoming.message)) {
+            pendingBanner = false
             val wait = tools.throttle.pause()
             sink.onNotice("[Splice] Gemini is limiting requests. Continuing in $wait. You can still steer or stop.")
             return null
         }
+        flushBanner()
+        if (signedOut) return result
         tools.throttle.recovered()
         return resumeOrFinish(result)
     }
@@ -270,15 +275,31 @@ internal class PromptDriver(
         }
     }
 
+    // agy emits its own 429 banner as assistant text just before the failing terminal frame.
+    // Hold only that exact chunk. A literal quotation followed by normal output must survive.
+    private suspend fun flushBanner() {
+        if (!pendingBanner) return
+        pendingBanner = false
+        said.append(LIMIT_BANNER)
+        sink.onText(LIMIT_BANNER)
+    }
+
+    private suspend fun acceptText(text: String) {
+        if (tools.pages.unread() || text.isEmpty()) return
+        flushBanner()
+        if (text == LIMIT_BANNER) {
+            pendingBanner = true
+        } else {
+            said.append(text)
+            sink.onText(text)
+        }
+    }
+
     private suspend fun handleSessionUpdate(update: JsonObject) {
         acp.heard(agy, update)
         when (acp.sessionUpdate(update)) {
             "agent_thought_chunk" -> acp.contentText(update).takeIf(String::isNotEmpty)?.let { sink.onThinking(it) }
-            "agent_message_chunk" -> acp.contentText(update).takeIf(String::isNotEmpty)?.let {
-                if (tools.pages.unread()) return
-                said.append(it)
-                sink.onText(it)
-            }
+            "agent_message_chunk" -> acceptText(acp.contentText(update))
             "usage_update" -> {
                 val used = acp.usageUsed(update) ?: 0L
                 if (used > 0L) counts.input = used
@@ -303,6 +324,8 @@ internal class PromptDriver(
         data object AcpClosed : LoopStep()
     }
 }
+
+private const val LIMIT_BANNER = "\n⚠ RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).\n"
 
 // why: short coalescing window to collect parallel MCP tool calls emitted together by agy into one tool_use turn.
 private const val PARALLEL_TOOL_BATCH_MS = 40L

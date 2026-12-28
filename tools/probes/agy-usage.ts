@@ -15,7 +15,8 @@ for (const item of meta.query<Workspace, []>("SELECT conversation_id,workspace_u
   const uri = item.workspace_uris && JSON.parse(item.workspace_uris)?.[0];
   if (typeof uri !== "string") continue;
   const path = uri.startsWith("file:") ? fileURLToPath(uri) : uri;
-  const workspace = path.includes("/torad-screens/") ? "torad-screens" : basename(path);
+  const screens = path.includes("/torad-screens/") || basename(path).startsWith("torad-review-");
+  const workspace = screens ? "torad-screens" : basename(path);
   workspaces.set(fingerprint(item.conversation_id), workspace.startsWith("splice-agy") ? "splice-agy" : workspace);
 }
 meta.close();

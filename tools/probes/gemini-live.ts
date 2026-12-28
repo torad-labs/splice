@@ -2,7 +2,7 @@
 // login, asked as Claude Desktop asks for a Cowork chat and judged by the reply. Unit tests answer as their author
 // believed `agy` does; they passed while long chats got stuck for good after a compaction.
 //
-//   bun tools/probes/gemini-live.ts [--model <id>] [--only first|stream|compact|history]
+//   bun tools/probes/gemini-live.ts [--model <id>] [--only first|stream|compact|history|switch]
 //
 // This opt-in probe uses the person's Gemini quota. Select a single scenario to limit usage.
 // A side-by-side daemon needs its own loopback URL and key. Never forward Desktop's credentials to an override.
@@ -87,6 +87,18 @@ const chat = (first: string): Message[] => [
 ];
 
 const checks: Readonly<Record<string, () => Promise<string | undefined>>> = {
+  // Exercise a cold switch after two compactions. The archive alone would need over 130 pages.
+  switch: async () => {
+    const { status, pieces } = await ask([
+      { role: "user", content: `${SUMMARY}\n\nSummary: obsolete harbor archive AGY-OLD-1227. The codeword was rose.` },
+      { role: "assistant", content: FILLER.repeat(260) },
+      { role: "user", content: `${SUMMARY}\n\nSummary: The new codeword is saffron.` },
+      { role: "assistant", content: "The companion animal is an otter." },
+      { role: "user", content: "Give the new codeword and companion animal separated by a space. Two words only. No tools." },
+    ]);
+    return status === 200 && pieces.join("").trim().toLowerCase() === "saffron otter"
+      ? undefined : `latest summary and subsequent turn did not survive the switch (HTTP ${status})`;
+  },
   first: async () => {
     const system = "Read the final line of the user's note. Reply with its codeword only. Use no tools.\n" +
       FILLER.repeat(40).slice(0, 155_000);
@@ -116,8 +128,8 @@ const checks: Readonly<Record<string, () => Promise<string | undefined>>> = {
   },
 };
 
-const selected = Object.entries(checks).filter(([name]) => values.only ? name === values.only : name !== "first");
-if (!selected.length) throw new Error("Choose --only first, stream, compact or history");
+const selected = Object.entries(checks).filter(([name]) => values.only ? name === values.only : name !== "first" && name !== "switch");
+if (!selected.length) throw new Error("Choose --only first, stream, compact, history or switch");
 console.log(`gemini live: ${base} on ${values.model}`);
 for (const [name, check] of selected) {
   const from = Date.now();

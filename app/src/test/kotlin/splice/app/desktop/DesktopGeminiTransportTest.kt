@@ -156,6 +156,7 @@ class DesktopGeminiTransportTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a reply that stays broken ends with agy's words, and a blocked one is not asked for again`() {
         for ((words, tries) in listOf(BROKEN to 4, BLOCKED to 1)) {

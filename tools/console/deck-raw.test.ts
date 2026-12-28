@@ -13,6 +13,7 @@ const run = (...files: string[]) => spawnSync("bun", ["tools/console/deck-raw.ts
 const dir = mkdtempSync(join(tmpdir(), "deck-raw-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
+// GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
 test("every page's own stylesheet and script in the console holds no raw value", () => {
   const all = run();
   expect(all.stdout + all.stderr).toContain("clean");

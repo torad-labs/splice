@@ -835,6 +835,7 @@ class ModuleLawsTest {
     // MODULE_DEPENDENCY_LAW used to carry. The configurations that count as "main" are read from the
     // same file (`lawChecked`), so the split this test draws is the split the build enforces, and
     // MODULE_DEPENDENCY_LAW governs exactly what the build's plugin exempts: the test plane.
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `module dependency direction - main plane from the build, test plane from this file`() {
         val law = moduleLaw()
@@ -924,6 +925,7 @@ class ModuleLawsTest {
         ) { "a moved module whose id was left behind must fail BY NAME" }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `no main-plane allowance is stale - V4-91`() {
         val law = moduleLaw()

@@ -89,6 +89,7 @@ test("compiler proof identities and fallback decisions participate in inventory 
   const fallback=structuredClone(base);fallback.compilerScopeFallbacks=f.run().compilerFallbacks;
   expect(inventoryDigest(fallback)).not.toBe(base.denominatorSha256);
 });
+// GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
 test("a sealed current receipt cannot substitute or omit its inventory compiler proof",()=>{
   const digest="a".repeat(64),now=Date.now(),compilerBindings={algorithm:"rustc-exact-source-scope-v1" as const,proofSha256:"b".repeat(64),semanticDigest:"c".repeat(64)};
   const expected={sourceRevision:"d".repeat(40),inventorySha256:digest,dispositionsSha256:digest,referenceLockSha256:digest,harnessSha256:digest,

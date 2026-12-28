@@ -27,6 +27,7 @@ class ControlIngressTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `control routes refuse shared pressure before rendering and recover after release`(@TempDir tmp: Path) {
         val before = JvmHeap.budget.available.value

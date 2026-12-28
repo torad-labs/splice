@@ -111,6 +111,7 @@ class CompactionRestartTest {
     }
 
     /** RED before V4-220: the route answered 202 and requested the drain at once. */
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a console restart with a compaction in flight drains only once the compaction is gone`() = runBlocking {
         awaitPort()
@@ -153,6 +154,7 @@ class CompactionRestartTest {
         assertEquals("draining", body["status"]!!.jsonPrimitive.content, response.bodyAsText())
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `now drains at once with a compaction in flight`() = runBlocking {
         awaitPort()
@@ -174,6 +176,7 @@ class CompactionRestartTest {
         assertEquals(1, drainsAfter(SETTLE_MS, from = 1), "and the cancelled wait never drains a second time")
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a compaction past the daemon's default turn cap is not waited for`() = runBlocking {
         awaitPort()

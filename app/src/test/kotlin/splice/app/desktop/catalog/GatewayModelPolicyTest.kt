@@ -138,6 +138,7 @@ internal class GatewayModelPolicyTest {
 
     /** xAI's 4.20 came out before its 4.7, which the numbers alone say the other way round. The picker puts the lab's
      *  name another way (ClientModelNames), so grok-4.7 is listed as xai-4.7. */
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `latest mode lists the version the provider dates newest, not the one with the larger number`() {
         val released = mapOf("grok-4.20" to 1_774_979_019L, "grok-4.7" to 1_790_007_541L)

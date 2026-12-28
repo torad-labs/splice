@@ -180,6 +180,7 @@ class LoginSessionsTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an invalid OAuth label fails as configuration before prompting`(@TempDir home: Path) = runTest {
         val scope = LifecycleScope(StandardTestDispatcher(testScheduler))

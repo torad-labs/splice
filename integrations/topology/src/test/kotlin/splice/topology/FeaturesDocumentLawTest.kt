@@ -46,6 +46,7 @@ class FeaturesDocumentLawTest {
         )
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `wiki TOML snippets parse in their documented format`() {
         val root = Path.of(checkNotNull(System.getProperty("splice.releaseDocs")))

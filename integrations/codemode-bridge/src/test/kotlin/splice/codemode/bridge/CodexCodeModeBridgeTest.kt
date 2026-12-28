@@ -253,6 +253,7 @@ class CodexCodeModeBridgeTest : CodeModeBridgeTestSupport() {
         assertTrue(mixed.startsWith("ok[image from tool_result toolu_splice_test"), mixed)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `turn builder names a PDF a provider takes no files for as left out`() {
         val runtime = ScriptedRuntime(ArrayDeque(listOf(CodeModeStep.Completed("ok"))))

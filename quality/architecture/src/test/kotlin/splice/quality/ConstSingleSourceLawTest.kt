@@ -653,6 +653,7 @@ internal object ConstSingleSource {
 class ConstSingleSourceLawTest {
     private val map = ProjectMap.fromSystemProperties()
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `every duplicated const name is strict-free and at or under its recorded ratchet - V4-88`() {
         val files = KotlinText.kotlinFiles(map)

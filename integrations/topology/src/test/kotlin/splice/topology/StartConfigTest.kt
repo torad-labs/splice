@@ -150,6 +150,7 @@ class StartConfigTest {
         assertEquals(emptyList<String>(), parts(with))
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a project loses only its own instructions, by its line, whatever dots its folder has`() {
         Files.writeString(root.resolve("ok.md"), "Be terse.\n")

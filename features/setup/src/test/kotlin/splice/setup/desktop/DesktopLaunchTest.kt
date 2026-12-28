@@ -44,6 +44,7 @@ class DesktopLaunchTest(@param:TempDir private val tmp: Path) {
 
     private fun nothing() = ByteArrayInputStream(ByteArray(0))
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a session on an Antigravity model runs on splice desktop acp in place of Claude Code, with no key`() {
         val claude = "/opt/claude-code/2.1.300/claude"

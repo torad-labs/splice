@@ -330,6 +330,7 @@ class CodeModeUnknownCapacityTest : CodeModeBridgeTestSupport() {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a full native pool reclaims the oldest unknown session cell idle past the bound`() = runTest {
         // Dec 16: native cells were exempt from every reclaim while their session read unknown, so 52 of them held the

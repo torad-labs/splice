@@ -18,6 +18,7 @@ import java.nio.file.Path
 class DeepSeekProfileTest {
     private val profile = requireNotNull(AddProfiles().find("deepseek")) { "deepseek profile missing" }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the emitted topology actually loads`(@TempDir dir: Path) {
         // Slots are flat-mapped to one row per slot, so two slots on one id emit two rows with the
@@ -39,6 +40,7 @@ class DeepSeekProfileTest {
     }
 
     // §1 Deviation, 2026-10-10: DeepSeek runs on an API key over the Anthropic wire, Muse on its own login over Responses.
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the deepseek and muse profiles write the auth kind and dialect the spec names`(@TempDir dir: Path) {
         val path = dir.resolve("splice.toml")
@@ -54,6 +56,7 @@ class DeepSeekProfileTest {
         assertEquals(Dialect.OPENAI_RESPONSES, topology.providers.getValue("muse").dialect)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a second deepseek provider under another name loads with its own quirks`(@TempDir dir: Path) {
         val path = dir.resolve("splice.toml")
@@ -81,6 +84,7 @@ class DeepSeekProfileTest {
         assertTrue("is defined twice" in off && "[providers.deepseek]" in off, off)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the allowlist drops every block DeepSeek reject, redacted_thinking above all`() {
         val quirks = profile.provider.extra.single { it.startsWith("block_allowlist") }

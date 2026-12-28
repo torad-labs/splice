@@ -157,6 +157,7 @@ class SideBySideLaunchersTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `prepareProfile applies a configuration Desktop reads, also over the one 0_7_0 left that it never read`(
         @TempDir home: Path,

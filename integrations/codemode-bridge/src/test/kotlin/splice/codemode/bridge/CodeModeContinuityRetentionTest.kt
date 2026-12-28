@@ -42,6 +42,7 @@ internal class CodeModeContinuityRetentionTest {
         val client: List<JsonElement>,
     )
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an omitted carrier outside selected ancestry keeps its own native response`() {
         val fixture = fixture(true)

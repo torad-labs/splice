@@ -116,6 +116,7 @@ internal class ServerOpenAiAdmissionTest {
         assertEquals(200, chat().statusCode())
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the total cap refuses a new body while an admitted native stream finishes whole`() {
         val release = CountDownLatch(1)

@@ -83,6 +83,7 @@ internal object KnobLivenessDocumented {
 class KnobLivenessDocumentedLawTest {
     private val map = ProjectMap.fromSystemProperties()
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `every knob's liveness is marked in the example config exactly as its flag says`() {
         val source = File(map.mainSources(":core"), KnobKeysDocumented.SOURCE_IN_CORE)

@@ -29,6 +29,7 @@ class ClaudeNativePoolIdentityTest {
     @TempDir
     lateinit var home: Path
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a credential change while wiring cannot relabel the captured login's full reading`() = runBlocking {
         val fixture = ClaudeNativePoolFixture(home)

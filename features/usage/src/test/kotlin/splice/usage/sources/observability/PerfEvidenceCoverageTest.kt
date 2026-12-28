@@ -181,6 +181,7 @@ class PerfEvidenceCoverageTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an old segment neither slows a later window nor refuses an earlier one once it expires`(@TempDir root: Path) {
         var now = 1_000L

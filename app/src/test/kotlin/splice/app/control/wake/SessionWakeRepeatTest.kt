@@ -57,6 +57,7 @@ class SessionWakeRepeatTest {
         return met
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an ending that comes back after every wake is woken at most once`() = runTest {
         for (serves in listOf(true, false)) {

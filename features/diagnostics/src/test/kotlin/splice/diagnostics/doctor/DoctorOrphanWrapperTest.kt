@@ -43,6 +43,7 @@ class DoctorOrphanWrapperTest {
     // A retired command has no link on purpose (`splice claude retire`, and every plan `splice setup` connects).
     // Doctor failed it as "not linked"; then said it as retired. Nov 30, 2026: a head's launcher is not shown at all,
     // so this test, which pinned the retired row, was rewritten: no row names the command.
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a retired command is neither failed as unlinked nor shown`(@TempDir tmp: Path) {
         install(tmp, "splice")

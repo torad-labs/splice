@@ -95,6 +95,7 @@ describe("a pushed diff scopes the gate to what it touches", () => {
     expect(decided(["docs/specs/telemetry.md"], ":app")?.why).toContain("prose");
   });
 
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("prose a law reads still runs the law suites and checks no module", () => {
     for (const path of ["README.md", "docs/PROVENANCE.md", "docs/wiki/disk-and-privacy.md", "docs/wiki/team-server-mode.md", "docs/specs/web-console.md"]) {
       const s = scope([path]);
@@ -103,6 +104,7 @@ describe("a pushed diff scopes the gate to what it touches", () => {
     }
   });
 
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("an app change checks :app, and the scope names the check, never a test task of its own", () => {
     const s = scope(["app/src/main/kotlin/splice/app/Daemon.kt"]);
     expect(checks(s.gradle)).toEqual([":app:check"]);

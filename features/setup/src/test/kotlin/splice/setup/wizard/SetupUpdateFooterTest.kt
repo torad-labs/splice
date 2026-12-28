@@ -37,6 +37,7 @@ import java.nio.file.Path
 
 class SetupUpdateFooterTest {
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an unattended update that lays a missing antigravity shim ends on green Up to date`(@TempDir home: Path) {
         val said = StringBuilder()
@@ -157,6 +158,7 @@ class SetupUpdateFooterTest {
         assertTrue("${YELLOW}1 open item listed above.$RESET" in said, said.toString())
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a failed desktop activation leaves an open item instead of green Up to date`(@TempDir home: Path) {
         val said = runDesktopOutcome(home, confirmDesktop = true, desktopOn = { false })
@@ -164,6 +166,7 @@ class SetupUpdateFooterTest {
         assertTrue("${YELLOW}1 open item listed above.$RESET" in said, said)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `declining desktop on confirmation leaves nothing open and ends on green Up to date`(@TempDir home: Path) {
         val said = runDesktopOutcome(home, confirmDesktop = false, desktopOn = { error("declined before desktop on") })
@@ -187,6 +190,7 @@ class SetupUpdateFooterTest {
         assertTrue(enabled, said)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `activating desktop exposes a managed-settings gap and reports it as open`(@TempDir home: Path) {
         val said = StringBuilder()

@@ -234,6 +234,7 @@ class HeadEconomicsSeamTest {
      *  wiring EconomicsStoreTest cannot prove: recordPerf is the store's only caller in production,
      *  and a rollup that silently records nothing is exactly the failure mode the burn page exists
      *  to prevent — a gauge reading zero while the plan drains. */
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a real turn lands in the economics rollup carrying the perf row's own token counts`(
         @TempDir tmp: Path,

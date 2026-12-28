@@ -116,6 +116,7 @@ describe("gw-claude", () => {
     expect(backend.turnsWith(marker).length).toBe(1);
   });
 
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("a turn's counts are the same share of the window the session holds that they are of the model's own", async () => {
     const g = mustGateway(await launchOf(s, "claude"));
     const window = Number(json<{ window?: number }>(s.cli(["claude", "--json"])).window);

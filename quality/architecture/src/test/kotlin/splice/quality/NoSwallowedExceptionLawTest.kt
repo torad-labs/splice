@@ -20,6 +20,7 @@ internal class NoSwallowedExceptionLawTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `no Kotlin file in the repository swallows an exception or calls Cancellables discard`() {
         val files = NoSwallowedExceptions.allKotlinFiles(map)

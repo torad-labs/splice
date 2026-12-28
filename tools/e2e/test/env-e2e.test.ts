@@ -407,6 +407,7 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
     expect(consent).toContain("opted_in");
   }, 60_000);
 
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("a reinstall recognizes a home-relative SPLICE_CONFIG before offering a restart", async () => {
     const sb = newSandbox();
     sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
@@ -427,6 +428,7 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
   }, 60_000);
 
   // ── 2. splice desktop on: missing seatd -> prompted -> installed -> Desktop enabled -> managed policy ─
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("2. splice desktop on installs missing seatd from loopback R2, enables Desktop, and merges managed policy via sudo", async () => {
     const sb = newSandbox();
     sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
@@ -473,6 +475,7 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
   }, 60_000);
 
   // ── 3. Upgrade path with 0.6.4 multi-head topology ────────────────────────────────────────────
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("3. upgrading a 0.6.4 multi-head install preserves splice.toml byte-for-byte, keeps rollback copy, directs to setup --update", async () => {
     const sb = newSandbox();
     sb.seedInstalled(artifacts.jarPath, artifacts.shimFile, { previousVersion: r2.previousVersion });

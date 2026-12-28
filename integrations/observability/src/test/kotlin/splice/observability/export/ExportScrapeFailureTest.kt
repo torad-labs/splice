@@ -55,6 +55,7 @@ class ExportScrapeFailureTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `snapshot cancellation interruption and fatal failure propagate after invalidating the scrape`() {
         val failure = AtomicReference<Throwable?>()

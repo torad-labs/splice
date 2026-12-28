@@ -171,6 +171,7 @@ class LayerMapLawTest {
         assertTrue(problems.isEmpty()) { "LAYER MAP: ${problems.joinToString("; ")}" }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the composition root is one file, and it is the only process entry in app`() {
         val root = File(map.root, layerMap.compositionRootFile)

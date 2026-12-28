@@ -176,6 +176,7 @@ class ExampleConfigTest {
     // drifted (it leaned three times on a [defaults] table the file never defined). Prose rots
     // silently; this makes the example's knob vocabulary answer to the Knob enum mechanically.
     // Covers BOTH the live override tables and the names the comments teach operators to use.
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `every knob the example uses or names is a real Knob key`() {
         val toml = exampleToml()

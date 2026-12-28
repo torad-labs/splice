@@ -33,6 +33,7 @@ import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class HeldResetRestartTest : HoldRouteFixtures() {
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a restarted follower wakes at the shared probe after the failed one`(@TempDir tmp: Path) = runTest {
         withScriptedHeads(tmp, VirtualTime()) {

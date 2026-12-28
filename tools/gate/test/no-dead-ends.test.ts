@@ -8,6 +8,7 @@ import { layout } from "../src/lib/repo.ts";
 const { repoRoot } = layout();
 
 describe("no-dead-ends gate check", () => {
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("whole repository passes with zero dead-end violations", () => {
     expect(noDeadEndsProblems(repoRoot)).toEqual([]);
   });

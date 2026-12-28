@@ -17,6 +17,7 @@ import java.nio.file.Path
 class ModGuardianLossTest {
     @TempDir lateinit var root: Path
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a guardian killed above a blocked host names the group and enable does not signal it`() = testApplication {
         val rig = RunnerTestRig(root)

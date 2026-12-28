@@ -139,6 +139,7 @@ internal class DoorPickerRowsTest {
         assertEquals(listOf("gateway--team-large", "gateway--team-small"), lineup.picker.map { it.model })
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the Claude model picked after a provider switch runs as named with the selected effort`() {
         val lineup = lineupOf(

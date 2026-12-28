@@ -295,6 +295,7 @@ class NativeUsageTruthTest {
     private fun usage(root: JsonObject): JsonObject =
         root.getValue("heads").jsonArray.single().jsonObject.getValue("usage").jsonObject
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `every registered subscription kind and the late-bound local family classify rows without plan metadata`() {
         val noPlan = HeadUsageSource { UsageView(0, 0, null) }

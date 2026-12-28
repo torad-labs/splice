@@ -23,6 +23,7 @@ class ApiRateCardsTest {
         return provider.catalogFor(GatewayProviderRoute(key, provider).selection)
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `discovered codex models price from published rates without hardcoded profile rows`() {
         val counters = mapOf(
@@ -41,6 +42,7 @@ class ApiRateCardsTest {
     // V4-270: a default claude-splice install takes its turns on whichever models Claude Code picks, and each
     // one with no card counted as "1 turn unpriced". The profile writes no card of its own since Nov 11, 2026:
     // the price is the shipped table's (published-rates.tsv), which a card written here would win over.
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `every model the claude profile lists is priced`() {
         val catalog = catalogOf("claude", "claude-splice")
@@ -52,6 +54,7 @@ class ApiRateCardsTest {
     // the stripped model id against the head's catalog, then the shipped table. The head names no model, so
     // the turns Claude Code sends are priced from the table: Fable 5.2, which had no row until Nov 11, 2026
     // and counted every turn on it as unpriced, and the dated Haiku 4.5 id its background turns still carry.
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the turns Claude Code sends on the claude profile are priced`() {
         val counters = mapOf(

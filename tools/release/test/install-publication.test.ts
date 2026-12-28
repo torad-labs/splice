@@ -244,6 +244,7 @@ describe("install.sh puts the previous installation back whole when it cannot re
 });
 
 describe("install.sh records the release when nothing fails", () => {
+  // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("a fresh install makes one whole folder current and leaves nothing else", async () => {
     const box = sandbox();
 

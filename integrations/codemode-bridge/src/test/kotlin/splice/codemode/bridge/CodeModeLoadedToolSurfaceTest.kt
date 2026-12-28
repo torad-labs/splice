@@ -38,6 +38,7 @@ class CodeModeLoadedToolSurfaceTest : CodeModeBridgeTestSupport() {
     }
 
     /** A script cannot read what Claude Code writes beside a skill's result, so GPT calls that tool itself. */
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the client's skill tool keeps its own declaration beside exec and wait`() {
         val builder = builder(ScriptedRuntime(ArrayDeque()))

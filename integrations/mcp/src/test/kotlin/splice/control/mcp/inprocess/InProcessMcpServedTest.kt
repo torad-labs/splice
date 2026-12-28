@@ -189,6 +189,7 @@ class InProcessMcpServedTest {
         assertTrue(harbor.calls.isEmpty())
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a request to an unrelated in-process tool can carry deeply nested valid arguments`() {
         val prefix = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"show_tide","arguments":"""

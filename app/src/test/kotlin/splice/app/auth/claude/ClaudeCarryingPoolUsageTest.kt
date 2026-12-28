@@ -139,6 +139,7 @@ class ClaudeCarryingPoolUsageTest {
             auth = ControlAuth(mgmtKey = rig.key, log = {}),
         )
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `Sessions names this session's actual added-account send and never another session's choice`() = runBlocking {
         val fixture = fixture()
@@ -185,6 +186,7 @@ class ClaudeCarryingPoolUsageTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `Sessions keeps the same proved login label before and after a daemon restart`() = runBlocking {
         val fixture = fixture()
@@ -268,6 +270,7 @@ class ClaudeCarryingPoolUsageTest {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an added pool account clears the old carrying place without replacing its own Usage quota`() = runBlocking {
         val fixture = fixture()

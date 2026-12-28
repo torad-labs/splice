@@ -71,6 +71,7 @@ internal class UpgradeRollbackBuildTest : UpgradeRig() {
         }
     }
 
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a failed upgrade out of a saved slot restarts its jar by reported version`(@TempDir home: Path) {
         flatInstall(home)

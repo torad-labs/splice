@@ -11,8 +11,8 @@
    and meters: each provider carries its family's (deck.css --p-<id>). */
 window.SPLICE = (() => {
   'use strict';
-  // Known providers keep the family pigment from ProviderFamilyRule.kt. For custom providers the
-  // workspace tints the mark by key, never by position. The gateway's label is always visible.
+  // A provider's colour, by the family the gateway gives it (ProviderFamilyRule.kt). The id is the colour's
+  // (deck.css --p-<id>); a family the kit has no colour for draws in none. Its name is the gateway's label.
   const COLOUR = {
     anthropic: 'claude', openai: 'chatgpt', codex: 'chatgpt', xai: 'grok', grok: 'grok', moonshot: 'kimi', kimi: 'kimi',
     meta: 'muse', muse: 'muse', openrouter: 'openrouter', router: 'openrouter', deepseek: 'deepseek',
@@ -90,10 +90,8 @@ window.SPLICE = (() => {
       for (let n = 2; taken.has(id); n++) id = base + '-' + n;
       taken.add(id);
       const heads = linked.filter(([, h]) => h && h.provider === g.key).map(([k]) => k);
-      const pigment = base === 'local' && document.body.classList.contains('deck-workspace') ? 'custom-' + pigmentSlot(g.key, 4) : base;
-      const color = 'var(--p-' + pigment + ')';
       providers.push({
-        id, key: g.key, name: g.label || g.key, family: g.family || null, auth: g.auth_kind || null, accountLogin: g.account_login || null, color,
+        id, key: g.key, name: g.label || g.key, family: g.family || null, auth: g.auth_kind || null, accountLogin: g.account_login || null, color: 'var(--p-' + base + ')',
         status: g.account_status || null, detail: g.account_detail || why.get(g.key) || null, unbuilt: why.get(g.key) || null, served: g.served_count || 0, total: g.total_count || 0,
         off: off.some(p => p.part === 'providers.' + g.key),
         desktopOnly: g.desktop_only === true, mode: g.mode || null,
@@ -162,15 +160,6 @@ window.SPLICE = (() => {
   }
   /** a provider's name, with its key beside it where another provider shares the name */
   const label = p => (providers.filter(x => x.name === p.name).length < 2 ? p.name : p.name + ' · ' + p.key);
-  // Keep the keys needed to tell choices apart without repeating the provider in a name like “Tide Chat”.
-  function choiceLabel(p, name, id) {
-    const provider = label(p);
-    const shared = p.models.some(row => row[0] === name && row[1] !== id);
-    return {
-      provider: name === provider || name.startsWith(provider + ' ') ? '' : provider,
-      name: shared ? name + ' · ' + id : name,
-    };
-  }
   /** deterministic project/repo accent token (--proj-0 .. --proj-7), normalized by trailing path segment so
    *  `/work/harbor` and `harbor` always resolve to the same colour across Sessions and Teams */
   const PROJ_SLOTS = 8;
@@ -181,17 +170,15 @@ window.SPLICE = (() => {
     const seg = s.includes('/') ? s.split('/').filter(Boolean).pop() : s;
     return (seg || s).toLowerCase();
   }
-  function pigmentSlot(k, slots) {
+  function projectAccent(value) {
+    const k = projectKey(value);
+    if (!k) return null;
     let hash = 2166136261;
     for (let i = 0; i < k.length; i++) {
       hash ^= k.charCodeAt(i);
       hash = Math.imul(hash, 16777619);
     }
-    return (hash >>> 0) % slots;
-  }
-  function projectAccent(value) {
-    const k = projectKey(value);
-    return k ? 'var(--proj-' + pigmentSlot(k, PROJ_SLOTS) + ')' : null;
+    return 'var(--proj-' + ((hash >>> 0) % PROJ_SLOTS) + ')';
   }
   const why = res => (res.status === 0 ? 'splice is not answering' : (res.body && (res.body.error || res.body.reason)) || 'splice answered ' + res.status);
   /* The manager, the one session that runs splice for him: its state (GET /api/manager), and a message to it, typed into
@@ -228,16 +215,12 @@ window.SPLICE = (() => {
           : offered ? { head: offered.key } : {});
         const s = await API.post('/api/manager/start', start);
         if (!s.ok) {
-          const failure = { state: 'stalled', said: 'The manager did not start. ' + why(s) };
+          const failure = { state: 'stalled', said: 'The manager did not start: ' + why(s) };
           // Only a refused start, never an unanswered send. The original message is still in the composer.
           if (s.status === 409 && ['head_unknown', 'refused', 'not_installed'].includes(s.body?.reason) && await read()) {
-            failure.choices = launchable().flatMap(p => p.models.map(model => {
-              const { name, provider } = choiceLabel(p, model[0], model[1]);
-              return {
-                label: name, sub: provider, color: p.color, capacity: model[4],
-                retry: () => manager.say(text, target(model)),
-              };
-            }));
+            failure.choices = launchable().flatMap(p => p.models.map(model => ({
+              label: 'Send with ' + model[0], sub: label(p), retry: () => manager.say(text, target(model)),
+            })));
             if (!failure.choices.length) {
               failure.said = 'No terminal models are listed. Your message is saved here.';
               failure.choices.push({ label: 'Connect a provider', href: 'accounts.html' },
@@ -268,5 +251,5 @@ window.SPLICE = (() => {
     });
     return f;
   };
-  return { providers, off, offRow, refresh: read, sentence, modelName, providerOf, providerOfModel, launchable, target, sessionProvider, slotTarget, label, choiceLabel, projectKey, projectAccent, ready, manager };
+  return { providers, off, offRow, refresh: read, sentence, modelName, providerOf, providerOfModel, launchable, target, sessionProvider, slotTarget, label, projectKey, projectAccent, ready, manager };
 })();

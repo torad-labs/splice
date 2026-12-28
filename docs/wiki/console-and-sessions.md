@@ -112,7 +112,6 @@ the same page larger.
   Sessions (sessions waiting on an answer), Accounts (logins at a limit or signed out) and Teams (members waiting), and
   **Restart · N** on Settings (saved changes that take effect when splice restarts). Pressing it dims everything else on
   Sessions and Accounts, opens the first waiting member on Teams, and opens the Splice part on Settings.
-  On phone-sized Sessions, Teams and Accounts pages this button sits beside Appearance under the tabs.
 - **Status lamp.** Each page shows **Live** (or **Not answering** when splice does not reply) and the time. A page that
   loses the daemon keeps what it drew.
 - **Lamps.** One vocabulary everywhere: serving now, next up, ready, at a limit, needs sign-in, working, needs you,
@@ -127,8 +126,8 @@ the same page larger.
 
 ### Sessions
 
-The board shows every running session, one column per team. With nothing open the header counts sessions,
-Mod items and model changes that need a decision. **Nothing needs you** means all three counts are zero.
+The board shows every running session, one column per team. With nothing open the header says **Nothing needs you** or
+**N sessions need you**, with a line of counts (working, stalled, idle, teams, groups) and **Live** with the time.
 
 **The board.**
 
@@ -165,15 +164,13 @@ Mod items and model changes that need a decision. **Nothing needs you** means al
   sessions from history that do, under **Ended · matching <text>**.
 
 **The right rail with nothing open** shows the fleet: **Model calls a minute**, **Working now**, **Fleet state** (share of
-recorded session minutes over the last hour), **Providers** (sessions by provider), **Weekly limits** (the week each login that reports one has
+the last hour), **Providers** (sessions by provider), **Account headroom** (the week each login that reports one has
 left, and when it resets), **Since you last looked** (finished, started, asked you, got stuck since you last left the board) and
 **Ended · N**, ended sessions by project; press one to list them. An ended session opens read-only from its kept
 conversation.
 
 **An open session.** Press a row, or open `sessions.html#<session id>`. The header names the team and project, the
-session, its model, its login and its state. In a wide window, a directory to the left lists the open session,
-then its teammates and other live sessions. Use **more sessions** to see the rest. In smaller windows, teammates
-appear as pills above the conversation. Press a name to open that conversation.
+session, its model, its login and its state. Teammates appear as pills above the conversation; press one to switch.
 
 - The conversation is drawn by the session reader (below) from the transcript splice reads, and the reply as it is
   written. **Earlier messages · Show** loads older pages. A line **New since you last looked · N** marks what you have
@@ -195,28 +192,21 @@ appear as pills above the conversation. Press a name to open that conversation.
 - If conversations are not being read, the page says **Reading conversations is off. Turn it on in Settings**
   (Settings, Storage, **Show conversations in Sessions**). Other notes: **No transcript**, **Transcript did not load**.
 
-The open session's right rail holds its facts and actions. In a wide window, session details and **Name** move
-under the directory, and **Continue on…** opens beside the conversation without covering it. Look for the state
-and the **Model**, **Provider** and **Account** rows; **Suggested tasks** and **Chapters** when it has any;
-**In this state** (minutes with a known state or request, up to an hour); **Live request** (**Sent**,
-**Streaming**, **In line** or **Compacting**, its age and retries); **Activity** (recent requests in five-minute
-blocks, or individual request marks on a wide screen before the first five minutes are up); **Context** (its last input against its window); **Turns**, **Started**, **Team**, **Worktree** and
-**Folder**. Use **Actions** to move to a team, copy the SendMessage line or end the session while keeping its
-conversation. **Rename** only changes the name in this browser.
+The open session's right rail holds its facts and actions: the state and the **Model**, **Provider** and **Account**
+rows; **Suggested tasks** and **Chapters** when it has any; **In this state** (each minute of the last hour); **Live
+request** (**Sent**, **Streaming**, **In line** or **Compacting**, its age and retries); **Activity** (requests in
+five-minute blocks); **Context** (its last request against its window); **Turns**, **Started**, **Team**, **Worktree**,
+**Folder**; **Actions** (**Stop**, **Continue on...**, **Switch account...**, **Move to team...**, **Copy SendMessage
+line**, **End this session**, which keeps its conversation); and **Name** (**Rename**, which is kept in this browser
+only, with the `SendMessage(to="<name>")` line another session uses to message it).
 
 **Continue on…** uses the terminal gateway list. No per-provider launcher is needed. Opening the picker sends
 no prompt. The last input count includes cached tokens once; compare it with the destination's context window.
-On a wide screen, **Last request** compares input and output on one scale, with one mark per token for small
-requests. The timing bar shows when the first byte arrived within the total request time, when both are known.
-**Read from cache** is the part of that input the last request reused, not an estimate for the new model.
-Select **Last request** to collapse it.
 A smaller window may need compaction, and switching can make the provider read the conversation again at your
 plan's expense. Selecting the current model leaves it running. A different selection resumes the session on
 that model without sending your original prompt as a new message. For a busy turn, wait until idle, explicitly
-stop it and move, or cancel. A pending wait stays in this tab. If the client exits, the tab keeps the choice,
-shows how long it waited and offers **Resume in new terminal**. If conversation reading is on, the decision can include an excerpt
-of the last exchange already in the tab. **Open conversation** reads the kept conversation without resuming it.
-Turning reading off removes the excerpt. The wait won't move a replacement client. If Splice cannot drive the local gateway
+stop it and move, or cancel. A pending wait stays in this tab. If the client exits, the tab keeps the choice
+and offers **Resume in new terminal**. It won't move a replacement client. If Splice cannot drive the local gateway
 session's terminal, **Copy model command** gives you the exact `/model` choice to use inside that session.
 
 Writing to a session, answering it and stopping its prompt work only for a session splice opened in a terminal it
@@ -224,7 +214,8 @@ drives; for any other session splice refuses in words and says to do it in the t
 request can still be stopped from the head's side (`POST /api/heads/<command>/turns/<turn>/stop`), which **Stop** uses
 when it finds one.
 
-Outside a pending move, ended sessions open read-only. To resume one, use Claude Code's resume in a terminal.
+There is no Resume button: a session that ended opens read-only from its kept conversation, and resuming one is done in a
+terminal with Claude Code's own resume.
 
 **The composer on Sessions.** With a session open, the composer docks to the foot of the window, lined up with the
 conversation column, and a bar above the box reads **Replying to <session>** (or **Viewing ended** for an ended one)
@@ -252,8 +243,7 @@ for the acts `POST /api/sessions/<id>/say`, `/answer`, `/stop`, `/end`, `/contin
 ### Accounts
 
 The first page. The centre is a time axis: each login is a lane sitting where it becomes usable again, from **now** on
-the left through the coming days. A separate zone on the right holds logins that need sign-in or have no reported
-return time. The heading reads **When each account is
+the left through the coming days to a **needs sign-in** zone on the right. The heading reads **When each account is
 usable again**, and **Add account** is at the top right. With no account yet it shows **Set up your first account**
 with sign-in cards for each provider that signs in with a login, a card for **API keys & local models** (which opens
 Providers), and the commands `claude`, `splice setup` and `splice desktop on`.
@@ -282,23 +272,15 @@ Providers), and the commands `claude`, `splice setup` and `splice desktop on`.
   again** where trying again is safe. A sign-in that needs splice to restart reads **Restarting splice to use this
   login**. The route is `POST /api/auth/<command>/login`; [providers-and-accounts.md](providers-and-accounts.md#one-place-to-sign-in-console-accounts)
   covers each provider's steps.
-- **Account summary.** **Serving now** shows the login, its windows with reset times, **Sessions on it** and
-  **Limit resets**. Today's requests are broken down by hour, with spend and API-price value. **Availability**
-  counts usable, limited and signed-out logins. A limit on one model doesn't by itself block the login.
-  With one serving login, a wide screen pairs its controls with today's requests on the provider. Point at
-  an hour or use the arrow keys on the chart. An hour that couldn't be read isn't counted as a quiet hour.
-  **Coming back** lists waiting logins by return time. If a time is missing or a login needs sign-in, the
-  list is headed **Needs attention**.
-- **Provider comparison.** In a wide window this sits below the timeline; in a smaller one it's the right rail.
-  It shows the providers other than Claude, each with its requests today, its logins and their limits, and
+- **Left rail.** **Serving now** (the login, its windows with reset times, **Sessions on it**, **Limit resets**),
+  **Today** (requests, spend and API-price value so far today, requests by hour, **Logins at a limit**, **Signed out**)
+  and **Coming back** (every login in the order it becomes usable).
+- **Right rail.** The providers that are not Claude, each with its requests today, its logins and their limits, and
   any API key splice holds for it shown as **API key · <name>** with **key set** or **no key** (keys are added on
   Providers, never typed here). Multi-login providers have **Add login**. Each provider's **Desktop
   sessions** row shows the harness a Claude Desktop session on it runs on, with **Turn on** or **Turn off** or **Use
   <harness>** where the choice exists, and a link to **Desktop harnesses** on Settings.
-  Select a provider name to open its settings. On wide screens a shared, fixed harness appears once.
 - **Composer.** Asks the splice manager (**Ask the manager anything. @ accounts, / commands**).
-  If the saved model cannot start, **Send with** lists alternatives above the unsent draft. Pick one to
-  send the draft, or choose **Keep editing**.
 
 Live availability: this page reads `GET /api/accounts` every minute and after each act, with `/api/auth/<command>/order`,
 `/api/sessions`, `/api/keys` and `/api/economics`. The same availability, by provider and model, is printed by
@@ -308,15 +290,12 @@ Live availability: this page reads `GET /api/accounts` every minute and after ea
 
 ### Teams
 
-Each live team is a band. On the left are the name, goal, numbered seats, repo and lead's login. **Last 7 days**
-compares requests, output tokens and API value across teams. **No requests** is a quiet week; **Usage unavailable**
-means Splice couldn't read it. On the right, match the seat numbers to members on the map, starting with the lead.
-The wire to each member shows how many messages the two passed today.
+Each live team is a band. On the left, the team: its name, goal, **Members**, **Working**, **Requests · 7 d**, **API
+value · 7 d**, its repo, and the lead's login with the share of its week used. On the right, its members as a map, the
+lead first with a wire to each member; a wire shows a button with the number of messages passed between the two today.
 A band whose team has a repo shows the repo with a dot in the project's colour, the same colour Sessions gives it
 ([Sessions](#sessions)). Under the bands: **Suggested teams** (below), then **Running, not on a team** (the live
-sessions bound to no team), **New team** and **Ended teams**. In a wide window the editor and model list open
-beside the board. The list compares each reported context window with the largest in that list. When all
-the windows are the same, their size appears once above the choices.
+sessions bound to no team), **New team** and **Ended teams**.
 
 **Suggested teams.** The page proposes up to four teams it reads from your sessions and from the projects splice found
 (`GET /api/projects`). It works them out in the browser on every read, from sessions on no team; apart from a shared
@@ -344,8 +323,7 @@ member's panel. **Dismiss** hides the card; dismissals are kept in this browser'
 Press a part to open its panel:
 
 - **A member**: a question waiting on it, with the command a permission is for (answered here as on Sessions; a refused
-  answer says why, and words typed for it move to **Message**), its status, its share of the team's weekly usage
-  (a solo member's usage is already on the board),
+  answer says why, and words typed for it move to **Message**), its status, requests, output tokens and API value over 7 days,
   its last message, and settings that save at once: **Role** (Lead, Builder, Reviewer, Cases, Coordinator; naming
   another the lead hands the lead over), **Model** (applies on the next start, not to a running session), **Login**, **Instructions** (sent with
   every request it starts), a **Message** line, **Open in Sessions**, **Start** or **Stop**, and **Remove from team**.
@@ -871,7 +849,7 @@ the interval (every 1, 2, 5, 10 or 15 minutes):
 Heads using an API key do not poll, and a login forwarded from Claude Code gets no usage reading. Set
 `CLAUDEX_QUOTA_POLL=off` in the daemon's environment to disable polling, then restart the daemon after pending work
 finishes; usage can still arrive in each turn's rate-limit headers. `splice usage --json` prints providers, logins and
-plan windows as one JSON document. The same readings feed the lanes on Accounts and the **Weekly limits** rail on
+plan windows as one JSON document. The same readings feed the lanes on Accounts and the **Account headroom** rail on
 Sessions. More on the figures is in
 [interpretability-and-observability.md](interpretability-and-observability.md#plan-usage-and-soft-warnings).
 
@@ -952,10 +930,8 @@ gateway starting model, or an offered legacy command when no gateway default is 
 a start, post `{"head":"door","model":"<selector>"}` (the terminal model's `selector` from `GET /api/gateway`) to
 `/api/manager/start` with the management key. A start that fails says
 **The manager did not start: <reason>**. If the saved model is no longer available, the composer keeps the
-draft and offers **Send with…** choices above it. **Keep editing** returns to the draft without sending.
-The Up and Down arrows move between choices, Home and End jump to the first and last, and Escape closes
-the menu. A startup question (HTTP 202) is answered separately: the message is not sent as an answer to
-a permission or a trust prompt.
+draft and offers **Send with…** choices. A startup question (HTTP 202) is answered separately: the message
+is not sent as an answer to a permission or a trust prompt.
 
 ### The composer's controls
 

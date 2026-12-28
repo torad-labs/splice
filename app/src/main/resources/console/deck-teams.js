@@ -15,7 +15,6 @@
   'use strict';
   const { $, $$, h, px, why } = Deck, SP = window.SPLICE;
   const tm = $('#tm'), ins = Deck.inspector(tm);
-  ins.el.id = 'tmEditor';
   const enc = encodeURIComponent;
   const READ_MS = 5000, DAY = 86400000, WEEK_MS = 7 * DAY, CO_ACTIVE_MS = 30 * 60000;
   const DISMISSED_KEY = 'splice.teams.dismissed-suggestions';
@@ -37,8 +36,8 @@
   /* ---------- words and figures ---------- */
   const pc = t => SP.sessionProvider(t)?.color || 'var(--ink-faint)';
   function modelLabel(p, name, id) {
-    const choice = SP.choiceLabel(p, name, id);
-    return [choice.provider, choice.name].filter(Boolean).join(' · ');
+    const shared = p.models.some(m => m[0] === name && m[1] !== id);
+    return [SP.label(p), name, shared && id].filter(Boolean).join(' · ');
   }
   function targetName(t) {
     const p = SP.sessionProvider(t);
@@ -49,102 +48,17 @@
     return modelLabel(p, name, row ? row[1] : t.model);
   }
   const kfmt = n => n == null ? '—' : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(Math.round(n));
-  const usd = n => n == null ? '—' : n > 0 && n < 0.01 ? '<$0.01' : '$' + n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  const usd = n => n == null ? '—' : `$${Math.round(n).toLocaleString('en-US')}`;
   // past two days an age reads in days (the shell's ago), so a team ended last week says 9 d, not 216 h
   const ago = ms => (ms < 60000 ? 'now' : Deck.ago(ms));
   const ROLES = ['Lead', 'Builder', 'Reviewer', 'Cases', 'Coordinator'];
   const LAMP = { working: 'working', needs: 'needs', idle: 'idle', stalled: 'stalled', stopped: 'ended', starting: 'next' };
-  // The same sockets and role marks follow a seat from the board to its editor.
-  const SYMBOL = {
-    Lead: 'M9 3h6v6H9zM3 15h6v6H3zM15 15h6v6h-6zM12 9v3M6 15v-3h12v3',
-    Builder: 'M13 5a6 6 0 0 1 7-2l-4 4 2 2 4-4a6 6 0 0 1-8 7L6 20a2 2 0 0 1-3-3l8-8a6 6 0 0 1 2-4Z',
-    Reviewer: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15 15l6 6M7 10l2 2 4-4',
-    Cases: 'M9 5h12M9 12h12M9 19h12M3 5l1 1 2-3M3 12l1 1 2-3M3 19l1 1 2-3',
-    Coordinator: 'M3 7h17l-4-4M21 17H4l4 4M11 4v6M13 14v6',
-    session: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM7 9l3 3-3 3M13 15h4',
-    repo: 'M3 7V5h6l2 2h10v12H3V7ZM3 10h18',
-    start: 'M6 4l13 8-13 8z',
-    stop: 'M5 5h14v14H5z',
-    remove: 'M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 10h6',
-    add: 'M12 5v14M5 12h14',
-    archive: 'M3 4h18v4H3zM5 8v12h14V8M10 12h4',
-    empty: 'M3 14l3-9h12l3 9v5H3zM3 14h5l2 2h4l2-2h5',
-    open: 'M5 12h14M13 6l6 6-6 6',
-    selected: 'M5 12l4 4L19 6',
-    next: 'M9 6l6 6-6 6',
-  };
-  function glyph(key) {
-    const icon = h('span', 'tm-icon');
-    icon.setAttribute('aria-hidden', 'true');
-    icon.innerHTML = `<svg class="ico" viewBox="0 0 24 24"><path d="${SYMBOL[key]}"/></svg>`;
-    return icon;
-  }
+  const GO = '<svg class="ico" viewBox="0 0 24 24"><path d="M8 16L16 8M10 8h6v6"/></svg>';
   const MSG = '<svg class="ico" viewBox="0 0 24 24"><path d="M5 8h14M15 3.5L19.5 8 15 12.5M19 16H5M9 11.5L4.5 16 9 20.5"/></svg>';
-  function memberLamp(m) {
-    const lamp = Deck.lamp(m.startError ? 'stalled' : LAMP[m.state]);
-    lamp.classList.toggle('tm-stop', m.state === 'stopped');
-    return lamp;
-  }
   const leadOf = t => t.members.find(m => m.lead) || t.members[0];
-  const total = (members, key) => members.length && members.every(m => m.week[key] == null) ? null : members.reduce((n, m) => n + (m.week[key] || 0), 0);
-  // Keep the reported figures, but don't draw a share against an incomplete week.
-  const whole = (members, key) => members.some(m => m.week[key] == null) ? null : total(members, key);
-  function share(value, of, scope, color = 'var(--ink-quiet)') {
-    const meter = Deck.meter(of ? value / of : 0, color);
-    meter.setAttribute('aria-hidden', 'true');
-    meter.classList.toggle('unread', of == null);
-    meter.title = of == null ? 'Incomplete data' : of ? Deck.pct(value / of) + ' of ' + scope : 'No activity';
-    return meter;
-  }
-
-  // A slot's week is one total, not seven samples. Only a complete, empty
-  // window gets the seven empty intervals. Missing reads get a broken rail.
-  const metrics = [['requests', 'Requests', kfmt], ['outputTokens', 'Output tokens', kfmt], ['apiValue', 'API value', usd]];
-  function usage(members, totals, scope) {
-    const w = h('div', 'tm-week'), head = h('div', 'week-head');
-    head.append(h('span', '', 'Last 7 days'));
-    w.append(head);
-    const empty = members.every(m => metrics.every(([key]) => m.week[key] === 0));
-    const absent = members.every(m => metrics.every(([key]) => m.week[key] == null));
-    if (empty || absent) {
-      head.append(h('strong', '', empty ? 'No requests' : 'Usage unavailable'));
-      const rail = h('span', empty ? 'week-empty' : 'week-unread');
-      rail.setAttribute('aria-hidden', 'true');
-      if (empty) for (let day = 0; day < WEEK_MS / DAY; day++) rail.append(h('i'));
-      w.append(rail);
-    } else {
-      if (metrics.every(([key]) => totals[key] != null)) head.append(h('span', '', 'Share of ' + scope));
-      const figs = h('div', 'tc-figs');
-      for (const [key, label, format] of metrics) {
-        const value = total(members, key), partial = value != null && whole(members, key) == null;
-        const f = h('div', 'tc-fig');
-        f.append(h('span', 'fig-label', partial ? label + ' (partial)' : label),
-          share(value, totals[key], label.toLowerCase() + ' across ' + scope),
-          h('b', '', value == null ? 'Not reported' : format(value)));
-        figs.append(f);
-      }
-      w.append(figs);
-    }
-    return w;
-  }
+  const sum = (t, f) => t.members.some(m => f(m) == null) && t.members.every(m => f(m) == null) ? null : t.members.reduce((n, m) => n + (f(m) || 0), 0);
   const loginUsers = lg => T.teams.reduce((n, t) => n + t.members.filter(m => m.login?.row === lg.row && m.state !== 'stopped').length, 0);
-  function opener(kind, cls = 'pt') {
-    const button = h('button', cls + ' press');
-    button.type = 'button';
-    button.dataset.open = kind;
-    button.setAttribute('aria-haspopup', 'dialog');
-    button.setAttribute('aria-controls', ins.el.id);
-    button.setAttribute('aria-expanded', 'false');
-    return button;
-  }
-  function goMark(action) {
-    const g = h('span', 'pt-go'), open = glyph('open'), selected = glyph('selected');
-    g.setAttribute('aria-hidden', 'true');
-    open.classList.add('go-open'); selected.classList.add('go-selected');
-    if (action) g.append(h('span', 'go-action', action));
-    g.append(open, selected);
-    return g;
-  }
+  const goMark = () => { const g = h('span', 'pt-go'); g.innerHTML = GO; return g; };
   const clockNow = () => Deck.clock();
 
   /* ---------- the live read, in the page's shape ---------- */
@@ -273,11 +187,10 @@
     const members = T.teams.reduce((n, t) => n + t.members.length, 0);
     const say = (el, v) => { if (el.textContent !== v) el.textContent = v; };
     say($('#tmEyebrow'), readOk === false && !readAt ? 'splice is not answering' : `${Deck.count(T.teams.length, 'team')} · ${Deck.count(members, 'member')}`);
-    const stopped = members && T.teams.every(t => t.members.every(m => m.state === 'stopped' && !m.startError));
-    const st = $('#tmStatus'), state = readOk === false ? 'stalled' : working ? 'working' : stopped ? 'stopped' : 'idle';
-    if (st._state !== state) { st._state = state; st.replaceChildren(memberLamp({ state }), h('span'), h('span', 'faint', '·'), h('span')); }
-    const activity = working ? Deck.count(working, 'member') + ' working' : stopped ? 'No team members running' : 'No team members working';
-    say(st.children[1], readOk === false ? 'Not answering' : activity);
+    const st = $('#tmStatus'), state = readOk === false ? 'stalled' : 'working';
+    // the lamp is made again only when its state changes: made on every read, it was always just coming alive
+    if (st._state !== state) { st._state = state; st.replaceChildren(Deck.lamp(state), h('span'), h('span', 'faint', '·'), h('span')); }
+    say(st.children[1], readOk === false ? 'Not answering' : `${working} working`);
     say(st.lastElementChild, clockNow());
   }
   function draw() {
@@ -288,9 +201,7 @@
     // the bands are built on every read and stand in the page only when they differ from the ones there: built in
     // again each time, every lamp in them was always just coming alive. The wires are drawn again when the bands
     // changed, or what they draw did: who is working, and how many messages passed between whom.
-    const members = order.flatMap(t => t.members);
-    const week = weekTotals(members);
-    const placed = Deck.put($('#bands'), order.length ? order.map(t => band(t, week)) : [h('p', 'faint', readOk === false ? 'splice is not answering' : 'No teams')]);
+    const placed = Deck.put($('#bands'), order.length ? order.map(band) : [h('p', 'faint', readOk === false ? 'splice is not answering' : 'No teams')]);
     const sugChanged = drawSuggestions();
     const under = more();
     const wired = JSON.stringify(order.map(t => [t.id, t.members.map(m => m.id + ':' + m.state), t.messages.map(x => x.from_slot + '>' + x.to_slot)]));
@@ -303,96 +214,59 @@
   let drawnWires = '', drawnAsks = '';
   const rank = t => t.members.some(m => m.state === 'needs') * 100 + t.members.filter(m => m.state === 'working').length;
 
-  const weekTotals = members => Object.fromEntries(metrics.map(([key]) => [key, whole(members, key)]));
-  const seatNumber = n => String(n).padStart(2, '0');
-  function band(t, week) {
+  function band(t) {
     const b = h('div', 'band'); b.dataset.team = t.id;
     if (fresh.has(t.id)) { b.classList.add('is-new'); fresh.delete(t.id); }
-    const lead = leadOf(t), rest = t.members.filter(m => m !== lead);
-    b.append(teamCard(t, week, lead ? [lead, ...rest] : []), map(t, lead, rest));
+    b.append(teamCard(t), map(t));
     return b;
   }
   const fresh = new Set();
-  function teamCard(t, week, roster) {
-    const c = opener('team', 'pt tc'); c.dataset.team = t.id;
+  function teamCard(t) {
+    const c = h('button', 'pt tc press'); c.type = 'button'; c.dataset.open = 'team'; c.dataset.team = t.id;
     const accent = projAccent(t.repo || t.name);
     if (accent) { c.classList.add('has-proj'); c.style.setProperty('--proj-accent', accent); }
-    const heading = h('div', 'tc-heading');
-    heading.append(h('span', 'tc-title', t.name), goMark('Edit team'));
-    const seats = h('span', 'tm-seats');
-    roster.forEach((m, i) => {
-      const seat = h('span', 'tm-socket', seatNumber(i + 1));
-      seat.title = m.name + ' · ' + (m.startError ? 'Start failed' : m.word);
-      seat.setAttribute('aria-hidden', 'true');
-      seat.append(memberLamp(m));
-      seats.append(seat);
-    });
-    const working = roster.filter(m => m.state === 'working').length;
-    seats.append(h('span', 'tc-count', roster.length ? Deck.count(roster.length, 'member') : 'No members'));
-    if (working) seats.append(h('span', 'tc-working', working + ' working'));
-    c.append(heading, h('span', 'tc-goal', t.goal), seats);
-    if (roster.length) c.append(usage(roster, week, 'all teams'));
-    const lg = roster[0]?.login;
+    const needs = t.members.some(m => m.state === 'needs'), working = t.members.filter(m => m.state === 'working').length;
+    const name = h('span', 'pt-name'); name.append(Deck.lamp(needs ? 'needs' : working ? 'working' : 'idle'), 'Team');
+    const figs = h('div', 'tc-figs');
+    [[t.members.length, 'Members'], [working, 'Working'], [kfmt(sum(t, m => m.week.requests)), 'Requests · 7 d'], [usd(sum(t, m => m.week.apiValue)), 'API value · 7 d']]
+      .forEach(([v, w]) => { const f = h('div', 'tc-fig'); f.append(h('b', '', String(v)), h('span', '', w)); figs.append(f); });
+    c.append(goMark(), name, h('span', 'tc-title', t.name), h('span', 'tc-goal', t.goal), figs);
+    const lead = leadOf(t), lg = lead && lead.login;
     if (lg) {
-      const row = h('div', 'tc-login');
-      const bar = share(lg.weekPct, lg.weekPct == null ? null : 100, 'week', lg.weekPct >= 90 ? 'var(--vermilion)' : 'var(--ink-quiet)');
-      const value = lg.weekPct == null ? h('span', '', 'Week not read') : h('b', '', `${lg.weekPct}% of week`);
-      row.append(h('span', '', `Login ${lg.name}`), value, bar); c.append(row);
+      const row = h('div', 'tc-login'), bar = h('span', 'mtr'), i = h('i');
+      i.style.setProperty('--u', (lg.weekPct || 0) / 100); bar.style.setProperty('--c', lg.weekPct >= 90 ? 'var(--vermilion)' : 'var(--prussian)'); bar.append(i);
+      row.append(h('span', '', `Login ${lg.name}`), h('b', '', lg.weekPct == null ? 'week not read' : `${lg.weekPct}% of week`), bar); c.append(row);
     }
     if (t.repo) {
       const rp = h('span', 'tc-repo');
       if (accent) { const pd = h('span', 'proj-dot'); pd.setAttribute('aria-hidden', 'true'); rp.append(pd); }
-      rp.append(h('span', 'tc-repo-txt', repoName(t.repo)));
+      rp.append(h('span', 'tc-repo-txt', t.repo));
       rp.title = t.repo;
       c.append(rp);
     }
     return c;
   }
-  function modelMark(target) {
-    const mark = h('span', 'mb-model', targetName(target));
-    mark.title = mark.textContent;
-    const provider = SP.sessionProvider(target);
-    if (provider) { const dot = h('i'); dot.style.setProperty('--pc', provider.color); mark.prepend(dot); }
-    return mark;
-  }
-  function memberCard(t, m, seat, requests) {
-    const b = opener('member', 'pt mb' + (seat === 1 ? ' lead' : '') + (m.state === 'needs' || m.startError ? ' is-needs' : ''));
-    b.dataset.team = t.id; b.dataset.member = m.id;
-    const top = h('span', 'mb-top'), role = h('span', 'mb-role', m.role);
-    role.hidden = m.name.toLowerCase() === m.role.toLowerCase();
-    const index = h('span', 'mb-index', seatNumber(seat));
-    index.setAttribute('aria-hidden', 'true');
-    top.append(index, h('span', 'mb-name', m.name), role, goMark(t.members.length === 1 ? 'Edit member' : ''));
-    const status = h('span', 'mb-status'), socket = h('span', 'mb-signal');
-    socket.append(memberLamp(m));
-    const detail = m.startError || (m.state === 'needs' ? m.ask?.question || m.waiting : m.state !== 'stopped' && m.last);
-    status.append(socket, h('span', 'mb-state', m.startError ? 'Start failed' : m.word));
-    b.append(top, status);
-    if (detail && detail !== m.word) {
-      const line = h('span', 'mb-last', detail);
-      line.title = detail;
-      b.append(line);
-    }
-    const meta = h('span', 'mb-meta');
-    if (t.members.length === 1) {
-      // The team already holds this seat's entire week.
-      meta.append(h('span', 'fig-label', m.state === 'stopped' ? 'Model for next start' : 'Current model'), modelMark(m));
-    } else {
-      meta.append(modelMark(m), h('b', '', m.week.requests == null ? 'Not reported' : m.week.requests === 0 ? 'No requests' : `${kfmt(m.week.requests)} req · 7 d`));
-    }
-    b.append(meta);
-    if (t.members.length > 1 && requests !== 0) b.append(share(m.week.requests, requests, 'team requests over 7 days'));
+  function memberCard(t, m, lead) {
+    const b = h('button', 'pt mb press' + (lead ? ' lead' : '') + (m.state === 'needs' ? ' is-needs' : '')); b.type = 'button';
+    b.dataset.open = 'member'; b.dataset.team = t.id; b.dataset.member = m.id;
+    const top = h('span', 'mb-top'); top.append(Deck.lamp(LAMP[m.state] || 'idle'), h('span', 'mb-name', m.name));
+    const meta = h('span', 'mb-meta'), mod = h('span', '', targetName(m)); mod.title = mod.textContent;
+    meta.append(mod, h('b', '', `${kfmt(m.week.requests)} req`));
+    const last = m.state === 'needs' ? `Needs you · ${m.ask ? m.ask.question : m.waiting}` : m.state === 'stopped' ? m.word : m.last || m.word;
+    const line = h('span', 'mb-last', m.startError ? 'Start failed · ' + m.startError : last);
+    if (m.startError) { line.title = line.textContent; b.classList.add('is-needs'); }
+    b.append(goMark(), h('span', 'mb-role', m.role), top, meta, line);
     return b;
   }
   /** the map: lead in the first column, the other members in the third, wires drawn after layout */
-  function map(t, lead, rest) {
+  function map(t) {
     const mp = h('div', 'map'); mp.dataset.team = t.id;
+    const lead = leadOf(t), rest = t.members.filter(m => m !== lead);
     mp.style.setProperty('--rows', Math.max(1, rest.length));
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('class', 'wires'); svg.setAttribute('aria-hidden', 'true');
     mp.append(svg);
-    const requests = whole(t.members, 'requests');
-    if (lead) mp.append(memberCard(t, lead, 1, requests));
-    rest.forEach((m, i) => { const c = memberCard(t, m, i + 2, requests); c.style.gridRow = String(i + 1); mp.append(c); });
+    if (lead) mp.append(memberCard(t, lead, true));
+    rest.forEach((m, i) => { const c = memberCard(t, m, false); c.style.gridRow = String(i + 1); mp.append(c); });
     return mp;
   }
   /** today's messages between two members, either way */
@@ -400,39 +274,32 @@
   function wires(mp) {
     const t = T.teams.find(x => x.id === mp.dataset.team); if (!t || !t.members.length) return;
     const svg = mp.querySelector('.wires'), box = mp.getBoundingClientRect();
-    const oldLabels = new Set(mp.querySelectorAll('.msg'));
+    mp.querySelectorAll('.msg').forEach(n => n.remove());
     const card = id => mp.querySelector(`[data-member="${CSS.escape(id)}"]`).getBoundingClientRect();
     const lead = leadOf(t), L = card(lead.id), rest = t.members.filter(m => m !== lead);
     let d = '';
     const label = (x, y, a, b, n) => {
-      // Docking the inspector changes the wire length, not the button that opened it.
-      let btn = mp.querySelector(`.msg[data-a="${CSS.escape(a.id)}"][data-b="${CSS.escape(b.id)}"]`);
-      if (!btn) {
-        btn = opener('messages', 'msg'); btn.dataset.team = t.id; btn.dataset.a = a.id; btn.dataset.b = b.id;
-        const ic = h('span'); ic.innerHTML = MSG; btn.append(ic, String(n)); mp.append(btn);
-      } else { oldLabels.delete(btn); btn.lastChild.textContent = String(n); }
-      btn.style.setProperty('--x', `${x}px`); btn.style.setProperty('--y', `${y}px`);
-      btn.dataset.peers = `${a.name} ↔ ${b.name}`;
-      btn.setAttribute('aria-label', `${Deck.count(n, 'message')} between ${a.name} and ${b.name} today`);
+      const btn = h('button', 'msg press'); btn.type = 'button'; btn.dataset.open = 'messages'; btn.dataset.team = t.id; btn.dataset.a = a.id; btn.dataset.b = b.id;
+      btn.style.setProperty('--x', `${x}px`); btn.style.setProperty('--y', `${y}px`); btn.setAttribute('aria-label', `${Deck.count(n, 'message')} between ${a.name} and ${b.name} today`);
+      const ic = h('span'); ic.innerHTML = MSG; btn.append(ic, String(n)); mp.append(btn);
     };
     rest.forEach(m => {
       const R = card(m.id), a = { x: L.right - box.left, y: L.top - box.top + L.height / 2 }, b = { x: R.left - box.left, y: R.top - box.top + R.height / 2 };
-      const mx = (a.x + b.x) / 2, live = m.state === 'working' && lead.state === 'working';
+      const mx = (a.x + b.x) / 2, live = m.state === 'working' || lead.state === 'working';
       d += `<path class="${live ? 'live' : ''}" d="M${a.x} ${a.y} C${mx} ${a.y} ${mx} ${b.y} ${b.x} ${b.y}"/><circle cx="${b.x}" cy="${b.y}"/>`;
       const n = between(t, lead, m).length; if (n) label(mx, (a.y + b.y) / 2, lead, m, n);
     });
     // messages between two members who are not the lead: an arc on the far side of the column
     for (let i = 0; i < rest.length; i++) for (let j = i + 1; j < rest.length; j++) {
       const n = between(t, rest[i], rest[j]).length; if (!n) continue;
-      const A = card(rest[i].id), B = card(rest[j].id), x = A.right - box.left, ya = A.top - box.top + A.height / 2, yb = B.top - box.top + B.height / 2, out = x + Math.min(box.width - x, Math.max(px('--wire-out'), (yb - ya) * 0.32));
+      const A = card(rest[i].id), B = card(rest[j].id), x = A.right - box.left, ya = A.top - box.top + A.height / 2, yb = B.top - box.top + B.height / 2, out = x + Math.max(px('--wire-out'), (yb - ya) * 0.32);
       d += `<path class="side" d="M${x} ${ya} C${out} ${ya} ${out} ${yb} ${x} ${yb}"/>`;
       label(x + (out - x) * 0.75, (ya + yb) / 2, rest[i], rest[j], n);
     }
-    oldLabels.forEach(btn => btn.remove());
     svg.innerHTML = d;
   }
   const wiresAll = () => $$('.map').forEach(wires);
-  new ResizeObserver(wiresAll).observe($('#bands'));
+  addEventListener('resize', () => requestAnimationFrame(wiresAll));
 
   /* ---------- suggested teams: live/recent usage, project roots, worktrees, co-active repos ---------- */
   const sessionRoot = s => (s.repo && s.repo.root) || (s.project && s.project.id) || '';
@@ -713,65 +580,19 @@
   }
 
   /* ---------- under the teams ---------- */
-  const DEFAULT_BUILDERS = 2;
-  function lineup(builders) {
-    const map = h('div', 'draft-map'), seats = h('div', 'draft-builders');
-    const lead = h('span', 'draft-seat');
-    lead.append(glyph('Lead'), 'Lead');
-    map.append(lead, seats);
-    for (let n = 1; n <= builders; n++) {
-      const branch = h('span', 'draft-branch'), seat = h('span', 'draft-seat');
-      seat.append(glyph('Builder'), 'Builder ' + n);
-      branch.append(seat);
-      seats.append(branch);
-    }
-    return map;
-  }
   function more() {
-    const loose = opener('loose');
+    const loose = h('button', 'pt press'); loose.type = 'button'; loose.dataset.open = 'loose';
     const chips = h('div', 'chips');
-    if (T.loose.length) {
-      const keys = h('span', 'tm-directory-head');
-      keys.append(h('span', '', 'Session'), h('span', '', 'Model'), h('span', '', 'Status'));
-      chips.append(keys);
-    }
-    for (const s of T.loose.slice(0, 8)) {
-      const entry = h('span', 'tm-session'), model = modelMark({ ...s.row, model: s.row.model || s.row.served_model });
-      const state = stateOf({ session: s.id }, s.row), status = h('span', 'tm-session-state', Deck.stateWord(state));
-      status.prepend(Deck.lamp(LAMP[state]));
-      entry.title = s.name + ' · ' + model.title;
-      entry.style.setProperty('--pc', pc(s));
-      const name = h('span', 'chip-nm', s.name);
-      name.prepend(glyph('session'));
-      entry.append(name, model, status);
-      chips.append(entry);
-    }
+    T.loose.slice(0, 8).forEach(s => { const c = h('span'), i = h('i'); i.style.setProperty('--pc', pc(s)); c.title = s.name + ' · ' + targetName(s); c.append(i, h('span', 'chip-nm', s.name.length > 22 ? s.name.slice(0, 21) + '…' : s.name)); chips.append(c); });
     if (T.loose.length > 8) chips.append(h('span', '', `+${T.loose.length - 8}`));
-    const f1 = h('span', 'pt-fig', T.loose.length ? Deck.count(T.loose.length, 'session') : 'No sessions');
-    loose.append(goMark(T.loose.length ? 'Make a team' : ''), h('span', 'pt-name', 'Running, not on a team'), f1, chips);
-    const nw = opener('new');
-    const plus = glyph('add');
-    plus.classList.add('tm-plus');
-    nw.append(goMark('Set up'), h('span', 'pt-name', 'New team'), plus, h('span', 'pt-cap', 'Start a lead and builders in new sessions'));
-    const en = opener('ended');
-    const last = T.ended[0], archive = glyph(last ? 'archive' : 'empty');
-    archive.classList.add('tm-archive');
-    en.append(goMark(last ? 'View archive' : ''), h('span', 'pt-name', 'Ended teams'), archive);
-    if (last) {
-      const day = last.endedMs && new Date(last.endedMs).toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', year: 'numeric' });
-      const now = Date.now(), week = T.ended.filter(e => now - e.endedMs < WEEK_MS);
-      const f = h('span', 'pt-fig', week.length ? `${week.length} this week` : 'None this week');
-      const stack = h('span', 'tm-stack');
-      stack.setAttribute('aria-hidden', 'true');
-      for (const team of week.slice(0, 8)) {
-        const mark = h('i');
-        mark.title = team.name;
-        stack.append(mark);
-      }
-      if (week.length > 8) stack.append('+' + (week.length - 8));
-      f.prepend(stack);
-      en.append(h('span', 'pt-cap', day ? `${last.name} · ${day}` : last.name), f);
-    } else en.append(h('span', 'pt-cap', 'Archive empty'));
+    const f1 = h('span', 'pt-fig', String(T.loose.length)); f1.append(' ', h('small', '', T.loose.length === 1 ? 'session' : 'sessions'));
+    loose.append(goMark(), h('span', 'pt-name', 'Running, not on a team'), f1, chips);
+    const nw = h('button', 'pt press'); nw.type = 'button'; nw.dataset.open = 'new';
+    nw.append(goMark(), h('span', 'pt-name', 'New team'), h('span', 'pt-fig', '+'), h('span', 'pt-cap', 'Name, repo, lead and builders'));
+    const en = h('button', 'pt press'); en.type = 'button'; en.dataset.open = 'ended';
+    const week = T.ended.filter(e => Date.now() - e.endedMs < WEEK_MS).length;
+    const f3 = h('span', 'pt-fig', String(week)); f3.append(' ', h('small', '', 'this week'));
+    en.append(goMark(), h('span', 'pt-name', 'Ended teams'), f3, h('span', 'pt-cap', T.ended[0] ? `Last: ${T.ended[0].name}` : 'None'));
     return Deck.put($('#more'), [loose, nw, en]);
   }
 
@@ -782,19 +603,13 @@
     if (anchor) show(anchor, { kind: m ? 'member' : 'team', t, m });
   }
   function show(anchor, what) {
-    if (openAnchor) openAnchor.setAttribute('aria-expanded', 'false');
+    $$('[aria-expanded="true"]').forEach(x => x.setAttribute('aria-expanded', 'false'));
     anchor.setAttribute('aria-expanded', 'true'); openAnchor = anchor; openKey = what;
     ins.openBeside(anchor, el => {
-      el.dataset.panel = what.kind;
       el.classList.toggle('wide', what.kind !== 'messages');
-      const hd = h('div', 'hd'), title = h('h3', '', titleOf(what));
-      title.id = 'tmLensTitle';
-      el.setAttribute('aria-labelledby', title.id);
-      hd.append(title);
-      if (what.kind === 'member') {
-        hd.prepend(memberLamp(what.m));
-        hd.append(h('span', 'tm-belongs', what.t.name));
-      }
+      const hd = h('div', 'hd');
+      if (what.kind === 'member') hd.append(Deck.lamp(LAMP[what.m.state] || 'idle'));
+      hd.append(h('h3', '', titleOf(what)));
       const x = Deck.iconBtn('close', 'Close'); x.addEventListener('click', () => closeLens()); hd.append(x);
       const body = h('div'); el.append(hd, body);
       ({ member: memberLens, team: teamLens, messages: messagesLens, loose: looseLens, new: newLens, ended: endedLens })[what.kind](body, what);
@@ -803,9 +618,7 @@
   const titleOf = w => w.kind === 'member' ? w.m.name : w.kind === 'team' ? w.t.name : w.kind === 'messages' ? 'Messages today' : w.kind === 'loose' ? 'Running, not on a team' : w.kind === 'new' ? 'New team' : 'Ended teams';
   /** closes the glass and forgets it at once, so a read landing while it fades never opens it again */
   function closeLens() { openKey = null; if (openAnchor) openAnchor.setAttribute('aria-expanded', 'false'); openAnchor = null; unanswered = null; ins.close(); }
-  new MutationObserver(() => {
-    if (ins.el.hidden && openAnchor) { openAnchor.setAttribute('aria-expanded', 'false'); openAnchor = null; openKey = null; unanswered = null; }
-  }).observe(ins.el, { attributes: true, attributeFilter: ['hidden'] });
+  new MutationObserver(() => { if (ins.el.hidden && openAnchor) { openAnchor.setAttribute('aria-expanded', 'false'); openAnchor = null; openKey = null; unanswered = null; } }).observe(ins.el, { attributes: true, attributeFilter: ['hidden'] });
   /** after a read that redraws the field, the same lens again on the new element, its figures from the read; one he is
    *  typing in, or whose save is on its way, is left as it is */
   function reopen() {
@@ -909,22 +722,10 @@
       body.append(r);
     }
     if (failed) { const r = h('div', 'lr'); r.append(h('div', 'lr-why', failed.said)); if (failed.words) r.append(h('div', 'last', 'Your words are kept under Message below.')); body.append(r); }
-    if (m.state !== 'stopped' || t.members.length > 1) {
-      const r = h('div', 'lr'), f = h('div', 'figs span-all');
-      if (m.state !== 'stopped') {
-        const status = h('div', 'tm-state'), word = h('strong', '', m.word);
-        status.append(word);
-        if (m.sinceMs > 0) {
-          const hour = 60 * 60000;
-          const span = m.sinceMs <= hour ? hour : m.sinceMs <= DAY ? DAY : Math.ceil(m.sinceMs / WEEK_MS) * WEEK_MS;
-          const scale = span === hour ? '1 h' : span === DAY ? '24 h' : Deck.count(span / DAY, 'day');
-          status.append(h('span', 'fig-label', `Status · ${ago(m.sinceMs)}`), share(m.sinceMs, span, scale), h('span', 'fig-label', scale));
-        }
-        f.append(status);
-      }
-      if (t.members.length > 1) f.append(usage([m], weekTotals(t.members), 'this team'));
-      r.append(f); body.append(r);
-    }
+    { const r = h('div', 'lr'), f = h('div', 'figs'); f.classList.add('span-all');
+      [[m.word, m.state !== 'stopped' && m.sinceMs ? `Status · ${ago(m.sinceMs)}` : 'Status'], [kfmt(m.week.requests), 'Requests · 7 d'], [kfmt(m.week.outputTokens), 'Output tokens · 7 d'], [usd(m.week.apiValue), 'API value · 7 d']]
+        .forEach(([v, w]) => { const d = h('div'); d.append(h('b', '', v), h('span', '', w)); f.append(d); });
+      r.append(f); body.append(r); }
     if (m.last) { const r = h('div', 'lr'); r.append(h('div', 'lr-nm', 'Last message'), h('span'), h('div', 'last', m.last)); body.append(r); }
     { const { r, sv, ctl } = row('Role', m.lead ? 'Messages reach the team through the lead' : '');
       const roles = ROLES.includes(m.role) ? ROLES : [...ROLES, m.role];
@@ -933,8 +734,7 @@
         const slots = { [m.id]: { role: v, lead: v === 'Lead' || (m.lead && v !== 'Lead' ? false : m.lead) } };
         if (v === 'Lead') t.members.filter(x => x.lead && x !== m).forEach(x => { slots[x.id] = { lead: false, role: x.role === 'Lead' ? 'Builder' : x.role }; });
         return putTeam(t, { slots });
-      }), { label: 'Role', alignStart: true }));
-      $$('.seg-o', ctl).forEach((option, i) => option.prepend(glyph(roles[i])));
+      })));
       body.append(r); }
     // A future start can change without changing the band. Refresh this glass from the saved slot
     // before another edit or a Start can use the old provider or pin.
@@ -966,10 +766,9 @@
       body.append(r);
     }
     { const { r, sv, ctl } = row('Instructions', 'Sent with every request it starts');
-      const ta = h('textarea', 'lr-in'); ta.value = m.instructions || ''; ta.rows = 3; ta.setAttribute('aria-label', 'Instructions');
-      ta.placeholder = 'How should this member work?';
+      const ta = h('textarea', 'lr-in'); ta.value = m.instructions || ''; ta.rows = 3;
       ta.addEventListener('keydown', e => e.stopPropagation());
-      const save = btn('btn tm-save', 'Save', () => { if (ta.value === m.instructions) return; commit(sv, () => API.put(slotPath(t, m, 'instructions'), { instructions: ta.value.trim() || null }), 'Saved'); });
+      const save = btn('btn quiet', 'Save', () => { if (ta.value === m.instructions) return; commit(sv, () => API.put(slotPath(t, m, 'instructions'), { instructions: ta.value.trim() || null }), 'Saved'); });
       ctl.append(ta, save); body.append(r); }
     if (m.session && m.state !== 'stopped') {
       const { r, sv, ctl } = row('Message', `To ${m.name}`);
@@ -982,28 +781,26 @@
     { const r = h('div', 'lr'), acts = h('div', 'lr-ctl'), sv = Deck.saveState({ rest: () => '' });
       if (m.session) { const link = h('a', 'btn quiet press', 'Open in Sessions'); link.href = `sessions.html#${enc(m.session)}`; acts.append(link); }
       const stopped = m.state === 'stopped';
-      const ss = btn(stopped ? 'btn primary' : 'btn quiet', stopped ? (m.startError ? 'Retry start' : 'Start') : 'Stop', async () => {
+      const ss = btn('btn quiet', stopped ? (m.startError ? 'Retry start' : 'Start') : 'Stop', async () => {
         if (!stopped) { await commit(sv, () => API.post(slotPath(t, m, 'stop'), {}), 'Stopped'); return; }
         ss.disabled = true;
         try { await commit(sv, () => startSlots(t, [m]), 'Starting'); }
         finally { ss.disabled = false; }
       });
-      if (!stopped) r.append(h('div', 'small faint', `Stop ends ${m.name}'s session · Remove keeps it running, on no team`));
-      const rm = btn('btn tm-remove', 'Remove from team', () => commit(sv, async () => {
+      // each acts on its one press; what it does is said beside the buttons
+      r.append(h('div', 'small faint', stopped ? `Remove: ${m.name} leaves the team` : `Stop ends ${m.name}'s session · Remove keeps it running, on no team`));
+      const rm = btn('btn quiet', 'Remove from team', () => commit(sv, async () => {
         const res = await putTeam(t, { drop: m.id, slots: m.lead && t.members.length > 1 ? { [t.members.find(x => x !== m).id]: { lead: true, role: 'Lead' } } : {} });
         if (res.ok) closeLens();
         return res;
       }));
-      ss.prepend(glyph(stopped ? 'start' : 'stop'));
-      rm.prepend(glyph('remove'));
       acts.append(ss, rm); r.append(acts, sv); body.append(r); }
   }
 
   /** One choice names both provider and model. Browsing never picks a provider's first model. */
   const modelOptions = () => SP.launchable().flatMap(p => p.models.map(m => ({
-    v: SP.target(m), label: modelLabel(p, m[0], m[1]), color: p.color,
-    capacity: p.status === 'quota_full' ? null : m[4],
-    sub: p.status === 'quota_full' ? p.detail : '',
+    v: SP.target(m), label: modelLabel(p, m[0], m[1]),
+    sub: p.status === 'quota_full' ? p.detail : m[4] ? m[4].toLocaleString('en-US') + ' tokens' : '',
   })));
   function slotChoice(options, current, onPick, empty) {
     const pick = Deck.choice(options, current, async v => {
@@ -1022,12 +819,7 @@
     const current = slot && options.find(({ v }) => v.head === slot.head && v.model === slot.model)?.v;
     const missing = slot?.head === 'door' && slot.model && !current;
     const label = slot?.model ? targetName(slot) + (missing ? ' · not served' : '') : 'Choose a model';
-    if (options.length) {
-      const pick = slotChoice(options, current, onPick, label);
-      pick.classList.add('tm-model');
-      pick.querySelector('.pickbtn-chev').append(glyph('next'));
-      return pick;
-    }
+    if (options.length) return slotChoice(options, current, onPick, label);
     if (!slot?.model) return connectProvider();
     const empty = h('div', 'lr-cons');
     empty.append(h('span', '', label), connectProvider());
@@ -1036,20 +828,6 @@
   function loginPicker(logins, account, onPick) {
     const options = logins.map(l => ({ v: l.label, label: l.name, sub: l.weekPct == null ? '' : `${l.weekPct}% of week` }));
     return slotChoice([{ v: null, label: 'No pin' }, ...options], account || null, onPick);
-  }
-
-  function repoName(path) {
-    const project = T.projects.find(p => p.root === path || p.id === path);
-    return project?.name || project?.label || baseName(path) || path;
-  }
-  function repoPicker(path, onPick) {
-    const options = [...new Set([path, ...T.repos].filter(Boolean))].map(v => ({ v, label: repoName(v) }));
-    // Only two repos with the same name need their parent directories to tell them apart.
-    for (const o of options) if (options.some(x => x !== o && x.label === o.label)) o.sub = parentDir(o.v);
-    const pick = Deck.choice(options, path || null, v => { pick.title = v; onPick(v); }, { max: 0, alignStart: true });
-    pick.title = path;
-    if (options.length) pick.prepend(glyph('repo'));
-    return pick;
   }
 
   function teamLens(body, { t }) {
@@ -1062,7 +840,8 @@
     };
     text('Name', 'name', 'Team name'); text('Goal', 'goal', 'What the team is building');
     { const { r, sv, ctl } = row('Repo', 'Where every member works');
-      ctl.append(repoPicker(t.repo, v => commit(sv, () => putTeam(t, { repo: v })))); body.append(r); }
+      const opts = [...new Set([t.repo, ...T.repos].filter(Boolean))].map(v => ({ v, label: v }));
+      ctl.append(Deck.choice(opts, t.repo, v => commit(sv, () => putTeam(t, { repo: v })), { max: 0 })); body.append(r); }
     { const lead = leadOf(t), { r, sv, ctl } = row('Members', `${t.members.length}${lead ? ' · lead ' + lead.name : ''}`);
       const addMember = (target, session) => commit(sv, async () => {
         const id = freeSlot(t, 'member');
@@ -1075,8 +854,8 @@
       const add = btn('btn quiet', 'Add member', () => Deck.openMenu(add, [
         ...T.loose.map(s => ({ label: s.name + ' · ' + targetName(s), sub: s.project || '', run: () => addMember(capture(s.row), s.id) })),
         ...(T.loose.length && models.length ? ['-'] : []),
-        ...models.map(({ label, color, v }) => ({ label: 'New session on ' + label, color, run: () => addMember(v) })),
-      ], 'start'));
+        ...models.map(({ label, v }) => ({ label: 'New session on ' + label, run: () => addMember(v) })),
+      ], 'down'));
       if (T.loose.length || models.length) ctl.append(add);
       if (!models.length) ctl.append(connectProvider());
       body.append(r); }
@@ -1126,13 +905,6 @@
     return res;
   }
   function looseLens(body) {
-    if (!T.loose.length) {
-      const r = h('div', 'lr'), link = h('a', 'btn quiet press', 'Open Sessions');
-      link.href = 'sessions.html';
-      r.append(h('div', 'lr-nm', 'No running sessions to add'), link);
-      body.append(r);
-      return;
-    }
     const picked = new Set();
     const { r, sv, ctl } = row('Make a team', 'Pick the sessions; the first one leads');
     const list = h('div', 'pick-list');
@@ -1156,14 +928,11 @@
   }
 
   function newLens(body, what) {
-    const draft = what.draft ??= { name: '', defaultName: `team-${T.teams.length + 1}`, repo: T.repos[0] || '', target: null, builders: DEFAULT_BUILDERS };
-    const name = row('Name'), i = h('input', 'lr-in'); i.placeholder = 'Team name'; i.value = draft.name;
-    i.setAttribute('aria-label', 'Team name');
-    i.addEventListener('keydown', e => e.stopPropagation()); i.addEventListener('input', () => { draft.name = i.value.trim(); });
-    name.ctl.append(i); name.sv.remove(); body.append(name.r);
+    const draft = what.draft ??= { name: '', defaultName: `team-${T.teams.length + 1}`, repo: T.repos[0] || '', target: null, builders: 2 };
+    const name = row('Name'); const i = h('input', 'lr-in'); i.placeholder = 'Team name'; i.value = draft.name; i.addEventListener('keydown', e => e.stopPropagation()); i.addEventListener('input', () => { draft.name = i.value.trim(); }); name.ctl.append(i); name.sv.remove(); body.append(name.r);
     const repo = row('Repo'); repo.sv.remove();
-    repo.ctl.append(T.repos.length ? repoPicker(draft.repo, v => { draft.repo = v; }) : h('span', 'faint', 'No repo read yet')); body.append(repo.r);
-    const model = row('Model', 'For the lead and builders'), login = row('Login', 'Optional pin for the whole team');
+    repo.ctl.append(T.repos.length ? Deck.choice(T.repos.map(v => ({ v, label: v })), draft.repo, v => { draft.repo = v; }, { max: 0 }) : h('span', 'faint', 'No repo read yet')); body.append(repo.r);
+    const model = row('Model', 'Choose a model to start the lead and builders'), login = row('Login', 'Optional pin for the whole team');
     model.sv.remove(); login.sv.remove();
     const showLogins = () => {
       const logins = draft.target ? loginsFor(draft.target) : [];
@@ -1173,21 +942,11 @@
     model.ctl.append(modelPicker(draft.target, next => {
       draft.target = { ...next, account: pinOn(draft.target, next, draft.target?.account) };
       showLogins();
-      whyDisabled.hidden = true;
-      start.removeAttribute('aria-describedby');
       start.disabled = false;
     }));
     showLogins();
     body.append(model.r, login.r);
-    const cnt = row('Builders'); cnt.sv.remove();
-    const roster = h('div', 'draft-roster');
-    roster.setAttribute('aria-live', 'polite');
-    roster.append(lineup(draft.builders));
-    cnt.ctl.append(Deck.choice([1, 2, 3, 4].map(v => ({ v, label: String(v) })), draft.builders, v => {
-      draft.builders = v;
-      roster.replaceChildren(lineup(v));
-    }, { label: 'Builders' }), roster);
-    body.append(cnt.r);
+    const cnt = row('Builders'); cnt.sv.remove(); cnt.ctl.append(Deck.choice([1, 2, 3, 4].map(v => ({ v, label: String(v) })), draft.builders, v => { draft.builders = v; })); body.append(cnt.r);
     const go = row(''); go.r.querySelector('.lr-nm').remove();
     const start = btn('btn primary', 'Create and start', () => commit(go.sv, async () => {
       body.inert = true;
@@ -1202,27 +961,15 @@
       if (openKey === what) closeLens();
       return result;
     }, 'Starting'));
-    const whyDisabled = h('span', 'tm-reason', SP.launchable().length ? 'Required to start' : 'Connect a provider to start');
-    start.prepend(glyph('start'));
-    model.r.insertBefore(whyDisabled, model.ctl);
-    whyDisabled.id = 'tmStartReason';
     start.disabled = !draft.target;
-    if (start.disabled) start.setAttribute('aria-describedby', whyDisabled.id);
-    whyDisabled.hidden = !start.disabled;
     go.ctl.append(start); body.append(go.r);
   }
 
   function endedLens(body) {
-    if (!T.ended.length) {
-      const r = h('div', 'lr'), empty = h('div', 'tm-empty span-all', 'No teams to restore');
-      empty.prepend(glyph('empty'));
-      r.append(empty);
-      body.append(r);
-      return;
-    }
+    if (!T.ended.length) { const r = h('div', 'lr'); r.append(h('div', 'lr-nm faint', 'None')); body.append(r); return; }
     T.ended.forEach(e => {
       const { r, sv, ctl } = row(e.name, `${Deck.count(e.members, 'member')}${e.endedMs ? ` · ended ${ago(Date.now() - e.endedMs)} ago` : ''}`);
-      if (e.repo) { const f = h('div', 'rows'), d = h('div'), repo = h('b', '', repoName(e.repo)); repo.title = e.repo; d.append(h('span', '', 'Repo'), repo); f.append(d); ctl.append(f); }
+      if (e.repo) { const f = h('div', 'rows'), d = h('div'); d.append(h('span', '', 'Repo'), h('b', '', e.repo)); f.append(d); ctl.append(f); }
       ctl.append(btn('btn quiet', 'Restore', () => commit(sv, async () => { const res = await API.post('/api/teams/' + enc(e.id) + '/restore', {}); if (res.ok) { fresh.add(e.id); closeLens(); } return res; })));
       body.append(r);
     });

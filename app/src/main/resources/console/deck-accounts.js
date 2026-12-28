@@ -14,16 +14,16 @@
   'use strict';
   const { $, h, fmt, money, pct, px, iconBtn } = Deck, DH = window.DESKTOP_HARNESSES;
   const READ_MS = 60000, PENDING_MS = 2000, HOUR = 3600000, DAY = 24 * HOUR;
+  const AXIS_T = 0.8;                                 /* share of the centre given to time; the rest is "needs sign-in" */
   const TIMELINE_KEY = 'splice.accounts.timeline';
-  const desk = matchMedia('(min-width: 160rem)');
   const enc = encodeURIComponent;
   const why = res => (res.status === 0 ? 'splice is not answering' : (res.body && (res.body.error || res.body.reason)) || 'splice answered ' + res.status);
   const STATE = Deck.STATES;
   const lamp = st => Deck.lamp(st);
   const clockOf = d => d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(':00', '');
-  const whenOf = d => d.toLocaleDateString('en-US', { weekday: 'short' }) + ' ' + clockOf(d).replace(' ', '\u00a0');
+  const whenOf = d => d.toLocaleDateString('en-US', { weekday: 'short' }) + ' ' + clockOf(d);
   const stateWord = a => a.state === 'limit' ? (a.until ? 'back ' + whenOf(a.until) : 'at a limit') : STATE[a.state].word;
-  const lim = (a, w) => a.limits.find(l => !l.model && l.window === w);
+  const lim = (a, w) => (a.limits || []).find(l => l.window === w) || null;
   const rawIdOf = r => r.selector_key || r.label;
   const canLogin = p => !!(p && p.route && p.accountLogin);
   const loginProviders = () => SPLICE.providers.filter(canLogin);
@@ -77,16 +77,14 @@
 
   function windows(r) {
     const out = [], at = s => (s ? new Date(s * 1000) : null);
-    if (r.five_hour_used_percent != null) out.push({ window: '5 hours', used: r.five_hour_used_percent / 100, reset: at(r.five_hour_reset_epoch_seconds), current: r.five_hour_current });
-    if (r.seven_day_used_percent != null) out.push({ window: 'Week', used: r.seven_day_used_percent / 100, reset: at(r.seven_day_reset_epoch_seconds), current: r.seven_day_current });
-    for (const m of r.seven_day_models || []) out.push({ window: m.model, used: m.used_percent / 100, reset: at(m.resets_at), model: true });
+    if (r.five_hour_used_percent != null) out.push({ window: '5 hours', used: r.five_hour_used_percent / 100, reset: at(r.five_hour_reset_epoch_seconds) });
+    if (r.seven_day_used_percent != null) out.push({ window: 'Week', used: r.seven_day_used_percent / 100, reset: at(r.seven_day_reset_epoch_seconds) });
+    for (const m of r.seven_day_models || []) out.push({ window: m.model, used: m.used_percent / 100, reset: at(m.resets_at) });
     return out;
   }
   function accountOf(r, hd, serving, next, poolSize, prov) {
     const rawId = rawIdOf(r), key = hd + '/' + rawId, id = 'lane:' + key, limits = windows(r);
-    // A model's own week holds that model, not the login. Only current whole-login windows
-    // contribute a return time; a separate availability refusal still stands on its own.
-    const full = limits.filter(l => !l.model && l.current !== false && l.used >= 1 && l.reset && l.reset > new Date());
+    const full = limits.filter(l => l.used >= 1 && l.reset && l.reset > new Date());
     const blocked = r.blocked_until_epoch_seconds ? new Date(r.blocked_until_epoch_seconds * 1000) : null;
     const signedOut = r.credential_present === false || (r.last_read_failure && r.last_read_failure.reason === 'signed_out');
     const until = full.length ? new Date(Math.max(...full.map(l => +l.reset))) : blocked && blocked > new Date() ? blocked : null;
@@ -147,8 +145,7 @@
     // today's requests on the active providers, or on every provider where none is active
     const econProvs = new Set((filter ? mp.filter(p => filter.has(p.key)) : activeProvs.length ? activeProvs : SPLICE.providers).map(p => p.key));
     const today = todayOf(k => econProvs.has(k));
-    const present = accounts.length > 0 && accounts.every(a => a.state !== 'limit' && a.state !== 'out');
-    timeline = { accounts, activeHeads, activeProvs, multiProvider: activeProvs.length > 1, today, econProvs, filter, mp, present };
+    timeline = { accounts, activeHeads, activeProvs, multiProvider: activeProvs.length > 1, today, filter, mp };
     byId = Object.fromEntries(accounts.map(a => [a.id, a]));
     order = nextOrder;
   }
@@ -220,94 +217,91 @@
    *  hours holds each hour's share of the busiest, or null where there is no reading: an hour splice has not read on
    *  every one of those providers, or one still to come. */
   function todayOf(pick) {
-    const readAt = Date.now(), from = new Date(readAt); from.setHours(0, 0, 0, 0);
-    const at = t => Math.floor((t - +from) / HOUR), upTo = at(readAt) + 1;
-    const end = new Date(from); end.setDate(end.getDate() + 1);
-    const hours = new Array(at(end)).fill(0), unread = new Set();
-    const providers = new Set(econ.filter(hd => pick(hd.key)).map(hd => hd.key));
-    const reported = providers.size > 0;
-    let whole = reported;                            // no reading for this scope isn't a day with zero requests
-    let requests = 0, dollars = 0, value = 0, unpriced = false, pending = false, notRead = false;
+    const from = new Date(); from.setHours(0, 0, 0, 0);
+    const upTo = Math.floor((Date.now() - +from) / HOUR) + 1, at = t => Math.floor((t - +from) / HOUR);
+    const hours = new Array(24).fill(0), unread = new Set();
+    let whole = econ.length > 0;                      // splice answered with the day, not with a part still loading
+    let requests = 0, dollars = 0, value = 0, pending = false, notRead = false;
     for (const hd of econ) {
       if (!pick(hd.key)) continue;
       if (hd.read_pending) pending = true;
-      else if (hd.unavailable || (hd.not_read_hours || []).some(t => t >= +from && t <= readAt)) notRead = true;
+      else if (hd.unavailable || (hd.not_read_hours || []).some(t => t >= +from)) notRead = true;
       if (hd.read_pending || hd.unavailable) whole = false;
       for (const t of hd.not_read_hours || []) unread.add(at(t));
       for (const b of hd.buckets || []) {
-        if (b.hour < +from || b.hour > readAt) continue;
-        hours[at(b.hour)] += b.turns || 0;
+        if (b.hour < +from) continue;
+        const i = at(b.hour);
+        if (i >= 0 && i < 24) hours[i] += b.turns || 0;
         requests += b.turns || 0; dollars += b.cost_usd || 0; value += b.plan_value_usd || 0;
-        // An old, unpriced hour isn't a free hour. Plan value is never a charge.
-        if (b.unpriced_turns || (b.turns && b.cost_usd == null && b.plan_turns !== b.turns)) unpriced = true;
       }
     }
     const known = i => whole && i < upTo && !unread.has(i), max = Math.max(1, ...hours.filter((_, i) => known(i)));
     // why today has no figure to show, in a sentence; empty when every hour of it was read
     const missing = pending ? 'Today’s usage is still loading' : notRead ? 'Part of today’s history could not be read' : '';
-    return { requests, dollars, value, unpriced, missing, reported, providers, from: +from, readAt,
-      peak: max, hours: hours.map((v, i) => (known(i) ? v / max : null)), upTo };
+    return { requests, dollars, value, missing, hours: hours.map((v, i) => (known(i) ? v / max : null)), upTo };
   }
 
-  /* ---------- time: a shared origin for the day ticks, the end of each wait and the account lamps ---------- */
+  /* ---------- time: the field is a time axis, from now to the end of the furthest day an account comes back ---------- */
+  let AXIS_H = 96;
+  function axis() {
+    const now = Date.now(), backs = timeline.accounts.filter(a => a.state === 'limit' && a.until).map(a => +a.until);
+    const end = new Date(Math.max(now + 4 * DAY, ...backs)); end.setHours(23, 59, 0, 0);
+    AXIS_H = (end - now) / HOUR;
+  }
+  const hoursUntil = d => (d - Date.now()) / HOUR;
+  const tOfHours = hr => (hr / AXIS_H) * AXIS_T;
+  const tOf = a => a.state === 'out' ? AXIS_T + 0.025 : a.state === 'limit' && a.until ? tOfHours(hoursUntil(a.until)) : 0;
+  const nowHour = () => { const d = new Date(); return d.getHours() + d.getMinutes() / 60; };
+
   const refs = {};
   const field = $('#field'), centre = $('#centre'), lanesEl = $('#lanes'), marks = $('#marks');
   const scaleEl = $('#scale'), mixerEl = $('#mixer'), starterEl = $('#starter'), addBtn = $('#addBtn');
-  const undated = a => a.state === 'out' || (a.state === 'limit' && !a.until);
-  let axisStart, axisEnd, timeShare;
-  function axis() {
-    axisStart = Date.now();
-    const backs = timeline.accounts.filter(a => a.state === 'limit' && a.until).map(a => +a.until);
-    axisEnd = new Date(Math.max(axisStart + 4 * DAY, ...backs));
-    axisEnd.setHours(24, 0, 0, 0);
-    // An unknown return isn't available now. Only make room outside the time scale when there is one.
-    timeShare = timeline.accounts.some(undated) ? px('--ac-time-share') : 1;
-  }
-  const atTime = date => timeShare * Math.max(0, date - axisStart) / (axisEnd - axisStart);
-  const tOf = a => undated(a) ? (1 + timeShare) / 2 : a.state === 'limit' ? atTime(a.until) : 0;
 
+  /* ---------- the field's marks: what the glass bends ---------- */
+  function drawMarks() {
+    marks.textContent = '';
+    if (scaleEl.hidden || !order.length) return;
+    const f = field.getBoundingClientRect(), c = centre.getBoundingClientRect();
+    if (!c.width) return;
+    const x0 = c.left - f.left, W = c.width, NOWH = nowHour();
+    const pph = (AXIS_T * W) / AXIS_H;
+    const xAt = hrs => x0 + hrs * pph;
+    const add = (cls, x, text) => { const n = h('span', cls, text); n.style.setProperty('--x', x + 'px'); marks.append(n); return n; };
+    const first = Math.ceil((-x0 / pph + NOWH) / 6) * 6 - NOWH, last = (f.width - x0) / pph;
+    for (let hr = first; hr < last; hr += 6) {
+      const clock = Math.round(NOWH + hr) % 24;
+      const x = xAt(hr);
+      if (hr > AXIS_H && x < x0 + W) continue;          /* the sign-in zone carries no time */
+      add(clock === 0 ? 'mk day' : 'mk', x);
+    }
+    /* the past, left of now: today's requests by hour, drawn on the field under the rail's edge */
+    const base = lanesEl.offsetTop + centre.offsetTop + lanesEl.offsetHeight;
+    const done = timeline.today.hours.slice(0, timeline.today.upTo);
+    done.forEach((v, i, all) => {
+      if (v === null) return;
+      const hr = i - all.length + (NOWH % 1), b = h('span', 'past');
+      b.style.setProperty('--x', (xAt(hr) + 1) + 'px'); b.style.setProperty('--w', Math.max(1, pph - 2) + 'px');
+      b.style.setProperty('--y', base + 'px'); b.style.setProperty('--v', v); marks.append(b);
+    });
+    add('mk now', x0);
+    add('zone', x0 + AXIS_T * W);
+    const lt = lanesEl.offsetTop + centre.offsetTop, lh = px('--lane-h');
+    order.forEach((id, i) => { const n = h('span', 'laneline'); n.style.setProperty('--y', (lt + i * lh + lh / 2) + 'px'); marks.append(n); });
+    /* the lines matter only where the accounts are read: fade them above and below, and soften them under the rails */
+    const sc = scaleEl.offsetTop + centre.offsetTop;
+    marks.style.setProperty('--fade-top', sc + 'px');
+    marks.style.setProperty('--fade-bot', (lt + order.length * lh) + 'px');
+    marks.style.setProperty('--c-left', x0 + 'px');
+    marks.style.setProperty('--c-right', (x0 + W) + 'px');
+  }
   function drawScale() {
-    marks.replaceChildren();
-    scaleEl.replaceChildren();
-    if (scaleEl.hidden || !order.length || (desk.matches && timeline.present)) return;
-    const put = (host, t, cls, text) => {
-      const n = h('span', cls, text);
-      n.style.setProperty('--t', t);
-      host.append(n);
-      return n;
-    };
-    const width = scaleEl.clientWidth, gap = px('--sp-3');
-    const long = width >= px('--ac-dated-scale');
-    const format = long ? { weekday: 'short', month: 'short', day: 'numeric' } : { weekday: 'short' };
-    const now = put(scaleEl, 0, 'now', 'Now');
-    let next = now.offsetWidth + gap;
-    put(marks, 0, 'mk now');
-    // Lines mark midnight. Centre each name over its day so a late-evening Now doesn't eclipse tomorrow.
-    const day = new Date(axisStart);
-    const step = Math.max(1, Math.ceil((axisEnd - axisStart) / DAY * px('--ac-tick-min') / (timeShare * width)));
-    day.setHours(0, 0, 0, 0);
-    for (; day < axisEnd; day.setDate(day.getDate() + step)) {
-      if (day > axisStart) {
-        put(marks, atTime(day), 'mk day');
-        const noon = new Date(day); noon.setHours(12);
-        const label = put(scaleEl, atTime(noon), 'day', day.toLocaleDateString('en-US', format));
-        const middle = atTime(noon) * width, half = label.offsetWidth / 2;
-        if (middle - half < next || middle + half > width * timeShare) label.remove();
-        else next = middle + half + gap;
-      }
-      if (step === 1) {
-        for (const hour of [6, 12, 18]) {
-          const tick = new Date(day); tick.setHours(hour);
-          if (tick > axisStart) put(marks, atTime(tick), 'mk');
-        }
-      }
-    }
-    if (timeShare < 1) {
-      const unknown = timeline.accounts.some(a => a.state === 'limit' && !a.until);
-      put(marks, timeShare, 'zone');
-      const label = put(scaleEl, timeShare, 'zone-label', unknown ? 'No return time' : 'Needs sign-in');
-      if (label.offsetWidth + gap > width * (1 - timeShare)) label.hidden = true;
-    }
+    scaleEl.textContent = '';
+    if (scaleEl.hidden) return;
+    const put = (t, text, cls) => { const n = h('span', cls || '', text); n.style.setProperty('--t', t); scaleEl.append(n); };
+    put(0, 'now');
+    const day = new Date(); day.setHours(24, 0, 0, 0);
+    for (; hoursUntil(day) < AXIS_H; day.setDate(day.getDate() + 1)) put(tOfHours(hoursUntil(day)), day.toLocaleDateString('en-US', { weekday: 'short' }));
+    put(AXIS_T, 'needs sign-in', 'zone-label');
   }
 
   /* ---------- provider mixer bar ---------- */
@@ -357,7 +351,6 @@
     const isFirstRun = readOk === true && rows.length === 0;
     const isFilterEmpty = readOk !== false && rows.length > 0 && timeline.accounts.length === 0;
     const showStarter = isFirstRun || isFilterEmpty;
-    $('#timeline').hidden = showStarter;
     scaleEl.hidden = showStarter;
     lanesEl.hidden = showStarter;
     starterEl.hidden = !showStarter;
@@ -443,11 +436,11 @@
   }
 
   /* ---------- lanes ---------- */
-  function figure(label, l) {
+  function figure(label, l, pc) {
     const f = h('div', 'fig' + (l.used >= 1 ? ' full' : ''));
     const row = h('div', 'row'), m = h('span', 'meter'), i = h('i');
     row.append(h('span', 'lbl', label));
-    i.style.setProperty('--u', Math.min(1, l.used));
+    i.style.setProperty('--u', Math.min(1, l.used)); if (pc) m.style.setProperty('--pc', pc);
     m.append(i); row.append(m, h('span', 'pct', pct(l.used)));
     f.append(row);
     return { el: f, fill: i, pct: row.lastChild };
@@ -484,14 +477,10 @@
   function buildLane(a) {
     const lane = h('div', 'lane'); lane.dataset.id = a.id; lane.dataset.head = a.head; lane.tabIndex = 0; lane.setAttribute('role', 'listitem');
     lane.style.setProperty('--pc', a.of.color);
-    lane.style.setProperty('--c', STATE[a.state].c);
-    lane.style.setProperty('--t', tOf(a));
-    lane.dataset.state = a.state;
-    lane.classList.toggle('undated', undated(a));
     lane.setAttribute('aria-label', a.name + ', ' + stateWord(a));
-    const mark = h('div', 'mark');
+    const mark = h('div', 'mark'); mark.style.setProperty('--t', tOf(a));
     const lp = lamp(a.state), who = h('div', 'who'), top = h('div', 'who-top'), sub = h('div', 'who-sub'), nm = h('span', 'nm', a.name), st = h('span', 'st', stateWord(a));
-    lp.title = a.name + ' · ' + stateWord(a);
+    st.style.setProperty('--c', STATE[a.state].c);
     top.append(nm);
     if (timeline.multiProvider) {
       const tag = h('span', 'prov-tag'); tag.style.setProperty('--pc', a.of.color);
@@ -505,31 +494,20 @@
       if (badge) { r.resetSlot = badge; sub.append(badge); }
     }
     who.append(top, sub);
-    mark.append(lp);
-    if (order.length === 1 && a.state === 'serving') mark.append($('#accountGlyph').content.cloneNode(true));
-    mark.append(who);
+    mark.append(lp, who);
     if (canSignIn(a)) {
       const b = h('button', 'btn press', 'Sign in'); b.type = 'button'; b.dataset.act = 'signin';
       mark.append(b);
     } else {
       const figs = h('div', 'figs');
-      const short = lim(a, '5 hours'), w = lim(a, 'Week');
-      const model = a.limits.find(l => l.model && l.used >= 1) || a.limits.find(l => l.model);
-      if (short) {
-        const brief = figure('5 hours', short).el;
-        if (w || model) brief.classList.add('wide-window');
-        figs.append(brief);
-      }
-      if (w) { r.week = figure('Week', w); figs.append(r.week.el); }
-      if (model) { r.model = figure(model.window, model); figs.append(r.model.el); }
+      const w = lim(a, 'Week'), model = a.limits.find(l => l.window !== 'Week' && l.window !== '5 hours');
+      if (w) { r.week = figure('Week', w, a.of.color); figs.append(r.week.el); }
+      if (model) { r.model = figure(model.window, model, a.of.color); figs.append(r.model.el); }
       if (figs.childElementCount) mark.append(figs);
     }
     const tools = h('div', 'lane-tools');
-    const inspect = h('button', 'btn press inspect', 'Inspect');
-    inspect.type = 'button'; inspect.dataset.act = 'inspect';
-    inspect.setAttribute('aria-label', 'Inspect limits and sessions for ' + a.name);
     const more = iconBtn('more', 'More for ' + a.name); more.dataset.act = 'menu';
-    tools.append(inspect, more);
+    tools.append(more);
     if (a.pool > 1) {
       const grip = iconBtn('grip', 'Drag to reorder'); grip.classList.add('grip'); grip.dataset.act = 'grip';
       tools.append(grip);
@@ -541,22 +519,13 @@
     if (told && (!told.until || told.until > Date.now())) { r.sv.set(told.state, told.word); lane.classList.add('is-saving'); }
     tools.append(r.sv);
     mark.append(tools);
-    lane.append(h('span', 'laneline'), mark);
-    if (timeline.present && order.length > 1) {
-      const current = h('div', 'current-reading'), live = h('span', 'session-reading mono');
-      live.append(sockets(a.sessions, sessions.length, STATE.serving.c), h('span', '', fmt(a.sessions)));
-      const next = a.limits.filter(l => l.current !== false && l.reset > axisStart).sort((x, y) => x.reset - y.reset)[0];
-      current.append(live, next ? h('span', 'mono', next.window + ' · ' + whenOf(next.reset)) :
-        unavailableReading('#limitsGlyph', a.limits.length ? 'Reset not reported' : 'Limits not reported'));
-      lane.append(current);
-    }
+    lane.append(mark);
     refs[a.id] = r;
     return lane;
   }
   function placeFlips() {
-    // A separate account column keeps the controls aligned on a wide screen. On a laptop they follow the lamp.
-    if (lanesEl.hidden || desk.matches) return;
-    const W = lanesEl.clientWidth, lampW = px('--lamp');
+    if (lanesEl.hidden) return;
+    const W = centre.clientWidth, lampW = px('--lamp');
     for (const id of order) {
       const r = refs[id]; if (!r) continue;
       r.mark.classList.remove('flip');
@@ -614,25 +583,7 @@
   }
 
   /* ---------- left rail ---------- */
-  function reading(text, state = 'idle') {
-    const line = h('div', 'reading small quiet');
-    const word = h('span'); word.append(SPLICE.sentence(text));
-    line.append(lamp(state), word);
-    return line;
-  }
-  // One socket per item for small counts; use the share of the real total for larger collections.
-  function sockets(n, total, color) {
-    const box = h('span', 'sockets');
-    box.setAttribute('aria-hidden', 'true');
-    if (!n) box.append(lamp('idle'));
-    else if (n <= 12) {
-      for (let i = 0; i < n; i++) box.append(Deck.lamp(null, color));
-    } else if (total) {
-      box.append(Deck.meter(n / total, color));
-      box.title = fmt(n) + ' of ' + fmt(total);
-    }
-    return box;
-  }
+  const left = {};
   function scopeLabel() {
     const ap = timeline.activeProvs || [], filter = timeline.filter;
     if (ap.length === 1) return ap[0].name;
@@ -648,25 +599,22 @@
     if (!a) {
       const sc = scopeLabel();
       const emptyMsg = readOk === false ? 'splice is not answering' : rows.length === 0 ? 'No account connected yet.' : sc ? 'No ' + sc + ' account is serving.' : 'No account is serving.';
-      s.append(reading(emptyMsg));
+      s.append(h('p', 'faint small', emptyMsg));
       return;
     }
     const lede = h('div', 'lede'); lede.append(lamp('serving'), h('span', '', a.name)); s.append(lede);
     const where = whereOf(a, timeline.multiProvider);
     if (where) s.append(h('div', 'mono small quiet', where));
+    left.lims = {};
     for (const l of a.limits) {
       const box = h('div', 'lim' + (l.used >= 1 ? ' full' : ''));
       const top = h('div', 'top'); top.append(h('span', '', l.window + (l.reset ? ' · resets ' + whenOf(l.reset) : '')), h('span', 'mono', pct(l.used)));
-      box.append(top, Deck.meter(l.used, 'var(--ink-quiet)')); s.append(box);
+      const m = h('span', 'meter'), i = h('i'); i.style.setProperty('--u', Math.min(1, l.used)); m.style.setProperty('--pc', a.of.color); m.append(i);
+      box.append(top, m); s.append(box);
+      left.lims[l.window] = { box, pct: top.lastChild, fill: i };
     }
-    const kv = h('div', 'kv');
-    kv.append(h('span', 'quiet', 'Live sessions'), sockets(a.sessions, sessions.length, STATE.serving.c), h('span', 'mono', fmt(a.sessions)));
+    const kv = h('div', 'kv'); kv.append(h('span', 'quiet', 'Sessions on it'), h('span', 'mono', String(a.sessions)));
     s.append(kv);
-    if (!a.limits.length) {
-      const limits = h('div', 'kv limits-unread');
-      limits.append(h('span', 'quiet', 'Usage limits'), unavailableReading('#limitsGlyph', 'Not reported'));
-      s.append(limits);
-    }
     const rs = resetSummary(a);
     if (rs) {
       const rkv = h('div', 'kv');
@@ -687,119 +635,27 @@
       s.append(box);
     }
   }
-  const price = dollars => dollars > 0 && dollars < 0.01 ? '<$0.01' : money(dollars);
-  const spend = t => t.unpriced ? (t.dollars ? price(t.dollars) + ' known' : 'Not priced') : price(t.dollars);
-
-  // Each column represents an hour, not an event at its midpoint. The bead on the ruler
-  // below it is the actual reading time. Scrub with the pointer or the arrow keys.
-  function dayChart(t) {
-    const chart = h('div', 'day-chart'), bars = h('div', 'bars');
-    const past = t.hours.slice(0, t.upTo), gaps = past.filter(v => v === null).length;
-    bars.setAttribute('role', 'img');
-    bars.setAttribute('aria-label', 'Requests by hour' + (!gaps ? '' : gaps === past.length ? ', none read yet' : `, ${Deck.count(gaps, 'hour')} not read`));
-    chart.style.setProperty('--ac-hours', t.hours.length);
-    chart.style.setProperty('--elapsed', (t.readAt - t.from) / (t.hours.length * HOUR));
-    const hours = h('div', 'hour-labels mono'), hour = i => clockOf(new Date(t.from + i * HOUR));
-    const caption = h('div', 'hour-peak small'), label = h('span', 'quiet'), selected = h('span', 'mono');
-    caption.append(label, selected);
-    const peak = past.indexOf(1);
-    const dial = h('input', 'hour-dial');
-    dial.type = 'range'; dial.min = 0; dial.max = t.upTo - 1;
-    dial.setAttribute('aria-label', 'Read requests by hour');
-    const value = i => t.hours[i] === null ? 'Not read' : Deck.count(t.hours[i] * t.peak, 'request');
-    const period = i => hour(i) + ' – ' + (i === t.upTo - 1 ? 'now' : hour(i + 1));
-    function show(i) {
-      bars.querySelector('.is-reading')?.classList.remove('is-reading');
-      bars.children[i].classList.add('is-reading');
-      dial.value = i;
-      label.textContent = period(i); selected.textContent = value(i);
-      dial.setAttribute('aria-valuetext', label.textContent + ', ' + selected.textContent);
-    }
-    function rest() {
-      show(peak < 0 ? t.upTo - 1 : peak);
-      bars.querySelector('.is-reading').classList.remove('is-reading');
-      label.textContent = gaps ? 'By hour' : peak < 0 ? 'No requests' : 'Peak hour';
-      selected.textContent = peak < 0 || gaps ? '' : period(peak) + (t.requests === t.peak ? '' : ' · ' + value(peak));
-    }
-    t.hours.forEach((v, i) => {
-      const slot = h('span', 'hour-slot'), b = h('i', v === null ? 'is-unread' : '');
-      if (i === t.upTo - 1) slot.classList.add('this-hour');
-      if (v !== null) b.style.setProperty('--v', v);
-      if (i >= t.upTo) b.classList.add('future');
-      else {
-        slot.addEventListener('pointerenter', () => show(i));
-        slot.addEventListener('click', () => { show(i); dial.focus({ preventScroll: true }); });
-      }
-      slot.append(b);
-      bars.append(slot);
-      if (i % 3 === 0 && t.hours.length - i >= 3) {
-        const tick = h('span', i >= t.upTo ? 'future' : '', hour(i));
-        tick.style.setProperty('--t', i / t.hours.length);
-        hours.append(tick);
-      }
-    });
-    dial.addEventListener('input', () => show(dial.valueAsNumber));
-    dial.addEventListener('focus', () => show(dial.valueAsNumber));
-    dial.addEventListener('blur', rest);
-    bars.addEventListener('pointerleave', () => { if (document.activeElement !== dial) rest(); });
-    chart.classList.toggle('is-empty', peak < 0);
-    chart.append(caption);
-    if (peak >= 0) {
-      const scale = h('div', 'hour-scale mono quiet');
-      scale.append(h('span', '', fmt(t.peak)), h('span', '', '0'));
-      chart.append(scale);
-    }
-    chart.append(bars, dial, h('div', 'day-ruler'), hours);
-    rest();
-    return chart;
-  }
   function renderToday() {
-    const s = $('#today'), t = timeline.today, scope = timeline.econProvs;
-    const sc = scope.size === 1 ? providerByKey([...scope][0]).name : null;
-    const head = h('div', 'day-heading'), range = h('span', 'mono small quiet', 'Midnight – ' + Deck.clock(t.readAt));
-    head.append(h('h2', 'eyebrow', sc ? 'Requests today on ' + sc : 'Requests today'), range);
-    const missing = econRead === null ? 'Today’s usage is still loading' : !t.reported ? 'Today’s usage could not be read' : t.missing;
-    const total = h('div', 'day-total');
-    const figure = h('div', 'day-figure');
-    figure.append(h('span', 'big', missing ? '—' : fmt(t.requests)));
-    if (!missing) figure.append(h('span', '', t.requests === 1 ? 'request' : 'requests'));
-    total.append(figure);
-    if (missing) total.append(reading(missing));
-    else {
-      total.append(h('span', 'day-spend mono quiet', spend(t) + (t.unpriced ? '' : ' spent')));
-      if (t.value) total.append(h('span', 'small quiet', 'Plan use at API prices: ' + price(t.value)));
-      if (!sc) total.append(h('span', 'small quiet', fmt(t.providers.size) + ' of ' + Deck.count(scope.size, 'provider') + ' reporting'));
-    }
-    s.replaceChildren(head, total, dayChart(t));
-  }
-  function renderAvailability() {
-    const counts = $('#accountCounts'), n = timeline.accounts.length;
-    counts.replaceChildren();
-    $('#availability').hidden = !n;
-    if (!n) return;
+    const s = $('#today'), t = timeline.today, n = timeline.accounts.length;
+    const sc = scopeLabel();
+    s.textContent = '';
+    s.append(h('h2', 'eyebrow', sc ? 'Requests today on ' + sc : 'Requests today'));
+    const shown = econ.length && !t.missing;
+    left.req = h('div', 'big', shown ? fmt(t.requests) : '—');
+    left.spend = h('div', 'mono small quiet', econRead === null ? 'Today’s usage is still loading' : !econ.length ? 'Today’s usage could not be read' : t.missing || money(t.dollars) + ' spent' + (t.value ? ' · ' + money(t.value) + ' at API prices' : ''));
+    const bars = h('div', 'bars'); bars.setAttribute('role', 'img');
+    const past = t.hours.slice(0, t.upTo), gaps = past.filter(v => v === null).length;
+    bars.setAttribute('aria-label', 'Requests by hour' + (!gaps ? '' : gaps === past.length ? ', none read yet' : `, ${Deck.count(gaps, 'hour')} not read`));
+    for (const v of t.hours) { const b = h('i', v === null ? 'is-unread' : ''); if (v !== null) b.style.setProperty('--v', v); bars.append(b); }
     const atLim = timeline.accounts.filter(a => a.state === 'limit').length, out = timeline.accounts.filter(a => a.state === 'out').length;
-    for (const [label, count, state] of [['Usable now', n - atLim - out, 'serving'], ['Logins at a limit', atLim, 'limit'], ['Signed out', out, 'out']]) {
-      const row = h('div', 'account-count');
-      const number = h('span', 'mono', fmt(count));
-      number.append(h('span', 'out-of', ' of ' + fmt(n)));
-      const glyph = state === 'serving' ? '#availabilityDial' : state === 'limit' ? '#limitLock' : '#accountGlyph';
-      row.style.setProperty('--u', count / n);
-      row.style.setProperty('--c', count ? STATE[state].c : 'var(--ink-faint)');
-      const meter = Deck.meter(count / n, STATE[state].c);
-      meter.classList.toggle('is-zero', !count);
-      row.append($(glyph).content.cloneNode(true), h('span', 'quiet', label), meter, number);
-      counts.append(row);
-    }
+    const k1 = h('div', 'kv'); k1.append(h('span', 'quiet', 'Logins at a limit'), h('span', 'mono', atLim + ' of ' + n));
+    const k2 = h('div', 'kv'); k2.append(h('span', 'quiet', 'Signed out'), h('span', 'mono', out + ' of ' + n));
+    s.append(left.req, left.spend, bars, h('div'), k1, k2);
   }
   function renderBack() {
-    const ul = $('#backList'), heading = $('#comingBack');
-    const pending = timeline.accounts.filter(a => a.state === 'limit' || a.state === 'out');
-    ul.replaceChildren();
-    ul.hidden = heading.hidden = !pending.length;
-    heading.textContent = pending.some(undated) ? 'Needs attention' : 'Coming back';
-    // Only a known return has a position in time. No login that is already usable belongs in this queue.
-    const rank = a => undated(a) ? Infinity : +a.until;
-    pending.sort((x, y) => rank(x) - rank(y)).forEach(a => {
+    const ul = $('#backList'); ul.textContent = '';
+    const rank = a => a.state === 'serving' ? -2 : a.state === 'next' ? -1 : a.state === 'ready' ? 0 : a.state === 'limit' ? (a.until ? hoursUntil(a.until) : 1e8) : 1e9;
+    [...timeline.accounts].sort((x, y) => rank(x) - rank(y)).forEach(a => {
       const li = h('li'); li.dataset.id = a.id; li.tabIndex = 0;
       const nmWrap = h('span', 'back-nm');
       if (timeline.multiProvider) {
@@ -820,17 +676,7 @@
     });
   }
 
-  /* ---------- provider ledger at the desk, right rail on smaller screens ---------- */
-  function unavailableReading(icon, label) {
-    const line = h('div', 'reading unavailable-reading small quiet');
-    line.append($(icon).content.cloneNode(true), h('span', '', label));
-    return line;
-  }
-  function desktopLink(name = 'Desktop harnesses') {
-    const link = h('a', 'quiet small', name);
-    link.href = 'settings.html#harnesses';
-    return link;
-  }
+  /* ---------- right rail: other providers ---------- */
   function renderProviders() {
     const rail = $('.rail-r'); rail.textContent = '';
     railById = {}; for (const k of Object.keys(railRefs)) delete railRefs[k];
@@ -839,122 +685,60 @@
     const agyFam = DH.family('antigravity');
     const agyOwn = !!agyFam && others.some(p => { const dh = DH.of(p.key, p.family); return dh && dh.family === agyFam; });
     const agy = agyOwn ? null : antigravity();
-    if (!others.length && !agy) { rail.append(reading('No other provider.')); return; }
-    rail.classList.toggle('with-harness', !!DH.data);
-    // The comparison bars share one visible maximum. An absent or incomplete read never contributes a zero.
-    const totals = new Map(others.map(p => [p, todayOf(k => k === p.key)]));
-    const busiest = Math.max(0, ...[...totals.values()].filter(t => t.reported && !t.missing).map(t => t.requests));
-    const head = h('div', 'provider-head'), requests = h('h2', 'request-heading'), desktop = h('h2', '', 'Desktop sessions');
-    requests.append(h('span', '', 'Requests today'));
-    if (busiest) requests.append(h('span', 'traffic-scale mono', 'Scale: 0–' + fmt(busiest)));
-    const harnesses = new Map(others.map(p => [p, DH.of(p.key, p.family)]));
-    const first = harnesses.get(others[0]);
-    const shared = !agy && others.length > 1 && first && [...harnesses.values()].every(dh =>
-      dh.harness === first.harness && dh.enabled === first.enabled && !dh.family?.toggleable && !(dh.family?.choices.length > 1));
-    if (shared) desktop.className = 'shared-heading';
-    rail.classList.toggle('shared-harness', !!shared);
-    const title = h('div', 'ledger-title');
-    title.append(h('h2', '', 'Provider comparison'));
-    head.append(h('h2', '', 'Provider'), h('h2', '', 'Models served'), h('h2', '', 'Accounts & keys'), requests, h('h2', 'spend-heading', 'Spend today'), desktop);
-    rail.append(title, head);
+    if (!others.length && !agy) { const s = h('section', 'sec'); s.append(h('p', 'faint small', 'No other provider.')); rail.append(s); return; }
     for (const p of others) {
       const s = h('section', 'sec prov'); s.style.setProperty('--pc', p.color);
+      // what the gateway serves of it
       const served = p.unbuilt ? 'Could not start' : p.desktopOnly ? 'Desktop only' : p.served ? Deck.count(p.served, 'model') + ' served' : 'Not served';
-      const identity = h('div', 'provider-name'), hd = h('div', 'hd'), cmd = h('span', 'cmd');
-      const link = h('a', 'provider-link press');
-      link.href = 'providers.html?provider=' + enc(p.key);
-      link.setAttribute('aria-label', 'Open ' + SPLICE.label(p) + ' in Providers');
-      const emblem = h('span', 'lamp emblem');
-      emblem.dataset.initial = p.name.slice(0, 1).toLocaleUpperCase();
-      emblem.setAttribute('aria-hidden', 'true');
-      link.append(emblem, h('b', '', SPLICE.label(p)));
-      link.insertAdjacentHTML('beforeend', Deck.ICON.open);
-      const glyph = p.desktopOnly && !p.unbuilt ? '#desktopGlyph' : '#modelGlyph';
-      cmd.append($(glyph).content.cloneNode(true));
-      cmd.classList.toggle('not-served', !!p.unbuilt || !p.served);
-      if (p.unbuilt) cmd.append(lamp('stalled'));
-      else if (!p.desktopOnly && p.models.length === 1 && p.served === 1) {
-        cmd.append(h('span', 'sole-model', p.models[0][0]));
-      } else if (!p.desktopOnly && p.served) cmd.append(sockets(p.served, p.total, 'var(--ink-quiet)'));
-      cmd.append(h('span', 'served-total', served));
-      hd.append(link, cmd);
-      identity.append(hd);
-      const t = totals.get(p), traffic = h('div', 'provider-traffic');
-      if (!t.reported || t.missing) {
-        traffic.append(reading(t.missing || 'Usage not reported'));
-        traffic.classList.add('no-report');
-      } else {
-        const line = h('div', 'traffic-total mono');
-        line.append(h('b', '', fmt(t.requests)), h('span', 'traffic-unit', t.requests === 1 ? ' request today' : ' requests today'));
-        const bar = Deck.meter(busiest ? t.requests / busiest : 0, 'var(--ink-quiet)');
-        bar.classList.toggle('is-zero', !t.requests);
-        bar.title = Deck.count(t.requests, 'request') + ' today' + (busiest ? ' · scale: 0 to ' + fmt(busiest) : '');
-        const paid = h('span', 'traffic-spend mono', spend(t));
-        if (t.value) paid.title = 'Plan use at API prices: ' + price(t.value);
-        traffic.append(line, bar, paid);
+      const hd = h('div', 'hd'); hd.append(h('span', 'lamp'), h('b', '', SPLICE.label(p)), h('span', 'cmd', served));
+      s.append(hd);
+      const mine = rows.filter(r => providerOfRow(r) === p);
+      if (econ.some(x => x.key === p.key)) {
+        const t = todayOf(k => k === p.key);
+        s.append(h('div', 'mono small quiet', t.missing || Deck.count(t.requests, 'request') + ' today' + (t.dollars ? ' · ' + money(t.dollars) : '')));
       }
-      const access = h('div', 'provider-access'), mine = rows.filter(r => providerOfRow(r) === p);
-      s.append(identity, access, traffic);
-      if (p.unbuilt) access.append(reading(p.unbuilt, 'stalled'));
-      else if (!mine.length && p.status === 'needs_signin') access.append(reading('Not signed in' + (p.detail ? ' · ' + p.detail : ''), 'out'));
-      else if (!mine.length && p.status === 'quota_full') access.append(reading(p.detail || 'At a limit', 'limit'));
+      // /api/accounts lists logins only under a legacy head's key; until it lists them by provider, the rail says so
+      if (p.unbuilt) s.append(h('div', 'small faint', 'Splice could not start it · ' + p.unbuilt));
+      else if (!mine.length && !p.heads.length) { const d = h('div', 'small faint'); d.append(SPLICE.sentence(p.status === 'needs_signin' ? 'Not signed in' + (p.detail ? ' · ' + p.detail : '') : 'Logins not reported')); s.append(d); }
       for (const r of mine) {
         const key = rowHead(r) + '/' + rawIdOf(r);
         const lane = pools.get(rowHead(r)).byId['lane:' + key];
         const a = { ...lane, id: 'rail:' + key }, row = h('div', 'acct');
         railById[a.id] = a;
         row.dataset.id = a.id; row.tabIndex = 0; row.setAttribute('role', 'button'); row.setAttribute('aria-label', 'Inspect ' + a.name);
-        const st = h('span', 'st', a.state === 'serving' ? 'serving' : stateWord(a));
-        st.prepend(lamp(a.state));
-        const who = h('span', '', a.name + (r.plan ? ' · ' + r.plan : '')); who.title = who.textContent;
-        row.append(who, $('#accountGlyph').content.cloneNode(true), st);
-        row.insertAdjacentHTML('beforeend', Deck.ICON.chev);
+        const word = a.state === 'limit' && a.until ? 'back ' + whenOf(a.until) : a.state === 'out' ? 'needs sign-in' : a.state === 'serving' ? 'serving' : 'ready';
+        const st = h('span', 'st', word); st.style.setProperty('--c', STATE[a.state === 'ready' || a.state === 'next' ? 'ready' : a.state].c);
+        const who = h('span', '', a.name + (r.plan ? ' · ' + r.plan : '')); who.title = who.textContent; row.append(who, st);
         railRefs[a.id] = { row, nm: who, plan: r.plan ? ' · ' + r.plan : '' };
         if (openId === a.id) row.classList.add('is-open');
-        const login = h('div', 'provider-login');
-        login.append(row);
-        if (!a.limits.length) {
-          login.classList.toggle('in-summary', timeline.accounts.length === 1 && timeline.accounts[0].key === key);
-          login.append(unavailableReading('#limitsGlyph', 'Limits not reported'));
-        }
+        s.append(row);
+        if (!a.limits.length) s.append(h('div', 'small faint', 'No limits reported'));
         for (const l of a.limits) {
           const box = h('div', 'lim' + (l.used >= 1 ? ' full' : ''));
           const top = h('div', 'top'); top.append(h('span', 'small quiet', l.window + (l.reset ? ' · ' + whenOf(l.reset) : '')), h('span', 'mono', pct(l.used)));
-          box.append(top, Deck.meter(l.used, 'var(--ink-quiet)')); login.append(box);
+          const m = h('span', 'meter'), i = h('i'); i.style.setProperty('--u', Math.min(1, l.used)); m.append(i);
+          box.append(top, m); s.append(box);
         }
-        access.append(login);
       }
       const own = [p.key, ...p.heads];
       for (const k of keys.filter(x => (x.heads || []).some(k2 => own.includes(k2)) || own.includes(x.head))) {
         const row = h('div', 'acct'), st = h('span', 'st', k.source === 'missing' ? 'no key' : 'key set');
-        st.prepend(lamp(k.source === 'missing' ? 'out' : 'ready'));
+        st.style.setProperty('--c', STATE[k.source === 'missing' ? 'out' : 'ready'].c);
         row.append(h('span', '', 'API key · ' + k.name), st);
-        access.append(row);
+        s.append(row);
       }
-      if (!access.childElementCount) access.append(unavailableReading('#accountGlyph', 'Logins not reported'));
-      const dh = harnesses.get(p);
+      const dh = DH.of(p.key, p.family);
       if (dh) s.append(harnessRow(dh, dh.family));
       // a provider that signs in with a login takes another one here; a key is added on Providers
       if (canLogin(p)) {
         const add = h('button', 'btn quiet press rail-add', p.accountLogin === 'add' ? 'Add login' : 'Sign in'); add.type = 'button'; add.dataset.add = p.key;
         add.setAttribute('aria-label', p.accountLogin === 'add' ? 'Add a ' + p.name + ' login' : 'Sign in to ' + p.name);
         railRefs['add:' + p.key] = { row: add };
-        access.append(add);
+        s.append(add);
       }
       rail.append(s);
     }
     if (agy) rail.append(agy);
-    if (shared) {
-      // One unchangeable harness for the entire comparison. Keep the narrow rail's
-      // row-level links, but on the desk name the common setting just once.
-      const common = h('div', 'common-harness'), link = desktopLink('Settings');
-      const choice = h('span', 'desktop-choice');
-      choice.append(h('span', 'quiet', 'Shared desktop harness'), h('span', '', first.enabled ? first.name : 'Off'));
-      link.setAttribute('aria-label', 'Desktop harness settings');
-      link.insertAdjacentHTML('beforeend', Deck.ICON.open);
-      common.append($('#desktopGlyph').content.cloneNode(true), choice, link);
-      title.append(common);
-    }
   }
 
   /* ---------- a provider's Desktop harness (deck-desktop-harnesses.js) ---------- */
@@ -962,7 +746,7 @@
   function harnessRow(dh, fam) {
     const box = h('div', 'harness');
     const row = h('div', 'acct'), st = h('span', 'st', dh.enabled ? dh.name : 'Off');
-    st.prepend(lamp(dh.enabled ? 'ready' : 'idle'));
+    st.style.setProperty('--c', dh.enabled ? 'var(--ink-quiet)' : STATE.out.c);
     row.append(h('span', 'quiet small', 'Desktop sessions'), st);
     box.append(row);
     const acts = h('div', 'harness-acts');
@@ -971,7 +755,8 @@
       const other = fam.choices.find(id => id !== fam.harness);
       acts.append(harnessBtn(fam.family, { harness: other }, 'Use ' + DH.name(other), fam.title));
     }
-    acts.append(desktopLink());
+    const go = h('a', 'quiet small', 'Desktop harnesses'); go.href = 'settings.html#harnesses';
+    acts.append(go);
     box.append(acts);
     const said = fam && DH.error(fam.family);
     if (said) box.append(h('div', 'small harness-why', said));
@@ -989,7 +774,7 @@
     const fam = DH.family('antigravity');
     const held = (DH.data && DH.data.restart_required) || DH.error(fam ? fam.family : 'antigravity');
     if (!fam || !(fam.configured === true || !fam.enabled || held)) return null;
-    const s = h('section', 'sec prov harness-only'); s.style.setProperty('--pc', 'var(--ink-faint)');
+    const s = h('section', 'sec prov'); s.style.setProperty('--pc', 'var(--ink-faint)');
     const hd = h('div', 'hd'); hd.append(h('span', 'lamp'), h('b', '', fam.title), h('span', 'cmd', 'Desktop only'));
     s.append(hd, harnessRow({ harness: fam.harness, name: DH.name(fam.harness), enabled: fam.enabled }, fam));
     return s;
@@ -1133,12 +918,12 @@
       for (const l of a.limits) {
         const f = h('div', 'fig2' + (l.used >= 1 ? ' full' : ''));
         f.append(h('div', 'eyebrow', l.window), h('div', 'v', pct(l.used)));
-        const m = Deck.meter(l.used, 'var(--ink-quiet)'); m.classList.add('full-w');
+        const m = h('span', 'meter'), i = h('i'); i.style.setProperty('--u', Math.min(1, l.used)); m.style.setProperty('--pc', a.of.color); m.append(i); m.classList.add('full-w');
         f.append(m, h('div', 'mono small faint', l.reset ? 'resets ' + whenOf(l.reset) : 'reset not reported'));
         two.append(f);
       }
       lens.append(two);
-    } else lens.append(unavailableReading('#limitsGlyph', 'Limits not reported'));
+    }
     if (hasResets(a)) lens.append(resetsPart(a));
     const ses = h('div'); ses.append(h('div', 'eyebrow', 'Sessions on it · ' + a.sessions));
     const ul = h('ul');
@@ -1334,7 +1119,7 @@
     const hd = a.head;
     const headOrder = order.filter(x => byId[x]?.head === hd && byId[x].pool > 1).map(x => labelOn(byId[x].row, hd));
     const res = await said(id, () => API.put('/api/auth/' + enc(hd) + '/order', { order: headOrder }));
-    if (!res.ok) { order = before; renderLanes(); placeFlips(); }
+    if (!res.ok) { order = before; renderLanes(); placeFlips(); drawMarks(); }
     read();
   }
   function moveTop(id) {
@@ -1482,7 +1267,6 @@
     const id = lane.dataset.id, act = e.target.closest('[data-act]');
     if (act) {
       const k = act.dataset.act;
-      if (k === 'inspect') return openId === id ? closeLens() : openLens(id);
       if (k === 'menu') return laneMenu(act, id);
       if (k === 'use') return setServing(id);
       if (k === 'signin') { openLens(id); return signIn(byId[id]); }
@@ -1581,54 +1365,35 @@
   $('#compWrap .comp').setAttribute('aria-label', 'Ask the manager');
 
   /* ---------- build, and the reads on their own clock ---------- */
-  // With one usable account the lane is the serving account. Keep its details and
-  // availability together; the adjacent clock is a day of provider traffic, not
-  // a made-up history of this login. A wait restores the shared return calendar.
-  function placeSummary() {
-    const snapshot = desk.matches && timeline.accounts.length === 1 && timeline.accounts[0].state === 'serving';
-    if (snapshot === document.body.classList.contains('account-snapshot')) return;
-    document.body.classList.toggle('account-snapshot', snapshot);
-    if (snapshot) {
-      $('#timeline').prepend($('#availability'));
-      $('.plot').append($('#serving'));
-    } else {
-      $('.rail-l').prepend($('#serving'));
-      $('.rail-l').append($('#availability'));
-    }
-  }
   function paintHead() {
     const n = timeline.accounts.length, ah = timeline.activeProvs || [], filter = timeline.filter;
     const kickLamp = $('.kick-lamp'), heading = $('#heading'), sub = $('#sub');
-    if (readOk === false) {
-      sub.textContent = timeline.mp ? 'Showing the last account reading.' : 'The account list could not be read.';
-    } else if (readOk === true && rows.length === 0) {
+    if (readOk === true && rows.length === 0) {
       $('#kick').textContent = 'Accounts';
-      kickLamp.style.setProperty('--c', 'var(--ink-quiet)');
+      kickLamp.style.setProperty('--c', 'var(--verdigris)');
       heading.textContent = 'Set up your first account';
       sub.textContent = 'Connect a provider login or API key to get started with Splice.';
     } else if (ah.length === 1 || (filter && filter.size === 1)) {
       const p = ah.length === 1 ? ah[0] : providerByKey([...filter][0]);
       $('#kick').textContent = p.name + ' · ' + Deck.count(n, 'account');
       kickLamp.style.setProperty('--c', p.color);
-      heading.textContent = timeline.present && desk.matches ? 'Account availability' : 'When each account is usable again';
+      heading.textContent = 'When each account is usable again';
       sub.textContent = timeline.accounts.some(a => a.pool > 1)
-        ? 'Drag to reorder, or use Alt + Up or Down.'
-        : desk.matches ? '' : 'Click an account to inspect its limits and sessions.';
+        ? 'Drag a lane to change the order Splice moves through them.'
+        : 'Click an account to inspect its limits and sessions.';
     } else {
       const label = filter && filter.size === 2
         ? [...filter].map(k => providerByKey(k).name).join(' + ')
         : ah.length ? (filter ? ah.length + ' providers' : 'All providers') : 'Accounts';
       $('#kick').textContent = label + ' · ' + Deck.count(n, 'account');
-      kickLamp.style.setProperty('--c', 'var(--ink-quiet)');
-      heading.textContent = timeline.present && desk.matches ? 'Account availability' : 'When each account is usable again';
+      kickLamp.style.setProperty('--c', 'var(--verdigris)');
+      heading.textContent = 'When each account is usable again';
       sub.textContent = timeline.accounts.some(a => a.pool > 1)
-        ? 'Drag a lane to reorder accounts within a provider.'
-        : desk.matches ? '' : 'Click an account to inspect its limits and sessions.';
+        ? 'Drag a lane within its provider to change the order Splice moves through them.'
+        : 'Click an account to inspect its limits and sessions.';
     }
     const status = $('.head .status');
     status.classList.toggle('is-off', readOk === false);
-    status.firstElementChild.classList.remove('ring');
-    status.firstElementChild.classList.toggle('live', readOk);
     status.children[1].textContent = readOk === false ? 'Not answering' : 'Live';
   }
   function rebuild() {
@@ -1636,19 +1401,16 @@
     axis();
     renderMixer();
     renderStarter();
-    $('#timeline').classList.toggle('is-present', timeline.present);
-    placeSummary();
-    renderLanes(); renderServing(); renderToday(); renderAvailability(); renderBack(); renderProviders(); paintHead(); paintNeed(); paintDim();
+    renderLanes(); renderServing(); renderToday(); renderBack(); renderProviders(); paintHead(); paintNeed(); paintDim();
     composer.refresh && composer.refresh();
-    drawScale(); placeFlips();
+    drawScale(); placeFlips(); drawMarks();
     const typing = lens.contains(document.activeElement) && document.activeElement.tagName === 'INPUT';
     if (adding(keep)) { if (!typing) fillAdd(adding(keep).p); }
     else if (keep && acct(keep) && marked(keep)) { mark(keep); if (!typing) fillLens(acct(keep)); }
     else if (keep) closeLens();
     if (openId) placeLens();
   }
-  desk.addEventListener('change', () => { placeSummary(); paintHead(); drawScale(); placeFlips(); if (openId) placeLens(); });
-  addEventListener('resize', () => { drawScale(); placeFlips(); if (openId) placeLens(); });
+  addEventListener('resize', () => { placeFlips(); drawMarks(); });
   const setClock = () => { const t = Deck.clock(), el = $('#clock'); if (el.textContent !== t) el.textContent = t; };
   setClock(); setInterval(setClock, 15000);
   let busy = false;

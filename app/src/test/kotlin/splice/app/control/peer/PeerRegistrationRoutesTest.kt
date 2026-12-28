@@ -61,6 +61,7 @@ import splice.storage.config.StatePaths
 import splice.upstream.memory.JvmHeap
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.UUID
 
 private const val THREAD = "019a2f6c-4b1e-7c3d-9e8f-0a1b2c3d4e5f"
 
@@ -203,6 +204,87 @@ class PeerRegistrationRoutesTest {
         assertEquals(HttpStatusCode.OK, detached.status, detached.bodyAsText())
         assertNull(store.get("research"))
         assertTrue(store.codexThreads.isEmpty())
+    }
+
+    @Test
+    fun `a Desktop project chat peer survives its CLI process exiting and retires only when archived or removed`(
+        @TempDir dir: Path,
+    ) = testApplication {
+        val store = PeerStore(dir.resolve("settings"))
+        val key = MgmtKey(StatePaths(baseOverride = dir.resolve("control")))
+        val mount = PeersMount(parts(dir, store), guard(key, store))
+        application { routing { mount.register(this) } }
+
+        val acctDir = Files.createDirectories(dir.resolve("local-agent-mode-sessions/01234567/89abcdef"))
+        val spaceId = "space-live"
+        val spacesFile = acctDir.resolve("spaces.json")
+        Files.writeString(spacesFile, """{"spaces":[{"id":"$spaceId","name":"Work"}]}""")
+
+        fun createChat(shortPrefix: String): Triple<String, Path, Path> {
+            val localId = "local_$shortPrefix-0000-0000-0000-000000000000"
+            val chatFile = acctDir.resolve("$localId.json")
+            val hostCwd = Files.createDirectories(acctDir.resolve("$shortPrefix/host-cwd"))
+            Files.writeString(
+                chatFile,
+                """{"sessionId":"$localId","spaceId":"$spaceId","hostLoopMode":true,"isArchived":false}""",
+            )
+            val suffix = UUID.nameUUIDFromBytes("$chatFile:\"$spaceId\"".toByteArray())
+                .toString().replace("-", "").take(28)
+            return Triple("dp-$suffix", chatFile, hostCwd)
+        }
+
+        val (archivedPeer, archivedFile, archivedCwd) = createChat("11111111")
+        val (deletedPeer, deletedFile, deletedCwd) = createChat("22222222")
+        val (spacePeer, _, spaceCwd) = createChat("33333333")
+
+        // Spawn a real short-lived child process to register as the legacy native owner, then let it exit.
+        val child = ProcessBuilder("sh", "-c", "read _").start()
+        try {
+            val childOwner = checkNotNull(PeerOwnerProcesses().capture(child.pid()))
+            val ownerJson = buildJsonObject {
+                put("pid", childOwner.pid)
+                put("procStart", childOwner.procStart)
+                put("pidDomain", childOwner.pidDomain)
+            }
+            for ((peer, cwd) in listOf(archivedPeer to archivedCwd, deletedPeer to deletedCwd, spacePeer to spaceCwd)) {
+                val reg = buildJsonObject {
+                    put("name", peer)
+                    put("cwd", cwd.toString())
+                    put("owner", ownerJson)
+                }.toString()
+                val (status, text) = post(client, key.get(), "/api/peers", reg)
+                assertEquals(HttpStatusCode.Created, status, text)
+            }
+            child.outputStream.close()
+            child.waitFor()
+        } finally {
+            child.destroyForcibly()
+        }
+
+        // Prune must keep all three while their chats and space are unarchived, even though the owner PID is dead.
+        val (keepStatus, keepBody) = post(client, key.get(), "/api/peers/prune", "{}")
+        assertEquals(HttpStatusCode.OK, keepStatus, keepBody)
+        assertNotNull(store.get(archivedPeer), "unarchived dp- peer must survive dead owner")
+        assertNotNull(store.get(deletedPeer), "unarchived dp- peer must survive dead owner")
+        assertNotNull(store.get(spacePeer), "unarchived dp- peer must survive dead owner")
+
+        // Archiving one chat and deleting another revokes only those two.
+        Files.writeString(
+            archivedFile,
+            """{"sessionId":"local_11111111-0000-0000-0000-000000000000","spaceId":"$spaceId","isArchived":true}""",
+        )
+        Files.delete(deletedFile)
+        val (pruneStatus, pruneBody) = post(client, key.get(), "/api/peers/prune", "{}")
+        assertEquals(HttpStatusCode.OK, pruneStatus, pruneBody)
+        assertNull(store.get(archivedPeer), "archived dp- peer must be revoked")
+        assertNull(store.get(deletedPeer), "deleted dp- peer must be revoked")
+        assertNotNull(store.get(spacePeer), "unarchived sibling dp- peer must stay")
+
+        // Archiving the parent space revokes the remaining chat.
+        Files.writeString(spacesFile, """{"spaces":[{"id":"$spaceId","name":"Work","archivedAt":1700000000000}]}""")
+        val (spacePruneStatus, spacePruneBody) = post(client, key.get(), "/api/peers/prune", "{}")
+        assertEquals(HttpStatusCode.OK, spacePruneStatus, spacePruneBody)
+        assertNull(store.get(spacePeer), "dp- peer in archived space must be revoked")
     }
 
     private fun parts(dir: Path, store: PeerStore): PeerParts {

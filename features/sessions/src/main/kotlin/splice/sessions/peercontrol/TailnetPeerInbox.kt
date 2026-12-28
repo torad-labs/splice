@@ -198,7 +198,7 @@ public class TailnetPeerInbox(
         }
         val message = outgoing(sender, to, target, text, request.id)
         val outcome = drivers.deliver(message.copy(local = resolution.local))
-        parts.deliverToDesktop(outcome, target.name, message.sender.name, text)
+        parts.deliverToDesktop(outcome, target, message.sender, text)
         val word = when (outcome) {
             is SendOutcome.Submitted -> outcome.submission.wire
             is SendOutcome.Refused -> "refused"

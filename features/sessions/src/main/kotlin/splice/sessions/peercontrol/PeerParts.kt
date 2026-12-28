@@ -14,8 +14,10 @@ import splice.core.harness.HarnessCatalog
 import splice.core.util.LogSink
 import splice.http.JsonReply
 import splice.sessions.note.PeerTarget
+import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.PeerConfig
 import splice.sessions.peer.store.PeerOutbox
+import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.PeerSnapshot
 import splice.sessions.peer.store.PeerStore
 import splice.sessions.peer.store.PeerSubmission
@@ -40,9 +42,20 @@ internal const val UNAVAILABLE_STATUS: String = "unavailable"
 // The same for a send from here and one from another machine.
 private const val SEND_TEXT_MAX_BYTES: Int = 32_768
 
+/** Reports final delivery of a Desktop project chat message back to the sender's receipt socket. */
+public fun interface DesktopPeerReceipt {
+    public suspend fun send(status: DeliveryStatus, detail: String?)
+}
+
 /** Delivers a peer message directly to a Desktop project chat (`dp-...`) once its inbox accepted it. */
 public fun interface DesktopProjectDelivery {
-    public fun deliver(peer: String, msgId: String, senderName: String, text: String)
+    public fun deliver(
+        peer: String,
+        msgId: String,
+        senderName: String,
+        text: String,
+        receipt: DesktopPeerReceipt?,
+    )
 }
 
 /** Shared view of the peer store and the optional local services. */
@@ -72,10 +85,23 @@ public data class PeerParts(
     internal val helpers: PeerHelpers? get() = services.services().helpers
     internal val mail: PeerMail? get() = services.services().mail
 
-    internal fun deliverToDesktop(outcome: SendOutcome, targetName: String?, senderName: String, text: String) {
+    internal fun deliverToDesktop(
+        outcome: SendOutcome,
+        target: SessionRecord,
+        sender: PeerSender,
+        text: String,
+    ) {
         val submitted = outcome as? SendOutcome.Submitted ?: return
-        val peer = targetName?.takeIf { it.startsWith("dp-") } ?: return
-        desktopDelivery?.deliver(peer, submitted.msgId, senderName, text)
+        val peer = target.name?.takeIf { it.startsWith("dp-") } ?: return
+        val targetSocket = target.process.messagingSocketPath
+        val receipt = outbox?.let { box ->
+            targetSocket?.let { socket ->
+                DesktopPeerReceipt { status, detail ->
+                    box.receipt(sender.address, submitted.msgId, status, detail, PeerSender(socket, peer))
+                }
+            }
+        }
+        desktopDelivery?.deliver(peer, submitted.msgId, sender.name, text, receipt)
     }
 }
 

@@ -12,6 +12,8 @@ import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.sessions.peer.store.DeliveryStatus
+import splice.sessions.peercontrol.DesktopPeerReceipt
 import splice.sessions.peercontrol.DesktopProjectDelivery
 import splice.sessions.peercontrol.PeerMail
 import splice.upstream.LifecycleScope
@@ -109,11 +111,17 @@ public class DesktopPeerDirectDelivery(
     private val lifecycle: LifecycleScope = LifecycleScope(ProcessDispatchers().io()),
     private val scope: CoroutineScope = lifecycle,
 ) : DesktopProjectDelivery, AutoCloseable {
-    override fun deliver(peer: String, msgId: String, senderName: String, text: String) {
+    override fun deliver(
+        peer: String,
+        msgId: String,
+        senderName: String,
+        text: String,
+        receipt: DesktopPeerReceipt?,
+    ) {
         if (!peer.startsWith("dp-")) return
         scope.launch {
             Cancellables.runCatchingCancellable {
-                deliverNow(peer, msgId, senderName, text)
+                deliverNow(peer, msgId, senderName, text, receipt)
             }.onFailure { failure ->
                 HandledFailures.record("desktop.peer_direct.deliver", failure)
                 log(
@@ -124,30 +132,45 @@ public class DesktopPeerDirectDelivery(
         }
     }
 
-    private suspend fun deliverNow(peer: String, msgId: String, senderName: String, text: String) {
+    private suspend fun deliverNow(
+        peer: String,
+        msgId: String,
+        senderName: String,
+        text: String,
+        receipt: DesktopPeerReceipt?,
+    ) {
         val formatted = "Message from the session $senderName:\n\n$text"
         val steerId = steerIdFor(peer, msgId)
         val activeSteer = steer()
         if (activeSteer == null) {
-            triggerWake(peer, msgId)
+            triggerWake(peer, msgId, receipt)
             return
         }
-        val result = activeSteer.submitPeer(peer, steerId, formatted) { receipt ->
-            when (receipt) {
-                SteerDelivery.ENTERED -> scope.launch { markRead(peer, msgId) }
-                SteerDelivery.MISSED -> scope.launch { triggerWake(peer, msgId) }
-                SteerDelivery.UNKNOWN, SteerDelivery.HANDED, SteerDelivery.NOT_ACTIVE -> Unit
+        val result = activeSteer.submitPeer(peer, steerId, formatted) { steerReceipt ->
+            when (steerReceipt) {
+                SteerDelivery.ENTERED -> scope.launch {
+                    markRead(peer, msgId)
+                    receipt?.send(DeliveryStatus.DELIVERED, null)
+                }
+                SteerDelivery.MISSED -> scope.launch { triggerWake(peer, msgId, receipt) }
+                SteerDelivery.UNKNOWN -> scope.launch {
+                    receipt?.send(DeliveryStatus.UNCONFIRMED, "desktop chat stopped before confirming delivery")
+                }
+                SteerDelivery.HANDED, SteerDelivery.NOT_ACTIVE -> Unit
             }
         }
         if (result is SteerSubmission.NotActive) {
-            triggerWake(peer, msgId)
+            triggerWake(peer, msgId, receipt)
         }
     }
 
-    private suspend fun triggerWake(peer: String, msgId: String) {
+    private suspend fun triggerWake(peer: String, msgId: String, receipt: DesktopPeerReceipt?) {
         waitForJournal(peer, msgId)
         if (wake.wake(peer, msgId)) {
             markRead(peer, msgId)
+            receipt?.send(DeliveryStatus.DELIVERED, null)
+        } else {
+            receipt?.send(DeliveryStatus.DROPPED, "desktop wake did not deliver the message")
         }
     }
 

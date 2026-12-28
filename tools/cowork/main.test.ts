@@ -44,6 +44,16 @@ test("Desktop, CLI and Project addresses select only the original conversation",
   mkdirSync(join(file, "..", "87654321"));
   expect(() => resolveChat(root, cli, root)).toThrow("full");
   expect(resolveChat(root, id, root)).toEqual({ id, audit, peer, cards });
+  // Ended project chat resolves by deterministic dp- ID without nativeOwner or CLI session file.
+  const bytes = createHash("md5").update(file + ":" + JSON.stringify("space"), "utf8").digest();
+  bytes[6] = (bytes[6]! & 0x0f) | 0x30;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const deterministicPeer = "dp-" + bytes.toString("hex").slice(0, 28);
+  const emptyReg = mkdtempSync(join(tmpdir(), "cowork-empty-reg-"));
+  roots.push(emptyReg);
+  expect(resolveChat(root, deterministicPeer, emptyReg)).toEqual({ id, audit, peer: deterministicPeer, cards });
+  writeFileSync(file, JSON.stringify({ sessionId: id, cliSessionId: cli, spaceId: "space", isArchived: true }));
+  expect(() => resolveChat(root, deterministicPeer, emptyReg)).toThrow("Restore this archived chat");
 });
 
 test("only a new, complete, non-replayed user message confirms the submission", () => {

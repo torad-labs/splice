@@ -64,7 +64,9 @@ import splice.desktop.steer.DesktopSteerMod
 import splice.desktop.steer.SignedSteerPaths
 import splice.head.GatewayTurn
 import splice.sessions.peer.journal.PeerJournal
+import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.PeerStore
+import splice.sessions.peercontrol.DesktopPeerReceipt
 import splice.sessions.peerhost.PeerMailbox
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
@@ -310,12 +312,17 @@ internal class DesktopSteerHttpTest {
                 routing { rig.routes.register(this) }
 
                 val wakes = CopyOnWriteArrayList<Pair<String, String>>()
+                val receipts = CopyOnWriteArrayList<Pair<String, DeliveryStatus>>()
+                var wakeSucceeds = true
+                val onReceipt: (String) -> DesktopPeerReceipt = { id ->
+                    DesktopPeerReceipt { status, _ -> receipts += id to status }
+                }
                 val delivery = DesktopPeerDirectDelivery(
                     steer = { rig.steer },
                     mail = { fixture.mailbox },
                     wake = CoworkWakeRunner { peer, msgId ->
                         wakes += peer to msgId
-                        true
+                        wakeSucceeds
                     },
                     log = LogSink {},
                 )
@@ -327,7 +334,8 @@ internal class DesktopSteerHttpTest {
                             }
                         }
                         while (!rig.steer.isListening(fixture.cliId)) yield()
-                        delivery.deliver(fixture.dpPeer, "msg-busy", "eli", "Please review PR #42")
+                        val busyReceipt = onReceipt("msg-busy")
+                        delivery.deliver(fixture.dpPeer, "msg-busy", "eli", "Please review PR #42", busyReceipt)
 
                         val pollResp = heldPoll.await()
                         assertEquals(HttpStatusCode.OK, pollResp.status, pollResp.bodyAsText())
@@ -340,6 +348,7 @@ internal class DesktopSteerHttpTest {
                         requireNotNull(pollJson["id"]?.jsonPrimitive?.content)
                     }
                     assertTrue(wakes.isEmpty())
+                    assertTrue(receipts.isEmpty(), "delivered receipt must wait until the mod confirms entered")
 
                     val receipt = client.post("/hooks/steer/receipt") {
                         header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
@@ -347,14 +356,29 @@ internal class DesktopSteerHttpTest {
                         setBody("""{"id":"$deliveredId","status":"entered"}""")
                     }
                     assertEquals(HttpStatusCode.OK, receipt.status)
-                    withTimeout(5_000L) { while (fixture.mailbox.readCursor(fixture.dpPeer) < 1L) yield() }
+                    withTimeout(5_000L) {
+                        while (fixture.mailbox.readCursor(fixture.dpPeer) < 1L || receipts.size < 1) yield()
+                    }
                     assertEquals(1L, fixture.mailbox.counts(fixture.dpPeer).unread)
 
-                    delivery.deliver(fixture.dpPeer, "msg-idle", "eli", "Wake up")
-                    withTimeout(5_000L) { while (fixture.mailbox.readCursor(fixture.dpPeer) < 2L) yield() }
+                    delivery.deliver(fixture.dpPeer, "msg-idle", "eli", "Wake up", onReceipt("msg-idle"))
+                    withTimeout(5_000L) {
+                        while (fixture.mailbox.readCursor(fixture.dpPeer) < 2L || receipts.size < 2) yield()
+                    }
                     assertEquals(listOf(fixture.dpPeer to "msg-idle"), wakes.toList())
-                    assertEquals(0L, fixture.mailbox.counts(fixture.dpPeer).unread)
                     assertEquals(0L, PeerJournal(fixture.peerDir, LogSink {}).unread())
+
+                    wakeSucceeds = false
+                    delivery.deliver(fixture.dpPeer, "msg-failed", "eli", "Will not wake", onReceipt("msg-failed"))
+                    withTimeout(5_000L) { while (receipts.size < 3) yield() }
+                    assertEquals(
+                        listOf(
+                            "msg-busy" to DeliveryStatus.DELIVERED,
+                            "msg-idle" to DeliveryStatus.DELIVERED,
+                            "msg-failed" to DeliveryStatus.DROPPED,
+                        ),
+                        receipts.toList(),
+                    )
                 } finally {
                     delivery.close()
                 }

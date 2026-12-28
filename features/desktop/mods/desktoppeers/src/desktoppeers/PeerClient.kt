@@ -51,7 +51,7 @@ internal class PeerClient : MailRoute {
 
     private fun register(project: Project): Binding {
         val options = mapOf("--cwd" to project.cwd.toString(), "--display-name" to project.label)
-        val body = PeerRegistrationBody().buildOwned(project.name, options, project.owner)
+        val body = PeerRegistrationBody().buildOwned(project.name, options, owner = null)
         val result = request("", management(), body)
         if (Fields.text(result, "name") != project.name) throw MailFailure("Unexpected registration identity")
         return binding(project, result)

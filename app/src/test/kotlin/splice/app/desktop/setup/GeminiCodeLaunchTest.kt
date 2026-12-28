@@ -71,8 +71,8 @@ class GeminiCodeLaunchTest(@param:TempDir private val home: Path) {
     @Test
     fun `a missing companion rejects only the live switch and preserves the running program and prompt`() {
         executable(claude, "printf '%s\\n' \"\$@\" > args; cat > received")
-        val switch = """{"type":"control_request","request_id":"r1",""" +
-            """"request":{"subtype":"set_model","model":"$model"}}""""
+        val request = """{"subtype":"set_model","model":"$model"}"""
+        val switch = """{"type":"control_request","request_id":"r1","request":$request}"""
         val user = """{"type":"user","message":{"role":"user","content":"hello"}}"""
         val flags = listOf("--input-format", "stream-json", "--model=opus", "--", "--model", model, "claude")
         val code = desktop("launch", claude.toString(), *flags.toTypedArray(), input = "$switch\n$user\n")

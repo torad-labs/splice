@@ -130,7 +130,13 @@ tasks.withType<Test>().configureEach {
         moduleDirectories.values.flatMap { dir ->
             listOf(
                 repoRoot.dir("$dir/src/main").asFileTree.matching {
-                    include("**/*.kt", "**/*.kts", "**/resources/**/*.json", "**/resources/**/*.sh", "**/resources/**/*.pl")
+                    include(
+                        "**/*.kt",
+                        "**/*.kts",
+                        "**/resources/**/*.json",
+                        "**/resources/**/*.sh",
+                        "**/resources/**/*.pl",
+                    )
                 },
                 repoRoot.dir("$dir/src/linuxX64Main").asFileTree.matching { include("**/*.kt", "**/*.kts") },
             )

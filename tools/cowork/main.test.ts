@@ -230,7 +230,7 @@ test("wake puts in the message itself under its sender's name, and none from an 
   }
 });
 
-test("the command itself: --now is for the person's own signed message, and an ID already sent is never sent again", () => {
+test("the command itself: --now is for the person's own signed message, and an ID already sent is never sent again", async () => {
   const { root, id } = fixture();
   const config = join(root, "config");
   const profile = join(config, "claude-splice", "Claude-3p");
@@ -243,19 +243,32 @@ test("the command itself: --now is for the person's own signed message, and an I
   writeFileSync(audit, "");
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   writeFileSync(join(state, "torad-code.pub"), publicKey.export({ type: "spki", format: "pem" }));
-  const run = (args: string[], text = "") => {
+  const env = { HOME: root, PATH: process.env.PATH, XDG_CONFIG_HOME: config, SPLICE_STATE_DIR: root };
+  const input = (text: string) => {
     const signature = sign(null, Buffer.from(JSON.stringify(["splice-cowork/v1", id, "42", text])), privateKey).toString("base64");
+    return JSON.stringify({ text, signature });
+  };
+  const run = (args: string[], text = "") => {
     const ended = spawnSync(process.execPath, [join(import.meta.dir, "main.ts"), ...args], {
-      input: JSON.stringify({ text, signature }), encoding: "utf8", env: { ...process.env, XDG_CONFIG_HOME: config },
+      input: input(text), encoding: "utf8", env,
     });
     return { said: ended.stdout.trim().split("\n").filter(Boolean).map(row => JSON.parse(row)), error: ended.stderr, status: ended.status };
   };
   expect(run(["features"]).said[0].features).toContain("bridge-now");
   expect(run(["wake", id, "--id=42", "--now"]).error).toContain("Usage");
   const send = ["bridge", id, "--id=42", "--now"];
-  // Desktop isn't running here, so nothing can go in, and no receipt says that it did.
-  expect(run(send, "Ship it").error).toContain("not active");
-  const receipts = () => readdirSync(state).filter(name => name !== "torad-code.pub");
+  // Desktop isn't running here. Keep the signed answer waiting without opening Desktop or claiming submission.
+  const waiting = Bun.spawn([process.execPath, join(import.meta.dir, "main.ts"), ...send], {
+    stdin: new Blob([input("Ship it")]), stdout: "pipe", env,
+  });
+  try {
+    const { value } = await waiting.stdout.getReader().read();
+    expect(JSON.parse(new TextDecoder().decode(value))).toMatchObject({ status: "waiting", id: "42", session: id });
+  } finally {
+    waiting.kill();
+    await waiting.exited;
+  }
+  const receipts = () => readdirSync(state).filter(name => name !== "torad-code.pub" && name !== "composer.lock");
   expect(receipts()).toEqual([]);
   // Send was pressed under this ID before: the log settles it, and other words can't take the ID.
   const digest = (text: string) => createHash("sha256").update(text).digest("hex");

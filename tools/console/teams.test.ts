@@ -292,7 +292,8 @@ test("a lost save reply reuses its key; a failed slot can change a stale model a
     await expect(glass(page)).not.toContainText("Login port is gone");
 
     bunExpect(keys[0]).toBeTruthy();
-    bunExpect(keys).toEqual([keys[0], keys[0]]);
+    bunExpect(keys).toHaveLength(2);
+    bunExpect(keys[1]).toBe(keys[0]);
     const edits = on.calls.filter(c => c.method === "PUT" && c.path === "/api/teams/t2");
     bunExpect(edits.map(c => (c.body as Saved).slots.find(s => s.id === "builder-1"))).toEqual([
       { id: "builder-1", role: "Builder", lead: false, head: "door", model: "claude-west--exact-six" },

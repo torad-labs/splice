@@ -1,6 +1,8 @@
 :root {
   --tm-max: 100rem;
   --tm-wide: 204.8rem;   /* two teams side by side, each the page's width on a 1920 px window, and the gap between */
+  --tm-menu-max-h: 42vh;
+  --tm-menu-w: min(var(--lens-w), calc(100vw - var(--sp-5)));
   --sys-cols-wide: 6;
   --band-gap: 4.8rem;
   --band-cols: 24rem minmax(0, 1fr);
@@ -177,7 +179,7 @@
 .tm .pickbtn-v { overflow-wrap: anywhere; text-align: left; }
 .sg-members .pickbtn { flex-basis: 100%; justify-content: space-between; margin-top: var(--sp-2); }
 .tm .btn:disabled { background: var(--fill); color: var(--ink-faint); cursor: default; }
-.menu { --menu-max-h: 42vh; width: min(var(--lens-w), calc(100vw - var(--sp-5))); max-height: var(--menu-max-h); grid-auto-rows: max-content; overflow-y: auto; overscroll-behavior: contain; }
+.menu { --menu-max-h: var(--tm-menu-max-h); width: var(--tm-menu-w); max-height: var(--menu-max-h); grid-auto-rows: max-content; overflow-y: auto; overscroll-behavior: contain; }
 .menu button { padding-block: var(--sp-1); overflow-wrap: anywhere; }
 
 @media (max-width: 48rem) {

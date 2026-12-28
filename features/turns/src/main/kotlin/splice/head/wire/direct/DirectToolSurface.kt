@@ -12,10 +12,12 @@ import splice.core.turn.DESKTOP_DOOR
 import splice.core.turn.GATHERS_FOR_HEADER
 import splice.core.turn.ToolShapeOutcome
 import splice.core.turn.ToolSurfacePolicyResolver
+import splice.core.turn.TurnScope
 import splice.core.util.JsonScalars
 import splice.core.wire.AutoModeReviewMarker
 import splice.head.GatewayTurn
 import splice.head.surface.SurfaceBody
+import splice.head.turn.MessagesHash
 
 private val sideInstruction = Regex(
     """(?im)^\s*(?:Write a short summary label describing what these tool calls|""" +
@@ -24,8 +26,8 @@ private val sideInstruction = Regex(
 
 /** A direct provider has no head admission or HTTP round: bind the request and its wire to one decision. */
 public class DirectToolSurface(
-    private val call: ApplicationCall,
-    private val turn: GatewayTurn,
+    internal val call: ApplicationCall,
+    internal val turn: GatewayTurn,
     private val body: JsonObject,
     resolver: ToolSurfacePolicyResolver?,
 ) {
@@ -39,6 +41,11 @@ public class DirectToolSurface(
 
     /** A mode's session and its pooled bridge must agree even without a policy. */
     public val sessionHint: String? = asked
+
+    /** The request as a re-send of it is recognised: its session and its messages. One with no session is never
+     *  taken for a re-send. */
+    internal val scope: TurnScope
+        get() = TurnScope(sessionId = asked, messagesHash = asked?.let { MessagesHash.of(body) })
 
     public val auxiliary: Boolean
         get() = !call.request.headers[GATHERS_FOR_HEADER].isNullOrBlank() ||
@@ -87,6 +94,6 @@ public class DirectToolSurface(
 
     public suspend fun serve(direct: DirectAnthropicTurn, model: String, stream: Boolean, drive: DirectTurnDrive) {
         val guarded = active?.let { GuardedDrive(it, drive) } ?: drive
-        direct.serve(call, model, stream, turn) { wire -> guarded(wire) }
+        direct.serve(this, model, stream) { wire -> guarded(wire) }
     }
 }

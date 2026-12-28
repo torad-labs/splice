@@ -27,11 +27,15 @@ import kotlin.time.TimeSource
  * only warrants a progress notice. Only the terminal diagnostic or ACP reply can schedule a new
  * prompt. Read the private log for this prompt alone and never forward its contents.
  */
-internal class DoorThrottle(private val log: LogSink, private val io: CoroutineDispatcher) {
+internal class DoorThrottle(
+    private val log: LogSink,
+    private val io: CoroutineDispatcher,
+    private val waits: List<Duration>,
+) {
     private var notified = false
     private var file: Path? = null
     private var offset = 0L
-    private var delay = FIRST_WAIT
+    private var paused = 0
     private var retryAt: TimeMark? = null
 
     val waiting: Boolean get() = retryAt != null
@@ -92,17 +96,22 @@ internal class DoorThrottle(private val log: LogSink, private val io: CoroutineD
         return text.substringAfterLast("ACP Request received: $SESSION_PROMPT_METHOD")
     }
 
-    fun pause(): Duration {
-        val wait = delay
+    /** The wait before agy is asked to go on; null once the turn has used every wait it gets. */
+    fun pause(): Duration? {
+        val wait = waits.getOrNull(paused)
+        if (wait == null) {
+            log("[antigravity] door still rate limited after ${waits.size} waits, ending the turn\n")
+            return null
+        }
+        paused += 1
         retryAt = TimeSource.Monotonic.markNow() + wait
-        delay = minOf(wait * BACKOFF, MAX_WAIT)
         log("[antigravity] door rate limited, continuing in the same session in $wait\n")
         return wait
     }
 
     fun recovered() {
         notified = false
-        delay = FIRST_WAIT
+        paused = 0
     }
 }
 
@@ -119,7 +128,8 @@ private val RETRY = Regex("""^I\d{4} [\d:.]+ +\d+ machine_generate\.go:\d+] Run:
 // why: report a quiet 429 before agy's first four-second retry without reading the log per token.
 private val PROBE_INTERVAL = 1.seconds
 
-// why: agy already did its own retries. Space out further attempts while the client stays connected.
-private val FIRST_WAIT = 30.seconds
-private const val BACKOFF = 4
-private val MAX_WAIT = 15.minutes
+/** How long a rate-limited turn waits before each time agy is asked to go on. agy already did its own retries
+ *  before each of these. Every wait stays well under Desktop's 900 second stream idle limit, where Claude Code
+ *  gives up on the reply and sends the turn again. After the last one the turn ends, so a spent quota cannot keep
+ *  a chat prompting for hours. */
+public val doorLimitWaits: List<Duration> = listOf(30.seconds, 2.minutes, 8.minutes)

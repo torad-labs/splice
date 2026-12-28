@@ -8,6 +8,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.failure.FailureCause
 import splice.core.failure.HeadVoice
+import splice.core.failure.Lift
+import splice.core.failure.LimitWindow
 import splice.core.failure.LoginOwner
 import splice.core.failure.ProviderWordsFilter
 import splice.core.failure.RefusedBy
@@ -117,6 +119,8 @@ public class AntigravityDoorAdapter(
 
     private fun classifyFailure(res: DoorAgyTurnResult.Failed): FailureCause.Provider = when {
         res.signedOut -> FailureCause.Provider.AuthRejected(LoginOwner.SPLICE)
+        // Google named no window and no reset. The same request meets the same limit, so it is not sent again.
+        res.limited -> FailureCause.Provider.Limited(Lift.Unstated, LimitWindow.OTHER)
         res.message.startsWith(AGY_NO_MODEL_PREFIX) ->
             FailureCause.Provider.ModelMissing(res.message.removePrefix(AGY_NO_MODEL_PREFIX).trim())
         res.message == "A response attempt was blocked by content safety filters" ->
@@ -153,6 +157,8 @@ public class AntigravityDoorAdapter(
         }
         private var thinkingBlock: WireBlockIndex? = null
         private var textBlock: WireBlockIndex? = null
+
+        override val live: Boolean get() = stream
 
         override suspend fun onNotice(text: String) {
             if (!stream) return

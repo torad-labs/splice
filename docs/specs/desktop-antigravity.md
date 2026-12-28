@@ -23,6 +23,17 @@ does Splice schedule a continuation in the same chat and show the delay. Steerin
 available throughout. The notices stay out of the answer and the model's history. Splice suppresses agy's
 standalone quota warning only when a matching terminal rate limit confirms it was a diagnostic.
 
+A turn gets three continuations, after 30 seconds, 2 minutes and 8 minutes. Each wait is shorter than the
+900 seconds after which Claude Code gives up on a quiet reply and sends the turn again. If Google still
+limits the fourth prompt, the turn ends saying antigravity reached its limit, as a failure Claude Code
+does not send again. The person's next message starts over. A request that asks for its reply whole
+cannot show a notice, so it ends that way at the first terminal rate limit, and its prompt is cancelled
+when its connection closes.
+
+Any other door failure that Claude Code answers by sending the turn again reaches a new agy session
+with the whole chat replayed. If the same request of the same session fails that way again within an
+hour, the turn ends as a failure Claude Code does not send again.
+
 ## Desktop identity and native agent boundaries
 
 Two distinct paths run unmodified `agy`, and both uphold the same core boundary:

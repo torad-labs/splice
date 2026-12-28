@@ -3,7 +3,6 @@ app/src/main/kotlin/splice/app/cli/ConfigFixSession.kt	1
 app/src/main/kotlin/splice/app/cli/FeedCommand.kt	1
 app/src/main/kotlin/splice/app/control/ConsolePilot.kt	1
 app/src/main/resources/console/api.js	1
-app/src/main/resources/console/deck-common.js	1
 app/src/main/resources/console/pilot.js	1
 core/src/main/kotlin/splice/core/failure/SpliceSentences.kt	1
 features/auth/src/main/kotlin/splice/auth/claude/ClaudeAccountSignIn.kt	1

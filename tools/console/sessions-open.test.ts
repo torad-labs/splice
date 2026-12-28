@@ -11,7 +11,7 @@
 // rewritten for the reader, which replaced the page's own drawing of messages and folded tool runs.)
 import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
-import { launch, servedFamilies, stub, type Answer, type Stub } from "./deck-stub.ts";
+import { launch, provider, served, servedFamilies, stub, type Answer, type Stub } from "./deck-stub.ts";
 
 const MIN = 60_000;
 const DAEMON_WORDS = "java.nio.file.AccessDeniedException: /made/up/projects/x.jsonl";
@@ -510,11 +510,11 @@ test("Stop, Continue on and Back each do their one move", async () => {
     await page.locator("#stStop").click();
     await expect.poll(() => posts("/api/sessions/s-talk/stop").length).toBe(1);
     await page.locator("#stModel").click();
-    // Continue on lists providers by name; the head the move runs on is never shown
+    // Even when an old launcher exists, move through the provider-specific selector from the gateway.
     await expect(page.locator(".pk-row", { hasText: "claude-globex" })).toHaveCount(0);
     await page.locator(".pk-row", { hasText: "ChatGPT" }).click();
     await page.locator(".pk-row", { hasText: "Globex 2" }).click();
-    await expect.poll(() => posts("/api/sessions/s-talk/continue")).toEqual([{ head: "globex", model: "globex-2" }]);
+    await expect.poll(() => posts("/api/sessions/s-talk/continue")).toEqual([{ head: "door", model: "claude-openai--globex-2" }]);
     await page.locator("#back").click();
     await expect(page.locator("#board")).toBeVisible();
     bunExpect(new URL(page.url()).hash).toBe("");
@@ -522,6 +522,139 @@ test("Stop, Continue on and Back each do their one move", async () => {
     await page.close();
   }
 }, 30_000);
+
+test("gateway-only Continue on uses the exact selector and never replays the current model", async () => {
+  const first = provider("one", "First plan", "openai", [["shared", "Current"]]);
+  const next = provider("two", "Other plan", "openai", [["shared", "Second"]]);
+  const desktop = provider("third", "Desktop only", "openai", [["third", "Third"]], { desktop_only: true });
+  const localStub = stub({
+    ...served(first, next, desktop),
+    "/api/gateway": { providers: [first, { ...next, models: [
+      { ...next.models[0], selector: "claude-work--shared", context_window: 32000 },
+      { id: "not-offered", label: "Not served", served: false },
+    ] }, desktop] },
+    "/api/sessions": { reading: true, sessions: [
+      row("s-talk", "writer", { head: "door", model: "claude-one--shared", route: "door" }),
+    ] },
+    "/api/sessions/s-talk/transcript": LOG,
+    "POST /api/sessions/s-talk/continue": () => Response.json({
+      reason: "not_ours", error: "Switch inside the open Claude Code session.", model_command: "/model claude-work--shared",
+    }, { status: 409 }),
+    "/api/perf/turns": { heads: [{ rows: [
+      { session: "s-talk", ts: Date.now(), in_tokens: 24000, cached_tokens: 20000, cache_write_tokens: 1000 },
+    ] }] },
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const writes = () => localStub.calls.filter(c => c.method === "POST");
+  try {
+    await page.goto(localStub.url + "/sessions.html#s-talk");
+    const picker = page.locator(".lens:visible");
+    await expect.poll(() => localStub.calls.some(c => c.path === "/api/perf/turns")).toBe(true);
+    await page.locator("#stModel").click();
+    await expect(picker).not.toContainText("Desktop only");
+    await picker.getByText("First plan").click();
+    await picker.getByText("Current model · No change").click();
+    await expect(picker).toBeHidden();
+    await page.locator("#stModel").click();
+    await picker.getByText("Other plan").click();
+    await expect(picker).toContainText("Last input: 24,000 tokens");
+    await expect(picker).toContainText("32,000 context tokens · 75% of window");
+    await expect(picker).not.toContainText("May need compaction");
+    await expect(picker).not.toContainText("Not served");
+    bunExpect(writes()).toEqual([]);
+    await picker.getByText("Second", { exact: true }).click();
+    await expect.poll(() => writes().map(c => [c.path, c.body])).toEqual([
+      ["/api/sessions/s-talk/continue", { head: "door", model: "claude-work--shared" }],
+    ]);
+    await expect(page.locator(".pending-moves")).toContainText("/model claude-work--shared");
+    await expect(page.getByRole("button", { name: "Copy model command" })).toBeVisible();
+    await page.getByRole("button", { name: "Cancel move" }).click();
+    await expect(page.locator(".pending-moves")).toBeHidden();
+  } finally {
+    await page.close();
+    localStub.stop();
+  }
+}, 30_000);
+
+for (const scenario of ["hidden provider", "streaming on another provider", "remote door"]) {
+  test("a matching id is still a real choice: " + scenario, async () => {
+    const id = "claude-opus-5-5";
+    const other = provider("two", "Other plan", "anthropic", [[id, "Opus"]]);
+    const next = provider("one", "Local plan", "anthropic", [[id, "Opus"]]);
+    const remote = scenario === "remote door";
+    const streaming = scenario === "streaming on another provider";
+    const local = stub({
+      ...served(next, other),
+      "/api/gateway": { providers: [
+        { ...next, models: [{ ...next.models[0], gateway_id: id }] },
+        { ...other, models: streaming ? other.models : [] },
+      ] },
+      "/api/sessions": { reading: true, sessions: [row("s-talk", "writer", {
+        head: "door", route: "door", model: remote ? next.models[0]!.selector : id,
+        door: { machine: remote ? "away" : null }, account_provider: streaming ? "one" : "two",
+      })] },
+      "/api/sessions/s-talk/transcript": LOG,
+      "/api/heads/two/turns/live": { turns: streaming ? [{ session: "s-talk", id: "live", model: id }] : [] },
+    });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      await page.goto(local.url + "/sessions.html#s-talk");
+      const picker = page.locator(".lens:visible");
+      await page.locator("#stModel").click();
+      await picker.getByText("Local plan").click();
+      await expect(picker).not.toContainText("Current model");
+      await picker.getByText("Opus", { exact: true }).click();
+      await expect.poll(() => local.calls.filter(c => c.path === "/api/sessions/s-talk/continue").map(c => c.body))
+        .toEqual([{ head: "door", model: "claude-one--claude-opus-5-5" }]);
+    } finally {
+      await page.close();
+      local.stop();
+    }
+  }, 30_000);
+}
+
+for (const ended of [false, true]) {
+  test(ended ? "a wait that outlives its session asks before opening a terminal" : "waiting moves only the original idle client without stopping its turn", async () => {
+    const path = "/api/sessions/s-talk/continue";
+    const target = { head: "door", model: "claude-two--next" };
+    const session = row("s-talk", "writer", { head: "door", model: "claude-one--now", route: "door", status: "working" });
+    const local = stub({
+      ...served(provider("one", "First plan", "openai", [["now", "Current"]]), provider("two", "Other plan", "openai", [["next", "Second"]])),
+      "/api/sessions": { reading: true, sessions: [session] },
+      "/api/sessions/s-talk/transcript": LOG,
+      ["POST " + path]: () => Response.json({
+        reason: "working", error: "Busy", owner: "42:10:5", stop_turn: "turn-1", when_idle: true,
+      }, { status: 409 }),
+    });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const moves = () => local.calls.filter(c => c.method === "POST" && c.path === path).map(c => c.body);
+    try {
+      await page.goto(local.url + "/sessions.html#s-talk");
+      const picker = page.locator(".lens:visible");
+      await page.locator("#stModel").click();
+      await picker.getByText("Other plan").click();
+      await picker.getByText("Second", { exact: true }).click();
+      const pending = page.locator(".pending-moves");
+      await pending.getByRole("button", { name: "Wait until idle" }).click();
+      await expect(pending).toContainText("Waiting for this session");
+      local.answers["POST " + path] = { ok: true };
+      local.answers["/api/sessions"] = { reading: true, sessions: [{ ...session, status: "idle", availability: ended ? "gone" : "live" }] };
+      await page.evaluate(() => window.dispatchEvent(new Event("splice:signed-in")));
+      if (ended) {
+        await expect(pending).toContainText("no longer running here");
+        await expect(page.locator("#title")).toHaveText("1 model change needs you");
+        bunExpect(moves()).toEqual([target]);
+        await pending.getByRole("button", { name: "Resume in new terminal" }).click();
+      }
+      await expect(pending).toBeHidden();
+      if (ended) await expect(page.locator("#title")).toHaveText("Nothing needs you");
+      bunExpect(moves()).toEqual([target, { ...target, owner: ended ? "ended" : "42:10:5" }]);
+    } finally {
+      await page.close();
+      local.stop();
+    }
+  }, 30_000);
+}
 
 test("a link to one session opens it, however slow the first read of the list is", async () => {
   slow = 2_500;
@@ -596,6 +729,106 @@ test("when a session is open the composer aligns with the chat history container
     }
   }
 }, 60_000);
+
+test("a fresh manager uses the configured gateway selector without any old commands", async () => {
+  const p = provider("remote", "Plan", "openai", [["big", "Big"], ["small", "Small"]]);
+  const localStub = stub({
+    ...served(p),
+    "/api/gateway": {
+      providers: [{ ...p, models: [p.models[0], { ...p.models[1], gateway_id: "claude-api--s" }] }],
+      terminal: { starting_model_selector: "claude-api--s", starting_model: "claude-api--s" },
+    },
+    "/api/sessions": { reading: true, sessions: [] },
+    "/api/teams": { teams: [] },
+    "/api/manager": { state: "off", head: null, session_id: null, heads: [] },
+    "POST /api/manager/start": { state: "live", head: "door", session_id: "mgr-1" },
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto(localStub.url + "/sessions.html");
+    const text = page.locator("#compWrap textarea");
+    await text.fill("Status check");
+    await text.press("Enter");
+    await expect.poll(() => localStub.calls.filter(c => c.method === "POST").map(c => [c.path, c.body])).toEqual([
+      ["/api/manager/start", { head: "door", model: "claude-remote--small" }],
+      ["/api/sessions/mgr-1/say", { text: "Status check" }],
+    ]);
+  } finally {
+    await page.close();
+    localStub.stop();
+  }
+}, 30_000);
+
+test("the Manager answers its startup question before receiving the saved draft", async () => {
+  const panel = [{ text: "Trust this project?", framed: false }];
+  const screen = { asked: "Trust this project?", panel, choices: [{ choice: 1, label: "I trust this folder" }] };
+  let registered = false;
+  const service = stub({
+    ...servedFamilies([{ key: "one", family: "openai", models: [["one", "One"]] }]),
+    "/api/sessions": { reading: true, sessions: [] },
+    "/api/manager": () => registered ? { state: "live", session_id: "mgr", status: "idle" }
+      : { state: "off", heads: [{ key: "one", ready: true }] },
+    "POST /api/manager/start": () => Response.json({ state: "live", session_id: "mgr", status: "waiting" }, { status: 202 }),
+    "/api/sessions/mgr/screen": screen,
+    "POST /api/sessions/mgr/answer": () => { registered = true; return {}; },
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto(service.url + "/sessions.html");
+    const text = page.locator("#compWrap textarea");
+    await text.fill("Which plans have room?");
+    await text.press("Enter");
+    const dialog = page.locator(".lens:visible .ask");
+    await expect(dialog).toContainText("Trust this project?");
+    await expect(text).toHaveValue("Which plans have room?");
+    const posts = () => service.calls.filter(c => c.method === "POST" && c.path.includes("/sessions/mgr/")).map(c => [c.path, c.body]);
+    bunExpect(posts()).toEqual([]);
+    await dialog.getByRole("button", { name: /I trust this folder/ }).click();
+    await expect.poll(posts).toEqual([
+      ["/api/sessions/mgr/answer", { choice: 1, label: "I trust this folder", asked: "Trust this project?", panel }],
+      ["/api/sessions/mgr/say", { text: "Which plans have room?" }],
+    ]);
+  } finally {
+    await page.close();
+    service.stop();
+  }
+}, 30_000);
+
+test("a vanished manager selection retains the draft until the user chooses a new model", async () => {
+  const plan = provider("other", "Another plan", "openai", [["fresh", "Fresh"]]);
+  const service = stub({
+    ...served(plan),
+    "/api/sessions": { reading: true, sessions: [] },
+    "/api/teams": { teams: [] },
+    "/api/manager": { state: "resumable", head: "door", session_id: "old", heads: [] },
+    "POST /api/manager/start": (_url: URL, body: unknown) =>
+      (body as { model?: string }).model === "claude-other--fresh"
+        ? { state: "live", session_id: "old", head: "door" }
+        : Response.json({ reason: "refused", error: "The saved model is gone" }, { status: 409 }),
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto(service.url + "/sessions.html");
+    const text = page.locator("#compWrap textarea");
+    await text.fill("Finish the checks");
+    await text.press("Enter");
+    const alternative = page.getByRole("menuitem", { name: /Send with Fresh/ });
+    await expect(alternative).toBeVisible();
+    await expect(text).toHaveValue("Finish the checks");
+    const posts = () => service.calls.filter(c => c.method === "POST").map(c => [c.path, c.body]);
+    bunExpect(posts()).toEqual([["/api/manager/start", { head: "door" }]]);
+    await alternative.click();
+    await expect.poll(posts).toEqual([
+      ["/api/manager/start", { head: "door" }],
+      ["/api/manager/start", { head: "door", model: "claude-other--fresh" }],
+      ["/api/sessions/old/say", { text: "Finish the checks" }],
+    ]);
+    await expect(text).toHaveValue("");
+  } finally {
+    await page.close();
+    service.stop();
+  }
+}, 30_000);
 
 test("starting the manager from the overview composer on a fresh install selects the first ready head when m.head is null", async () => {
   const localStub = stub({

@@ -160,6 +160,7 @@ window.Deck = (() => {
     if (menuFor) closeMenu(false);
     menuFor = btn;
     menu.textContent = ''; menu.classList.toggle('is-long', items.length > 12);
+    menu.classList.toggle('for-composer', !!btn.closest('.comp'));
     for (const it of items) {
       if (it === '-') { menu.append(h('hr')); continue; }
       const b = h('button', 'press' + (it.danger ? ' danger' : '')); b.type = 'button'; b.setAttribute('role', 'menuitem');
@@ -172,7 +173,8 @@ window.Deck = (() => {
     const r = btn.getBoundingClientRect(), mw = menu.offsetWidth, mh = menu.offsetHeight, g = px('--sp-1');
     const comp = btn.closest('.comp');
     const topRef = place === 'up' && comp ? comp.getBoundingClientRect().top : r.top;
-    let x = place === 'up' ? r.left : r.right - mw, y = place === 'up' ? topRef - g - mh : r.bottom + g;
+    let x = place === 'up' || place === 'start' ? r.left : r.right - mw;
+    let y = place === 'up' ? topRef - g - mh : r.bottom + g;
     x = Math.max(g, Math.min(innerWidth - mw - g, x));
     if (y + mh > innerHeight - g) y = r.top - g - mh;
     menu.style.left = x + 'px'; menu.style.top = y + 'px';
@@ -207,7 +209,8 @@ window.Deck = (() => {
         let x = m.right + gap; if (x + lw > c.right) x = m.left - gap - lw; if (x < c.left) x = Math.min(c.right - lw, Math.max(c.left, m.left));
         const navB = ($('.nav') ? $('.nav').getBoundingClientRect().bottom : 0) + gap;
         let y = Math.max(m.top + m.height / 2 - lh / 2, c.top, navB);
-        if (y + lh > innerHeight - gap) y = Math.max(navB, innerHeight - gap - lh);
+        const bottom = (anchor.closest('.comp-wrap')?.getBoundingClientRect().top ?? innerHeight) - gap;
+        if (y + lh > bottom) y = Math.max(navB, bottom - lh);
         el.style.left = (x - f.left) + 'px'; el.style.top = (y - f.top) + 'px';
         if (!quiet) show(el, [m.left + m.width / 2 - x, m.top + m.height / 2 - y]);
         if (!sameAnchor) off = layer(el, () => this.close(), [anchor]);
@@ -443,7 +446,7 @@ window.Deck = (() => {
       const word = h('span', 'pickbtn-v'), chev = h('span', 'pickbtn-chev'); chev.innerHTML = ICON.chev;
       b.append(word, chev);
       const paint = () => { const x = options.find(x => x.v === cur); word.textContent = x ? x.label : cur == null ? (o.empty || 'Not set') : String(cur); };
-      b.addEventListener('click', () => openMenu(b, options.map(x => ({ label: x.label, sub: x.sub, checked: x.v === cur, run: () => { if (x.v === cur) return; cur = x.v; paint(); onPick && onPick(x.v); } })), 'down'));
+      b.addEventListener('click', () => openMenu(b, options.map(x => ({ label: x.label, sub: x.sub, checked: x.v === cur, run: () => { if (x.v === cur) return; cur = x.v; paint(); onPick && onPick(x.v); } })), o.alignStart ? 'start' : 'down'));
       if (o.label) b.setAttribute('aria-label', o.label);
       paint(); b.set = v => { cur = v; paint(); }; Object.defineProperty(b, "value", { value: () => cur, configurable: true });
       return b;

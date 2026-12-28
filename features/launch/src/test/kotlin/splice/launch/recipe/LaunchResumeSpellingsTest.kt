@@ -10,6 +10,21 @@
 // it.
 package splice.launch.recipe
 
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
+import io.ktor.client.request.forms.submitForm
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.Parameters
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.netty.Netty
+import io.ktor.server.routing.post
+import io.ktor.server.routing.routing
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -17,18 +32,28 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.client.ClaudeConfigMaterializer
 import splice.client.ClaudePolicy
+import splice.client.resume.MovingTrust
 import splice.client.resume.ResumeAcrossHeads
 import splice.client.resume.SessionOwnership
 import splice.client.resume.TranscriptModelRewrite
 import splice.client.resume.originals.TranscriptOriginals
+import splice.client.wrap.ClaudeToRun
+import splice.client.wrap.WrapStateRead
+import splice.client.wrap.WrappedHead
+import splice.http.JsonBody
 import splice.launch.GatewayBearer
 import splice.launch.HeadTrees
+import splice.launch.LaunchAudit
 import splice.launch.LaunchGateway
+import splice.launch.LaunchHead
 import splice.launch.LaunchModels
 import splice.launch.LaunchOutcome
 import splice.launch.LaunchSignIn
 import splice.launch.LaunchSpec
+import splice.launch.absentAuth
 import splice.launch.launch
+import splice.launch.launchHeadsOf
+import splice.launch.runningHead
 import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
@@ -40,12 +65,9 @@ private fun headsNotice(command: String): String =
 
 class LaunchResumeSpellingsTest(@param:TempDir private val tmp: Path) {
 
-    private val service = LaunchService(
-        ClaudeConfigMaterializer(tmp),
-        resumeAcrossHeads = ResumeAcrossHeads(
-            TranscriptModelRewrite(originals = TranscriptOriginals(StatePaths(baseOverride = tmp.resolve("state")))),
-        ),
-    )
+    private val state = StatePaths(baseOverride = tmp.resolve("state"))
+    private val resumes = ResumeAcrossHeads(TranscriptModelRewrite(originals = TranscriptOriginals(state)))
+    private val service = LaunchService(ClaudeConfigMaterializer(tmp), resumeAcrossHeads = resumes)
 
     private fun spec(
         head: String,
@@ -266,6 +288,115 @@ class LaunchResumeSpellingsTest(@param:TempDir private val tmp: Path) {
         val recipe = (outcome as? LaunchOutcome.Ready)?.recipe ?: error("expected ready recipe: $outcome")
         assertEquals(listOf("--resume", sid), recipe.argv.takeLast(2), "must resume in place, not fork a copy")
         assertFalse(recipe.warning.orEmpty().contains("goes on here as its copy"), recipe.warning.orEmpty())
+    }
+
+    @Test
+    fun `Continue on copies only the leaving head's history to the door under the same id`() = runTest {
+        val id = "5e55a0d1-0000-4000-8000-000000000072"
+        val selector = "claude-oai--5-oai"
+        val relative = "projects/-home-x/$id.jsonl"
+        val source = seedSiblingSession(id).resolve(relative)
+        val original = Files.readString(source)
+        val other = tmp.resolve(".claude-other").resolve(relative)
+        Files.createDirectories(other.parent)
+        Files.writeString(other, original.replace("hi", "another head"))
+        val target = tmp.resolve(".claude").resolve(relative)
+        val moving = MovingTrust(state.movingTrustDir)
+        withDoor { client, url ->
+            resumeOnDoor(client, url, id, selector)
+            assertFalse(Files.exists(target), "a manual resume does not import a head's transcript")
+            val folder = Path.of("/home/x")
+            moving.granted(id, folder, 1L)
+            resumeOnDoor(client, url, id, selector)
+            assertFalse(Files.exists(target), "trust granted to an ordinary head move authorizes no door copy")
+            moving.granted(id, folder, 1L, MovingTrust.DoorMove("sibling", selector))
+            resumeOnDoor(client, url, id, "claude-other--5-oai")
+            resumeOnDoor(client, url, id, selector, cwd = "/home/other")
+            assertFalse(Files.exists(target), "neither a different selector nor a different project has the grant")
+            resumeOnDoor(client, url, id, selector)
+        }
+        assertEquals(original, Files.readString(source))
+        assertFalse(Files.isSameFile(source, target))
+        val rows = Files.readAllLines(target).map { Json.parseToJsonElement(it).jsonObject }
+        assertEquals("hi", rows.first().getValue("message").jsonObject.getValue("content").jsonPrimitive.content)
+        assertEquals(id, rows.last().getValue("sessionId").jsonPrimitive.content)
+        assertEquals(selector, rows.last().getValue("message").jsonObject.getValue("model").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `an existing door transcript is neither rewritten nor forked during or after Continue on`() = runTest {
+        val id = "5e55a0d1-0000-4000-8000-000000000073"
+        val selector = "claude-oai--5-oai"
+        val relative = "projects/-home-x/$id.jsonl"
+        val cached = Files.readString(seedSiblingSession(id).resolve(relative)).replace("hi", "newer local work")
+        val target = tmp.resolve(".claude").resolve(relative)
+        Files.createDirectories(target.parent)
+        Files.writeString(target, cached)
+        val moving = MovingTrust(state.movingTrustDir)
+        moving.granted(id, Path.of("/home/x"), 1L, MovingTrust.DoorMove("sibling", selector))
+        withDoor { client, url ->
+            resumeOnDoor(client, url, id, selector)
+            moving.done(id)
+            resumeOnDoor(client, url, id, selector)
+        }
+        assertEquals(cached, Files.readString(target))
+        assertEquals(listOf(target), Files.list(target.parent).use { it.toList() }, "no fork beside the original")
+    }
+
+    private suspend fun resumeOnDoor(
+        client: HttpClient,
+        url: String,
+        id: String,
+        model: String,
+        cwd: String = "/home/x",
+    ) {
+        val args = listOf("-r", id, "--model", model)
+        val response = client.submitForm(
+            url,
+            Parameters.build {
+                append("cwd", cwd)
+                args.forEach { append("arg", it) }
+            },
+        )
+        val body = response.bodyAsText()
+        assertEquals(HttpStatusCode.OK, response.status, body)
+        val argv = Json.parseToJsonElement(body).jsonObject.getValue("argv").jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(args, argv.takeLast(args.size))
+    }
+
+    private suspend fun withDoor(block: suspend (HttpClient, String) -> Unit) {
+        val door = object : ClaudeDoor {
+            override suspend fun launch(): DoorLaunchSpec? = null
+            override suspend fun launchSideBySide() = DoorLaunchSpec(emptyMap(), emptyList(), "{}", 200_000)
+            override fun onDoor() = false
+        }
+        val launch = LaunchService(
+            ClaudeConfigMaterializer(tmp),
+            resumeAcrossHeads = resumes,
+            wrap = WrappedHead(tmp),
+            wrapState = WrapStateRead { ClaudeToRun.ThroughPath },
+            moving = MovingTrust(state.movingTrustDir),
+            plugins = LaunchPlugins(door = door),
+        )
+        val audit = object : LaunchAudit {
+            override fun launched(key: String, argv: List<String>) = Unit
+            override fun warned(message: String) = Unit
+            override fun refused(key: String, reason: String) = Unit
+        }
+        val heads = launchHeadsOf(
+            LaunchHead(runningHead("other"), absentAuth("test"), spec("other")),
+            LaunchHead(runningHead("sibling"), absentAuth("test"), spec("sibling")),
+        )
+        val routes = LaunchRoutes(heads, launch, audit, JsonBody())
+        val server = embeddedServer(Netty, host = "127.0.0.1", port = 0) {
+            routing { post("/launch/{head}") { routes.launch(call) } }
+        }.start()
+        try {
+            val port = server.engine.resolvedConnectors().single().port
+            HttpClient(CIO).use { client -> block(client, "http://127.0.0.1:$port/launch/claude-splice") }
+        } finally {
+            server.stop()
+        }
     }
 
     /** A SIBLING head's projects tree holding [sessionId] under the encoded cwd `-home-x`. The head

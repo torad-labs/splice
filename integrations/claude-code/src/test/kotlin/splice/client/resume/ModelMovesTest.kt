@@ -109,10 +109,11 @@ class ModelMovesTest {
         val moves = ModelMoves(home)
         // the resume moved a leftover GPT row onto the newest Claude model the transcript used
         moves.record("s1", ModelMove("m1", "claude-fable-5-1", "claude-splice", 2_000L))
-        val picked = ModelMove(null, "claude-opus-5-5", "claude-splice", 1_000L, "claude-splice", "claude-fable-5-1")
-        moves.moved("s1", picked)
+        // The launch happened between the press and arrival. Keep one mark, dated at the arrival.
+        val picked = ModelMove(null, "claude-opus-5-5", "claude-splice", 3_000L, "claude-splice", "claude-fable-5-1")
+        moves.moved("s1", picked, since = 1_000L)
         assertEquals(
-            listOf(ModelMove("m1", "claude-opus-5-5", "claude-splice", 1_000L, "claude-splice", "claude-fable-5-1")),
+            listOf(ModelMove("m1", "claude-opus-5-5", "claude-splice", 3_000L, "claude-splice", "claude-fable-5-1")),
             moves.of("s1"),
         )
     }

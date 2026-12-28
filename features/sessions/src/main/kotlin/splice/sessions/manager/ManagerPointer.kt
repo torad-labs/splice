@@ -15,13 +15,15 @@ import java.time.Instant
 private const val MANAGER_FILE = "manager.json"
 
 /** The manager as splice last recorded it. [sessionId] is null until a start or an adoption names one; [head] can be
- *  set before then, so the first start runs on it. [since] is when the person agreed (an ISO-8601 instant). */
+ *  set before then, so the first start runs on it. [since] is when the person agreed (an ISO-8601 instant).
+ *  [model] is the exact selector chosen for a gateway start, absent on legacy heads and older pointers. */
 @Serializable
 public data class ManagerPointer(
     @SerialName("session_id") val sessionId: String?,
     val head: String?,
     val consented: Boolean,
     val since: String?,
+    val model: String? = null,
 )
 
 /** manager.json beside the daemon's other state. */
@@ -49,6 +51,16 @@ public class ManagerPointerStore(stateDir: Path) {
     }
 
     /** [before] with his yes: [session] on [head], since the moment he first agreed. */
-    internal fun agreed(before: ManagerPointer?, session: String?, head: String?): ManagerPointer =
-        ManagerPointer(session, head, consented = true, since = before?.since ?: Instant.now().toString())
+    internal fun agreed(
+        before: ManagerPointer?,
+        session: String?,
+        head: String?,
+        model: String? = before?.takeIf { it.sessionId == session && it.head == head }?.model,
+    ): ManagerPointer = ManagerPointer(
+        sessionId = session,
+        head = head,
+        consented = true,
+        since = before?.since ?: Instant.now().toString(),
+        model = model,
+    )
 }

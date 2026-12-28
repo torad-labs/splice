@@ -156,8 +156,8 @@ The board shows every running session, one column per team. With nothing open th
   and its question right on the row, answerable there. The chevron expands a row into the last thing it said, chips
   (model, provider, login, project and worktree, turns, the running request's phase) and three buttons: **Open chat**,
   **Message** (puts `@name` in the composer) and **Stop**. **Expand all** and **Collapse all** do every row.
-- A stalled row carries its one fix: **Switch to <login>** when its login is signed out, or **Continue on <model>** when
-  its plan is at a limit or its provider keeps failing.
+- A stalled row offers **Switch to <login>** when signed out or **Continue on…** at a limit or repeated provider
+  failure. The latter opens the picker; it never chooses another model for you.
 - Drag a row to another column to move the session between teams, or a column header to reorder teams; with a row
   focused, `Alt+Left` and `Alt+Right` move it one column. `Enter` or `Space` opens it.
 - The search box (**Search names, projects, what they are on**, also `/`) dims rows that do not match and lists ended
@@ -199,6 +199,15 @@ five-minute blocks); **Context** (its last request against its window); **Turns*
 **Folder**; **Actions** (**Stop**, **Continue on...**, **Switch account...**, **Move to team...**, **Copy SendMessage
 line**, **End this session**, which keeps its conversation); and **Name** (**Rename**, which is kept in this browser
 only, with the `SendMessage(to="<name>")` line another session uses to message it).
+
+**Continue on…** uses the terminal gateway list. No per-provider launcher is needed. Opening the picker sends
+no prompt. The last input count includes cached tokens once; compare it with the destination's context window.
+A smaller window may need compaction, and switching can make the provider read the conversation again at your
+plan's expense. Selecting the current model leaves it running. A different selection resumes the session on
+that model without sending your original prompt as a new message. For a busy turn, wait until idle, explicitly
+stop it and move, or cancel. A pending wait stays in this tab. If the client exits, the tab keeps the choice
+and offers **Resume in new terminal**. It won't move a replacement client. If Splice cannot drive the local gateway
+session's terminal, **Copy model command** gives you the exact `/model` choice to use inside that session.
 
 Writing to a session, answering it and stopping its prompt work only for a session splice opened in a terminal it
 drives; for any other session splice refuses in words and says to do it in the terminal the session runs in. A running
@@ -316,13 +325,17 @@ Press a part to open its panel:
 - **A member**: a question waiting on it, with the command a permission is for (answered here as on Sessions; a refused
   answer says why, and words typed for it move to **Message**), its status, requests, output tokens and API value over 7 days,
   its last message, and settings that save at once: **Role** (Lead, Builder, Reviewer, Cases, Coordinator; naming
-  another the lead hands the lead over), **Model** (applies to its next request), **Login**, **Instructions** (sent with
+  another the lead hands the lead over), **Model** (applies on the next start, not to a running session), **Login**, **Instructions** (sent with
   every request it starts), a **Message** line, **Open in Sessions**, **Start** or **Stop**, and **Remove from team**.
 - **The team**: **Name**, **Goal**, **Repo**, **Members** with **Add member** (a running session, or a new session on
   the lead's provider) and **End team**, which stops its sessions and archives it.
 - **A message count**: the day's messages between those two members, each with its time.
 - **Running, not on a team**: pick sessions, name the team, **Make a team** (the first picked leads).
 - **New team**: **Name**, **Repo**, **Model**, **Builders** (1 to 4) and **Create and start**.
+  The lead and builders start with the chosen gateway model. Pin a login only if you want one particular
+  account. If one start fails, open that saved member, change the model or login if needed, and press **Retry start**.
+  Other members keep running. To move a running member, use **Continue on…** in Sessions. Desktop-only models are
+  not terminal launch targets.
 - **Ended teams**: each with **Restore**.
 
 Routes: `GET /api/teams`, `/api/sessions`, `/api/accounts`, `/api/projects`, `/api/teams/<id>/economics` and `/chat`,
@@ -907,17 +920,18 @@ messages other sessions. There is one manager: the console resumes it when it ex
 message.
 
 The routes are `GET /api/manager` (its state, read only: `off`, `resumable` or `live`, its head, its session id, the
-heads it could run on and their readiness), and `POST /api/manager/start` (`{"head": "<command>"}`; finds, adopts, resumes
-or starts it, never a second one). Its session, head and your yes are kept in
+legacy commands and their readiness), and `POST /api/manager/start` (finds, adopts, resumes or starts it, never
+a second one). Its session, route, gateway model and your yes are kept in
 `manager.json` in the state directory.
 
 Where the composer sends a message to the manager: on Sessions with nothing open and no `@`, and on Accounts always.
-If the manager is not running, the composer starts it first; the console does not ask which head. It starts it on the
-head splice has on record for it, else on the first head `GET /api/manager` offers that is ready, else on the first
-head it offers, else on the first command splice lists. To choose the head yourself, post `{"head": "<command>"}` to
+If the manager is not running, the composer resumes its saved choice. A fresh manager uses the configured
+gateway starting model, or an offered legacy command when no gateway default is set. To select a model for
+a start, post `{"head":"door","model":"<selector>"}` (the terminal model's `selector` from `GET /api/gateway`) to
 `/api/manager/start` with the management key. A start that fails says
-**The manager did not start: <reason>**, and one that is still coming up says **The manager is starting. Send again in
-a moment**. A start that has to ask Claude Code something first (folder trust, a permission) answers 202.
+**The manager did not start: <reason>**. If the saved model is no longer available, the composer keeps the
+draft and offers **Send with…** choices. A startup question (HTTP 202) is answered separately: the message
+is not sent as an answer to a permission or a trust prompt.
 
 ### The composer's controls
 

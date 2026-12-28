@@ -9,8 +9,8 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import kotlinx.coroutines.withContext
-import splice.app.control.ManagedHead
-import splice.app.control.SessionPorts
+import splice.app.control.SessionHeadAdapter
+import splice.app.control.SessionMountPorts
 import splice.sessions.end.SessionEnd
 import splice.sessions.end.TeamEnd
 import splice.sessions.http.ActivitySource
@@ -29,8 +29,7 @@ import splice.upstream.codemode.ProcessWaiter
 internal class TeamsMount(
     wiring: SessionsWiring,
     sessions: SessionSource?,
-    heads: Map<String, ManagedHead>,
-    ports: SessionPorts,
+    ports: SessionMountPorts,
     private val guard: ControlGuard,
 ) {
     private val blockingIo = ProcessDispatchers().io()
@@ -43,14 +42,15 @@ internal class TeamsMount(
             ActivitySource { ports.activity },
             SentTextSource(routes::sentTexts),
             lookup = ProjectLookup(ProjectOf(routes.projects::of), ProjectAt { routes.projects.at(it, null) }),
+            gateway = SessionHeadAdapter.gateway(ports),
         )
     }
 
     private val starts = TeamStart(
         teams = TeamSource { ports.teams },
         drive = wiring.drive,
-        commands = HeadStartCommands(heads),
-        pins = PoolAccountPins(heads),
+        commands = wiring.startCommands,
+        pins = PoolAccountPins(wiring.books),
         arrival = RegistryArrival(sessions, ProcessWaiter()),
         // the recorded listing, so a member that registered and ended is an ended row, not one that never registered
         registry = wiring.listed,
@@ -107,7 +107,12 @@ internal class TeamsMount(
                 teams.reads.activity(id(call), query["day"], query["from"], query["to"]).send(call)
             }
         }
-        route.get("/api/teams/{id}/economics") { guard.guarded(call) { teams.economics(id(call)).send(call) } }
+        route.get("/api/teams/{id}/economics") {
+            guard.guarded(call) {
+                val team = id(call)
+                withContext(blockingIo) { teams.economics(team) }.send(call)
+            }
+        }
     }
 
     /** The three writes that drive a member: start it, stop its turn, answer what it is waiting on, and the read of

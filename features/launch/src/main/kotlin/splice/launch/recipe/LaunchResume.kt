@@ -10,13 +10,17 @@ import splice.client.resume.MovingTrust
 import splice.client.resume.NamedSession
 import splice.client.resume.NamedSessions
 import splice.client.resume.ResumeAcrossHeads
+import splice.client.resume.ResumePlan
 import splice.client.resume.SessionAdoption
+import splice.core.topology.DOOR_SEGMENT
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
 import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.launch.LaunchHeads
+import splice.launch.LaunchOutcome
 import splice.launch.LaunchSpec
 import java.io.IOException
 import java.nio.file.Files
@@ -48,6 +52,35 @@ internal class LaunchResume(
      *  move of its is in flight. */
     fun movingFolder(extraArgs: List<String>): Path? =
         headBoundedContinue.requestedSessionId(extraArgs)?.let(moving::folderOf)
+
+    /** Only Continue on's exact launch can bring a head's private history onto the door. Neither an ordinary
+     *  resume nor the folder grant of a move to another head authorizes a transcript search. */
+    fun toDoor(args: List<String>, caller: LaunchCaller, heads: LaunchHeads, home: Path): LaunchOutcome.Refused? {
+        val session = headBoundedContinue.requestedSessionId(args) ?: return null
+        val selector = args.last()
+        if (args != listOf("-r", session, "--model", selector)) return null
+        val cwd = caller.absoluteCwd() ?: return null
+        val move = moving.doorMove(session, cwd)?.takeIf { it.selector == selector } ?: return null
+        val source = heads.byKey(move.fromHead)?.spec?.trees?.own
+        return source?.let { copyToDoor(home, it, session, selector, cwd.toString()) }
+    }
+
+    /** Adopting an owned transcript can fork it. Only a private source needs a copy; a shared or already
+     *  resumed door transcript stays exactly where it is, with the original id and models. */
+    private fun copyToDoor(
+        home: Path,
+        source: Path,
+        session: String,
+        selector: String,
+        cwd: String,
+    ): LaunchOutcome.Refused? {
+        val sources = listOf(source)
+        val plan = resumeAcrossHeads.plan(home, sources, session, cwd = cwd)
+        if (plan !is ResumePlan.Copy) return null
+        val roster = CallingRoster(selector, listOf(selector), DOOR_SEGMENT, cwd)
+        val result = resumeAcrossHeads.adopt(home, sources, session, roster)
+        return if (result is SessionAdoption.Refused) LaunchOutcome.Refused(copyFailure(result)) else null
+    }
 
     /** Resolve a launch's `-r SESSION_ID` against the other heads' transcript trees, then plain claude's (V4-115). Null
      *  when the launch named no id — which is every `-c`, every plain launch, and every `-r` with NO
@@ -145,9 +178,11 @@ internal class LaunchResume(
         is SessionAdoption.Empty ->
             "session ${adoption.sessionId}'s transcript exists but is empty at ${adoption.transcript}. " +
                 "Nothing was copied; choose another session or start a new one"
-        is SessionAdoption.Refused ->
-            "session ${adoption.sessionId} could not be copied out of ${adoption.from} " +
-                "(${adoption.cause}). That tree is untouched: retry the launch, or resume the session " +
-                "on the head that owns it"
+        is SessionAdoption.Refused -> copyFailure(adoption)
     }
+
+    private fun copyFailure(adoption: SessionAdoption.Refused): String =
+        "session ${adoption.sessionId} could not be copied out of ${adoption.from} " +
+            "(${adoption.cause}). That tree is untouched: retry the launch, or resume the session " +
+            "on the head that owns it"
 }

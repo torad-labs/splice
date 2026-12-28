@@ -435,7 +435,7 @@ internal class GatewayMountTest {
         json.parseToJsonElement(res.bodyAsText()).jsonObject
 }
 
-private class StubServedProvider(
+internal class StubServedProvider(
     override val key: String,
     override val authKind: String?,
     override val usesLogin: Boolean,

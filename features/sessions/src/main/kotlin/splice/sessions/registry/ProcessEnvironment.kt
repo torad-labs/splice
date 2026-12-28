@@ -17,13 +17,14 @@
 // record whose base URL is a door, this machine's or another machine's, places the session on that door (LaunchDoors,
 // the reader record-launch wrote the record with), before any head is asked. head-catalog (Nov 19, 2026) narrows it: a
 // head's command starts its session on this machine's Splice gateway, whose address is the door's, so a record naming a
-// head other than `claude` there is that head's session, not a door session. Dec 20, 2026: with no launch record, the
-// environment's base URL is read too (never a credential), and this machine's door there is a door session: Claude
-// Desktop's Code tab, which splice's process wrapper starts, records no launch.
+// head there is that head's session, except for the door launchers `claude` and `claude-splice`. Dec 20, 2026: with
+// no launch record, the environment's base URL is read too (never a credential), and this machine's door there is a
+// door session: Claude Desktop's Code tab, which splice's process wrapper starts, records no launch.
 package splice.sessions.registry
 
 import splice.core.process.LaunchMarker
 import splice.core.topology.CLAUDE_COMMAND
+import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.topology.LaunchDoors
 import splice.core.turn.GATEWAY_PATH
 import splice.core.util.Cancellables
@@ -113,20 +114,16 @@ public class ProcessEnvironment(
             ?: onHead(launch, headOf)
     }
 
-    /** head-catalog: a head's command starts its session on the Splice gateway, which no head's port answers, and its
-     *  launch records the head it serves (GatewayLaunch, LaunchOwnerCommand), so this machine's gateway does not make
-     *  it a door session. `claude` on the gateway is the door's, and reads as one. */
+    /** A gateway launch records the head it serves, except for the two door launchers. Let LaunchDoors verify
+     *  their address and keep the command the shim recorded for resume. */
     private fun gatewayHead(launch: LaunchOwner): SessionRoute.Head? = launch.head
-        .takeIf { it != CLAUDE_COMMAND && onGateway.containsMatchIn(launch.baseUrl) }
+        .takeIf { it != CLAUDE_COMMAND && it != CLAUDE_SPLICE_COMMAND && onGateway.containsMatchIn(launch.baseUrl) }
         ?.let(SessionRoute::Head)
 
-    /** The head [launch] declared, when [headOf] still names that head on the declared port, or when the launch's
-     *  base URL is the Splice gateway, which no head's port answers and which names its head by the launch itself;
-     *  else UNKNOWN. */
+    /** The head [launch] declared, when [headOf] still names that head on the declared port; else UNKNOWN. */
     private fun onHead(launch: LaunchOwner, headOf: HeadOfPort): SessionRoute {
         val port = localHead.find(launch.baseUrl)?.groupValues?.get(1)?.toIntOrNull()
-        val gateway = launch.head != CLAUDE_COMMAND && onGateway.containsMatchIn(launch.baseUrl)
-        val head = if (gateway) launch.head else port?.let(headOf::invoke)
+        val head = port?.let(headOf::invoke)
         return if (head == launch.head) SessionRoute.Head(head) else SessionRoute.Unknown
     }
 

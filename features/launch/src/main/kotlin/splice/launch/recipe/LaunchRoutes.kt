@@ -168,7 +168,14 @@ public class LaunchRoutes(
         val skip = request.dangerouslySkipPermissions
         val notices = listOfNotNull(door.notice, inHeadFolder(request.inheritedConfigDir, service))
         val told = door.copy(notice = notices.takeIf { it.isNotEmpty() }?.joinToString("\n"))
-        answer(call, key, service.onDoor.outcome(told, request.extraArgs, skip, caller, headDirs), caller)
+        val outcome = service.onDoor.outcome(told, request.extraArgs, skip, caller, headDirs)
+        // Match the shim's original words, before a --profile could be stripped from an ordinary launch.
+        val moveFailure = if (side != null && outcome is LaunchOutcome.Ready) {
+            service.continueOnDoor(received.extraArgs, caller, heads, outcome.recipe)
+        } else {
+            null
+        }
+        answer(call, key, moveFailure ?: outcome, caller)
     }
 
     /** head-catalog: a `claude` started in a head's own Claude folder ([inherited], the CLAUDE_CONFIG_DIR its shell

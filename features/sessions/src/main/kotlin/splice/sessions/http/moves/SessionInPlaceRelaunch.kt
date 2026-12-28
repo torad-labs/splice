@@ -22,14 +22,22 @@ public interface SessionRelaunches {
 
     /** The argv that starts [record]'s session again as it was started, resumed by its id on [model] when known, or
      *  why splice cannot start it that way. */
-    public fun command(record: SessionRecord, model: String?): StartCommand
+    public fun command(
+        record: SessionRecord,
+        model: String?,
+        gateway: StartCommand.Ready? = null,
+    ): StartCommand
 }
 
 /** A Continue on that only moves sessions, such as the manager's: it relaunches none. */
 internal object NoRelaunches : SessionRelaunches {
     override fun model(record: SessionRecord): String? = null
 
-    override fun command(record: SessionRecord, model: String?): StartCommand = StartCommand.Refused(RELAUNCH_NONE)
+    override fun command(
+        record: SessionRecord,
+        model: String?,
+        gateway: StartCommand.Ready?,
+    ): StartCommand = StartCommand.Refused(RELAUNCH_NONE)
 }
 
 /** Keeps a relaunch in the session's existing pane while its client is replaced. */

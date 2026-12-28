@@ -21,10 +21,12 @@
 // before anything is ended.
 package splice.app.control
 
+import splice.app.control.mount.GatewayProgram
 import splice.app.control.mount.HeadStartCommands
 import splice.client.ClaudeArgv
 import splice.core.config.UserHome
 import splice.core.topology.CLAUDE_COMMAND
+import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.topology.LaunchDoor
 import splice.core.util.HandledFailures
 import splice.launch.recipe.CallerSettingsUnavailable
@@ -65,11 +67,19 @@ internal class RelaunchCommands(
 
     override fun model(record: SessionRecord): String? = models(record)
 
-    override fun command(record: SessionRecord, model: String?): StartCommand {
+    override fun command(
+        record: SessionRecord,
+        model: String?,
+        gateway: StartCommand.Ready?,
+    ): StartCommand {
         val session = record.sessionId ?: return StartCommand.Refused(UNREAD)
         val started = startedIn(record)
         return try {
-            fromRoute(record.route, started, session, model)
+            if (gateway != null) {
+                onDoor(gateway, started, session, model)
+            } else {
+                fromRoute(record.route, started, session, model)
+            }
         } catch (failure: CallerSettingsUnavailable) {
             HandledFailures.record("relaunch_commands.settings", failure)
             StartCommand.Refused("splice could not preserve the session’s --settings; nothing was ended")
@@ -112,6 +122,9 @@ internal class RelaunchCommands(
      *  machine's door and for another machine's `[remote.claude]`, else the command `splice install` linked for its
      *  `[remote.<command>]`. One that is not on this machine is refused, naming it, as a head's missing command is. */
     private fun doorProgram(door: LaunchDoor): StartCommand {
+        if (door.machine == null && door.command == CLAUDE_SPLICE_COMMAND) {
+            return GatewayProgram(installPaths).launch()
+        }
         val wrapped = door.machine == null || door.command == CLAUDE_COMMAND
         val linked = if (wrapped) {
             claude?.door()

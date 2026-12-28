@@ -16,7 +16,6 @@ import splice.core.session.SessionLines
 import splice.lifecycle.manager.ManagerHome
 import splice.sessions.http.TranscriptRoots
 import splice.sessions.manager.ManagerDrive
-import splice.sessions.manager.ManagerPointerStore
 import splice.sessions.manager.ManagerSession
 import splice.sessions.manager.ManagerTranscripts
 import splice.sessions.registry.SessionSource
@@ -35,14 +34,14 @@ internal class ManagerMount(
     lines: SessionLines,
 ) {
     private val blockingIo = ProcessDispatchers().io()
-    private val commands = HeadStartCommands(heads)
+    private val commands = wiring.startCommands
 
     private val manager = ManagerSession(
         // the splice.toml the daemon booted from: Main resolves it the same way, from the same environment
         home = HomeManagerFolder(
             ManagerHome(TopologyLoader.configPath(config.statePaths.envReader), config.statePaths.stateDir),
         ),
-        pointers = ManagerPointerStore(config.statePaths.stateDir),
+        pointers = wiring.manager,
         heads = FleetHeadChoices(resolver, heads, commands),
         ports = ManagerDrive(
             drive = wiring.drive,

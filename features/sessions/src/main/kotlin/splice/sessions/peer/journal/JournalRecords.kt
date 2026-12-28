@@ -140,7 +140,7 @@ internal object JournalRecords {
     /** The sender of a webhook test body: the peer itself, which no registry record vouches for. */
     fun self(name: String): Sender = Sender(name = name, check = PEER_CHECK_UNREGISTERED)
 
-    fun message(seq: Long, at: Long, entry: MessageEntry): String = codec.encodeToString(
+    fun message(seq: Long, at: Long, entry: MessageEntry, receipt: DeliveryStatus): String = codec.encodeToString(
         Message.serializer(),
         Message(
             seq = seq,
@@ -150,7 +150,7 @@ internal object JournalRecords {
             auth = entry.auth,
             text = entry.text,
             bytes = entry.bytes,
-            receipt = DeliveryStatus.DELIVERED.wire,
+            receipt = receipt.wire,
         ),
     )
 

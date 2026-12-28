@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Act, over, rowsOf, runningTurn, took } from "./log.js";
@@ -214,7 +214,7 @@ test("wake puts in the message itself under its sender's name, and none from an 
     writeFileSync(journal, JSON.stringify(mail) + "\n");
     expect(() => mailed("dp-test", "42")).toThrow("authenticated");
     writeFileSync(journal, "{corrupt-line\n" + JSON.stringify({ ...mail, auth: "token" }) + "\n");
-    expect(mailed("dp-test", "42")).toBe("Message from the session test-session:\n\nIs #42 merged?\nPlease answer.");
+    expect(mailed("dp-test", "42")).toBe("Message from the session test-session (mail 42):\n\nIs #42 merged?\nPlease answer.");
     writeFileSync(
       journal,
       JSON.stringify({ ...mail, seq: 3, auth: "token" }) + "\n" +
@@ -229,6 +229,56 @@ test("wake puts in the message itself under its sender's name, and none from an 
     else process.env.SPLICE_STATE_DIR = old;
   }
 });
+
+test("managed Project wake recovers the original ID and sender without advancing the cursor", () => {
+  const { root, id } = fixture();
+  const config = join(root, "config");
+  const profile = join(config, "claude-splice", "Claude-3p");
+  const dir = join(profile, "local-agent-mode-sessions", "account", "org");
+  const state = join(profile, "splice-wake");
+  const file = join(dir, id + ".json");
+  const audit = join(dir, "12345678", "audit.jsonl");
+  mkdirSync(join(dir, "12345678"), { recursive: true });
+  mkdirSync(state);
+  writeFileSync(file, JSON.stringify({ sessionId: id, cliSessionId: "cli", spaceId: "space" }));
+  const peer = desktopPeerId(file, "space")!;
+  const inbox = join(root, "peers", peer);
+  mkdirSync(inbox, { recursive: true });
+  const from = { check: "registered", name: "Test worker #5", claimedName: "node-5" };
+  const mail = { seq: 1, id: "worker:" + "x".repeat(121), kind: "message", text: "Same words", auth: "token", from };
+  const again = { ...mail, seq: 2, id: "next" };
+  const journal = join(inbox, "journal.jsonl");
+  const digest = (x: string) => createHash("sha256").update(x).digest("hex");
+  const path = (key: string) => join(state, digest(id + ":" + key));
+  const run = (key: string) => spawnSync(process.execPath,
+    [join(import.meta.dir, "main.ts"), "wake", peer, "--managed", "--id=" + key], {
+      encoding: "utf8", env: { ...process.env, XDG_CONFIG_HOME: config, SPLICE_STATE_DIR: root },
+    });
+  writeFileSync(journal, line({ ...mail, from: { ...from, check: "unregistered" } }));
+  expect(run(mail.id).stderr).toContain("authenticated");
+  writeFileSync(journal, line(mail, again));
+  const legacy = "Message from the session Test worker #5:\n\nSame words";
+  writeFileSync(path(mail.id), JSON.stringify({ hash: digest(legacy), start: 0, status: "submitted", uuid: "one" }));
+  writeFileSync(audit, line({ type: "user", uuid: "one", message: { content: legacy } }, cycle("started", "one")));
+  expect(JSON.parse(run(mail.id).stdout)).toMatchObject({ status: "delivered", uuid: "one", id: mail.id });
+  expect(JSON.parse(readFileSync(path(mail.id), "utf8")).status).toBe("delivered");
+  expect(existsSync(join(inbox, "read.cursor"))).toBe(false);
+
+  const second = "Message from the session node-5 (mail next):\n\nSame words";
+  writeFileSync(path(again.id), JSON.stringify({ hash: digest(second), start: 0 }));
+  utimesSync(path(again.id), 1, 1);
+  // An old pre-Send claim with no proof must get as far as the actual Desktop, not confirm the other ID.
+  expect(run(again.id).stderr).toContain("not active");
+  // Preserve the claim and its audit boundary until the composer is free.
+  expect(JSON.parse(readFileSync(path(again.id), "utf8"))).toEqual({ hash: digest(second), start: 0 });
+  const steer = "peer-" + digest(peer + "\0" + again.id).slice(0, 32);
+  const prompt = "Message from the session node-5:\n\nSame words";
+  writeFileSync(join(root, "desktop-steer.json"), JSON.stringify({ accepted: {
+    [steer]: { target: peer, delivery: "entered", digest: digest(peer + "\0" + prompt) },
+  } }));
+  expect(JSON.parse(run(again.id).stdout)).toMatchObject({ status: "delivered", id: again.id });
+  expect(existsSync(join(inbox, "read.cursor"))).toBe(false);
+}, 20_000);
 
 test("the command itself: --now is for the person's own signed message, and an ID already sent is never sent again", () => {
   const { root, id } = fixture();

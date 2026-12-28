@@ -160,22 +160,41 @@ function peerStateDir(peer: string) {
   return join(root, "peers", peer);
 }
 
-/** The mail itself, under the name of the session that sent it. */
-export function mailed(peer: string | undefined, id: string) {
+/** Match DesktopProjectMail: only a token-authenticated, registered envelope can supply the sender ID. */
+function projectMail(peer: string | undefined, id: string) {
   if (!peer) throw Error("Use a Project chat with a Splice peer inbox for wake.");
   const dir = peerStateDir(peer);
-  const mails = new Set<string>();
+  const mails = new Map<string, string[]>();
+  const address = (x: unknown): x is string => typeof x === "string" && /^[a-zA-Z0-9_.@-]+$/.test(x);
   for (const file of ["journal.jsonl", "journal.1.jsonl"]) {
     const path = join(dir, file);
     if (!existsSync(path)) continue;
     for (const line of readFileSync(path, "utf8").split("\n").slice(0, -1)) {
       const item = parseLine(line);
-      if (item?.kind === "message" && item.id === id && item.auth === "token" && item.from?.check === "registered" &&
-          typeof item.from.name === "string" && /^[a-zA-Z0-9_.@-]+$/.test(item.from.name)) mails.add(`Message from the session ${item.from.name}:\n\n${item.text}`);
+      if (item?.kind !== "message" || item.id !== id || item.auth !== "token" || item.from?.check !== "registered" ||
+          typeof item.text !== "string") continue;
+      const { claimedName, name, sessionId } = item.from;
+      const sender = [claimedName, name, sessionId].find(address);
+      if (!sender) continue;
+      const text = `Message from the session ${sender} (mail ${id}):\n\n${item.text}`;
+      // Old wakes used the title; old steers used the envelope ID. Never send either untagged form again.
+      mails.set(text, [text, ...[sender, name].filter(n => typeof n === "string").map(n =>
+        `Message from the session ${n}:\n\n${item.text}`)]);
     }
   }
   if (mails.size !== 1) throw Error("Use the unique --id of authenticated mail sent to this Project inbox.");
-  return [...mails][0]!;
+  const [text, formats] = [...mails][0]!;
+  const steerId = "peer-" + digest(peer + "\0" + id).slice(0, 32);
+  const entered = () => {
+    const entry = readRecord(join(dir, "../..", "desktop-steer.json"))?.accepted?.[steerId];
+    return entry?.target === peer && entry.delivery === "entered" &&
+      formats.some(words => digest(peer + "\0" + words.trim()) === entry.digest);
+  };
+  return { text, formats, entered };
+}
+
+export function mailed(peer: string | undefined, id: string) {
+  return projectMail(peer, id).text;
 }
 
 /** Marks the delivered mail read in the peer inbox so the chat does not fetch it a second time. */
@@ -214,9 +233,8 @@ function hisWords(content: unknown, text: string) {
   return ink(said) === ink(text) || (said.startsWith("<") && ink(said).endsWith(ink(text)));
 }
 
-export function receipt(audit: string, start: number, text: string) {
+export function receipt(audit: string, start: number, text: string, uuid?: string) {
   const started = new Set<string>();
-  let uuid: string | undefined;
   for (const row of since(audit, start)) {
     if (row.type === "command_lifecycle" && row.state === "started") started.add(row.command_uuid);
     if (!uuid && row.type === "user" && !row.isReplay && hisWords(row.message?.content, text)) uuid = row.uuid;
@@ -225,12 +243,15 @@ export function receipt(audit: string, start: number, text: string) {
 }
 
 type Receipt = { uuid?: string | undefined; status: string };
+const confirmationMs = 15_000;
+const desktopText = (words: string) => words.replace(/\r\n?|[\v\f\u2028\u2029]/g, "\n").replace(/[\0-\x08\x0e-\x1f\x7f]/g, "").trim();
+
 async function confirm(audit: string, look: () => Receipt | undefined, report: (result: Receipt) => void) {
   const changes = watch(audit);
   try {
     return await new Promise<void>((resolve, reject) => {
       let last = "";
-      const timer = setTimeout(() => last ? resolve() : reject(Error("Send unconfirmed. Retry with the same ID.")), 15000);
+      const timer = setTimeout(() => last ? resolve() : reject(Error("Send unconfirmed. Retry with the same ID.")), confirmationMs);
       function check() {
         try {
           const seen = look();
@@ -526,8 +547,12 @@ function resolveDesktopChat(config: string, target: string) {
 async function main() {
   const [action, target, ...options] = Bun.argv.slice(2);
   if (action === "features") return console.log(JSON.stringify({ features: FEATURES }));
-  const id = options.find(o => /^--id=[\w.-]{1,96}$/.test(o))?.slice(5);
-  if (!target || !id || !["wake", "bridge", "act"].includes(action!) || options.some(o => o !== "--replace-clipboard" && !(o === "--now" && action !== "wake") && !o.startsWith("--id="))) {
+  const managed = action === "wake" && options.includes("--managed");
+  const idPattern = action === "wake" ? /^--id=[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/ : /^--id=[\w.-]{1,96}$/;
+  const id = options.find(o => idPattern.test(o))?.slice(5);
+  if (!target || !id || !["wake", "bridge", "act"].includes(action!) || options.some(o =>
+      o !== "--replace-clipboard" && !(o === "--now" && action !== "wake") &&
+      !(managed && o === "--managed") && !o.startsWith("--id="))) {
     throw Error("Usage: splice-cowork wake|bridge|act <session> --id=unique-id [--replace-clipboard] [--now], or splice-cowork features. Bridge and act read signed JSON on stdin.");
   }
   const config = process.env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config");
@@ -535,9 +560,9 @@ async function main() {
   const state = join(profile, "splice-wake");
   mkdirSync(state, { mode: 0o700, recursive: true });
   const act = action === "act" ? bridgeAct(state, target, id, await Bun.stdin.text()) : undefined;
-  const given = act?.kind === "reply" ? act.text : action === "bridge" ? bridgeReply(state, target, id, await Bun.stdin.text()) : action === "wake" ? mailed(chat.peer, id) : "";
-  // As Desktop keeps it: it trims the ends.
-  const text = given.replace(/\r\n?|[\v\f\u2028\u2029]/g, "\n").replace(/[\0-\x08\x0e-\x1f\x7f]/g, "").trim();
+  const mail = action === "wake" ? projectMail(chat.peer, id) : undefined;
+  const given = act?.kind === "reply" ? act.text : action === "bridge" ? bridgeReply(state, target, id, await Bun.stdin.text()) : mail?.text ?? "";
+  const text = desktopText(given);
   if (!ink(text) && (!act || act.kind === "reply")) throw Error("Supply non-empty reply text on stdin.");
   const record = join(state, digest(chat.id + ":" + id));
   // Stands while words are in the box unsent: a caller that ends this program then would leave them there.
@@ -545,22 +570,38 @@ async function main() {
   const hash = digest(act ? "act\0" + JSON.stringify(act) : action === "bridge" ? "bridge\0" + given : given);
   const report = (event: { status: string; uuid?: string | undefined; reason?: string }) =>
     console.log(JSON.stringify({ session: chat.id, id, ownerVerified: action !== "wake", ...event }));
-  const seen = (start: number) => () => {
-    if (act && (act.kind !== "reply" || act.request)) return took(act, since(chat.audit, start)) ? { status: "delivered" } : undefined;
-    return receipt(chat.audit, start, text);
+  const delivered = (event: Receipt) => {
+    // The daemon must be able to recover a pending final receipt after a restart. It owns the cursor.
+    if (mail && !managed && event.status === "delivered") markRead(chat.peer, id);
+    report(event);
   };
-  if (existsSync(record)) {
+  const seen = (start: number, words = text, uuid?: string) => () => {
+    if (act && (act.kind !== "reply" || act.request)) return took(act, since(chat.audit, start)) ? { status: "delivered" } : undefined;
+    return receipt(chat.audit, start, words, uuid);
+  };
+  const previous = () => {
     const old = JSON.parse(readFileSync(record, "utf8"));
-    if (old.hash !== hash) throw Error("This ID already names another message. Use a new ID.");
-    if (old.status === "delivered") {
-      if (action === "wake") markRead(chat.peer, id);
-      return report({ uuid: old.uuid, status: old.status });
-    }
-    return confirm(chat.audit, seen(old.start), event => {
-      if (action === "wake" && event.status === "delivered") markRead(chat.peer, id);
-      report(event);
+    const words = old.hash === hash ? given : mail?.formats.find(f => digest(f) === old.hash);
+    if (words === undefined) throw Error("This ID already names another message. Use a new ID.");
+    return { old, words: desktopText(words), look: seen(old.start, desktopText(words), old.uuid) };
+  };
+  const follow = async () => {
+    const { old, look } = previous();
+    if (old.status === "delivered") return delivered({ uuid: old.uuid, status: old.status });
+    await confirm(chat.audit, look, event => {
+      writeFileSync(record, JSON.stringify({ hash: old.hash, start: old.start, ...event }));
+      delivered(event);
     });
-  }
+  };
+  if (mail?.entered()) return delivered({ status: "delivered" });
+  // An interrupted pre-Send claim has only hash/start. Keep its identity until the composer is ours.
+  // A UUID, a completed Send action, or any evidence of submission rules out another send.
+  const interrupted = () => {
+    const { old, words, look } = previous();
+    return mail && !old.status && !old.uuid && !old.sent &&
+      Date.now() - statSync(record).mtimeMs >= confirmationMs && !look() ? words : undefined;
+  };
+  if (existsSync(record) && !interrupted()) return follow();
   const pid = currentPid(join(profile, "SingletonLock"));
   if (!pid || !existsSync("/proc/" + pid) || realpathSync("/proc/" + pid + "/exe") !== realpathSync(desktop))
     throw Error("Cowork wake is not active. Start Claude (Splice) with renderer accessibility and retry this ID.");
@@ -754,14 +795,14 @@ async function main() {
   };
 
   /** Pastes the words, piece by piece. "edited": the box held unexpected text and will be cleared and retried. */
-  async function type(clipboard: Lent, words = text) {
+  async function type(clipboard: Lent, words = text, replacing = draft) {
     let inBox = "";
     for (const piece of pieces(words)) {
       await clipboard.put(piece);
       const before = inBox;
       inBox += piece;
       const how = await withKeyboard(signal => {
-        if (draft !== undefined && !before) return uiAsync("over", inBox, draft, signal);
+        if (replacing !== undefined && !before) return uiAsync("over", inBox, replacing, signal);
         return uiAsync("paste-piece", inBox, before, signal);
       });
       if (how !== "done") return how;
@@ -821,7 +862,9 @@ async function main() {
     draft = undefined;
     try {
       // Another run of this same request was ahead of this one.
-      if (existsSync(record)) break;
+      const resume = existsSync(record) ? interrupted() : undefined;
+      if (existsSync(record) && !resume) break;
+      if (mail?.entered()) return delivered({ status: "delivered" });
       const place = ui("look");
       if (place === "waits") continue;
       if (process.env.WAYLAND_DISPLAY && place !== "here") {
@@ -891,7 +934,7 @@ async function main() {
       }
       const press = act && act.kind !== "reply";
       if (!press) {
-        const ready = ui("ready");
+        const ready = ui("ready", text, resume);
         if (ready === "interrupted") { interruptedBy(); continue; }
         if (ready === "waits") {
           if (pause === "now") { await restoreFocus(); release(); await Bun.sleep(300); continue; }
@@ -906,7 +949,7 @@ async function main() {
         clipboard = process.env.WAYLAND_DISPLAY ? borrowClipboard() : borrowXClipboard(options.includes("--replace-clipboard"));
         if (draft !== undefined) writeFileSync(record + ".draft", draft, { mode: 0o600 });
         writeFileSync(typing, "", { mode: 0o600 });
-        const typed = await type(clipboard).catch(async error => {
+        const typed = await type(clipboard, text, ready === "here" ? resume : draft).catch(async error => {
           // Nothing was sent: what went in is taken out again.
           if (await withdraw() === "edited") await clearBox(clipboard);
           if (existsSync(typing)) unlinkSync(typing);
@@ -919,7 +962,15 @@ async function main() {
           continue;
         }
       }
+      const entered = mail?.entered();
+      if (entered || (resume && !interrupted())) {
+        if (await withdraw() === "edited") await clearBox(clipboard);
+        if (existsSync(typing)) unlinkSync(typing);
+        if (entered) return delivered({ status: "delivered" });
+        break;
+      }
       start = statSync(chat.audit).size;
+      if (resume) unlinkSync(record);
       writeFileSync(record, JSON.stringify({ hash, start }), { mode: 0o600, flag: "wx" });
       if (!press) unlinkSync(typing);
       const ended = ui(press ? "press" : "submit");
@@ -938,6 +989,7 @@ async function main() {
         continue;
       }
       sent = true;
+      if (mail) writeFileSync(record, JSON.stringify({ hash, start, sent }));
       break;
     } finally {
       if (draft !== undefined) {
@@ -961,12 +1013,7 @@ async function main() {
       release();
     }
   }
-  const { start } = JSON.parse(readFileSync(record, "utf8"));
-  await confirm(chat.audit, seen(start), event => {
-    writeFileSync(record, JSON.stringify({ hash, start, ...event }));
-    if (action === "wake" && event.status === "delivered") markRead(chat.peer, id);
-    report(event);
-  });
+  await follow();
 }
 
 function currentPid(path: string) {

@@ -1,5 +1,6 @@
 package splice.app.desktop
 
+import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -8,6 +9,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
@@ -28,6 +30,7 @@ import splice.core.config.Knob
 import splice.core.failure.HeadVoice
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.core.util.Utf8Digest
 import splice.desktop.steer.CoworkWakeRunner
 import splice.desktop.steer.DesktopDeliveryTiming
 import splice.desktop.steer.DesktopPeerDirectDelivery
@@ -41,6 +44,7 @@ import splice.desktop.steer.WakeOutcome
 import splice.head.admission.AdmissionErrorBody
 import splice.http.ingress.HeapIngress
 import splice.sessions.peer.store.DeliveryStatus
+import splice.sessions.peer.store.PeerLabel
 import splice.sessions.peer.store.PeerOutbox
 import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerRegistration
@@ -52,6 +56,7 @@ import splice.sessions.peercontrol.DesktopPeerReceipt
 import splice.sessions.peercontrol.DesktopProjectDelivery
 import splice.sessions.peercontrol.PeerHelpers
 import splice.sessions.peercontrol.PeerParts
+import splice.sessions.peercontrol.PeerSelfRoutes
 import splice.sessions.peercontrol.PeerServiceSource
 import splice.sessions.peercontrol.PeerServices
 import splice.sessions.peercontrol.RunningHelper
@@ -174,7 +179,7 @@ class DesktopPeerDirectDeliveryTest {
             },
             log = LogSink {},
             store = fx.store,
-            receiptFor = RecoveredReceiptFactory { _, msgId, addr ->
+            receiptFor = RecoveredReceiptFactory { _, msgId, _, addr ->
                 if (!helperReady.get()) {
                     null
                 } else {
@@ -214,6 +219,12 @@ class DesktopPeerDirectDeliveryTest {
               sleep 30
               exit 1
             fi
+            if [ ! -f "$marker.empty" ]; then
+              echo 1 > "$marker.empty"
+              exit 0
+            fi
+            echo '{"id":"other","status":"delivered","uuid":"unrelated"}'
+            echo '{"id":"msg-hang","status":"submitted","uuid":"u-hang"}'
             exit 0
             """.trimIndent() + "\n",
         )
@@ -237,6 +248,12 @@ class DesktopPeerDirectDeliveryTest {
                 "Recover from hung wake",
                 DesktopPeerReceipt { status, detail -> receipts += status to detail },
             )
+            withTimeout(10_000L) {
+                while (receipts.none { it.second?.contains("command to start") == true }) yield()
+            }
+            assertEquals(0L, fx.mailbox.readCursor(fx.dpPeer))
+            assertTrue(receipts.any { it.second?.contains("without a delivery receipt") == true })
+            Files.writeString(fx.auditFile, lifecycle("u-hang"))
             withTimeout(10_000L) {
                 val delivered = { receipts.any { it.first == DeliveryStatus.DELIVERED } }
                 while (fx.mailbox.readCursor(fx.dpPeer) < 1L || !delivered()) yield()
@@ -262,7 +279,7 @@ class DesktopPeerDirectDeliveryTest {
             val firstStarted = CompletableDeferred<Unit>()
             val releaseFirst = CompletableDeferred<Unit>()
             val landed = """{"type":"user","uuid":"u-landed","message":{"role":"user","content":""" +
-                """"Message from the session eli:\n\nAlready landed"}}"""
+                """"Message from the session eli (mail msg-3):\n\nAlready landed"}}"""
             val onReceipt: (String) -> DesktopPeerReceipt = { id ->
                 DesktopPeerReceipt { status, _ -> receipts += id to status }
             }
@@ -278,7 +295,7 @@ class DesktopPeerDirectDeliveryTest {
                         releaseFirst.await()
                     }
                     if (msgId == "msg-3") {
-                        Files.writeString(fx.auditFile, "$landed\n")
+                        Files.writeString(fx.auditFile, "$landed\n" + lifecycle("u-landed", "queued"))
                         inFlight.decrementAndGet()
                         WakeOutcome.Waiting("wake timed out")
                     } else {
@@ -301,6 +318,9 @@ class DesktopPeerDirectDeliveryTest {
                 assertEquals(listOf("msg-1", "msg-2"), order.toList())
 
                 delivery.deliver(fx.dpPeer, "msg-3", "eli", "Already landed", onReceipt("msg-3"))
+                withTimeout(5_000L) { while (("msg-3" to DeliveryStatus.HELD) !in receipts) yield() }
+                assertEquals(2L, fx.mailbox.readCursor(fx.dpPeer))
+                Files.writeString(fx.auditFile, lifecycle("u-landed"), java.nio.file.StandardOpenOption.APPEND)
                 withTimeout(5_000L) {
                     val done = { receipts.any { it == ("msg-3" to DeliveryStatus.DELIVERED) } }
                     while (fx.mailbox.readCursor(fx.dpPeer) < 3L || !done()) yield()
@@ -344,7 +364,8 @@ class DesktopPeerDirectDeliveryTest {
                 "Chat archived",
                 DesktopPeerReceipt { status, detail -> receipts += status to detail },
             )
-            withTimeout(5_000L) { while (receipts.isEmpty()) yield() }
+            // The terminal receipt goes first; the cursor is the last durable step.
+            withTimeout(5_000L) { while (fx.mailbox.readCursor(fx.dpPeer) < 1L) yield() }
             assertEquals(DeliveryStatus.DROPPED, receipts.single().first)
             assertEquals(0, wakes.get())
             assertEquals(1L, fx.mailbox.readCursor(fx.dpPeer))
@@ -400,33 +421,44 @@ class DesktopPeerDirectDeliveryTest {
     }
 
     @Test
-    fun `restart with message already handed over resolves Duplicate without hanging`() = testApplication {
+    fun `restart before entered keeps peer ID and orders identical mail behind the receipt`() = testApplication {
         val fx = peerFixture("dup-restart")
-        fx.writeJournal(1L, "msg-dup", "eli", "Already handed", senderAddress = "uds:/tmp/sender.sock")
+        val sender = "worker-1"
+        val address = "uds:/tmp/sender.sock"
+        fx.writeJournal(1L, "msg-dup", "Worker #1 (busy)", "Same words", address, sender)
+        fx.writeJournal(2L, "msg-next", "Worker #1 (busy)", "Same words", address, sender)
+        fx.writeJournal(3L, "msg-last", "Worker #1 (busy)", "Follow up", address, sender)
         val nowMs = AtomicLong(10_000L)
         val steerBefore = desktopSteer(fx, nowMs)
-        val delivery1 = DesktopPeerDirectDelivery(
-            steer = { steerBefore },
-            mail = { fx.mailbox },
-            wake = CoworkWakeRunner { _, _, _ -> WakeOutcome.Delivered },
-            log = LogSink {},
-            store = fx.store,
-            timing = fastTiming,
-        )
-        val handed = coroutineScope {
+        val oldId = "peer-" + Utf8Digest().of("${fx.dpPeer}\u0000msg-dup").take(32)
+        coroutineScope {
             val poll = async { steerBefore.takeNext(fx.cliId, timeoutMs = 5_000L) }
             while (!steerBefore.isListening(fx.cliId)) yield()
-            delivery1.deliver(fx.dpPeer, "msg-dup", "eli", "Already handed", null)
-            withTimeout(5_000L) { poll.await() }
+            // The original daemon handed off the untagged envelope, not the display title.
+            steerBefore.submitPeer(fx.dpPeer, oldId, "Message from the session $sender:\n\nSame words")
+            assertEquals(oldId, poll.await()?.id)
         }
-        assertTrue(handed != null)
-        delivery1.close()
 
-        // Daemon restarts with persisted desktop-steer.json (msg-dup is HANDED); recovery gets Duplicate(HANDED).
+        val queued = buildJsonObject {
+            put("type", "user")
+            put("uuid", "queued-id")
+            put("isReplay", true)
+            put(
+                "plugin_prompt",
+                buildJsonObject {
+                    put("name", "splice-steer")
+                    put("text", "Message from the session $sender:\n\nSame words")
+                },
+            )
+            put("message", buildJsonObject { put("content", "The splice-steer plugin sent queued mail") })
+        }
+        Files.writeString(fx.auditFile, "$queued\n" + lifecycle("other"))
         val steerAfter = desktopSteer(fx, nowMs)
         val wakes = CopyOnWriteArrayList<String>()
-        val receipts = CopyOnWriteArrayList<DeliveryStatus>()
-        val delivery2 = DesktopPeerDirectDelivery(
+        val receipts = CopyOnWriteArrayList<Pair<String, DeliveryStatus>>()
+        val helperReady = AtomicBoolean(true)
+        val waitingForHelper = CompletableDeferred<Unit>()
+        val delivery = DesktopPeerDirectDelivery(
             steer = { steerAfter },
             mail = { fx.mailbox },
             wake = CoworkWakeRunner { _, msgId, _ ->
@@ -435,26 +467,98 @@ class DesktopPeerDirectDeliveryTest {
             },
             log = LogSink {},
             store = fx.store,
-            receiptFor = RecoveredReceiptFactory { _, _, _ ->
-                DesktopPeerReceipt { status, _ -> receipts += status }
+            receiptFor = RecoveredReceiptFactory { _, id, _, _ ->
+                if (helperReady.get()) {
+                    DesktopPeerReceipt { status, _ -> receipts += id to status }
+                } else {
+                    waitingForHelper.complete(Unit)
+                    null
+                }
             },
             timing = fastTiming,
         )
         try {
-            delivery2.startRecovery()
-            // Mod comes back and reports entered on the already-handed steer ID.
-            steerAfter.recordReceipt(checkNotNull(handed).id, SteerDelivery.ENTERED)
-            withTimeout(5_000L) { while (fx.mailbox.readCursor(fx.dpPeer) < 1L || receipts.isEmpty()) yield() }
-            assertEquals(listOf(DeliveryStatus.DELIVERED), receipts.toList())
-            assertTrue(wakes.isEmpty(), "confirmed entered duplicate must not wake again")
+            delivery.startRecovery()
+            steerAfter.recordReceipt(oldId, SteerDelivery.UNKNOWN)
+            withTimeout(5_000L) { while (receipts.isEmpty()) yield() }
+            assertEquals("msg-dup" to DeliveryStatus.HELD, receipts.single())
+            helperReady.set(false)
+            steerAfter.recordReceipt(oldId, SteerDelivery.ENTERED)
+            withTimeout(5_000L) { waitingForHelper.await() }
+            assertEquals(0L, fx.mailbox.readCursor(fx.dpPeer))
+            helperReady.set(true)
+            withTimeout(5_000L) { while (fx.mailbox.readCursor(fx.dpPeer) < 3L) yield() }
+            assertEquals(listOf("msg-next", "msg-last"), wakes.toList())
+            assertEquals(
+                listOf("msg-dup" to DeliveryStatus.HELD) +
+                    listOf("msg-dup", "msg-next", "msg-last").map { it to DeliveryStatus.DELIVERED },
+                receipts.toList(),
+            )
         } finally {
-            delivery2.close()
+            delivery.close()
         }
     }
 
     @Test
+    fun `status reconciles an old held receipt only with an ID and sender bound wake`() = testApplication {
+        val fx = peerFixture("held-status")
+        val sender = "worker-5"
+        val registration = fx.store.register(
+            PeerRequest(sender, fx.root.toString(), listOf("*")),
+            emptySet(),
+        ) as PeerRegistration.Registered
+        val key = Files.readString(registration.keyFile).trim()
+        val principal = checkNotNull(fx.store.principal("Bearer $key"))
+        fx.writeJournal(1L, "wake-1", "Worker #5", "hello", senderId = sender)
+        val dir = Files.createDirectories(fx.stateDir.resolve("peers/$sender"))
+        val target = """{"name":"${fx.dpPeer}"}"""
+        val sent = """{"at":1,"id":"wake-1","to":$target,"bytes":5,"outcome":"submitted"}"""
+        val held = """{"seq":1,"kind":"receipt","origMsgId":"wake-1","at":2,"status":"held","detail":"screen locked"}"""
+        Files.writeString(dir.resolve("outbox.jsonl"), "$sent\n")
+        Files.writeString(dir.resolve("journal.jsonl"), "$held\n")
+        val delivery = DesktopPeerDirectDelivery(
+            steer = { null },
+            mail = { fx.mailbox },
+            wake = CoworkWakeRunner { _, _, _ -> error("Status must not send") },
+            log = LogSink {},
+            store = fx.store,
+        )
+        val sessions = SessionRegistry(dir, RouteOfPid { SessionRoute.Unknown })
+        val services = PeerServiceSource { PeerServices(mail = fx.mailbox) }
+        val parts = PeerParts(fx.store, sessions, null, services, LogSink {}, desktopDelivery = delivery)
+        val self = PeerSelfRoutes(parts)
+        application { routing { get("/api/peers/self/sent/{msgId}") { self.sent(call, principal) } } }
+        val path = "/api/peers/self/sent/wake-1"
+        val state = Files.createDirectories(fx.xdg.resolve("claude-splice/Claude-3p/splice-wake"))
+        val local = fx.chatFile.fileName.toString().removeSuffix(".json")
+        val wake = state.resolve(Utf8Digest().of("$local:wake-1"))
+        try {
+            Files.writeString(wake, """{"hash":"unrelated","uuid":"u1","status":"delivered"}""")
+            assertTrue("screen locked" in client.get(path).bodyAsText())
+            val hash = Utf8Digest().of("Message from the session Worker #5:\n\nhello")
+            Files.writeString(wake, """{"hash":"$hash","uuid":"u1","status":"submitted"}""")
+            assertTrue("screen locked" in client.get(path).bodyAsText())
+            val started = """{"type":"command_lifecycle","state":"started","command_uuid":"u1",""" +
+                """"timestamp":"2026-01-01T12:34:56Z"}"""
+            Files.writeString(fx.auditFile, "$started\n")
+            assertTrue("delivered" in client.get(path).bodyAsText())
+            Files.writeString(wake, """{"hash":"$hash","uuid":"u1","status":"delivered"}""")
+            val final = client.get(path).bodyAsText()
+            assertTrue("delivered" in final && "screen locked" !in final, final)
+            assertEquals(0L, fx.mailbox.readCursor(fx.dpPeer))
+        } finally {
+            delivery.close()
+        }
+    }
+
+    private fun lifecycle(id: String, state: String = "started") =
+        """{"type":"command_lifecycle","command_uuid":"$id","state":"$state"}""" + "\n"
+
+    @Test
     fun `unknown steer arrives once via audit when landed or via wake when absent`() = testApplication {
         val fx = peerFixture("unknown-once")
+        val project = Files.createDirectories(fx.auditFile.parent.resolve(".claude/projects/fixture"))
+        val transcript = Files.createFile(project.resolve("${fx.cliId}.jsonl"))
         fx.writeJournal(1L, "msg-unk-audit", "eli", "Landed before stop")
         fx.writeJournal(2L, "msg-unk-wake", "eli", "Lost on stop")
         val steer = desktopSteer(fx, AtomicLong(10_000L))
@@ -482,11 +586,20 @@ class DesktopPeerDirectDeliveryTest {
                 delivery.deliver(fx.dpPeer, "msg-unk-audit", "eli", "Landed before stop", onReceipt("msg-unk-audit"))
                 withTimeout(5_000L) { checkNotNull(poll1.await()) }
             }
-            val landed = """{"type":"user","uuid":"u1","message":{"role":"user","content":""" +
-                """"Message from the session eli:\n\nLanded before stop"}}"""
-            Files.writeString(fx.auditFile, "$landed\n")
+            val attachment = buildJsonObject {
+                put("type", "queued_command")
+                put("source_uuid", "u1")
+                put("origin", buildJsonObject { put("kind", "plugin"); put("name", "splice-steer") })
+                put("prompt", handed1.text)
+            }
+            Files.writeString(transcript, """{"type":"attachment","uuid":"other","attachment":$attachment}""" + "\n")
+            Files.writeString(fx.auditFile, lifecycle("other"))
             steer.recordReceipt(handed1.id, SteerDelivery.UNKNOWN)
-            withTimeout(5_000L) { while (fx.mailbox.readCursor(fx.dpPeer) < 1L || receipts.size < 1) yield() }
+            withTimeout(5_000L) { while (receipts.isEmpty()) yield() }
+            assertEquals("msg-unk-audit" to DeliveryStatus.HELD, receipts.single())
+            assertEquals(0L, fx.mailbox.readCursor(fx.dpPeer))
+            Files.writeString(fx.auditFile, lifecycle("u1"), java.nio.file.StandardOpenOption.APPEND)
+            withTimeout(5_000L) { while (fx.mailbox.readCursor(fx.dpPeer) < 1L) yield() }
             assertTrue(wakes.isEmpty(), "UNKNOWN message found in audit.jsonl must not wake")
 
             // Case B: UNKNOWN receipt and NOT in audit.jsonl -> falls through to wake and delivers once.
@@ -496,17 +609,75 @@ class DesktopPeerDirectDeliveryTest {
                 delivery.deliver(fx.dpPeer, "msg-unk-wake", "eli", "Lost on stop", onReceipt("msg-unk-wake"))
                 withTimeout(5_000L) { checkNotNull(poll2.await()) }
             }
+            val replay = buildJsonObject {
+                put("type", "user")
+                put("uuid", "u2")
+                put("isReplay", true)
+                put("message", buildJsonObject { put("content", handed2.text) })
+            }
+            Files.writeString(fx.auditFile, "$replay\n", java.nio.file.StandardOpenOption.APPEND)
             steer.recordReceipt(handed2.id, SteerDelivery.UNKNOWN)
-            withTimeout(5_000L) { while (fx.mailbox.readCursor(fx.dpPeer) < 2L || receipts.size < 2) yield() }
+            withTimeout(5_000L) { while (fx.mailbox.readCursor(fx.dpPeer) < 2L) yield() }
             assertEquals(listOf("msg-unk-wake"), wakes.toList())
             assertEquals(
-                listOf("msg-unk-audit" to DeliveryStatus.DELIVERED, "msg-unk-wake" to DeliveryStatus.DELIVERED),
+                listOf(
+                    "msg-unk-audit" to DeliveryStatus.HELD,
+                    "msg-unk-audit" to DeliveryStatus.DELIVERED,
+                    "msg-unk-wake" to DeliveryStatus.DELIVERED,
+                ),
                 receipts.toList(),
             )
         } finally {
             delivery.close()
         }
     }
+
+    private fun desktopSteer(fx: DesktopMailFixture, nowMs: AtomicLong): DesktopSteer {
+        val paths = SignedSteerPaths(fx.stateDir, fx.xdg)
+        return DesktopSteer(
+            fx.stateDir.resolve("desktop-steer.json"),
+            SignedSteerVerifier(paths.keyPaths()),
+            paths = paths,
+            clock = { nowMs.get() },
+            waitForModMs = 0L,
+        )
+    }
+
+    private suspend fun peerFixture(tag: String): DesktopMailFixture {
+        val root = tempDir.resolve("fx-$tag")
+        val xdg = root.resolve("xdg")
+        val acctDir = Files.createDirectories(
+            xdg.resolve("claude-splice/Claude-3p/local-agent-mode-sessions/01234567/89abcdef"),
+        )
+        val spaceId = "space-$tag"
+        Files.writeString(acctDir.resolve("spaces.json"), """{"spaces":[{"id":"$spaceId","name":"Work"}]}""")
+        val shortId = "12345678"
+        val localId = "local_$shortId-0000-0000-0000-000000000000"
+        val cliId = UUID.randomUUID().toString()
+        val chatFile = acctDir.resolve("$localId.json")
+        val chatDir = Files.createDirectories(acctDir.resolve(shortId))
+        val hostCwd = Files.createDirectories(chatDir.resolve("host-cwd"))
+        val auditFile = chatDir.resolve("audit.jsonl")
+        Files.writeString(
+            chatFile,
+            """{"sessionId":"$localId","cliSessionId":"$cliId","spaceId":"$spaceId",""" +
+                """"hostLoopMode":true,"isArchived":false}""",
+        )
+        val suffix = UUID.nameUUIDFromBytes("$chatFile:\"$spaceId\"".toByteArray())
+            .toString().replace("-", "").take(28)
+        val dpPeer = "dp-$suffix"
+        val store = PeerStore(root.resolve("settings"))
+        store.register(PeerRequest(name = dpPeer, cwd = hostCwd.toString(), sendTo = listOf("*")), emptySet())
+        val stateDir = root.resolve("state")
+        Files.createDirectories(stateDir.resolve("peers/$dpPeer"))
+        val mailbox = PeerMailbox(store, stateDir, LogSink {})
+        return DesktopMailFixture(dpPeer, cliId, root, store, mailbox, auditFile, chatFile)
+    }
+}
+
+class DesktopProjectDiscoveryTest {
+    @TempDir
+    lateinit var tempDir: Path
 
     @Test
     fun `sending to an unregistered dp- chat registers only that chat on demand and delivers in one step`() =
@@ -538,7 +709,12 @@ class DesktopPeerDirectDeliveryTest {
             val archivedPeer = writeChat("22222222", "sp-live", "Done thread", archived = true)
             val store = PeerStore(root.resolve("settings"))
             val senderReg = store.register(
-                PeerRequest(name = "eli", cwd = root.toString(), sendTo = listOf("*")),
+                PeerRequest(
+                    name = "eli",
+                    cwd = root.toString(),
+                    sendTo = listOf("*"),
+                    label = PeerLabel(displayName = targetPeer),
+                ),
                 emptySet(),
             ) as PeerRegistration.Registered
             val senderKey = Files.readString(senderReg.keyFile).trim()
@@ -662,80 +838,46 @@ class DesktopPeerDirectDeliveryTest {
         assertEquals(key, Files.readString((migrated as PeerRegistration.Registered).keyFile))
         assertEquals(null, store.nativeOwners[dp])
     }
+}
 
-    private fun desktopSteer(fx: PeerFixture, nowMs: AtomicLong): DesktopSteer {
-        val paths = SignedSteerPaths(fx.stateDir, fx.xdg)
-        return DesktopSteer(
-            fx.stateDir.resolve("desktop-steer.json"),
-            SignedSteerVerifier(paths.keyPaths()),
-            paths = paths,
-            clock = { nowMs.get() },
-            waitForModMs = 0L,
-        )
-    }
-
-    private data class PeerFixture(
-        val dpPeer: String,
-        val cliId: String,
-        val root: Path,
-        val store: PeerStore,
-        val mailbox: PeerMailbox,
-        val auditFile: Path,
-        val chatFile: Path,
+private data class DesktopMailFixture(
+    val dpPeer: String,
+    val cliId: String,
+    val root: Path,
+    val store: PeerStore,
+    val mailbox: PeerMailbox,
+    val auditFile: Path,
+    val chatFile: Path,
+) {
+    val stateDir: Path = root.resolve("state")
+    val xdg: Path = root.resolve("xdg")
+    private val journalFile: Path = stateDir.resolve("peers/$dpPeer/journal.jsonl")
+    fun writeJournal(
+        seq: Long,
+        id: String,
+        fromName: String,
+        text: String,
+        senderAddress: String? = null,
+        senderId: String? = null,
     ) {
-        val stateDir: Path = root.resolve("state")
-        val xdg: Path = root.resolve("xdg")
-        private val journalFile: Path = stateDir.resolve("peers/$dpPeer/journal.jsonl")
-        fun writeJournal(seq: Long, id: String, fromName: String, text: String, senderAddress: String? = null) {
-            val row = buildJsonObject {
-                put("seq", seq)
-                put("at", 1_000L + seq)
-                put("kind", "message")
-                put("id", id)
-                put("auth", "token")
-                put(
-                    "from",
-                    buildJsonObject {
-                        put("name", fromName)
-                        put("check", "registered")
-                        senderAddress?.let { put("address", it) }
-                    },
-                )
-                put("text", text)
-            }
-            val prev = if (Files.exists(journalFile)) Files.readString(journalFile) else ""
-            Files.writeString(journalFile, "$prev$row\n")
+        val row = buildJsonObject {
+            put("seq", seq)
+            put("at", 1_000L + seq)
+            put("kind", "message")
+            put("id", id)
+            put("auth", "token")
+            put(
+                "from",
+                buildJsonObject {
+                    put("name", fromName)
+                    senderId?.let { put("claimedName", it) }
+                    put("check", "registered")
+                    senderAddress?.let { put("address", it) }
+                },
+            )
+            put("text", text)
         }
-    }
-
-    private suspend fun peerFixture(tag: String): PeerFixture {
-        val root = tempDir.resolve("fx-$tag")
-        val xdg = root.resolve("xdg")
-        val acctDir = Files.createDirectories(
-            xdg.resolve("claude-splice/Claude-3p/local-agent-mode-sessions/01234567/89abcdef"),
-        )
-        val spaceId = "space-$tag"
-        Files.writeString(acctDir.resolve("spaces.json"), """{"spaces":[{"id":"$spaceId","name":"Work"}]}""")
-        val shortId = "12345678"
-        val localId = "local_$shortId-0000-0000-0000-000000000000"
-        val cliId = UUID.randomUUID().toString()
-        val chatFile = acctDir.resolve("$localId.json")
-        val chatDir = Files.createDirectories(acctDir.resolve(shortId))
-        val hostCwd = Files.createDirectories(chatDir.resolve("host-cwd"))
-        val auditFile = chatDir.resolve("audit.jsonl")
-        Files.writeString(
-            chatFile,
-            """{"sessionId":"$localId","cliSessionId":"$cliId","spaceId":"$spaceId",""" +
-                """"hostLoopMode":true,"isArchived":false}""",
-        )
-        val suffix = UUID.nameUUIDFromBytes("$chatFile:\"$spaceId\"".toByteArray())
-            .toString().replace("-", "").take(28)
-        val dpPeer = "dp-$suffix"
-        val store = PeerStore(root.resolve("settings"))
-        store.register(PeerRequest(name = dpPeer, cwd = hostCwd.toString(), sendTo = listOf("*")), emptySet())
-        val stateDir = root.resolve("state")
-        Files.createDirectories(stateDir.resolve("peers/$dpPeer"))
-        val mailbox = PeerMailbox(store, stateDir, LogSink {})
-        return PeerFixture(dpPeer, cliId, root, store, mailbox, auditFile, chatFile)
+        val prev = if (Files.exists(journalFile)) Files.readString(journalFile) else ""
+        Files.writeString(journalFile, "$prev$row\n")
     }
 }

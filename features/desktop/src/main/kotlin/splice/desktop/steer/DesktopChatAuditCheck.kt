@@ -1,13 +1,14 @@
 package splice.desktop.steer
 
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonObject
+import splice.core.config.UserHome
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
+import splice.core.util.Utf8Digest
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.file.Files
@@ -17,84 +18,174 @@ import java.nio.file.StandardOpenOption
 import java.time.Instant
 import java.time.format.DateTimeParseException
 
-private const val AUDIT_JSONL: String = "audit.jsonl"
-private const val HOST_CWD: String = "host-cwd"
+internal enum class MailCommand { ABSENT, SUBMITTED, STARTED, REJECTED }
 
-/**
- * Checks a Desktop project chat's `audit.jsonl` to see whether a formatted peer message has already landed,
- * preventing duplicate sends across wake retries or daemon restarts.
- */
-internal class DesktopChatAuditCheck {
+/** Follow one message, including starts written before the corresponding user row. Only complete lines count. */
+internal class DesktopChatAuditCheck(
+    private val mail: DesktopProjectMail,
+    cwd: String?,
+    recovering: Boolean,
+    private val minTimestampMs: Long,
+) {
+    private val chat = cwd?.let(Path::of)?.let { if (it.fileName.toString() == "host-cwd") it.parent else it }
+    private val log = DesktopAuditLines(chat?.resolve("audit.jsonl"), recovering)
+    private val transcripts = transcripts(recovering)
+    private val eventMarkers = listOf("command_lifecycle", mail.id, "plugin_prompt", "queued_command")
+    private var priorPrompts = 0
+    private val seenPrompts = mutableSetOf<String>()
+    private val commands = mutableSetOf<String>()
+    private val started = mutableMapOf<String, Long?>()
+    private val rejected = mutableSetOf<String>()
     private val leadingTags = Regex("^(?:<[a-z-]+>[\\s\\S]*?</[a-z-]+>\\s*)+")
-    private val invisible = Regex("[\u00a0\u200b-\u200d\ufeff]")
-    private val spaces = Regex("[ \\t]+")
+    private val invisible = Regex("[\\s\\p{C}]+")
+    private val link = Regex("""\[([^\]\s]+)]\((?:https?://|mailto:)\1/?\)""")
+    private val expected = normalize(mail.formatted)
 
-    fun currentOffset(cwd: String?): Long {
-        val file = auditFile(cwd) ?: return 0L
-        return try {
-            if (Files.isRegularFile(file, NOFOLLOW_LINKS)) Files.size(file) else 0L
-        } catch (failure: IOException) {
-            HandledFailures.record("desktop.peer_direct.audit_size", failure)
-            0L
-        }
-    }
+    /** Let the helper reconcile its existing per-ID receipt (including old, untagged wakes) before a new steer. */
+    fun hasWakeRecord(): Boolean = wakeFile() != null
 
-    fun containsMessage(
-        cwd: String?,
-        formattedText: String,
-        minOffset: Long = 0L,
-        minTimestampMs: Long = 0L,
-    ): Boolean {
-        val file = auditFile(cwd) ?: return false
-        if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) return false
-        val expected = normalize(formattedText)
-        val lines = readLinesFrom(file, minOffset)
-        return lines.any { line -> matchesRow(line, expected, minTimestampMs) }
-    }
-
-    private fun auditFile(cwd: String?): Path? {
-        if (cwd.isNullOrBlank()) return null
-        val path = Path.of(cwd)
-        val chatDir = if (path.fileName?.toString() == HOST_CWD) path.parent else path
-        return chatDir?.resolve(AUDIT_JSONL)
-    }
-
-    private fun readLinesFrom(file: Path, minOffset: Long): List<String> = try {
-        Files.newByteChannel(file, StandardOpenOption.READ).use { channel ->
-            val len = channel.size()
-            val start = if (minOffset in 1L..len) minOffset else 0L
-            channel.position(start)
-            val remaining = (len - start).toInt()
-            if (remaining <= 0) return emptyList()
-            val buffer = ByteBuffer.allocate(remaining)
-            while (buffer.hasRemaining() && channel.read(buffer) > 0) {
-                // drain remaining bytes
+    /** The helper only records delivered after a matching UUID starts. Validate both its ID key and payload. */
+    fun deliveredWakeAt(): Long? = try {
+        wakeFile()?.let { file ->
+            val row = JsonScalars.strictObjectOrNull(Json, Files.readString(file))
+            val uuid = JsonScalars.str(row, "uuid")?.takeIf(String::isNotBlank) ?: return@let null
+            if (mail.formats.none { Utf8Digest().of(it) == JsonScalars.str(row, "hash") }) return@let null
+            when (JsonScalars.str(row, "status")) {
+                "delivered" -> Files.getLastModifiedTime(file, NOFOLLOW_LINKS).toMillis()
+                "submitted" -> {
+                    submitted(uuid)
+                    check(null)
+                    started[uuid]
+                }
+                else -> null
             }
-            String(buffer.array(), 0, buffer.position(), Charsets.UTF_8)
-                .lineSequence()
-                .filter(String::isNotBlank)
-                .toList()
         }
     } catch (failure: IOException) {
-        HandledFailures.record("desktop.peer_direct.audit_read", failure)
-        emptyList()
+        HandledFailures.record("desktop.peer_direct.wake_state", failure)
+        null
     }
 
-    private fun matchesRow(line: String, expected: String, minTimestampMs: Long): Boolean {
-        val row = parseRow(line) ?: return false
-        if (JsonScalars.str(row, "type") != "user" || row["isReplay"] == JsonPrimitive(true)) return false
-        if (minTimestampMs > 0L && !withinTimestamp(row, minTimestampMs)) return false
-        val content = extractContent(row) ?: return false
-        return normalize(content) == expected
+    private fun wakeFile(): Path? {
+        val dir = chat ?: return null
+        val sessions = dir.parent?.parent?.parent?.takeIf { it.fileName.toString() == "local-agent-mode-sessions" }
+            ?: return null
+        val state = sessions.parent.resolve("splice-wake")
+        if (!Files.isDirectory(state, NOFOLLOW_LINKS)) return null
+        return Files.newDirectoryStream(dir.parent, "local_${dir.fileName}*.json").use { paths ->
+            paths.mapNotNull { path ->
+                val local = path.fileName.toString().removeSuffix(".json")
+                val file = state.resolve(Utf8Digest().of("$local:${mail.id}"))
+                file.takeIf { Files.isRegularFile(it, NOFOLLOW_LINKS) }
+            }.singleOrNull()
+        }
     }
 
-    private fun withinTimestamp(row: JsonObject, minTimestampMs: Long): Boolean {
-        val raw = JsonScalars.str(row, "timestamp") ?: return true
+    /** Look only in the selected chat's CLI projects, not nested subagent logs or another profile. */
+    private fun transcripts(recovering: Boolean): List<DesktopAuditLines> {
+        val root = chat?.resolve(UserHome.CLAUDE_DIR)?.resolve("projects") ?: return emptyList()
+        if (!Files.isDirectory(root, NOFOLLOW_LINKS)) return emptyList()
+        return Files.walk(root, 2).use { paths ->
+            paths.filter { it.fileName.toString().endsWith(".jsonl") && Files.isRegularFile(it, NOFOLLOW_LINKS) }
+                .map { DesktopAuditLines(it, recovering) }.toList()
+        }
+    }
+
+    fun submitted(uuid: String) {
+        commands += uuid
+    }
+
+    fun check(handoff: ProjectSteerHandoff?): MailCommand {
+        val acceptedText = handoff?.text
+        priorPrompts = handoff?.priorPrompts ?: 0
+        log.read { line ->
+            if (eventMarkers.any { it in line }) {
+                JsonScalars.strictObjectOrNull(Json, line)?.let { observe(it, acceptedText) }
+            }
+        }
+        if (acceptedText != null && commands.isEmpty()) readQueuedCommands(acceptedText)
+        return commandState()
+    }
+
+    private fun commandState(): MailCommand {
+        return when {
+            commands.any(started::containsKey) -> MailCommand.STARTED
+            commands.isEmpty() -> MailCommand.ABSENT
+            commands.all(rejected::contains) -> MailCommand.REJECTED
+            else -> MailCommand.SUBMITTED
+        }
+    }
+
+    /** A plugin turn need not have a non-replayed user row. Check the actual queued command. */
+    private fun readQueuedCommands(acceptedText: String) {
+        transcripts.forEach { transcript ->
+            transcript.read { line ->
+                if ("queued_command" in line) {
+                    JsonScalars.strictObjectOrNull(Json, line)?.let { observeAttachment(it, acceptedText) }
+                }
+            }
+        }
+    }
+
+    private fun observe(row: JsonObject, acceptedText: String?) {
+        when (JsonScalars.str(row, "type")) {
+            "command_lifecycle" -> {
+                val uuid = JsonScalars.str(row, "command_uuid") ?: return
+                when (JsonScalars.str(row, "state")) {
+                    "started" -> started[uuid] = timestamp(row)
+                    "cancelled", "discarded", "refused" -> rejected += uuid
+                }
+            }
+            "attachment" -> observeAttachment(row, acceptedText)
+            "user" -> {
+                val uuid = JsonScalars.str(row, "uuid")?.takeIf(String::isNotBlank) ?: return
+                if (matches(row, acceptedText)) matchCommand(row, uuid)
+            }
+        }
+    }
+
+    private fun observeAttachment(row: JsonObject, acceptedText: String?) {
+        if (JsonScalars.str(row, "type") != "attachment" || row["isSidechain"] == JsonPrimitive(true)) return
+        val command = row["attachment"] as? JsonObject ?: return
+        if (JsonScalars.str(command, "type") != "queued_command") return
+        if (isSteerCommand(command, acceptedText)) {
+            JsonScalars.str(command, "source_uuid")?.takeIf(String::isNotBlank)?.let { matchCommand(row, it) }
+        }
+    }
+
+    private fun matchCommand(row: JsonObject, uuid: String) {
+        if (!seenPrompts.add(uuid) || seenPrompts.size <= priorPrompts) return
+        if (withinTimestamp(row)) commands += uuid
+    }
+
+    private fun isSteerCommand(command: JsonObject, acceptedText: String?): Boolean {
+        val origin = command["origin"] as? JsonObject ?: return false
+        if (JsonScalars.str(origin, "kind") != "plugin") return false
+        if (JsonScalars.str(origin, "name") != "splice-steer") return false
+        return acceptedText != null && JsonScalars.str(command, "prompt") == acceptedText.trim()
+    }
+
+    private fun matches(row: JsonObject, acceptedText: String?): Boolean {
+        // Desktop logs $.prompt.submit as a wrapped replay. Bind its structured payload to our persisted
+        // handoff. It is pending, never proof of delivery without a same-UUID lifecycle start or ENTERED.
+        val prompt = row["plugin_prompt"] as? JsonObject
+        if (prompt != null) {
+            return acceptedText != null && JsonScalars.str(prompt, "name") == "splice-steer" &&
+                JsonScalars.str(prompt, "text") == acceptedText.trim()
+        }
+        if (row["isReplay"] == JsonPrimitive(true)) return false
+        return extractContent(row)?.let(::normalize) == expected
+    }
+
+    private fun withinTimestamp(row: JsonObject): Boolean =
+        minTimestampMs == 0L || (timestamp(row) ?: minTimestampMs) >= minTimestampMs
+
+    private fun timestamp(row: JsonObject): Long? {
+        val raw = JsonScalars.str(row, "timestamp") ?: JsonScalars.str(row, "_audit_timestamp") ?: return null
         return try {
-            Instant.parse(raw).toEpochMilli() >= minTimestampMs
+            Instant.parse(raw).toEpochMilli()
         } catch (failure: DateTimeParseException) {
             HandledFailures.record("desktop.peer_direct.audit_timestamp", failure)
-            true
+            null
         }
     }
 
@@ -110,21 +201,56 @@ internal class DesktopChatAuditCheck {
         }
     }
 
-    private fun normalize(text: String): String = text
-        .replace("\r\n", "\n")
-        .replace(leadingTags, "")
-        .replace(invisible, " ")
-        .lines()
-        .joinToString("\n") { it.replace(spaces, " ").trim() }
-        .trim()
+    private fun normalize(text: String): String =
+        text.replace(leadingTags, "").replace(link, "$1").replace(invisible, "")
+}
 
-    private fun parseRow(line: String): JsonObject? = try {
-        Json.parseToJsonElement(line).jsonObject
-    } catch (failure: SerializationException) {
-        HandledFailures.record("desktop.peer_direct.audit_parse", failure)
-        null
-    } catch (failure: IllegalArgumentException) {
-        HandledFailures.record("desktop.peer_direct.audit_shape", failure)
-        null
+/** Audit files can be tens of MB. Decode each complete row once, keeping the byte offset for the next check. */
+private class DesktopAuditLines(private val file: Path?, recovering: Boolean) {
+    private var offset = if (recovering) 0L else size()
+
+    fun interface Visit {
+        operator fun invoke(line: String)
+    }
+
+    private fun size(): Long = try {
+        if (file != null && Files.isRegularFile(file, NOFOLLOW_LINKS)) Files.size(file) else 0L
+    } catch (failure: IOException) {
+        HandledFailures.record("desktop.peer_direct.audit_size", failure)
+        0L
+    }
+
+    fun read(visit: Visit) {
+        val end = size()
+        if (offset > end) offset = 0L
+        if (file == null || end == offset) return
+        try {
+            Files.newByteChannel(file, StandardOpenOption.READ, NOFOLLOW_LINKS).use { channel ->
+                channel.position(offset)
+                val line = ByteArrayOutputStream()
+                val buffer = ByteBuffer.allocate(DEFAULT_BUFFER_SIZE)
+                while (channel.position() < end && channel.read(buffer) > 0) {
+                    consume(buffer, line, visit)
+                    buffer.clear()
+                }
+            }
+        } catch (failure: IOException) {
+            HandledFailures.record("desktop.peer_direct.audit_read", failure)
+        }
+    }
+
+    private fun consume(buffer: ByteBuffer, line: ByteArrayOutputStream, visit: Visit) {
+        val bytes = buffer.array()
+        var start = 0
+        for (i in 0 until buffer.position()) {
+            if (bytes[i] == '\n'.code.toByte()) {
+                line.write(bytes, start, i - start)
+                visit(line.toString(Charsets.UTF_8))
+                offset += line.size() + 1L
+                line.reset()
+                start = i + 1
+            }
+        }
+        line.write(bytes, start, buffer.position() - start)
     }
 }

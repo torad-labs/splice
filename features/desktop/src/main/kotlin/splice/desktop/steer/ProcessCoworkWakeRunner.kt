@@ -6,10 +6,12 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
 import splice.core.config.UserHome
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.core.util.JsonScalars
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -25,6 +27,7 @@ private const val OUTPUT_DRAIN_MS: Long = 1_000L
 /** Outcome of one `splice-cowork wake` attempt for a Desktop project chat. */
 public sealed class WakeOutcome {
     public data object Delivered : WakeOutcome()
+    public data class Submitted(val uuid: String) : WakeOutcome()
     public data class Waiting(val reason: String) : WakeOutcome()
     public data class Archived(val reason: String) : WakeOutcome()
 }
@@ -63,24 +66,23 @@ public class ProcessCoworkWakeRunner(
         listener: WakeStatusListener,
     ): WakeOutcome {
         val process = startProcess(binary, peer, msgId) ?: return WakeOutcome.Waiting("splice-cowork could not start")
-        val lastLine = AtomicReference<String>()
+        val output = WakeOutput(msgId)
         return coroutineScope {
-            val reader = async(io) { drainOutput(process, lastLine, listener) }
+            val reader = async(io) { drainOutput(process, output, listener) }
             val exitCode = withTimeoutOrNull(timeoutMs) { runInterruptible(io) { process.waitFor() } }
             if (exitCode == null) {
                 terminateStuck(process, reader, peer)
-                val reason = lastLine.get()?.let(::normalizeReason) ?: "wake timed out"
-                WakeOutcome.Waiting(reason)
+                output.receipt.get() ?: WakeOutcome.Waiting(output.detail.get() ?: "wake timed out")
             } else {
                 withTimeoutOrNull(OUTPUT_DRAIN_MS) { reader.await() }
                 reader.cancel()
-                interpretExit(exitCode, lastLine.get().orEmpty(), peer)
+                interpretExit(exitCode, output, peer)
             }
         }
     }
 
     private fun startProcess(binary: String, peer: String, msgId: String): Process? = try {
-        ProcessBuilder(binary, "wake", peer, "--id=$msgId")
+        ProcessBuilder(binary, "wake", peer, "--id=$msgId", "--managed")
             .redirectErrorStream(true)
             .start()
     } catch (failure: IOException) {
@@ -89,24 +91,45 @@ public class ProcessCoworkWakeRunner(
         null
     }
 
+    /** A successful process exit is not a receipt. Ignore events for any other mail ID. */
+    private class WakeOutput(private val msgId: String) {
+        val receipt = AtomicReference<WakeOutcome>()
+        val detail = AtomicReference<String>()
+
+        fun read(line: String): String? {
+            val row = JsonScalars.strictObjectOrNull(Json, line)
+            if (row == null) {
+                detail.set(line)
+                return null
+            }
+            if (JsonScalars.str(row, "id") != msgId) return null
+            when (JsonScalars.str(row, "status")) {
+                "delivered" -> receipt.set(WakeOutcome.Delivered)
+                "submitted" -> JsonScalars.str(row, "uuid")?.takeIf(String::isNotBlank)?.let {
+                    receipt.set(WakeOutcome.Submitted(it))
+                }
+                "waiting" -> return JsonScalars.str(row, "reason")
+            }
+            return null
+        }
+    }
+
     private suspend fun drainOutput(
         process: Process,
-        lastLine: AtomicReference<String>,
+        output: WakeOutput,
         listener: WakeStatusListener,
     ) {
         Cancellables.runCatchingCancellable {
             process.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-                var line = reader.readLine()
-                while (line != null) {
-                    val trimmed = line.trim()
-                    if (trimmed.isNotEmpty()) {
-                        lastLine.set(trimmed)
-                        waitingNotice(trimmed)?.let { listener.onWaiting(it) }
+                for (line in reader.lineSequence().map(String::trim).filter(String::isNotEmpty)) {
+                    val reason = output.read(line)?.let(::normalizeReason) ?: waitingNotice(line)
+                    if (reason != null) {
+                        output.detail.set(reason)
+                        listener.onWaiting(reason)
                     }
-                    line = reader.readLine()
                 }
             }
-        }
+        }.onFailure { HandledFailures.record("desktop.peer_direct.wake_output", it) }
     }
 
     private fun terminateStuck(process: Process, reader: kotlinx.coroutines.Deferred<Unit>, peer: String) {
@@ -117,9 +140,13 @@ public class ProcessCoworkWakeRunner(
         log("[desktop-peer] splice-cowork wake timed out for ${LogSafe.str(peer)}\n")
     }
 
-    private fun interpretExit(exitCode: Int, detail: String, peer: String): WakeOutcome {
-        if (exitCode == 0) return WakeOutcome.Delivered
-        val reason = normalizeReason(detail).ifBlank { "wake failed (exit $exitCode)" }
+    private fun interpretExit(exitCode: Int, output: WakeOutput, peer: String): WakeOutcome {
+        output.receipt.get()?.let { return it }
+        val reason = output.detail.get() ?: if (exitCode == 0) {
+            "wake exited without a delivery receipt"
+        } else {
+            "wake failed (exit $exitCode)"
+        }
         log("[desktop-peer] splice-cowork wake failed for ${LogSafe.str(peer)}: ${LogSafe.str(reason)}\n")
         return if (reason.contains("archived", ignoreCase = true)) {
             WakeOutcome.Archived(reason)

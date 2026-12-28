@@ -359,6 +359,11 @@ There is one JSON object per line, appended and flushed with `force(true)` befor
 {"v":1,"seq":19,"at":…,"kind":"webhook","ref":17,"outcome":"pushed|failed","httpStatus":204,"attempts":1,"detail":null}
 ```
 
+- **Desktop Project mail.** A `dp-` inbox journals `receipt: "held"`. Older message records say
+  `delivered` for the append alone. Neither is command-start evidence. On authenticated, registered
+  records the original peer ID is the envelope's `claimedName`; the registry's `name` can be a
+  different display title. Live and recovered mail include the original message ID. The sender gets
+  a final receipt only after an entered steer or a matching Desktop command start, or a terminal loss.
 - **`replyTo`.** A message's `from` carries `replyTo` only when the envelope named another address than the
   frame (1.3), as a Claude Code peer's sends do. Receipts go to `address`; a reply goes to `replyTo` when it
   is there.

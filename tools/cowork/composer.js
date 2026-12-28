@@ -527,6 +527,8 @@ function check() {
   if (editor && action === "ready" && (!isEmpty(editor.entry) || (editor.send && enabled(editor.send)))) {
     // A file can't be taken out and put back, and it would go with the words.
     if (hasFile(app)) return hold("This chat has a draft with a file");
+    // Only a stale record for this wake supplies an expected draft. Never accept a suffix or a person's edits.
+    if (!own && draft && lines(editor.entry).join("\n") === draft) { outcome = HERE; return true; }
     // Of more lines only the last ones can be read, and the rest would be lost.
     if (!own || lines(editor.entry).length > 100) return hold("This chat has a draft");
     const types = typesThere(app);

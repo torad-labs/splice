@@ -460,9 +460,9 @@ async function main() {
   let idleSince = 0;
   /** Runs one step in the window, and says how it ended. */
   let draft: string | undefined;
-  const ui = (step: string, words = text): "done" | "here" | "edited" | "interrupted" | "gone" | "not shown" | "waits" | "draft" => {
+  const ui = (step: string, words = text, over = draft): "done" | "here" | "edited" | "interrupted" | "gone" | "not shown" | "waits" | "draft" => {
     const result = spawnSync("gjs", ["-m", join(import.meta.dir, "composer.js"), String(pid), chat.id, step, id, String(idleSince), pause], {
-      input: JSON.stringify({ ...shared, text: words, over: draft }), encoding: "utf8", // What it waits for here, for as long as it does, is said as it comes; a step that only looks says it once.
+      input: JSON.stringify({ ...shared, text: words, over }), encoding: "utf8", // What it waits for here, for as long as it does, is said as it comes; a step that only looks says it once.
       stdio: ["pipe", step === "ready" ? "pipe" : "inherit", "pipe"],
     });
     if (result.error) throw result.error;
@@ -536,7 +536,13 @@ async function main() {
     return how;
   };
 
-  /** Pastes the words, piece by piece. "edited": the person wrote in the box first, and nothing went in. */
+  /** Clears any stray or partial words from the box so a retry starts clean. */
+  const clearBox = async () => {
+    await withKeyboard(() => ui("clear", ""));
+    mixed = false;
+  };
+
+  /** Pastes the words, piece by piece. "edited": the box held unexpected text and will be cleared and retried. */
   async function type(clipboard: Lent, words = text) {
     let inBox = "";
     for (const piece of pieces(words)) {
@@ -545,8 +551,7 @@ async function main() {
       inBox += piece;
       const how = await withKeyboard(() => {
         if (draft !== undefined && !before) return ui("over", inBox);
-        const opened = ui("menu", before);
-        return opened === "done" ? ui("paste", inBox) : opened;
+        return ui("paste-piece", inBox, before);
       });
       if (how !== "done") return how;
     }
@@ -575,10 +580,10 @@ async function main() {
     let clipboard: Lent | undefined;
     let sent = false;
     let focusRestore: { mode: "lender" } | { mode: "remote"; origPid: number } | undefined;
-    const restoreFocus = () => {
+    const restoreFocus = (keep = false) => {
       const pending = focusRestore;
       if (!pending) return;
-      focusRestore = undefined;
+      if (!keep) focusRestore = undefined;
       if (pending.mode === "lender") {
         lender("Back", pid);
       } else {
@@ -627,6 +632,11 @@ async function main() {
           "--setenv=XDG_CONFIG_HOME=" + (isolated ? join(config, "claude-splice") : config), ...(isolated ? ["--setenv=CLAUDE_SPLICE_DESKTOP=1"] : []), "--",
           "/bin/sh", join(import.meta.dir, "link.sh"), join(profile, "SingletonLock"), join(tmpdir(), "eli-desktop-link-" + userInfo().uid),
           desktop, ...(isolated ? ["--class=ai.torad.claude-splice"] : []), "--user-data-dir=" + profile, at.replace("app://localhost/", "claude://claude.ai/")]);
+        // Return focus immediately after claude:// raises Desktop so navigation and ready() happen in the background.
+        if (focusRestore) {
+          await Bun.sleep(150);
+          restoreFocus(focusRestore.mode === "remote");
+        }
       }
       const press = act && act.kind !== "reply";
       if (!press) {
@@ -646,12 +656,13 @@ async function main() {
         writeFileSync(typing, "", { mode: 0o600 });
         const typed = await type(clipboard).catch(async error => {
           // Nothing was sent: what went in is taken out again.
-          if (await withdraw() !== "edited") unlinkSync(typing);
+          if (await withdraw() === "edited") await clearBox();
+          unlinkSync(typing);
           throw error;
         });
         if (typed !== "done") {
           interruptedBy();
-          if (typed !== "edited" && await withdraw() === "edited") throw Error("You changed the pasted words, so they were left in the box, unsent.");
+          if (await withdraw() === "edited") await clearBox();
           unlinkSync(typing);
           continue;
         }
@@ -660,9 +671,10 @@ async function main() {
       writeFileSync(record, JSON.stringify({ hash, start }), { mode: 0o600, flag: "wx" });
       if (!press) unlinkSync(typing);
       const ended = ui(press ? "press" : "submit");
-      if (ended === "interrupted" || ended === "gone" || ended === "not shown") {
+      if (ended === "interrupted" || ended === "edited" || ended === "gone" || ended === "not shown") {
         if (!press) {
-          if (await withdraw() === "edited" || seen(start)()) break;
+          if (seen(start)()) break;
+          if (await withdraw() === "edited") await clearBox();
         }
         unlinkSync(record);
         if (ended === "gone") return report({ status: "gone" });

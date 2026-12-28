@@ -89,6 +89,18 @@ function click(node) {
   if (!enabled(node) || !node.do_action(0)) throw Error("Desktop did not accept the action");
 }
 
+function blurEntry(entry) {
+  // Move focus off the ProseMirror editor so a stray Enter while Desktop is foregrounded cannot submit.
+  let cur = entry.get_parent();
+  while (cur) {
+    if (cur.get_role_name() === "document web") {
+      try { cur.grab_focus(); } catch (err) { if (!(err instanceof GLib.Error)) throw err; }
+      return;
+    }
+    cur = cur.get_parent();
+  }
+}
+
 function contextMenu(entry, focus) {
   if (focus && !entry.grab_focus()) throw Error("Could not focus the reply box");
   // The menu opens in the middle of its node, and the middle of long text is out of sight: this is the part in view.
@@ -169,33 +181,69 @@ function logged() {
 }
 const isOver = () => Boolean(act) && over(act, logged());
 
+let pieceStep = "menu";
+let clearStep = "select";
+let clearMenuOpen = false;
+
+function clearBox(app, entry) {
+  if (isEmpty(entry)) { blurEntry(entry); return true; }
+  if (!clearMenuOpen) {
+    contextMenu(entry, true);
+    clearMenuOpen = true;
+    later(60);
+    return false;
+  }
+  const label = clearStep === "select" ? "Select" : "Cut";
+  const items = menuItem(app, label).filter(enabled);
+  if (items.length !== 1) return false;
+  click(items[0]);
+  clearMenuOpen = false;
+  if (clearStep === "select") {
+    clearStep = "cut";
+    later(60);
+    return false;
+  }
+  clearStep = "done";
+  later(80);
+  return false;
+}
+
 function perform(app, editor) {
   const { entry, send } = editor;
   if (action === "submit") {
-    if (!send || !holds(entry, text) || !enabled(send)) return false;
+    if (!holds(entry, text)) {
+      if (input()) { blurEntry(entry); outcome = EDITED; return true; }
+      return false;
+    }
+    if (!send || !enabled(send)) return false;
     // A question is in the log before it is on screen, and words sent then would answer it.
     if (inTheWay(app) || activity() || (!act?.request && openRequests(logged()).length)) { outcome = INTERRUPTED; return true; }
     if (isOver()) { outcome = OVER; return true; }
-    if (!isHere(documentUri(entry)) || !isHere(documentUri(send)) || !holds(entry, text)) throw Error("The conversation or draft changed");
+    if (!isHere(documentUri(entry)) || !isHere(documentUri(send)) || !holds(entry, text)) { outcome = EDITED; return true; }
     click(send);
     return true;
   }
   if (action === "ready") return true;
-  if (action === "menu") {
-    if (!text && !isEmpty(entry)) { outcome = EDITED; return true; }
-    if (!holds(entry, text)) return false;
-    contextMenu(entry, true);
-    return true;
+  if (action === "paste-piece") {
+    if (pieceStep === "menu") {
+      if (!draft && !isEmpty(entry)) { outcome = EDITED; return true; }
+      if (!holds(entry, draft ?? "")) { outcome = EDITED; return true; }
+      if (input()) { outcome = INTERRUPTED; return true; }
+      contextMenu(entry, true);
+      pieceStep = "paste";
+      later(60);
+      return false;
+    }
+    const choices = menuItem(app, "Paste");
+    if (choices.length !== 1) return false;
+    if (input()) { blurEntry(entry); outcome = INTERRUPTED; return true; }
+    caretAtEnd(entry);
+    click(choices[0]);
+    pasted = true;
+    later(80);
+    return false;
   }
-  if (action !== "paste") throw Error("Unknown action");
-  const choices = menuItem(app, "Paste");
-  if (choices.length !== 1) return false;
-  if (activity()) { outcome = INTERRUPTED; return true; }
-  caretAtEnd(entry);
-  click(choices[0]);
-  pasted = true;
-  later(200);
-  return false;
+  throw Error("Unknown action");
 }
 /** Paste was pressed. It can take seconds to land behind another window, and until it has, nothing can take it back. */
 let pasted = false;
@@ -413,9 +461,8 @@ function withdraw(app) {
 
 function check() {
   if (action === "gap" || action === "rest") {
-    // The keyboard is lent between two keys of his, and his next one ends that. In Desktop itself nothing can, and it
-    // would take the place of his draft: there it takes a longer pause.
-    if (idleMillis() >= (action === "gap" ? 500 : 2000)) return true;
+    // Borrow the keyboard only after 2 seconds without a key press so burst typing in another window stays untouched.
+    if (idleMillis() >= 2000) return true;
     later(100);
     return hold("The person is typing");
   }
@@ -423,10 +470,24 @@ function check() {
   if (!app) return false;
   if (action === "back") { back(app); return true; }
   if (action === "withdraw") return withdraw(app);
+  if (action === "clear") {
+    const editor = composer(app);
+    return editor ? clearBox(app, editor.entry) : false;
+  }
   if (action === "press") return press(app);
   if (pasted) {
     const editor = composer(app);
-    return Boolean(editor && holds(editor.entry, text));
+    if (!editor) return false;
+    if (holds(editor.entry, text)) {
+      blurEntry(editor.entry);
+      return true;
+    }
+    if (input() && !holds(editor.entry, draft ?? "")) {
+      blurEntry(editor.entry);
+      outcome = EDITED;
+      return true;
+    }
+    return false;
   }
   if (action === "before" || action === "look") {
     const remaining = threshold(app) - idleMillis();
@@ -496,12 +557,12 @@ function later(ms) {
 function extend() {
   if (expiry) GLib.source_remove(expiry);
   // Paste does nothing once the lent keyboard went back to him, which his first key does.
-  const lent = GLib.getenv("WAYLAND_DISPLAY") && ["paste", "over"].includes(action);
-  expiry = GLib.timeout_add(GLib.PRIORITY_DEFAULT, lent ? 2000 : 8000, () => {
+  const lent = GLib.getenv("WAYLAND_DISPLAY") && ["paste-piece", "over", "clear"].includes(action);
+  expiry = GLib.timeout_add(GLib.PRIORITY_DEFAULT, lent ? 1500 : 8000, () => {
     expiry = 0;
     if (lent) outcome = INTERRUPTED;
     else if (action === "press" && !pressedAny) outcome = NOT_SHOWN;
-    else failure = Error(["submit", "menu", "paste"].includes(action) ? "Check the draft in Desktop; it did not match the requested text." :
+    else failure = Error(["submit", "paste-piece", "clear"].includes(action) ? "Check the draft in Desktop; it did not match the requested text." :
       action === "press" ? "Desktop did not go on after the first press." :
       "No matching reply box. Open Claude (Splice) with --force-renderer-accessibility and try again.");
     loop.quit();

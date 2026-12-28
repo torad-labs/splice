@@ -102,7 +102,7 @@ function waitForActive(pid, timeoutMs) {
   const deadline = GLib.get_monotonic_time() + timeoutMs * 1000;
   while (GLib.get_monotonic_time() < deadline) {
     if (isPidActive(pid)) return true;
-    GLib.usleep(30_000);
+    GLib.usleep(15_000);
   }
   return isPidActive(pid);
 }
@@ -198,12 +198,12 @@ function releaseAllHeldKeys() {
 
 function altTab(count) {
   keyDown(ALT_L);
-  GLib.usleep(70_000);
+  GLib.usleep(30_000);
   for (let i = 0; i < count; i++) {
     keyDown(TAB);
-    GLib.usleep(35_000);
+    GLib.usleep(20_000);
     keyUp(TAB);
-    GLib.usleep(55_000);
+    GLib.usleep(30_000);
   }
   keyUp(ALT_L);
 }
@@ -217,7 +217,7 @@ function cleanup() {
     try {
       if (!isScreenLocked()) {
         altTab(1);
-        GLib.usleep(120_000);
+        GLib.usleep(40_000);
       }
     } catch (err) {
       releaseAllHeldKeys();
@@ -245,7 +245,7 @@ try {
 
   if (mode === "restore" && targetPid <= 0) {
     altTab(1);
-    GLib.usleep(120_000);
+    GLib.usleep(40_000);
     cleanup();
     print("returned " + Date.now());
     System.exit(0);
@@ -259,14 +259,14 @@ try {
       System.exit(0);
     }
     altTab(hop);
-    if (waitForActive(targetPid, 350)) {
+    if (waitForActive(targetPid, 250)) {
       found = true;
       lent = mode === "lend";
       break;
     }
     // Restore the original focused window to MRU position 0 before trying the next hop.
     altTab(1);
-    GLib.usleep(150_000);
+    GLib.usleep(80_000);
   }
 
   if (!found) {
@@ -276,7 +276,7 @@ try {
   }
 
   // Let Mutter's IdleMonitor settle past our own Alt+Tab key-up so callers only treat later input as the person's.
-  GLib.usleep(40_000);
+  GLib.usleep(20_000);
   if (mode === "restore") {
     cleanup();
     print("returned " + Date.now());
@@ -291,7 +291,7 @@ try {
     loop.quit();
   });
   // Hard safety ceiling so focus is always returned even if the caller hangs.
-  GLib.timeout_add(GLib.PRIORITY_DEFAULT, 8000, () => {
+  GLib.timeout_add(GLib.PRIORITY_DEFAULT, 3000, () => {
     cleanup();
     loop.quit();
     return GLib.SOURCE_REMOVE;

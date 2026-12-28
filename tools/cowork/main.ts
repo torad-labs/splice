@@ -536,9 +536,18 @@ async function main() {
     return how;
   };
 
-  /** Clears any stray or partial words from the box so a retry starts clean. */
-  const clearBox = async () => {
+  /** Clears any stray or partial words from the box so a retry starts clean, preserving any prior user draft. */
+  const clearBox = async (clipboard?: Lent) => {
     await withKeyboard(() => ui("clear", ""));
+    if (draft !== undefined && clipboard) {
+      const saved = draft;
+      draft = undefined;
+      try {
+        await type(clipboard, saved);
+      } finally {
+        draft = saved;
+      }
+    }
     mixed = false;
   };
 
@@ -656,13 +665,13 @@ async function main() {
         writeFileSync(typing, "", { mode: 0o600 });
         const typed = await type(clipboard).catch(async error => {
           // Nothing was sent: what went in is taken out again.
-          if (await withdraw() === "edited") await clearBox();
+          if (await withdraw() === "edited") await clearBox(clipboard);
           unlinkSync(typing);
           throw error;
         });
         if (typed !== "done") {
           interruptedBy();
-          if (await withdraw() === "edited") await clearBox();
+          if (await withdraw() === "edited") await clearBox(clipboard);
           unlinkSync(typing);
           continue;
         }
@@ -674,7 +683,7 @@ async function main() {
       if (ended === "interrupted" || ended === "edited" || ended === "gone" || ended === "not shown") {
         if (!press) {
           if (seen(start)()) break;
-          if (await withdraw() === "edited") await clearBox();
+          if (await withdraw() === "edited") await clearBox(clipboard);
         }
         unlinkSync(record);
         if (ended === "gone") return report({ status: "gone" });

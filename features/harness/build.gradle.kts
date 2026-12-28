@@ -34,3 +34,11 @@ dependencies {
     testFixturesImplementation(libs.ktor.client.cio)
     testFixturesImplementation(project(":integrations-dialects-anthropic"))
 }
+
+// A kept turn can queue its final perf row after the head handed over its stores.
+tasks.test {
+    systemProperty(
+        "junit.jupiter.tempdir.deletion.strategy.default",
+        "splice.head.HeadFileWriteCleanup",
+    )
+}

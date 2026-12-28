@@ -304,7 +304,7 @@ class DesktopGeminiTransportTest {
         assertEquals("Last word received", reply.rest())
     }
 
-    private fun chat(talk: (Desktop, Agy) -> Unit) = chat(tempDir, talk)
+    private fun chat(talk: (Desktop, Agy) -> Unit) = chat(tempDir, talk = talk)
 
     private fun chat(
         dir: Path,
